@@ -17,13 +17,14 @@ import {
   localBounds,
   meshFileBodies,
   meshFileInfoOf,
+  planIfcImport,
   resolveGeometry,
   withUpgradePolicy,
   type BimElement,
   type PartInstance,
   type PartTypeElement,
 } from "@permitzip/bim-kernel";
-import { exportIfc, exportIfcOntoBase, importIfc } from "../src";
+import { exportIfc, exportIfcOntoBase, importIfc, readIfcSource } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -169,6 +170,103 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
     const got = read(text(t));
     expect(got.linked).toEqual([]);
     expect(meshCorners(got)).toEqual(placed([...HIP_BOTTOM, ...HIP_TOP], at));
+  });
+
+  describe("a plan's time for checking meshes is its own", () => {
+    /** Eight sloped round plates, each a shape of its own, so each costs its own check. */
+    const many = (() => {
+      const t = start();
+      for (let k = 0; k < 8; k++) {
+        const sides = 60 + k * 7;
+        const ring = (lift: number): V[] => Array.from({ length: sides }, (_, i): V => [1500 * Math.cos((2 * Math.PI * i) / sides), 1500 * Math.sin((2 * Math.PI * i) / sides), 1500 * Math.sin((2 * Math.PI * i) / sides) / 3 + lift]);
+        t.product("Level 1", "IFCSLAB", "Roof plate", [k * 5000, 0, 2500], t.body([brep(t, plate(ring(0), ring(200)))], "Body", "Brep"), ".ROOF.", { tag: `RP-${k + 1}` });
+      }
+      return text(t);
+    })();
+    /** What a plan of `source` brings in and leaves linked, by tag; with no `steps`, the import's own time. */
+    const plannedFrom = (source: ReturnType<typeof readIfcSource>, steps?: number) => {
+      const plan = planIfcImport(source, { model: opts.model, referenceId: opts.referenceId, sourceKey: opts.sourceKey, meshFiles: true, ...(steps === undefined ? {} : { meshCheckSteps: steps }) });
+      return {
+        parts: plan.records.filter((r): r is PartInstance => r.kind === "part").map((r) => r.mark).sort(),
+        linked: plan.report.classes.flatMap((c) => c.linked.map((l) => `${c.label}: ${l.reason}`)).sort(),
+      };
+    };
+    const fresh = () => readIfcSource(many, opts);
+    const LARGE = 1e9;
+    // The smallest of these budgets that runs out partway through the file, each tried on a read of its own.
+    const partway = [1e3, 3e3, 1e4, 3e4, 1e5, 3e5, 1e6, 3e6].find((steps) => {
+      const n = plannedFrom(fresh(), steps).parts.length;
+      return n > 0 && n < 8;
+    })!;
+
+    it("the same read file planned twice, with time that runs out partway, gives the same plan", () => {
+      expect(partway).toBeDefined();
+      const source = fresh();
+      const first = plannedFrom(source, partway);
+      expect(first.parts.length).toBeGreaterThan(0);
+      expect(first.linked.some((l) => l.endsWith("this import had used its time for checking meshes on other products before reaching it"))).toBe(true);
+      expect(plannedFrom(source, partway)).toEqual(first);
+    });
+
+    /** An n-sided plate 5 m across and 200 thick, its top 3% smaller, each cap a fan round its middle: 2,000 sides cost a fifth of an import's time to check. */
+    const wheel = (t: IfcText, n: number, r: number, off = 0): number => {
+      const pts: V[] = [];
+      const tris: (readonly [number, number, number])[] = [];
+      for (const [k, h] of [[1, 0], [0.97, 200]] as const) for (let i = 0; i < n; i++) pts.push([off + r * k * Math.cos((2 * Math.PI * i) / n), r * k * Math.sin((2 * Math.PI * i) / n), h]);
+      pts.push([off, 0, 0], [off, 0, 200]);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        tris.push([j, i, 2 * n], [n + i, n + j, 2 * n + 1], [i, j, n + j], [i, n + j, n + i]);
+      }
+      const list = t.add("IFCCARTESIANPOINTLIST3D", `(${pts.map((q) => `(${q.map((v) => v.toFixed(6)).join(",")})`).join(",")})`);
+      return t.add("IFCTRIANGULATEDFACESET", `#${list},$,.T.,(${tris.map((q) => `(${q.map((v) => v + 1).join(",")})`).join(",")}),$`);
+    };
+    const plates = (list: readonly { readonly n: number; readonly off?: number; readonly shape?: number }[]) => {
+      const t = start();
+      const shapes = new Map<number, number>();
+      list.forEach(({ n, off = 0, shape }, i) => {
+        const item = shape === undefined ? wheel(t, n, 5000 + i, off) : (shapes.get(shape) ?? shapes.set(shape, wheel(t, n, 5000, off)).get(shape)!);
+        t.product("Level 1", "IFCSLAB", `Plate ${i}`, [i * 12_000 - off, 0, 0], t.body([item], "Body", "Tessellation"), ".FLOOR.", { tag: `PL-${i}` });
+      });
+      return text(t);
+    };
+    const NO_TIME = "its shape is a mesh, and this import had used its time for checking meshes on other products before reaching it";
+
+    it("five slabs that use up the time, then two small ones: one read planned twice gives what a fresh read gives", () => {
+      const file = plates([{ n: 2000 }, { n: 2000 }, { n: 2000 }, { n: 2000 }, { n: 2000 }, { n: 60 }, { n: 60 }]);
+      const source = readIfcSource(file, opts);
+      const first = plannedFrom(source);
+      expect(first.parts).toEqual(["PL-0", "PL-1", "PL-2", "PL-3"]);
+      expect(first.linked.length).toBeGreaterThan(0);
+      expect(first.linked.every((l) => l.endsWith(NO_TIME))).toBe(true);
+      expect(plannedFrom(source)).toEqual(first);
+      expect(plannedFrom(readIfcSource(file, opts))).toEqual(first);
+    });
+
+    it("a slab that passes the check and is refused after it is counted once: it keeps its reason, and a later slab its time", () => {
+      // Four heavy slabs with points 40 km from their own origin, then a small one that can come in.
+      const far = { n: 2000, off: 40_000_000 };
+      const got = plannedFrom(readIfcSource(plates([far, far, far, far, { n: 60 }]), opts));
+      expect(got.parts).toEqual(["PL-4"]);
+      expect(got.linked.some((l) => l.endsWith(NO_TIME))).toBe(false);
+    });
+
+    it("six slabs of one shape are counted once", () => {
+      const got = plannedFrom(readIfcSource(plates(Array.from({ length: 6 }, () => ({ n: 2000, shape: 1 }))), opts));
+      expect(got.parts).toHaveLength(6);
+      expect(got.linked).toEqual([]);
+    });
+
+    it("a plan with little time after one with plenty decides as it does alone, and the reverse", () => {
+      const alone = { small: plannedFrom(fresh(), partway), large: plannedFrom(fresh(), LARGE) };
+      expect(alone.large.parts).toHaveLength(8);
+      const one = fresh();
+      plannedFrom(one, LARGE);
+      expect(plannedFrom(one, partway)).toEqual(alone.small);
+      const other = fresh();
+      plannedFrom(other, partway);
+      expect(plannedFrom(other, LARGE)).toEqual(alone.large);
+    });
   });
 
   it("moved, and written back onto the file it came from, it stays the file's IfcSlab of its own type, where it was moved to", () => {

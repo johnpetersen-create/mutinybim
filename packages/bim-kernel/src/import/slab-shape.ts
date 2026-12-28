@@ -63,14 +63,19 @@ const ONE_PLANE_MM = 0.01;
 /** The slabs of one plan asked for a second time, with what the slab rule said of each. */
 export class ExactSlabs {
   private readonly refused = new Map<string, { readonly product: ImportProduct; readonly cls: ObjectClass; readonly reason: string }>();
-  /** What this import has left for checking meshes (`slabMeshProblem`). */
-  readonly meshChecks: MeshCrossingBudget = { left: SLAB_MESH_CHECK_STEPS };
+  /**
+   * What this plan has left for checking meshes (`slabMeshProblem`): one object for the whole plan, which every slab of
+   * it is checked against, so a shape checked once in the plan is free for the rest of it and for no other plan.
+   */
+  readonly meshChecks: MeshCrossingBudget;
 
   /**
    * `generic`: the class and rule that take the unclassed, or null when there are none. `ofWholes`: the products a
    * whole is made of (a roof's slabs); such a slab stays with its whole, coming in or staying linked as the whole does.
    */
-  constructor(private readonly generic: () => ImportChoice | null, private readonly ofWholes: ReadonlySet<string>) {}
+  constructor(private readonly generic: () => ImportChoice | null, private readonly ofWholes: ReadonlySet<string>, meshCheckSteps = SLAB_MESH_CHECK_STEPS) {
+    this.meshChecks = { left: meshCheckSteps };
+  }
 
   /**
    * The product and choice to ask a refused slab again with, once; null when it has no exact shape a part could keep
@@ -167,16 +172,24 @@ export function slabMeshProblem(p: ImportProduct, canKeep: boolean, budget?: Mes
   return canKeep ? null : SLAB_NO_MESH_STORE;
 }
 
-/** What `meshCrossesItself` found of a mesh, by the reader's triangles: one shape placed by many products is checked once. */
-const crossings = new WeakMap<readonly number[], boolean | "unchecked">();
+/**
+ * What `meshCrossesItself` found of a mesh, by the plan's budget and then the reader's triangles: one shape placed by many
+ * products of a plan is checked once and counted once. Another plan, even of the same read file, has its own budget, so it
+ * counts the shape again and decides the same way whatever was planned before it.
+ */
+const crossings = new WeakMap<MeshCrossingBudget, WeakMap<readonly number[], boolean | "unchecked">>();
 
 function crossing(triangles: readonly number[], mesh: Parameters<typeof meshCrossesItself>[0], budget: MeshCrossingBudget | undefined): boolean | "unchecked" | "no budget" {
-  const had = crossings.get(triangles);
+  // With no budget there is nothing to count, and nothing kept: each call checks the shape.
+  if (!budget) return meshCrossesItself(mesh);
+  let found = crossings.get(budget);
+  if (!found) crossings.set(budget, (found = new WeakMap()));
+  const had = found.get(triangles);
   if (had !== undefined) return had;
-  const found = meshCrossesItself(mesh, budget);
-  // Running out of this import's time says nothing of the shape: the next import looks again.
-  if (found !== "no budget") crossings.set(triangles, found);
-  return found;
+  const now = meshCrossesItself(mesh, budget);
+  // Running out of the plan's time says nothing of the shape: a later product of this plan placing it is refused too.
+  if (now !== "no budget") found.set(triangles, now);
+  return now;
 }
 
 /** Whether every corner lies in one plane: the plane of the widest triangle. */

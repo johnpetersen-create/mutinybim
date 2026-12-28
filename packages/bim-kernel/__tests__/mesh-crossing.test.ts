@@ -93,5 +93,21 @@ describe("meshCrossesItself", () => {
     // A second product placing the same shape (the same triangles from the reader) takes no more.
     expect(slabMeshProblem(slab, true, budget)).toBeNull();
     expect(budget.left).toBe(once);
+    // Another import has its own time: what an earlier one found is no reason to skip counting it.
+    expect(slabMeshProblem(slab, true, { left: 10 })).toBe(SLAB_NO_TIME_LEFT);
+    const next = { left: 50_000_000 };
+    expect(slabMeshProblem(slab, true, next)).toBeNull();
+    expect(next.left).toBe(once);
+    // And the first import's repeats stay free.
+    expect(slabMeshProblem(slab, true, budget)).toBeNull();
+    expect(budget.left).toBe(once);
+  });
+
+  it("with no budget to count, checks the shape each time", () => {
+    const plate = roundPlate(300);
+    const triangles = Array.from(plate.indices, (v) => [plate.positions[v * 3]!, plate.positions[v * 3 + 1]!, plate.positions[v * 3 + 2]!]).flat();
+    const slab = { geometry: { mesh: { triangles } } } as unknown as ImportProduct;
+    expect(slabMeshProblem(slab, true)).toBeNull();
+    expect(slabMeshProblem(slab, true, { left: 10 })).toBe(SLAB_NO_TIME_LEFT);
   });
 });

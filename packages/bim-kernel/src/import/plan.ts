@@ -86,6 +86,8 @@ export interface PlanImportOptions {
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
   readonly rules?: readonly ImportRuleDef[];
+  /** Override the steps this plan may spend checking slab meshes (tests); default `SLAB_MESH_CHECK_STEPS`. */
+  readonly meshCheckSteps?: number;
 }
 
 const LEVEL_MATCH_MM = 50;
@@ -649,7 +651,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   // Parts a product came in with (a roof's slabs), by the part's id: the product's id.
   const cameWith = new Map<string, string>();
   // A slab its rule refuses is asked for again, at the end, as a generic model of its exact shape.
-  const exactSlabs = new ExactSlabs(map.unclassed, partIds);
+  const exactSlabs = new ExactSlabs(map.unclassed, partIds, opts.meshCheckSteps);
 
   const fallbackRulesByEntity = new Map<string, ImportRuleDef[]>();
   for (const rule of rules) {
