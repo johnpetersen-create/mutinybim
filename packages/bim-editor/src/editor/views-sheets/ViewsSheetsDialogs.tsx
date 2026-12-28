@@ -2,7 +2,7 @@
 
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useEffect, useState } from 'react'
-import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type TitleBlockUse, type ViewElement } from '@permitzip/bim-kernel'
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, floorPlanName, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type TitleBlockUse, type ViewElement } from '@permitzip/bim-kernel'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -139,7 +139,7 @@ export function NewViewDialog({
   const [discipline, setDiscipline] = useState<string>(ALL_DISCIPLINES)
   const suggested = (lvl: string, disc: string) => {
     const discWord = disc !== ALL_DISCIPLINES ? disciplineLabel(disc) : null
-    if (viewType === 'floor_plan') return `${lvl || 'Level'} ${discWord ?? 'Mechanical'} plan`
+    if (viewType === 'floor_plan') return discWord ? `${lvl || 'Level'} ${discWord} plan` : floorPlanName(lvl)
     if (viewType === 'ceiling_plan') return `${lvl || 'Level'} ${discWord ? `${discWord} ` : ''}Ceiling plan`
     if (viewType === 'three_d') return discWord ? `3D - ${discWord}` : '3D - Coordination'
     return discWord ? `${discWord} Detail` : 'Detail'
