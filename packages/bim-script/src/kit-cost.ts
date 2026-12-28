@@ -7,6 +7,7 @@ import {
   type BidPackageOptions,
   type BidPackageSplit,
   capturePricingBaseline,
+  checkCostReport,
   coatingQuantities,
   compareCostSources,
   convertPinnedAmount,
@@ -22,6 +23,9 @@ import {
   procurementPlanDigest,
   reviewProcurementLedger,
   reviewProcurementScopeSet,
+  type CostReport,
+  type CostReportCheck,
+  type CostReportCheckOptions,
   type PinnedCostReport,
   type PinnedProcurementPlan,
   type ProcurementLedger,
@@ -63,6 +67,7 @@ import {
   type QuantityDelta,
   type QuantityDeltaEvidence,
   deltaDigest,
+  modelDiffElementCounts,
   roomWallFinishes,
   wallFinishBands,
   type WallBandFace,
@@ -83,13 +88,14 @@ import {
   type WallPaintTakeoff,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { BID_PACKAGES_SHEET_ID, bidPackagesSheetOptions, QUANTITY_CHANGE_SHEET_ID, quantityChangeInputFromOptions, quantityChangeOf, quantityChangeSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import { BID_PACKAGES_SHEET_ID, bidPackagesSheetOptions, GATE_COMPARISON_SHEET_ID, gateComparisonInputFromOptions, gateComparisonSheetOptions, QUANTITY_CHANGE_SHEET_ID, quantityChangeInputFromOptions, quantityChangeOf, quantityChangeSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import { compareGateRecords, gateSummaries, type GateRecordComparison, type GateSummary } from "@permitzip/bim-kernel/lifecycle";
 import { roofEdgeTakeoff, type RoofEdgeTakeoff } from "@permitzip/bim-pack-architecture";
 import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf, workingSlice } from "./working";
-import type { ScriptVersionDelta } from "./slice";
+import type { ScriptVersionDelta, ScriptVersionElementCounts } from "./slice";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 export type { RoofEdge, RoofEdgeKind, RoofEdgeSet, RoofEdgeTakeoff, RoofEdgeUnclassifiedReason, RoofNotMeasuredReason } from "@permitzip/bim-pack-architecture";
@@ -147,9 +153,15 @@ export type {
   CostLineComparison,
   CostRate,
   CostRateBreakdown,
+  CheckedCostSubtotal,
   CostReconciliation,
   CostReport,
+  CostReportCheck,
+  CostReportCheckOptions,
+  CostReportFinding,
+  CostReportFindingKind,
   CostReportLine,
+  PrintedCostSubtotal,
   CostReportScope,
   CostRollup,
   CostSourceDef,
@@ -250,6 +262,8 @@ export interface QuantityChangeRead {
   readonly missing: readonly string[];
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
   readonly lines: readonly QuantityDeltaEvidence[];
+  /** The present elements counted per kind (`byKind`), all `added`: what the block prints beside the lines. */
+  readonly elements: ScriptVersionElementCounts;
   /** `sha256:<hex>` of the lines without contributors, as a change order signs them. */
   readonly digest: string;
 }
@@ -285,6 +299,52 @@ function addedIds(helper: string, spec: unknown): readonly string[] {
   return added as readonly string[];
 }
 
+export type { GateCostChange, GateLineChange, GateRecordComparison, GateSummary } from "@permitzip/bim-kernel/lifecycle";
+
+/** Your own price list for `cost.compareGates`: priced in your process only, nothing is stored. */
+export interface GatePriceSpec {
+  /** The price list (`COST_SOURCE_POINT` id). */
+  readonly sourceId: string;
+  /** Who reads it: a party that may not read the list is refused. */
+  readonly reader: ReaderParty;
+  /** Price lists held only in your process. */
+  readonly sources?: PriceTakeoffOptions["sources"];
+}
+
+/** The two gates `cost.compareGates` compares, by record id (as `cost.gates` lists them), and an optional price list. */
+export interface CompareGatesSpec {
+  /** The earlier gate: the design record. */
+  readonly from: string;
+  /** The later gate: the as-built. */
+  readonly to: string;
+  readonly price?: GatePriceSpec;
+}
+
+/** The two gates a gate comparison block compares. */
+export interface GateComparisonBlockSpec {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** What `documents.placeCalcBlock` takes to place a live gate comparison block (`cost.gateComparisonBlock`). */
+export interface GateComparisonBlock {
+  readonly template: string;
+  readonly options: Readonly<Record<string, string>>;
+}
+
+const COMPARE_GATES_OPTIONS = knownOptionKeys<CompareGatesSpec>({ from: true, to: true, price: true });
+const GATE_PRICE_OPTIONS = knownOptionKeys<GatePriceSpec>({ sourceId: true, reader: true, sources: true });
+const GATE_BLOCK_OPTIONS = knownOptionKeys<GateComparisonBlockSpec>({ from: true, to: true });
+
+function gateIdsOf(helper: string, spec: unknown, usage: string): { readonly from: string; readonly to: string } {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${helper}(${usage}) takes the two gates' record ids, as cost.gates lists them.`);
+  const { from, to } = spec as { from?: unknown; to?: unknown };
+  for (const [key, value] of [["from", from], ["to", to]] as const) {
+    if (typeof value !== "string" || value.trim() === "") throw new ScriptRunError(`${helper}: ${key} must be a gate's record id, as cost.gates lists it.`);
+  }
+  return { from: (from as string).trim(), to: (to as string).trim() };
+}
+
 /** The two saved versions `cost.versionDelta` compares: each a version id or exact name, earlier first. */
 export interface VersionDeltaSpec {
   readonly from?: string;
@@ -301,6 +361,11 @@ export interface VersionDelta {
   readonly toRevision: number;
   /** Elements that changed between the two revisions. */
   readonly changedCount: number;
+  /**
+   * Those elements counted as `added`, `modified` and `removed`, in all and per kind (`byKind`), from the model
+   * diff of the same records. An element edited and then put back as it was counts in `changedCount` only.
+   */
+  readonly elements: ScriptVersionElementCounts;
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
   readonly lines: readonly QuantityDeltaEvidence[];
   /** `sha256:<hex>` of the lines without contributors, as a change order signs them. */
@@ -726,8 +791,8 @@ export const cost = {
   /**
    * The quantity change between two saved versions of this model (#2274), read by the host before the
    * script runs: declare `reads: { versionDelta: { from, to } }` with each version's id or exact name from
-   * the Versions panel, earlier first. Returns the versions it resolved, how many elements changed, one
-   * line per measure and group (`"+98 ft of 15\" reinforced concrete pipe"`, with the elements that account
+   * the Versions panel, earlier first. Returns the versions it resolved, how many elements changed (and
+   * `elements`: how many of each kind were added, modified and removed), one line per measure and group (`"+98 ft of 15\" reinforced concrete pipe"`, with the elements that account
    * for it) and the lines' digest. Quantities only: pass `lines` to `cost.priceDelta` with your own book.
    * A version of another model, a backwards pair or more changed elements than one comparison reads
    * (20,000) is refused in words.
@@ -757,6 +822,7 @@ export const cost = {
       fromRevision: read.from.revision,
       toRevision: read.to.revision,
       changedCount: read.changedCount,
+      elements: read.elements,
       lines: read.lines,
       digest: read.digest,
     };
@@ -776,9 +842,69 @@ export const cost = {
     return onCompleteWorking(ctx, helper, (model) =>
       withPackSet(modelPackSet(model.modelId), () => {
         const change = quantityChangeOf(model, added);
-        return { present: change.present, missing: change.missing, lines: change.lines, digest: deltaDigest(change.lines) };
+        return { present: change.present, missing: change.missing, lines: change.lines, elements: modelDiffElementCounts(change.elementCounts), digest: deltaDigest(change.lines) };
       }),
     );
+  },
+  /**
+   * The model's gates (#2261): each frozen stage, oldest revision first, with its stage, label, purpose, the
+   * recorded lineage label, the revision, who froze it and when, its digest, whether the record still matches that digest
+   * (`intact`) and how many quantity lines it holds. A gate is written when a person freezes a stage
+   * (`freeze_stage`); this only reads them. Needs the complete model (reads: { all: true }).
+   */
+  gates(ctx: ScriptContext): readonly GateSummary[] {
+    return onCompleteWorking(ctx, "cost.gates", (model) => gateSummaries(model.elements));
+  },
+  /**
+   * Two frozen gates compared, quantity by quantity (#2261): the design record against the as-built, or any two
+   * gates of the model, by their record ids (`cost.gates`). Each line that differs has the group, measure, unit,
+   * total before and after, the change and the same split by basis (measured, assumed, not recorded...), largest
+   * change first. `sameLineage` says whether the recorded lineage IDs match. With `price: { sourceId, reader }` both
+   * gates' quantities are priced with your own list in your process (`cost`, by basis, in minor units; groups the
+   * list has no price for are in `unpriced`); nothing is stored. A gate that isn't in the model, the same gate twice,
+   * or a gate whose record no longer matches the digest it was frozen with is refused in words. Read only. Needs the
+   * complete model (reads: { all: true }).
+   */
+  compareGates(ctx: ScriptContext, spec: CompareGatesSpec): GateRecordComparison {
+    const helper = "cost.compareGates";
+    if (spec && typeof spec === "object") assertKnownOptions(spec, COMPARE_GATES_OPTIONS, helper);
+    const { from, to } = gateIdsOf(helper, spec, "ctx, { from, to, price? }");
+    const price = spec.price;
+    if (price !== undefined) {
+      if (price === null || typeof price !== "object" || Array.isArray(price)) throw new ScriptRunError(`${helper}: price is { sourceId, reader, sources? }, your own price list and who reads it.`);
+      assertKnownOptions(price, GATE_PRICE_OPTIONS, `${helper} price`);
+      if (typeof price.sourceId !== "string" || price.sourceId.trim() === "" || typeof price.reader !== "string" || price.reader.trim() === "") {
+        throw new ScriptRunError(`${helper}: price needs sourceId (your price list) and reader (the party reading it).`);
+      }
+      if (price.sources !== undefined && !Array.isArray(price.sources)) throw new ScriptRunError(`${helper}: price.sources is a list of price lists held in your process.`);
+    }
+    return onCompleteWorking(ctx, helper, (model) =>
+      withPackSet(modelPackSet(model.modelId), () => {
+        let out: ReturnType<typeof compareGateRecords>;
+        try {
+          out = compareGateRecords(model.elements, from, to, price ? { sourceId: price.sourceId, reader: price.reader, ...(price.sources ? { extra: price.sources } : {}) } : undefined, activePackSet());
+        } catch (err) {
+          throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if ("refused" in out) throw new ScriptRunError(`${helper}: ${out.refused}.`);
+        return out;
+      }),
+    );
+  },
+  /**
+   * A live gate comparison block for a sheet: pass `template` and `options` to `documents.placeCalcBlock`. The block
+   * stores only the two gate ids; each time the sheet draws or prints it reads both gates again and prints the
+   * lines `cost.compareGates` returns (quantities only, no money). A gate removed or undone, or one whose record no
+   * longer matches its digest, prints why it can't compare.
+   */
+  gateComparisonBlock(spec: GateComparisonBlockSpec): GateComparisonBlock {
+    const helper = "cost.gateComparisonBlock";
+    if (spec && typeof spec === "object") assertKnownOptions(spec, GATE_BLOCK_OPTIONS, helper);
+    const ids = gateIdsOf(helper, spec, "{ from, to }");
+    const options = gateComparisonSheetOptions(ids);
+    const checked = gateComparisonInputFromOptions(options);
+    if ("refused" in checked) throw new ScriptRunError(`${helper}: ${checked.refused}`);
+    return { template: GATE_COMPARISON_SHEET_ID, options };
   },
   /**
    * A live quantity change block for a sheet: pass `template` and `options` to `documents.placeCalcBlock`. The block
@@ -907,6 +1033,17 @@ export const cost = {
   reportDigest: costReportDigest,
   /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
   reconcile: reconcileCostReports,
+  /**
+   * Check a supplied report's own arithmetic before it is pinned: quantity × unit rate against the amount,
+   * units, unmarked negative rows, rows that look like subtotals, and the sheet's printed subtotals. Reports only.
+   */
+  checkReport(report: CostReport, options: CostReportCheckOptions): CostReportCheck {
+    try {
+      return checkCostReport(structuredClone(report), structuredClone(options));
+    } catch (err) {
+      throw new ScriptRunError(`cost.checkReport: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  },
   /** Pin a retained classification map. A digest neither verifies the cited source nor grants eligibility. */
   fundingMapDigest,
   /** Read the saved model ID and revision to retain alongside exact quantity evidence. */

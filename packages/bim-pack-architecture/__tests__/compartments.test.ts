@@ -41,6 +41,15 @@ function withShaft(m: ModelState, check: (cut: ModelState) => void) {
 }
 
 describe("compartmentReport", () => {
+  it("credits the numeric type rating even when the wall carries a different text rating", () => {
+    const base = model(...shell(), zone("A", ["r1"]));
+    const wall = base.elements.p12;
+    if (wall?.kind !== "wall") throw new Error("Expected the first partition");
+    const mixed = { ...wall, values: { ...wall.values, "arch.fire_rating": "45 min" } };
+    const report = read({ ...base, elements: { ...base.elements, p12: mixed } });
+    expect(side(only(report), "p12")).toMatchObject({ hours: 1, from: "type" });
+  });
+
   it("takes the walls round two rooms, and leaves out the one between them", () => {
     const r = read(model(...shell(), zone("A", ["r1", "r2"]), zone("B", ["r3"])), { wallHours: 1 });
     const [a, b] = r.compartments;

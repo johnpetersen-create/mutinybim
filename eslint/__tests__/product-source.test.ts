@@ -66,8 +66,23 @@ it.each([
   ["<Model><unknown>item", "no-restricted-syntax"],
   ["JSON.parse(raw) as Model", "no-restricted-syntax"],
   ["<Model>JSON.parse(raw)", "no-restricted-syntax"],
+  ["read(item as never)", "permitzip-mutinybim-data/no-cast-to-never"],
+  ["read(<never>item)", "permitzip-mutinybim-data/no-cast-to-never"],
 ])("flags %s in product code", (expression, rule) => {
   expect(lint("packages/bim-kernel/src/model.ts", expression)).toEqual([[rule, 2]]);
+});
+
+it("rejects casts to never in Civil alongside the other packs", () => {
+  expect(lint("packages/bim-pack-civil/src/checks.ts", "read(item as never)")).toEqual([
+    ["permitzip-mutinybim-data/no-cast-to-never", 2],
+  ]);
+});
+
+it("allows never where it isn't a cast to it", () => {
+  expect(lint("packages/bim-kernel/src/model.ts", `
+    const none = [] as readonly never[];
+    const fail = (why: string): never => { throw new Error(why); };
+  `)).toEqual([]);
 });
 
 it("allows narrowing and treating JSON as unknown", () => {
@@ -117,6 +132,7 @@ it("triggers every local ESLint rule on an invalid source file", () => {
     import "@/lib/code-study";
     import "@permitzip/private";
     async function read(res: Response) { return (await res.json()) as Thing; }
+    read(item as never);
     function run(ctx, el) { try { ctx.emit(check(el)); } catch { return; } }
   `);
   const missing = rules.filter(rule => !findings.some(([id]) => id === rule));

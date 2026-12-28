@@ -169,6 +169,8 @@ export interface ScheduleSession {
   readonly definition: ScheduleDefinitionV2;
   /** What the rows and their fields read off the model; absent: nothing beyond the definition (a static table). */
   reads?(): ScheduleReads;
+  /** Opaque destinations of a writable column, so mappings can detect aliases regardless of column IDs. */
+  writeKeys?(columnId: ColumnId): readonly string[];
   /** Non-total member values that differ despite matching rendered text. For exact numeric reads. */
   rawDifferences?(key: RowKey): ReadonlySet<ColumnId>;
   rows(): RowSet;
@@ -1649,6 +1651,25 @@ class Session implements ScheduleSession {
       ...(this.definition.itemize ? {} : { elementIds: r.elementIds }),
       ...(includeVarying ? { varying: [...r.varying] } : {}),
     };
+  }
+
+  writeKeys(columnId: ColumnId): readonly string[] {
+    const plan = this.plans.find((p) => p.def.id === columnId);
+    if (!plan?.path) return [];
+    const parameter = plan.def.kind === "parameter";
+    const column = this.columnReader(plan.path, parameter);
+    const keys: string[] = [];
+    // Resolve the same per-class writers as planEdit, including subclasses.
+    // Column names, headings and display units do not identify a model value.
+    for (const id of this.candidateIds.size ? this.candidateIds : [null]) {
+      const type = this.rowReader(id, plan.path, parameter, column)?.type;
+      const target = type?.target;
+      if (!type?.writer || !target) continue;
+      const command = target.kind === "parameter" ? "set_parameters" : target.command;
+      const argument = target.kind === "parameter" ? `values.${target.name}` : target.argument;
+      keys.push(JSON.stringify([id, type.writer.scope, command, argument]));
+    }
+    return keys;
   }
 
   planEdit(edit: ScheduleCellEdit, draft?: TypeEditDraft): CellEditPlan {

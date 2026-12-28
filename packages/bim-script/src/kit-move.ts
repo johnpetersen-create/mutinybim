@@ -1,5 +1,5 @@
 import { copyPlainData, type ModelState } from "@permitzip/bim-kernel";
-import type { HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer } from "@permitzip/bim-moves";
+import type { ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -213,6 +213,34 @@ export async function drivenMotion(fixture: TierFixture, replay?: { witness: unk
   return { witness: check.status === "ok" ? witness : null, check };
 }
 
+export type ArticulatedYardCheck =
+  | { readonly ok: true; readonly verdict: ArticulatedYardReceipt["obstacles"]["verdict"]; readonly clearMs: readonly number[] | null;
+      readonly turning: ArticulatedYardReceipt["travel"]["turning"]["status"]; readonly minimumMm: readonly [number, number];
+      readonly hit: ArticulatedYardReceipt["obstacles"]["hit"] }
+  | { readonly ok: false; readonly reason: "shape" | "rejected" };
+
+/** A bounded declared program, not a model-backed vehicle move. */
+export async function articulatedYard(input: ArticulatedYardInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: ArticulatedYardCheck }> {
+  const { proveArticulatedYard, readArticulatedYardWitness } = await import("@permitzip/bim-moves");
+  const field = replayField(replay, "witness");
+  if (field === null) return { witness: null, check: { ok: false, reason: "shape" } };
+  const invalid = (): never => { throw new ScriptBuildError("Invalid articulated yard proof data."); };
+  const limits = { depth: 16, entries: 4096, characters: 32768 };
+  let declaration: ArticulatedYardInput, witness: unknown;
+  try {
+    declaration = copyPlainData(input, invalid, limits);
+    witness = copyPlainData(field ? field.value : proveArticulatedYard(declaration), invalid, limits);
+  } catch (e) {
+    if (e instanceof RangeError || e instanceof ScriptBuildError) return { witness: null, check: { ok: false, reason: "shape" } };
+    throw e;
+  }
+  if (!readArticulatedYardWitness(witness, declaration)) return { witness: null, check: { ok: false, reason: "rejected" } };
+  // The independent replay has just validated every record and bound its exact input.
+  const receipt = witness as ArticulatedYardReceipt;
+  return { witness, check: { ok: true, verdict: receipt.obstacles.verdict, clearMs: receipt.obstacles.clearMs,
+    turning: receipt.travel.turning.status, minimumMm: receipt.travel.turning.minimumMm, hit: receipt.obstacles.hit } };
+}
+
 export type HeldTrackCheck =
   | { readonly ok: true; readonly verdict: "met" | "short" | "not proven"; readonly checkedRange: readonly [number, number] | null }
   | { readonly ok: false; readonly reason: string };
@@ -240,4 +268,41 @@ export async function loadedHandover(input: LoadHandoverInput, replay?: { witnes
   if (!checked.accepted) return { witness: null, check: { accepted: false, reason: checked.reason } };
   const { verdict, stop } = current.result;
   return { witness, check: { accepted: true, verdict, stop } };
+}
+
+export type DeclaredGraphCheck =
+  | { readonly status: "ok"; readonly verdict: "clear" | "blocked" | "not_proven"; readonly stop: string | null; readonly failure: string | null }
+  | { readonly status: "rejected"; readonly reason: string };
+
+type GraphResult = { witness: unknown; check: DeclaredGraphCheck };
+type Summary = Omit<Extract<DeclaredGraphCheck, { status: "ok" }>, "status">;
+type GraphAdapter<T> = {
+  prove(input: T): { status: "checked"; witness: unknown; summary: Summary } | { status: "not_proven"; reason: string };
+  read(witness: unknown, input: T): { status: "ok"; summary: Summary } | { status: "rejected"; reason: string };
+};
+
+/** Snapshot both arguments before the lazy import. Never solve in place of a rejected replay. */
+async function checkGraph<T>(input: T, replay: { witness: unknown } | undefined,
+  adapter: (moves: typeof import("@permitzip/bim-moves")) => GraphAdapter<T>): Promise<GraphResult> {
+  const reject = (reason: string): GraphResult => ({ witness: null, check: { status: "rejected", reason } });
+  const invalid = (): never => { throw new Error("invalid graph data"); };
+  let declaration: T, field: ReturnType<typeof replayField>;
+  try {
+    declaration = copyPlainData(input, invalid, { depth: 12, entries: 4096, characters: 65536 });
+    field = replayField(replay === undefined ? undefined : copyPlainData(replay, invalid), "witness");
+  } catch { return reject("shape"); }
+  if (field === null) return reject("shape");
+  const graph = adapter(await import("@permitzip/bim-moves"));
+  const answer = field ? graph.read(field.value, declaration) : graph.prove(declaration);
+  if (answer.status === "rejected" || answer.status === "not_proven") return reject(answer.reason);
+  const { verdict, stop, failure } = answer.summary;
+  return { witness: answer.status === "checked" ? answer.witness : field?.value, check: { status: "ok", verdict, stop, failure } };
+}
+
+export function scissorLift(input: ScissorLiftInput, replay?: { witness: unknown }): Promise<GraphResult> {
+  return checkGraph(input, replay, moves => ({ prove: moves.proveScissorLift, read: moves.readScissorLiftWitness }));
+}
+
+export function momentBalance(input: MomentBalanceInput, replay?: { witness: unknown }): Promise<GraphResult> {
+  return checkGraph(input, replay, moves => ({ prove: moves.proveMomentBalance, read: moves.readMomentBalanceWitness }));
 }

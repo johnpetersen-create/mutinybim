@@ -674,7 +674,7 @@ function drawBands(
       prims.push({
         kind: "text",
         at: { x, y: y + BAND_ROW_HEIGHT_MM / 2 + 0.2 },
-        text: val.text,
+        text: val.elevationMm === undefined ? val.text : formatDetailElevation(val.elevationMm, spec.stationStyle ?? "us_feet"),
         size: 1.8,
         anchor: "middle",
         vAlign: "middle",

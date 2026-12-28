@@ -8,6 +8,8 @@
  * Fails at the notes' first positions, (55, 529) and (347, 400), across the door schedule.
  */
 import { buildSheetSceneFor, frameForViewport, sheetViewports, type Primitive } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
+import { WALL_COPY_GROUP } from "../src/seed/showcase-wall-copy";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 
 interface Box { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
@@ -63,4 +65,27 @@ it.each([
   const otherNotes = (scene.textBlocks ?? []).filter((b) => b !== printed)
     .filter((b) => hits({ minX: b.origin.x, minY: b.origin.y, maxX: b.origin.x + b.layout.width, maxY: b.origin.y + b.layout.height }));
   expect(otherNotes.map((b) => b.itemId)).toEqual([]);
+});
+
+it.each(["imperial", "metric"] as const)("keeps the isolated A-1170 walls and openings out of the building schedules in %s", (units) => {
+  const model = showcaseInUnits(showcase, units);
+  const study = Object.values(model.elements)
+    .filter((el) => (el.kind === "wall" || el.kind === "opening") && el.groupId === WALL_COPY_GROUP)
+    .map((el) => el.id);
+  // Two walls, two doors, and three windows including the one left on Level 1.
+  expect(study).toHaveLength(7);
+  const members = (id: string) => {
+    const view = model.elements[id];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing schedule " + id);
+    const rows = openScheduleWithFallback(model, view.props.scheduleV2, { viewId: view.id, revision: model.revision }).rows();
+    const ids = rows.rowElementIds?.flat() ?? rows.elementIds;
+    expect(ids.length).toBeGreaterThan(0);
+    expect(study.filter((elementId) => ids.includes(elementId))).toEqual([]);
+    return ids;
+  };
+  expect(members("view-sched-doors")).toEqual(expect.arrayContaining(["d-101", "d-102", "d-201", "co-201"]));
+  expect(members("view-sched-windows")).toContain("win-101");
+  members("view-sched-walls");
+  members("view-sched-campus-takeoff");
+  members("view-quantity-handoff");
 });

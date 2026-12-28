@@ -54,7 +54,7 @@ describe("rated_door_closer and rated_door_latching", () => {
   });
 
   it("a door whose rating doesn't read is not treated as rated", () => {
-    expect(closing(oneDoor({ rating: "45-minute", set: { closingDevice: "none" } }))).toEqual([]);
+    expect(closing(oneDoor({ rating: "45 mn", set: { closingDevice: "none" } }))).toEqual([]);
   });
 
   it.each(["spring_hinge", "operator"])("%s counts as a closer", (c) => {

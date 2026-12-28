@@ -233,8 +233,8 @@ export interface ImportProvenance {
    */
   readonly ifcSets?: readonly IfcKeptSetEntry[];
   /**
-   * A fingerprint of the element as it landed, taken without its provenance. The kept quantity sets describe that
-   * shape: once the element no longer matches it, they are no longer written to IFC (`keptSetsCurrent`).
+   * A fingerprint of the element as it landed, taken without its provenance, group, phases and construction stage. The kept quantity sets describe that
+   * shape: once the element no longer matches it, they are no longer written to IFC (`keptQuantitiesHold`).
    */
   readonly ifcSetsOf?: string;
   /** What the person chose at import where the file was unclear; absent when nothing was. */

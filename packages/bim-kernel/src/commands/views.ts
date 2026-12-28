@@ -62,6 +62,7 @@ import {
   VIEW_MARKER_LEVEL_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
+  PROFILE_BAND_ELEVATION_FEATURE,
   VIEW_PLACEMENTS_FEATURE,
   MAY_BE_ON_SEVERAL_SHEETS,
   VIEW_RANGE_AND_BROWSER_FEATURE,
@@ -234,7 +235,10 @@ const profileBandSchema = z
   .object({
     label: z.string().trim().min(1).max(80),
     values: z
-      .array(z.object({ stationMm: z.number().finite(), text: z.string().trim().max(40) }).strict())
+      .array(z.union([
+        z.object({ stationMm: z.number().finite(), text: z.string().trim().max(40) }).strict(),
+        z.object({ stationMm: z.number().finite(), elevationMm: z.number().finite() }).strict(),
+      ]))
       .max(500)
       .readonly(),
   })
@@ -604,6 +608,22 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  // The stored write also covers duplication and undo. An older peer may
+  // keep measured cells in place but cannot receive a new or changed one.
+  const bands = (restored.props as ViewProps | undefined)?.profile?.bands;
+  if (bands && !peersReadStoredFeature(PROFILE_BAND_ELEVATION_FEATURE)) {
+    const previous = current?.kind === restored.kind && !current.deleted
+      ? (current.props as ViewProps | undefined)?.profile?.bands : undefined;
+    for (const [index, band] of bands.entries()) {
+      for (const [column, cell] of band.values.entries()) {
+        if (cell.elevationMm === undefined) continue;
+        const before = previous?.[index]?.values[column];
+        if (before?.elevationMm !== cell.elevationMm || before.stationMm !== cell.stationMm) {
+          return "Measured profile elevations need a newer model server. Update the server before saving this profile.";
+        }
+      }
+    }
+  }
   // Restore and collaborative undo accept document records, including template add-on fields.
   if ((restored.props as ViewProps | undefined)?.walkProfile != null && (restored.kind !== "view" || restored.viewType !== "three_d")) {
     return "Only a 3D view can carry a walk profile.";

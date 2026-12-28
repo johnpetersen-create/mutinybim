@@ -51,7 +51,10 @@ export interface PondingPocket {
   areaMm2: number;
   volumeMm3: number;
   classification: 'ponding' | 'intended-basin' | 'below-threshold' | 'not-proven';
+  /** Legacy representative: first supplied fully covering outline; not exclusive ownership. */
   basinId?: string;
+  /** Sorted distinct IDs of all fully covering valid design basin outlines. Count the pocket once. */
+  coveringBasinIds?: string[];
   unknownReasons?: string[];
   /** Convex, non-overlapping pieces of the footprint (not a dissolved outline). */
   footprint: PondingXY[][];
@@ -662,10 +665,11 @@ export function analyzePonding(input: PondingInput): PondingResult {
       if (!Number.isFinite(pocket.areaMm2) || !Number.isFinite(pocket.volumeMm3) || pocket.areaMm2 <= 0 || pocket.volumeMm3 <= 0)
         throw new Error('Numerically unresolved pocket integration.');
       if (pocket.classification === 'not-proven') continue;
-      const basin = basins.find(b => pocket.footprint.every(piece => covered(piece, b.outline)));
-      if (basin) {
+      const covering = basins.filter(b => pocket.footprint.every(piece => covered(piece, b.outline)));
+      if (covering.length) {
         pocket.classification = 'intended-basin';
-        pocket.basinId = basin.id;
+        pocket.basinId = at(covering, 0).id;
+        pocket.coveringBasinIds = [...new Set(covering.map(b => b.id))].sort();
       }
     }
     return { ...base, status: 'ok', pockets, outlets: seeds.map(s => s.outlet) };

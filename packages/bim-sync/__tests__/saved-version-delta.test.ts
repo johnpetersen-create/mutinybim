@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, MEASURE_RULE_POINT, asElementId, asRevision, deltaDigest, quantityDeltasBetween, type BimElement, type Command, type MeasureRuleDef, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { VERSION_DELTA_MAX_KINDS, DEFAULT_SETTINGS, MEASURE_RULE_POINT, asElementId, asRevision, deltaDigest, quantityDeltasBetween, type BimElement, type Command, type MeasureRuleDef, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks } from "@permitzip/bim-kernel/packs";
 import { CLASS_POINT } from "@permitzip/bim-kernel/registry";
 import {
@@ -78,6 +78,8 @@ it("measures the change between two saved versions by id or exact name, as the f
       from: { versionId: first.versionId, name: "Issue 1", revision: first.revision },
       to: { versionId: second.versionId, name: "Issue 2", revision: second.revision },
       changedCount: 2,
+      // The model diff of the same records: Issue 2 added w-new and removed w-gone.
+      elements: { added: 1, modified: 0, removed: 1, byKind: [{ kind: "wall", added: 1, modified: 0, removed: 1 }] },
       lines: expected,
       digest: deltaDigest(expected),
     });
@@ -91,7 +93,7 @@ it("measures the change between two saved versions by id or exact name, as the f
 });
 
 it("returns no lines for the same version and refuses a backwards or unknown pair", async () => {
-  expect(await readSavedVersionDelta(readerOf(client), { from: "Issue 1", to: first.versionId })).toMatchObject({ changedCount: 0, lines: [], digest: deltaDigest([]) });
+  expect(await readSavedVersionDelta(readerOf(client), { from: "Issue 1", to: first.versionId })).toMatchObject({ changedCount: 0, elements: { added: 0, modified: 0, removed: 0, byKind: [] }, lines: [], digest: deltaDigest([]) });
   expect(await readSavedVersionDelta(readerOf(client), { from: "Issue 2", to: "Issue 1" })).toEqual({ refused: SAVED_VERSION_DELTA_WORDS.backwards("Issue 2", "Issue 1") });
   expect(await readSavedVersionDelta(readerOf(client), { from: "Issue 1", to: "v44" })).toEqual({ refused: SAVED_VERSION_DELTA_WORDS.unnamed("v44") });
 });
@@ -208,6 +210,15 @@ describe("review cases", () => {
     expect(read).toEqual({ refused: SAVED_VERSION_DELTA_WORDS.partModel });
   });
 
+  it("refuses oversize open kind names and counts before passing them to the runner", async () => {
+    const read = (kinds: string[]) => readSavedVersionDelta(stateStub((revision, ids) => ({
+      elements: Object.fromEntries(ids.map(id => [id, revision === 2 ? { ...widget(id), kind: kinds[Number(id)] } : null])),
+    }), kinds.map((_, i) => String(i))), { from: "v1", to: "v2" });
+    expect(await read(["x".repeat(201)])).toEqual({ refused: SAVED_VERSION_DELTA_WORDS.badRecords(2) });
+    const kinds = Array.from({ length: VERSION_DELTA_MAX_KINDS + 1 }, (_, i) => "extension_" + i);
+    expect(await read(kinds)).toEqual({ refused: expect.stringContaining("element kinds") });
+  });
+
   it("refuses more quantity lines than a script can be handed", async () => {
     const ids = ["g1", "g2", "g3"];
     const read = await readSavedVersionDelta(stateStub(added, ids), { from: "v1", to: "v2", all: true }, { maxLines: 1 });
@@ -241,5 +252,7 @@ it("includes unchanged walls under both codes after a type edit, even when a wal
   const expected = quantityDeltasBetween(before, after, ["t"], { explain: true });
   expect(read.lines.map((line) => line.delta)).toEqual([-6.096, 6.096]);
   expect(read.lines).toEqual(expected);
+  // One type record changed: its instances are measured again but counted as changed elements only if they changed.
+  expect(read.elements).toEqual({ added: 0, modified: 1, removed: 0, byKind: [{ kind: before.t!.kind, added: 0, modified: 1, removed: 0 }] });
   expect(read.digest).toBe(deltaDigest(expected));
 });

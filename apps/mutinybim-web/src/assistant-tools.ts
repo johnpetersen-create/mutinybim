@@ -1284,7 +1284,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // A remote pending answer has no local apply ledger to settle the page later.
         if (asked.item) await settleEdit(person.id, asked.item.id, linkedOutcome(result, hostName));
         return result;
-      }) as never;
+      });
   }
 
   async function newServer(person: UserRow, grant: AssistantGrant, family: string, runId: string, turnedOn: readonly string[], linkedWords = ""): Promise<McpServer> {

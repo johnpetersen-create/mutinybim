@@ -121,6 +121,7 @@ partsWallFaceHost = parts:wall_face_host
 pipesAddonProducts = pipes:addon_products
 pipesOpenSpecs = pipes:open_specs
 placementAnchors = placement:anchors
+profileBandElevation = views:profile-band-elevation
 projectParameters = organization:project_parameters
 projectPublication = organization:project_publication
 questionsAnswers = questions:answers
@@ -389,6 +390,7 @@ views:linked_hidden_elements
 views:marker_level
 views:placements
 views:profile
+views:profile-band-elevation
 views:range_and_browser
 views:site_imagery
 views:surface_colors
@@ -583,6 +585,7 @@ views:linked_hidden_elements
 views:marker_level
 views:placements
 views:profile
+views:profile-band-elevation
 views:range_and_browser
 views:site_imagery
 views:surface_colors

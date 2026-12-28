@@ -1,4 +1,4 @@
-import { draftingItemShown, elevationText, elementsOfKind, paperTextWidth, readableSlab, type Beam, type BimElement, type PlanGraphic, type PlanGraphicsContext, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { draftingItemShown, elevationText, elementsOfKind, paperTextWidth, readableSlab, type Beam, type BimElement, type Column, type Component, type PlanGraphic, type PlanGraphicsContext, type Slab, type Vec2, type Wall } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { beamTosMm, relativeOffsetText, structuralAnnotationOf, tosOffsetFor } from "./annotation-model";
 import { footingPlanFootprint, footingPlanOutline, footingTopMm, pedestalOutline } from "./bodies";
@@ -117,6 +117,11 @@ function clearest(el: BimElement, choices: readonly (readonly PlanGraphic[])[], 
 
 const layouts = new WeakMap<object, Map<string, KeyLayout>>();
 
+type Placed = Beam | Column | Component | Wall;
+
+const isOnLevel = (levelId: string | undefined, { placement }: Placed) =>
+  !levelId || (typeof placement === "object" && placement && "levelId" in placement ? placement.levelId : undefined) === levelId;
+
 /** Every column's and foundation's key on one level at one scale, each placed clear of the ones before it: chosen sides first, then columns, then foundations. */
 function keyLayout(ctx: PlanGraphicsContext): KeyLayout {
   const byPlan = layouts.get(ctx.elements) ?? new Map<string, KeyLayout>();
@@ -124,9 +129,9 @@ function keyLayout(ctx: PlanGraphicsContext): KeyLayout {
   const cacheKey = `${ctx.levelId}|${ctx.scale}|${unitsOf(ctx)}|${ctx.viewId ?? ""}`;
   const hit = byPlan.get(cacheKey);
   if (hit) return hit;
-  const here = (el: { readonly placement?: { readonly levelId?: string } }) => !ctx.levelId || el.placement?.levelId === ctx.levelId;
+  const here = (el: Placed) => isOnLevel(ctx.levelId, el);
   const columns = elementsOfKind(ctx.elements, "column").filter((c) => !ctx.levelId || (columnStartLevel(ctx.elements, c) ?? ctx.levelId) === ctx.levelId);
-  const foundations = elementsOfKind(ctx.elements, "component").filter((f) => (f.category === "footing" || f.category === "pile" || f.category === "pedestal") && here(f as never));
+  const foundations = elementsOfKind(ctx.elements, "component").filter((f) => (f.category === "footing" || f.category === "pile" || f.category === "pedestal") && here(f));
   const s = ctx.scale;
   const solids = [
     ...columns.map((c) => ({ id: c.id as string, quad: strip({ x: c.position.x, y: c.position.y - c.size.y / 2 }, c.size.x, c.size.y, 0) })),
@@ -423,16 +428,16 @@ function obstaclesOn(ctx: PlanGraphicsContext): readonly Box[] {
   if (hit) return hit;
   const out: Box[] = [];
   const near = (p: Vec2, half: number) => out.push({ minX: p.x - half, minY: p.y - half, maxX: p.x + half, maxY: p.y + half });
-  const here = (el: { readonly placement?: { readonly levelId?: string } }) => !ctx.levelId || el.placement?.levelId === ctx.levelId;
+  const here = (el: Placed) => isOnLevel(ctx.levelId, el);
   const line = (a: Vec2, b: Vec2) => {
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (4 * ctx.scale)));
     for (let i = 0; i <= n; i++) near(add(a, mul(sub(b, a), i / n)), 2.5 * ctx.scale);
   };
-  for (const c of elementsOfKind(ctx.elements, "column")) if (here(c as never)) near(c.position, 3 * ctx.scale);
-  for (const b of elementsOfKind(ctx.elements, "beam")) if (here(b as never)) line(b.start, b.end);
-  for (const w of elementsOfKind(ctx.elements, "wall")) if (here(w as never)) line(w.start, w.end);
+  for (const c of elementsOfKind(ctx.elements, "column")) if (here(c)) near(c.position, 3 * ctx.scale);
+  for (const b of elementsOfKind(ctx.elements, "beam")) if (here(b)) line(b.start, b.end);
+  for (const w of elementsOfKind(ctx.elements, "wall")) if (here(w)) line(w.start, w.end);
   for (const f of elementsOfKind(ctx.elements, "component")) {
-    if (f.category !== "footing" || !here(f as never)) continue;
+    if (f.category !== "footing" || !here(f)) continue;
     const pts = footingPlanOutline(f);
     if (pts) out.push(boundsOf(pts));
   }

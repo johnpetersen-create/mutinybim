@@ -1,0 +1,130 @@
+/** @jest-environment node */
+// SPDX-License-Identifier: Apache-2.0
+import { checkCostReport, costReportDigest, reconcileCostReports, type CostReport, type CostReportLine } from "../src";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+const scope = { projectId: "sample-warehouse", scopeId: "phase-1", basis: "direct-before-tax", currency: "USD" };
+const estimate = (lines: readonly CostReportLine[]): CostReport => ({ id: "detail", revision: "R5", kind: "detail_estimate", scope, lines });
+const row = (sourceLine: string, line: string, minor: number, extra: Partial<CostReportLine> = {}, category = "03"): CostReportLine =>
+  ({ category, line, sourceLine, amount: usd(minor), ...extra });
+const check = (report: CostReport, minor = 100, subtotals?: Parameters<typeof checkCostReport>[1]["subtotals"]) =>
+  checkCostReport(report, { roundingTolerance: usd(minor), ...(subtotals ? { subtotals } : {}) });
+
+it("finds no problem in a report without quantity fields, and its digest is the one it had before", () => {
+  const lines = [row("BOQ!A12", "slab", 7_622_000), row("BOQ!A13", "rebar", 1_500_000)];
+  const report = estimate(lines);
+  const result = check(report);
+  expect(result).toMatchObject({ status: "clean", findings: [], subtotals: [], checked: { lines: 2, withQuantity: 0, withRateAndQuantity: 0 } });
+  // The budget-reconciliation example's pin, fixed before the optional fields existed: an old report pins as it did.
+  const retained: CostReport = { id: "approved-budget", revision: "R2", kind: "approved_budget",
+    scope: { projectId: "sample-building", scopeId: "phase-1", basis: "direct-costs-before-tax", currency: "USD" }, lines: [
+      { category: "Shell", line: "Framing", sourceLine: "Budget!B12:F12", amount: usd(10000) },
+      { category: "Shell", line: "Lining", sourceLine: "Budget!B13:F13", amount: usd(1000) },
+      { category: "Services", line: "Equipment", sourceLine: "Budget!B17:F17", amount: usd(2000) },
+    ] };
+  expect(costReportDigest(retained)).toBe("sha256:f8c4ad76c3749f0aaebc68f126f2e6fc623c24dcc1f9406c271d0462ca0bbef6");
+  expect(check(retained).status).toBe("clean");
+});
+
+it("flags quantity times rate that differs from the amount beyond the tolerance, and accepts it inside", () => {
+  const transposed = row("BOQ!A12", "slab", 7_262_000, { quantity: 412, unit: "m3", unitRate: usd(18_500) });
+  const close = row("BOQ!A14", "topping", 50_050, { quantity: 2.5, unit: "m3", unitRate: usd(20_000) });
+  const result = check(estimate([transposed, close]));
+  expect(result.findings).toEqual([{
+    kind: "amount_mismatch", severity: "error", sourceLine: "BOQ!A12", category: "03", line: "slab",
+    expected: usd(7_622_000), stated: usd(7_262_000), difference: usd(-360_000),
+  }]);
+  expect(result.checked).toEqual({ lines: 2, withQuantity: 2, withRateAndQuantity: 2 });
+  expect(check(estimate([close]), 0).findings.map((f) => f.kind)).toEqual(["amount_mismatch"]);
+  // Without a rate the product is not checked.
+  expect(check(estimate([row("BOQ!A15", "fill", 999, { quantity: 3, unit: "m3" })])).status).toBe("clean");
+});
+
+it("names a quantity without a unit, or with a unit bim-units does not know", () => {
+  const result = check(estimate([row("r1", "a", 100, { quantity: 1 }), row("r2", "b", 2_000, { quantity: 1, unit: "cubes" }), row("r3", "c", 50_000, { quantity: 1, unit: "yd3" })]));
+  expect(result.findings).toEqual([
+    expect.objectContaining({ kind: "unit_missing", sourceLine: "r1", reason: "no_unit" }),
+    expect.objectContaining({ kind: "unit_missing", sourceLine: "r2", reason: "unknown_unit", unit: "cubes" }),
+  ]);
+});
+
+it("accepts a marked deduction and flags an unmarked negative amount or quantity", () => {
+  const result = check(estimate([
+    row("r1", "slab", 500_000),
+    row("r2", "credit-rebar", -150_000, { deduction: true }),
+    row("r3", "typo", -20_000),
+    row("r4", "returned", 1_000, { quantity: -2, unit: "ea" }),
+  ]));
+  expect(result.findings).toEqual([
+    expect.objectContaining({ kind: "negative_not_deduction", sourceLine: "r3", fields: ["amount"] }),
+    expect.objectContaining({ kind: "negative_not_deduction", sourceLine: "r4", fields: ["quantity"] }),
+  ]);
+});
+
+it("warns about a row equal to the sum of the other rows in its category and names them", () => {
+  const result = check(estimate([row("r1", "a", 1_000), row("r2", "b", 2_000), row("r9", "sub", 3_050), row("s1", "other", 3_000, {}, "05")]));
+  expect(result.findings).toEqual([{
+    kind: "possible_subtotal", severity: "warning", sourceLine: "r9", category: "03", line: "sub", matches: ["r1", "r2"], sumOfMatches: usd(3_000),
+  }]);
+  expect(result.status).toBe("findings");
+  // Two equal rows are not a subtotal of one row.
+  expect(check(estimate([row("r1", "a", 1_000), row("r2", "b", 1_000)])).status).toBe("clean");
+});
+
+it("checks printed subtotals against their rows, and keeps offsetting category errors visible under a balanced total", () => {
+  const report = estimate([row("r1", "a", 1_000), row("r2", "b", 2_000), row("s1", "c", 4_000, {}, "05"), row("s2", "d", 5_000, {}, "05")]);
+  const result = check(report, 1, [
+    { category: "03", sourceLine: "BOQ!F20", amount: usd(3_100) },
+    { category: "05", sourceLine: "BOQ!F30", amount: usd(8_900) },
+    { sourceLine: "BOQ!F40", amount: usd(12_000) },
+  ]);
+  expect(result.subtotals.map((s) => [s.sourceLine, s.status, s.computed.minor, s.difference.minor])).toEqual([
+    ["BOQ!F20", "material_difference", 3_000, 100], ["BOQ!F30", "material_difference", 9_000, -100], ["BOQ!F40", "match", 12_000, 0],
+  ]);
+  expect(result.findings.map((f) => [f.kind, f.sourceLine])).toEqual([["subtotal_mismatch", "BOQ!F20"], ["subtotal_mismatch", "BOQ!F30"]]);
+  expect(check(report, 1, [{ category: "03", sourceLine: "BOQ!F20", amount: usd(3_001) }]).subtotals[0]?.status).toBe("within_rounding");
+});
+
+it("refuses a source row used as a leaf and a subtotal, a repeated subtotal, other currencies and an unclear tolerance", () => {
+  const report = estimate([row("r1", "a", 1_000), row("r2", "b", 2_000)]);
+  expect(() => check(report, 1, [{ category: "03", sourceLine: "r2", amount: usd(3_000) }])).toThrow(/leaf row and as a printed subtotal/);
+  expect(() => check(report, 1, [{ category: "03", sourceLine: "F1", amount: usd(3_000) }, { sourceLine: "F1", amount: usd(3_000) }])).toThrow(/more than once/);
+  expect(() => check(report, 1, [{ category: "03", sourceLine: "F1", amount: usd(3_000) }, { category: "03", sourceLine: "F2", amount: usd(3_000) }])).toThrow(/one printed subtotal for 03/);
+  expect(() => check(report, 1, [{ sourceLine: "F1", amount: { minor: 3_000, currency: "EUR" } }])).toThrow(/report's currency/);
+  expect(() => check(estimate([row("r1", "a", 100, { quantity: 1, unit: "ea", unitRate: { minor: 100, currency: "EUR" } })]))).toThrow(/unit rate at r1/);
+  expect(() => checkCostReport(report, { roundingTolerance: { minor: 1, currency: "EUR" } })).toThrow(/tolerance/);
+  expect(() => check(estimate([row("r1", "a", 1), row("r1", "b", 2)]))).toThrow(/more than once/);
+});
+
+it("leaves the report unchanged and reconciliation still reads lines with quantity fields", () => {
+  const lines = [row("r1", "slab", 7_622_000, { quantity: 412, unit: "m3", unitRate: usd(18_500) }), row("r2", "credit", -150_000, { deduction: true })];
+  const detail = estimate(lines);
+  const before = JSON.stringify(detail);
+  check(detail);
+  expect(JSON.stringify(detail)).toBe(before);
+  const budget: CostReport = { ...detail, id: "approved", kind: "approved_budget", lines: [row("b1", "slab", 7_622_000), row("b2", "credit", -150_000)] };
+  const result = reconcileCostReports({ report: budget, digest: costReportDigest(budget) }, { report: detail, digest: costReportDigest(detail) }, { roundingTolerance: usd(0) });
+  expect(result.overall.netStatus).toBe("match");
+  expect(costReportDigest(detail)).not.toBe(costReportDigest(estimate([row("r1", "slab", 7_622_000), row("r2", "credit", -150_000)])));
+});
+
+it("uses decimal half-cent rounding consistently for charges and credits", () => {
+  const lines = [1, -1].map((sign) => row(String(sign), String(sign), 101 * sign,
+    { quantity: 1.005 * sign, unitRate: usd(100), unit: "m", deduction: true }));
+  expect(check(estimate(lines), 0).findings).toEqual([]);
+});
+
+it("checks a large single category without repeatedly adding its rows", () => {
+  const lines = Array.from({ length: 10_000 }, (_, i) => row(String(i), String(i), i + 1));
+  expect(check(estimate(lines), 0).findings).toEqual([]);
+});
+
+it("keeps complete subtotal evidence linear even when all 10,000 zero rows match", () => {
+  const lines = Array.from({ length: 10_000 }, (_, i) => row(`r${i}`, `item ${i}`, 0));
+  const result = check(estimate(lines), 0);
+  expect(result.counts.possible_subtotal).toBe(10_000);
+  expect(result.subtotalSources).toEqual([{ category: "03", sourceLines: lines.map((r) => r.sourceLine) }]);
+  expect(result.findings[0]).toMatchObject({ matches: { categoryIndex: 0, exclude: "r0" } });
+  expect(result.findings.at(-1)).toMatchObject({ matches: { categoryIndex: 0, exclude: "r9999" } });
+  expect(JSON.stringify(result).length).toBeLessThan(3_000_000);
+});

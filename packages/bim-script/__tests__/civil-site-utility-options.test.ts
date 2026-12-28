@@ -127,8 +127,10 @@ describe("civil.siteDiagnostics", () => {
   const cover = async (options: Options, pipes?: readonly Pipe[]) => (await run<Diagnostics>("siteDiagnostics", options, pipes)).cover_checks;
 
   it("minCoverFt decides which storm pipes are too shallow", async () => {
-    expect((await cover({})).map((c) => c.meets_min_cover)).toEqual([true, true]);
-    expect((await cover({ minCoverFt: 3 })).map((c) => c.meets_min_cover)).toEqual([false, true]);
+    expect((await cover({ minCoverFt: 2 })).map((c) => c.meets_min_cover)).toEqual([true, true]);
+    // 2.27 ft is short of the 2.5 ft it checks by default.
+    expect((await cover({})).map((c) => [c.required_cover_ft, c.meets_min_cover])).toEqual([[2.5, false], [2.5, true]]);
+    expect((await cover({ minCoverFt: 3 })).map((c) => [c.required_cover_ft, c.meets_min_cover])).toEqual([[3, false], [3, true]]);
   });
 
   it.each<[string, number, string]>([["minVerticalClearanceIn", 24, "vertical_clearance"], ["minHorizontalClearanceFt", 15, "horizontal_clearance"]])("%s decides which pipes are too close", async (option, value, kind) => {
@@ -143,9 +145,10 @@ describe("civil.siteDiagnostics", () => {
 
   it("teaches the options tested here", () => {
     expect(taught("CivilSiteDiagnosticsSpec")).toEqual(["minCoverFt", "minHorizontalClearanceFt", "minVerticalClearanceIn", "surfaceId"]);
+    expect(kitTypes().topic("CivilSiteDiagnosticsSpec", Infinity)?.declaration).toContain("Default 2.5 ft.");
   });
 
-  it("agrees with civil.siteUtilities on a storm pipe's default, own and system minimum cover", async () => {
+  it("puts a storm pipe's own and system minimum cover first, as civil.siteUtilities does", async () => {
     const storm: Pipe = { id: "storm", kind: "civil.storm", down: 2.6, from: [0, 0], to: [100, 0] };
     // The pipe has 2.27 ft. Its own minimum comes first, then its system's, then the limit given. One below zero is no minimum.
     const cases = [[{}, undefined], [{ ownCoverFt: 1 }, 1], [{ ownCoverFt: 3 }, 3], [{ systemCoverFt: 3 }, 3], [{ ownCoverFt: 1, systemCoverFt: 3 }, 1], [{ ownCoverFt: -1, systemCoverFt: 3 }, 3]] as const;
@@ -154,9 +157,9 @@ describe("civil.siteDiagnostics", () => {
       for (const limit of [undefined, 2.5]) {
         const [diagnostics] = await cover(limit === undefined ? {} : { minCoverFt: limit }, [pipe]);
         const [utilities] = (await run<Utilities>("siteUtilities", limit === undefined ? {} : { stormCover: limit }, [pipe])).pipes;
-        const required = own ?? limit ?? 2;
-        expect([diagnostics?.meets_min_cover, utilities?.meets_min_cover]).toEqual([required < 2.27, required < 2.27]);
-        expect(diagnostics?.required_cover_ft).toBe(required);
+        const required = own ?? limit ?? 2.5;
+        expect([diagnostics?.required_cover_ft, diagnostics?.meets_min_cover]).toEqual([required, required < 2.27]);
+        expect(utilities?.meets_min_cover).toBe((own ?? limit ?? 2) < 2.27);
       }
     }
   });
@@ -174,12 +177,29 @@ it.each<[string, number, Partial<Pipe>, number, number, number]>([
   ["both inverts", 1, { startInvertFt: -1.5, endInvertFt: -1.5 }, 0.83, 1.5, 38],
 ])("both reads measure cover and crossings alike with %s and the level at %d ft", async (_, levelFt, inverts, least, trench, clearIn) => {
   const pipes: Pipe[] = [{ id: "storm", kind: "civil.storm", down: 2.6, from: [0, 0], to: [100, 0], ...inverts }, { id: "water", kind: "civil.water", down: 6, from: [50, -20], to: [50, 20] }];
-  const diagnostics = await run<Diagnostics>("siteDiagnostics", {}, pipes, levelFt);
+  const diagnostics = await run<Diagnostics>("siteDiagnostics", { minCoverFt: 2 }, pipes, levelFt);
   const utilities = await run<Utilities>("siteUtilities", {}, pipes, levelFt);
   const cover = (row: Row | undefined) => [row?.min_cover_ft, row?.max_trench_ft, row?.meets_min_cover];
   expect(cover(diagnostics.cover_checks[0])).toEqual([least, trench, least >= 2]);
   expect(cover(utilities.pipes.find((row) => row.serviceKind === "civil.storm"))).toEqual([least, trench, least >= 2]);
   expect([diagnostics.crossings[0]?.vertical_clearance_in, utilities.crossings[0]?.vertical_clearance_in].map((n) => Math.round(Number(n) * 10) / 10)).toEqual([clearIn, clearIn]);
+});
+
+it("civil.groundcover's advice on a mislabeled depth works when followed", async () => {
+  const plant = (depth: unknown) => {
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Site", elevation: ft(0) });
+        const points = [[0, 0], [10, 0], [10, 10]].map(([x = 0, y = 0]) => ({ x: ft(x), y: ft(y) }));
+        Reflect.apply(civil.groundcover, civil, [ctx, { level, points, depth }]);
+      },
+    });
+    const slice = sliceModel(empty, script.manifest.reads, [], serverProtocol().features);
+    return withUpgradePolicy(() => true, () => runScript(script, { slice, values: {}, scriptHash: "sha256:civil-groundcover" }));
+  };
+  await expect(plant({ kind: "length", value: 150, unit: "mm" })).rejects.toThrow(/extra unit field\. Use units\.mm\(…\) for millimeters\.$/);
+  await expect(plant(units.mm(150))).resolves.toBeDefined();
 });
 
 it.each<Helper>(["siteUtilities", "siteDiagnostics"])("civil.%s says when the surface isn't there, and ignores an option set to undefined", async (helper) => {
@@ -200,11 +220,11 @@ it.each<[Helper, readonly string[], readonly string[], string]>([
   ["siteUtilities", ["waterCover", "sewerCover", "stormCover", "dryCover"], ["minHorizontalSep"], "minVerticalSep"],
   ["siteDiagnostics", ["minCoverFt"], ["minHorizontalClearanceFt"], "minVerticalClearanceIn"],
 ])("civil.%s refuses a limit over 1,000,000 mm, naming the option and the most it takes", async (helper, covers, distances, height) => {
-  const tooMuch = (option: string, unit: string) => new RegExp(`${option}:? can't be more than ${unit}\\.`);
+  const tooMuch = (option: string, unit: string) => new RegExp(`${option}(:| is) over the limit of 1,000,000 mm\\. Try ${unit} or less\\.`);
   for (const option of covers) await expect(run(helper, { [option]: Number.MAX_VALUE })).rejects.toThrow(tooMuch(option, "3,280.8 ft"));
   for (const option of [...covers, ...distances]) {
     await expect(run(helper, { [option]: 3281 })).rejects.toThrow(tooMuch(option, "3,280.8 ft"));
-    await expect(run(helper, { [option]: 3280.8 })).resolves.toBeDefined();
+    for (const taken of [3280.8, 3280.83]) await expect(run(helper, { [option]: taken })).resolves.toBeDefined();
   }
   await expect(run(helper, { [height]: 39_371 })).rejects.toThrow(tooMuch(height, "39,370 in"));
   await expect(run(helper, { [height]: 39_370 })).resolves.toBeDefined();
@@ -213,6 +233,6 @@ it.each<[Helper, readonly string[], readonly string[], string]>([
 
 it("civil.siteUtilities names the option and the most it takes when a length overflows on its way to feet or inches", async () => {
   for (const [option, most] of [["waterCover", "3,280.8 ft"], ["minHorizontalSep", "3,280.8 ft"], ["minVerticalSep", "39,370 in"]] as const) {
-    await expect(run("siteUtilities", { [option]: units.m(Number.MAX_VALUE) })).rejects.toThrow(`${option} can't be more than ${most}.`);
+    await expect(run("siteUtilities", { [option]: units.m(Number.MAX_VALUE) })).rejects.toThrow(`${option} is over the limit of 1,000,000 mm. Try ${most} or less.`);
   }
 });

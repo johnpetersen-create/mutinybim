@@ -2,8 +2,10 @@
 import { takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
+import { CSV_FILL_GROUP } from "./showcase-csv-fill";
 import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
+import { WALL_COPY_GROUP } from "./showcase-wall-copy";
 import { WALL_FRAMING_GROUP } from "./showcase-wall-framing";
 import { WOOD_DESIGN_GROUP } from "./showcase-wood-design";
 import { FLOOR_FRAMING_GROUP } from "./showcase-floor-framing";
@@ -85,6 +87,7 @@ import { EXCLUDE_GENERIC_IMPORT_STUDY } from "./showcase-generic-import-category
 import { BUILDING_STARTER_GROUP } from "./showcase-building-starter";
 import { PLAN_READ_GROUP } from "./showcase-plan-read";
 import { DOOR_CLEARANCE_GROUP } from "./showcase-door-clearance";
+import { GATE_COMPARE_GROUP } from "./showcase-gate-compare";
 
 export const SEAM_REVIEW_GROUP = "group-a103-seam";
 export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
@@ -101,6 +104,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     ...COMPLEX_FRAMING_GROUPS,
     SERVICE_NETWORKS_GROUP,
     WALL_FRAMING_GROUP,
+    WALL_COPY_GROUP,
     WOOD_DESIGN_GROUP,
     FLOOR_FRAMING_GROUP,
     ROOF_FRAMING_GROUP,
@@ -148,6 +152,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
   value: [
     WALL_DEVICE_TRIAL_GROUP,
     PONDING_GROUP,
+    CSV_FILL_GROUP,
     DEFAULT_CROP_GROUP,
     FURNITURE_PLANS_GROUP,
     CEILING_PLAN_HEADERS_GROUP,
@@ -193,6 +198,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     SHOWCASE_INSIDE.group,
     HOLLOW_METAL_GROUP,
     HOLLOW_METAL_HOLE_GROUP,
+    GATE_COMPARE_GROUP,
   ],
 } as const;
 

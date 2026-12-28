@@ -31,7 +31,7 @@ Each one starts again from the door wired right.
 | 7 | Left-hand set ordered for a right-hand door | handing doesn't match (warning) |
 | 8 | Flush bolts on a single leaf | pair hardware on a single leaf (warning) |
 | 9 | The door becomes a pair, and its set has no pair hardware | pair door without pair hardware (warning) |
-| 10 | Rating typed "45-minute" | rating doesn't read as a time (warning) |
+| 10 | Rating typed "45 mn" | rating doesn't read as a time (warning) |
 | 11 | Wall changed to 3-hour, and the table has no row for it | rating not checked, with the reason (info) |
 | 12 | People leave the other way, so the door swings against egress | exit door swings against egress (error) |
 | 13 | The room grows to 150 people, too many for one 900 mm leaf | exit door too narrow (error) |

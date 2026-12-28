@@ -64,4 +64,4 @@ function checkLocks(base: Readonly<Record<string, BimElement>>, working: Readonl
 
 registerEditHook("element-locks", (base, working, touchedIds) => {
   checkLocks(base.elements, working, touchedIds);
-});
+}, "check");

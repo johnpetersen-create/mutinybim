@@ -15,7 +15,7 @@ import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, typ
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec } from "./kit-roads";
-import { markSafetyZone, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
+import { markSafetyZone, safetyZoneSeries, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -1221,7 +1221,15 @@ export const civil = {
   safetyZones(ctx: ScriptContext, spec: SafetyZonesSpec = {}): SafetyZoneSet {
     return safetyZones(ctx, spec);
   },
-  /** Mark zones, spaces or slabs as site safety zones, with an optional time window. A different kind or window already stored is refused unless `replace: true`. */
+  /**
+   * The site safety zones in force period by period, as the 4D schedule plans them: a new period each day a
+   * zone's window opens or closes or a construction stage is planned to start or finish. Each period lists the
+   * stages on site and the zones in force; give a period to `documents.exportModel` as `zones` for its file.
+   */
+  safetyZoneSeries(ctx: ScriptContext, spec: SafetyZoneSeriesSpec = {}): SafetyZoneSeries {
+    return safetyZoneSeries(ctx, spec);
+  },
+  /** Mark zones, spaces or slabs as site safety zones, with an optional time window or a construction stage to follow. A different kind, window or stage already stored is refused unless `replace: true`. */
   markSafetyZone(ctx: ScriptContext, spec: MarkSafetyZoneSpec): readonly string[] {
     return markSafetyZone(ctx, spec);
   },

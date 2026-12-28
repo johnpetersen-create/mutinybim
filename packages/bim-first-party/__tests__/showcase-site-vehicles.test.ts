@@ -39,7 +39,10 @@ it.each(MACHINES)("%s stays within what one machine may add to the sheet", (id) 
 });
 
 it("prints the whole sheet in under 1.5 MB, and leaves the detail to the view people walk in", () => {
-  expect(sceneToSvg(buildSheetSceneFor(model, "sheet-g446-site-vehicles", { projectName: "Showcase" })).length).toBeLessThan(1_500_000);
+  const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-g446-site-vehicles", { projectName: "Showcase" }));
+  expect(svg.length).toBeLessThan(1_500_000);
+  expect(svg.replace(/\u00a0/g, " ")).toContain("Run check-scissor-lift to replay.");
+  for (const outcome of ["CLEAR", "BLOCKED"]) expect(svg).toContain(outcome);
   expect(drawn(buildViewScene(model, "view-g446-site-vehicles-3d").scene.primitives)).toBeGreaterThan(2 * drawn(buildViewScene(model, PRINTED).scene.primitives));
 });
 

@@ -611,7 +611,7 @@ function metricSourceValue(key: string, value: number): string {
   const property = STEEL_PROPERTY_BY_KEY.get(key);
   if (!property) throw new Error(`Unknown synthetic example property ${key}.`);
   const metricValue = property.metric
-    ? convert(value, property.unit as never, property.metric.unit as never) / property.metric.scale
+    ? convert(value, property.unit, property.metric.unit) / property.metric.scale
     : convert(value, "plf", "N/m") / 9.80665;
   return Number(metricValue.toPrecision(3)).toString();
 }

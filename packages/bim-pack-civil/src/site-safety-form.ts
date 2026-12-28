@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   describeLayoutBasis, formScheduleSupport, layoutBasisOf, layoutCoordinateText, layoutPointToSite,
-  readSiteZones, siteZoneCentre, type FormScheduleDef, type FormTemplate, type SiteZoneFeature,
+  readSiteZones, siteZoneCentre, siteZoneSeries, type FormScheduleDef, type FormTemplate, type SiteZoneFeature,
 } from "@permitzip/bim-kernel";
 
 /**
@@ -53,5 +53,58 @@ export const SITE_SAFETY_ZONES_FORM: FormScheduleDef = {
     const form = formScheduleSupport.listForm(model, def, rows);
     const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
     return { ...form, title: `${form.title} (${found.basis.linearUnit}, elevations ${found.basis.verticalDatum ?? "from the project base point"})`, footer: `${describeLayoutBasis(found.basis)}.${notSent}` };
+  },
+};
+
+/**
+ * C-129: the same zones period by period, as the 4D schedule plans them. A row
+ * is a stretch of days with the same zones in force and the same construction
+ * stages on site; it names what starts and what ends against the row above, so
+ * a site manager can see which zone file the tracking system should hold on a
+ * given day. Read from the model on every redraw: move a stage's planned dates
+ * and the zones that follow it move with them.
+ */
+const seriesTemplate: FormTemplate = {
+  name: "Site safety zones by period", title: "Site safety zones by period", header: { columns: 1, fields: [] }, notes: [],
+  body: { layout: "rows", columns: [
+    { heading: "FROM", value: "{from}", widthMm: 24 },
+    { heading: "UNTIL", value: "{until}", widthMm: 24 },
+    { heading: "STAGES ON SITE", value: "{stages}", widthMm: 80 },
+    { heading: "IN FORCE", value: "{count}", widthMm: 18, align: "right" },
+    { heading: "STARTS", value: "{starts}", widthMm: 63 },
+    { heading: "ENDS", value: "{ends}", widthMm: 63 },
+  ] },
+};
+
+export const SITE_SAFETY_ZONE_SERIES_FORM: FormScheduleDef = {
+  kind: "civil.site_safety_zone_series", label: seriesTemplate.name, template: seriesTemplate,
+  readOnlyHint: "Give a zone a window or a construction stage to follow (civil.markSafetyZone), or move the stage's planned dates.",
+  evaluate(model, def) {
+    const problem = (reason: string) => formScheduleSupport.empty(def, "SITE SAFETY ZONES BY PERIOD", reason);
+    const { features, skipped } = readSiteZones(model);
+    if (features.length === 0) return problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone.");
+    const periods = siteZoneSeries(model, features);
+    if (periods.length === 0) return problem("No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.");
+    const names = new Map(features.map((f) => [f.id, f.name]));
+    const list = (ids: readonly string[]) => (ids.length ? ids.map((id) => names.get(id) ?? id).join("; ") : "—");
+    let before: readonly string[] = [];
+    const rows = periods.map((p) => {
+      const now = new Set(p.featureIds);
+      const was = new Set(before);
+      const cells: Readonly<Record<string, string>> = {
+        from: p.from ?? "START", until: p.until ?? "ON",
+        stages: p.stages.length ? p.stages.map((st) => st.name).join("; ") : "NONE",
+        count: String(p.featureIds.length),
+        starts: list(p.featureIds.filter((id) => !was.has(id))),
+        ends: list(before.filter((id) => !now.has(id))),
+      };
+      before = p.featureIds;
+      return { ids: features.filter((f) => now.has(f.id)).flatMap((f) => f.sourceIds), value: (key: string) => cells[key] ?? "" };
+    });
+    const form = formScheduleSupport.listForm(model, def, rows);
+    const found = layoutBasisOf(model);
+    const basis = "problem" in found ? `No zone file can be written yet: ${found.problem}` : `${describeLayoutBasis(found.basis)}.`;
+    const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
+    return { ...form, footer: `Planned dates only, never what was built. ${basis}${notSent}` };
   },
 };

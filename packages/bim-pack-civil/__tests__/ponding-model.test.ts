@@ -183,6 +183,21 @@ describe("native model ponding integration", () => {
     expect(holed.result.pockets[0]?.classification).toBe("ponding");
     expect(holed.result.excludedChecks.join(" ")).toMatch(/unsupported holes/);
   });
+  it("exposes complete covering-basin IDs through the model reader without changing its representative", () => {
+    const large = Object.assign(basin(), { id: asElementId("z-basin") });
+    const small = { ...basin(), id: asElementId("a-basin"), outline: [{ x: -1, y: -1 }, { x: 2001, y: -1 }, { x: 2001, y: 2001 }, { x: -1, y: 2001 }] } as BimElement;
+    for (const elements of [{ yard, ...record(large), ...record(small) }, { yard, ...record(small), ...record(large) }]) {
+      const p = readSurfacePonding(elements)[0]?.result.pockets[0];
+      expect(p).toMatchObject({ classification: "intended-basin", basinId: "a-basin", coveringBasinIds: ["a-basin", "z-basin"], volumeMm3: 400000000 });
+      expect(Object.isFrozen(p?.coveringBasinIds)).toBe(true);
+      expect(pondingFindings(elements)).toHaveLength(0);
+    }
+    const saved = freezeElements({ yard, ...record(small), ...record(large) }), next = draftElements(saved);
+    delete next[small.id];
+    const p = readSurfacePonding(freezeElements(next))[0]?.result.pockets[0];
+    expect(p).toMatchObject({ basinId: "z-basin", coveringBasinIds: ["z-basin"], volumeMm3: 400000000 });
+    expect(readSurfacePonding(saved)[0]?.result.pockets[0]).toMatchObject({ coveringBasinIds: ["a-basin", "z-basin"] });
+  });
   it("ignores saved soft-deleted inlets, basins and proposed surfaces", () => {
     const deleted = (el: BimElement) => ({ ...el, deleted: true }) as BimElement;
     const drain = inlet(0), storage = basin();

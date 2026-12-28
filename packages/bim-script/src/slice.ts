@@ -8,6 +8,8 @@ import { sliceBranchQuestionsSchema, type SliceBranchQuestions } from "./branch-
 import { builtinCalcRegistry, type CalcInfo } from "@permitzip/bim-calc";
 import {
   COMPARE_TO_BASE_CATEGORIES,
+  modelDiffElementCounts, type ModelDiffElementCounts, type ModelDiffKindCounts,
+  VERSION_DELTA_MAX_KINDS, VERSION_DELTA_MAX_KIND_LENGTH,
   type CompareToBaseReview,
   isProjectAssetRecord,
   audienceWithheld as withheldFor,
@@ -280,6 +282,10 @@ export interface ScriptSavedVersion {
   readonly revision: number;
 }
 
+/** Elements of one kind added, modified and removed between two saved versions. */
+export type ScriptVersionKindCounts = ModelDiffKindCounts;
+export type ScriptVersionElementCounts = ModelDiffElementCounts;
+
 /**
  * What `reads.versionDelta` gives a run: the saved versions it resolved, how
  * many elements changed between them, one quantity line per measure and group
@@ -292,6 +298,7 @@ export type ScriptVersionDelta =
       readonly from: ScriptSavedVersion;
       readonly to: ScriptSavedVersion;
       readonly changedCount: number;
+      readonly elements: ScriptVersionElementCounts;
       readonly lines: readonly QuantityDeltaEvidence[];
       readonly digest: string;
     }
@@ -485,6 +492,9 @@ const linkedSurfaceSourceSchema = z.object({
   storeys: z.array(z.object({ name: z.string().max(200), elevationMm: z.number().finite() })).max(500).optional(),
 });
 
+/** Most kinds a slice counts for `reads.versionDelta`: more kinds than a model has. */
+export const MAX_SLICE_VERSION_DELTA_KINDS = VERSION_DELTA_MAX_KINDS;
+
 /** Most quantity lines a slice carries for `reads.versionDelta`; the host refuses more in words before it builds the slice. */
 export const MAX_SLICE_VERSION_DELTA_LINES = 5000;
 const stageAtStageSchema = z.object({
@@ -578,9 +588,25 @@ export const modelSliceSchema = z.object({
       from: savedVersionSchema,
       to: savedVersionSchema,
       changedCount: z.number().int().min(0),
+      elements: z.looseObject({
+        added: z.number().int().min(0),
+        modified: z.number().int().min(0),
+        removed: z.number().int().min(0),
+        byKind: z.array(z.looseObject({
+          kind: z.string().min(1).max(VERSION_DELTA_MAX_KIND_LENGTH),
+          added: z.number().int().min(0),
+          modified: z.number().int().min(0),
+          removed: z.number().int().min(0),
+        })).max(MAX_SLICE_VERSION_DELTA_KINDS),
+      }),
       lines: z.array(z.custom<QuantityDeltaEvidence>((v) => typeof v === "object" && v !== null && typeof (v as { measure?: unknown }).measure === "string" && typeof (v as { delta?: unknown }).delta === "number")).max(MAX_SLICE_VERSION_DELTA_LINES),
       digest: z.string().min(1).max(200),
-    }),
+    }).refine(({ elements, changedCount }) => {
+      const { added, modified, removed } = modelDiffElementCounts(elements.byKind);
+      return added === elements.added && modified === elements.modified && removed === elements.removed
+        && added + modified + removed <= changedCount
+        && new Set(elements.byKind.map(row => row.kind)).size === elements.byKind.length;
+    }, "Inconsistent saved-version element counts"),
     z.object({ refused: z.string().min(1).max(2000) }),
   ]).optional(),
   stageAt: z.union([

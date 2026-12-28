@@ -5247,6 +5247,73 @@ export default defineScript({
 });
 ```
 
+## Copy a wall with its door and window to another level
+
+Draws a 24 ft wall on Level 1 with a door and two windows, then copies the wall, the door and the first window to Level 2 in one edit with building.copyToLevels: the copy keeps the wall's plan line, type and height above its level, each opening keeps its station along the wall and its sill, ids and marks follow the level token (w-1c-north-1 to w-2c-north-1, 1C-D1 to 2C-D1), and leftBehind names the second window, left out on purpose.
+
+Run it: `npm run example -- copy-wall-to-typical-floor`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/copy-wall-to-typical-floor.ts`](../../packages/bim-script/examples/copy-wall-to-typical-floor.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Typical floors for walls (#2325): copy one straight wall, its door and one
+ * of its two windows from Level 1 to Level 2 in one edit with
+ * `building.copyToLevels`.
+ *
+ * Demonstrates:
+ * - a wall and the openings named beside it in `ids` copying together: the
+ *   copy keeps the wall's plan line, type, thickness and height above its own
+ *   level;
+ * - each chosen door or window keeping its station along the wall and its
+ *   sill (`copies[0].openings`);
+ * - ids following the level token (`w-1c-north-1` → `w-2c-north-1`) and marks
+ *   renumbered the same way (`1C-D1` → `2C-D1`);
+ * - `leftBehind` listing what stays with the source and why: here the second
+ *   window, left out on purpose.
+ *
+ * Refused in words: a wall that isn't straight or has an attached top, a wall
+ * or opening with a phase or construction stage, a linked copy, a door or
+ * window without its wall, and a wall already on the same line upstairs.
+ *
+ * Run it: `npm run example -- copy-wall-to-typical-floor`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// An isolated demonstration area, away from the building and other Showcase units.
+const at = (x: number, y: number) => ({ x: ft(1300 + x), y: ft(1300 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "element_type", "drawing_item"] },
+  parameters: {},
+  notes: { publicNote: "Copy wall 1C-N with its door and first window to Level 2; the second window stays on Level 1." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+
+    // 1. On Level 1: a 24 ft wall with a door and two windows.
+    const wall = building.wall(ctx, { id: "w-1c-north", level: l1, from: at(0, 0), to: at(24, 0), thickness: units.in(8), height: ft(10), label: "1C-N" });
+    const door = building.door(ctx, { id: "d-1c-1", wall, along: ft(4), width: units.in(36), height: units.in(84), mark: "1C-D1" });
+    const window = building.window(ctx, { id: "win-1c-1", wall, along: ft(12), width: units.in(48), height: units.in(48), sill: ft(3), mark: "1C-W1" });
+    building.window(ctx, { id: "win-1c-2", wall, along: ft(20), width: units.in(36), height: units.in(48), sill: ft(3), mark: "1C-W2" });
+
+    // 2. Copy the wall, the door and the first window to Level 2. The second window is left out on purpose.
+    const copy = building.copyToLevels(ctx, { ids: [wall, door, window], levels: [l2], fromToken: "1c", marks: "renumber" });
+    const up = copy.copies[0];
+
+    ctx.report("copied", {
+      from: copy.sourceLevelName,
+      to: up?.levelName,
+      ids: up?.ids,
+      openings: up?.openings.map((o) => `${o.copyId} in ${o.hostId}: station ${o.stationMm} mm, sill ${o.sillMm} mm`),
+    });
+    ctx.report("left behind", copy.leftBehind.map((l) => `${l.id} (${l.kind}): ${l.reason}`));
+    ctx.label(`Copied wall 1C-N with ${up?.openings.length ?? 0} openings to ${up?.levelName ?? "Level 2"}; left ${copy.leftBehind.length} behind`);
+  },
+});
+```
+
 ## Check area by level
 
 Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.
@@ -5269,6 +5336,57 @@ export default defineScript({
       { levelId: "mezz", role: "mezzanine", slabIds: ["mezz-slab"], roomIds: [] },
       { levelId: "setback", role: "setback", slabIds: ["setback-slab"], roomIds: [] },
     ] }));
+  },
+});
+```
+
+## Check room coverage on slabs of any outline
+
+Reads unclaimed and overlapping room area on three sample slabs: an L-shaped slab less its stair opening (62 m² net, 4 m² unclaimed, 8 m² claimed twice, the notch room off the slab), a slab with a diagonal edge (92 m², 16 m² unclaimed, 2 m² claimed twice) and a slab sloped 3 in 4 (50 m² in plan, 62.5 m² on its face). With showcase on it reads the saved Level 2 slab, its openings and the four Level 2 spaces on G-468, without editing.
+
+Run it: `npm run example -- floor-room-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/floor-room-coverage.ts`](../../packages/bim-script/examples/floor-room-coverage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Which part of a slab no room claims, and where rooms overlap, on slabs that are not boxes:
+// an L-shaped slab with a stair opening, a slab with a diagonal edge and a sloped slab.
+// Set showcase to true to read the saved Level 2 slab, its openings and the four Level 2 spaces on G-468 without editing.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ring = (points: readonly (readonly [number, number])[]) => points.map(([x, y]) => ({ x: units.mm(x), y: units.mm(y) }));
+const rect = (x0: number, x1: number, y0: number, y1: number) => ring([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", label: "Read the Showcase Level 2 slab without edits", default: false } },
+  run(ctx, { showcase }) {
+    ctx.label("Check room coverage on slabs of any outline");
+    if (showcase) {
+      ctx.report("Level 2 slab, its openings and four spaces", building.floorRoomCoverage(ctx, "slab-l2-main", ["sp-201", "sp-202", "sp-203", "sp-204"]));
+      return;
+    }
+    ctx.note({ publicNote: "Build three sample slabs and their rooms, then read each slab's room coverage." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const t = units.mm(200);
+    // 64 m² L-shaped slab less a 2 m² stair opening. The notch room sits off the slab.
+    const lSlab = building.floor(ctx, { level, thickness: t, points: ring([[0, 0], [10000, 0], [10000, 4000], [6000, 4000], [6000, 8000], [0, 8000]]),
+      holes: [rect(1000, 3000, 5000, 6000)] });
+    const office = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000, 0, 8000) });
+    const studio = building.room(ctx, { level, name: "Studio", number: "102", outline: rect(4000, 9000, 0, 4000) });
+    const notch = building.room(ctx, { level, name: "Terrace", number: "103", outline: rect(7000, 9000, 5000, 7000) });
+    ctx.report("L-shaped slab with a stair opening", building.floorRoomCoverage(ctx, lSlab, [office, studio, notch]));
+
+    // 92 m² slab with one diagonal edge. The bay is cut by it; the corner room is a triangle.
+    const diagonal = building.floor(ctx, { level, thickness: t, points: ring([[20000, 0], [30000, 0], [30000, 6000], [26000, 10000], [20000, 10000]]) });
+    const corner = building.room(ctx, { level, name: "Corner", number: "104", outline: ring([[20000, 0], [30000, 0], [20000, 10000]]) });
+    const bay = building.room(ctx, { level, name: "Bay", number: "105", outline: rect(24000, 30000, 4000, 10000) });
+    ctx.report("Slab with a diagonal edge", building.floorRoomCoverage(ctx, diagonal, [corner, bay]));
+
+    // 50 m² in plan, rising 3 in 4: every area is 1.25 times larger on the slab face.
+    const ramp = building.floor(ctx, { level, thickness: t, points: rect(40000, 50000, 0, 5000), slope: { directionDeg: 0, pitch: 0.75 } });
+    const landing = building.room(ctx, { level, name: "Ramp room", number: "106", outline: rect(40000, 46000, 0, 5000) });
+    ctx.report("Sloped slab", building.floorRoomCoverage(ctx, ramp, [landing]));
   },
 });
 ```
@@ -10344,6 +10462,88 @@ export default defineScript({
 });
 ```
 
+## Schedule cells from a pasted CSV
+
+Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.
+
+Run it: `npm run example -- schedule-csv-handoff`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-csv-handoff.ts`](../../packages/bim-script/examples/schedule-csv-handoff.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Fill schedule cells from a pasted CSV, matched by mark (#2320).
+ *
+ * A supplier's follow-up list arrives as a spreadsheet. Paste it as text
+ * (scripts can't read files) and give documents.editScheduleCells:
+ *
+ * - `match`: the CSV heading that holds each line's key and the schedule
+ *   column it must equal exactly.
+ * - `columns`: CSV heading → schedule column. A length needs a unit, from
+ *   `unit` or from another CSV column per line (`unitFrom`). A bare number
+ *   is refused, never assumed.
+ * - `apply`: the lines to write, by line number in the file (the heading is
+ *   line 1). Every other line is only reported.
+ *
+ * `result.csv.lines` says what each line did: applied, not_selected,
+ * blank_key, duplicate_key, no_row, several_rows, invalid or
+ * nothing_to_apply. The text is read strictly and never run as a formula.
+ *
+ * On Showcase it fills sheet G-467's schedule, where the first CSV left
+ * CSV-2's length blank and CSV-4 on two lines. On a new model it first places
+ * four markers and their schedule.
+ * Run it: `npm run example -- schedule-csv-handoff --showcase`.
+ */
+import { building, defineScript, documents, parts, units } from "@permitzip/bim-script";
+
+const SHOWCASE_SCHEDULE = "view-sched-g467-csv-fill";
+
+/** The supplier's follow-up: two lines chosen, the third only reported. */
+const csv = [
+  "Mark,Length,Unit,Note",
+  "CSV-2,1.8,m,Measured on second visit",
+  "CSV-4,126,in,Duplicate resolved",
+  "CSV-1,9,m,Not chosen",
+].join("\n");
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark. Values are supplied, not measured." });
+    let schedule = SHOWCASE_SCHEDULE;
+    if (!ctx.model.find(SHOWCASE_SCHEDULE)) {
+      // A new model: four proof markers with a run length and a note, listed by mark.
+      const marker = parts.part("CSV fill equipment marker", { type: "CSV equipment marker", category: "generic" });
+      marker.box({ length: units.mm(600), width: units.mm(600), height: units.mm(200) });
+      marker.instanceParam("run_length", { label: "Run length", kind: "length", min: 0 });
+      marker.instanceParam("supplier_note", { label: "Supplier note", kind: "text" });
+      const typeId = "example.csv-fill.marker";
+      ctx.edit({ type: "save_part_types", label: "CSV equipment marker", types: [{ typeId, definition: marker.build() }] });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      ["csv-1", "csv-2", "csv-3", "csv-4"].forEach((partId, i) => ctx.edit({
+        // Kernel commands take plain millimetres.
+        type: "place_part", partId, typeId, levelId: level, position: { x: 3_000 + i * 3_000, y: 3_000 }, mark: partId.toUpperCase(),
+      }));
+      schedule = documents.schedule(ctx, {
+        id: "sched-csv-fill-markers", name: "Equipment From The Supplier's CSV",
+        classes: ["gen.generic_model"], columns: ["mark", "run_length", "supplier_note"],
+        filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
+      });
+    }
+    const result = documents.editScheduleCells(ctx, schedule, {
+      csv,
+      match: { csv: "Mark", column: "mark" },
+      columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+      apply: [2, 3],
+    });
+    ctx.report("Lines", result.csv?.lines.map((l) => `${l.line} ${l.key}: ${l.status}`));
+    ctx.report("Counts", result.csv?.counts);
+    ctx.label(`${result.edited} CSV lines filled from the supplier's list`);
+  },
+});
+```
+
 ## Live drawing index by discipline
 
 A cover sheet with a live list of the model's sheets, in the order the set prints (`set_order`), under a heading for each discipline. The titles and numbers line up on the left (`align` on a column, or the `align_column` step on a schedule that exists); a column without it prints centered. The setting works on every schedule.
@@ -13490,6 +13690,47 @@ export default defineScript({
 });
 ```
 
+## Replay a changing-articulation yard vehicle beside two posts
+
+G-473 depicts the declared chassis rectangles and alternate posts. Independently checks a clear route and an interior rear-body strike even though both parked ends clear. Reports the actual checked prefix and contact, with separate steady turning requirement. Changes nothing.
+
+Run it: `npm run example -- check-articulated-yard --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/check-articulated-yard.ts`](../../packages/bim-script/examples/check-articulated-yard.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** G-473: caller-declared rectangles, not inferred model clearance. */
+import { checks, defineScript, type ArticulatedYardInput } from "@permitzip/bim-script";
+
+const chassis = {
+  frontMm: 600, rearMm: 900, front: [140, 950, -150, 150], rear: [-1160, -160, -155, 155],
+  limitMrad: 600, maxDiameterMm: 6000, budget: 256,
+  legs: [
+    { ms: 1500, mrad: [0, 600, 600], mmPerSec: [350, 900, 750] },
+    { ms: 2000, mrad: [600, 600, 600], mmPerSec: [750, 800, 650] },
+    { ms: 1500, mrad: [600, 50, -350], mmPerSec: [650, 450, 0] },
+    { ms: 1000, mrad: [-350, -200, 0], mmPerSec: [0, -600, -450] },
+  ], posts: [],
+} satisfies ArticulatedYardInput;
+export const ARTICULATED_YARD_CASES = [
+  { label: "Left: remote bollard", input: { ...chassis, posts: [{ id: "remote", rect: [-820, -780, 580, 620] }] } },
+  { label: "Right: rear sweep bollard", input: { ...chassis, posts: [{ id: "strike", rect: [-700, -660, -220, -180] }] } },
+] as const satisfies readonly { label: string; input: ArticulatedYardInput }[];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Replay changing articulation in the declared yard." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    for (const { label, input } of ARTICULATED_YARD_CASES) {
+      const { witness } = await checks.articulatedYard(input);
+      const { check } = await checks.articulatedYard(input, { witness });
+      ctx.report(label, check);
+    }
+  },
+});
+```
+
 ## Check a spring return and its crank pin
 
 On G-454, compare two proposed spring-return mechanisms for a lever. Reports the difference between a closed slot and one too short to hold its pin. Changes nothing.
@@ -13516,6 +13757,78 @@ export default defineScript({
       const { witness } = await checks.heldTrack(slot);
       const { check } = await checks.heldTrack(slot, { witness });
       ctx.report("Slot half-length " + slotHalfLengthMm + " mm", check.ok ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+## Check a scissor lift through its full angle range
+
+Replays the three declarations printed on G-446. A 200 mm minimum ram length works. A 400 mm minimum fails between the endpoints. A beam moved over the platform blocks the deck. These synthetic sections do not measure the playable lift or certify capacity.
+
+Run it: `npm run example -- check-scissor-lift`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-scissor-lift.ts`](../../packages/bim-script/examples/check-scissor-lift.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** A synthetic section on G-446. These checks do not measure the playable lift. */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check the platform and ram of a declared scissor lift." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const rad = (degrees: number) => units.in_(units.of("angle", degrees, "deg"), "rad");
+    // With a 400 mm minimum the ram fits at both endpoints but is too short near 45 degrees.
+    for (const [label, minLength, beamX] of [
+      ["200 mm minimum", 0.2, 0.8],
+      ["400 mm minimum", 0.4, 0.8],
+      ["Beam over deck", 0.2, 0.2],
+    ] as const) {
+      const input = {
+        stages: 1, armLengthM: 1, baseHeightM: 0, deckOffsetM: 0, atM: 0, angleRad: [rad(20), rad(70)],
+        ram: { baseM: [0.5, 0.5], alongM: 1, offM: 0, lengthM: [minLength, 1] },
+        deck: [{ id: "deck", centerM: [0, 0], halfM: [0.5, 0.05] }],
+        obstacles: [{ id: "beam", centerM: [beamX, 0.8], halfM: [0.1, 0.05] }],
+      } as const;
+      const { witness } = await checks.scissorLift(input);
+      const { check } = await checks.scissorLift(input, { witness });
+      ctx.report(label, check.status === "ok" ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+## Check a spring against a deck opening moment
+
+Replays the synthetic G-446 spring check. At 60 degrees a 110 N.m preload and 100 N.m per radian stiffness leave enough moment for a 5 N.m margin but too little for 6 N.m. No vehicle loads or moving hardware are inferred.
+
+Run it: `npm run example -- check-moment-balance`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-moment-balance.ts`](../../packages/bim-script/examples/check-moment-balance.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Static moment at a hinged deck. The lip is held at a declared relative angle. */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare opening moment margins for a hinged deck with a spring." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const angle = units.in_(units.of("angle", 60, "deg"), "rad");
+    for (const limitNm of [5, 6]) {
+      // Isolate the spring by declaring no external load. Its stiffness is 100 N·m per radian.
+      const input = {
+        deckAngleRad: [angle, angle], lipAngleRad: [0, 0], lipDirection: "up",
+        deckLengthM: 1, deckComM: 0.5, lipComM: 0.2, payloadOffsetM: 0.75,
+        deckWeightN: [0, 0], lipWeightN: [0, 0], payloadN: [0, 0],
+        preloadNm: [110, 110], stiffnessNmPerRad: [100, 100], resistanceNm: [0, 0], limitNm, maxDepth: 5,
+      } as const;
+      const { witness } = await checks.momentBalance(input);
+      const { check } = await checks.momentBalance(input, { witness });
+      ctx.report("Margin of " + limitNm + " N.m", check.status === "ok" ? check.verdict : check.reason);
     }
   },
 });
@@ -18615,6 +18928,54 @@ export default defineScript({
 });
 ```
 
+## Compare the design record with the as-built, gate to gate
+
+Reads two existing gates without freezing a stage or changing the project. Compares the design record and as-built on Showcase G-963, or the first and last gates in another model. Reports the quantity changes and the live block definition.
+
+Run it: `npm run example -- gate-compare`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/gate-compare.ts`](../../packages/bim-script/examples/gate-compare.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare two existing frozen gates without editing the project (#2261).
+ *
+ * On Showcase, G-963 compares the site office as drawn and as built.
+ * Elsewhere this report compares the first and last frozen gates. It needs
+ * at least two. No stage is frozen or advanced, no sheet is added and the
+ * lineage on each gate is a recorded label. It does not create a project copy.
+ *
+ * Run it with npm run example -- gate-compare or on Showcase.
+ */
+import { cost, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Compare two frozen gates");
+    const gates = cost.gates(ctx);
+    ctx.report("Gates", gates.map((g) => ({ id: g.id, label: g.label, stage: g.stageId, copy: g.lineageId, frozenAt: g.frozenAt, frozenBy: g.frozenBy, intact: g.intact })));
+    const design = gates.find((g) => g.id === "gate-g963-design-record");
+    const built = gates.find((g) => g.id === "gate-g963-as-built");
+    const from = design && built ? design : gates[0];
+    const to = design && built ? built : gates[gates.length - 1];
+    if (!from || !to || from.id === to.id) {
+      ctx.report("Gate comparison", "Open a project with two frozen gates or use Showcase sheet G-963.");
+      return;
+    }
+    const ids = { from: from.id, to: to.id };
+    const cmp = cost.compareGates(ctx, ids);
+    ctx.report("Gate comparison", {
+      from: cmp.from.label, to: cmp.to.label, sameCopy: cmp.sameLineage,
+      lines: cmp.lines.map((l) => ({ group: l.label, measure: l.measure, before: l.before, after: l.after, change: l.delta, unit: l.unit })),
+    });
+    // A live block stores just the IDs. Report its definition without placing it.
+    ctx.report("Live block", cost.gateComparisonBlock(ids));
+  },
+});
+```
+
 ## Check rule settings
 
 Two rooms whose labels print on the same spot, then a project setting that makes that check an error and loosens one tolerance. Lists the changed rules with their defaults and the values in force. The setting is one staged edit kept in the model.
@@ -21099,6 +21460,69 @@ export default defineScript({
 });
 ```
 
+## Long-lead timeline against the 4D stages
+
+Places three switchboards and a generic fan, adds an early power stage and a later fit-out stage with planned starts, puts one switchboard in each, stores the switchboard's lead time with its source, then reads when it must be ordered against the stage that first needs it (checked against a status date) and creates a live long-lead timeline schedule.
+
+Run it: `npm run example -- long-lead-timeline`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/long-lead-timeline.ts`](../../packages/bim-script/examples/long-lead-timeline.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A long-lead timeline against the 4D construction stages. Three switchboards
+ * and a generic fan are placed. An early power stage starts on 4 January 2027
+ * and a fit-out stage on 1 March 2027; one switchboard goes in the early
+ * stage, two in fit-out, and the fan in none. A person enters the
+ * switchboard's lead time with where the figure came from (a synthetic
+ * quote). The read sets the switchboard against the stage that first needs
+ * it, the early stage, and says it must be ordered 30 weeks before that
+ * start. Checked against a status date the script gives, it reports the days
+ * left. The fan has no lead time, so it is not long-lead and is not listed;
+ * nothing is guessed and the clock is never read. A live schedule prints the
+ * same dates.
+ */
+import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "submittal", "construction_stage"] },
+  parameters: {},
+  notes: { publicNote: "Worked example: a long-lead type set against the 4D stage that first needs it, with its order-by date." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+
+    const board = parts.part("Switchboard", { category: "electrical_equipment", type: "800 A, synthetic" });
+    board.box({ length: units.mm(1500), width: units.mm(600), height: units.mm(2200) });
+    board.param("manufacturer", { label: "Manufacturer", value: "Example Electric" });
+    board.param("model_number", { label: "Model / series", value: "SB-800" });
+    const fan = parts.part("Exhaust fan", { category: "mechanical_equipment", type: "Generic, 500 cfm" });
+    fan.box({ length: units.mm(600), width: units.mm(600), height: units.mm(400) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.switchboard", definition: board.build() }, { typeId: "example.exhaust-fan", definition: fan.build() }] });
+
+    const sb1 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(0), y: units.mm(0) }, mark: "SB-1" });
+    const sb2 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(3000), y: units.mm(0) }, mark: "SB-2" });
+    const sb3 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(6000), y: units.mm(0) }, mark: "SB-3" });
+    equipment.place(ctx, { level, type: "example.exhaust-fan", at: { x: units.mm(0), y: units.mm(4000) }, mark: "EF-1" });
+
+    schedule.addStage(ctx, { name: "Example early power", plannedStart: "2027-01-04", plannedFinish: "2027-02-26", elementIds: [sb1.id] });
+    schedule.addStage(ctx, { name: "Example fit-out", plannedStart: "2027-03-01", plannedFinish: "2027-06-30", elementIds: [sb2.id, sb3.id] });
+
+    // Entered by a person, with its source. No source: refused.
+    parts.setLeadTime(ctx, "example.switchboard", { weeks: 30, source: "Synthetic quote Q-200 (example)", basis: "selected" });
+
+    // The status date comes from the script, never the clock.
+    const timeline = schedule.longLeadTimeline(ctx, { longLeadOver: { weeks: 12 }, on: "2026-05-01" });
+    ctx.report(
+      "Long-lead timeline",
+      timeline.rows.map((r) => ({ type: r.label, leadTimeWeeks: r.leadTime.weeks, stage: r.stage?.name ?? null, needBy: r.needBy, orderBy: r.orderBy, daysToOrder: r.daysToOrder, late: r.late, undated: r.undated })),
+    );
+
+    const view = documents.longLeadTimelineSchedule(ctx, { name: "Long-lead timeline", longLeadOver: { weeks: 12 } });
+    ctx.report("Schedule", view);
+  },
+});
+```
+
 ## Prefab pipe spool sheets with cut lengths
 
 Routes a steel chilled water header with an elbow and a branch off a tee, proposes spools no longer than 32 ft that split at branches, stores them, reads each spool's cut list less fitting take-outs with its fittings and shop and field joints, and draws one live sheet per spool plus a spool schedule.
@@ -22415,6 +22839,58 @@ export default defineScript({
 });
 ```
 
+## Check an estimate's own arithmetic
+
+Checks a synthetic bill of quantities before it is pinned: a transposed quantity × rate, a negative line not marked as a deduction, a subtotal passed as a line and a printed subtotal off by a typo. Reports only.
+
+Run it: `npm run example -- estimate-arithmetic`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/estimate-arithmetic.ts`](../../packages/bim-script/examples/estimate-arithmetic.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Check a supplied bill of quantities adds up before it is pinned. No model, no rates, no edits.
+// npm run example -- estimate-arithmetic
+import { cost, defineScript, type CostReport } from "@permitzip/bim-script";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+const scope = { projectId: "sample-building", scopeId: "phase-1", basis: "direct-costs-before-tax", currency: "USD" };
+// A synthetic estimate as structured lines (a script never reads the spreadsheet itself).
+const estimate: CostReport = { id: "est-07", revision: "B", kind: "detail_estimate", scope, lines: [
+  // 412 m3 at $185.00 is $76,220.00; the sheet printed $72,620.00 (two digits transposed).
+  { category: "03 Concrete", line: "slab-on-grade", sourceLine: "BOQ!A12:F12", quantity: 412, unit: "m3", unitRate: usd(18_500), amount: usd(7_262_000) },
+  { category: "03 Concrete", line: "footings", sourceLine: "BOQ!A13:F13", quantity: 38, unit: "m3", unitRate: usd(21_000), amount: usd(798_000) },
+  { category: "03 Concrete", line: "credit-rebar", sourceLine: "BOQ!A14:F14", amount: usd(-150_000), deduction: true },
+  // A negative line nobody marked as a deduction.
+  { category: "03 Concrete", line: "formwork", sourceLine: "BOQ!A15:F15", quantity: 120, unit: "m2", unitRate: usd(-2_500), amount: usd(-300_000) },
+  { category: "05 Metals", line: "columns", sourceLine: "BOQ!A21:F21", quantity: 640, unit: "ft", unitRate: usd(14_500), amount: usd(9_280_000) },
+  { category: "05 Metals", line: "girders", sourceLine: "BOQ!A22:F22", quantity: 410, unit: "ft", unitRate: usd(16_000), amount: usd(6_560_000) },
+  // The metals subtotal copied in as if it were a line.
+  { category: "05 Metals", line: "metals-total", sourceLine: "BOQ!A23:F23", amount: usd(15_840_000) },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const check = cost.checkReport(estimate, {
+      roundingTolerance: usd(100),
+      // The sheet's own printed totals, passed apart from the lines. The concrete one has a typo ($71,600.00 for
+      // $76,100.00); the metals one is right, but the copied-in total row makes its lines add up to twice as much.
+      subtotals: [
+        { category: "03 Concrete", sourceLine: "BOQ!F16", amount: usd(7_160_000) },
+        { category: "05 Metals", sourceLine: "BOQ!F24", amount: usd(15_840_000) },
+      ],
+    });
+    ctx.report("Estimate arithmetic", {
+      status: check.status,
+      counts: check.counts,
+      findings: check.findings.map((finding) => ({ kind: finding.kind, severity: finding.severity, sourceLine: finding.sourceLine })),
+      subtotals: check.subtotals.map(({ category, sourceLine, status }) => ({ category, sourceLine, status })),
+    });
+  },
+});
+```
+
 ## Power variant paths
 
 Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.
@@ -22459,6 +22935,48 @@ export default defineScript({
       ],
     };
     ctx.report("Declared source paths to saved load", electrical.comparePowerVariants(ctx, spec));
+  },
+});
+```
+
+## Fire evidence for a handoff
+
+Lists the Showcase east parapet wall and its roof join for a fire engineer: ratings written in the model, the stated requirement and its pin, the declared assembly and its evidence. Nothing is edited; rows with gaps stay unverified.
+
+Run it: `npm run example -- fire-evidence --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/fire-evidence.ts`](../../packages/bim-script/examples/fire-evidence.ts).
+
+```ts
+/**
+ * Fire evidence for a handoff to a fire engineer (Showcase sheet G-942). Read-only: nothing is edited, so there is
+ * nothing to approve. Each row keeps apart what the model says, what a pinned source says and what is still missing.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: ["w-l2-para-e", "type-wall-concrete", "roof-east-flat", "type-roof-flat-concrete", "slab-l2-main", "type-slab-oak",
+      "underlay-g942-fire-basis", "underlay-g942-fire-basis-rev-b"],
+  },
+  parameters: {},
+  run(ctx) {
+    // The linked page's saved digest. A pin is checked against it; the file itself is not opened.
+    const page = "underlay-g942-fire-basis", digest = "sha256:" + "4f1c".repeat(16);
+    const hour = { kind: "resistance" as const, duration: units.of("time", 60, "min"), criteria: "Example standard fire test" };
+    const report = checks.assemblyFireEvidence(ctx, { rows: [
+      { id: "W-1", role: "wall", participants: ["w-l2-para-e"],
+        requirement: { fire: hour, basis: { underlayId: page, digest, locator: "Fire basis, row W-1" } },
+        declaration: { fire: hour, assemblyReference: "Listed design EX-W60" },
+        // This listing pin names an earlier issue of the page, so it reads as stale.
+        evidence: [{ source: { underlayId: page, digest: "sha256:" + "9b2e".repeat(16), locator: "Listing EX-W60" },
+          coverage: "assembly", assemblyReference: "Listed design EX-W60", performanceKind: "resistance" }] },
+      { id: "W-R1", role: "assembly_join", participants: ["w-l2-para-e", "roof-east-flat"],
+        requirement: { fire: hour, basis: { underlayId: page, digest, locator: "Fire basis, row W-R1" } } },
+      { id: "F-2", role: "floor", participants: ["slab-l2-main"],
+        requirement: { fire: hour, basis: { underlayId: "underlay-g942-fire-basis-rev-b", digest, locator: "Fire basis rev B, row F-2" } } },
+    ] });
+    ctx.report("Fire evidence by assembly", report.rows.map((r) => ({ id: r.id, state: r.state, missing: r.missing })));
+    ctx.report("Full fire evidence report", report);
   },
 });
 ```
@@ -22987,7 +23505,8 @@ Run it: `npm run example -- quantity-change-block`, or paste it to an assistant 
  * A live quantity change table on a sheet (#2274, Showcase G-935).
  *
  * Reads the quantity change the named elements make to the model as it stands
- * (cost.quantityChange): the model without them against the model with them.
+ * (cost.quantityChange): the model without them against the model with them,
+ * and counts those elements per kind.
  * Then it puts the same table on a new sheet as a live block
  * (cost.quantityChangeBlock with documents.placeCalcBlock). The block keeps
  * only the two issue names and the element ids; each time the sheet draws or
@@ -23020,6 +23539,7 @@ export default defineScript({
       elements: change.present,
       notInModel: change.missing,
       lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
+      addedByKind: change.elements.byKind.map((row) => `${row.added} ${row.kind}`),
       digest: change.digest,
     });
     if (change.present.length === 0) {
@@ -23119,7 +23639,8 @@ Run it: `npm run example -- version-delta`, or paste it to an assistant connecte
  * then save "Issue 2". This script reads the quantity change between them:
  * the host resolves both names through the model's saved versions and reads
  * only the elements that changed, before the script runs. Each line names
- * the elements behind it. Nothing is priced: pass `change.lines` to
+ * the elements behind it, and the changed elements are counted per kind as
+ * added, modified or removed. Nothing is priced: pass `change.lines` to
  * `cost.priceDelta` with your own book when you want money. Saves nothing.
  *
  * On a model server without saved versions (or before both are saved) the
@@ -23147,6 +23668,8 @@ export default defineScript({
       from: `${change.fromName} (version ${change.fromRevision})`,
       to: `${change.toName} (version ${change.toRevision})`,
       changedElements: change.changedCount,
+      elements: { added: change.elements.added, modified: change.elements.modified, removed: change.elements.removed },
+      byKind: change.elements.byKind.map((row) => `${row.kind}: ${row.added} added, ${row.modified} modified, ${row.removed} removed`),
       lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
       digest: change.digest,
     });
@@ -23409,6 +23932,56 @@ export default defineScript({
       throw new Error("The review should allow one of four: one is locked, one is already there, and a level does not take a group.");
     }
     ctx.report("Group assignment, not applied", review);
+  },
+});
+```
+
+## Bulk phase review
+
+Draws three walls and previews Built in and then Demolished in for them and a level, without applying either. Each record left out has a row with its reason: locked, already set, out of phase order, or a level that has no phase.
+
+Run it: `npm run example -- bulk-phase-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/bulk-phase-review.ts`](../../packages/bim-script/examples/bulk-phase-review.ts).
+
+```ts
+/** Preview Built in and Demolished in for a mixed selection, one field at a time, with a reason for every record left out. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review Built in and Demolished in for selected walls");
+    ctx.note({ publicNote: "Preview phase changes on a mixed selection: eligible, locked, already set, out of phase order, and a level that has no phase." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const wall = (id: string, y: number) => building.wall(ctx, { id, level, from: at(220_000, y), to: at(224_000, y), thickness: units.mm(150), height: units.mm(3000) });
+    const eligible = wall("sample-phase-eligible", 0);
+    const locked = wall("sample-phase-locked", 1800);
+    const already = wall("sample-phase-already", 3600);
+    ctx.edit({ type: "create_phase", phaseId: "sample-phase-clearing", name: "Sample clearing", after: "phase-existing" });
+    ctx.edit({ type: "create_group", groupId: "sample-phase-held", name: "Sample phase held" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: "sample-phase-held", ids: [locked] });
+    ctx.edit({ type: "set_element_phases", ids: [eligible, locked], phaseCreated: "phase-existing" });
+    ctx.edit({ type: "set_element_phases", ids: [already], phaseCreated: "sample-phase-clearing" });
+    ctx.edit({ type: "lock_group", groupId: "sample-phase-held", locked: true });
+    const ids = [eligible, locked, already, level];
+
+    // Built in: the wall already in the phase and the level are left out, each with its reason.
+    const built = building.creationPhaseReview(ctx, { ids, phase: "sample-phase-clearing" });
+    if (!built.ok || built.command?.ids.join() !== eligible || built.locked !== 1 || built.unchanged !== 1 || built.unavailable !== 1) {
+      throw new Error("The Built in review should allow only the eligible wall.");
+    }
+    ctx.report("Built in, not applied", built);
+
+    // Demolished in "Existing": the wall built later can't be demolished before it exists.
+    const demolished = building.demolitionPhaseReview(ctx, { ids, phase: "phase-existing" });
+    if (!demolished.ok || demolished.command?.ids.join() !== eligible || demolished.phaseOrder !== 1 || demolished.locked !== 1) {
+      throw new Error("The Demolished in review should leave out the locked wall and the wall built in a later phase.");
+    }
+    ctx.report("Demolished in, not applied", demolished);
+    // After the person reviews it: if (built.command) ctx.edit(built.command);
   },
 });
 ```
@@ -38016,7 +38589,7 @@ export default defineScript({
 
 ## Find low spots in a yard and measure trapped water
 
-Compares identical bowls without an inlet, with a known bottom inlet rim, and with an unknown rim on Showcase C-110. Reports proven pockets with their spill point, depth, area and volume; unknowns with reasons. Changes nothing by default; show_overlay previews turning on the selected live plan graphics.
+Compares four bowls on Showcase C-110. The first three show how inlet evidence changes ponding. The fourth lists the first basin ID and every covering basin ID beside a single pocket volume. Reports unknowns with reasons. The script changes nothing by default. Set show_overlay to preview the live plans.
 
 Run it: `npm run example -- civil-ponding --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/civil-ponding.ts`](../../packages/bim-script/examples/civil-ponding.ts).
 
@@ -38032,11 +38605,14 @@ export default defineScript({
     const report = civil.gradingDiagnostics(ctx) as {
       ponding: { surfaceId: string; result: {
         status: string; reason?: string; thresholdMm: number;
-        pockets: { classification: string; depthMm: number; areaMm2: number; volumeMm3: number; spillPoint: unknown; unknownReasons?: readonly string[] }[];
+        pockets: { classification: string; depthMm: number; areaMm2: number; volumeMm3: number; spillPoint: unknown; unknownReasons?: readonly string[]; basinId?: string; coveringBasinIds?: readonly string[] }[];
       } }[];
     };
     // The full footprints and outlet paths can exceed the report size limit.
-    for (const id of ["gs-c110-yard", "gs-c110-open", "gs-c110-unknown"]) {
+    for (const [id, title] of [
+      ["gs-c110-yard", "No inlet on C-110"], ["gs-c110-open", "Known inlet rim on C-110"],
+      ["gs-c110-unknown", "Unknown inlet rim on C-110"], ["gs-c110-shared", "Two covering basins on C-110"],
+    ] as const) {
       const result = report.ponding.find(item => item.surfaceId === id)?.result;
       if (!result) {
         ctx.report("Missing yard", { surfaceId: id, status: "not-proven", reason: "Open the Showcase model with sheet C-110." });
@@ -38045,9 +38621,13 @@ export default defineScript({
       const { status, reason, thresholdMm } = result;
       const viewId = "view-" + id;
       if (show_overlay && ctx.model.find(viewId)) civil.setSitePlanGraphics(ctx, viewId, { mode: "grading", pondingSurfaceId: id });
-      const pockets = result.pockets.map(({ classification, depthMm, areaMm2, volumeMm3, spillPoint, unknownReasons }) =>
-        classification === "not-proven" ? { classification, unknownReasons } : { classification, depthMm, areaMm2, volumeMm3, spillPoint });
-      ctx.report(id === "gs-c110-yard" ? "No inlet on C-110" : id === "gs-c110-open" ? "Known inlet rim on C-110" : "Unknown inlet rim on C-110", {
+      const pockets = result.pockets.map(({ classification, depthMm, areaMm2, volumeMm3, spillPoint, unknownReasons, basinId, coveringBasinIds }) =>
+        classification === "not-proven" ? { classification, unknownReasons } : {
+          classification, depthMm, areaMm2, volumeMm3, spillPoint,
+          // The first match is kept for older readers. This is still one pocket, even when several basins cover it.
+          ...(basinId ? { basinId } : {}), ...(coveringBasinIds ? { coveringBasinIds } : {}),
+        });
+      ctx.report(title, {
         surfaceId: id, status, thresholdMm, ...(reason ? { reason } : {}), pockets,
       });
     }
@@ -42274,7 +42854,7 @@ Run it: `npm run example -- site-safety-zones --showcase`, or paste it to an ass
  *
  * A zone, space or slab is a site safety zone when its value
  * `site_safety.zone` says which kind (civil.markSafetyZone sets it, with an
- * optional time window). Each zone carries its floor range: an outline zone's
+ * optional time window or a construction stage to follow). Each zone carries its floor range: an outline zone's
  * own bottom and top, otherwise its level's floor up to the next storey.
  *
  * The coordinates are easting and northing in the saved projected coordinate
@@ -42290,7 +42870,7 @@ import { civil, defineScript, documents } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab"] },
+  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] },
   parameters: {},
   run(ctx) {
     const zones = civil.safetyZones(ctx);
@@ -42310,6 +42890,72 @@ export default defineScript({
     }
     ctx.report("Survey basis", `${zones.basis} (${zones.unit})`);
     documents.exportModel(ctx, { format: "site-zones-geojson", zones, fileName: "site-safety-zones.geojson", label: "Site safety zones (GeoJSON)" });
+  },
+});
+```
+
+## Site safety zones period by period over the 4D schedule
+
+Steps through the 4D schedule and lists, period by period, the construction stages planned on site and the site safety zones in force (a zone with its own window, or one that follows a stage's planned dates), then writes the GeoJSON zone file for the period that holds a chosen day, in the saved survey system (C-129 on Showcase). A model with no survey basis gets the periods and what to set, with no file.
+
+Run it: `npm run example -- site-safety-zone-series --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/site-safety-zone-series.ts`](../../packages/bim-script/examples/site-safety-zone-series.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Site safety zones period by period over the 4D schedule, for a tracking
+ * system that loads one zone file per period. On Showcase, sheet C-129 lists
+ * the same periods.
+ *
+ * A zone is in force for its own window (`site_safety.from` / `to`) or while
+ * the construction stage it follows is planned on site (`site_safety.stage`,
+ * set with civil.markSafetyZone({ ids, kind, stage })). A new period starts
+ * each day a zone's window opens or a stage is planned to start, and the day
+ * after one closes or finishes. Each period names the stages on site and the
+ * zones in force.
+ *
+ * The script reports every period, then writes the zone file for the period
+ * that holds `on`: GeoJSON in the saved projected coordinate system, as the
+ * site-safety-zones example writes it, with each zone's window and the stage
+ * it follows. A model with no saved survey basis gets the periods and a
+ * sentence saying what to set, and no file.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- site-safety-zone-series --showcase`.
+ */
+import { civil, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] },
+  parameters: {
+    on: { type: "text", label: "Day whose zone file to write (YYYY-MM-DD)", default: "2026-05-01", maxLength: 10 },
+  },
+  run(ctx, { on }) {
+    // Validate the calendar day before comparing it with period boundaries.
+    // A bounded read also finds permanent zones on a site with no dated work.
+    const selected = civil.safetyZoneSeries(ctx, { from: on, to: on }).periods[0];
+    const series = civil.safetyZoneSeries(ctx);
+    const periods = series.periods.length || !selected?.items.length
+      ? series.periods
+      : [{ ...selected, from: null, until: null }];
+    ctx.report("Site safety zones by period", periods.map((p) => ({
+      from: p.from ?? "start", until: p.until ?? "on",
+      stages: p.stages.map((s) => s.name),
+      zones: p.items.map((z) => z.name),
+    })));
+    if (series.zones.skipped.length) ctx.report("Not exported", series.zones.skipped);
+    const period = periods.find((p) => (p.from === null || p.from <= on) && (p.until === null || on <= p.until));
+    if (!period || period.items.length === 0) {
+      ctx.report("Zone file", `No zone is in force on ${on}.`);
+      return;
+    }
+    ctx.report(`In force on ${on}`, period.items.map((z) => ({ zone: z.name, kind: z.kind, window: z.window ? `${z.window.from ?? "..."} to ${z.window.to ?? "..."}` : "always", stage: z.stage?.name ?? null })));
+    if (series.zones.basisProblem) {
+      ctx.report("Zone file", series.zones.basisProblem);
+      return;
+    }
+    documents.exportModel(ctx, { format: "site-zones-geojson", zones: period, fileName: `site-safety-zones-${period.from ?? "start"}.geojson`, label: `Site safety zones from ${period.from ?? "the start"} (GeoJSON)` });
   },
 });
 ```
@@ -42690,6 +43336,61 @@ export default defineScript({
     // Exact saved IDs, not labels or marks. An ID nothing has comes back not_found.
     documents.exportModel(ctx, { format: "ifc", fileName: "record-evidence.ifc", recordEvidenceIds: [...ids, "no-such-record"] });
     ctx.report("IFC record evidence", { requested: [...ids, "no-such-record"] });
+  },
+});
+```
+
+## Construction stages in an IFC file as a work schedule
+
+Export the saved model as IFC 4.3 with include4d: one IfcWorkSchedule, an IfcTask per construction stage with its planned dates, the stage links as IfcRelSequence with their lag, and the elements built in each stage. The counts come back in metadata.counts.
+
+Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-work-schedule.ts`](../../packages/bim-script/examples/ifc-work-schedule.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Send the 4D schedule out with the model: an IFC 4.3 file with the
+ * construction stages as a work schedule.
+ *
+ * With `include4d: true` the export writes one IfcWorkSchedule, an IfcTask
+ * per stage (a milestone is a task with IsMilestone true, on its start date)
+ * with its planned start, finish and duration, each stage link as an
+ * IfcRelSequence (FS, SS, FF or SF, with its lag in calendar days) and the
+ * elements built in each stage through IfcRelAssignsToProcess. A contractor's
+ * 4D tool, or anyone who opens the file, gets the sequence with the building.
+ *
+ * The answer's `exported_files[0].metadata.counts` adds `tasks`,
+ * `milestones`, `taskSequences` and `taskAssignments`; `by_entity` counts the
+ * same IFC entities, so a reader can check the file. A stage with no planned
+ * dates is still a task, with no task time, and `warnings` names it. Baseline
+ * dates, progress and split segments are not written yet.
+ *
+ * This script only reads: it lists the stages, then exports the saved
+ * revision. On Showcase, sheet C-116 shows what the export wrote.
+ * Run it: `npm run example -- ifc-work-schedule --showcase`.
+ */
+import { defineScript, documents, schedule } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const stages = schedule.stages(ctx);
+    if (stages.length === 0) {
+      ctx.report("IFC work schedule", "Add a construction stage with schedule.addStage to try this example.");
+      return;
+    }
+    const undated = stages.filter((s) => !s.plannedStart || (s.kind !== "milestone" && !s.plannedFinish));
+    ctx.report("IFC work schedule", {
+      stages: stages.length,
+      milestones: stages.filter((s) => s.kind === "milestone").length,
+      links: stages.reduce((n, s) => n + s.dependencies.length, 0),
+      assignedElements: stages.reduce((n, s) => n + s.elementCount, 0),
+      // Written as tasks with no task time; the export's warnings name them too.
+      undated: undated.map((s) => s.id),
+    });
+    documents.exportModel(ctx, { format: "ifc", include4d: true, fileName: "model-4d.ifc" });
   },
 });
 ```
@@ -46529,8 +47230,9 @@ Run it: `npm run example -- ifc-kept --showcase`, or paste it to an assistant co
  * `ifc.keptSets` lists them; `ifc.keptValue` reads one by set and name.
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
- * and the sizes in its property sets too. On an empty model
- * the wall isn't there, so the script reports that and stops. Makes no edits.
+ * and the sizes in its property sets too. Renaming its level, or
+ * changing its group, phase or construction stage, is no edit of it.
+ * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 

@@ -421,7 +421,7 @@ export function resolveCloseTarget(
 }
 
 /** Lists hosted branches from a connected session, or returns `[]` when branches are unavailable. */
-export async function listSessionBranches(session: AgentSession): Promise<readonly BranchRef[]> {
+export async function listSessionBranches(session: Pick<AgentSession, "branchesAvailable" | "request">): Promise<readonly BranchRef[]> {
   if (!session.branchesAvailable()) return [];
   const reply = await session.request({ type: "branch_list" });
   return reply.type === "branches" ? reply.branches : [];

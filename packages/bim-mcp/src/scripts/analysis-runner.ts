@@ -200,7 +200,9 @@ function readHvacOptions(obj: Readonly<Record<string, unknown>> | undefined): Hv
     typeof rec.scheduleLibrary === "object" && rec.scheduleLibrary !== null && !Array.isArray(rec.scheduleLibrary)
       ? (rec.scheduleLibrary as HvacTopologyOptions["scheduleLibrary"])
       : undefined;
+  const doasControls = rec.doasControls as HvacTopologyOptions["doasControls"];
   const resolved: HvacTopologyOptions = {
+    ...(doasControls !== undefined ? { doasControls } : {}),
     ...(mode !== undefined ? { mode } : {}),
     ...(curveLibrary !== undefined ? { curveLibrary } : {}),
     ...(scheduleLibrary !== undefined ? { scheduleLibrary } : {}),

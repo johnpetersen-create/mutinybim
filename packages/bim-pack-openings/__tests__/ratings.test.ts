@@ -45,8 +45,14 @@ describe("ratingState on doors", () => {
     expect(withPackSet(set, () => ratingState(m.elements, m.elements["D-1"]!))).toEqual({ s: "unrated" });
   });
 
-  it.each(["45-minute", "20-min", "3/4 hr", "20 min.", "1 1/2 hr", "90 mins"])("%s doesn't read", (text) => {
+  it.each(["45 mn", "rated", "1-1/0 hr"])("%s doesn't read", (text) => {
     expect(stateOf(text)).toEqual({ s: "unreadable", key: "arch.fire_rating", raw: text });
+  });
+
+  it.each([["45-minute", 0.75], ["20-min", 1 / 3], ["3/4 hr", 0.75], ["20 min.", 1 / 3], ["1 1/2 hr", 1.5], ["90 mins", 1.5], ["1-hour", 1]] as const)("%s reads as written on a schedule (#1775)", (text, hours) => {
+    const s = stateOf(text);
+    expect(s.s).toBe("rated");
+    expect((s as { hours: number }).hours).toBeCloseTo(hours, 9);
   });
 
   it("true doesn't read", () => {
