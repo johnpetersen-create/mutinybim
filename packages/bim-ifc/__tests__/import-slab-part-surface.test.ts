@@ -409,6 +409,8 @@ describe("parts' shapes arriving after the checks have read the model", () => {
     expect(step.done).toBe(false);
     // The file arrives between two steps of the check.
     for (const [digest, bytes] of files) meshFileBodies.add(model.modelId, digest, bytes);
+    // Other work in the pause, in this model, asks the engine what it holds, as a panel may: that reads nothing again either.
+    withModelInForce(model.modelId, () => kept.unreadBodies());
     while (!step.done) step = withPackSet(packs, () => steps.next());
     clock.mockRestore();
     expect(reread).not.toHaveBeenCalled();
