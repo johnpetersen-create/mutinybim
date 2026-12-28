@@ -6,7 +6,8 @@
  * check (`keptSetsCurrent`) still sees the change, and an object that was really edited stays edited. Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, executeCommand, keptQuantitiesHold, keptSetsCurrent, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, IFC_IMPORT_RULE_POINT, executeCommand, keptQuantitiesHold, keptSetsCurrent, keptSetsFingerprint, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { defineScript, ifc, runScript, sliceModel } from "@permitzip/bim-script";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
@@ -20,7 +21,10 @@ const run = (model: ModelState, ...commands: readonly Command[]): ModelState => 
 }, model);
 
 /** A wall with a door, a floor slab and a pump, each with a quantity set, and the wall with a width in a property set, landed in a model with two groups, a later phase and two construction stages. */
-function landed(...first: readonly Command[]): ModelState {
+const landed = (...first: readonly Command[]): ModelState => landedGiven({}, ...first);
+
+/** The same, by import rules (an add-on's, say) that put `given` on every record they make. */
+function landedGiven(given: object, ...first: readonly Command[]): ModelState {
   const host = run(hostModel(), { type: "create_group", groupId: "east", name: "East" }, { type: "create_group", groupId: "west", name: "West" }, { type: "create_phase", phaseId: "later", name: "Later" }, { type: "add_construction_stage", stageId: "shell", name: "Shell" }, { type: "add_construction_stage", stageId: "fit-out", name: "Fit-out" }, ...first);
   const f = IfcText.start();
   f.storey("Level 1", 0);
@@ -33,7 +37,14 @@ function landed(...first: readonly Command[]): ModelState {
   quantity(f.door("Level 1", wall, [0, 0], 1500, 900, 2100, "D-1"), "Qto_Door");
   quantity(f.product("Level 1", "IFCSLAB", "Floor", [8000, 0, 0], f.body([f.extrude(f.rect(4000, 3000), 200)]), ".FLOOR."), "Qto_Slab");
   quantity(f.product("Level 1", "IFCPUMP", "Pump", [8000, 9000, 0], f.body([f.extrude(f.rect(600, 400), 500)]), ".CIRCULATOR."), "Qto_Pump");
-  const land = landImport(host, importIfc(f.text(), { model: host, referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Filed", disciplines: ["architecture", "mechanical"] }).records);
+  const rules = activePackSet().items(IFC_IMPORT_RULE_POINT).map((rule): typeof rule => ({
+    ...rule,
+    convert: (product, ctx) => {
+      const made = rule.convert(product, ctx);
+      return made.ok ? { ...made, records: made.records.map((record) => ({ ...record, ...given })) } : made;
+    },
+  }));
+  const land = landImport(host, importIfc(f.text(), { model: host, referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Filed", disciplines: ["architecture", "mechanical"], ...(Object.keys(given).length > 0 ? { rules } : {}) }).records);
   expect(land.dropped).toEqual([]);
   return land.model;
 }
@@ -129,6 +140,50 @@ it("an import made while another group and phase are active keeps its quantities
   expect(written(run(model, moved(model)))).toEqual(WALL_EDITED);
   const ids = [...idsOf(model)];
   expect(untouched(run(model, { type: "assign_elements_to_group", ids, groupId: DEFAULT_GROUP_ID }, { type: "set_element_phases", ids, phaseCreated: DEFAULT_PHASE_ID }))).toEqual([...SETS]);
+});
+
+/** What an import rule can put on a record itself, before the import stamps it. */
+const GIVEN: Readonly<Record<string, object>> = {
+  "a group": { groupId: "east" },
+  "a phase it is created in": { phaseCreated: "later" },
+  "a phase it is demolished in": { phaseDemolished: "later" },
+  "a construction stage": { constructionStageId: "shell" },
+  "all of them": { groupId: "east", phaseCreated: "later", phaseDemolished: "later", constructionStageId: "shell" },
+};
+
+describe.each(Object.entries(GIVEN))("an import rule that gives its records %s", (_name, given) => {
+  it("keeps their quantities, untouched, given another one since, and over a level rename", () => {
+    const model = landedGiven(given);
+    expect(carrying(model, "Qto_Wall")).toMatchObject(given);
+    expect(written(model)).toEqual(ALL);
+    const ids = [...idsOf(model)];
+    const refiled: Command[] = [{ type: "assign_elements_to_group", ids, groupId: "west" }, { type: "undemolish_elements", ids }, { type: "set_element_phases", ids, phaseCreated: DEFAULT_PHASE_ID }, { type: "set_construction_stage", elementIds: ids, stageId: "fit-out" }];
+    for (const commands of [refiled, [renameLevel(model, "Ground floor")], [renameLevel(model, "Ground floor"), ...refiled], [...refiled, renameLevel(model, "Ground floor")]]) {
+      expect(written(run(model, ...commands))).toEqual(ALL);
+    }
+  });
+
+  it("still drops those of an edited wall", () => {
+    const model = landedGiven(given);
+    const west: Command = { type: "assign_elements_to_group", ids: [...idsOf(model)], groupId: "west" };
+    for (const commands of [[moved(model)], [west, moved(model)], [moved(model), west], [moved(model), renameLevel(model, "Ground floor")]]) {
+      expect(written(run(model, ...commands))).toEqual(WALL_EDITED);
+    }
+  });
+
+  it("keeps them in a model saved when the stamp still held them", () => {
+    const model = landedGiven(given);
+    const saved: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).map(([id, el]) => {
+      if (!["slab", "part"].includes(el.kind) || !("provenance" in el) || !el.provenance?.ifcSetsOf) return [id, el];
+      return [id, { ...el, provenance: { ...el.provenance, ifcSetsOf: keptSetsFingerprint(el) } }];
+    })) };
+    expect(carrying(saved, "Qto_Pump")).not.toEqual(carrying(model, "Qto_Pump"));
+    expect(written(saved)).toEqual(ALL);
+    const renamed = run(saved, renameLevel(saved, "Ground floor"));
+    expect(written(run(renamed, { type: "assign_elements_to_group", ids: [...idsOf(saved)], groupId: "west" }))).toEqual(ALL);
+    const pump = carrying(saved, "Qto_Pump").id;
+    expect(written(run(saved, { type: "move_elements", ids: [pump], delta: { x: 0, y: 700 } })).sets).toEqual(["Qto_Wall", "Qto_Door", "Qto_Slab"]);
+  });
 });
 
 it("a door in another phase than its wall leaves the wall's quantities as they are", () => {
