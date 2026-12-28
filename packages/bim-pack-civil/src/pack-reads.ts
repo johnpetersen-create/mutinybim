@@ -23,6 +23,7 @@ import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
 import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
 import { analyzeSiteUtilities, requiredCoverMm, resolveGradingSurfaceEvaluator, segmentCenterFromInvertsMm, segmentEndInvertsMm, segmentOuterDiamMm } from "./utility-checks";
+import { CIVIL_UTILITY_GROUND_PROFILE_READ } from "./utility-ground-profile";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { CIVIL_CLEAR_VISION_READ } from "./clear-vision";
@@ -631,6 +632,7 @@ export const CIVIL_PACK_READS: readonly PackReadDef[] = [
   CIVIL_GRADING_SURFACES_READ,
   CIVIL_REPLAY_BUCKET_CUTS_READ,
   CIVIL_SITE_DIAGNOSTICS_READ,
+  CIVIL_UTILITY_GROUND_PROFILE_READ,
   CIVIL_SITE_CONSTRAINTS_READ,
   CIVIL_SITE_EVIDENCE_PINS_READ,
   CIVIL_PLANT_LIST_READ,

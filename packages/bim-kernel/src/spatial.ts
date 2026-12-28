@@ -90,7 +90,11 @@ export const partHostSchema = z.discriminatedUnion("kind", [
    * curb), at a station along it from its start. Written only to peers
    * advertising `parts:line_host` (part-model/unit-gate.ts).
    */
-  z.object({ kind: z.literal("element"), elementId: idSchema, stationMm: z.number().finite().min(0).max(10_000_000) }).strict(),
+  z.object({
+    kind: z.literal("element"), elementId: idSchema, stationMm: z.number().finite().min(0).max(10_000_000),
+    /** Move with a straight beam in plan. Absent or false keeps the elevation-only seat. */
+    followXY: z.boolean().optional(),
+  }).strict(),
   /**
    * Mounted flush on one vertical finish face of a wall at a station along its
    * start → end axis. `side: 1` is the left face (+normal) and `side: -1` is
@@ -432,13 +436,15 @@ export function partsHostedOnWalls(
   return out;
 }
 
-// ── Parts mounted on parts (carried across revisions, like the wall-host index) ──
+// ── Parts that follow their hosts (carried across revisions, like the wall-host index) ──
 
-/** Carrier id to mounted part ids, including point components. */
+/** Carrier id to mounted part ids, including point components and straight beams. */
 const partHostCache = new WeakMap<SpatialElements, Map<string, Set<ElementId>>>();
 
 function guestHostOf(el: BimElement | undefined): string | undefined {
-  return el?.kind === "part" && el.planned === undefined && isPartMount(el.host) ? el.host.elementId : undefined;
+  if (el?.kind !== "part" || el.planned !== undefined) return undefined;
+  const host = el.host;
+  return isPartMount(host) || (host?.kind === "element" && host.followXY === true) ? host.elementId : undefined;
 }
 
 function partHostIndexFor(elements: SpatialElements): Map<string, Set<ElementId>> {
@@ -498,7 +504,7 @@ export function partsHostedOnParts(baseElements: SpatialElements, working: Spati
   for (const id of candidates) {
     const el = working[id];
     const h = guestHostOf(el);
-    if (el?.kind === "part" && h !== undefined && hostIds.has(h)) out.push(el);
+    if (el?.kind === "part" && isPartMount(el.host) && h !== undefined && hostIds.has(h)) out.push(el);
   }
   return out;
 }
@@ -789,6 +795,28 @@ export function partBaseMm(model: Pick<ModelState, "elements">, part: Pick<PartI
 
 /** The protocol feature for a part standing on a line-placed element (`PartHost` kind `element`). */
 export const PARTS_LINE_HOST_FEATURE = "parts:line_host";
+export const PARTS_BEAM_FOLLOW_XY_FEATURE = "parts:beam_follow_xy";
+
+export function isStraightBeamHost(el: BimElement | undefined): boolean {
+  return el?.kind === "beam" && (!el.placement || el.placement.kind === "line") && (el.start.x !== el.end.x || el.start.y !== el.end.y);
+}
+
+/** Use the same reverse index as part mounts. Never infer a mount from proximity. */
+export function partsFollowingBeams(elements: SpatialElements, ids: readonly ElementId[]): PartInstance[] {
+  const followers: PartInstance[] = [];
+  for (const id of ids) {
+    if (!isStraightBeamHost(elements[id])) continue;
+    for (const guestId of partHostIndexFor(elements).get(id) ?? []) {
+      const guest = elements[guestId];
+      if (guest?.kind === "part" && guest.host?.kind === "element" && guest.host.followXY === true) followers.push(guest);
+    }
+  }
+  // The host gate permits one level of part-on-part mounts. Include that
+  // level now so a run between a follower and its child moves as a whole.
+  if (!followers.length) return followers;
+  const mounted = partsHostedOnParts(elements, elements, new Set(followers.map((part) => part.id)));
+  return [...followers, ...mounted];
+}
 
 /** Kinds a part may stand on as a line host: what has a line or path, its stored placement or its flat start and end. */
 const LINE_HOST_KINDS: ReadonlySet<string> = new Set(["beam", "wall", "grid", "component"]);

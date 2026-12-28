@@ -203,10 +203,29 @@ test("a preview that is running gets its answer after thirty more sessions start
 test("thirty sessions can work at once, the next is told to wait, and a call that ends in any way makes room", async () => {
   await start();
   const sam = await person();
+  // Running just this test also builds the local script bundle. Have it
+  // ready before starting the first client's request deadline.
+  expect(await runner.availability()).toMatchObject({ ok: true });
+  // This test measures session admission. Run this person's preview once,
+  // then give each identical request a separate copy of its real script
+  // result. All clients still pass through the gate and preview the edits
+  // against the model. Releasing the gate won't start 30 child processes.
+  const first = await connect(sam.access);
+  const run = jest.spyOn(local, "run");
+  expect(await sam.preview(first)).toMatchObject({ status: "previewed" });
+  expect(run).toHaveBeenCalledTimes(1);
+  const inputs = run.mock.calls[0]!;
+  const result = await run.mock.results[0]!.value;
+  expect(result).toMatchObject({ ok: true });
+  run.mockImplementation(async (...args) => {
+    expect(args).toStrictEqual(inputs);
+    return structuredClone(result);
+  });
+
   holding = true;
   const busy: { readonly client: Client; readonly stop: AbortController; readonly answer: Promise<unknown> }[] = [];
   const work = async () => {
-    const client = await connect(sam.access);
+    const client = busy.length ? await connect(sam.access) : first;
     const stop = new AbortController();
     const count = held.length;
     const answer = sam.preview(client, stop.signal).catch((err: unknown) => err);
@@ -226,9 +245,14 @@ test("thirty sessions can work at once, the next is told to wait, and a call tha
     await end(at);
     await until(`room after a call ${how}`, () => work().then(() => true, (err: Error) => { if (!full.test(err.message)) throw err; return false; }));
   }
+  // The four replacements filled all four vacancies.
+  await expect(connect(sam.access)).rejects.toThrow(full);
+  expect(held.length - ends.length).toBe(30);
+  expect(await busy[0]?.answer).toMatchObject({ status: "previewed" });
   // Every session that still works kept its place.
   for (const one of held.slice(ends.length)) one.go();
   for (const { answer } of busy.slice(ends.length)) expect(await answer).toMatchObject({ status: "previewed" });
+  expect(await sam.revision()).toBe(0);
   // With nothing running, ten is the most again: the next one starts.
   await connect(sam.access);
 }, 240_000);

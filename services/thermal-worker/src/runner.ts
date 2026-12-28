@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { annualProfiles } from "./annual-profiles";
 import { execFile as nodeExecFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -31,6 +32,7 @@ export const VERSION_CHECK_TIMEOUT_MS = 5_000;
 export const DEFAULT_MAX_ESO_BYTES = 4 * 1024 * 1024;
 
 export interface ThermalWorkerRunOptions {
+  readonly annualProfiles?: unknown;
   readonly inputFingerprint?: string;
   readonly indoorCoolingTempC?: number;
   readonly indoorHeatingTempC?: number;
@@ -82,6 +84,8 @@ export interface ThermalWorkerRunResponse {
    * it a design-day result is the room's sensible load only.
    */
   readonly variablesEso?: string;
+  /** One bounded series per requested profile, null when the data is incomplete. */
+  readonly annualProfiles?: readonly (number[] | null)[];
   readonly errText?: string;
   readonly durationMs: number;
   readonly warnings: readonly string[];
@@ -578,6 +582,14 @@ export async function runEnergyPlusEpJson(
       };
     }
 
+    let profiles: (number[] | null)[] | undefined;
+    if (!designDayOnly && req.options?.annualProfiles !== undefined) {
+      try {
+        profiles = await annualProfiles(join(workDir, "eplusout.sql"), req.options.annualProfiles);
+      } catch {
+        warnings.push("Could not read the requested annual charts. Check SQLite output and the worker version.");
+      }
+    }
     let variablesEso: string | undefined;
     if (requestsReportVariables(req.epJson)) {
       const series = await readReportVariables(join(workDir, "eplusout.eso"), resolveMaxEsoBytes(opts?.maxEsoBytes));
@@ -594,6 +606,7 @@ export async function runEnergyPlusEpJson(
       engineVersion,
       ...(summaryJson !== undefined ? { summaryJson } : {}),
       ...(tabularCsv !== undefined ? { tabularCsv } : {}),
+      ...(profiles ? { annualProfiles: profiles } : {}),
       ...(variablesEso !== undefined ? { variablesEso } : {}),
       ...(errText !== undefined ? { errText } : {}),
       durationMs: elapsed(),

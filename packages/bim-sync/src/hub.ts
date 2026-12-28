@@ -1147,6 +1147,7 @@ export class SyncHub {
     const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
     const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     const readsSquareDepth = peerHas(peer, PROTOCOL_FEATURES.beamsDepthSquare);
+    const readsBeamMounts = peerHas(peer, PROTOCOL_FEATURES.partsBeamFollowXY);
     for (const el of elements) {
       if (!readsMarkerLevel && el.kind === "view" && !el.deleted && el.props?.markerLevelId !== undefined) {
         return "This model has a section or elevation with a separate marker level. Reload the page to update the app, then open the model again";
@@ -1159,6 +1160,9 @@ export class SyncHub {
       }
       if (!readsLists && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.filters.some(isListFilter)) {
         return "This model has a schedule with a list filter that this version of the app can't read. Reload the page to update the app, then open the model again";
+      }
+      if (!readsBeamMounts && el.kind === "part" && el.host?.kind === "element" && el.host.followXY !== undefined) {
+        return "This model has a setting for how a part moves with a beam. Reload the page to update the app, then open the model again";
       }
       // A level beam is the same either way, so an older app keeps working in a model with no sloped one.
       if (!readsSquareDepth && el.kind === "beam" && beamDepthScale(el) !== 1) {

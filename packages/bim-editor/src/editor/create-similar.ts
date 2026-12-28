@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import type { BimElement, PartInstance, RunFitting, RunSegment } from '@permitzip/bim-kernel'
-import { typingInField } from './input/typing-in-field'
+import { finishShortcut, listenForChords } from './input/shortcut-chords'
 
 /**
  * Create similar (review video V1 1:37: "a similar CS command for any time I select
@@ -43,6 +43,8 @@ export const CHORD_MS = 1200
 /** Tracks the two-key chord C then S. `press` says when the chord completes; any other key in between breaks it. */
 export class CreateSimilarChord {
   private armedAt: number | null = null
+
+  reset(): void { this.armedAt = null }
 
   press(key: string, now: number): boolean {
     const k = key.toLowerCase()
@@ -88,15 +90,12 @@ export function useCreateSimilar(opts: CreateSimilarOptions): () => void {
   })
   useEffect(() => {
     const chord = new CreateSimilarChord()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typingInField(e.target) || !latest.current.active) return
+    return listenForChords(e => {
+      if (!latest.current.active) return chord.reset()
       if (!chord.press(e.key, e.timeStamp)) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
+      finishShortcut(e)
       runCreateSimilar(latest.current)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    }, () => chord.reset())
   }, [])
   return () => runCreateSimilar(opts)
 }

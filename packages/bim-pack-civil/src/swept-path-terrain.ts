@@ -8,6 +8,20 @@ import type { DesignVehicleSpec, SweptPathResult } from "./swept-path";
 // The existing swept-path template approximates wheel spacing from body width.
 export const SWEPT_PATH_TRACK_RATIO = 0.88;
 const FT = 304.8;
+/** Wheel spacing across the vehicle in mm: the given one, or the template's share of the body width. */
+export function trackWidthMmOf(v: { readonly widthFt: number; readonly trackWidthFt?: number | undefined }): number {
+  const track = v.trackWidthFt;
+  if (track === undefined) return v.widthFt * FT * SWEPT_PATH_TRACK_RATIO;
+  // Public direct callers and supplied results do not necessarily pass through
+  // the calc schema. Never coerce a malformed measured wheel spacing.
+  if (typeof track !== "number" || !Number.isFinite(track) || track < 0.1 || track > 100) {
+    throw new RangeError("Measured wheel spacing must be a finite number from 0.1 to 100 ft.");
+  }
+  if (typeof v.widthFt !== "number" || !Number.isFinite(v.widthFt) || track > v.widthFt) {
+    throw new RangeError("Terrain checks require wheels no wider apart than the body.");
+  }
+  return track * FT;
+}
 const angle = z.number().finite().min(0).lt(90).optional();
 const threshold = z.number().finite().nonnegative().optional();
 export const sweptPathLimitsSchema = z.object({
@@ -67,7 +81,7 @@ export interface SweptPathTerrainResult {
   readonly pass: boolean;
 }
 
-type Dimensions = Pick<DesignVehicleSpec, "widthFt" | "wheelbaseFt" | "frontOverhangFt" | "rearOverhangFt">;
+type Dimensions = Pick<DesignVehicleSpec, "widthFt" | "trackWidthFt" | "wheelbaseFt" | "frontOverhangFt" | "rearOverhangFt">;
 type Support = (point: Vec2) => number;
 const worst = (a: number, b: number) => Math.abs(a) >= Math.abs(b) ? a : b;
 
@@ -91,7 +105,7 @@ function checkBody(
   flag: (kind: ConflictKind, marginMm: number) => void,
 ): { report: BodyReport; support: Support; wheelGapMm: number } | "off_surface" | "ambiguous_surface" {
   const length = dims.wheelbaseFt * FT;
-  const track = dims.widthFt * FT * SWEPT_PATH_TRACK_RATIO;
+  const track = trackWidthMmOf(dims);
   const frontEnd = dims.frontOverhangFt * FT;
   const rearEnd = dims.rearOverhangFt * FT;
   if (![length, track, frontEnd, rearEnd].every(Number.isFinite) || length <= 0 || track <= 0 || frontEnd < 0 || rearEnd < 0) {
@@ -182,6 +196,8 @@ export function evaluateSweptPathTerrain(
 ): SweptPathTerrainResult {
   const { surfaceId, ...overrides } = sweptPathTerrainSchema.parse(opts);
   const vehicle = result.vehicle;
+  trackWidthMmOf(vehicle);
+  if (vehicle.trailer) trackWidthMmOf(vehicle.trailer);
   // An absent project value inherits the vehicle limit. A numeric zero is explicit.
   const limits = sweptPathLimitsSchema.parse(vehicle);
   for (const key of sweptPathLimitsSchema.keyof().options) {

@@ -64,7 +64,7 @@ export function showcaseSweptTerrain(): readonly Command[] {
     note("route", 78, 3.5, "Both routes run east from the flat approach. Station zero is the starting front axle. The heavy outline shows the first conflict or the final pose."),
     note("method", 510, 3.5, "Grade is the rise between axles divided by the wheelbase. The marker identifies the first failing sample. Short features can fall between samples."),
     note("replay", 527, 3.5, "Grade only   /   Run civil-swept-terrain on Showcase to compare both SU-30 routes and a read-time custom truck on route B. Saved lines are unchanged."),
-    note("pads", 94, 3.5, "Pads   /   The west pad's top is flush with the ground. The east pad's is 6 in. above it. Both show over the ground in 3D views and stills."),
+    note("pads", 94, 3.5, "Pads   /   The west pad's top is flush with the ground. The east pad rises 152 mm above it. Both show over the ground in 3D views and stills."),
     ...clearanceCases(),
   ];
 }
@@ -75,7 +75,9 @@ function clearanceCases(): readonly Command[] {
   const groupId = "group-c108", viewId = "view-c108", sheetId = "sheet-c108";
   const cases = [
     { id: "cross", label: "3% cross slope limit", east: 630, north: 407.5, limits: { maxCrossSlopePct: 3 }, gap: false,
-      z: (_x: number, y: number) => 0.05 * y },
+      // A shoulder drop gives SU-30’s inferred wheel centres 5% cross slope;
+      // measured 1800 mm centres remain on the flat. Same path/body/3% limit.
+      z: (_x: number, y: number) => y <= -1 ? -0.1072896 : y >= -0.95 ? 0 : -0.1072896 * (-0.95 - y) / 0.05 },
     { id: "crest", label: "250 mm clearance", east: 652, north: 407.5, limits: { groundClearanceMm: 250 }, gap: false,
       z: (x: number) => -0.10 * Math.abs(x + 3.048) },
     { id: "grade-gap", label: "10% grade + gap", east: 630, north: 402.5, limits: { maxGradePct: 5 },
@@ -94,13 +96,14 @@ function clearanceCases(): readonly Command[] {
     const xs = id === "trench" ? [-9, 3.528, 3.53, 4.406, 4.408, 9] : [-9, -6.096, -3.048, 0, 6];
     // Leave a 100 mm strip unsupported between the centre and wheel probes.
     // Each half has its own faces; no triangle spans the gap.
-    const strips = gap ? [[-1.5, 0.4], [0.5, 1.5]] : [[-1.5, 1.5]];
+    const strips = gap ? [[-1.5, 0.4], [0.5, 1.5]] : id === "cross" ? [[-1.5, -1, -0.95, 1.5]] : [[-1.5, 1.5]];
+    const base = (strip: number) => 1 + xs.length * strips.slice(0, strip).reduce((n, ys) => n + ys.length, 0);
     const points = strips.flatMap((ys, strip) => xs.flatMap((x, i) => ys.map((y, j) =>
-      `<P id="${strip * 2 * xs.length + 2 * i + j + 1}">${north + y} ${east + x} ${z(x, y)}</P>`)));
-    const faces = strips.flatMap((_, strip) => xs.slice(1).map((_, i) => {
-      const a = strip * 2 * xs.length + 2 * i + 1;
-      return `<F>${a} ${a + 2} ${a + 3}</F><F>${a} ${a + 3} ${a + 1}</F>`;
-    }));
+      `<P id="${base(strip) + ys.length * i + j}">${north + y} ${east + x} ${z(x, y)}</P>`)));
+    const faces = strips.flatMap((ys, strip) => xs.slice(1).flatMap((_, i) => ys.slice(1).map((_, j) => {
+      const a = base(strip) + ys.length * i + j, b = a + ys.length;
+      return `<F>${a} ${b} ${b + 1}</F><F>${a} ${b + 1} ${a + 1}</F>`;
+    })));
     return `<Surface name="C108 ${id}"><Definition surfType="TIN"><Pnts>${points.join("")}</Pnts><Faces>${faces.join("")}</Faces></Definition></Surface>`;
   });
   const landXml = `<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces>${surfaces.join("")}</Surfaces></LandXML>`;
@@ -128,9 +131,9 @@ function clearanceCases(): readonly Command[] {
     { type: "create_sheet", sheetId, number: "C-108", name: "TRUCK CLEARANCE STUDIES", discipline: "civil", group: "Civil", sortOrder: 58 },
     { type: "place_viewport", viewportId: "vp-c108", sheetId, viewId, center: { x: 385, y: 300 }, scale: 65, title: "none" },
     note("title", 42, "SU-30   /   Measured conflicts and missing ground", true),
-    note("top", 65, "Top row   /   A 5% cross slope exceeds the 3% input. The crest rises 304.8 mm above the axle chord against 250 mm of clearance."),
+    note("top", 65, "Top row   /   The 5% slope between assumed wheel centers exceeds the 3% limit. At 1800 mm measured spacing both wheels stay level. The crest rises 304.8 mm against 250 mm clearance."),
     note("middle", 84, "Second row   /   The 10% grade exceeds the 5% limit. The 2% grade does not. Both have a 100 mm gap with unknown ground."),
-    note("trench", 103, "Third row   /   The 880 mm trench falls between 5 ft stations. A 5 ft request and the default 300 mm check flag the 6% grade limit at 3.6 m."),
+    note("trench", 103, "Third row   /   The 880 mm trench falls between stations 1524 mm apart. Both that request and the default 300 mm check flag the 6% grade limit at 3.6 m."),
     note("bottom", 510, "Bottom row   /   A 20% slope beyond each end of the vehicle tests the front and rear overhangs independently."),
     note("replay", 528, "Synthetic limits. Heavy outlines show the first conflict from the front axle start. Run civil-swept-terrain and verify ground between samples."),
   ];

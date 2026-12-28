@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { asElementId, asRevision, type BimElement, type Level, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, projectMaterialRecordId, type BimElement, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, type Solid } from "../src/native-geometry";
 
@@ -100,5 +100,23 @@ describe("incremental modelSolids equivalence", () => {
     expect(sortSolids(modelSolids(afterLevel, DEFAULT_ELEVATIONS, new Set([levelName])))).toEqual(
       sortSolids(freshSolids(afterLevel, new Set([levelName]))),
     );
+  });
+
+  it("cuts a wall's recess again when the recess, or the material that decides whether it is cut, changes", () => {
+    const base = createDemoModel();
+    const record = (data: Record<string, unknown>) => ({ version: 1, authoredRev: {}, partition: { level: "L1", zone: "Z1", discipline: "architecture" }, ...data }) as unknown as BimElement;
+    const finish = (category: string) => record({ id: projectMaterialRecordId("project.finish"), kind: "service_catalog", trade: "general", entry: { type: "material", id: "project.finish", name: "Finish", color: "#f2efe8", category } });
+    const wall = (depthMm: number) => record({
+      id: "recessed", kind: "wall", start: { x: 0, y: -9000 }, end: { x: 4000, y: -9000 }, thickness: 200, height: 2700, wallType: "Wall", values: { "material.id": "project.finish" },
+      cuts: [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 600, topMm: 2100, depthMm }],
+    });
+    const at = (depthMm: number, category: string): ModelState => ({ ...base, elements: { ...base.elements, recessed: wall(depthMm), [projectMaterialRecordId("project.finish")]: finish(category) } });
+    const steps = [at(100, "concrete"), at(150, "concrete"), at(150, "glazing"), at(100, "concrete")];
+    const shown = steps.map((model) => {
+      const kept = sortSolids(modelSolids(model));
+      expect(kept).toEqual(sortSolids(freshSolids(model)));
+      return JSON.stringify(kept.filter((s) => s.elementId === "recessed").map((s) => Array.from(s.mesh?.positions ?? [])));
+    });
+    expect(new Set(shown).size).toBe(3);
   });
 });

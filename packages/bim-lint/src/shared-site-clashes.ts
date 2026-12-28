@@ -89,7 +89,7 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
     }
     return bySet.get(id) ?? [];
   };
-  // A wall with holes, or a body whose height was guessed from a missing level, keeps its bounds only.
+  // A wall with holes or recesses, or a body whose height was guessed from a missing level, keeps its bounds only.
   /** An element's solids and how they stand in for its real outline (null: they are its outline), or null when only its bounds are known. */
   const solidsOf = (el: BimElement): { readonly pieces: readonly Convex[]; readonly approximation: string | null; readonly savedParts?: readonly string[] } | null => {
     const shape = elementShape(model.elements, el, named);
@@ -108,7 +108,7 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
         if (!parts.every((p) => p.shape.form === "prism" || p.shape.form === "prisms")) return null;
         return plain(parts.every((p) => p.resolvedSection) ? null : "a member whose own section isn't stated is measured as the block round it");
       }
-      case "wall": return !el.bodyProfile && el.height > 0 && !puncturedWalls.has(el.id) ? plain(null) : null;
+      case "wall": return !el.bodyProfile && !el.cuts?.length && el.height > 0 && !puncturedWalls.has(el.id) ? plain(null) : null;
       case "run_segment": {
         if (!onLevel) return null;
         if (el.flex) return plain("a flexible run is measured along the curve it is drawn on, and it can hang differently in the field");

@@ -88,6 +88,21 @@ describe("kit reference declarations and examples", () => {
     expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
+  it("declares source-only marks for both vertical view kinds", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/marks.ts", `
+        import type { ScriptContext, VerticalViewSpec } from "@permitzip/bim-script";
+        import { documents } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext, cut: VerticalViewSpec;
+        const spec: VerticalViewSpec = { ...cut, referencingView: "A105", markOnSourceOnly: true };
+        documents.sectionView(ctx, spec);
+        documents.elevationView(ctx, spec);
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
   it("preserves the requested literal kind in standalone declarations and keeps untyped fields unknown", () => {
     const files = new Map<string, string>([
       ["/kit/bim-script.d.ts", kitDeclarations()],

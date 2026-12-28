@@ -1872,7 +1872,7 @@ function placedPartIds(parts: SetPartHostSpec["parts"]): string[] {
 const SET_HOST_OPTIONS = knownOptionKeys<SetPartHostSpec>({ parts: true, onSlab: true, curb: true });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, curb: true, onWall: true, onPart: true, onPointComponent: true, mount: true, zone: true, discipline: true, id: true,
+  values: true, onSlab: true, curb: true, onWall: true, onBeam: true, onPart: true, onPointComponent: true, mount: true, zone: true, discipline: true, id: true,
 });
 
 /** `equipment.setClass`: the parts (or the part type whose placed parts) take the class; null clears it. */
@@ -5760,6 +5760,14 @@ export interface PlacedPart {
   readonly command: PlacePart;
 }
 
+/** A beam station measures plan distance from the start. It does not snap the device. */
+export interface BeamMountSpec {
+  readonly beam: string;
+  readonly station: Measure;
+  readonly followXY?: boolean;
+}
+const BEAM_MOUNT_OPTIONS = knownOptionKeys<BeamMountSpec>({ beam: true, station: true, followXY: true });
+
 /**
  * Mounts a part flush onto a wall's interior or exterior finish face (`wall_face` host).
  * Local `+Y` faces out of the wall into the room so wall-anchored symbols (receptacles,
@@ -5851,6 +5859,8 @@ export interface PlaceSpec {
   readonly onPart?: string;
   /** Mount relative to the base of a native component with point placement. */
   readonly onPointComponent?: string;
+  /** Keep the supplied plan point and level height. Opt in to moving with a straight beam in plan. */
+  readonly onBeam?: BeamMountSpec;
   /** Registered discipline for this instance. Omit to use the part category’s discipline. */
   readonly discipline?: PlacePart["discipline"];
   readonly zone?: string;
@@ -5988,7 +5998,7 @@ export const equipment = {
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
     assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
-    if ([spec.onSlab, spec.onWall, spec.onPart, spec.onPointComponent].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall`, `onPart` or `onPointComponent`, not more.");
+    if ([spec.onSlab, spec.onWall, spec.onBeam, spec.onPart, spec.onPointComponent].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall`, `onBeam`, `onPart` or `onPointComponent`, not more.");
     if (spec.curb !== undefined && !spec.onSlab) throw new ScriptRunError("equipment.place: `curb` is the height above the slab or roof it stands on; pass `onSlab` too.");
     if (spec.curb !== undefined && spec.height) throw new ScriptRunError("equipment.place: `curb` seats the part on its slab or roof, so it takes no `height`. Use one or the other.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
@@ -6008,7 +6018,15 @@ export const equipment = {
       const why = def ? placeValueRefusal(def, spec.type, spec.values) : null;
       if (why) throw new ScriptRunError(why);
     }
-    const host: PartHost | undefined = wallMount ? wallMount.host : partMount ? partMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
+    let host: PartHost | undefined = wallMount?.host ?? partMount?.host;
+    if (spec.onSlab) host = { kind: "slab", elementId: spec.onSlab };
+    if (spec.onBeam !== undefined) {
+      assertKnownOptions(spec.onBeam, BEAM_MOUNT_OPTIONS, "equipment.place onBeam");
+      const { beam, station, followXY } = spec.onBeam;
+      if (ctx.model.find(beam)?.kind !== "beam") throw new ScriptRunError('onBeam needs a beam ID. Include "beam" in reads.kinds.');
+      if (followXY !== undefined && typeof followXY !== "boolean") throw new ScriptRunError("Set followXY to true or false.");
+      host = { kind: "element", elementId: beam, stationMm: mm(station, "Beam station"), ...(followXY ? { followXY } : {}) };
+    }
     const rotationDeg = wallMount ? wallMount.rotationDeg : partMount ? partMount.rotationDeg : spec.rotationDeg;
     const command: PlacePart = {
       type: "place_part",

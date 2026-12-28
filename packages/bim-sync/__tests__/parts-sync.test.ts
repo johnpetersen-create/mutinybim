@@ -8,7 +8,7 @@
  */
 import { builtinPartTypes, canonicalJson, type Actor, type Command, type LibraryEntry } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
-import { AgentSession, InMemoryCommitStore, Sequencer, SyncClient, SyncHub, listPartTypes, queryElements, type CommitOutcome } from "../src";
+import { AgentSession, clientProtocol, InMemoryCommitStore, Sequencer, SyncClient, SyncHub, listPartTypes, queryElements, type CommitOutcome } from "../src";
 
 const avery: Actor = { id: "user-avery", name: "Avery", kind: "human" };
 const priya: Actor = { id: "user-priya", name: "Priya", kind: "human" };
@@ -72,6 +72,38 @@ describe("parts over live sync", () => {
     expect(last(a.outcomes).status).toBe("committed");
     const head = await store.head();
     expect(canonicalJson(b.client.confirmedModel())).toBe(canonicalJson(head));
+  });
+
+  it("predicts and saves a beam move with its mounted part and warns an older reader", async () => {
+    const { hub, store } = await startHub();
+    const a = attach(hub, avery, "a");
+    const b = attach(hub, priya, "b");
+    await settle();
+    const submit = async (command: Command) => {
+      expect(a.client.submit(command).ok).toBe(true);
+      await settle();
+      expect(last(a.outcomes).status).toBe("committed");
+    };
+    await submit({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    await submit({ type: "create_element", elementId: "support", kind: "beam", levelId: "lvl-1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { widthMm: 100, depthMm: 200 } });
+    const host = { kind: "element", elementId: "support", stationMm: 2000, followXY: true } as const;
+    const guest = place("guest", PANEL);
+    if (guest.type !== "place_part") throw new Error("Expected a part");
+    await submit({ ...guest, host });
+    const move = submit({ type: "move_elements", ids: ["support"], delta: { x: 0, y: 50 } });
+    expect(a.client.view()?.elements.guest).toMatchObject({ host, position: { x: 2000, y: 1050 } });
+    await move;
+    expect(b.client.confirmedModel()?.elements.guest).toEqual((await store.head()).elements.guest);
+    expect(b.client.confirmedModel()?.elements.guest).toMatchObject({ host, position: { x: 2000, y: 1050 } });
+    const received: string[] = [];
+    const conn = { id: "older", send: (data: string) => received.push(data) };
+    hub.join(conn, { actorId: priya.id, canWrite: true });
+    const protocol = clientProtocol();
+    const features = protocol.features.filter((feature) => feature !== "parts:beam_follow_xy");
+    await hub.handle(conn, JSON.stringify({ type: "hello", actor: priya, lastRevision: -1, protocol: { ...protocol, features } }));
+    expect(received).toHaveLength(1);
+    expect(JSON.parse(received[0]!)).toMatchObject({ type: "denied", reason: expect.stringContaining("moves with a beam") });
   });
 
   it.each(["part", "point_component"] as const)("deleting and undoing a %s carrier preserves the mount on a second client", async (kind) => {

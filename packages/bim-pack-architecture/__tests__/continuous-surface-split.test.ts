@@ -218,6 +218,16 @@ describe("continuous surface split advisory", () => {
     }))).toEqual([]);
   });
 
+  it("does not ask about a wall with a recess", () => {
+    const state = model(wall("a", 0, 3000), wall("b", 3000, 6000));
+    const a = state.elements.a;
+    if (a?.kind !== "wall") throw new Error("no wall");
+    expect(check(state)).toHaveLength(1);
+    // No command cuts a recess yet, so the wall is given one.
+    const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 600, topMm: 2100, depthMm: 60 }] as const;
+    expect(check({ ...state, elements: { ...state.elements, a: { ...a, cuts } } })).toEqual([]);
+  });
+
   it("reviews ordinary walls but skips storefronts, whose bars and glass replace the layered body", () => {
     const pair = (wallFunction: string) => check(model(
       { type: "create_element_type", typeId: "wall-type", name: "Wall", forKinds: ["wall"], values: { ...gypsum, "architecture.wall_function": wallFunction } },

@@ -179,7 +179,11 @@ const sectionSchema = z.object({
   tailExtMm: z.number().finite().min(-50000).max(50000).optional(),
   splitGap: z.boolean().optional(),
   referencingViewId: id.optional(),
+  markOnSourceOnly: z.boolean().optional(),
   showInDisciplines: z.array(z.string().min(1).max(64)).max(20).readonly().optional(),
+}).refine((cut) => !cut.markOnSourceOnly || !!cut.referencingViewId, {
+  message: "A source-only mark needs a referencing plan.",
+  path: ["referencingViewId"],
 });
 
 const profileSeriesSchema = z

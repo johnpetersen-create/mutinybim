@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  activeClassRegistry, add, classSolidsOf, cross, distance, dot, hostedIds, isLiveElement,
+  activeClassRegistry, add, classSolidsOf, cross, cutWallReason, distance, dot, hostedIds, isLiveElement,
   layerSetOf, layerSetThicknessMm, lineJoinsOf, materialIn, scale, sub, tiltedZ, unit,
   type BimElement, type ElementCore, type ModelState, type Vec2, type Wall,
 } from "@permitzip/bim-kernel";
@@ -41,7 +41,9 @@ function assembly(elements: Elements, el: BimElement, thickness: number) {
   if (!layers || Math.abs(layerSetThicknessMm(layers) - thickness) > EPS_MM ||
       !layers.layers.every(layer => materialIn(elements, layer.materialId)) ||
       // A class can draw its own body, such as a storefront's bars and glass. Null keeps the plain build-up.
-      classSolidsOf(el, { elements, floorMm: 0 }, activeClassRegistry(), "check") || hostedIds(elements, el.id).length) return null;
+      classSolidsOf(el, { elements, floorMm: 0 }, activeClassRegistry(), "check") || hostedIds(elements, el.id).length ||
+      // A recess sets a wall apart, as an opening does.
+      (el.kind === "wall" && cutWallReason(elements, el))) return null;
 
   // Unknown instance parameters can mark joints or a deliberate split. Do not
   // interpret them as agreement, even when both elements carry the same tag.

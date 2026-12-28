@@ -105,3 +105,15 @@ it("refuses a stale snapshot and an unreviewable variant before generating any b
   expect(Object.values(reduced.pages[0]!.model.elements).filter((el) => el.kind === "wall")).toHaveLength(1);
   expect(JSON.stringify(reduced)).not.toMatch(/OWNER-ONLY|PRIVATE-PARAMETER|original private view|PRIVATE-NATIVE-TITLE-FIELD/i);
 });
+
+it("refuses a wall with a recess, which the variant would print as a plain one", () => {
+  const model = fixture();
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  const cut: ModelState = { ...model, elements: { ...model.elements, "private-wall": { ...wall("private-wall", 3300), cuts } } };
+  expect(() => projectIssueVariant(cut, selections[0])).toThrow("has a recess");
+  expect(() => projectIssueVariant(cut, selections[1])).not.toThrow();
+  // One that changes nothing is no reason to refuse; one that can't be read is.
+  const stored = (more: object) => ({ ...cut, elements: { ...cut.elements, "private-wall": { ...cut.elements["private-wall"], ...more } } }) as ModelState;
+  expect(() => projectIssueVariant(stored({ values: { "architecture.wall_function": "CURTAIN" } }), selections[0])).not.toThrow();
+  expect(() => projectIssueVariant(stored({ cuts: [{ id: "g", kind: "groove" }] }), selections[0])).toThrow("can't be read");
+});
