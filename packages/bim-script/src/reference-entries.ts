@@ -8328,6 +8328,14 @@ export default defineScript({
     topics: ["ifc", "room", "space", "IfcSpace", "room height", "ceiling height", "floor offset", "sunken", "mezzanine", "import", "export"],
   },
   {
+    name: "ifc.imports",
+    summary: "The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` (\"here\", \"gone\", \"not read\" without `reads.levels`, or \"not known\"; the whole list is null when the import had too much to keep it), and `objects`, how many imported objects are still in the model (null unless the script reads the whole model). `objects` counts by the import's key, so two imports of one file under the same key report the same objects. Needs `ifc_import` in `reads.kinds` or `reads.all`, and `reads.levels` for the level names. Imports from before MutinyBIM kept this aren't listed. Read-only.",
+    signature: "imports(ctx: ScriptContext): readonly IfcImportRead[]",
+    example: kitExampleSource("ifc-imports"),
+    searchPhrases: ["which IFC file was this model imported from", "digest of the imported IFC file", "where was the linked model placed when it was imported", "which level did each IFC storey become", "how many imported objects are left", "list the imports of this model"],
+    topics: ["ifc", "import", "imported", "linked model", "source file", "digest", "sha384", "schema", "placement", "storey", "IfcBuildingStorey", "provenance", "round trip"],
+  },
+  {
     name: "rendering.materials",
     summary: "Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern, search or `emissive: true` (self-lit dusk materials) filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set. Filter by water to inspect ripples and placement settings (example water-features).",
     signature: "materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]",

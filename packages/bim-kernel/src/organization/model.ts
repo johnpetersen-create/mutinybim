@@ -729,7 +729,9 @@ export function rebuiltElementBase(id: ElementId, previous: ModelElementBase | u
 }
 
 /** Kinds that are not model content: they belong to no group and no phase. */
-const UNORGANIZED_KINDS: ReadonlySet<BimElement["kind"]> = new Set([
+const UNORGANIZED_KINDS: ReadonlySet<string> = new Set([
+  // The record of an IFC import (`import/import-record.ts`).
+  "ifc_import",
   "view",
   "view_template",
   "sheet",
