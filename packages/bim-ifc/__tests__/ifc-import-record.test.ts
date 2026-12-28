@@ -194,11 +194,14 @@ describe("the level each storey went on", () => {
     expect(got.read.storeys).toEqual(truth(got, "v1"));
   });
 
-  it("a level renamed to another's name between two imports", () => {
+  it("two levels with one name between two imports, as a model saved earlier can have", () => {
     const text = storeys(["Level 1", 0], ["Level 2", 3500]);
     const first = importInto(hostModel(), text, "one").model;
     const upper = Object.values(first.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))?.id ?? "";
-    const got = importInto(run(first, { type: "update_level", levelId: upper, name: "Level 1" } as Command), text, "two");
+    // A rename to a name another level has is refused now. Models saved before that can hold two alike.
+    const level = first.elements[upper];
+    if (level?.kind !== "level") throw new Error("no second level");
+    const got = importInto({ ...first, elements: { ...first.elements, [upper]: { ...level, name: "Level 1" } } }, text, "two");
     expect(Object.keys(got.read.storeys ?? {})).toHaveLength(2);
     expect(got.read.storeys).toEqual(truth(got, "two"));
   });
