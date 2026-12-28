@@ -2588,6 +2588,9 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text.match(/PASS: Stair landing 1/g)).toHaveLength(2);
         expect(text.match(/UNVERIFIED: 2 linked stair/g)).toHaveLength(2);
+        // A printed 3D view draws the linked stair until it is ours, then ours alone.
+        expect(text.match(/The linked stair/g)).toHaveLength(1);
+        expect(text.match(/Our stair only/g)).toHaveLength(2);
       } else if (sh.number === "G-925") {
         // A frame and one note quoting what a shared-only script reads: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(5);

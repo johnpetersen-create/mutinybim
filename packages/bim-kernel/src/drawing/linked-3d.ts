@@ -63,7 +63,7 @@ export function linkedContextOwner(source: LinkedSurfaceSource, el: LinkedSurfac
 /** What a conversion can name this link by. A host that gives no version uses the model id for it. */
 function linkNames(source: LinkedSurfaceSource): ReplacedLink {
   const shown = source.versionId ?? source.modelId;
-  return { referenceId: source.linkId ?? source.modelId, versionIds: [shown, ...(source.versionIds ?? [])] };
+  return { referenceId: source.linkId ?? source.modelId, versionIds: [...new Set([shown, ...(source.versionIds ?? [])])] };
 }
 
 /**

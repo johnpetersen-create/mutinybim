@@ -135,6 +135,14 @@ describe("a converted element's linked copy in a printed 3D view", () => {
     expect(picture(model, second)).not.toEqual(picture(model));
   });
 
+  it("stays in both placements when nothing tells them apart", () => {
+    const { linkId: _id, ...unnamed } = link([], { modelId: "link-1" });
+    const second = { ...unnamed, elements: unnamed.elements.map((e) => ({ ...e, box: [e.box[0], e.box[1] + 1500, e.box[2], e.box[3], e.box[4] + 1500, e.box[5]] as const })) };
+    const other = { modelId: "other", versionId: "o1", versionIds: ["o1"] };
+    expect(picture(model, unnamed, second)).toEqual(picture(model, { ...unnamed, ...other }, { ...second, ...other }));
+    expect(picture(model, unnamed)).toEqual(picture(model));
+  });
+
   it("goes from a newer version that lists the one it came from, and stays where the version isn't known", () => {
     expect(picture(model, link([], { versionId: "v2", versionIds: ["v2", "v1"] }))).toEqual(picture(model));
     const whole = picture(model, link([], { linkId: "other", modelId: "other", versionId: "o1", versionIds: ["o1"] }));

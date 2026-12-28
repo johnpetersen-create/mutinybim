@@ -59,12 +59,13 @@ export interface ReplacedLink {
 export function replacedInLinks<L extends ReplacedLink>(wanted: ReplacedBySource, links: readonly L[]): Map<L, Set<string>> {
   const out = new Map<L, Set<string>>();
   if (wanted.size === 0) return out;
-  // Null: two links answer to the name, so it proves nothing.
+  // Null: two links answer to the name, so it proves nothing. The live viewer keeps its links by reference id, so only
+  // a version can repeat there; a printed view's host can also hand over two placements under one id.
   const byVersion = new Map<string, L | null>();
   const byReference = new Map<string, L | null>();
   for (const link of links) {
     byReference.set(link.referenceId, byReference.has(link.referenceId) ? null : link);
-    for (const v of new Set(link.versionIds)) byVersion.set(v, byVersion.has(v) ? null : link);
+    for (const v of link.versionIds ?? []) byVersion.set(v, byVersion.has(v) ? null : link);
   }
   for (const [source, refs] of wanted) {
     for (const [ref, ids] of refs) {
