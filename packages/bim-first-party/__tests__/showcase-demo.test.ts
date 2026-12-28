@@ -15,6 +15,7 @@
 import { ROUND_CLEARANCE_BEAM } from "../src/seed/showcase-round-clearance";
 import { FEEDBACK_LOG_COLUMNS } from "../src/seed/showcase-finding-trace";
 import { MEMBER_COPY_IDS, MEMBER_MOVE_IDS } from "../src/seed/showcase-member-move-copy";
+import { TAG_AUDIT } from "../src/seed/showcase-tag-audit";
 import { LINKED_ADVICE_SHOWCASE_SHEET, LINKED_ADVICE_SHOWCASE_TABLE, showcaseLinkedAdviceRows } from "../src/seed/showcase-linked-properties-advice";
 import { IFC_CHOSEN_SHOWCASE_PLAN, IFC_CHOSEN_SHOWCASE_SHEET, IFC_CHOSEN_SHOWCASE_TABLE, showcaseIfcChosenRows } from "../src/seed/showcase-ifc-chosen";
 import { STEEL_DECKS } from "../src/seed/showcase-steel-decks";
@@ -213,6 +214,15 @@ describe("createShowcaseDemoModel", () => {
     expect(svg).toContain("studio 300 mm left");
     expect(svg).toContain("retained room 300 mm right");
     expect(svg).toContain("lock changed");
+  });
+
+  it("prints the G-035 plan, schedule and audit within ANSI B in both unit systems", () => {
+    for (const sheet of [model, showcaseInUnits(model, "metric")]) {
+      const options = { projectName: "Showcase" };
+      const svg = sceneToSvg(buildSheetSceneFor(sheet, TAG_AUDIT.sheetId, options));
+      for (const text of ["TA-1", "TA-2", "TA-9", "2 of 3", "g035-door-ta2b"]) expect(svg).toContain(text);
+      expect(sheetProof(sheet, TAG_AUDIT.sheetId, options).findings).toEqual([]);
+    }
   });
 
   it("puts G-926 in the sheet list once, with the two IFC samples' table on it", () => {
@@ -1748,6 +1758,7 @@ describe("createShowcaseDemoModel", () => {
       "G-032",
       "G-033",
       "G-034",
+      "G-035",
       "G-057",
       "G-058",
       "G-059",

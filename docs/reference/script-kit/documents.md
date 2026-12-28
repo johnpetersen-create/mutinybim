@@ -155,6 +155,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reviewTitleBlock`](#documentsreviewtitleblock): Compare supplied title-block observations to reviewed field assignments.
 - [`documents.pageRevisionSet`](#documentspagerevisionset): Compare a reviewed batch of sheet proofs with a previous register.
 - [`documents.proofSheet`](#documentsproofsheet): Print Proof: check one sheet against the model that printed it.
+- [`documents.tagAudit`](#documentstagaudit): Tag audit across the set: reads each row of a schedule (or several) against the marks that print on floor and ceiling plans placed on sheets.
 - [`documents.siteSummarySheet`](#documentssitesummarysheet): A one-page site summary on a new sheet, for an owner or lender deciding whether to pursue a site: zoning fit, yield, cost and carbon, each figure with its source and state.
 - [`documents.sealProjectTemplate`](#documentssealprojecttemplate): Make an exact pinned reference of reusable phase IDs, folders, deliverable slots and review policy.
 - [`documents.previewProjectTemplate`](#documentspreviewprojecttemplate): Plan a new value-free workspace from a sealed reference.
@@ -6373,6 +6374,67 @@ export default defineScript({
     ctx.report("Page register", first);
     ctx.report("Recheck", documents.pageRevisionSet(first.latest, [documents.proofSheet(ctx, sheet)]));
     ctx.report(`Sheet ${proof.sheetNumber} print hash`, proof.printHash);
+  },
+});
+```
+
+</details>
+
+## documents.tagAudit
+
+Tag audit across the set: reads each row of a schedule (or several) against the marks that print on floor and ceiling plans placed on sheets. Returns each row's mark and every sheet, plan and tag that prints it; scheduledNotTagged (rows whose mark prints on no placed plan: a tag the plan hides, or one only in a plan on no sheet, does not count); markedByPlanOnly (doors and windows whose mark prints only as the plan's own mark, where no tag labels them; such a placement has tagId null); taggedNotScheduled (printed marks on elements of the schedule's kind, its source before its filters, that are no row of it); duplicateMarks (one mark on more than one row of the same schedule; a type schedule, whose rows each stand for several elements, reports none); and noMark (rows with no mark, whose tag prints "?"). Every count lists its element ids. `sheets` limits the set to those sheets. Automatic part marks and older model-level tags do not count yet. Reports only: documents.autoTag adds tags. Needs reads: { all: true }. Read-only.
+
+```ts
+tagAudit(ctx: ScriptContext, spec: { schedule: string | readonly string[]; sheets?: readonly string[]; maxRows?: number }): TagAuditReport
+```
+
+Topics: tag audit, door tags, untagged doors, tags not in schedule, duplicate marks, door schedule, window schedule, sheet set, print proof, set check, missing tags, mark, QA before issue
+
+Search phrases: which doors are not tagged, is every scheduled door tagged on a plan, find duplicate door marks, tag with no schedule row
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Tag audit across the set: is every door in the schedule tagged on a plan that prints?
+ * Four doors in one wall. The schedule lists three of them: TA-9 is filtered out. Two doors share mark TA-2.
+ * The plan on the sheet tags TA-1, the first TA-2 and TA-9. The audit finds the second TA-2 on no placed plan,
+ * a printed tag on TA-9 that no schedule row lists, and mark TA-2 on two rows. It reports and fixes nothing.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+// Clear of the Showcase building and of the other examples.
+const pt = (x: number, y: number) => ({ x: units.ft(2300 + x), y: units.ft(1600 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Audit door tags against the door schedule");
+    ctx.note({ publicNote: "Check that every scheduled door is tagged on a placed plan, that no printed tag points at an unscheduled door, and that no two doors share a mark." });
+    const level = building.level(ctx, { name: "Tag Audit Level", elevation: units.ft(0) });
+    const wall = building.walls(ctx, { level, points: [pt(0, 0), pt(40, 0)], thickness: units.in(6), height: units.ft(9) });
+    const door = (along: number, mark: string) => building.door(ctx, { wall: wall.element(1), along: units.ft(along), width: units.in(36), mark });
+    const ta1 = door(5, "TA-1");
+    const ta2 = door(15, "TA-2");
+    door(25, "TA-2");
+    const ta9 = door(35, "TA-9");
+    // TA-9 is of the schedule's kind, but its filter leaves it out.
+    const schedule = documents.schedule(ctx, { name: "Sample tag audit doors", classes: ["arch.door"], columns: ["mark", "width", "height"], levels: ["Tag Audit Level"], filters: [{ path: "mark", op: "not_equals", value: "TA-9" }], sort: ["mark"] });
+    // Leave off each door's own mark, so a door's mark prints only where a tag labels it.
+    const plan = documents.planView(ctx, { level, name: "Sample tag audit plan", scale: 48, crop: { from: pt(-2, -6), to: pt(42, 8) }, categoryOverrides: { opening_tags: { visible: false } } });
+    for (const [element, x] of [[ta1, 5], [ta2, 15], [ta9, 35]] as const) documents.tag(ctx, { view: plan, element, template: "mark", at: pt(x, 5), leader: true });
+    const sheet = documents.sheet(ctx, { number: "A-952", name: "TAG AUDIT SAMPLE", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(200) });
+    documents.place(ctx, sheet, schedule, { x: units.mm(300), y: units.mm(400) });
+    // Only the tags that print on this sheet count. Leave `sheets` out to read the whole set.
+    const audit = documents.tagAudit(ctx, { schedule, sheets: [sheet] });
+    ctx.report(
+      `${audit.counts.tagged} of ${audit.counts.rows} scheduled doors tagged; ${audit.counts.scheduledNotTagged} not found on a placed plan, ${audit.counts.taggedNotScheduled} tag(s) with no row, ${audit.counts.duplicateMarks} duplicate mark(s)`,
+      audit,
+    );
   },
 });
 ```

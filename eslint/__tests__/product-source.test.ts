@@ -16,7 +16,7 @@ const compilerOptions = (project: string) => {
 
 const linter = new Linter();
 const lint = (filename: string, source: string) =>
-  linter.verify(source, config, { filename }).map(({ ruleId, severity }) => [ruleId, severity]);
+  linter.verify(source, config as Linter.Config[], { filename }).map(({ ruleId, severity }) => [ruleId, severity]);
 
 it.each([
   "packages/bim-editor/src/Panel.tsx",

@@ -5360,6 +5360,14 @@ export default defineScript({
     topics: ["sheets", "print proof", "labels", "collisions", "missing part marks", "review label overlap", "markup covers text", "hidden schedule values", "swapped schedule values", "schedule row mismatch", "units", "checks", "title block overflow", "long project name", "text fit", "sheet note margin", "note overhang", "keynote list past the border", "table runs off the sheet", "viewport overhang", "viewport overlap", "schedule footer notes", "drawing area", "issuable", "print hash", "reissue", "shaded 3d order"],
   },
   {
+    name: "documents.tagAudit",
+    summary: "Tag audit across the set: reads each row of a schedule (or several) against the marks that print on floor and ceiling plans placed on sheets. Returns each row's mark and every sheet, plan and tag that prints it; scheduledNotTagged (rows whose mark prints on no placed plan: a tag the plan hides, or one only in a plan on no sheet, does not count); markedByPlanOnly (doors and windows whose mark prints only as the plan's own mark, where no tag labels them; such a placement has tagId null); taggedNotScheduled (printed marks on elements of the schedule's kind, its source before its filters, that are no row of it); duplicateMarks (one mark on more than one row of the same schedule; a type schedule, whose rows each stand for several elements, reports none); and noMark (rows with no mark, whose tag prints \"?\"). Every count lists its element ids. `sheets` limits the set to those sheets. Automatic part marks and older model-level tags do not count yet. Reports only: documents.autoTag adds tags. Needs reads: { all: true }. Read-only.",
+    signature: "tagAudit(ctx: ScriptContext, spec: { schedule: string | readonly string[]; sheets?: readonly string[]; maxRows?: number }): TagAuditReport",
+    example: kitExampleSource("tag-audit"),
+    topics: ["tag audit", "door tags", "untagged doors", "tags not in schedule", "duplicate marks", "door schedule", "window schedule", "sheet set", "print proof", "set check", "missing tags", "mark", "QA before issue"],
+    searchPhrases: ["which doors are not tagged", "is every scheduled door tagged on a plan", "find duplicate door marks", "tag with no schedule row"],
+  },
+  {
     name: "documents.siteSummarySheet",
     summary: "A one-page site summary on a new sheet, for an owner or lender deciding whether to pursue a site: zoning fit, yield, cost and carbon, each figure with its source and state. Zoning compares stated limits with civil site statistics. On a model with several parcels, site totals do not establish compliance for one parcel. Yield reports model floor area and stalls plus pro forma units. Cost uses cost.proForma and withholds amounts by default. Setting showAmounts to true saves the figures in visible sheet notes. Carbon reads not estimated. Missing controls have no result. Sources you have not checked read unverified. The footer gives the model revision and documents.proofSheet returns the print hash. Needs reads: { all: true }.",
     signature: "siteSummarySheet(ctx: ScriptContext, spec: SiteSummarySheetSpec): SiteSummarySheet",
@@ -7022,7 +7030,8 @@ export default defineScript({
   },
   {
     name: "automation.review",
-    summary: "Trace connected supply outlets and return grilles by level in airflow. Review integration.fanProof, exhaust airflow, DDC and equipment responsibilities, wired I/O and BACnet point ownership with CSV. `operation` is the offline simulation's own case, for automation.simulate; the unit's sequence, alarms and field tests are in sequence.review. No device access.",
+    searchPhrases: ["rooftop sensor assignment"],
+    summary: "Check the rooftop sensor assignment. `confirmed` is true only when the sensor is placed in its assigned room and the unit serves that room. Trace supply outlets and return grilles by level in airflow. Review integration.fanProof, exhaust airflow, DDC and equipment responsibilities, wired I/O and BACnet point ownership with CSV. `operation` is the offline simulation's own case, for automation.simulate; the unit's sequence, alarms and field tests are in sequence.review. No device access.",
     signature: "review(ctx: ScriptContext, spec: RtuReviewSpec): RtuReview",
     example: kitExampleSource("rtu-controls"),
     topics: ["building automation", "BAS", "HVAC controls", "DDC", "RTU", "points list", "fan proof", "mechanical.rtu_controls", "commissioning", "CSV", "BACnet points", "point mapping", "sequence of operations", "alarm matrix", "trends", "trend logs"],

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { orientedExtrusionFrame, primitivePlanSymbol, type Command, type ModelState, type PartPrimitive, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { LEGACY_PART_GEOMETRY_LIMIT, measuredRuns, orientedExtrusionFrame, primitivePlanSymbol, type Command, type ModelState, type PartPrimitive, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 /**
  * G-910: railings of many pieces keep each piece's shape.
@@ -7,9 +7,9 @@ import { orientedExtrusionFrame, primitivePlanSymbol, type Command, type ModelSt
  * A railing is one part of separate pieces (posts, rails, balusters, glass):
  * each an upright prism or an outline pushed along its own direction
  * (`oriented_extrusion`), as a script makes them with `parts.pieceAlong`.
- * An IFC railing the file draws as separate solids comes in the same way,
+ * An IFC railing of up to 64 separate solids comes in the same way,
  * every face checked; if one piece isn't exact the whole railing stays
- * linked, saying which. Here, on Level 1, two script-made railings (their
+ * linked, saying which. Here, on Level 1, three script-made railings (their
  * types say so: source `script`, key `railing-pieces`):
  *
  * - SR-1: a stair railing climbing 30 degrees over 3 m: two 50 mm posts, a
@@ -93,6 +93,7 @@ const BALCONY: PartPrimitive[] = [
 ];
 
 const RAMP_LENGTH = 40 * FT;
+const RAMP_CUT = 31 * FT;
 const RAMP_POST_SPACING = 8 * FT;
 /** Two 40 mm rails at 1 in 12 on posts 8 ft apart, 40 ft from the first post to the last. */
 const RAMP: PartPrimitive[] = [
@@ -126,7 +127,7 @@ export function showcaseRailingPieces(): readonly Command[] {
   ];
 }
 
-/** The plan, the two sections and sheet G-910. Run after `showcaseRailingPieces`. */
+/** The plan, the three sections and sheet G-910. Run after `showcaseRailingPieces`. */
 export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[] {
   const ids = Object.keys(model.elements).filter((id) => id.startsWith("g910-") && model.elements[id]?.kind === "part");
   const show = { [RAILING_PIECES_GROUP]: "show" as const };
@@ -173,7 +174,7 @@ export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[
     {
       type: "create_view",
       viewId: RAILING_PIECES_RAMP_SECTION_VIEW,
-      name: "Section across the ramp railing at 31 ft",
+      name: "Section across ramp railing RR-1",
       viewType: "section",
       crop: { min: { x: 0, y: -0.5 * FT }, max: { x: 1500, y: 7.5 * FT } },
       props: {
@@ -181,7 +182,7 @@ export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[
         discipline: "architecture",
         groupDisplay: show,
         // Square across RR-1 a foot short of its post at 32 ft, looking on up the ramp: both rails cut, the post beyond.
-        section: { start: at(31 * FT, RAMP_Y + 750), end: at(31 * FT, RAMP_Y - 750), depthMm: 2 * FT, direction: 1 },
+        section: { start: at(RAMP_CUT, RAMP_Y + 750), end: at(RAMP_CUT, RAMP_Y - 750), depthMm: 2 * FT, direction: 1 },
       },
     },
     { type: "create_sheet", sheetId: RAILING_PIECES_SHEET, number: "G-910", name: "RAILINGS OF MANY PIECES", discipline: "general", group: "Coordination", sortOrder: 910 },
@@ -198,10 +199,10 @@ export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[
       textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "RAILINGS OF MANY PIECES", bold: true }] },
-        { runs: [{ text: "1. EACH RAILING IS ONE PART OF ITS SEPARATE PIECES, MADE BY A SCRIPT (PARTS.PIECEALONG): UPRIGHT PRISMS, AND OUTLINES PUSHED ALONG THEIR OWN DIRECTION (A LEVEL OR SLOPED RAIL). AN IFC RAILING DRAWN AS SEPARATE SOLIDS COMES IN THE SAME WAY, EVERY FACE CHECKED, AND EVERY SUCH RAILING IS WRITTEN TO IFC PIECE BY PIECE." }] },
+        { runs: [{ text: `1. EACH RAILING IS ONE PART OF ITS SEPARATE PIECES, MADE BY A SCRIPT (PARTS.PIECEALONG): UPRIGHT PRISMS, AND OUTLINES PUSHED ALONG THEIR OWN DIRECTION (A LEVEL OR SLOPED RAIL). AN IFC RAILING WHOSE PIECES FIT IN ${LEGACY_PART_GEOMETRY_LIMIT} SIMPLE SOLIDS COMES IN THE SAME WAY, EVERY FACE CHECKED, AND EVERY SUCH RAILING IS WRITTEN TO IFC PIECE BY PIECE.` }] },
         { runs: [{ text: "2. SR-1: THE RAIL KEEPS ITS 30 DEGREE SLOPE. BR-1: BOTH RUNS OF A RAILING THAT TURNS A CORNER, PLACED AT 30 DEGREES." }] },
         { runs: [{ text: "3. IF ONE PIECE ISN'T EXACT (A BENT RAIL DRAWN AS ONE SOLID, A SWEPT TUBE), THE WHOLE RAILING STAYS LINKED AND SAYS WHICH. A GUARDRAIL STAYS LINKED AS BEFORE." }] },
-        { runs: [{ text: "4. RR-1: ONE RAILING 40 FT LONG, CUT 31 FT FROM THE POINT IT WAS PLACED BY. A SECTION OR PLAN SHOWS A PART WHEREVER ITS BODY IS." }] },
+        { runs: measuredRuns`4. RR-1: ONE RAILING ${RAMP_LENGTH} LONG, CUT ${RAMP_CUT} FROM THE POINT IT WAS PLACED BY. A SECTION OR PLAN SHOWS A PART WHEREVER ITS BODY IS.` },
         { runs: [{ text: "5. SYNTHETIC DEMONSTRATION RAILINGS, NOT FOR CONSTRUCTION." }] },
       ],
     },

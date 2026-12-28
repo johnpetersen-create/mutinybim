@@ -91,7 +91,8 @@ function cellKey(ix: number, iy: number): string {
 
 function cellsOfBox(box: Box): string[] | null {
   const { x0, x1, y0, y1, count } = cellRange(box, BOUNDARY_GRID_MM);
-  if (count > MAX_CELLS) return null;
+  // Those at the edge of what can be counted stay in the wide list, which every read includes.
+  if (count > MAX_CELLS || ![x0, x1, y0, y1].every(Number.isSafeInteger)) return null;
   const out: string[] = [];
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(cellKey(x, y));
   return out;

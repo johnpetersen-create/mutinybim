@@ -3031,6 +3031,22 @@ export interface ProofSheetReport {
   /** sha384: of the native drawing as it prints. Not the model revision, linked backgrounds or host picture bytes. */
   readonly printHash: string;
 }
+/** Where a mark prints: the sheet, the plan placed on it, and the tag (null: the plan prints the door's or window's own mark). */
+export interface TagAuditPlacement { readonly sheetId: string; readonly sheetNumber: string; readonly viewId: string; readonly tagId: string | null }
+export interface TagAuditReport {
+  readonly schedules: readonly { readonly scheduleId: string; readonly name: string; readonly placedOn: readonly string[]; readonly rows: number; readonly instanceRows: boolean }[];
+  /** Each row's mark (null: none) and every placed plan that prints its mark. */
+  readonly rows: readonly { readonly elementId: string; readonly mark: string | null; readonly scheduleId: string; readonly placements: readonly TagAuditPlacement[] }[];
+  readonly rowsTruncated: boolean;
+  /** Rows whose mark prints on no placed plan. */
+  readonly scheduledNotTagged: readonly string[];
+  /** Rows whose mark prints only as a plan's own door or window mark, with no placed tag. */
+  readonly markedByPlanOnly: readonly string[];
+  readonly taggedNotScheduled: readonly { readonly elementId: string; readonly mark: string | null; readonly placements: readonly TagAuditPlacement[] }[];
+  readonly duplicateMarks: readonly { readonly scheduleId: string; readonly mark: string; readonly elementIds: readonly string[] }[];
+  readonly noMark: readonly string[];
+  readonly counts: { readonly rows: number; readonly tagged: number; readonly scheduledNotTagged: number; readonly markedByPlanOnly: number; readonly taggedNotScheduled: number; readonly duplicateMarks: number; readonly noMark: number };
+}
 /** The zoning controls a site summary lists, in print order. */
 export type SiteSummaryControl = "far" | "impervious" | "openSpace" | "parking" | "ada" | "setbacks" | "easements";
 /** Where a control's limit comes from. Only verified: true prints as checked. */

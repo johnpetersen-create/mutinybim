@@ -1576,6 +1576,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(Math.min(...art.bounds.outline.map((p) => p.x))).toBeGreaterThan(500_000);
   }, 120_000);
 
+  it("tag-audit finds a scheduled door on no placed plan, a printed tag with no row and a repeated mark", async () => {
+    const result = await run("tag-audit");
+    const audit = result.report?.[0]?.value as { counts: Record<string, number>; duplicateMarks: { mark: string; elementIds: string[] }[]; taggedNotScheduled: { mark: string }[] };
+    expect(audit.counts).toEqual({ rows: 3, tagged: 2, scheduledNotTagged: 1, markedByPlanOnly: 0, taggedNotScheduled: 1, duplicateMarks: 1, noMark: 0 });
+    expect(audit.duplicateMarks.map((d) => [d.mark, d.elementIds.length])).toEqual([["TA-2", 2]]);
+    expect(audit.taggedNotScheduled.map((t) => t.mark)).toEqual(["TA-9"]);
+    // Report only: the model gains the sample, nothing more.
+    expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
+  });
+
   it("indoor-air-quality passes with a tested cleaner and not with an untested one, saves the design and prints both", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["indoor-air-quality"] ?? "", { repoRoot: REPO_ROOT, start: "empty" });
     const [tested, untested, notes] = result.report as readonly { label: string; value: Record<string, unknown> }[];

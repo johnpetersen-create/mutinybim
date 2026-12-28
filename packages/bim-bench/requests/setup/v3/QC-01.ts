@@ -16,7 +16,7 @@ export default defineScript({
     
     const main = all("run_segment").find((s) => s.systemId === "sa-1" && Math.abs(s.start.z - s.end.z) < 1);
     // The north row sits 3 ft east of the south row: taps on opposite sides of the main at the same x are closer than the 600 mm the kernel allows, and SD-4..SD-6 were refused.
-    const ds = [[10, 8], [16, 8], [22, 8], [13, 22], [19, 22], [25, 22]].map(([x, y], i) => equipment.place(ctx, { level: "Level 1", type: "builtin:supply-diffuser-24@1", at: at(x, y), height: ft(9), mark: "SD-" + (i + 1) }));
+    const ds = ([[10, 8], [16, 8], [22, 8], [13, 22], [19, 22], [25, 22]] as const).map(([x, y], i) => equipment.place(ctx, { level: "Level 1", type: "builtin:supply-diffuser-24@1", at: at(x, y), height: ft(9), mark: "SD-" + (i + 1) }));
     mechanical.connectDiffusers(ctx, { from: ds.map((d) => ({ elementId: d.id, cfm: 500 })), into: main.id });
     ctx.label("Setup: six 500 cfm supply diffusers on sa-1; RTU-1 scheduled at 4,000 cfm supply");
   },

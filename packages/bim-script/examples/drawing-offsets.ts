@@ -18,13 +18,13 @@ export default defineScript({
         points: [{ x: units.ft(300), y }, { x: units.ft(320), y }] });
       for (const format of ["dwg", "pdf"] as const) {
         // At 1:72 one PDF point represents one model inch.
-        documents.linkCad(ctx, {
-          name: "Synthetic plan." + format, format, host: { kind: "level", level },
-          ...(format === "pdf" ? { page: 2, paperScale: "1:72" } : { cadUnit: "in" as const }),
+        const drawing = {
+          name: "Synthetic plan." + format, host: { kind: "level" as const, level },
           modelAt: { x: units.ft(300), y: units.ft(0) },
-          vectors: { unit: "in", layers: [{ name: "A-WALL" }],
+          vectors: { unit: "in" as const, layers: [{ name: "A-WALL" }],
             segments: [3, -3].map(offset => ({ x1: 0, y1: offset, x2: 240, y2: offset, layer: "A-WALL" })) },
-        });
+        };
+        documents.linkCad(ctx, format === "pdf" ? { ...drawing, format, page: 2, paperScale: "1:72" } : { ...drawing, format, cadUnit: "in" });
       }
     }
     const items = checks.clashes(ctx, { types: ["drawings"], maxFindings: 100 });

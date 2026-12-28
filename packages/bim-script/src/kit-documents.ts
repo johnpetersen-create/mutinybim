@@ -336,8 +336,9 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
+export type { DuplicateMark, TagAuditRow, TagAuditPlacement, TagAuditSchedule, TaggedNotScheduled } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues, MAX_SCRIPT_PDF_SHEETS, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
@@ -1581,6 +1582,25 @@ export interface ProofSheetSpec {
   readonly kinds?: readonly SheetProofKind[];
   /** Findings to return, 1 to 500 (default 50); `counts` always covers all of them. */
   readonly maxFindings?: number;
+}
+
+/** `documents.tagAudit`'s input (#2149). */
+export interface TagAuditSpec {
+  /** The schedule, or schedules, whose rows should be tagged: id or name, such as "Door Schedule". */
+  readonly schedule: string | readonly string[];
+  /** The set to read tags on: sheet ids, numbers or titles. Absent: every sheet. */
+  readonly sheets?: readonly string[];
+  /** Rows to return, 1 to 2000 (default 500). Every count, and every id list but `rows`, stays complete. */
+  readonly maxRows?: number;
+}
+
+const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
+
+/** `documents.tagAudit`'s answer. Every count lists the element ids behind it. */
+export interface TagAuditReport extends Omit<TagAuditResult, "rows"> {
+  readonly rows: TagAuditResult["rows"];
+  /** True when `rows` was cut to `maxRows`. */
+  readonly rowsTruncated: boolean;
 }
 
 /** `documents.siteSummarySheet`'s input. The pro forma assumptions are the script's own and are never stored. */
@@ -3362,6 +3382,46 @@ export const documents = {
       const kinds = spec.kinds && new Set(spec.kinds);
       const details = kinds ? r.findings.filter((f) => kinds.has(f.kind)) : r.findings;
       return { ...r, findings: details.slice(0, max), totalFindings: r.findings.length, printHash: sheetPrintHash(model, r.sheetId, spec.projectName) };
+    });
+  },
+
+  /**
+   * Tag audit across the set (#2149): reads each row of a schedule against the marks that print on floor and ceiling
+   * plans placed on sheets. `rows` gives each row's mark and every (sheet, plan, tag) that prints it.
+   * `scheduledNotTagged` lists rows whose mark prints on no placed plan (a tag the plan hides, or one only in a plan
+   * on no sheet, does not count). `markedByPlanOnly` lists doors and windows whose mark prints only as the plan's own
+   * mark, where no tag labels them (`tagId: null`). `taggedNotScheduled` lists printed marks on elements of the
+   * schedule's kind (its source before its filters) that are no row of it. `duplicateMarks` lists one mark on more
+   * than one row of the same schedule; a schedule whose rows each stand for several elements (a type schedule)
+   * reports none. `noMark` lists rows with no mark. `sheets` limits the set to those sheets. Automatic part marks and
+   * older model-level tags do not count yet. Reports only; it fixes nothing (`documents.autoTag` adds tags).
+   * Read-only; needs `reads: { all: true }`.
+   */
+  tagAudit(ctx: ScriptContext, spec: TagAuditSpec): TagAuditReport {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") {
+      throw new ScriptRunError('documents.tagAudit(ctx, spec) takes your script\'s ctx, then { schedule: "Door Schedule" }.');
+    }
+    assertKnownOptions(spec, TAG_AUDIT_OPTIONS, "documents.tagAudit");
+    const refs = typeof spec.schedule === "string" ? [spec.schedule] : isReadonlyArray(spec.schedule) ? spec.schedule : [];
+    const invalidRef = (ref: unknown) => typeof ref !== "string" || !ref.trim();
+    if (refs.length === 0 || [...refs].some(invalidRef)) throw new ScriptRunError('documents.tagAudit needs schedule: a schedule id or name, such as "Door Schedule", or a list of them.');
+    if (spec.sheets !== undefined && (!isReadonlyArray(spec.sheets) || [...spec.sheets].some(invalidRef))) throw new ScriptRunError("documents.tagAudit: sheets must be a list of sheet ids, numbers or titles.");
+    if (spec.maxRows !== undefined && !Number.isFinite(spec.maxRows)) throw new ScriptRunError("documents.tagAudit: maxRows must be a finite number.");
+    return onCompleteWorking(ctx, "documents.tagAudit", (model) => {
+      const ids = refs.map((ref) => {
+        const view = viewIn(model, ref, "schedule view");
+        if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+        return view.id;
+      });
+      const sheetIds = spec.sheets?.map((ref) => resolveSheetElement(ctx, model, ref).id);
+      let r: TagAuditResult;
+      try {
+        r = kernelTagAudit(model, { scheduleIds: ids, ...(sheetIds ? { sheetIds } : {}) });
+      } catch (err) {
+        throw new ScriptRunError(`documents.tagAudit: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const max = Math.max(1, Math.min(2000, Math.round(spec.maxRows ?? 500)));
+      return { ...r, rows: r.rows.slice(0, max), rowsTruncated: r.rows.length > max };
     });
   },
 

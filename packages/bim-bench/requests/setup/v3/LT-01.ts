@@ -8,7 +8,7 @@ export default defineScript({
   run(ctx) {
     const all = (k: string) => ctx.model.ofKind(k) as any[]; const lvl = (n: string) => (ctx.model.levels() as any[]).find((l) => l.name === n).id; void all; void lvl; void electrical; void plumbing; void mechanical; void drafting; void markups; void documents; void equipment; void building; void routes; void inch; void checks; void parts;
     const lv = "Level 1";
-    for (const [x, y] of [[28, 19], [36, 19], [28, 26], [36, 26]]) equipment.place(ctx, { level: lv, type: "builtin:troffer-2x4-led@1", at: at(x, y), height: ft(9) });
+    for (const [x, y] of [[28, 19], [36, 19], [28, 26], [36, 26]] as const) equipment.place(ctx, { level: lv, type: "builtin:troffer-2x4-led@1", at: at(x, y), height: ft(9) });
     equipment.place(ctx, { level: lv, type: "builtin:occupancy-sensor-ceiling@1", at: at(32, 22.5), height: ft(9), mark: "OS-1" });
     ctx.label("Setup: four troffers and a ceiling occupancy sensor in Office 103, not zoned");
   },

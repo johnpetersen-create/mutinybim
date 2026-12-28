@@ -107,7 +107,7 @@ describe("available, not on (negative control)", () => {
         pins: set.pins(),
         garden: set.has("garden"),
         contributors: points.map((p) => [p.id, set.contributors(p).map((c) => c.packId)] as const),
-        items: [CLASS_POINT, PART_TYPE_POINT, LIBRARY_ROWS_POINT, TAG_STYLE_PRESET_POINT].map((p) => set.packItems(p).length),
+        items: [set.packItems(CLASS_POINT), set.packItems(PART_TYPE_POINT), set.packItems(LIBRARY_ROWS_POINT), set.packItems(TAG_STYLE_PRESET_POINT)].map((found) => found.length),
       };
     });
 

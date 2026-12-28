@@ -1048,13 +1048,18 @@ function generatedTagsShown(view: Pick<ViewElement, "props">): boolean {
   return categoryLook(view, "tags").visible && categoryLook(view, draftingCategoryId("tags")).visible;
 }
 
+/** Whether a plan prints each door's and window's own mark where no placed tag labels it (the `opening_tags` switch under the Tags switches). */
+export function openingMarksShown(view: Pick<ViewElement, "props">): boolean {
+  return generatedTagsShown(view) && categoryLook(view, "opening_tags").visible;
+}
+
 /**
  * Whether a plan prints the labels it makes itself, the same for the printed and the live plan: not with the view's tags
  * off, and not on an element this view already tags (a tag on another view says nothing here).
  */
 export function planGeneratedLabels(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, taggedHere: ReadonlySet<string>) {
   const tagsShown = generatedTagsShown(view);
-  const openingTagsShown = tagsShown && categoryLook(view, "opening_tags").visible;
+  const openingTagsShown = openingMarksShown(view);
   return {
     /** A label among an element's plan graphics. */
     label: (el: BimElement, look?: Pick<CategoryLook, "halftone">): boolean => {
@@ -1206,7 +1211,7 @@ function drawPlan(
   const runsLabeled = runLabelsShown(view);
   const marksShown = partMarksShown(view);
   const spacesLabeled = spaceLabelsShown(view);
-  const openingTagsShown = tagsShown && categoryLook(view, "opening_tags").visible;
+  const openingTagsShown = openingMarksShown(view);
   // An element tagged in this view shows its tag, not the plan's own size label as well.
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
   // Auto-tag asks how the plan prints once these carry tags: their own labels give way.

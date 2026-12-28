@@ -167,10 +167,14 @@ CI compares with the base of the PR or merge group. Local checks use the commit
 where your branch left `main`, and print it. They never fetch. If your copy
 of `main` is missing or older than your branch, they stop with the command to run.
 
-`npm run typecheck` checks the packages, web app, thermal worker and model
-server in turn, and stops at the first one with errors. To check one, run
-`npm run typecheck:packages`, `typecheck:web`, `typecheck:thermal-worker` or
-`typecheck:authority`.
+`npm run typecheck` checks the packages, web app, meetings app, thermal worker
+and model server in turn, and stops at the first one with errors. To check one,
+run `npm run typecheck:packages`, `typecheck:web`, `typecheck:meetings`,
+`typecheck:thermal-worker` or `typecheck:authority`.
+
+One test lists the few TypeScript files in Git that are left out, and why. It
+fails if any other isn't in the file list of a tsconfig these commands use. Being
+imported isn't enough. Add a new folder to the `include` list of one of them.
 
 TypeScript 7 (`@typescript/native` in `package.json`) does all the type
 checking. The package named `typescript` is version 6, installed only because

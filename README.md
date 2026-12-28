@@ -211,7 +211,7 @@ models with 250,000 elements.
 
 | In this repository | How many |
 | --- | --- |
-| [Example scripts](docs/reference/examples.md) | 600+ |
+| [Example scripts](docs/reference/examples.md) | 700+ |
 | [Script kit functions](docs/reference/README.md) | 1,000+ |
 | [Add-ons](docs/reference/add-ons.md) | 9 |
 | [Showcase sheets](#run-it-on-your-computer) | 400+ |

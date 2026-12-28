@@ -117,7 +117,7 @@ describe("pg-store group-commit refusals on merged or closed branches (GHSA Item
     "flushes a refusal-only run on a %s branch without tripping takesEdits or PipelineBrokenError",
     async (branchState) => {
       const { sql, recordedAnswers, writeRunSawTakesEdits } = fakeBranchPg(branchState);
-      const store = new PostgresCommitStore(sql, { modelId: "br-1" });
+      const store = new PostgresCommitStore(sql, { modelId: "br-1", owner: "test", ownerMachine: null, leaseTtlMs: 60_000 });
       const head = makeModel("br-1", 1);
       const internals = store as unknown as StoreInternals;
       internals.term = { owner: "auth-1", generation: 1, expiresAt: new Date(Date.now() + 60_000) };
@@ -142,7 +142,7 @@ describe("pg-store group-commit refusals on merged or closed branches (GHSA Item
 
   it("still enforces takesEdits when a group-commit run writes a changeset to a merged branch", async () => {
     const { sql, recordedAnswers, writeRunSawTakesEdits } = fakeBranchPg("merged");
-    const store = new PostgresCommitStore(sql, { modelId: "br-1" });
+    const store = new PostgresCommitStore(sql, { modelId: "br-1", owner: "test", ownerMachine: null, leaseTtlMs: 60_000 });
     const head = makeModel("br-1", 1);
     const { model: next, changeset } = makeChangeset(head, "write-on-merged-1");
     const internals = store as unknown as StoreInternals;

@@ -6,6 +6,7 @@ import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { elementKindTable } from "../registry/element-kind-point";
 import { registerRevisionCarry } from "../revision-carry";
+import { cellRange, firstCells } from "../spaces/cell-range";
 import { elementsOfKind, recordsOfKinds } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { LINE_JOIN_POINT, type LineJoinRow } from "./contract";
@@ -212,6 +213,8 @@ export function carryJoinedEndsOfMove(model: ModelState, reader: TrackedReader, 
  */
 const AREA_CELL_MM = 4000;
 const AREA_MAX_CELLS = 256;
+/** A moved wall over more cells than this (about 1 km square) reads only the cells where an area boundary starts. */
+const WALL_MAX_CELLS = 65_536;
 const AREA_MAX_DEPTH = 64;
 const NO_IDS: readonly string[] = Object.freeze([]);
 
@@ -276,12 +279,9 @@ function areaEntryOf(el: BimElement, kindSet: ReadonlySet<string>, levelsByName:
     if (p.y > maxY) maxY = p.y;
   }
   if (!Number.isFinite(minX + minY + maxX + maxY)) return null;
-  const x0 = Math.floor(minX / AREA_CELL_MM);
-  const x1 = Math.floor(maxX / AREA_CELL_MM);
-  const y0 = Math.floor(minY / AREA_CELL_MM);
-  const y1 = Math.floor(maxY / AREA_CELL_MM);
+  const { x0, x1, y0, y1, count } = cellRange({ minX, minY, maxX, maxY }, AREA_CELL_MM);
   let cells: string[] | null = null;
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) <= AREA_MAX_CELLS) {
+  if (count <= AREA_MAX_CELLS) {
     cells = [];
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) cells.push(`${x}|${y}`);
   }
@@ -461,7 +461,8 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
     const nx = -uy;
     const ny = ux;
     const dn = d.x * nx + d.y * ny;
-    if (Math.abs(dn) < 0.5) continue;
+    // A wall without real coordinates or thickness has no edge to carry.
+    if (!Number.isFinite(dn) || !Number.isFinite(el.thickness) || Math.abs(dn) < 0.5) continue;
     const levelId = lineLevelId(el, before);
     const topLevelId = el.placement && "topLevelId" in el.placement && el.placement.topLevelId ? el.placement.topLevelId : "";
     const halfT = el.thickness / 2;
@@ -490,10 +491,15 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
   const layer = areaLayerFor(before, set);
   const candidateIds = new Set<string>(layer.wide);
   for (const w of wallMoves) {
-    const x0 = Math.floor(w.minX / AREA_CELL_MM);
-    const x1 = Math.floor(w.maxX / AREA_CELL_MM);
-    const y0 = Math.floor(w.minY / AREA_CELL_MM);
-    const y1 = Math.floor(w.maxY / AREA_CELL_MM);
+    const range = cellRange(w, AREA_CELL_MM);
+    const { x0, x1, y0, y1, count } = range;
+    if (count > WALL_MAX_CELLS) {
+      // An entry a later revision replaced only adds a cell to read, and the cells list what is there now.
+      const boxes: AreaEntry[] = [];
+      for (let l: AreaLayer | null = layer; l; l = l.parent) for (const e of l.entries.values()) if (e) boxes.push(e);
+      for (const [x, y] of firstCells(range, boxes, AREA_CELL_MM)) for (const id of lookupAreaCell(layer, `${x}|${y}`)) candidateIds.add(id);
+      continue;
+    }
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
         for (const id of lookupAreaCell(layer, `${x}|${y}`)) candidateIds.add(id);
