@@ -94,6 +94,22 @@ describe("doors in a wall that follows its neighbour", () => {
     expect(door(m.head, "d")).toEqual({ offset: 3500, position: { x: 3100, y: 2000 } });
   });
 
+  it.each([
+    { wallId: "w-4", start: 500, dx: -1000, offset: 500 },
+    { wallId: "w-2", start: 5500, dx: 1000, offset: 6500 },
+  ])("moves a selected door into the span opened by $wallId", ({ wallId, start, dx, offset }) => {
+    const m = room();
+    hosted(m, "d", "w-1", start);
+    hosted(m, "still", "w-1", 3000);
+    const cs = m.ok({ type: "move_elements", ids: [wallId, "d"], delta: { x: dx, y: 0 } });
+    expect(door(m.head, "d")).toEqual({ offset, position: { x: start + dx, y: 0 } });
+    expect(door(m.head, "still").position.x).toBe(3000);
+    expect(cs.authored.filter((a) => a.elementId === "d" && a.field === "offset")).toEqual([{ elementId: "d", field: "offset", value: offset }]);
+    m.ok({ type: "undo", revision: cs.revision });
+    expect(door(m.head, "d")).toEqual({ offset: start, position: { x: start, y: 0 } });
+    expect(door(m.head, "still").position.x).toBe(3000);
+  });
+
   it("moves a selected door by its own move once, then measures it from the new start", () => {
     const m = room();
     hosted(m, "d", "w-1", 3000);

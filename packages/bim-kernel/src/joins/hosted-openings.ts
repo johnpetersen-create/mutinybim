@@ -1,13 +1,22 @@
 import { refuse, type AuthoredWrite } from "../command-core";
 import { lockedRefusal } from "../elements/lock-words";
 import { cross, dot, length, round, sub, unit } from "../geometry";
-import { hostLineOf, openingHoleSpan } from "../hosting/rows";
+import { hostLineOf, openingCutOf, openingHoleSpan } from "../hosting/rows";
 import { kindRowOf } from "../kinds/rows";
 import type { TrackedReader } from "../model";
 import { lockRefusal, organizationLocksForWrite, organizationLockWords } from "../organization/rules";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, type BimElement, type ElementId, type Opening } from "../types";
 import { slidLines } from "./slid-lines";
+
+/** Keep the full hole inside the wall. Centre it when both 50 mm margins cannot fit. */
+export function movedOpeningOffset(o: Opening, elements: Readonly<Record<string, BimElement>>, requested: number, span: number): number {
+  const cut = openingCutOf(o, elements);
+  const left = o.width / 2 + cut.start;
+  const right = o.width / 2 + cut.end;
+  const margin = Math.min(50, (span - left - right) / 2);
+  return round(Math.max(left + margin, Math.min(span - right - margin, requested)));
+}
 
 /** Ends and offsets are stored to 0.001 mm, so a door hard against an end can come out this far past it. */
 const ROUNDING_MM = 0.0015;
@@ -44,6 +53,7 @@ export function keepOpeningsInPlace(
   authored: AuthoredWrite[],
   followed: readonly ElementId[],
   moved?: ReadonlyMap<string, unknown>,
+  requestedOffsets?: ReadonlyMap<ElementId, number>,
 ): void {
   const base = reader.model.elements;
   const slides = slidLines(base, working, followed, moved);
@@ -63,7 +73,12 @@ export function keepOpeningsInPlace(
       const what = openingNameOf(o);
       const follows = `${lineNameOf(host)}, whose end follows this move`;
       const advice = `move it less far, move ${what} first, or disjoin the walls`;
-      const offset = slide.shift === 0 ? o.offset : clearOfRounding(round(o.offset - slide.shift), o.width / 2, slide.span);
+      // An extension can make room for a selected door beyond the old end.
+      // Recover the requested station before applying the margin to the longer wall.
+      const requested = requestedOffsets?.get(o.id);
+      const offset = requested !== undefined && slide.span > slide.was
+        ? movedOpeningOffset(o, working, requested - slide.shift, slide.span)
+        : slide.shift === 0 ? o.offset : clearOfRounding(round(o.offset - slide.shift), o.width / 2, slide.span);
       // Only the end that came closer can cut an opening off.
       const cuts = (a: number, b: number, slack: number): boolean => (slide.shift > 0 && a < -slack) || (slide.shift === 0 && slide.span < slide.was && b > slide.span + slack);
       if (slide.flipped || cuts(offset - o.width / 2, offset + o.width / 2, 0)) refuse("invalid_value", `${what} would no longer fit in ${follows}; ${advice}`, [hostId, o.id]);

@@ -196,10 +196,10 @@ const isPoint = (v: unknown): v is Vec2 => typeof v === "object" && v !== null &
  * (and what is hosted on or tagged to it, so `finish` re-derives them) and
  * author its new line.
  */
-export function carryJoinedEndsOfMove(model: ModelState, reader: TrackedReader, working: Record<string, BimElement>, touched: { add(id: ElementId): unknown }, authored: AuthoredWrite[], moved: ReadonlyMap<string, Vec2>): void {
+export function carryJoinedEndsOfMove(model: ModelState, reader: TrackedReader, working: Record<string, BimElement>, touched: { add(id: ElementId): unknown }, authored: AuthoredWrite[], moved: ReadonlyMap<string, Vec2>, requestedOffsets?: ReadonlyMap<ElementId, number>): void {
   const carried = carryJoinedEnds(model.elements, working, moved);
   recordCarried(model, reader, working, touched, authored, carried);
-  keepOpeningsInPlace(reader, working, touched, authored, carried, moved);
+  keepOpeningsInPlace(reader, working, touched, authored, carried, moved, requestedOffsets);
   rebaseWallMounts(reader, working, touched, authored, carried, moved);
   recordCarried(model, reader, working, touched, authored, carryBoundaryOutlines(model.elements, working, moved));
 }
