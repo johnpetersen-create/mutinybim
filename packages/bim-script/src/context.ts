@@ -19,6 +19,7 @@ import {
   describedRecordWords,
   directTouchedIdsOf,
   lastResortFittingWords,
+  recessNotes,
   liveSheetById,
   elementsOfKind,
   executeCommand,
@@ -549,6 +550,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let working: ModelState = initialModel;
   let calcKeys = new Map<string, CalcModelKey>();
   const steps: EditStep[] = [];
+  /** Every record a step changed, those it only followed included. */
+  const changedInRun = new Set<string>();
   const touched = new Set<string>();
   const modifiedOrDeleted = new Set<string>();
   const deletedModelIds = new Set<string>();
@@ -1212,6 +1215,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           deletedModelIds.add(id);
         }
       }
+      for (const id of result.changedIds) changedInRun.add(id);
       steps.push(step);
       // A connect_into that joined some sources but not all lands; say which were left out and why,
       // so the preview shows it rather than the model quietly missing a connection.
@@ -1328,6 +1332,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reports,
     );
   }
+  // Told once on how the run ends, as the landed batch does: a recess an edit leaves uncut or cut off is in the preview, never silent.
+  const recesses = steps.length === 0 ? [] : withPackSet(input.packs, () => recessNotes(initialModel, working, [...changedInRun, ...deletedModelIds]));
+  if (recesses.length > 0) ctx.report("Warning: wall recesses this script changed", recesses.map((line) => `${line}.`).join(" "));
   const report = reports.length > 0 ? { report: reports } : {};
   const renderPart = renders.length > 0 ? { renders } : {};
   const exportPart = exportsList.length > 0 ? { exports: exportsList } : {};

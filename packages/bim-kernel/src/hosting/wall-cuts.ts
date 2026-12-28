@@ -65,14 +65,16 @@ const NO_CUTS: WallCutsRead = Object.freeze({ recesses: Object.freeze([]), unfit
 
 // A known but shallow recess leaves the wall whole. Missing data cannot
 // establish that, so check every dimension before testing whether it fits.
+// Only the two ends along the wall can be left out: the recess runs to that end. A null or a text is a damaged number.
 function isRecess(cut: WallCut): cut is WallRecess {
+  const end = (mm: unknown): boolean => mm === undefined || Number.isFinite(mm);
   return cut.kind === "recess" && "face" in cut && (cut.face === "left" || cut.face === "right") &&
-    "fromMm" in cut && "toMm" in cut && "bottomMm" in cut && "topMm" in cut && "depthMm" in cut &&
-    [cut.fromMm, cut.toMm, cut.bottomMm, cut.topMm, cut.depthMm].every(Number.isFinite);
+    "bottomMm" in cut && "topMm" in cut && "depthMm" in cut && [cut.bottomMm, cut.topMm, cut.depthMm].every(Number.isFinite) &&
+    end("fromMm" in cut ? cut.fromMm : undefined) && end("toMm" in cut ? cut.toMm : undefined);
 }
 
 /** A stored list can hold anything. */
-const isCut = (cut: unknown): cut is WallCut => typeof cut === "object" && cut !== null && "id" in cut && typeof cut.id === "string" && cut.id.length > 0 && "kind" in cut && typeof cut.kind === "string" && cut.kind.length > 0;
+export const isCut = (cut: unknown): cut is WallCut => typeof cut === "object" && cut !== null && "id" in cut && typeof cut.id === "string" && cut.id.length > 0 && "kind" in cut && typeof cut.kind === "string" && cut.kind.length > 0;
 
 export function wallCutsOf(elements: Elements, wall: Wall): WallCutsRead {
   const cuts: unknown = wall.cuts;
@@ -96,13 +98,16 @@ export function wallCutsOf(elements: Elements, wall: Wall): WallCutsRead {
 }
 
 function fitted(wall: Wall, cut: WallRecess, length: number, base: number, top: number, before: readonly CutRecess[]): CutRecess | UnfitCut["reason"] {
-  const { face, fromMm, toMm, bottomMm, topMm, depthMm } = cut;
   if (wall.placement?.kind === "path") return "not_straight";
+  const { face, bottomMm, topMm, depthMm } = cut;
+  const fromMm = cut.fromMm ?? 0, toMm = cut.toMm ?? length;
   const a = fromMm < RECESS_SNAP_MM ? 0 : fromMm, b = toMm > length - RECESS_SNAP_MM ? length : toMm;
   const footMm = wallBaseAtMm(wall, (a + b) / 2);
   // On a sloping foot, clipping one end moves the middle. The recess stays at the height it is stored at.
   const up = wallBaseAtMm(wall, (fromMm + toMm) / 2) - footMm;
-  if (!(toMm - fromMm >= RECESS_MIN_SIZE_MM && topMm - bottomMm >= RECESS_MIN_SIZE_MM && depthMm >= RECESS_MIN_DEPTH_MM)) return "too_small";
+  // One that runs to an end the wall no longer reaches is past its edge, not small.
+  const passed = cut.fromMm === undefined || cut.toMm === undefined;
+  if (!((passed || toMm - fromMm >= RECESS_MIN_SIZE_MM) && topMm - bottomMm >= RECESS_MIN_SIZE_MM && depthMm >= RECESS_MIN_DEPTH_MM)) return "too_small";
   const box: CutRecess = {
     id: cut.id, side: face === "left" ? 1 : -1, footMm, depthMm,
     a, b, lo: Math.max(base - footMm, bottomMm + up), hi: Math.min(top - footMm, topMm + up),

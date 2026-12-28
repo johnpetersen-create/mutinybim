@@ -6,6 +6,7 @@ import { networkOf } from "./network";
 import { draftElements } from "./store";
 import { checkHostedMotion } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
+import { openingOverRecess, recessNotes } from "./hosting/recess-problems";
 import { translatedFlatLine } from "./placement/line-face";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { connectorEndsTable } from "./kinds/ends";
@@ -518,7 +519,7 @@ const packCommandRuns: StepRuns<EditStep> = {
     const def = type === undefined ? null : packCommand(type);
     if (!def?.runs) throw new KernelError("invalid_value", `A ${type ?? "missing"} step can't run with others of its kind`, []);
     const run = def.runs;
-    return withModelStatePacks(model, () => run(model, steps));
+    return withModelStatePacks(model, () => withRecessRefusal(model, def.type, run(model, steps)));
   },
 };
 
@@ -595,6 +596,30 @@ function withViewportWarnings(result: ExecuteResult): ExecuteResult {
   return { ...result, summary: [...(result.summary ?? []), ...found.map((o) => o.message)] };
 }
 
+/** Commands that put back or bring in records as they were stored: an overlap in them is reported, never refused. */
+const STORED_RECORD_COMMANDS: ReadonlySet<string> = new Set(["undo", "merge_branch_part", "discard_branch_changes", "import_elements"]);
+
+/**
+ * A command that puts a door or window over a wall's recess is refused, as one that puts two doors over each other is.
+ * Each step of a batch is judged on its own, so a script's preview and the batch it lands agree.
+ */
+function withRecessRefusal(before: ModelState, type: string, result: ExecuteResult): ExecuteResult {
+  if (!result.ok || type === "batch_edits" || STORED_RECORD_COMMANDS.has(type)) return result;
+  const refusal = openingOverRecess(before, result.model, result.changedIds);
+  return refusal ? { ok: false, error: { code: "invalid_value", message: refusal.message, elementIds: refusal.elementIds } } : result;
+}
+
+/** An edit that leaves a recess uncut, cut off or over a door says so. Decided once per edit on its final state, as `withViewportWarnings` is. */
+function withRecessNotes(before: ModelState, result: ExecuteResult): ExecuteResult {
+  if (!result.ok) return result;
+  const notes = recessNotes(before, result.model, [...result.changedIds, ...result.removedIds]);
+  // A command that ran another one already carries its words.
+  const said = new Set(result.summary);
+  const fresh = notes.filter((note) => !said.has(note));
+  if (fresh.length === 0) return result;
+  return { ...result, summary: [...(result.summary ?? []), ...fresh] };
+}
+
 registerConnectIntoExecutor((model, command) => executeCommand(model, command));
 
 /**
@@ -615,12 +640,13 @@ function executeCommandInternal(
   command: Command | PackCommand,
   context: CommandContext,
   enforceStrictProvenance: boolean,
-  /** False for a step inside a batch: the batch reports overhanging viewports once, on its final state. */
-  viewportWarnings: boolean,
+  /** False for a step inside a batch: the batch reports overhanging viewports and recesses once, on its final state. */
+  finalState: boolean,
 ): ExecuteResult {
-  const res = withModelStatePacks(model, () =>
-    isKernelCommand(command) ? executeCommandInScope(model, command, context, viewportWarnings) : executePackCommand(model, command, context),
-  );
+  const res = withModelStatePacks(model, () => {
+    const done = withRecessRefusal(model, command.type, isKernelCommand(command) ? executeCommandInScope(model, command, context, finalState) : executePackCommand(model, command, context));
+    return finalState ? withRecessNotes(model, done) : done;
+  });
   if (!enforceStrictProvenance || !res.ok || model.settings.strictProvenance !== true) return res;
   if (
     command.type === "batch_edits" ||

@@ -1,6 +1,8 @@
 /** @jest-environment node */
-import { asElementId, asRevision, DEFAULT_SETTINGS, planCommit, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { approvalPlanEvidence, approvalStanding, buildScriptApprovalPlan, outdatedWords } from "../src/approval-plan";
+import { asElementId, asRevision, DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { renderToStaticMarkup } from "react-dom/server";
+import { approvalPlanEvidence, approvalStanding, buildScriptApprovalPlan, outdatedWords, type ApprovalPlanEvidence } from "../src/approval-plan";
+import { ApprovalPlanView } from "../src/approval-plan-view";
 
 function commit(model: ModelState, command: Command): ModelState {
   const result = planCommit(model, [], {
@@ -128,4 +130,23 @@ test("an outdated request names what changed or counts it, and never shows an id
   const many = await words([...Object.keys(elements), "gone"]);
   expect(many).toContain("the same 6 items (Office 101, Shared finish, W-2 and 3 more), so");
   for (const id of [...Object.keys(elements), "gone"]) expect(many).not.toContain(id);
+});
+
+test("a wall whose recess changes out of the plan's sight is named, though its outline is the same", () => {
+  const { before } = fixture();
+  const drawn = withUpgradePolicy(() => true, () => commit(before, { type: "create_element", elementId: "wall", kind: "wall", levelId: "level", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } }, size: { thicknessMm: 200, heightMm: 3000 } } as Command));
+  const wall = drawn.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("Missing wall");
+  const withRecess = (bottomMm: number, topMm: number): ModelState => ({ ...drawn, elements: { ...drawn.elements, wall: { ...wall, cuts: [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm, topMm, depthMm: 100 }] } } });
+  const above = buildScriptApprovalPlan(drawn, withRecess(2000, 2500), ["wall"]);
+  expect(above).toMatchObject({ recessedWallIds: ["wall"], panels: [{ before: "", after: "", unchanged: expect.stringMatching(/^M/) }] });
+  const review = approvalPlanEvidence({ format: "script-plan/v1", baseRevision: 1, plan: above });
+  expect(review?.plan).toEqual(above);
+  const page = renderToStaticMarkup(ApprovalPlanView({ id: "a", review: review as ApprovalPlanEvidence, mode: "overlay", canReturn: false }));
+  expect(page).toContain("The recesses in wall wall change, though the plan looks the same.");
+  // At the height a plan is cut at, the outline itself changes. And the same recess twice is no change.
+  const atCut = buildScriptApprovalPlan(drawn, withRecess(500, 2000), ["wall"]);
+  expect(atCut?.recessedWallIds).toBeUndefined();
+  expect(atCut?.panels[0]?.after).toMatch(/^M/);
+  expect(buildScriptApprovalPlan(withRecess(2000, 2500), withRecess(2000, 2500), ["wall"])?.recessedWallIds).toBeUndefined();
 });
