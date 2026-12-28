@@ -907,6 +907,8 @@ export class ModelViewer3D {
   /** Where the walker stood when they first put a view on, to go back to if the floor goes with it. */
   private wornFrom: ReturnType<GameWalkController["pose"]> = null;
   private categoryView: CategoryView | null = null;
+  /** The viewer left plan and the open view hasn't changed since. A plan taken to 3D like this (a walk, a render) shows everything there. */
+  private leftPlan = false;
   /** Elements the open view's groups or phase filter hide (not drawn, not picked, not box-selected). */
   private hiddenElements: ReadonlySet<string> = new Set();
   /** Someone walks, or is about to: the model is drawn as they stand in it (`liveDisplayOf`), and it was when last drawn. */
@@ -2158,6 +2160,8 @@ export class ModelViewer3D {
 
   /** The open view whose Visibility/Graphics switches the live model follows; null for the free model. Takes effect on the next setAuthored. */
   setCategoryView(view: CategoryView | null) {
+    // Another view, not an edit of the open one.
+    if (view?.id !== this.categoryView?.id) this.leftPlan = false;
     this.categoryView = view;
   }
 
@@ -2172,8 +2176,9 @@ export class ModelViewer3D {
     const shown = templatedView(view, this.worn?.view ?? this.categoryView);
     const resolve = liveDisplayOf(view, this.worn?.context ?? this.displayContext, shown, this.drawsWalk);
     this.drewWalk = this.drawsWalk;
-    // The plan shows what its sheet shows: the same view range test.
-    const outsideRange = liveViewRangeExcludes(view, shown, this.mode === "plan");
+    // The plan shows what its sheet shows: the same view range test. A plan is drawn before the viewer enters plan mode, and entering draws nothing again.
+    const opensAsPlan = shown?.viewType !== undefined && !this.leftPlan;
+    const outsideRange = liveViewRangeExcludes(view, shown, this.mode === "plan" || opensAsPlan);
     if (outsideRange) {
       for (const id of this.solidsById.keys()) {
         const el = view.elements[id];
@@ -3880,6 +3885,7 @@ export class ModelViewer3D {
     const enabled = this.controls.enabled;
     this.controls.dispose();
     this.mode = mode;
+    this.leftPlan = mode === "3d";
     // Include cached materials on tiles currently outside the camera frustum.
     for (const material of this.fragments.models.materials.list.values()) setReferencePlanFaces(material, mode === "plan");
     // Switching between whole-model views can reuse every authored draw.

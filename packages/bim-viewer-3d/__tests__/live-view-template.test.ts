@@ -10,7 +10,7 @@ jest.mock("@thatopen/fragments", () => jest.requireActual("./headless-viewer").h
 
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { bakeResolvedTemplateProps, DEFAULT_SETTINGS, planCommit, visibleViewLevelElements, withUpgradePolicy, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
-import { livePlanCutMm } from "../src/live-view";
+import { livePlanCutMm, liveView } from "../src/live-view";
 import { ModelViewer3D } from "../src/viewer";
 import { headlessViewer } from "./headless-viewer";
 
@@ -27,6 +27,7 @@ const BUILDING: readonly Command[] = [
   { type: "create_element", elementId: "beam", levelId: "L1", kind: "beam", placement: line(-2000), size: { widthMm: 150, depthMm: 300 } },
   duct("low", 4000, 500),
   duct("high", 5000, 2700),
+  { type: "create_element", elementId: "roof", levelId: "L1", kind: "architecture.roof", size: { thicknessMm: 200 }, placement: { kind: "area", outline: [corner(-9000, -9000), corner(9000, -9000), corner(9000, 9000), corner(-9000, 9000)] }, values: { "architecture.base_offset_mm": 4000 } },
 ];
 const TRADES: Readonly<Record<string, string>> = { floor: "architecture", wall: "architecture", beam: "structure" };
 
@@ -42,8 +43,11 @@ const BARE = (() => {
   return { ...model, elements } as unknown as ModelState;
 })();
 
-type ViewType = "three_d" | "floor_plan" | "section" | "elevation";
-const viewOf = (props: object, viewType: ViewType = "three_d") => ({ id: "v", kind: "view", name: "V", viewType, cropMin: corner(-9000, -9000), cropMax: corner(9000, 9000), props: { cropView: false, ...(viewType === "floor_plan" ? { level: "Level 1" } : {}), ...props } }) as unknown as ViewElement;
+type ViewType = ViewElement["viewType"];
+/** Cuts through the ducts and looks along them, with the whole building in depth. */
+const SECTION = { start: corner(0, 9000), end: corner(0, -9000), direction: 1, depthMm: 9000, eyeElevationMm: 1600 } as const;
+const isPlan = (viewType: ViewType) => viewType === "floor_plan" || viewType === "ceiling_plan";
+const viewOf = (props: object, viewType: ViewType = "three_d") => ({ id: "v", kind: "view", name: "V", viewType, cropMin: corner(-9000, -9000), cropMax: corner(9000, 9000), props: { cropView: false, ...(isPlan(viewType) ? { level: "Level 1" } : {}), ...props } }) as unknown as ViewElement;
 const templated = (props: object = {}, viewType?: ViewType) => viewOf({ ...props, viewTemplateId: "vt" }, viewType);
 /** The building with its open view and, when given, the template the view may follow. */
 const withTemplate = (view: ViewElement, locks: readonly string[] | null, props: object = {}): ModelState => ({
@@ -70,7 +74,7 @@ function opened(model: ModelState, view: ViewElement) {
   const planTexts = jest.spyOn(inside, "drawPlanTexts").mockImplementation(() => {});
   viewer.setCategoryView(view);
   // Plan mode first: the view range and other trades' runs are worked out when the model is drawn, and changing mode draws nothing again.
-  if (view.viewType === "floor_plan") viewer.setMode("plan", livePlanCutMm(model, view, 0));
+  if (isPlan(view.viewType)) viewer.setMode("plan", livePlanCutMm(model, view, 0));
   viewer.setAuthored(model);
   const hidden = () => [...inside.hiddenElements].sort();
   /** Who is drawn see-through. */
@@ -178,6 +182,119 @@ test.each(["section", "elevation"] as const)("opening a %s from plan fades other
   viewer.setAuthored(model);
   expect(hidden()).toEqual([]);
   expect(faded()).toEqual(expect.arrayContaining(runs));
+});
+
+/**
+ * Open another view the way the editor does: it is set and drawn first, and only then does the viewer change mode,
+ * which draws nothing again.
+ */
+async function openNext(viewer: ModelViewer3D, model: ModelState, view: ViewElement) {
+  viewer.setCategoryView(view);
+  viewer.setAuthored(model);
+  viewer.setAuthoredLevels(liveView(model, view).levels);
+  if (view.viewType === "section" || view.viewType === "elevation") {
+    // It leaves plan at once; the camera's move after that needs frames, so nothing waits for it.
+    void viewer.setVerticalSection(SECTION);
+  } else if (isPlan(view.viewType)) {
+    await viewer.setVerticalSection(null);
+    viewer.setMode("plan", livePlanCutMm(model, view, 0));
+  } else if (view.viewType === "three_d") {
+    await viewer.setVerticalSection(null);
+    viewer.setMode("3d");
+  }
+}
+
+test.each(["section", "elevation", "profile", "schedule", "detail", "chart"] as const)("a %s opened from a live plan fades other trades' runs, by its own discipline", async (viewType) => {
+  const runs = [...ducts(BARE, "low"), ...ducts(BARE, "high")];
+  const { viewer, hidden, faded } = opened(BARE, viewOf({ discipline: "structure" }, "floor_plan"));
+  expect(hidden()).toEqual(expect.arrayContaining(runs));
+  await openNext(viewer, BARE, { ...viewOf({ discipline: "structure" }, viewType), id: "next" } as ViewElement);
+  expect(hidden()).toEqual([]);
+  expect(faded()).toEqual(expect.arrayContaining(runs));
+});
+
+test("a plan opened from another live plan, or again after another view, leaves out its own work and no other plan's", async () => {
+  const low = { ...viewOf({ viewBottomMm: 0, viewTopMm: 1500 }, "floor_plan"), id: "low" } as ViewElement;
+  const ceiling = { ...viewOf({ viewBottomMm: 2000 }, "ceiling_plan"), id: "ceiling" } as ViewElement;
+  const framing = { ...viewOf({ discipline: "structure" }, "floor_plan"), id: "framing" } as ViewElement;
+  const { viewer, hidden } = opened(BARE, low);
+  const [lowRuns, highRuns] = [ducts(BARE, "low"), ducts(BARE, "high")];
+  const runs = () => hidden().filter((id) => [...lowRuns, ...highRuns].includes(id));
+  expect(runs()).toEqual(highRuns);
+  const legs = [[ceiling, lowRuns], [low, highRuns], [framing, [...highRuns, ...lowRuns]], [viewOf({}, "detail"), []], [low, highRuns]] as const;
+  for (const [view, leftOut] of legs) {
+    await openNext(viewer, BARE, view);
+    expect([view.id, runs()]).toEqual([view.id, leftOut]);
+  }
+});
+
+test.each(["3d", "plan"] as const)("the free model opened from a live plan, in %s, hides only what was hidden in it", (mode) => {
+  const { viewer, hidden } = opened(BARE, viewOf({ discipline: "structure", viewBottomMm: 0, viewTopMm: 1500 }, "floor_plan"));
+  viewer.setCategoryView({ props: { hiddenCategories: ["walls"] } });
+  viewer.setAuthored(BARE);
+  viewer.setMode(mode);
+  expect(hidden()).toEqual(["wall"]);
+});
+
+describe.each(["three_d", "section", "elevation"] as const)("a plan opened from a live %s", (from) => {
+  const before = { ...viewOf({}, from), id: "before" } as ViewElement;
+  const LEFT_OUT = [
+    ["its view range", "floor_plan", { viewBottomMm: 0, viewTopMm: 1500 }, ["view_range"], ["high"]],
+    ["its view range", "ceiling_plan", { viewBottomMm: 2000 }, ["view_range"], ["low"]],
+    ["its discipline", "floor_plan", { discipline: "plumbing" }, ["discipline"], ["low", "high"]],
+    ["its discipline", "ceiling_plan", { discipline: "plumbing" }, ["discipline"], ["low", "high"]],
+  ] as const;
+
+  test.each(LEFT_OUT.flatMap((row) => [["its own", ...row] as const, ["its template's", ...row] as const]))("leaves out by %s settings: %s, %s", async (whose, _what, viewType, props, locks, leaves) => {
+    const byTemplate = whose !== "its own";
+    const view = byTemplate ? templated({}, viewType) : viewOf(props, viewType);
+    const model = withTemplate(view, byTemplate ? locks : null, props);
+    const openedFirst = opened(model, view).hidden();
+    // The roof above the plan's cut goes too, whatever the plan is set to.
+    expect(openedFirst).toEqual(expect.arrayContaining(["roof", ...leaves.flatMap((prefix) => ducts(model, prefix))]));
+    dispose();
+    const { viewer, hidden, drawn } = opened(model, before);
+    if (from !== "three_d") void viewer.setVerticalSection(SECTION);
+    expect(hidden()).toEqual([]);
+    await openNext(viewer, model, view);
+    expect(hidden()).toEqual(openedFirst);
+    // One draw for the view and one for its level: changing mode adds none.
+    expect(drawn).toHaveBeenCalledTimes(2);
+  });
+});
+
+test("a plan opened during a walk leaves out what it should, though the walk is still on when it is drawn", async () => {
+  const plan = viewOf({ viewBottomMm: 0, viewTopMm: 1500 }, "floor_plan");
+  const { viewer, pass, hidden } = opened(BARE, { ...viewOf({}), id: "before" } as ViewElement);
+  viewer.dropIntoGameWalk({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+  pass(0.1);
+  await openNext(viewer, BARE, plan);
+  expect(viewer.gameWalking()).toBe(false);
+  expect(hidden()).toEqual([...ducts(BARE, "high"), "roof"]);
+});
+
+test.each([
+  ["a view range", { viewBottomMm: 0, viewTopMm: 1500 }],
+  ["a discipline", { discipline: "plumbing" }],
+] as const)("taking an open plan with %s to 3D, for a walk or a render, hides nothing more, and drawing it again there shows everything", (_what, props) => {
+  const { viewer, pass, hidden } = opened(BARE, viewOf(props, "floor_plan"));
+  const inPlan = hidden();
+  expect(inPlan).toContain("roof");
+  viewer.setMode("3d");
+  expect(hidden()).toEqual(inPlan);
+  viewer.dropIntoGameWalk({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+  pass(0.1);
+  viewer.setAuthored(BARE);
+  expect(hidden()).toEqual([]);
+  viewer.setGameWalk(false);
+  expect(hidden()).toEqual([]);
+  // An edit to the open plan itself, still in 3D.
+  viewer.setCategoryView(viewOf({ ...props, scale: 24 }, "floor_plan"));
+  viewer.setAuthored(BARE);
+  expect(hidden()).toEqual([]);
+  viewer.setMode("plan");
+  viewer.setAuthored(BARE);
+  expect(hidden()).toEqual(inPlan);
 });
 
 describe("a live plan follows its template", () => {

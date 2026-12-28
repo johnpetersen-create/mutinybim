@@ -82,12 +82,12 @@ export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, vie
  * In plan, the live model leaves out what the plan's printed drawing leaves
  * out, by the same tests: work wholly above the view's top or below its
  * bottom, and a roof above its cut (`planViewRangeExcludes`), and, on a plan drawn for one discipline,
- * other disciplines' runs (`leftOutOfDisciplineView`). Null outside plan, for
- * a non-plan view (drawn before the viewer leaves plan), or when the view leaves
- * nothing out.
+ * other disciplines' runs (`leftOutOfDisciplineView`). Null when not
+ * shown as a plan, for a non-plan view (drawn before the viewer leaves plan),
+ * or when the view leaves nothing out.
  */
-export function liveViewRangeExcludes(model: ModelState, view: CategoryView | null, planMode: boolean): ((el: BimElement) => boolean) | null {
-  if (!planMode || !view?.props) return null;
+export function liveViewRangeExcludes(model: ModelState, view: CategoryView | null, asPlan: boolean): ((el: BimElement) => boolean) | null {
+  if (!asPlan || !view?.props) return null;
   // During a transition the camera can still be in plan mode for a non-plan view.
   if (view.viewType !== undefined && view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return null;
   const range = planViewRangeExcludes(model, { viewType: view.viewType === "ceiling_plan" ? "ceiling_plan" : "floor_plan", props: view.props });
