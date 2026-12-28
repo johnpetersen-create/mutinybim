@@ -61,6 +61,7 @@ export * from "./change-orders";
 export * from "./changeset";
 export * from "./warm";
 export * from "./reference";
+export * from "./ifc-display-class";
 export * from "./reference-display";
 export * from "./drawing/sheet";
 export { rectangleLinework, type LineworkRectangle, type FlatLineworkSegment } from "./drawing/rectangle-linework";

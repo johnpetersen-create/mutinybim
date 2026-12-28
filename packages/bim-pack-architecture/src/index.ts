@@ -36,6 +36,8 @@ export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spac
 export { roomConstraints, roomConstraintName, type RoomConstraints, type RoomConstraintsQuery, type RoomDoor, type RoomDoorLeaf, type RoomKeepOut, type RoomObstruction, type RoomWindow } from "./room-constraints";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
 export { FURNITURE_LIST_SHEET, FURNITURE_LIST_SHEET_ID, parseFurnitureLines } from "./furniture-list-sheet";
+export { SUN_HOURS_NOT_COUNTED, sunHours, type SunHours, type SunHoursOptions, type SunPlace, type SunPlaceSpec } from "./sun-hours";
+export { SUN_HOURS_SHEET, SUN_HOURS_SHEET_ID, parseSunPoints } from "./sun-hours-sheet";
 export { ROOM_CONSTRAINTS_FORM, ROOM_CONSTRAINTS_FORM_KIND } from "./room-constraints-form";
 export { DESIGN_METRICS_FORM } from "./design-metrics-form";
 export { METRICS_PACKAGE_FORM, STARTER_METRIC_SET } from "./metrics-package-form";

@@ -98,6 +98,32 @@ function loop(units: readonly Unit[], drawing: readonly Command[] = []): ModelSt
   return model;
 }
 
+function apply(model: ModelState, command: Command): ModelState {
+  const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+  if (!result.ok) throw new Error(`${command.type}: ${result.error.message}`);
+  return result.model;
+}
+
+/** The model with one unit's own type changed and its pipes left as they are. */
+function withType(model: ModelState, id: string, change: (definition: PartTypeDefinition) => Partial<PartTypeDefinition>): ModelState {
+  const type = model.elements[asElementId(`type-${id}`)];
+  if (type?.kind !== "part_type") throw new Error(`Missing type of ${id}`);
+  return { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, ...change(type.definition) } } } };
+}
+type Port = PartTypeDefinition["connectors"][number];
+/** Each port with the flow `flow` gives it, or none. */
+const ports = (definition: PartTypeDefinition, flow: (port: Port) => Port["flow"]) => definition.connectors.map(({ flow: old, ...port }): Port => {
+  const now = flow(old === undefined ? port : { ...port, flow: old });
+  return now === undefined ? port : { ...port, flow: now };
+});
+
+/** The model with its schematic on a sheet. */
+const sheeted = (model: ModelState): ModelState => ([
+  { type: "create_view", viewId: "diagram", name: "Schematic", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "hydronic_schematic", hints: {} } } },
+  { type: "create_sheet", sheetId: "sheet", number: "M-1", name: "Schematic", discipline: "mechanical", group: "Mechanical", sortOrder: 1 },
+  { type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "diagram", center: { x: 440, y: 300 } },
+] satisfies readonly Command[]).reduce(apply, model);
+
 /** What each pipe path and each box prints, keyed "from > to" and by mark. */
 function printed(model: ModelState) {
   const graph = hydronicSchematicGraph(model.elements);
@@ -256,5 +282,202 @@ describe("hydronic schematic branch flows", () => {
     const { edges, boxes } = printed({ ...model, elements });
     expect(edges).toEqual({ "B-1 > C-1": "5 GPM", "B-1 > C-2": "45 GPM", "C-1 > B-1": "5 GPM", "C-2 > B-1": "45 GPM" });
     expect(boxes).toEqual({ "B-1": "50 GPM", "C-1": "5 GPM", "C-2": "45 GPM" });
+  });
+
+  describe("a formula that can't be worked out", () => {
+    const BLANK = "blank";
+    /** What prints, with a blank path told from a missing one and every line under a unit. */
+    const shown = ({ elements }: ModelState) => {
+      const { edges = [], roots } = hydronicSchematicGraph(elements);
+      return {
+        edges: Object.fromEntries(edges.map((e) => [`${e.fromNodeId} > ${e.toNodeId}`, e.load || BLANK])),
+        boxes: Object.fromEntries(roots.map((r) => [r.name, r.lines.slice(1).map((l) => l.text).join(" / ")])),
+      };
+    };
+    /** 100 / n, where n is 0, beside the type's own parameters. */
+    const broken = (...names: string[]): Pick<PartTypeDefinition, "typeParams" | "typeValues"> => ({
+      typeParams: [{ name: "n", label: "Count", kind: "number" }, ...names.map((name) => ({ name, label: name, kind: "number" as const, formula: "100 / n" }))],
+      typeValues: { n: 0 },
+    });
+    const FAILS = { formula: "100 / n" };
+    const AIR: Port = { id: "sa", label: "SA", domain: "duct", systemKind: "supply_air", position: [0, 300, 900], direction: [0, 1, 0], shape: "round", diameter: 200, flowDirection: "out" };
+    const failingFlowAnd = (...names: string[]) => (d: PartTypeDefinition) => ({ ...broken(...names), connectors: ports(d, () => FAILS) });
+    const failingFlow = failingFlowAnd();
+    const boilerAndTwoCoils = () => loop([{ id: "B-1", x: 0, y: 0, plant: true }, { id: "C-1", x: 4000, y: 3000, gpm: 5 }, { id: "C-2", x: 12000, y: 0, gpm: 45 }]);
+    /** Every path is still drawn, and none says how much: the pipes store 5 and 50 GPM. */
+    const C1_FAILED = {
+      edges: { "B-1 > C-1": BLANK, "B-1 > C-2": BLANK, "C-1 > B-1": BLANK, "C-2 > B-1": BLANK },
+      boxes: { "B-1": "FLOW UNKNOWN", "C-1": "FIX FORMULA", "C-2": "FLOW UNKNOWN" },
+    };
+
+    it.each<{ name: string; change: (d: PartTypeDefinition) => Partial<PartTypeDefinition> }>([
+      { name: "a port's flow", change: failingFlow },
+      { name: "a parameter a port reads", change: (d) => ({ ...broken("rated"), connectors: ports(d, () => ({ param: "rated" })) }) },
+      { name: "a port's size", change: (d) => ({ ...broken(), connectors: d.connectors.map((c) => ({ ...c, diameter: FAILS })) }) },
+      { name: "an air handler's heating_gpm", change: (d) => ({ ...broken("heating_gpm"), connectors: [...ports(d, () => undefined), AIR] }) },
+      { name: "a coil's gpm", change: (d) => ({ ...broken("gpm"), connectors: ports(d, () => undefined) }) },
+    ])("draws every unit and path without a flow, and says which to check, when $name fails", ({ change }) => {
+      expect(shown(withType(boilerAndTwoCoils(), "C-1", change))).toStrictEqual(C1_FAILED);
+    });
+
+    it("draws a unit the pipes reach, whatever its category", () => {
+      expect(shown(withType(boilerAndTwoCoils(), "C-1", (d) => ({ ...failingFlow(d), category: "plumbing_fixture" })))).toStrictEqual(C1_FAILED);
+    });
+
+    it("withholds stored totals when the scheduled design flow fails, including on a hidden branch", () => {
+      const normal = sheeted(boilerAndTwoCoils());
+      const model = withType(normal, "C-1", d => ({ ...broken("design_gpm"), connectors: ports(d, () => undefined) }));
+      expect(flowOf(model, "supply-main-s1")).toBe(50);
+      const before = JSON.stringify(model);
+      expect(shown(model)).toStrictEqual(C1_FAILED);
+      const hidden = hydronicSchematicGraph(model.elements, { hidden: ["C-1"] });
+      expect(hidden.roots.map(r => r.lines[1]?.text)).toStrictEqual(["FLOW UNKNOWN", "FLOW UNKNOWN"]);
+      expect(hidden.reads).toContain("type-C-1");
+      const svg = sceneToSvg(buildSheetSceneFor(model, "sheet", { projectName: "Stale total" }));
+      expect(svg.replace(/\u00a0/g, " ")).toContain("FIX FORMULA");
+      expect(svg).not.toContain("GPM");
+      expect(sheetProof(model, "sheet").findings).toStrictEqual([]);
+      expect(JSON.stringify(model)).toBe(before);
+      const repaired = withType(model, "C-1", () => ({ typeValues: { n: 20 } }));
+      expect(shown(repaired)).toStrictEqual(shown(normal));
+    });
+
+    it("keeps every path's service and pipe size", () => {
+      const labels = (m: ModelState) => hydronicSchematicGraph(m.elements).edges?.map((e) => [e.id, e.label, e.kind]);
+      expect(labels(boilerAndTwoCoils())?.[0]?.[1]).toMatch(/\d/);
+      expect(labels(withType(boilerAndTwoCoils(), "C-1", failingFlow))).toStrictEqual(labels(boilerAndTwoCoils()));
+    });
+
+    it("keeps the ratings that work out and says which don't", () => {
+      const model = withType(boilerAndTwoCoils(), "C-1", () => broken("cooling_tons", "heating_btuh", "head_ft", "motor_hp"));
+      const rated = withType(model, "B-1", () => ({ typeParams: [{ name: "heating_btuh", label: "Heating", kind: "number" }], typeValues: { heating_btuh: 800_000 } }));
+      expect(shown(rated).boxes).toStrictEqual({
+        "B-1": "800 MBH / FLOW UNKNOWN",
+        "C-1": "FLOW UNKNOWN / COOLING UNKNOWN / HEATING UNKNOWN / HEAD UNKNOWN / MOTOR HP UNKNOWN",
+        "C-2": "FLOW UNKNOWN",
+      });
+      expect(shown(withType(model, "C-1", failingFlowAnd("head_ft"))).boxes["C-1"]).toBe("FIX FORMULA / HEAD UNKNOWN");
+    });
+
+    it("reads each part's own values where two share a type, and names only elements in the model", () => {
+      const model = boilerAndTwoCoils();
+      const [one, two] = ["C-1", "C-2"].map((id) => model.elements[asElementId(id)]);
+      const type = model.elements[asElementId("type-C-2")];
+      if (one?.kind !== "part" || two?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing coils");
+      const shared = { ...type, definition: { ...type.definition, instanceParams: [{ name: "n", label: "Count", kind: "number" as const }], connectors: ports(type.definition, () => ({ formula: "90 / n" })) } };
+      const elements = { ...model.elements, [type.id]: shared, [one.id]: { ...one, typeId: type.id, values: { n: 0 } }, [two.id]: { ...two, values: { n: 2 } } };
+      expect(shown({ ...model, elements })).toStrictEqual(C1_FAILED);
+      const { reads } = hydronicSchematicGraph(elements);
+      expect(reads).toContain("type-C-2");
+      expect(reads.filter((id) => !(id in elements))).toStrictEqual([]);
+    });
+
+    it("keeps a part whose id is the one a repaired type would get", () => {
+      const model = apply(boilerAndTwoCoils(), { type: "place_part", partId: "type-C-1:C-1", typeId: "type-C-9", partType: unit(false, "east", 9), levelId: "lvl-1", position: { x: 0, y: 20000 }, offsetMm: 0, mark: "C-9" });
+      expect(shown(withType(model, "C-1", failingFlow))).toStrictEqual({ ...C1_FAILED, boxes: { ...C1_FAILED.boxes, "C-9": "FLOW UNKNOWN" } });
+    });
+
+    it("depends on a hidden coil that stops the flows", () => {
+      const damaged = withType(boilerAndTwoCoils(), "C-1", failingFlow);
+      const graph = hydronicSchematicGraph(damaged.elements, { hidden: ["C-1"] });
+      expect(graph.roots.map((r) => [r.name, r.lines[1]?.text])).toStrictEqual([["B-1", "FLOW UNKNOWN"], ["C-2", "FLOW UNKNOWN"]]);
+      expect(graph.reads).toEqual(expect.arrayContaining(["C-1", "type-C-1"]));
+    });
+
+    it("gives no flow on a service link either", () => {
+      const units: readonly Command[] = [
+        { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 },
+        { type: "place_part", partId: "B-1", typeId: "type-B-1", partType: unit(true, "east", 80), levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, mark: "B-1" },
+        { type: "place_part", partId: "C-1", typeId: "type-C-1", partType: unit(false, "west", 45), levelId: "lvl-1", position: { x: 9000, y: 0 }, offsetMm: 0, mark: "C-1" },
+        { type: "create_service_link", linkId: "serves", adapter: "mechanical", sourceId: "B-1", sourcePort: "supply", members: [{ elementId: "C-1", connector: "supply" }], design: { mechanical: { flowGpm: 45 } } } as unknown as Command,
+      ];
+      const model = units.reduce(apply, { modelId: "linked", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+      expect(shown(model)).toStrictEqual({ edges: { "B-1 > C-1": "45 GPM" }, boxes: { "B-1": "80 GPM", "C-1": "45 GPM" } });
+      expect(shown(withType(model, "C-1", failingFlow))).toStrictEqual({ edges: { "B-1 > C-1": BLANK }, boxes: { "B-1": "FLOW UNKNOWN", "C-1": "FIX FORMULA" } });
+    });
+
+    it("draws a controller whose voltage fails", () => {
+      const controller: PartTypeDefinition = { ...unit(true, "east"), connectors: [{ id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, 0], direction: [0, 0, 1], shape: "round", diameter: 20, voltage: 120 } as Port] };
+      const model = [
+        { type: "place_part", partId: "DDC-1", typeId: "type-DDC-1", partType: controller, levelId: "lvl-1", position: { x: 0, y: 20000 }, offsetMm: 0, mark: "DDC-1" } as Command,
+        { type: "create_service_link", linkId: "controls", adapter: "controls", sourceId: "DDC-1", sourcePort: "power", members: [{ elementId: "B-1", connector: "supply" }] } as unknown as Command,
+      ].reduce(apply, boilerAndTwoCoils());
+      const damaged = withType(model, "DDC-1", (d) => ({ ...broken(), connectors: d.connectors.map((c) => ({ ...c, voltage: FAILS })) }));
+      expect(shown(damaged).boxes).toStrictEqual({ "B-1": "FLOW UNKNOWN", "C-1": "FLOW UNKNOWN", "C-2": "FLOW UNKNOWN", "DDC-1": "FIX FORMULA" });
+    });
+
+    it("doesn't ask for a second fix where a port only reads the failed rating", () => {
+      const power = { id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, 0], direction: [0, 0, 1], shape: "round", diameter: 20, motorHp: { param: "motor_hp" } } as Port;
+      const model = withType(boilerAndTwoCoils(), "C-1", (d) => ({ ...broken("motor_hp"), connectors: [...d.connectors, power] }));
+      expect(shown(model).boxes["C-1"]).toBe("FLOW UNKNOWN / MOTOR HP UNKNOWN");
+    });
+
+    it("asks for a fix where the failed rating isn't the one that prints", () => {
+      const model = withType(boilerAndTwoCoils(), "C-1", () => {
+        const { typeParams, typeValues } = broken("capacity_btuh");
+        return { typeParams: [...typeParams, { name: "heating_btuh", label: "Heating", kind: "number" }], typeValues: { ...typeValues, heating_btuh: 800_000 } };
+      });
+      expect(shown(withType(model, "C-2", failingFlow)).boxes["C-1"]).toBe("800 MBH / FIX FORMULA");
+    });
+
+    it("depends on a hidden system whose coil's formula fails", () => {
+      const damaged = withType(boilerAndTwoCoils(), "C-1", failingFlow).elements;
+      const systems = Object.values(damaged).filter((el) => el.kind === "mep_system").map((el) => el.id);
+      const { reads } = hydronicSchematicGraph(damaged, { hidden: systems });
+      const pipes = Object.values(damaged).filter((el) => el.kind === "run_segment").map((el) => el.id);
+      expect(systems.length).toBeGreaterThan(0);
+      // The sound units' types too.
+      expect(reads).toEqual(expect.arrayContaining([...systems, ...pipes, "type-B-1", "type-C-1", "type-C-2"]));
+    });
+
+    it("draws a boiler section with no ports", () => {
+      const section = { ...unit(true, "east"), ...broken("heating_btuh"), connectors: [], sections: [{ id: "burner", name: "Burner", role: "boiler", order: 0 }] } as PartTypeDefinition;
+      const place: Command = { type: "place_part", partId: "B-9", typeId: "type-B-9", partType: section, levelId: "lvl-1", position: { x: 0, y: 20000 }, offsetMm: 0, mark: "B-9" };
+      expect(shown(apply(boilerAndTwoCoils(), place)).boxes).toStrictEqual({ "B-1": "FLOW UNKNOWN", "C-1": "FLOW UNKNOWN", "C-2": "FLOW UNKNOWN", "B-9": "HEATING UNKNOWN" });
+    });
+
+    it("isn't recovered from where every formula it reads works out, and then leaves lights alone", () => {
+      let evaluated = 0;
+      const counted = { name: "width", label: "Width", kind: "number" as const, get formula() { evaluated += 1; return "n + 1"; } };
+      const wide = { typeParams: [...broken().typeParams, counted], typeValues: { n: 1 } };
+      const sound = withType(boilerAndTwoCoils(), "C-2", () => wide);
+      const light: PartTypeDefinition = { ...unit(false, "east"), category: "lighting_fixture", connectors: [] };
+      const lit = withType(apply(boilerAndTwoCoils(), { type: "place_part", partId: "L-1", typeId: "type-L-1", partType: light, levelId: "lvl-1", position: { x: 0, y: 20000 }, offsetMm: 0, mark: "L-1" }), "L-1", () => wide);
+      evaluated = 0;
+      expect(shown(sound)).toStrictEqual(shown(boilerAndTwoCoils()));
+      expect(shown(withType(lit, "C-1", failingFlow))).toStrictEqual(C1_FAILED);
+      expect(evaluated).toBe(0);
+      shown(withType(sound, "C-1", failingFlow));
+      expect(evaluated).toBeGreaterThan(0);
+    });
+
+    it("passes on any other error", () => {
+      const model = boilerAndTwoCoils();
+      // Once only, so a second build would hide it.
+      let thrown = false;
+      const elements = new Proxy(model.elements, { get: (all, id) => { if (id === "type-C-1" && !thrown) { thrown = true; throw new TypeError("Not a formula"); } return Reflect.get(all, id) as unknown; } });
+      expect(() => hydronicSchematicGraph(elements)).toThrow("Not a formula");
+    });
+
+    it.each<{ name: string; failed: string[]; good: Record<string, number> }>([
+      { name: "a failed motor_hp", failed: ["motor_hp"], good: { heating_btuh: 800_000, head_ft: 40 } },
+      { name: "every rating failed", failed: ["cooling_tons", "heating_btuh", "head_ft", "motor_hp"], good: {} },
+    ])("keeps the labels clear of the next column with $name", ({ failed, good }) => {
+      const rated = (flowFails: boolean) => (d: PartTypeDefinition): Partial<PartTypeDefinition> => ({
+        typeParams: [...broken(...failed).typeParams, ...Object.keys(good).map((name) => ({ name, label: name, kind: "number" as const }))], typeValues: { n: 0, ...good }, ...(flowFails ? { connectors: ports(d, () => FAILS) } : {}),
+      });
+      for (const flowFails of [false, true]) {
+        const model = ["B-1", "C-1", "C-2"].reduce((m, id) => withType(m, id, rated(flowFails)), sheeted(boilerAndTwoCoils()));
+        expect(sheetProof(model, "sheet").findings).toStrictEqual([]);
+      }
+    });
+
+    it("prints on a sheet", () => {
+      // The formula fails on a sheet that is already there: an edit works out every pipe again, and that stops at it.
+      const damaged = withType(sheeted(boilerAndTwoCoils()), "C-1", failingFlow);
+      const svg = sceneToSvg(buildSheetSceneFor(damaged, "sheet", { projectName: "Damaged" })).replace(/\u00a0/g, " ");
+      expect(svg.match(/FIX FORMULA|FLOW UNKNOWN|\d+ GPM/g)?.sort()).toStrictEqual(["FIX FORMULA", "FLOW UNKNOWN", "FLOW UNKNOWN"]);
+      expect(sheetProof(damaged, "sheet").findings).toStrictEqual([]);
+    });
   });
 });

@@ -14,6 +14,8 @@ import {
   disciplineDef,
   exampleFloorDrain,
   exampleRooftopUnit,
+  findImpactedSheets,
+  sheetsShowingElements,
   leftOutOfDisciplineView,
   listDisciplines,
   paperToModel,
@@ -73,6 +75,29 @@ describe("plans drawn for a discipline", () => {
     expect(lineCount(noDucts, "v-all")).toBeLessThan(lineCount(m, "v-all"));
     expect(texts(m, "v-p")).toContain("RTU");
     expect(lineCount(without(m, "p-drain"), "v-p")).toBeLessThan(lineCount(m, "v-p"));
+  });
+
+  it("includes explicitly screened runs in the printed plan, sheet lookup and change highlights only while visible", () => {
+    let model = ok(office(), { type: "create_sheet", sheetId: "plumbing", number: "P-1", name: "Plumbing" });
+    model = ok(model, { type: "place_viewport", viewportId: "vp", viewId: "v-p", sheetId: "plumbing", center: { x: 310, y: 285 } });
+    const id = "sa-s1";
+    const duct = model.elements[id];
+    if (duct?.kind !== "run_segment") throw new Error("missing duct");
+    const check = (props: Record<string, unknown>) => {
+      const m = ok(model, { type: "set_view_properties", viewId: "v-p", props });
+      const before = without(m, id);
+      return {
+        printed: lineCount(m, "v-p") > lineCount(before, "v-p"),
+        found: sheetsShowingElements(m, [id]).map(s => s.sheetId),
+        impacted: findImpactedSheets(before, m, undefined, { verifyWithSceneDiff: false }).map(s => s.sheetId),
+      };
+    };
+    const hidden = { printed: false, found: [], impacted: [] };
+    expect(check({ categoryOverrides: { walls: { halftone: true } } })).toEqual(hidden);
+    const categoryOverrides = { duct: { halftone: true } };
+    expect(check({ categoryOverrides })).toEqual({ printed: true, found: ["plumbing"], impacted: ["plumbing"] });
+    expect(check({ categoryOverrides, hiddenElementIds: [id] })).toEqual(hidden);
+    expect(check({ categoryOverrides: { duct: { halftone: true, visible: false } } })).toEqual(hidden);
   });
 
   it("each space prints its name and number; hiding rooms or tagging the space removes the plain label", () => {

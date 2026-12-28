@@ -818,7 +818,7 @@ export default defineScript({
 
 ## rendering.solarPosition
 
-Computes deterministic solar altitude, azimuth, sunrise, and sunset for the model's georeferenced site location and True North.
+Computes deterministic solar altitude, azimuth, sunrise, and sunset for the model's georeferenced site location and True North. With no site location it uses Richmond, Virginia, so set the location first for a real project. For shade and hours of sun use building.sunHours.
 
 ```ts
 solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition

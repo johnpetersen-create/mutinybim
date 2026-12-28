@@ -1,7 +1,8 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
+import { add3, dir3, dot3, flatOvalSection, hostedPoints, isVertical, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
+import { riserBranchFitTarget } from "../rules";
 import { isBranchTakeoff } from "../topology";
-import { AIR_RUN_DOMAIN, TAP_FITTING, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
+import { AIR_RUN_DOMAIN, TAP_FITTING, type HostedOn, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
@@ -136,6 +137,15 @@ export function riserWidthAxis(elements: Elements, seg: RunSegment, seen: Set<st
  */
 export function segmentWidthAxis(elements: Elements, seg: RunSegment): RunPoint {
   return joinedWidthAxis(elements, seg) ?? RISER_DEFAULT_WIDTH_AXIS;
+}
+
+/** One face for routing, validating and resizing. Angled branches on a level run also store a direction. */
+export function hostedBranchFitTarget(elements: Elements, host: RunSegment, on: Pick<HostedOn, "dir" | "face"> | undefined) {
+  if (on?.dir && isVertical(segmentAxis(host))) {
+    const target = riserBranchFitTarget(host.size, on.dir, segmentWidthAxis(elements, host));
+    if (target) return target;
+  }
+  return { trunk: host.size, face: on?.face };
 }
 
 /** `segmentWidthAxis` before its default: null when neither a run, a fitting nor a part opening decides. */

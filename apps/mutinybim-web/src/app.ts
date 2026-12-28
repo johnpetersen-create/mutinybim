@@ -46,7 +46,7 @@ import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApproval
 import { ApprovalBook, approvalTitle, needsReviewAccess } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
-import type { OAuthProviderConfig, WebConfig } from "./config";
+import { localScriptHost, type OAuthProviderConfig, type WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
@@ -445,6 +445,8 @@ class Throttle {
 export function createApp(config: WebConfig, options?: AppOptions): App;
 export function createApp<Models extends WebModels>(config: WebConfig, options: AppOptions<Models> & { readonly storage: WebStorageFactory<Models> }): App<Models>;
 export function createApp(config: WebConfig, options: AppOptions<WebModels> = {}): App<WebModels> {
+  // Embedders can supply a WebConfig directly without going through readConfig.
+  if (config.scripts?.mode === "local") config = { ...config, host: localScriptHost(config.host, config.origin) };
   installFirstPartyAddOns();
   const db: Db = options.records !== undefined ? options.records(config) : config.supabase?.secretKey
     ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) })

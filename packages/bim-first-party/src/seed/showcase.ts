@@ -99,6 +99,7 @@ import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseBucketCuts, showcaseBucketCutSheet, showcaseBucketGround } from "./showcase-bucket-cut";
 import { showcaseRoad } from "./showcase-road";
 import { showcaseRoadGrading } from "./showcase-road-grading";
+import { showcaseRoadJunction } from "./showcase-road-junction";
 import { showcaseSiteYield } from "./showcase-site-yield";
 import { showcaseCadastralParcel } from "./showcase-cadastral-parcel";
 import { showcaseMassingOptions, showcaseMassingOptionsSheet } from "./showcase-massing-options";
@@ -156,7 +157,7 @@ import {
   stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
 import { unitAirPath } from "@permitzip/bim-pack-thermal";
-import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics, evaluateNormalPhotometrics, modeledSupplyPaths } from "@permitzip/bim-pack-electrical";
 import { convert, measureIn, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
 import { SCHOOL_LIGHTING_2020, SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, standardNoteParagraphs } from "@permitzip/bim-library";
 import {
@@ -177,7 +178,7 @@ import {
   WATER_HEATER_SCHEDULE,
   WATER_PRESSURE_LOSS_TEMPLATE_ID,
 } from "@permitzip/bim-pack-plumbing";
-import { BEAM_SCHEDULE, COLUMN_SCHEDULE, CREATE_COLUMN_HEAD_CONTACT, FND_KEYS, FOUNDATION_TYPE_CLASS, FOOTING_SCHEDULE, PAD_FOOTING_SCHEDULE, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_MEMBER_SHEET_ID, ROOF_ORDINARY_USE, SPREAD_FOOTING_SHEET_ID, sectionById, structureOnlyCategoryOverrides } from "@permitzip/bim-pack-structural";
+import { BEAM_SCHEDULE, COLUMN_SCHEDULE, CREATE_COLUMN_HEAD_CONTACT, FND_KEYS, FOUNDATION_TYPE_CLASS, FOOTING_SCHEDULE, PAD_FOOTING_SCHEDULE, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_MEMBER_SHEET_ID, ROOF_ORDINARY_USE, SPREAD_FOOTING_SHEET_ID, sectionById, structureOnlyCategoryOverrides, structurePlanCategoryOverrides } from "@permitzip/bim-pack-structural";
 import { installFirstPartyAddOns } from "../index";
 import { publicationMetadataShowcaseCommands } from "./publication-metadata-showcase";
 import { SHOWCASE_ISSUE_VARIANT_COMMANDS } from "./showcase-issue-variants";
@@ -358,6 +359,7 @@ import { showcaseTileLayout } from "./showcase-tile-layout";
 import { showcaseCountertops } from "./showcase-countertop";
 import { showcaseCompartments } from "./showcase-compartments";
 import { showcaseFurnitureList } from "./showcase-furniture-list";
+import { showcaseSunHours } from "./showcase-sun-hours";
 import { showcaseRoomProgramSheet } from "./showcase-room-program";
 import { showcaseProjectMaterials, showcaseProjectMaterialsSheet } from "./showcase-project-materials";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
@@ -3860,6 +3862,12 @@ function buildShowcase(modelId: string): ModelState {
   const steamSupply = serviceById("mechanical.steam_supply")?.lineCode;
   const steamReturn = serviceById("mechanical.steam_condensate_return")?.lineCode;
   const condensateDrain = systemLineCode(m.elements, "sys-cond");
+  // E-201 carries a labelled seed result, not a live assertion after edits.
+  const seedSupply = modeledSupplyPaths(m, { sourceId: "mdp", loadIds: ["rtu-1"] }, WHOLE_MODEL_READ_SCOPE);
+  const seedRtuPath = "rows" in seedSupply ? seedSupply.rows[0] : undefined;
+  const seedRtuText = seedRtuPath?.status === "connected"
+    ? `Seed MDP to RTU-1: modeled path (${seedRtuPath.steps.length} steps).`
+    : "Seed MDP to RTU-1: path not established.";
   m = runCmds(m, [
     // ---- First-Class View Templates (Kernel Bedrock — live-bound across discipline plans) ----
     {
@@ -4750,6 +4758,14 @@ function buildShowcase(modelId: string): ModelState {
     } },
     { type: "create_sheet", sheetId: "sheet-s002", number: "S-002", name: "OVERALL 3D VIEW", discipline: "structure", group: "Structural", sortOrder: 350.5 },
     { type: "place_viewport", viewportId: "vp-struct-only-3d", sheetId: "sheet-s002", viewId: "view-struct-only-3d", center: { x: 407, y: 297 }, scale: 48 },
+    // S-110: a structural plan as structural.sheetSet makes one, with architecture and MEP behind it in halftone.
+    {
+      type: "create_view", viewId: "view-struct-l2-context", name: "Level 2 Structure Over Other Trades", viewType: "floor_plan",
+      crop: { min: pt(-7 * FT, -10 * FT), max: pt(W_ALL + 7 * FT, D_ALL + 7 * FT) },
+      props: { level: "Level 2", scale: 48, discipline: "structure", categoryOverrides: structurePlanCategoryOverrides(), viewBottomMm: -Math.round(2 * FT), showLineCodes: false, hideDeviceMarks: true, showClearanceLabels: false, showReferenceDisciplines: [] },
+    },
+    { type: "create_sheet", sheetId: "sheet-s110", number: "S-110", name: "LEVEL 2 STRUCTURE OVER OTHER TRADES", discipline: "structure", group: "Structural", sortOrder: 351.5 },
+    { type: "place_viewport", viewportId: "vp-struct-l2-context", sheetId: "sheet-s110", viewId: "view-struct-l2-context", center: { x: 402, y: 286 } },
     { type: "create_sheet", sheetId: "sheet-s101", number: "S-101", name: "FOUNDATION & LEVEL 1 COLUMN PLAN", discipline: "structure", group: "Structural", sortOrder: 351 },
     { type: "place_viewport", viewportId: "vp-struct-fnd", sheetId: "sheet-s101", viewId: "view-struct-fnd", center: { x: 275, y: 300 } },
     { type: "place_viewport", viewportId: "vp-sched-footings", sheetId: "sheet-s101", viewId: "view-sched-footing-types", center: { x: 670, y: 295 } },
@@ -5618,7 +5634,7 @@ function buildShowcase(modelId: string): ModelState {
           sort: [], groups: [], itemize: true, grandTotals: false,
           presentation: { kind: "list" },
           display: { textSizeMm: 2.3, emptyText: "—" },
-          footerNotes: ["Connectivity only. Check the standby role on UPS-A1. Run electrical-outage and standby-sources with showcase = true."],
+          footerNotes: ["Connectivity only. Check UPS-A1; run electrical-outage and standby-sources (showcase = true).", seedRtuText + " Recheck with electrical-supply-path, not energization."],
         },
       },
     },
@@ -9632,6 +9648,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFurniturePlans());
   // A-1158: placed furniture against a made-up list.
   m = runCmds(m, showcaseFurnitureList());
+  // A-1160: direct sun in and around the A-1104 room.
+  m = runCmds(m, showcaseSunHours());
   // A-1165: the Level 1 rooms against a made-up brief, for which rooms connect and for counts and areas.
   m = runCmds(m, showcaseRoomProgramSheet());
   // A-1106: the finish each wall shows office 219, measured with and without openings.
@@ -9825,6 +9843,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseStreetReference());
   // C-131: a street graded into a slope.
   m = runCmds(m, showcaseRoadGrading());
+  // C-129: a side street joined to a through street.
+  m = runCmds(m, showcaseRoadJunction());
   // M-214: roof exhaust fans curb-mounted over shaft openings in their host cap slabs; a host with an opening is not a host that is gone.
   m = runCmds(m, showcaseFanOverShaft());
   m = runCmds(m, showcaseFanOverShaftSheet());

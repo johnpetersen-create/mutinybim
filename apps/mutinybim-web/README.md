@@ -190,7 +190,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_PROVIDERS` | none | JSON array of sign-in providers, below. |
 | `MUTINYBIM_WEB_QUOTE` | none (off) | Optional quote link, below. Leave unset. |
 | `MUTINYBIM_WEB_STARTER_TEMPLATE` | none (`/app/starter-template` in the image) | A sample starter built ahead of time, so a start does not build it ("Deploying"). |
-| `MUTINYBIM_WEB_SCRIPTS` | `sealed` | Where outside assistants' scripts run: `sealed` (the box above; Linux with bubblewrap, as in the image), `off`, or `local` (plain processes on this computer; allowed only when the public address is a loopback address). |
+| `MUTINYBIM_WEB_SCRIPTS` | `sealed` | Where outside assistants' scripts run: `sealed` (the box above; Linux with bubblewrap, as in the image), `off`, or `local` (unsealed processes for one trusted user only). Local mode requires both a loopback origin and a loopback listener (e.g. `127.0.0.1` or `::1`). Never expose it through a proxy or port forward. Use `sealed` for remote users (including containers bound to all interfaces). |
 | `MUTINYBIM_WEB_SCRIPT_RUNNER` | `/usr/local/lib/mutinybim/script-runner` | The runner's two built files (the image builds them there, root-owned). |
 | `MUTINYBIM_WEB_SCRIPT_RUNS` | `2` | Scripts running at once on this machine; each may use about 1.2 GB. |
 | `MUTINYBIM_WEB_LINK_KEY` | none (linked hosts off) | A secret of 32+ characters. The app keeps the passes linked hosts issue (below) encrypted under it (AES-256-GCM). Unset: linked hosts are off, and My models says so. |

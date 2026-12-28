@@ -70,6 +70,7 @@ From an add-on.
 | `civil.water_trapped` | warning | 1 | `default`, `issue` | [`minPondingDepthMm`](#civilwater_trapped) | Potential trapped surface water or incomplete ponding evidence |
 | `civil.road_not_drawn` | error | 1 | `default`, `issue` | none | Road strip that can't be drawn on its centreline |
 | `civil.road_surface_out_of_date` | warning | 1 | `default`, `issue` | none | Graded road surface that no longer fits its road or ground |
+| `civil.road_junction_broken` | error | 1 | `default`, `issue` | none | Road junction that no longer fits its roads |
 | `civil.terrain_wall_contact` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain does not meet its designated wall face |
 | `civil.terrain_wall_grade` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain differs from the intended height along a wall |
 | `civil.hgl_surcharge` | warning | 1 | `default`, `issue` | none | Storm HGL surcharges pipe crown or violates rim freeboard |

@@ -716,7 +716,7 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
   return {
     elements: others.length > 0 ? [...own, ...others] : own,
     shows: (el) =>
-      !leftOutOfDisciplineView(view, el) && elementLook(model, view, el).visible && !(reached.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) && shownAs(el).visible,
+      !leftOutOfDisciplineView(view, el, model.elements) && elementLook(model, view, el).visible && !(reached.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) && shownAs(el).visible,
   };
 }
 
@@ -983,7 +983,7 @@ function seedPartLabelObstacles(
   const { page } = takenPartBoxes;
   const seedSpace = (el: Extract<BimElement, { kind: "space" }>) => {
     seededSpaces.add(el.id);
-    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el) || hidden(model, view, el) || !shownAs(el).visible) return;
+    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el, model.elements) || hidden(model, view, el) || !shownAs(el).visible) return;
     const c = spaceLabelAnchorInView(model, view, el);
     if (!c || !inside(p, c)) return;
     // One box per printed line: the name and the number stack.
@@ -994,7 +994,7 @@ function seedPartLabelObstacles(
     }
   };
   for (const el of candidates) {
-    if (!near(el) || leftOutOfDisciplineView(view, el)) continue;
+    if (!near(el) || leftOutOfDisciplineView(view, el, model.elements)) continue;
     if (el.kind === "grid") {
       if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
       const arc = gridArcOf(el);
@@ -1443,7 +1443,7 @@ function drawPlan(
   const planKeys: { readonly el: BimElement; readonly key: readonly PlanGraphic[] }[] = [];
   for (const el of candidates) {
     drawing(p, { elementId: el.id });
-    if (leftOutOfDisciplineView(view, el)) continue;
+    if (leftOutOfDisciplineView(view, el, model.elements)) continue;
     const look = elementLook(model, view, el);
     if (!look.visible) continue;
     // Runs and parts passed the range test before label layout.
@@ -5024,7 +5024,7 @@ function ruleFrom(reads: SheetReads): SheetRule {
       !reads.allDisciplines &&
       drawnPlanViews.length > 0 &&
       (el.kind === "run_segment" || el.kind === "run_fitting") &&
-      drawnPlanViews.every((v) => leftOutOfDisciplineView(v, el))
+      drawnPlanViews.every((v) => leftOutOfDisciplineView(v, el, elements))
     ) {
       return false;
     }
@@ -5942,7 +5942,7 @@ function planLineObstacles(
       else for (const piece of clipSegmentToPolygon(...segment, p.clipPoly)) onPage(...piece);
     };
     for (const el of candidates) {
-      if (el.kind !== "run_segment" || !near(el) || leftOutOfDisciplineView(view, el) || !shownAs(el).visible) continue;
+      if (el.kind !== "run_segment" || !near(el) || leftOutOfDisciplineView(view, el, model.elements) || !shownAs(el).visible) continue;
       const look = elementLook(model, view, el);
       const detail = look.detailLevel ?? display.detail;
       if (!look.visible || !isSingleLineRun(el.domain, el.size, detail, look.singleLineBelowMm)) continue;
@@ -5989,7 +5989,7 @@ function computeViewRunLayout(
     reached,
     ownFloorOf: (el) => ownFloor(model, el, floor),
     candidates,
-    isIncluded: (el) => !leftOutOfDisciplineView(view, el) && shownAs(el).visible,
+    isIncluded: (el) => !leftOutOfDisciplineView(view, el, model.elements) && shownAs(el).visible,
     lookOf: (el) => elementLook(model, view, el),
   });
 }
@@ -6179,7 +6179,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   if (runsLabeled || (showCodes && markParts.length > 0)) {
     const labels = planRunLabels(p, taken);
     for (const el of candidates) {
-      if (el.kind !== "run_segment" || leftOutOfDisciplineView(view, el)) continue;
+      if (el.kind !== "run_segment" || leftOutOfDisciplineView(view, el, model.elements)) continue;
       const withSize = runsLabeled && !taggedHere.has(el.id) && !callouts.runIds.has(el.id);
       const look = elementLook(model, view, el);
       if (!look.visible || !shownAs(el).visible) continue;
@@ -6264,7 +6264,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
     }
   }
   for (const el of candidates) {
-    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el)) continue;
+    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el, model.elements)) continue;
     const look = elementLook(model, view, el);
     if (!look.visible || !shownAs(el).visible) continue;
     if (el.kind === "room") {

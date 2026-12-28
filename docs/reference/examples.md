@@ -23319,6 +23319,63 @@ export default defineScript({
 });
 ```
 
+## Count the direct sun on a terrace before and after a wall goes up
+
+A terrace with a bench. Direct sun is counted in June and December, then again with a 3 m wall to the south, and a live block on a new sheet lists the hours.
+
+Run it: `npm run example -- sun-hours`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sun-hours.ts`](../../packages/bim-script/examples/sun-hours.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Hours of direct sun on a terrace, in summer and winter.
+ *
+ * Builds a 10 m by 5 m terrace and counts the direct sun on it, and at a bench,
+ * on 21 June and 21 December. Then it adds a 3 m wall along the south edge and
+ * counts December again: the low winter sun leaves the bench in shadow all day.
+ * Sheet A-1161 shows the plan beside a live block of the winter count.
+ *
+ * A clear day's geometry: not daylight in a room, not heat, and not a test
+ * against a rule. A blank model gets a sample site first.
+ *
+ * Run: npm run example -- sun-hours
+ */
+import { building, defineScript, documents, units, type SunHoursResult } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 700_000, Y = 360_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const brief = (r: SunHoursResult) => ({ possible: Math.round(r.possibleHours * 10) / 10, places: r.places.map((p) => `${p.name}: ${p.hours.toFixed(1)} h`) });
+
+export default defineScript({
+  kind: "layout",
+  // Anything in the model can cast a shadow.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Count the direct sun on a terrace in summer and winter, before and after a wall goes up." });
+    if (!building.siteLocation(ctx).location) building.setSiteLocation(ctx, { location: { latitudeDeg: 37.5407, longitudeDeg: -77.436, timeZoneOffsetHours: -5, label: "Sample site" } });
+    const level = building.level(ctx, { name: "Sun sample", elevation: units.m(200) });
+    const terrace = building.floor(ctx, { level, points: [at(0, 0), at(10_000, 0), at(10_000, 5000), at(0, 5000)], thickness: mm(150) });
+    const places = [{ name: "Terrace", over: terrace }, { name: "Bench", at: at(5000, 1500), level, height: mm(450) }];
+    const winter = { date: "2027-12-21", places, grid: mm(500) };
+
+    ctx.report("June, open", brief(building.sunHours(ctx, { ...winter, date: "2027-06-21" })));
+    ctx.report("December, open", brief(building.sunHours(ctx, winter)));
+    building.wall(ctx, { level, from: at(-3000, -75), to: at(13_000, -75), thickness: mm(150), height: mm(3000) });
+    ctx.report("December, with a 3 m wall to the south", brief(building.sunHours(ctx, winter)));
+
+    const plan = documents.planView(ctx, { level, name: "Sun sample terrace", scale: 100, discipline: "architecture", crop: { from: at(-3500, -1500), to: at(13_500, 6000) } });
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "TERRACE SUN", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: mm(112), y: mm(70) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", { x: mm(212), y: mm(20) }, {
+      title: "TERRACE, 21 DECEMBER", options: { date: "2027-12-21", over: `Terrace = ${terrace}`, gridMm: 500, points: `Bench = ${X + 5000}, ${Y + 1500}, 450`, levelId: level },
+    });
+  },
+});
+```
+
 ## Material quantities by layer
 
 Draws four 6 × 4 m walls with a four-layer cedar assembly and one door, then reports the area and volume of each layer. A fifth wall 60 mm too thick for its layers keeps its areas and loses its volumes, and one with no layers is listed as not measured.
@@ -28136,6 +28193,31 @@ function buildPlant(ctx: ScriptContext): void {
 }
 ```
 
+## Check modeled power connections from a named source
+
+On E-201, traces the native MDP links to RTU-1 and HP-1, and reports an exact source, link and port witness only for a supported single-path radial chain. Reads the whole model; changes nothing. Not energized state or a rating.
+
+Run it: `npm run example -- electrical-supply-path --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/electrical-supply-path.ts`](../../packages/bim-script/examples/electrical-supply-path.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Reads the native MDP tree represented on E-201. No physical switching,
+ * voltage, protection, equipment rating or energized-state claim. */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Positive modeled path from MDP", ctx.read("electrical.supply_path", {
+      sourceId: "mdp",
+      loadIds: ["rtu-1", "hp-1"],
+    }));
+  },
+});
+```
+
 ## Fire-alarm panel, devices and circuits
 
 Places a panel and devices, connects two logical circuits and leaves detector SD-3 for review. No capacity, coverage or code checks.
@@ -31250,7 +31332,8 @@ Run it: `npm run example -- planting-mix`, or paste it to an assistant connected
  *
  * `civil.plantingLayout` works out the places for the whole bed at one spacing, then shares them out: each plant gets
  * the whole number nearest its weight. The weights, spacing and group size are the script's own. Nothing here knows
- * which plants grow well together.
+ * which plants grow well together. `scatter` moves each plant up to 6 in. off the grid; the same seed always gives
+ * the same places.
  *
  * Run it: `npm run example -- planting-mix`.
  */
@@ -31280,6 +31363,7 @@ export default defineScript({
       spacing: ft(3),
       edgeSetback: ft(1.5),
       pattern: "square",
+      scatter: { distance: ft(0.5), seed: 7 },
     };
     const preview = civil.plantingLayout(ctx, layout);
     ctx.report("Preview", { places: preview.count, mix: preview.mix });
@@ -32641,6 +32725,62 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(97), y: mm(60) });
     // Live: moving the street or changing the ground redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.road_ground", { x: mm(182), y: mm(20) }, { subjectId: alignment, title: "BANK LANE CUT AND FILL", options: { ground, cutRun: slopes.cut, fillRun: slopes.fill, maxDistance: 20_000 } });
+  },
+});
+```
+
+## Join a side street to a through street
+
+Two streets that share a curb and sidewalk, a T-junction with a different radius at each corner, and a sheet with its plan and live quantities. It reads the roads as nodes and edges, before and after.
+
+Run it: `npm run example -- road-junction`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/road-junction.ts`](../../packages/bim-script/examples/road-junction.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-junction
+ * Lays two streets, finds that they meet with no junction, joins them, and puts the plan and live quantities on a sheet.
+ * The widths, falls and radii are made up: use your own road standard's.
+ */
+import { building, civil, defineScript, documents, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-130", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay two streets, join them with a T-junction, and list the junction's paving and corners on a new sheet." });
+    const level = building.level(ctx, { name: "Junction study", elevation: m(160) });
+    const high = civil.alignment(ctx, { name: "High Street", level, points: [{ x: m(0), y: m(0) }, { x: m(90), y: m(0) }], profile: [{ station: m(0), elevation: m(0) }, { station: m(90), elevation: m(0.9) }] });
+    // The side street's centreline runs to the through street's.
+    const well = civil.alignment(ctx, { name: "Well Lane", level, points: [{ x: m(45), y: m(-45) }, { x: m(45), y: m(0) }], profile: [{ station: m(0), elevation: m(0.9) }, { station: m(45), elevation: m(0.45) }] });
+
+    const asphalt = "civil.asphalt_paving", concrete = "civil.concrete_sidewalk";
+    const lane = (width: number): RoadStripSpec => ({ use: "lane", width: m(width), fall: 2, depth: mm(200), material: asphalt });
+    // The strips outside the lanes are the same on both streets, so they can turn the corner.
+    const edge: RoadStripSpec[] = [
+      { use: "curb", width: mm(150), step: mm(125), depth: mm(400), material: concrete },
+      { use: "sidewalk", width: m(2), fall: -2, depth: mm(100), material: concrete },
+    ];
+    const through = civil.road(ctx, { alignment: high, name: "High Street", both: [lane(3.5), ...edge] });
+    const side = civil.road(ctx, { alignment: well, name: "Well Lane", both: [lane(3), ...edge] });
+    ctx.report("Before", { unjoined: civil.roadNetwork(ctx).unjoined.map((u) => u.message) });
+
+    const junction = civil.junction(ctx, { name: "High Street at Well Lane", through, side, radius: { left: m(6), right: m(8) } });
+    const read = civil.junctionReport(ctx, junction), network = civil.roadNetwork(ctx);
+    ctx.report("After", {
+      stationM: (read.throughStationMm ?? NaN) / 1000, lanesStopAtM: (read.mouthStationMm ?? NaN) / 1000, gradePct: read.mouthGradePct?.toFixed(2),
+      parts: read.parts.map((p) => `${p.name}: ${p.areaM2?.toFixed(2)} m²`),
+      stretches: network.edges.map((e) => `${e.name}, ${e.lengthM.toFixed(1)} m`), unjoined: network.unjoined.length, problems: read.problems,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "High Street at Well Lane plan", scale: 300, discipline: "civil", crop: { from: { x: m(25), y: m(-24) }, to: { x: m(67), y: m(9) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HIGH STREET AT WELL LANE", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(80) });
+    // Live: moving either street, or changing a strip, redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.road_junction", { x: mm(182), y: mm(20) }, { subjectId: junction, title: "HIGH STREET AT WELL LANE" });
   },
 });
 ```
@@ -46903,7 +47043,7 @@ export default defineScript({
 
 ## Structural sheet set in reading order
 
-Lays out a structural set for a synthetic two-level building with structural.sheetSet: general notes, a structure-only 3D view, plans from the foundation to the roof, frame elevations, foundation details, CMU and cold-formed steel, then steel from the base plates up. Sheets already numbered are left alone. The detail sheets start empty.
+Lays out a structural set for a synthetic two-level building with structural.sheetSet: general notes, a structure-only 3D view, a plan of each level with structure (other trades halftone), frame elevations, foundation details, CMU and cold-formed steel, then steel from the base plates up. Sheets already numbered are left alone. Elevation and detail sheets start empty.
 
 Run it: `npm run example -- structural-sheet-set`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structural-sheet-set.ts`](../../packages/bim-script/examples/structural-sheet-set.ts).
 
@@ -46911,11 +47051,11 @@ Run it: `npm run example -- structural-sheet-set`, or paste it to an assistant c
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Lay out the structural drawing set in its reading order: general notes, a
- * structure-only 3D view, plans from the foundation to the roof, elevations,
+ * structure-only 3D view, a plan of each level with structure, elevations,
  * foundation details, masonry and cold-formed steel, then steel from the base
- * plates up. A sheet whose number is taken is left as it is.
+ * plates up. A sheet whose number is taken keeps its saved number and title.
  *
- * The building here is synthetic. The detail sheets start empty.
+ * The building here is synthetic. Elevation and detail sheets start empty.
  *
  * Run it: `npm run example -- structural-sheet-set`.
  */
@@ -46923,12 +47063,27 @@ import { building, defineScript, structural, units } from "@permitzip/bim-script
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["view", "sheet", "viewport"] },
+  notes: { publicNote: "Show grid dimensions and structural member labels on a sample foundation and roof plan." },
+  reads: { all: true },
   parameters: {},
   run(ctx) {
     const ground = building.level(ctx, { name: "Sheet set foundation", elevation: units.ft(0) });
     const roof = building.level(ctx, { name: "Sheet set roof", elevation: units.ft(14) });
-    building.column(ctx, { level: ground, at: { x: units.ft(0), y: units.ft(0) }, section: "W10X33", height: units.ft(14) });
+    // Three 20 ft bays by two 18 ft bays, with a column and pad at every intersection.
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const xs = [0, 20, 40, 60];
+    const ys = [0, 18, 36];
+    for (const [i, x] of xs.entries()) {
+      building.grid(ctx, { level: ground, from: at(x, -8), to: at(x, 44), label: `X${i + 1}` });
+      for (const [j, y] of ys.entries()) {
+        if (i === 0) building.grid(ctx, { level: ground, from: at(-8, y), to: at(68, y), label: `Y${j + 1}` });
+        const mark = 1 + i * ys.length + j;
+        building.footing(ctx, { level: ground, at: at(x, y), width: units.ft(5), depth: units.ft(5), thickness: units.in(18), mark: `F${mark}` });
+        building.column(ctx, { level: ground, at: at(x, y), section: "W10X33", height: units.ft(14), mark: `C${mark}` });
+        if (i > 0) building.beam(ctx, { level: roof, from: at(x - 20, y), to: at(x, y), section: "W12X26", mark: `BX${mark}` });
+        if (j > 0) building.beam(ctx, { level: roof, from: at(x, y - 18), to: at(x, y), section: "W12X26", mark: `BY${mark}` });
+      }
+    }
 
     const set = structural.sheetSet(ctx, { levels: [ground, roof], materials: ["cmu", "cfs", "steel"] });
     ctx.report("Structural sheet set", set.sheets.map((s) => `${s.number} ${s.name}${s.created ? "" : " (already there)"}`));
