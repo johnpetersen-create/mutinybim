@@ -12,6 +12,8 @@ import {
   SITE_ID,
   VISUAL_ASSET_POINT,
   asElementId,
+  asRevision,
+  draftElements,
   type BimElement,
   type ElementKindItem,
   type MaterialDef,
@@ -19,6 +21,7 @@ import {
   type SiteElement,
   type SiteFrame,
   type SiteVisualContext,
+  type Space,
   type SurfaceEvaluator,
   type VisualAssetDef,
 } from "@permitzip/bim-kernel";
@@ -48,6 +51,8 @@ import {
   SiteContextRenderer,
   isSafeSiteImageryUri,
 } from "../src/site-context";
+import { KeptDraws } from "../src/kept-draws";
+import type { VisualAssetManager } from "../src/visual-assets";
 
 function emptyModel(modelId = "site-context-test"): ModelState {
   return { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -375,6 +380,95 @@ describe("isSafeSiteImageryUri", () => {
 });
 
 describe("SiteContextRenderer", () => {
+  describe("imagery loading", () => {
+    const site = (uri = "/aerial.png") => makeModelWithSiteContext({
+      imageryDrape: { uri, boundsMm: { minX: 0, minY: 0, maxX: 4000, maxY: 4000 } },
+    });
+
+    function visibleDrapes(renderer: SiteContextRenderer): THREE.Mesh[] {
+      const drapes: THREE.Mesh[] = [];
+      renderer.imageryGroup.traverseVisible(obj => {
+        if (obj instanceof THREE.Mesh) drapes.push(obj);
+      });
+      return drapes;
+    }
+
+    it("keeps the ground clear while imagery is pending and after a load error", () => {
+      let fail: (() => void) | undefined;
+      const renderer = new SiteContextRenderer({
+        textureLoader: (_uri, _load, onError) => { fail = onError; },
+      });
+      renderer.sync(site());
+      expect(visibleDrapes(renderer)).toHaveLength(0);
+      expect(fail).toBeDefined();
+      const pending = renderer.imageryGroup.children[0] as THREE.Mesh;
+      let disposals = 0;
+      pending.geometry.addEventListener("dispose", () => { disposals++; });
+      fail!();
+      expect(renderer.imageryGroup.children).toHaveLength(0);
+      renderer.setVisibility({ imagery: false });
+      renderer.setVisibility({ imagery: true });
+      expect(visibleDrapes(renderer)).toHaveLength(0);
+      expect(renderer.getVisibility().imagery).toBe(true);
+      renderer.dispose();
+      expect(disposals).toBe(1);
+    });
+
+    it("does not cover the ground when a loader throws", () => {
+      const renderer = new SiteContextRenderer({
+        textureLoader: () => { throw new Error("image unavailable"); },
+      });
+      renderer.sync(site());
+      expect(visibleDrapes(renderer)).toHaveLength(0);
+      renderer.dispose();
+    });
+
+    it("reveals a loaded texture without overriding a layer hidden during the request", async () => {
+      const texture = new THREE.Texture();
+      let renders = 0;
+      const renderer = new SiteContextRenderer({
+        textureLoader: (_uri, load) => { queueMicrotask(() => load(texture)); },
+        onNeedsRender: () => { renders++; },
+      });
+      renderer.sync(site());
+      expect(visibleDrapes(renderer)).toHaveLength(0);
+      renderer.setVisibility({ imagery: false });
+      await Promise.resolve();
+      expect(renders).toBe(1);
+      expect(visibleDrapes(renderer)).toHaveLength(0);
+      renderer.setVisibility({ imagery: true });
+      const drapes = visibleDrapes(renderer);
+      expect(drapes).toHaveLength(1);
+      expect((drapes[0]!.material as THREE.MeshStandardMaterial).map).toBe(texture);
+      renderer.dispose();
+    });
+
+    it("disposes late textures after replacement or teardown without scheduling a render", () => {
+      const loads: Array<(texture: THREE.Texture) => void> = [];
+      let renders = 0;
+      let disposals = 0;
+      const renderer = new SiteContextRenderer({
+        textureLoader: (_uri, load) => { loads.push(load); },
+        onNeedsRender: () => { renders++; },
+      });
+      const finish = (index: number) => {
+        const texture = new THREE.Texture();
+        texture.addEventListener("dispose", () => { disposals++; });
+        loads[index]!(texture);
+      };
+      renderer.sync(site());
+      renderer.sync(site("/new.png"));
+      finish(0);
+      expect(disposals).toBe(1);
+      expect(visibleDrapes(renderer)).toHaveLength(0);
+      renderer.dispose();
+      finish(1);
+      expect(disposals).toBe(2);
+      expect(renders).toBe(0);
+      expect(renderer.imageryGroup.children).toHaveLength(0);
+    });
+  });
+
   it("restores imported context when leaving plan without rebuilding or resetting layer choices", () => {
     const model = makeModelWithSiteContext({
       surroundingMassing: [{
@@ -392,10 +486,10 @@ describe("SiteContextRenderer", () => {
       mode: "plan", scene, siteContextRenderer: site, controls, makeControls: () => controls,
       perspective: new THREE.PerspectiveCamera(), ortho: new THREE.OrthographicCamera(),
       last3dTarget: new THREE.Vector3(), planUpDeg: 0, pointerClaims: new Set(), carryControlState: noop,
-      palette: {}, references: new Map(), fragments: { update: noop, models: { materials: { list: new Map() } } }, walk: { stop: noop },
+      palette: { edge: new THREE.LineBasicMaterial() }, references: new Map(), fragments: { update: noop, models: { materials: { list: new Map() } } }, walk: { stop: noop },
       releaseCameraMode: noop, setPlanCategoriesVisible: noop, applyClipping: noop, placeMarkers: noop,
       nativeRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), nativeEntries: [], nativeEntriesByElement: new Map(),
-      instanceLookup: new Map(), instanceSlotsByElement: new Map(), authoredLevels: null,
+      piecesByElement: new Map(), keptDraws: new KeptDraws(), solidsById: new Map(), authoredLevels: null,
       markPlanFootprintsStale: noop, drawHighlight: noop, drawOverlay: noop, drawPlanSymbols: noop,
       drawCadUnderlays: noop, invalidateShadows: noop, refreshOrbitFallback: noop,
     });
@@ -586,6 +680,54 @@ describe("SiteContextRenderer", () => {
     });
   });
 
+  it("resamples site geometry after terrain edits, undo and removal without rebuilding on unrelated edits", () => {
+    const vc: SiteVisualContext = {
+      imageryDrape: { uri: "/a.png", boundsMm: { minX: 0, minY: 0, maxX: 4000, maxY: 4000 } },
+      surroundingMassing: [{
+        id: "auto",
+        outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }],
+        heightMm: 6000,
+      }],
+      scatterGroups: [{
+        id: "trees",
+        assetId: TEST_TREE_ASSET_ID,
+        instances: [{ x: 1000, y: 2000 }, { x: 2000, y: 2000, z: 0 }, { x: 3000, y: 2000, z: 3200 }],
+      }],
+    };
+    const original = makeModelWithSiteContext(vc, { baseZ: 1000 });
+    const raised = makeModelWithSiteContext(vc, { baseZ: 2500 });
+    const renderer = new SiteContextRenderer({ textureLoader: () => undefined });
+    const check = (model: ModelState, ground: number, centroid: number, tree: number) => {
+      renderer.sync(model);
+      const batch = renderer.scatterGroup.children[0]!.children[0] as THREE.InstancedMesh;
+      const matrix = new THREE.Matrix4();
+      [tree, 0, 3.2].forEach((height, i) => {
+        batch.getMatrixAt(i, matrix);
+        expect(matrix.elements[13]).toBeCloseTo(height, 4);
+      });
+      const imagery = renderer.imageryGroup.children[0] as THREE.Mesh;
+      expect(imagery.geometry.getAttribute("position").getY(0)).toBeCloseTo(ground + 0.025, 4);
+      expect(new THREE.Box3().setFromObject(renderer.massingGroup).min.y).toBeCloseTo(centroid, 4);
+    };
+
+    withPackSet(makeTestPackSet(), () => {
+      // 5% slope adds 50 mm at the tree and 100 mm at the massing centroid.
+      check(original, 1, 1.1, 1.05);
+      check(raised, 2.5, 2.6, 2.55);
+      expect(renderer.sync(raised)).toBe(false);
+      const elements = draftElements(raised.elements);
+      elements[SITE_ID] = { ...raised.elements[SITE_ID]!, version: 2 };
+      expect(renderer.sync({ ...raised, elements })).toBe(false);
+      expect(renderer.sync(raised)).toBe(false);
+      check(original, 1, 1.1, 1.05);
+      check(makeModelWithSiteContext({ ...vc }), 0, 0, 0);
+      check(raised, 2.5, 2.6, 2.55);
+    });
+    // Same records, but the synthetic surface kind is no longer active.
+    check(raised, 0, 0, 0);
+    renderer.dispose();
+  });
+
   it("turns a drape by its rotationDeg about its centre, keeping its true size", () => {
     const vc: SiteVisualContext = {
       imageryDrape: {
@@ -608,6 +750,53 @@ describe("SiteContextRenderer", () => {
     expect(size.x).toBeCloseTo(10, 3);
     expect(size.z).toBeCloseTo(20, 3);
     renderer.dispose();
+  });
+
+  it.each([false, true])("culls distant scatter without losing offsets or reordering glass (transparent=%s)", async (transparent) => {
+    const instances = Array.from({ length: 80 }, (_, i) => ({
+      x: i % 2 ? 100_000 : 0, y: 10_000 + i * 10, z: 500, scale: 2,
+    }));
+    const model = makeModelWithSiteContext({
+      scatterGroups: [{ id: "grove", assetId: TEST_MARKER_ASSET_ID, instances }],
+    });
+    const prototype = new THREE.Group();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ transparent }));
+    mesh.position.y = 1;
+    prototype.add(mesh);
+    const renderer = new SiteContextRenderer({ scatterPrototypeLoader: async () => prototype });
+    withPackSet(makeTestPackSet(), () => renderer.sync(model));
+    await Promise.resolve();
+
+    const trees = renderer.scatterGroup.children[0]!.children.filter((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh);
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
+    camera.position.y = 2.5;
+    camera.updateMatrixWorld();
+    expect(trees).toHaveLength(1);
+    const tree = trees[0]!;
+    const matrices = tree.instanceMatrix.array;
+    const positions = () => Array.from({ length: tree.count }, (_, i) => {
+      const matrix = new THREE.Matrix4();
+      tree.getMatrixAt(i, matrix);
+      return new THREE.Vector3().setFromMatrixPosition(matrix).multiplyScalar(1000).round().toArray();
+    });
+    const expected = instances.map(({ x, y }) => [x, 2500, -y]);
+    expect(positions()).toEqual(expected);
+    renderer.drawInView(camera, () => {
+      expect(positions()).toEqual(expected.filter(([x]) => x === 0));
+    });
+    expect(tree.instanceMatrix.array).toBe(matrices);
+    expect(positions()).toEqual(expected);
+    camera.position.x = 100;
+    expect(() => renderer.drawInView(camera, () => {
+      expect(positions()).toEqual(expected.filter(([x]) => x === 100_000));
+      throw new Error("interrupted pass");
+    })).toThrow("interrupted pass");
+    expect(positions()).toEqual(expected);
+    expect(tree.castShadow && tree.receiveShadow).toBe(true);
+    const disposed = jest.fn();
+    tree.geometry.addEventListener("dispose", disposed);
+    renderer.dispose();
+    expect(disposed).toHaveBeenCalledTimes(1);
   });
 
   it("rejects unsafe imagery URIs and upgrades scatter asynchronously via prototype loader", async () => {
@@ -683,6 +872,33 @@ describe("SiteContextRenderer", () => {
     renderer.dispose();
     protoMesh.geometry.dispose();
     (protoMesh.material as THREE.Material).dispose();
+  });
+
+  it("wears the finish a scatter file names only where the view shows finishes, and never lets go of a shared one", () => {
+    const needles = new THREE.MeshStandardMaterial(), gone = jest.fn();
+    needles.addEventListener("dispose", gone);
+    const mount: VisualAssetManager["mount"] = (root, _id, _asset, _placement, onLoaded, _override, finishById) => {
+      root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), finishById?.("studio.needles") ?? new THREE.MeshStandardMaterial({ name: "file" })));
+      onLoaded?.();
+      return root;
+    };
+    let shown = false;
+    const renderer = new SiteContextRenderer({
+      assetManager: { mount } as Partial<VisualAssetManager> as VisualAssetManager,
+      finishes: () => (shown ? (id) => (id === "studio.needles" ? needles : undefined) : undefined),
+    });
+    const model = makeModelWithSiteContext({ scatterGroups: [{ id: "pines", assetId: TEST_MARKER_ASSET_ID, instances: [{ x: 0, y: 0, z: 0, scale: 2 }] }] });
+    const worn = () => {
+      withPackSet(makeTestPackSet(), () => renderer.sync(model));
+      return (renderer.scatterGroup.children[0]!.children[0] as THREE.InstancedMesh).material as THREE.Material;
+    };
+    expect(worn().name).toBe("file");
+    shown = true;
+    expect(worn()).toBe(needles);
+    shown = false;
+    expect(worn().name).toBe("file");
+    renderer.dispose();
+    expect(gone).not.toHaveBeenCalled();
   });
 
   it("toggles visibility cleanly, hits O(1) memoization cache, and disposes all GPU resources", () => {
@@ -918,6 +1134,30 @@ describe("enclosed-interior lighting & ladder cable tray geometry", () => {
 
     const adjustedOutside = applyInteriorEnclosureLighting(nightCfg, outside);
     expect(adjustedOutside).toEqual(nightCfg);
+  });
+
+  it("reads every side of an L-shaped room, including the one back to its first corner", () => {
+    const room = asElementId("room");
+    const outline = [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 4_000 }, { x: 4_000, y: 4_000 }, { x: 4_000, y: 8_000 }, { x: 0, y: 8_000 }];
+    const windowId = asElementId("w");
+    const base = { version: 1, partition: GLOBAL_PARTITION, authoredRev: {} };
+    const space: Space = { ...base, id: room, kind: "space", name: "Room", number: "1", bounds: { kind: "outline", outline }, origin: { kind: "drawn" }, ceilingHeightMm: 3_000 };
+    // An add-on's own kind, which the kernel's list of elements cannot name.
+    const addOnWindow = (position: { x: number; y: number }) => ({ ...base, id: windowId, kind: "window", position }) as unknown as BimElement;
+    const withWindow = (position?: { x: number; y: number }): ModelState => ({
+      modelId: "l-shape", revision: asRevision(1), settings: DEFAULT_SETTINGS, connections: [],
+      elements: { [room]: space, ...(position ? { [windowId]: addOnWindow(position) } : {}) },
+    });
+    const at = (x: number, y: number, model = withWindow()) => detectCameraInteriorEnclosure(model, kernelToScene(x, y, 1_700));
+    expect(at(2_000, 7_000)).toMatchObject({ enclosed: true, windowless: true });
+    expect(at(9_000, 2_000).enclosed).toBe(true);
+    // The notch is outside, though it is within the room's extents.
+    expect(at(9_000, 7_000).enclosed).toBe(false);
+    // One window on each side in turn. The last side runs from (0, 8000) back to (0, 0).
+    for (const position of [{ x: 5_000, y: 0 }, { x: 10_000, y: 2_000 }, { x: 7_000, y: 4_000 }, { x: 4_000, y: 6_000 }, { x: 2_000, y: 8_000 }, { x: 0, y: 4_000 }]) {
+      expect(at(2_000, 2_000, withWindow(position)).windowless).toBe(false);
+    }
+    expect(at(2_000, 2_000, withWindow({ x: 2_000, y: 2_000 })).windowless).toBe(true);
   });
 
   it("emits side rails + 300mm cross rungs for open ladder cable tray and flanged housing for busway", () => {

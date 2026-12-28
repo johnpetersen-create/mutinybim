@@ -102,6 +102,14 @@ describe("areas with holes", () => {
     close(a.surfaceAreaMm2, 100e6 * Math.sqrt(1 + 0.0625), 1e-3);
   });
 
+  it("locates a slab with a shaft in a survey coordinate system", () => {
+    const survey = ({ x, y }: { x: number; y: number }) => ({ x: x + 500_000_000, y: y + 4_300_000_000 });
+    const r = polygonAreaAndCentroid(square.map(survey), [shaft.map(survey)]);
+    expect(r.areaMm2).toBe(96e6);
+    // (100 × 5000 − 4 × 2000) / 96 = 5125 mm on both axes.
+    expect(r.centroid).toEqual(survey({ x: 5125, y: 5125 }));
+  });
+
   it("no area, no centroid", () => {
     expect(polygonAreaAndCentroid([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }]).centroid).toBeNull();
   });

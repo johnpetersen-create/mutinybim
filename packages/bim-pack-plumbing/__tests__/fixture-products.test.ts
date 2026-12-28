@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import {
-  builtinPartTypes, materialOf, partTypeDefinitionSchema, partTypeImportReport, partTypeIssues,
+  builtinPartType, builtinPartTypes, materialOf, partTypeDefinitionSchema, partTypeImportReport, partTypeIssues,
   resolveConnectors, resolveGeometry, starterConnectionType,
 } from "@permitzip/bim-kernel";
 import { fixtureProducts } from "../src/library/fixture-products";
@@ -81,4 +81,21 @@ it("moves the LR2522 bowl, faucet and rough-in points together with the countert
   expect(ports.w).toMatchObject({ position: [0, -25.4, 840 - 8.125 * 25.4 - 56], flowDirection: "out" });
   expect(ports.cw).toMatchObject({ position: [101.6, 8.25 * 25.4, 720], flowDirection: "in" });
   expect(ports.hw).toMatchObject({ position: [-101.6, 8.25 * 25.4, 720], flowDirection: "in" });
+});
+
+it("offers the regular ZN415B 6 in top with three screws while keeping the original drain readable", () => {
+  const id = "builtin:plumbing-floor-drain-zurn-z415b-nh@";
+  const drain = fixture("Z415B NH");
+  const old = builtinPartType(id + "1")!.definition;
+  const screws = (def: typeof drain) => resolveGeometry(def).filter(g => g.kind === "cylinder" && g.radius === 4);
+  expect(screws(old)).toHaveLength(2);
+  expect(screws(drain)).toHaveLength(3);
+  expect(builtinPartTypes().filter(row => row.id.startsWith(id)).map(row => row.id)).toEqual([id + "2"]);
+  expect(drain.typeValues.reference_notes).toContain("FD28");
+  expect(drain.typeValues.material_id).toBe("plumbing_gas.cast_iron_dwv");
+  expect(resolveConnectors(drain)).toEqual(resolveConnectors(old));
+  const strainer = resolveGeometry(drain).filter(g => g.material === "plumbing_gas.polished_nickel_bronze");
+  expect(strainer).toHaveLength(2);
+  expect(strainer).toContainEqual(expect.objectContaining({ kind: "cylinder", radius: 76 }));
+  expect(resolveGeometry(old).filter(g => g.material === "plumbing_gas.stainless_304")).toHaveLength(2);
 });

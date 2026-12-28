@@ -1,12 +1,19 @@
 import * as THREE from "three";
+import { VisibleInstances } from "./visible-instances";
 import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-objects";
 import {
+  elementKindTable,
+  kindsWrittenSince,
   materialOf,
   parseHexColor,
   querySurfaceElevation,
+  querySurfaceElevations,
+  recordsOfKinds,
   siteImageryCorners,
   siteOf,
   visualAssetOf,
+  withElementReads,
+  type ElementReads,
   type ModelState,
   type SiteContextMassing,
   type SiteImageryDrape,
@@ -15,12 +22,14 @@ import {
   type Vec2,
   type VisualAssetDef,
 } from "@permitzip/bim-kernel";
+import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import {
   DEFAULT_SITE_CONTEXT_VISIBILITY,
   type SiteContextVisibility,
 } from "./atmosphere-controller";
 import { kernelToScene, MM } from "./coords";
-import type { VisualAssetManager } from "./visual-assets";
+import { laidAtRealSize } from "./procedural-textures";
+import type { FinishById, VisualAssetManager } from "./visual-assets";
 
 export type { SiteContextVisibility } from "./atmosphere-controller";
 
@@ -74,6 +83,8 @@ export interface SiteContextRendererOptions {
   ) => void;
   /** Optional async scatter prototype loader override (primarily for headless testing). */
   readonly scatterPrototypeLoader?: (uri: string, asset: VisualAssetDef) => Promise<THREE.Group | null>;
+  /** The finishes that meshes of a scatter file name, where the view shows them. They stay the caller's. */
+  readonly finishes?: () => FinishById | undefined;
   /** Initial per-layer visibility (defaults to all visible). */
   readonly visibility?: Partial<SiteContextVisibility>;
 }
@@ -163,7 +174,7 @@ function disposeObjectSubtree(root: THREE.Object3D): void {
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (isMaterial(m)) {
+        if (isMaterial(m) && obj.userData.wearsFinish !== true) {
           materials.add(m);
         }
       }
@@ -184,12 +195,10 @@ function sanitizeOutline(outline: readonly Vec2[]): Vec2[] {
     if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) < 1e-3) continue;
     pts.push(p);
   }
-  if (pts.length >= 2) {
-    const first = pts[0]!;
-    const last = pts[pts.length - 1]!;
-    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-3) {
-      pts.pop();
-    }
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (pts.length >= 2 && first && last && Math.hypot(first.x - last.x, first.y - last.y) < 1e-3) {
+    pts.pop();
   }
   return pts;
 }
@@ -217,6 +226,7 @@ function buildInstancedMeshesFromPrototype(
   matrices: readonly THREE.Matrix4[],
   groupId: string,
   assetId: string,
+  finishes: ReadonlySet<THREE.Material>,
 ): THREE.InstancedMesh[] {
   prototypeRoot.updateMatrixWorld(true);
   const protoMeshes: THREE.Mesh[] = [];
@@ -231,10 +241,10 @@ function buildInstancedMeshesFromPrototype(
   const out: THREE.InstancedMesh[] = [];
   const combined = new THREE.Matrix4();
 
-  for (let mIdx = 0; mIdx < protoMeshes.length; mIdx++) {
-    const src = protoMeshes[mIdx]!;
-    const clonedGeo = src.geometry.clone();
-    const clonedMat = cloneMaterialPreservingTextures(src.material);
+  for (const [mIdx, src] of protoMeshes.entries()) {
+    const wearsFinish = !Array.isArray(src.material) && finishes.has(src.material);
+    const clonedGeo = wearsFinish ? laidAtRealSize(src.geometry, matrices[0]?.getMaxScaleOnAxis()) : src.geometry.clone();
+    const clonedMat = wearsFinish ? src.material : cloneMaterialPreservingTextures(src.material);
     const instanced = new THREE.InstancedMesh(clonedGeo, clonedMat, matrices.length);
     instanced.name = `site-scatter-mesh:${groupId}:${mIdx}`;
     instanced.castShadow = true;
@@ -244,11 +254,13 @@ function buildInstancedMeshesFromPrototype(
       scatterGroupId: groupId,
       assetId,
       isFallback: false,
+      wearsFinish,
     };
 
-    for (let i = 0; i < matrices.length; i++) {
-      combined.copy(matrices[i]!).multiply(src.matrixWorld);
-      instanced.setMatrixAt(i, combined);
+    let i = 0;
+    for (const m of matrices) {
+      combined.copy(m).multiply(src.matrixWorld);
+      instanced.setMatrixAt(i++, combined);
     }
     instanced.instanceMatrix.needsUpdate = true;
     instanced.computeBoundingBox();
@@ -316,10 +328,10 @@ function buildFallbackScatterMeshes(
       isFallback: true,
     };
 
-    for (let i = 0; i < count; i++) {
-      const m = matrices[i]!;
+    let i = 0;
+    for (const m of matrices) {
       trunkMesh.setMatrixAt(i, m);
-      canopyMesh.setMatrixAt(i, m);
+      canopyMesh.setMatrixAt(i++, m);
     }
     trunkMesh.instanceMatrix.needsUpdate = true;
     canopyMesh.instanceMatrix.needsUpdate = true;
@@ -345,18 +357,37 @@ function buildFallbackScatterMeshes(
     assetId: group.assetId,
     isFallback: true,
   };
-  for (let i = 0; i < count; i++) {
-    mesh.setMatrixAt(i, matrices[i]!);
-  }
+  let i = 0;
+  for (const m of matrices) mesh.setMatrixAt(i++, m);
   mesh.instanceMatrix.needsUpdate = true;
   mesh.computeBoundingSphere();
   return [mesh];
 }
 
+/** Surface queries read whole kinds (including empty ones), and a pack may also look up supporting records. */
+function sameSiteInputs(before: ModelState["elements"], after: ModelState["elements"], reads: ElementReads): boolean {
+  if (before === after) return true;
+  if (reads.all) return false;
+  for (const id of reads.ids) if (before[id] !== after[id]) return false;
+  if (!reads.kinds.size) return true;
+
+  const written = kindsWrittenSince(after, before);
+  if (written) {
+    for (const kind of reads.kinds) if (written.has(kind)) return false;
+    return true;
+  }
+
+  // Undo and unrelated snapshots have no write set. Compare indexed matches in sampling order.
+  const kinds = [...reads.kinds];
+  const previous = recordsOfKinds(before, kinds);
+  const current = recordsOfKinds(after, kinds);
+  return previous.length === current.length && previous.every((record, i) => record === current[i]);
+}
+
 /**
  * Manages the georeferenced 3D site-context scene subtree (`mutinybim-site-context`)
  * containing terrain-draped imagery, surrounding context massing extrusions,
- * and GPU-instanced site scatter with O(1) memoization and full GPU disposal.
+ * and GPU-instanced site scatter with indexed invalidation and full GPU disposal.
  */
 export class SiteContextRenderer {
   readonly group: THREE.Group;
@@ -364,16 +395,27 @@ export class SiteContextRenderer {
   readonly massingGroup: THREE.Group;
   readonly scatterGroup: THREE.Group;
 
+  private readonly scatterView = new VisibleInstances();
+
+  drawInView(camera: THREE.Camera, render: () => void): void {
+    if (!this.group.visible || !this.scatterGroup.visible) return render();
+    this.scatterView.draw(camera, render);
+  }
+
   private assetManager: VisualAssetManager | null;
   private readonly onNeedsRender?: () => void;
   private readonly textureLoader?: SiteContextRendererOptions["textureLoader"];
   private readonly scatterPrototypeLoader?: SiteContextRendererOptions["scatterPrototypeLoader"];
 
+  private readonly finishes?: SiteContextRendererOptions["finishes"];
+  private lastFinishes = false;
+
   private visibility: SiteContextVisibility = { ...DEFAULT_SITE_CONTEXT_VISIBILITY };
   private lastModel: ModelState | null = null;
   private lastVisualContextRef: SiteVisualContext | undefined = undefined;
   private lastFingerprint: string | null = null;
-  private hasSynced = false;
+  private lastReads: ElementReads | null = null;
+  private lastTable: ReturnType<typeof elementKindTable> | null = null;
   private rebuildCount = 0;
   private buildGeneration = 0;
   private disposed = false;
@@ -384,6 +426,7 @@ export class SiteContextRenderer {
     this.onNeedsRender = options?.onNeedsRender;
     this.textureLoader = options?.textureLoader;
     this.scatterPrototypeLoader = options?.scatterPrototypeLoader;
+    this.finishes = options?.finishes;
 
     this.group = new THREE.Group();
     this.group.name = SITE_CONTEXT_GROUP_NAME;
@@ -450,51 +493,45 @@ export class SiteContextRenderer {
   /**
    * Synchronize the site-context subtree with `model`'s `SiteElement.visualContext`.
    *
-   * Returns `true` when geometry was rebuilt, or `false` on an O(1) cache hit
-   * (or when the renderer has been disposed).
+   * Returns true when rebuilt. Reusing the same snapshot and pack set is O(1).
    */
   sync(model: ModelState, options?: SiteContextSyncOptions): boolean {
     if (this.disposed) return false;
+    return withDefaultModelStatePacks(model, () => this.syncInScope(model, options?.force === true));
+  }
+
+  private syncInScope(model: ModelState, force: boolean): boolean {
+    const previous = this.lastModel;
     this.lastModel = model;
-
-    const site = siteOf(model);
-    const vc = site.visualContext;
-    const force = options?.force === true;
-
-    // O(1) reference fast path when `site.visualContext` is unchanged.
-    if (!force && this.hasSynced && vc === this.lastVisualContextRef) {
-      return false;
-    }
+    const vc = siteOf(model).visualContext;
+    const table = elementKindTable();
+    const finishes = this.finishes?.() !== undefined && Boolean(vc?.scatterGroups?.length);
+    const reusable = !force && finishes === this.lastFinishes && table === this.lastTable && previous && this.lastReads &&
+      sameSiteInputs(previous.elements, model.elements, this.lastReads);
+    if (reusable && vc === this.lastVisualContextRef) return false;
 
     const fingerprint = fingerprintVisualContext(vc);
-    if (!force && this.hasSynced && fingerprint === this.lastFingerprint) {
+    if (reusable && fingerprint === this.lastFingerprint) {
       this.lastVisualContextRef = vc;
       return false;
     }
 
+    this.lastReads = null;
     this.clearBuiltContent();
     const generation = ++this.buildGeneration;
     this.lastVisualContextRef = vc;
     this.lastFingerprint = fingerprint;
-    this.hasSynced = true;
+    this.lastTable = table;
+    this.lastFinishes = finishes;
     this.rebuildCount += 1;
 
-    if (!vc) {
-      return true;
-    }
-
-    if (vc.imageryDrape) {
-      this.buildImageryDrape(model, vc.imageryDrape, generation);
-    }
-
-    if (vc.surroundingMassing && vc.surroundingMassing.length > 0) {
-      this.buildSurroundingMassing(model, vc.surroundingMassing);
-    }
-
-    if (vc.scatterGroups && vc.scatterGroups.length > 0) {
-      this.buildScatterGroups(model, vc.scatterGroups, generation);
-    }
-
+    this.lastReads = withElementReads(model.elements, (elements) => {
+      if (!vc) return;
+      const tracked = { ...model, elements };
+      if (vc.imageryDrape) this.buildImageryDrape(tracked, vc.imageryDrape, generation);
+      if (vc.surroundingMassing?.length) this.buildSurroundingMassing(tracked, vc.surroundingMassing);
+      if (vc.scatterGroups?.length) this.buildScatterGroups(tracked, vc.scatterGroups, generation);
+    }).reads;
     return true;
   }
 
@@ -507,10 +544,13 @@ export class SiteContextRenderer {
     this.group.parent?.remove(this.group);
     this.lastVisualContextRef = undefined;
     this.lastFingerprint = null;
-    this.hasSynced = false;
+    this.lastModel = null;
+    this.lastTable = null;
+    this.lastReads = null;
   }
 
   private clearBuiltContent(): void {
+    this.scatterView.clear();
     disposeObjectSubtree(this.imageryGroup);
     disposeObjectSubtree(this.massingGroup);
     disposeObjectSubtree(this.scatterGroup);
@@ -606,7 +646,6 @@ export class SiteContextRenderer {
         : 1;
 
     const material = new THREE.MeshStandardMaterial({
-      color: 0xd8dde3,
       roughness: 0.92,
       metalness: 0,
       transparent: opacity < 0.999,
@@ -618,6 +657,8 @@ export class SiteContextRenderer {
 
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = "site-imagery-drape";
+    // An untextured drape would obscure the terrain. The group retains the user's layer choice.
+    mesh.visible = false;
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     mesh.userData = {
@@ -630,7 +671,7 @@ export class SiteContextRenderer {
     this.imageryGroup.add(mesh);
 
     const handleTextureLoaded = (texture: THREE.Texture): void => {
-      if (this.disposed || generation !== this.buildGeneration) {
+      if (this.disposed || generation !== this.buildGeneration || mesh.parent === null) {
         texture.dispose();
         return;
       }
@@ -638,27 +679,27 @@ export class SiteContextRenderer {
       texture.anisotropy = 4;
       this.ownedTextures.add(texture);
       material.map = texture;
-      material.color.setHex(0xffffff);
       material.needsUpdate = true;
+      mesh.visible = true;
       this.onNeedsRender?.();
     };
 
-    if (this.textureLoader) {
-      try {
-        this.textureLoader(drape.uri, handleTextureLoaded);
-      } catch {
-        // Leave neutral draped surface when texture loading fails.
-      }
-    } else if (typeof Image !== "undefined") {
-      try {
+    const handleTextureError = (): void => {
+      if (mesh.parent === null || material.map) return;
+      mesh.removeFromParent();
+      disposeObjectSubtree(mesh);
+    };
+
+    try {
+      if (this.textureLoader) {
+        this.textureLoader(drape.uri, handleTextureLoaded, handleTextureError);
+      } else if (typeof Image !== "undefined") {
         const loader = new THREE.TextureLoader();
         loader.setCrossOrigin("anonymous");
-        loader.load(drape.uri, handleTextureLoaded, undefined, () => {
-          // Non-fatal: keep neutral terrain drape when remote imagery is unreachable.
-        });
-      } catch {
-        // Non-fatal in headless runtimes.
+        loader.load(drape.uri, handleTextureLoaded, undefined, handleTextureError);
       }
+    } catch {
+      handleTextureError();
     }
   }
 
@@ -669,7 +710,8 @@ export class SiteContextRenderer {
     for (const block of massingList) {
       if (!Number.isFinite(block.heightMm) || block.heightMm <= 0) continue;
       const outline = sanitizeOutline(block.outline);
-      if (outline.length < 3) continue;
+      const [first, ...rest] = outline;
+      if (!first || outline.length < 3) continue;
 
       let baseElevMm: number;
       if (block.baseElevationMm !== undefined && Number.isFinite(block.baseElevationMm)) {
@@ -681,12 +723,8 @@ export class SiteContextRenderer {
       }
 
       const shape = new THREE.Shape();
-      const first = outline[0]!;
       shape.moveTo(first.x * MM, first.y * MM);
-      for (let i = 1; i < outline.length; i++) {
-        const p = outline[i]!;
-        shape.lineTo(p.x * MM, p.y * MM);
-      }
+      for (const p of rest) shape.lineTo(p.x * MM, p.y * MM);
       shape.closePath();
 
       const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
@@ -776,6 +814,14 @@ export class SiteContextRenderer {
         offsetMat.makeTranslation(ox, oy, oz);
       }
 
+      // Freeze candidate surface selection once per scatter group. Explicit
+      // elevations still bypass terrain queries, and invalid XY rows are skipped.
+      const autoPoints = group.instances.filter((inst) =>
+        Number.isFinite(inst.x) && Number.isFinite(inst.y) &&
+        (inst.z === undefined || !Number.isFinite(inst.z)),
+      );
+      const autoSamples = querySurfaceElevations(model.elements, autoPoints, { includeSlope: false });
+      let autoIndex = 0;
       const matrices: THREE.Matrix4[] = [];
       for (const inst of group.instances) {
         if (!Number.isFinite(inst.x) || !Number.isFinite(inst.y)) continue;
@@ -784,7 +830,7 @@ export class SiteContextRenderer {
         if (inst.z !== undefined && Number.isFinite(inst.z)) {
           zMm = inst.z;
         } else {
-          const sample = querySurfaceElevation(model.elements, inst.x, inst.y, { includeSlope: false });
+          const sample = autoSamples[autoIndex++];
           zMm = sample ? sample.elevationMm : 0;
         }
 
@@ -820,6 +866,8 @@ export class SiteContextRenderer {
       this.scatterGroup.add(holder);
 
       let upgradedSynchronously = false;
+      const worn = new Set<THREE.Material>();
+      const finishById = this.finishes?.();
 
       const applyPrototypeUpgrade = (prototypeRoot: THREE.Group, isSyncCall: boolean): void => {
         if (this.disposed || generation !== this.buildGeneration || holder.parent === null) {
@@ -830,11 +878,13 @@ export class SiteContextRenderer {
           matrices,
           group.id,
           group.assetId,
+          worn,
         );
         if (upgraded.length === 0) return;
 
         disposeObjectSubtree(holder);
         for (const instancedMesh of upgraded) {
+          this.scatterView.add(instancedMesh);
           holder.add(instancedMesh);
         }
         holder.userData.isFallback = false;
@@ -869,9 +919,18 @@ export class SiteContextRenderer {
             try {
               applyPrototypeUpgrade(scratchRoot, insideMountCall);
             } finally {
+              scratchRoot.traverse((obj) => {
+                if (isMesh(obj) && isMaterial(obj.material) && worn.has(obj.material)) obj.userData.wearsFinish = true;
+              });
               disposeObjectSubtree(scratchRoot);
             }
           },
+          undefined,
+          finishById && ((id) => {
+            const finish = finishById(id);
+            if (finish) worn.add(finish);
+            return finish;
+          }),
         );
         insideMountCall = false;
       }

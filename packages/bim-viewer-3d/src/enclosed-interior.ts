@@ -9,10 +9,10 @@
 import {
   elementsOfKind,
   elementTypeValue,
-  nextStoryLevel,
   normalizeLevelName,
   recordsOfKinds,
   resolveElementMaterial,
+  spaceExtentMm,
   spaceOutlines,
   type Level,
   type MaterialDef,
@@ -122,8 +122,7 @@ function buildLevelLookup(levels: readonly Level[]): {
   const byId = new Map<string, Level>();
   const byExactName = new Map<string, Level>();
   const byNormName = new Map<string, Level>();
-  for (let i = 0; i < levels.length; i++) {
-    const lvl = levels[i]!;
+  for (const lvl of levels) {
     byId.set(lvl.id, lvl);
     if (!byExactName.has(lvl.name)) byExactName.set(lvl.name, lvl);
     const norm = normalizeLevelName(lvl.name);
@@ -153,10 +152,11 @@ function resolveFloorMm(
 function outlineAreaAbsMm2(poly: readonly Vec2[]): number {
   if (poly.length < 3) return 0;
   let sum = 0;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const pi = poly[i]!;
-    const pj = poly[j]!;
+  let pj = poly[poly.length - 1];
+  if (pj === undefined) return 0;
+  for (const pi of poly) {
     sum += pj.x * pi.y - pi.x * pj.y;
+    pj = pi;
   }
   return Math.abs(sum) * 0.5;
 }
@@ -167,8 +167,7 @@ function makeOutlineBox(outline: readonly Vec2[]): OutlineBox | null {
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
-  for (let i = 0; i < outline.length; i++) {
-    const p = outline[i]!;
+  for (const p of outline) {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
     if (p.x < minX) minX = p.x;
     if (p.x > maxX) maxX = p.x;
@@ -185,15 +184,18 @@ function makeOutlineBox(outline: readonly Vec2[]): OutlineBox | null {
 function pointInPolygon2d(px: number, py: number, poly: readonly Vec2[]): boolean {
   if (poly.length < 3) return false;
   let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const pi = poly[i]!;
-    const pj = poly[j]!;
+  let pj = poly[poly.length - 1];
+  if (pj === undefined) return false;
+  for (let i = 0; i < poly.length; i++) {
+    const pi = poly[i];
+    if (pi === undefined) return false;
     const yi = pi.y;
     const yj = pj.y;
     if ((yi > py) !== (yj > py)) {
       const xIntersect = ((pj.x - pi.x) * (py - yi)) / (yj - yi) + pi.x;
       if (px < xIntersect) inside = !inside;
     }
+    pj = pi;
   }
   return inside;
 }
@@ -201,6 +203,15 @@ function pointInPolygon2d(px: number, py: number, poly: readonly Vec2[]): boolea
 function pointInsideOutlineBox(px: number, py: number, box: OutlineBox): boolean {
   if (px < box.minX || px > box.maxX || py < box.minY || py > box.maxY) return false;
   return pointInPolygon2d(px, py, box.outline);
+}
+
+// This and the two loops the camera runs through (rooms, then corners) use an index: for-of measured slower.
+function pointInsideAnyBox(px: number, py: number, boxes: readonly OutlineBox[]): boolean {
+  for (let i = 0; i < boxes.length; i++) {
+    const box = boxes[i];
+    if (box !== undefined && pointInsideOutlineBox(px, py, box)) return true;
+  }
+  return false;
 }
 
 function pointToSegmentDistMm(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -216,11 +227,11 @@ function pointNearOutlineBoundary(px: number, py: number, box: OutlineBox, tolMm
   if (px < box.minX - tolMm || px > box.maxX + tolMm || py < box.minY - tolMm || py > box.maxY + tolMm) {
     return false;
   }
-  const poly = box.outline;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[j]!;
-    const b = poly[i]!;
+  let a = box.outline[box.outline.length - 1];
+  if (a === undefined) return false;
+  for (const b of box.outline) {
     if (pointToSegmentDistMm(px, py, a.x, a.y, b.x, b.y) <= tolMm) return true;
+    a = b;
   }
   return false;
 }
@@ -241,10 +252,11 @@ function wallBordersOutlineBox(wall: Wall, box: OutlineBox, tolMm: number): bool
   const wux = wdx / wallLen;
   const wuy = wdy / wallLen;
 
-  const poly = box.outline;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[j]!;
-    const b = poly[i]!;
+  let corner = box.outline[box.outline.length - 1];
+  if (corner === undefined) return false;
+  for (const b of box.outline) {
+    const a = corner;
+    corner = b;
     const edx = b.x - a.x;
     const edy = b.y - a.y;
     const edgeLen = Math.hypot(edx, edy);
@@ -311,13 +323,12 @@ function getEnclosureIndex(model: ModelState): EnclosureIndex {
 
   const rawSpaces = elementsOfKind(model.elements, "space");
   const spaces: IndexedSpace[] = [];
-  for (let i = 0; i < rawSpaces.length; i++) {
-    const space = rawSpaces[i]!;
+  for (const space of rawSpaces) {
     const rawOutlines = spaceOutlines(model.elements, space);
     const outlines: OutlineBox[] = [];
     let totalAreaMm2 = 0;
-    for (let k = 0; k < rawOutlines.length; k++) {
-      const box = makeOutlineBox(rawOutlines[k]!);
+    for (const outline of rawOutlines) {
+      const box = makeOutlineBox(outline);
       if (box) {
         outlines.push(box);
         totalAreaMm2 += box.areaMm2;
@@ -325,31 +336,17 @@ function getEnclosureIndex(model: ModelState): EnclosureIndex {
     }
     if (outlines.length === 0) continue;
 
-    const boundLevelId = space.bounds.kind === "bounded" ? space.bounds.levelId : undefined;
-    const floorMm = resolveFloorMm(levelLookup, space.levelId ?? boundLevelId, space.partition?.level);
-    const nextLevel = nextStoryLevel(levels, floorMm);
-    const storyHeightMm =
-      nextLevel && nextLevel.elevationMm > floorMm
-        ? nextLevel.elevationMm - floorMm
-        : DEFAULT_CEILING_HEIGHT_MM;
-    const heightMm =
-      typeof space.ceilingHeightMm === "number" && Number.isFinite(space.ceilingHeightMm) && space.ceilingHeightMm > 0
-        ? space.ceilingHeightMm
-        : typeof space.slabToSlabMm === "number" && Number.isFinite(space.slabToSlabMm) && space.slabToSlabMm > 0
-          ? space.slabToSlabMm
-          : storyHeightMm;
+    const { floorMm, topMm } = spaceExtentMm(model.elements, space, levels);
 
     const boundaryWallIds = new Set<string>();
     if (space.bounds.kind === "bounded") {
-      for (let b = 0; b < space.bounds.boundary.length; b++) {
-        boundaryWallIds.add(space.bounds.boundary[b]!.elementId);
-      }
+      for (const side of space.bounds.boundary) boundaryWallIds.add(side.elementId);
     }
 
     spaces.push({
       space,
       floorMm,
-      topMm: floorMm + heightMm,
+      topMm,
       outlines,
       totalAreaMm2,
       boundaryWallIds,
@@ -359,8 +356,7 @@ function getEnclosureIndex(model: ModelState): EnclosureIndex {
   const rawWalls = elementsOfKind(model.elements, "wall");
   const wallById = new Map<string, Wall>();
   const glazedWalls: IndexedGlazedWall[] = [];
-  for (let i = 0; i < rawWalls.length; i++) {
-    const wall = rawWalls[i]!;
+  for (const wall of rawWalls) {
     wallById.set(wall.id, wall);
     if (isGlazedOrCurtainWall(model, wall)) {
       const floorMm = resolveFloorMm(levelLookup, undefined, wall.partition?.level);
@@ -376,8 +372,7 @@ function getEnclosureIndex(model: ModelState): EnclosureIndex {
 
   const windows: IndexedWindow[] = [];
   const rawOpenings = elementsOfKind(model.elements, "opening");
-  for (let i = 0; i < rawOpenings.length; i++) {
-    const opening = rawOpenings[i]!;
+  for (const opening of rawOpenings) {
     if (!isWindowOpening(model, opening)) continue;
     const hostWall = wallById.get(opening.hostId) ?? null;
     const rawWallFn = hostWall ? elementTypeValue(model.elements, hostWall, "architecture.wall_function") : undefined;
@@ -408,8 +403,7 @@ function getEnclosureIndex(model: ModelState): EnclosureIndex {
 
   // Also check any add-on elements registered under kind "window" through the same chunk index.
   const addonWindows = recordsOfKinds(model.elements, ["window"]);
-  for (let i = 0; i < addonWindows.length; i++) {
-    const rec = addonWindows[i]!;
+  for (const rec of addonWindows) {
     const pos = readAddonWindowPosition(rec);
     if (!pos) continue;
     const floorMm = resolveFloorMm(levelLookup, undefined, rec.partition?.level);
@@ -430,12 +424,9 @@ function getEnclosureIndex(model: ModelState): EnclosureIndex {
 }
 
 function pointInAnySpaceOnFloor(index: EnclosureIndex, px: number, py: number, floorMm: number): boolean {
-  for (let i = 0; i < index.spaces.length; i++) {
-    const entry = index.spaces[i]!;
+  for (const entry of index.spaces) {
     if (Math.abs(entry.floorMm - floorMm) > LEVEL_MATCH_TOL_MM) continue;
-    for (let k = 0; k < entry.outlines.length; k++) {
-      if (pointInsideOutlineBox(px, py, entry.outlines[k]!)) return true;
-    }
+    if (pointInsideAnyBox(px, py, entry.outlines)) return true;
   }
   return false;
 }
@@ -477,8 +468,7 @@ function spaceIsWindowless(index: EnclosureIndex, target: IndexedSpace): boolean
   if (cached !== undefined) return cached;
   let windowless = true;
   // 1. Check exterior window elements near the space's boundary.
-  for (let i = 0; i < index.windows.length; i++) {
-    const win = index.windows[i]!;
+  for (const win of index.windows) {
     if (Math.abs(win.floorMm - target.floorMm) > LEVEL_MATCH_TOL_MM) continue;
     const hostedOnBoundary = win.hostWallId !== null && target.boundaryWallIds.has(win.hostWallId);
     const nearBoundary =
@@ -493,8 +483,7 @@ function spaceIsWindowless(index: EnclosureIndex, target: IndexedSpace): boolean
 
   // 2. Check curtain-wall / glazed walls bordering the space.
   if (windowless) {
-    for (let i = 0; i < index.glazedWalls.length; i++) {
-      const gw = index.glazedWalls[i]!;
+    for (const gw of index.glazedWalls) {
       if (gw.topMm <= target.floorMm || gw.floorMm >= target.topMm) continue;
       if (target.boundaryWallIds.has(gw.wall.id)) {
         windowless = false;
@@ -534,16 +523,9 @@ export function detectCameraInteriorEnclosure(
   // Prefer the smallest-area containing space when nested/overlapping spaces exist.
   let matched: IndexedSpace | null = null;
   for (let i = 0; i < index.spaces.length; i++) {
-    const entry = index.spaces[i]!;
-    if (camZ < entry.floorMm || camZ > entry.topMm) continue;
-    let inside = false;
-    for (let k = 0; k < entry.outlines.length; k++) {
-      if (pointInsideOutlineBox(camX, camY, entry.outlines[k]!)) {
-        inside = true;
-        break;
-      }
-    }
-    if (!inside) continue;
+    const entry = index.spaces[i];
+    if (entry === undefined || camZ < entry.floorMm || camZ > entry.topMm) continue;
+    if (!pointInsideAnyBox(camX, camY, entry.outlines)) continue;
     if (!matched || entry.totalAreaMm2 < matched.totalAreaMm2) {
       matched = entry;
     }

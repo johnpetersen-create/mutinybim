@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { GuestViewUnavailable } from "@permitzip/bim-kernel";
 import { GUEST_OUT, type GuestOut, type HubConnection } from "@permitzip/bim-sync";
 import { z } from "zod";
 import { digestSha512, randomToken } from "./secrets";
@@ -47,6 +48,8 @@ interface Link {
   readonly model: string;
   readonly owner: string;
   readonly hub: GuestHub;
+  /** The view they start in: the one the owner shared, or, once the building is made, the one the model has for guests. */
+  startViewId: string | null;
   /** Null once it lets nobody else in. Whoever is in stays. */
   key: string | null;
   expires: number;
@@ -62,6 +65,18 @@ export interface Admission {
   /** Their page is on the line. Answers what must run when it drops. */
   arrive(conn: HubConnection, close: (why: GuestOut) => void): Promise<() => Promise<void>>;
   receive(conn: HubConnection, raw: string): Promise<void>;
+}
+
+/** A guest who has the building now, and what they may be given of it besides. */
+export interface GuestInside {
+  readonly guest: string;
+  readonly base: string;
+  /** Main or the branch the link is for. */
+  readonly model: string;
+  /** Whether the building guests have now is drawn from this mesh file. */
+  names(digest: string): Promise<boolean>;
+  /** Whether a walk of that building dresses somebody as this one of the host's people. */
+  wears(id: string): Promise<boolean>;
 }
 
 export interface OpenLink {
@@ -118,10 +133,22 @@ export class GuestLinks {
     if (!takesGuests(hub)) return { status: 501, error: "This model server can't let guests in yet." };
     const before = this.links.get(model);
     if (before && (before.owner !== owner || before.hub !== hub)) this.end(before, "ended");
+    const startViewId = asked.data.startViewId ?? null;
     let link = this.links.get(model);
+    // A link and the guests already on it belong to one view. With no 3D view open, the owner asks for that link again.
+    if (link && startViewId !== null) {
+      // The saved arrival is known only after the first copy completes. Never
+      // follow a pending request into a replacement link, even for the same view.
+      try { await link.ready; }
+      catch { return gone; }
+      if (this.links.get(model) !== link) return gone;
+      if (link.startViewId !== startViewId) {
+        return { status: 409, error: "The current guest link opens a different view. End it before sharing this view." };
+      }
+    }
     if (!link) {
       if (this.links.size >= MAX_LINKS) return { status: 503, error: "Too many guest links are open on this server. Try again later." };
-      link = { base, model, owner, hub, key: null, expires: 0, guests: new Map(), ready: Promise.resolve() };
+      link = { base, model, owner, hub, startViewId, key: null, expires: 0, guests: new Map(), ready: Promise.resolve() };
       this.links.set(model, link);
       this.watch();
     }
@@ -130,17 +157,18 @@ export class GuestLinks {
       open.key = randomToken();
       open.expires = 0;
       open.ready = hub.openToGuests({
-        startViewId: asked.data.startViewId ?? null,
+        startViewId: open.startViewId,
         removed: (connectionId) => this.removed(open, connectionId),
         closed: () => this.end(open, "ended"),
         endsInMs: () => Math.max(0, open.expires - this.now()),
-      });
+      }).then((opens) => { open.startViewId = opens; });
     }
     if (open.expires === 0 || hub.membersHere()) this.keep(open);
     try { await open.ready; }
     catch (err) {
       if (this.links.get(model) !== open) return gone;
       this.end(open, "ended");
+      if (err instanceof GuestViewUnavailable) return { status: 409, error: err.message };
       throw err;
     }
     const active = await this.owned(open) && await this.told(open, true);
@@ -170,6 +198,10 @@ export class GuestLinks {
     const over = () => this.links.get(link.model) !== link;
     const leftOut = await link.hub.leftOutForGuests().catch((err: unknown) => {
       if (over()) return null;
+      if (err instanceof GuestViewUnavailable) {
+        this.end(link, "ended");
+        return null;
+      }
       throw err;
     });
     if (!leftOut || over()) return null;
@@ -260,6 +292,20 @@ export class GuestLinks {
         if (guest.line?.connectionId === conn.id && isIn()) await link.hub.handle(conn, raw);
       },
     };
+  }
+
+  /**
+   * The guest this proves to be, when they may have the building now: let in, on a link that is still open and still its
+   * owner's, with their page on the line, which is how the building reaches them. Null for anybody else. Any of that can
+   * end while a file is read, so ask again before sending it.
+   */
+  async inside(session: string): Promise<GuestInside | null> {
+    const found = walkKey.safeParse(session).success ? this.find(session) : null;
+    if (!found?.guest.line || !await this.owned(found.link)) return null;
+    const { link, guest } = found;
+    // They may have left, or been taken out, while the database answered.
+    if (!guest.line || this.find(session)?.guest !== guest) return null;
+    return { guest: guest.id, base: link.base, model: link.model, names: async (digest) => await link.hub.namedForGuests?.(digest) ?? false, wears: async (id) => await link.hub.wornForGuests?.(id) ?? false };
   }
 
   /** Who may use the relay: a guest who has a place in the meeting now. Answers them and their link, to count how often each asks. */

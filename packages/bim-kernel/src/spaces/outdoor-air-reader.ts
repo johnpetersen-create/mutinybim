@@ -46,7 +46,8 @@ export interface EzCase {
 }
 
 /**
- * One standard's answer for one space. `ok`: every number below is set.
+ * One standard's answer for one space. `ok`: all required inputs were read.
+ * A rate the use doesn't specify (Rp or Ra) is null and contributes zero.
  * `not_required`: the use's row gives no outdoor air rate (toilet rooms: exhaust only).
  * `missing`: an input is missing; `reasons` says which, in words. Never a silent zero.
  */

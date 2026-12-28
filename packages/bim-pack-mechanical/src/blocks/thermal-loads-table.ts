@@ -51,7 +51,7 @@ import {
   type SavedAirflowBasis,
 } from "@permitzip/bim-pack-thermal";
 import { designAirState } from "../calc/psychrometrics/design-state";
-import { evaluateUnitCoolingLoad, unitsServingSpaces, unitVentilation, type EnteredRoomLoad } from "../calc/unit-cooling";
+import { evaluateUnitCoolingLoad, unitsServingSpaces, unitVentilation, zoneAirflowsFromRooms, type EnteredRoomLoad } from "../calc/unit-cooling";
 import { scheduledUnitAirflows } from "../calc/ventilation/multi-zone";
 import { THERMAL_LOAD_CHANNELS } from "../loads/thermal-channels";
 
@@ -434,7 +434,11 @@ export function renderHvacLoadsTable(
     deps.add(b.spaceId);
     for (const s of b.surfaces) {
       if (s.sourceElementId) deps.add(s.sourceElementId);
-      for (const sub of s.subSurfaces) deps.add(sub.elementId);
+      for (const sub of s.subSurfaces) {
+        deps.add(sub.elementId);
+        if (sub.inOpeningId) deps.add(sub.inOpeningId);
+      }
+      for (const o of s.roofedOpenings ?? []) deps.add(o.elementId);
     }
 
     const loads = readSpaceThermalLoads(allLoads.get(b.spaceId) ?? []);
@@ -622,36 +626,6 @@ function formatPsychStateRow(metric: boolean, pointLabel: string, basisLabel: st
     fmtFixed(wGrLb, 1),
     fmtFixed(hBtuLb, 1),
   ].join(" | ");
-}
-
-/**
- * Each zone's Vpz at the room-sum scenario, and each room's. Missing or overlapping zones
- * invalidate that scenario. A fallback to terminal or unit flow would mix
- * different operating points in the same intake calculation.
- */
-function buildZoneAirflowsFromSpaceLoads(
-  elements: Elements,
-  zones: readonly Zone[],
-  loads: ReadonlyMap<ElementId, SpaceThermalLoads>,
-): Record<string, number> | null {
-  const out: Record<string, number> = {};
-  const counted = new Set<ElementId>();
-  const leaves = leafSpaceIndex(elements);
-  for (const z of zones) {
-    const ids = new Set(spacesOfZone(elements, z.id).flatMap((space) => leaves(space.id)));
-    let zoneCfm = 0;
-    // Each room's own supply too: rooms with different uses are ventilation zones of their own.
-    for (const space of spacesOfZone(elements, z.id)) out[space.id] = leaves(space.id).reduce((a, id) => a + (loads.get(id)?.supplyCfm ?? 0), 0);
-    for (const id of ids) {
-      const room = loads.get(id);
-      if (counted.has(id) || !room || room.supplyOutOfDate || room.supplyCfm === null || room.supplyCfm <= 0) return null;
-      counted.add(id);
-      zoneCfm += room.supplyCfm;
-    }
-    if (zoneCfm <= 0) return null;
-    out[z.id] = zoneCfm;
-  }
-  return counted.size === loads.size ? out : null;
 }
 
 /** "8 AM", "12 PM", "3 PM". */
@@ -853,7 +827,10 @@ export function renderPsychrometricCoilTable(
     const mark = unit.mark || unit.id;
     const title = [readPartTextParam(elements, unit, "manufacturer"), readPartTextParam(elements, unit, "model")].filter(Boolean).join(" ");
     const roomLoads = new Map(s.spaceIds.map((id) => [id, loadsOf(id)]));
-    const zoneAirflows = s.separateSupply ? null : buildZoneAirflowsFromSpaceLoads(elements, s.zones, roomLoads);
+    const zoneAirflows = s.separateSupply ? null : zoneAirflowsFromRooms(elements, s.zones, (id) => {
+      const room = roomLoads.get(id);
+      return room?.supplyOutOfDate ? null : room?.supplyCfm;
+    }, roomLoads.size);
     const ventilation = zoneAirflows ? unitVentilation(elements, s, zoneAirflows) : null;
     const check = checked.includes(s) ? evaluateUnitCoolingLoad(elements, { served: s, spaces: worked, enteredLoads, multiZone: ventilation, dependsOn: deps }) : null;
     const load = check?.load;
@@ -895,8 +872,8 @@ export function renderPsychrometricCoilTable(
         const scheduledOA = scheduledUnitAirflows(elements, unit).outdoorCfm;
         const shownOA = load ? load.outdoorAirCfm : scheduledOA;
         const label = load ? "Vot / Connected OA" : "Vot / Scheduled OA";
-        rows.push(`${label} | ${air.text(ventilation.votCfm)} / ${air.text(shownOA)} | ${air.symbol} | Vou = ${flow(ventilation.vouCfm)}, Vps = ${flow(ventilation.vpsCfm)}`);
-        bits.push(`Ev ${fmtFixed(ventilation.ev, 3)}, Vot ${flow(ventilation.votCfm)}`);
+        rows.push(`${label} | ${air.text(ventilation.votCfm)} / ${air.text(shownOA)} | ${air.symbol} | Room sum: Vou = ${flow(ventilation.vouCfm)}, Vps = ${flow(ventilation.vpsCfm)}`);
+        bits.push(`Room sum: Ev ${fmtFixed(ventilation.ev, 3)}, Vot ${flow(ventilation.votCfm)}`);
       }
     } else {
       unresolved.push("multi_zone_ventilation");

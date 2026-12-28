@@ -19,9 +19,10 @@ export const tapRimRule: RuleDef = {
     if (el.kind !== "run_fitting" || el.domain !== "duct" || !el.host) return;
     const fit = takeoffRimFit(ctx.model.elements, el);
     // Match the half-millimetre contact tolerance used for adjacent takeoffs.
-    if (!fit || fit.marginMm >= -0.5) return;
+    const [port] = el.ports;
+    if (!fit || !port || fit.marginMm >= -0.5) return; // A takeoff with no port has no rim to measure, so no fit either.
     const units = unitSystemOf(ctx.model.settings);
-    const { x, y, z } = el.ports[0]!.position;
+    const { x, y, z } = port.position;
     ctx.emit({
       rule: "duct-tap-overhang",
       severity: "error",

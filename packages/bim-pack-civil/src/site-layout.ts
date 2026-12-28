@@ -104,6 +104,8 @@ export const CIVIL_EXISTING_CONDITIONS: readonly ExistingConditionsRow[] = [
 
 export const SITE_LAYOUT_PARAM = {
   // Parcel & zoning
+  /** Explicit reference to the conceptual lot of an alternative study, also stored on that lot. */
+  massingStudy: "civil.massing_study",
   parcelNumber: "civil.parcel_number",
   zoningDistrict: "civil.zoning_district",
   deedRef: "civil.deed_ref",

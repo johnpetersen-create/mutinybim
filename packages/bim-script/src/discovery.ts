@@ -48,10 +48,12 @@ export const SENDING_SCRIPTS = {
     "A replacement whose old text isn't in the script, or is there more than once, changes nothing and says which one (with a numbered excerpt).",
     "After an error change only what the message/excerpt names: inspect with bim_script_reference({ script_id, lines | grep }) if needed, then send one or two replacements — never the whole script again.",
     'A long apply answers { status: "pending", apply_id, waiting_for, approval_url? } (slow model server, or the person has not approved yet). Send the same apply_with.args again to read its result: it never lands twice. Do not split the script or preview again, unless it answers "stale_preview": the model changed while the request waited, so the person can no longer approve it. Then run bim_run_script again and show them the new preview.',
+    'A proposal of a very large branch can answer { status: "pending", waiting_for: "branch_checks" } while its automated checks run. Send the same bim_run_script call again in a minute: the checks run once.',
+    'A run that waits for an EnergyPlus simulation (thermal.runEnergyPlus) answers { status: "pending", waiting_for: "simulating" } after about 40 s. Send the same bim_run_script call again to read its result: the simulation runs once. If your client timed out first, send the same call too: it joins the run while that still goes on.',
   ],
 } as const;
 
-const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep", "apply pending", "pending apply", "apply timed out", "apply timeout", "outcome unknown", "stale preview", "stale_preview"];
+const SENDING_WORDS = ["script id", "script_id", "script.id", "apply_with.args", "tool schema", "tools/list", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep", "apply pending", "pending apply", "apply timed out", "apply timeout", "run timed out", "simulation timed out", "simulating", "outcome unknown", "stale preview", "stale_preview"];
 
 /** One kit function, recipe or tool topic by its exact name or topic tag (any case), whole; null when there is none. */
 export function kitTopic(key: string) {

@@ -7,7 +7,7 @@
  * under a step, and leaves the one that falls with its ceiling and the one
  * that goes through an opening alone.
  */
-import { buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
@@ -42,6 +42,13 @@ describe("Showcase M-316: ducts under sloped and stepped ceilings", () => {
 
   it("stays out of the building's schedules", () => {
     expect(isShowcaseStudyGroup(CEILING_CLEARANCE_GROUP)).toBe(true);
+  });
+
+  it("keeps the four clearance notes in the model units after switching to metric", () => {
+    const metric = executeCommand(model, commandSchema.parse({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }));
+    if (!metric.ok) throw new Error(metric.error.message);
+    expect(sheetProof(metric.model, CEILING_CLEARANCE_SHEET, { projectName: "Showcase" }).counts)
+      .toMatchObject({ unit_leak: 0, collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
   });
 
   it("prints with no overlaps", () => {

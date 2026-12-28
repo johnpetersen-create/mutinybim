@@ -117,6 +117,53 @@ describe('structural annotation controls', () => {
     expect(values(s.model, 'C1A')['struct.base_plate']).toBe('BP1')
   })
 
+  it('a deck turns between horizontal and vertical, and its real span turns with it', () => {
+    const s = mount(['DECK-1'])
+    expect(screen.getByText(/A bare roof deck shows a blank line/)).toBeTruthy()
+    const span = () => (s.model.elements['DECK-1'] as { placement?: { spanDirectionDeg?: number } }).placement?.spanDirectionDeg
+    fireEvent.click(screen.getByRole('radio', { name: 'Vertical' })); s.rerender()
+    expect(span()).toBe(90)
+    fireEvent.click(screen.getByRole('radio', { name: 'Horizontal' })); s.rerender()
+    expect(span()).toBe(0)
+  })
+
+  it('distinguishes stored deck data from a bare steel plan note on concrete', () => {
+    const base = inPacks(() => twoBayFrame()) as ModelState
+    const deck = base.elements['DECK-1'] as BimElement
+    const concrete = { ...deck, values: { 'material.id': 'architecture.concrete_slab' } } as BimElement
+    const s = mount(['DECK-1'], { ...base, elements: { ...base.elements, 'DECK-1': concrete } })
+    expect(screen.getByText(/Only bare steel decks/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Deck profile'), { target: { value: '1.5B' } })
+    fireEvent.blur(screen.getByLabelText('Deck profile'))
+    expect(values(s.model, 'DECK-1')['struct.deck_profile']).toBe('1.5B')
+  })
+
+  it('a slab chooses its full or short note and takes its bars', () => {
+    const base = inPacks(() => twoBayFrame()) as ModelState
+    const deck = base.elements['DECK-1'] as BimElement
+    const m = { ...base, elements: { ...base.elements, S1: { ...deck, id: 'S1', classId: 'arch.slab', thickness: 152.4, values: {} } as unknown as BimElement } }
+    const s = mount(['S1'], m)
+    fireEvent.click(screen.getByRole('radio', { name: 'Short note' })); s.rerender()
+    expect(values(s.model, 'S1')['struct.slab_annotation']).toBe('short')
+    fireEvent.change(screen.getByLabelText('Bar size'), { target: { value: '#5' } }); fireEvent.blur(screen.getByLabelText('Bar size')); s.rerender()
+    expect(values(s.model, 'S1')['struct.slab_rebar_size']).toBe('#5')
+  })
+
+  it('a column and its footing can have their tags put on one side, and back to automatic', () => {
+    const s = mount(['C1A', 'F1A'])
+    fireEvent.change(screen.getByLabelText('Tag side'), { target: { value: 'down_right' } }); s.rerender()
+    for (const id of ['C1A', 'F1A']) expect(values(s.model, id)['struct.key_side']).toBe('down_right')
+    fireEvent.change(screen.getByLabelText('Tag side'), { target: { value: '' } }); s.rerender()
+    for (const id of ['C1A', 'F1A']) expect(values(s.model, id)['struct.key_side'] ?? null).toBeNull()
+  })
+
+  it('camber is typed in inches, as a fraction or a decimal, and stored in millimetres', () => {
+    const s = mount(['B1'])
+    const box = () => screen.getByLabelText(/Camber/)
+    fireEvent.change(box(), { target: { value: '1 1/4' } }); fireEvent.blur(box()); s.rerender()
+    expect(values(s.model, 'B1')['struct.camber']).toBeCloseTo(31.75, 6)
+  })
+
   it('helpers: only steel beams and columns are annotatable, and references are read from every view', () => {
     const m = inPacks(() => twoBayFrame()) as ModelState
     const found = annotatableMembers(m, ['B1', 'C1A', 'F1A', 'DECK-1', 'nope'])

@@ -4,6 +4,8 @@ import { referenceMeasurementStatus, type ReferenceMeasurementStatus } from "../
 import { elementsOfKind } from "../store";
 import type { ModelState } from "../types";
 import { takeoffWithContributors } from "./takeoff";
+import { handoffAreaBases, quantityAllowance, type HandoffAllowanceInput } from "./handoff-allowance";
+export { handoffAreaBases, quantityAllowance, type HandoffAllowanceInput, type HandoffAreaBasis } from "./handoff-allowance";
 
 /** Explicit scope only. The model cannot infer what the estimator expected to find. */
 export interface HandoffScopeItem {
@@ -32,6 +34,7 @@ function difference(native: { kind: string; unit: string; value: number }, pdf: 
 export function quantityHandoff(model: ModelState, options: {
   readonly observedDigests?: ReadonlyMap<string, string>;
   readonly scope?: readonly HandoffScopeItem[];
+  readonly allowance?: HandoffAllowanceInput;
 } = {}) {
   const modelQuantities = takeoffWithContributors(model.elements)
     .map((row) => ({
@@ -98,6 +101,8 @@ export function quantityHandoff(model: ModelState, options: {
   });
   const referenceCounts: Record<ReferenceMeasurementStatus, number> = { pending: 0, accepted: 0, omitted: 0, stale: 0, unverified: 0 };
   for (const row of pdfMeasurements) referenceCounts[row.status]++;
+  const allowance = options.allowance;
+  const planning = allowance && quantityAllowance(handoffAreaBases(modelQuantities).find((b) => b.modelKey === allowance.modelKey), allowance);
   return {
     schema: "mutiny.quantity-handoff/1" as const,
     capture: { modelId: model.modelId, revision: model.revision, kind: "working-snapshot" as const },
@@ -106,6 +111,7 @@ export function quantityHandoff(model: ModelState, options: {
     referenceCounts,
     modelQuantities,
     pdfMeasurements,
+    ...(planning ? { planning } : {}),
   };
 }
 

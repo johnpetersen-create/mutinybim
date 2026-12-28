@@ -3,7 +3,8 @@ import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, type NoteParagraph } from "../annota
 import { layoutNote } from "../annotation/text-layout";
 import type { TextBlock } from "../annotation/text-note";
 import type { ModelState } from "../types";
-import { renderFieldBlock, type BlockRenderOptions } from "./render";
+import type { RecordSetRenderer } from "./table-block";
+import { renderFieldBlockWithRecords, type BlockRenderOptions } from "./render";
 import type { RenderedBlock } from "./types";
 
 /**
@@ -24,11 +25,11 @@ export function fieldBlockParagraphs(title: string | undefined, text: string): N
 }
 
 /** The text box for a field block item, or null for any other item. */
-export function fieldBlockTextBlock(model: Pick<ModelState, "elements">, item: DrawingItem, opts: BlockRenderOptions & { readonly frozen?: FrozenBlocks } = {}): TextBlock | null {
+export function fieldBlockTextBlockWithRecords(renderRecordSetTable: RecordSetRenderer, model: Pick<ModelState, "elements">, item: DrawingItem, opts: BlockRenderOptions & { readonly frozen?: FrozenBlocks } = {}): TextBlock | null {
   if (item.shape !== "field_block" || !item.block) return null;
   const at = item.points[0];
   if (!at) return null;
-  const rendered = opts.frozen?.[item.id] ?? renderFieldBlock(model, item.block, opts);
+  const rendered = opts.frozen?.[item.id] ?? renderFieldBlockWithRecords(renderRecordSetTable, model, item.block, opts);
   const width = Math.min(NOTE_LIMITS.maxWidthMm, Math.max(NOTE_LIMITS.minWidthMm, item.note?.box.width ?? DEFAULT_FIELD_BLOCK_WIDTH_MM));
   const layout = layoutNote(fieldBlockParagraphs(item.block.title, rendered.text), { width, height: null, size: item.textSize ?? DEFAULT_NOTE_SIZE_MM });
   return { itemId: item.id, sourceShape: "field_block", origin: { x: at.x, y: at.y }, rotation: 0, layout };

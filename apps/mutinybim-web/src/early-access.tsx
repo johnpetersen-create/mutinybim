@@ -2,7 +2,7 @@
 import { Button, Card, Field, Input, Label, NativeSelect, Textarea } from "@permitzip/bim-ui";
 import type { UserRow } from "./db";
 import type { WebConfig } from "./config";
-import { page, waitingApprovalsOf } from "./ui";
+import { NoticeRow, page, waitingApprovalsOf } from "./ui";
 
 type Profile = { name: string; email: string; firm: string; role: string; interest: string; workshopReady: boolean };
 type Status = { state: "invite" | "later" | "declined" } | { state: "joined"; profile: Profile };
@@ -54,51 +54,23 @@ export function readChoice(form: URLSearchParams, user: UserRow, offer: Offer): 
   return { action, profile: { name, firm, role, email: user.email, interest, workshopReady: form.get("workshopReady") === "yes" } };
 }
 
-function ModelDrawing() {
-  return (
-    <svg aria-hidden="true" className="hidden w-52 shrink-0 self-center md:block" viewBox="0 0 240 216" fill="none" stroke="currentColor" strokeLinejoin="round">
-      <g strokeDasharray="3 4" opacity=".38">
-        <path d="M12 84l215 107M11 131l146 73M17 194L223 91M18 146L212 49M30 54v111M206 62v111M122 74v130M113 9v115" />
-      </g>
-      {[88, 45, 2].map((y, i) => (
-        <g key={y} transform={`translate(113 ${y + 13})`}>
-          <path fill="var(--mutiny-surface)" d="M-83 42v6L9 94l84-42v-6" />
-          <g transform="matrix(1 .5 -1 .5 0 0)">
-            <path fill={i === 2 ? "var(--mutiny-accent)" : "var(--mutiny-surface)"} d="M0 0H92V83H0Z" />
-            <path strokeWidth="2.5" d="M4 4h84v75H4zM4 40h35m12 0h37M37 4v36m23 0V4M35 79V53h11m12 0h30M67 53v26" />
-            <path d="M39 40V28a12 12 0 0 1 12 12M46 53v12a12 12 0 0 0 12-12M9 46h15v26H9Z M9 51h15M9 56h15M9 61h15M9 66h15" />
-          </g>
-        </g>
-      ))}
-      <path d="M24 40h12m-6-6v12M200 33h12m-6-6v12M197 183h12m-6-6v12" />
-    </svg>
-  );
-}
-
 function Actions({ user, skip = false }: { user: UserRow; skip?: boolean }) {
   return (
     <form method="post" action="/early-access" className="flex flex-wrap items-center gap-2">
       <input type="hidden" name="account" value={user.id} />
-      <Button asChild variant={skip ? "outline" : "default"}><a href="/early-access">Join the list</a></Button>
-      <Button type="submit" name="action" value="later" variant="ghost">Remind me later</Button>
+      <Button asChild variant="outline" className="bg-transparent font-normal"><a href="/early-access">Join the list</a></Button>
+      <Button type="submit" name="action" value="later" variant="ghost" className="font-normal">Remind me later</Button>
       {skip ? <Button type="submit" name="action" value="decline" variant="outline">Yes, decline</Button>
-        : <Button asChild variant="ghost"><a href="/early-access?skip=1">No thanks</a></Button>}
+        : <Button asChild variant="ghost" className="font-normal"><a href="/early-access?skip=1">No thanks</a></Button>}
     </form>
   );
 }
 
 export function EarlyAccessInvite({ user, offer }: { user: UserRow; offer: Offer }) {
   return (
-    <Card className="flex flex-row items-center gap-5 bg-(--mutiny-accent-subtle) p-6">
-      <div className="flex flex-col items-start gap-3">
-        <span className="text-xs font-semibold uppercase tracking-widest text-(--mutiny-selection)">Early access</span>
-        <h2 className="text-2xl leading-tight">Join the {offer.name}</h2>
-        <p className="text-sm/relaxed">{offer.description}</p>
-        <p className="text-sm/relaxed font-medium">{offer.benefit}</p>
-        <Actions user={user} />
-      </div>
-      <ModelDrawing />
-    </Card>
+    <NoticeRow tone="ask" title={<>Early access: join the {offer.name}.</>} actions={<Actions user={user} />}>
+      {offer.description} {offer.benefit}
+    </NoticeRow>
   );
 }
 

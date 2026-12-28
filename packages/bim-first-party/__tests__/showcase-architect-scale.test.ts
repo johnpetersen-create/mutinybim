@@ -4,12 +4,12 @@
  * A-201 shows the North-South building section at 3/32" = 1'-0" (1:128), a
  * standard architect's scale: its title names the scale, not the bare ratio.
  */
-import { buildSheetSceneFor, documentIndex, sheetProof, sheetScaleText } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, documentIndex, viewPlacement, sheetProof, sheetScaleText } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 
 it("titles the A-201 North-South building section 3/32\" = 1'-0\" and still prints cleanly", () => {
   const model = createShowcaseDemoModel("showcase-architect-scale");
-  const vp = documentIndex(model).viewportByView.get("view-sec-ns");
+  const vp = viewPlacement(documentIndex(model), "view-sec-ns");
   expect(vp?.sheetId).toBe("sheet-a201");
   expect(vp?.scale).toBe(128);
 

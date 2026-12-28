@@ -9,11 +9,12 @@
  */
 import { canonicalJson } from "./canonical";
 import { refuse } from "./command-core";
-import { sourceTradeOf } from "./connections/model";
+import { linkPortRules, serviceHasMember, sourceTradeOf, usesLogicalPorts } from "./connections/model";
 import { unitSystemOf } from "./display-units";
+import { onlyAddsLibraryHosting } from "./library/part-hosting";
 import { TrackedReader, requireKind } from "./model";
 import { GLOBAL_PARTITION } from "./partition";
-import { instanceValueIssues, partTypeIssues, resolveConnectors, type ResolvedConnector } from "./parts";
+import { implicitInstanceParam, instanceValueIssues, partTypeIssues, resolveConnectors, type ResolvedConnector } from "./parts";
 import { downgradeShippedBuiltinEndTypes } from "./services/write-gate";
 import { asElementId, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement } from "./types";
 
@@ -24,7 +25,7 @@ export function partTypeFor(reader: TrackedReader, working: Record<string, BimEl
   if (existing) {
     const type = requireKind(existing, "part_type");
     const incoming = command.partType ? downgradeShippedBuiltinEndTypes(command.typeId, command.partType) : undefined;
-    if (incoming && canonicalJson(incoming) !== canonicalJson(type.definition)) {
+    if (incoming && canonicalJson(incoming) !== canonicalJson(type.definition) && !onlyAddsLibraryHosting(command.typeId, type.definition, incoming)) {
       refuse("already_exists", `This model already has a different part type with id ${command.typeId}; ${verb} that one or use a new type id`, [typeId]);
     }
     return type;
@@ -49,6 +50,19 @@ function valuesForType(def: PartTypeElement["definition"], values: Readonly<Reco
     next[name] = value;
   }
   return next;
+}
+
+/** Service adapters own their logical port names independently of physical
+ * connectors. A routed end, even at the same key, is checked separately. */
+function logicalMember(reader: TrackedReader, part: PartInstance, port: string): boolean {
+  const linkId = part.served?.[port];
+  if (!linkId) return false;
+  const link = reader.find(linkId);
+  if (link?.kind !== "service_link" || link.adapter === undefined || !serviceHasMember(link, part.id, port)) return false;
+  const source = reader.find(link.source.elementId);
+  if (source?.kind !== "part") return false;
+  reader.get(source.typeId);
+  return usesLogicalPorts(link.adapter, sourceTradeOf(reader.model.elements, source));
 }
 
 /**
@@ -143,14 +157,23 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     if (missing) refuse("invalid_value", `${part.mark || part.id}: ${missing.message}`, [part.id]);
     const before = resolveConnectors(current.definition, part.values);
     const after = resolveConnectors(type.definition, values);
-    const used = [...Object.keys(part.links ?? {}), ...Object.keys(part.served ?? {})];
-    const remap = portRemap(before, after, used, part, type.definition.typeName);
+    const served = Object.keys(part.served ?? {});
+    const logical = new Set(served.filter((key) => logicalMember(reader, part, key)));
+    const used = new Set([...Object.keys(part.links ?? {}), ...served.filter((key) => !logical.has(key))]);
+    const remap = portRemap(before, after, [...used], part, type.definition.typeName);
+    const servedRemap = new Map<string, string>();
+    for (const key of served) {
+      if (logical.has(key)) continue;
+      const target = remap.get(key) ?? key;
+      if (logical.has(target)) refuse("has_dependents", `${part.mark || part.id} already has a logical connection at ${target}. Disconnect it before moving ${key} there.`, [part.id]);
+      servedRemap.set(key, target);
+    }
     const afterIds = new Set(after.map((c) => c.id));
     const intakes = part.intakes ? Object.fromEntries(Object.entries(part.intakes).filter(([id]) => afterIds.has(id))) : undefined;
     const connectorDispositions = part.connectorDispositions ? Object.fromEntries(Object.entries(part.connectorDispositions).filter(([id]) => afterIds.has(id))) : undefined;
     const { links: _links, served: _served, intakes: _intakes, connectorDispositions: _connectorDispositions, clearances: _clearances, supportedRunId: _support, positionId: _positionId, values: _values, typeId: _typeId, ...rest } = part;
     const nextLinks = remapRecord(part.links, remap);
-    const nextServed = remapRecord(part.served, remap);
+    const nextServed = remapRecord(part.served, servedRemap);
     const next: PartInstance = {
       ...rest,
       typeId: type.id,
@@ -171,9 +194,14 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
       }
     }
     for (const [oldPort, linkId] of Object.entries(part.served ?? {})) {
-      const newPort = remap.get(oldPort) ?? oldPort;
+      const newPort = servedRemap.get(oldPort) ?? oldPort;
       const link = working[linkId];
       if (link?.kind !== "service_link") continue;
+      const rules = linkPortRules(working, link);
+      if (rules && !rules.connectors(next).includes(newPort)) {
+        refuse("has_dependents", `${type.definition.typeName} cannot receive ${rules.service} at ${newPort}. Disconnect it first.`, [part.id, link.id]);
+      }
+      if (newPort === oldPort) continue;
       const members = link.members.map((m) => (m.elementId === part.id && m.connector === oldPort ? { ...m, connector: newPort } : m));
       if (members.some((m, i) => m.connector !== link.members[i]?.connector)) {
         working[link.id] = { ...link, members };
@@ -182,11 +210,31 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     }
     working[part.id] = next;
     touch(part.id);
-    const info = sourceTradeOf(working, next)?.info;
-    if (!info) continue;
+    const source = sourceTradeOf(working, next);
     for (const linkId of part.feeds ?? []) {
       const link = working[linkId];
       if (link?.kind !== "service_link" || link.source.elementId !== part.id) continue;
+      const previous = linkPortRules(reader.model.elements, link);
+      const currentPort = linkPortRules(working, link);
+      if (previous && previous.service !== currentPort?.service) {
+        refuse("has_dependents", `${type.definition.typeName} cannot supply ${previous.service} at ${link.source.port}. Disconnect it first.`, [part.id, link.id]);
+      }
+      if (currentPort) {
+        if (currentPort.refusal) refuse("has_dependents", currentPort.refusal, [part.id, link.id]);
+        // A formerly logical link can become a typed service. Its old
+        // member names are usable only if the selected outlet accepts them.
+        for (const end of link.members) {
+          const original = reader.get(end.elementId);
+          if (original.kind === "part") reader.get(original.typeId);
+          const member = working[end.elementId];
+          if (member?.kind !== "part" || !currentPort.connectors(member).includes(end.connector)) {
+            refuse("has_dependents", `${end.elementId} cannot receive ${currentPort.service} at ${end.connector}. Disconnect it first.`, [part.id, link.id, end.elementId]);
+          }
+        }
+        continue;
+      }
+      if (!source || usesLogicalPorts(link.adapter, source)) continue;
+      const { info } = source;
       const positions = info.spaces === "none" ? [] : link.source.positions;
       if (typeof info.spaces === "number") {
         const spaces = info.spaces;
@@ -200,4 +248,19 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     }
   }
   return changing;
+}
+
+/** The summary line that names, by label, the values `retypeParts` left out of the parts it changed; none when it kept them all. */
+export function leftOutLine(reader: TrackedReader, working: Readonly<Record<string, BimElement>>, changed: readonly PartInstance[]): string[] {
+  const labels = new Set<string>();
+  for (const before of changed) {
+    const after = working[before.id];
+    if (after?.kind !== "part") continue;
+    const was = requireKind(reader.get(before.typeId), "part_type").definition;
+    for (const [name, value] of Object.entries(before.values)) {
+      if (value === null || value === "" || Object.hasOwn(after.values, name)) continue;
+      labels.add((was.instanceParams.find((p) => p.name === name) ?? implicitInstanceParam(was, name))?.label.trim() || name);
+    }
+  }
+  return labels.size > 0 ? [`Left out, as the new type doesn't take them: ${[...labels].join(", ")}`] : [];
 }

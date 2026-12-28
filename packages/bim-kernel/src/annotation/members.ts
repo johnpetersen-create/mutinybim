@@ -12,10 +12,14 @@ export type MemberTagCategory = (typeof MEMBER_TAG_CATEGORIES)[number];
 
 /** A class (or one it extends) that exports as a footing: a strip footing drawn as a wall or slab, a pad drawn as a component. */
 export function isFootingClass(el: BimElement): boolean {
+  return exportsAs(el, "IfcFooting");
+}
+
+function exportsAs(el: BimElement, entity: string): boolean {
   const classId = "classId" in el && typeof el.classId === "string" ? el.classId : null;
   if (!classId) return false;
   const classes = activeCategoryRegistry().classes;
-  return classes.ancestors(classId).some((id) => classes.getClass(id)?.ifc?.entity === "IfcFooting");
+  return classes.ancestors(classId).some((id) => classes.getClass(id)?.ifc?.entity === entity);
 }
 
 /** Which member an element is, or null when it is none. */
@@ -30,7 +34,8 @@ export function memberCategoryOf(el: BimElement): MemberTagCategory | null {
     case "slab":
       return isFootingClass(el) ? "footing" : "slab";
     case "component":
-      return el.category === "footing" || isFootingClass(el) ? "footing" : null;
+      // A pile is part of the foundation: it takes its mark with the footings and caps.
+      return el.category === "footing" || el.category === "pile" || isFootingClass(el) || exportsAs(el, "IfcPile") ? "footing" : null;
     default:
       return null;
   }

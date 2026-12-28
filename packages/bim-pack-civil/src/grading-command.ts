@@ -32,6 +32,10 @@ export const importLandXmlCommandSchema = z
 
 export type ImportLandXmlCommand = z.output<typeof importLandXmlCommandSchema>;
 
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes { [IMPORT_LANDXML_SURFACES]: ImportLandXmlCommand }
+}
+
 function executeImport(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = importLandXmlCommandSchema.safeParse(command);
   if (!parsed.success) refuse("invalid_value", "The LandXML import isn't valid. Give the LandXML text and, if you want, a role for each surface name.");

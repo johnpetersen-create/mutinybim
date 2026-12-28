@@ -20,6 +20,13 @@ export const ELEMENTS_CREATE_POLYLINE_FEATURE = "elements:create_polyline";
 export const ELEMENTS_CREATE_LONG_VALUES_FEATURE = "elements:create_long_values";
 
 /**
+ * Peers that read a grid line's `path` placement as the circular arc it is, and accept
+ * `create_element` with an `arc` placement for a grid. A peer without it would draw the arc as the straight line
+ * between its ends, so it is never sent one.
+ */
+export const GRIDS_ARC_FEATURE = "grids:arc";
+
+/**
  * Contract 1.11.0: peers that read pipe specs by any add-on's id, not only
  * the names the core listed. Declared in wave 0; advertised once lane P13
  * opens the list.

@@ -152,10 +152,18 @@ test("open pull requests are checked once per branch head, while conflicts, revi
     await expect(book.planForAgent({ ...agent, current: async () => book.checkWork.checked === priorChecks }, study.branchId))
       .rejects.toMatchObject({ status: 404 });
     const plan = await book.planForAgent(agent, study.branchId);
+    const comparison = { ...plan.pin, targetHead: plan.pin.mainHead, targetName: plan.targetName };
+    await expect(book.planCurrentForAgent(agent, comparison)).resolves.toBe(true);
+    await expect(book.planCurrentForAgent({ ...agent, current: async () => false }, comparison)).rejects.toMatchObject({ status: 404 });
+    await expect(book.planCurrentForAgent(agent, { ...comparison, refreshes: "another-proposal" })).resolves.toBe(false);
     const priorReuse = book.checkWork.reused;
     await expect(book.proposeForAgent({ ...agent, current: async () => book.checkWork.reused === priorReuse }, plan.pin))
       .rejects.toMatchObject({ status: 404 });
     expect((await book.waitingForAgent(agent)).some(p => p.branchId === study.branchId)).toBe(false);
+
+    // A destination save alone invalidates a pending comparison even when the source did not move.
+    await edit(projectId, { type: "update_level", levelId: "storey-3", elevationMm: 33_000 });
+    await expect(book.planCurrentForAgent(agent, comparison)).resolves.toBe(false);
 
     // Work kept for one reader never answers someone without access.
     await expect(read(pulls[1]!.id, stranger)).rejects.toThrow();

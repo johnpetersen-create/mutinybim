@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ElementId } from "@permitzip/bim-kernel";
-import { modeSupplyCfm, unitControl, unitControlNumber, type UnitOperatingModel, type UnitOperation } from "../unit-operating-model";
+import { ECONOMIZER_LIMITS } from "../economizer-limits";
+import { economizerLimits, modeSupplyCfm, unitControl, unitControlNumber, type UnitOperatingModel, type UnitOperation } from "../unit-operating-model";
 import { cfmOfM3PerS, type UnitControlId } from "../unit-controls";
 import { COOLING_MODE_LABELS, DEHUMIDIFICATION_MODES, DEHUMIDIFICATION_SETPOINT_PARAM, type CoilFitStage } from "./cooling-capacity-table";
 import type { HvacDehumidificationSummary } from "./hvac-topology";
 import { HVAC_RATING_PARAMS, type Sourced } from "./hvac-product-data";
 import { cellWords } from "./cooling-table-cells";
 import { known } from "./known";
-import { economizerControlText, type EconomizerHighLimit } from "./unit-sections";
+import { economizerControlText, economizerLimitText, type EconomizerHighLimit } from "./unit-sections";
 
 /**
  * What EnergyPlus runs of a unit's operating model, and what it leaves out.
@@ -46,22 +47,23 @@ export interface EconomizerPlan {
   readonly text: string;
 }
 
-const HIGH_LIMITS = ["economizer.high_limit", "economizer.high_limit_enthalpy"] as const satisfies readonly UnitControlId[];
-
 /** Free cooling with the limits the unit or its sequence states. None is made up: without one, humid air can still open the damper, and the warning says so. */
 export function planEconomizer({ model }: Pick<UnitOperation, "model">): Planned<EconomizerPlan | undefined> {
   if (model.economizer.present !== true) return { plan: undefined, warnings: [] };
-  const [dryBulbF, enthalpyBtuLb] = HIGH_LIMITS.map((id) => unitControlNumber(model, id));
-  const limit: EconomizerHighLimit = { ...(dryBulbF !== undefined ? { dryBulbF } : {}), ...(enthalpyBtuLb !== undefined ? { enthalpyBtuLb } : {}) };
+  const limit = economizerLimits(model);
+  const { dryBulbF, enthalpyBtuLb } = limit;
   // A malformed limit on the unit is never read as "no limit", and never replaced by the sequence's.
-  const invalid = model.gaps.find((g) => g.status === "unusable" && g.source === "unit" && (HIGH_LIMITS as readonly string[]).includes(g.id));
+  const invalid = model.gaps.find((g) => g.status === "unusable" && g.source === "unit" && (ECONOMIZER_LIMITS as readonly string[]).includes(g.id));
   if (invalid) return { plan: undefined, warnings: [`${model.unitMark}: ${invalid.message} Economizer disabled for simulation.`] };
-  const fromSequence = unitControl(model, "economizer.high_limit")?.source === "sequence";
+  const inSequence = (id: UnitControlId): boolean => unitControl(model, id)?.source === "sequence";
+  const written = economizerLimitText({ ...(inSequence("economizer.high_limit") && dryBulbF !== undefined ? { dryBulbF } : {}), ...(inSequence("economizer.high_limit_enthalpy") && enthalpyBtuLb !== undefined ? { enthalpyBtuLb } : {}) });
+  const from = written === null ? "" : written === economizerLimitText(limit) ? " (the unit's sequence of operation)" : ` (${written}: the unit's sequence of operation)`;
   return {
-    plan: { from: model.economizer.from, limit, text: `${economizerControlText(limit)}${fromSequence ? " (the unit's sequence of operation)" : ""}` },
+    plan: { from: model.economizer.from, limit, text: `${economizerControlText(limit)}${from}` },
     warnings: dryBulbF === undefined && enthalpyBtuLb === undefined
+      // With no limit at all this says more than the caution on one of them.
       ? [`${model.unitMark}: no economizer high limit is stated, so the simulation compares outdoor and return dry bulb only, with no humidity limit. It can bring in too much outdoor air in humid weather. Set ${HVAC_RATING_PARAMS.economizerHighLimitF} or ${HVAC_RATING_PARAMS.economizerHighLimitBtuLb} on the outdoor air damper section or the part type.`]
-      : [],
+      : (model.cautions ?? []).filter((c) => (ECONOMIZER_LIMITS as readonly string[]).includes(c.id)).map((c) => `${model.unitMark}: ${c.message}`),
   };
 }
 
@@ -139,7 +141,7 @@ export function planRecordIds(model: UnitOperatingModel, ids: readonly UnitContr
     return c && c.source !== "unit" ? c.recordIds : [];
   });
 }
-export const ECONOMIZER_CONTROLS: readonly UnitControlId[] = HIGH_LIMITS;
+export const ECONOMIZER_CONTROLS: readonly UnitControlId[] = ECONOMIZER_LIMITS;
 export const DEHUMIDIFICATION_CONTROLS: readonly UnitControlId[] = ["space.humidity_setpoint"];
 
 /** What the simulation should say where the unit and its sequence disagree on a setting it uses. */

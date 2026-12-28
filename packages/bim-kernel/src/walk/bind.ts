@@ -5,6 +5,7 @@ import { inArea, type WalkArea } from "./areas";
 import type { WalkGame, WalkPlace } from "./game";
 import type { WalkHearing } from "./hearing";
 import { DEFAULT_WALK_RADIUS_MM } from "./place";
+import { WalkSight } from "./sight";
 
 /** A game's own names, looked up in one model. */
 export interface BoundWalkGame {
@@ -14,6 +15,8 @@ export interface BoundWalkGame {
   /** The floor under each part, for whatever happens at it without saying where. */
   readonly under: ReadonlyMap<string, RunPoint>;
   readonly aisles: readonly (readonly RunPoint[])[];
+  /** What stands between people in this model. */
+  readonly sight: WalkSight;
   /** The places that say how far sound carries in them, the smallest first. */
   readonly hearing: readonly { readonly area: WalkArea; readonly hearing: WalkHearing }[];
   /** Names with nothing behind them, in words. */
@@ -90,7 +93,7 @@ export function bindWalkGame(game: WalkGame, elements: Readonly<Record<string, B
     const frame = from(line);
     return frame ? [line.points.map((p) => inFrame(frame, p))] : [];
   });
-  return { parts, places, under: new Map([...frames].map(([name, { at }]) => [name, at])), aisles, hearing: heard.sort((a, b) => floorOf(a.area) - floorOf(b.area)), missing };
+  return { parts, places, under: new Map([...frames].map(([name, { at }]) => [name, at])), aisles, hearing: heard.sort((a, b) => floorOf(a.area) - floorOf(b.area)), sight: new WalkSight(elements), missing };
 }
 
 function floorOf({ sizeMm, radiusMm = DEFAULT_WALK_RADIUS_MM }: WalkArea): number {

@@ -95,6 +95,7 @@ nvm install              # if you use nvm: installs and selects the Node version
 npm ci
 npm ci --prefix services/bim-authority  # the model server's own packages, for its type check and tests
 npm run demo             # default Arch + MEP showcase editor at http://localhost:3095
+npm run demo:blank       # an empty model with one level, ready for your own IFC file
 npm run demo:arch        # architecture-only 2-story pavilion showcase
 npm run demo:electrical  # commercial electrical power, lighting, controls & one-line showcase
 npm run demo:enlarged    # enlarged plans, sections & elevations callout showcase
@@ -527,9 +528,10 @@ Two kinds, kept apart:
 - **Written by hand:** the guides in `docs/`. Edit them like any other file.
 - **Generated from the code:** the reference in `docs/reference/` and
   `llms.txt` (the script kit, edit commands, calcs, pack reads, add-ons and
-  tool server tools). Never edit these by hand. Change the code they read,
-  then run `npm run docs` and commit the result. The `docs-current` test fails
-  when they are stale.
+  tool server tools), and the counts block in the README between
+  `<!-- counts:start -->` and `<!-- counts:end -->`. Never edit these by hand.
+  Change the code they read, then run `npm run docs` and commit the result.
+  The `docs-current` test fails when they are stale.
 
 `tools/docs-site` builds the docs site from both (`npm ci && npm run build`
 in that folder). It has its own dependencies and lockfile, apart from

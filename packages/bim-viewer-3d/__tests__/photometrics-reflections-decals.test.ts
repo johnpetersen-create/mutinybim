@@ -263,6 +263,46 @@ describe("planar reflections: mirrored camera, extraction, and controller lifecy
     });
   });
 
+  it("mirrors a painted slab on its own shape, only where it is painted smooth, and sees only what stands on it", () => {
+    const geometry = new THREE.BoxGeometry(10, 0.2, 10);
+    const roughnessMap = new THREE.Texture();
+    const slab = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ roughness: 1 }));
+    slab.position.set(3, -0.1, 0);
+    slab.userData = { planarReflection: true, planarReflectionPainted: true, planarReflectionNormal: { x: 0, y: 1, z: 0 } };
+    const beside = new THREE.Mesh(new THREE.PlaneGeometry(4, 4).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial());
+    beside.userData.planarReflection = true;
+    const scene = new THREE.Scene().add(slab, beside);
+    const controller = new PlanarReflectionController();
+    controller.syncFromRoot(scene);
+    // The plain one lies in the same plane and keeps a mirror of its own.
+    expect(controller.activePlaneCount()).toBe(2);
+    const mirror = controller.group.children.find((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.geometry === geometry)!;
+    expect(mirror.position.y).toBeCloseTo(-0.1, 2);
+
+    const seen: THREE.Vector3[][] = [];
+    const renderer = { getRenderTarget: () => null, setRenderTarget: () => {}, render: (_: THREE.Scene, from: THREE.PerspectiveCamera) => seen.push([new THREE.Vector3(1, 1, -4), new THREE.Vector3(1, -0.1, -4)].map((p) => p.project(from))) } as unknown as THREE.WebGLRenderer;
+    const camera = new THREE.PerspectiveCamera(60, 1.5, 0.1, 100);
+    camera.position.set(1, 1.7, 5);
+    camera.lookAt(1, 1, -4);
+    beside.visible = false;
+    controller.syncFromRoot(scene);
+    const shown = controller.group.children[0]!;
+    controller.render(renderer, scene, camera);
+    // Its painting isn't drawn yet.
+    expect([shown.visible, seen.length]).toEqual([false, 0]);
+    slab.material.roughnessMap = roughnessMap;
+    controller.render(renderer, scene, camera);
+    expect(shown.visible).toBe(true);
+    const [over, under] = seen[0]!;
+    expect(over!.z).toBeGreaterThan(-1);
+    expect(under!.z).toBeLessThan(-1);
+    // The slab's own shape outlives the mirror on it.
+    const freed = jest.fn();
+    geometry.addEventListener("dispose", freed);
+    controller.dispose();
+    expect(freed).not.toHaveBeenCalled();
+  });
+
   it("manages render passes, backface culling, render-target restoration on error, and full disposal", () => {
     const scene = new THREE.Scene();
 

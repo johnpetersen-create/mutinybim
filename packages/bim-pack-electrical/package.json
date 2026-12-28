@@ -19,6 +19,7 @@
   },
   "peerDependencies": {
     "@permitzip/bim-pack": "*",
+    "@permitzip/bim-pack-architecture": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-calc": "*",
     "@permitzip/bim-units": "*",

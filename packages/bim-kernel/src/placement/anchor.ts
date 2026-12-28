@@ -1,5 +1,6 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
+import { gridArcCrossing, gridCurveLength, gridCurveOf, gridCurveOffsetPoint, type GridCrossingOptions, type GridCurve } from "../datums/grid-curve";
 import { roundVec } from "../geometry";
 import type { BimElement, ElementId, Vec2 } from "../types";
 
@@ -36,9 +37,9 @@ export type AnchorBody =
   | { readonly kind: "element"; readonly id: ElementId }
   /** The mean of the plan points of two or more elements, chosen explicitly by the person (a combined footing under two columns). */
   | { readonly kind: "centroid"; readonly ids: readonly ElementId[] }
-  /** Where two grid lines cross, taken as infinite lines. Parallel lines are refused. */
+  /** Where two grid lines cross: straight ones as infinite lines, an arc over the sweep it is drawn. Parallel lines, and lines that cross an arc twice, are refused. */
   | { readonly kind: "grid_intersection"; readonly gridIds: readonly [ElementId, ElementId] }
-  /** On one grid line: `alongMm` from its start toward its end, `offsetMm` to its left (negative: right). */
+  /** On one grid line: `alongMm` from its start toward its end (round an arc grid line), `offsetMm` to its left (negative: right). */
   | { readonly kind: "grid_offset"; readonly gridId: ElementId; readonly alongMm: number; readonly offsetMm: number };
 
 /** An anchor and the state the kernel keeps on it. */
@@ -81,32 +82,34 @@ export function anchorPointOf(el: BimElement): Vec2 | null {
   return null;
 }
 
-function gridLine(el: BimElement | undefined, id: ElementId): { readonly a: Vec2; readonly b: Vec2 } | string {
+function gridLine(el: BimElement | undefined, id: ElementId): GridCurve | string {
   if (!alive(el)) return `${id} doesn't exist`;
   if (el.kind !== "grid") return `${id} is a ${el.kind.replace(/_/g, " ")}, not a grid line`;
-  if (Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 1e-6) return `Grid line ${el.label} has no length`;
-  return { a: el.start, b: el.end };
+  const curve = gridCurveOf(el);
+  return gridCurveLength(curve) < 1e-6 ? `Grid line ${el.label} has no length` : curve;
 }
 
-/** Where two grid lines cross (as infinite lines), or why not. */
-export function gridIntersection(elements: Elements, idA: ElementId, idB: ElementId): AnchorResolution {
+/** Where two grid lines cross (straight ones as infinite lines, an arc as it is drawn), or why not. */
+export function gridIntersection(elements: Elements, idA: ElementId, idB: ElementId, options: GridCrossingOptions = {}): AnchorResolution {
   if (idA === idB) return { ok: false, gone: false, reason: `A grid intersection needs two different grid lines; ${idA} was given twice`, missing: [] };
   const la = gridLine(elements[idA], idA);
   const lb = gridLine(elements[idB], idB);
-  const missing = [idA, idB].filter((id) => !alive(elements[id]));
   if (typeof la === "string" || typeof lb === "string") {
+    const missing = [idA, idB].filter((id) => !alive(elements[id]));
     return { ok: false, gone: missing.length > 0, reason: [la, lb].filter((x): x is string => typeof x === "string").join("; "), missing };
   }
-  const da = { x: la.b.x - la.a.x, y: la.b.y - la.a.y };
-  const db = { x: lb.b.x - lb.a.x, y: lb.b.y - lb.a.y };
+  const label = (id: ElementId): string => (elements[id] as { readonly label?: string } | undefined)?.label ?? id;
+  const curved = la.kind === "arc" || lb.kind === "arc" ? gridArcCrossing(la, lb, [label(idA), label(idB)], options) : null;
+  if (curved) return curved.ok ? curved : { ok: false, gone: false, reason: curved.reason, missing: [] };
+  const da = { x: la.end.x - la.start.x, y: la.end.y - la.start.y };
+  const db = { x: lb.end.x - lb.start.x, y: lb.end.y - lb.start.y };
   const cross = da.x * db.y - da.y * db.x;
   const sin = Math.abs(cross) / (Math.hypot(da.x, da.y) * Math.hypot(db.x, db.y));
   if (sin < PARALLEL_SIN) {
-    const label = (id: ElementId): string => (elements[id] as { readonly label?: string } | undefined)?.label ?? id;
     return { ok: false, gone: false, reason: `Grid lines ${label(idA)} and ${label(idB)} are parallel, so they have no intersection`, missing: [] };
   }
-  const t = ((lb.a.x - la.a.x) * db.y - (lb.a.y - la.a.y) * db.x) / cross;
-  return { ok: true, point: { x: la.a.x + da.x * t, y: la.a.y + da.y * t } };
+  const t = ((lb.start.x - la.start.x) * db.y - (lb.start.y - la.start.y) * db.x) / cross;
+  return { ok: true, point: { x: la.start.x + da.x * t, y: la.start.y + da.y * t } };
 }
 
 /** The ids an anchor's position depends on. */
@@ -166,9 +169,7 @@ function basePoint(elements: Elements, anchor: AnchorBody): AnchorResolution {
       const el = elements[anchor.gridId];
       const line = gridLine(el, anchor.gridId);
       if (typeof line === "string") return { ok: false, gone: !alive(el), reason: line, missing: !alive(el) ? [anchor.gridId] : [] };
-      const len = Math.hypot(line.b.x - line.a.x, line.b.y - line.a.y);
-      const u = { x: (line.b.x - line.a.x) / len, y: (line.b.y - line.a.y) / len };
-      return { ok: true, point: { x: line.a.x + u.x * anchor.alongMm - u.y * anchor.offsetMm, y: line.a.y + u.y * anchor.alongMm + u.x * anchor.offsetMm } };
+      return { ok: true, point: gridCurveOffsetPoint(line, anchor.alongMm, anchor.offsetMm) };
     }
   }
 }

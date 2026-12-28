@@ -1,0 +1,50 @@
+{
+  "name": "@permitzip/bim-bench",
+  "version": "0.2.0",
+  "private": true,
+  "type": "commonjs",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-bench"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "MutinyBench: run a set of requests through your own agent on fresh MutinyBIM models, record every MCP message at the server, fingerprint the model before and after, and check the result with diagnostic, kernel-scored checks. Ships the runner, the checker, the trace reader, the built-in agents and the request banks, and the `mutinybench` command. No score, no leaderboard, gates nothing. Adds no MCP tool.",
+  "bin": {
+    "mutinybench": "bin/mutinybench.mjs"
+  },
+  "exports": {
+    ".": "./src/cli.ts"
+  },
+  "files": [
+    "bin",
+    "src",
+    "requests",
+    "fixtures",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@permitzip/bim-calc": "*",
+    "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-mcp": "*",
+    "@permitzip/bim-mcp-packs": "*",
+    "@permitzip/bim-pack-plumbing": "*",
+    "@permitzip/bim-script": "*",
+    "@permitzip/bim-ui": "*",
+    "pdf-lib": "^1.17.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "*",
+    "web-ifc": ">=0.0.78 <0.1.0",
+    "zod": "^4.0.0"
+  }
+}

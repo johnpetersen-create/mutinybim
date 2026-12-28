@@ -58,6 +58,8 @@ describe("a 2-loop grid through the solve hook", () => {
   const base = serviceById("domestic_cold_water");
   if (!base) throw new Error("the built-in cold water row");
   const registry = withServiceRows(BUILTIN_SERVICE_REGISTRY, [{ ...base, id: SERVICE, label: "Test loop grid", adapter: ADAPTER }], { source: "pack" });
+  const duplicateModel: ModelState = { ...EMPTY, modelId: "duplicate-loop-edge" };
+  const duplicateGrid: NetworkSolveProblem = { ...grid, edges: [...GRID_EDGES, { id: "AB", from: "A", to: "B" }] };
   const adapter: TradeAdapter = {
     trade: "plumbing",
     source: () => null,
@@ -65,7 +67,7 @@ describe("a 2-loop grid through the solve hook", () => {
     positionsNeeded: () => null,
     refusal: () => null,
     positionsRefusal: () => null,
-    solve: (model) => (model === EMPTY ? grid : null),
+    solve: (model) => (model === EMPTY ? grid : model === duplicateModel ? duplicateGrid : null),
   };
   // A pack's adapter (round 6: no global registration), in force inside its set.
   const SET = PackSet.create([definePack({ id: "c5e", name: "Loop test", version: "1.0.0", kernel: "^1.3.0" }, [contribute(NETWORK_ADAPTER_POINT, [{ id: ADAPTER, adapter }])])]);
@@ -84,6 +86,12 @@ describe("a 2-loop grid through the solve hook", () => {
     expect(r.potentials?.A).toBe(50_000);
     expect(r.potentials?.F).toBeCloseTo(50_000 - d("AB") - d("BC") - d("CF"), 6);
     expect(r.message).toBeNull();
+  });
+
+  it("refuses duplicate edge identities from a registered solver adapter", () => {
+    const r = withPackSet(SET, () => solveNetwork(duplicateModel, SERVICE, { registry }));
+    expect(r).toMatchObject({ status: "invalid", message: expect.stringContaining("two edges are both AB") });
+    expect(r).not.toHaveProperty("flows");
   });
 
   it("can't settle within two passes at a tight tolerance, and says so rather than returning flows as a result", () => {
@@ -113,6 +121,31 @@ describe("the driver and the problem checks", () => {
   it("a loop that loses nothing for any flow breaks down loudly", () => {
     const r = solveLoopNetwork({ ...grid, drop: () => ({ drop: 0, slope: 0 }) });
     expect(r).toMatchObject({ status: "diverged", message: expect.stringMatching(/loses nothing for any flow/) });
+  });
+
+  it("refuses duplicate edge identities rather than losing a parallel path", () => {
+    const edges = [{ id: "parallel", from: "S", to: "T" }, { id: "parallel", from: "S", to: "T" }];
+    const problem: NetworkSolveProblem = {
+      nodes: [{ id: "S", demand: -10 }, { id: "T", demand: 10 }],
+      edges, drop: (_edge, q) => ({ drop: q, slope: 1 }),
+      reference: { nodeId: "S", potential: 100 },
+    };
+    expect(solveLoopNetwork(problem)).toMatchObject({ status: "invalid", message: expect.stringContaining("two edges are both parallel") });
+    const unique = solveLoopNetwork({ ...problem, edges: [{ id: "parallel", from: "S", to: "T" }, { id: "parallel-2", from: "S", to: "T" }] });
+    expect(unique).toMatchObject({ status: "converged", loops: 1, flows: { parallel: 5, "parallel-2": 5 }, potentials: { S: 100, T: 95 } });
+  });
+
+  it("refuses duplicate identities on separate tree edges before asking for a loss law", () => {
+    let calls = 0;
+    const drop = (_edge: LoopEdge, q: number) => { calls++; return { drop: q, slope: 1 }; };
+    const problem: NetworkSolveProblem = {
+      nodes: [{ id: "S", demand: -12 }, { id: "M" }, { id: "T", demand: 12 }],
+      edges: [{ id: "dup", from: "S", to: "M" }, { id: "dup", from: "M", to: "T" }],
+      drop,
+      reference: { nodeId: "S", potential: 100 },
+    };
+    expect(solveLoopNetwork(problem)).toMatchObject({ status: "invalid", message: expect.stringContaining("two edges are both dup") });
+    expect(calls).toBe(0);
   });
 
   it("a tree (no loops) is already balanced in one pass", () => {

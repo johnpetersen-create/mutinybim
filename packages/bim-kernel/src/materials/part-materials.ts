@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { mapSkinWears, skinWears } from "../part-model/schema-2";
 import type { PartTypeDefinition } from "../parts";
+import { isRecord, storedList, type MayLack } from "../stored-record";
 import type { MaterialDef } from "./contract";
 import { MATERIAL_FIELDS } from "./material-fields";
-import { contentKey, PAINT_LAYERS, PAINT_LIMITS, paintingCost, paintPictures, texturesWithoutPictures } from "./painting";
+import { contentKey, PAINT_LAYERS, PAINT_LIMITS, paintingCost, paintPictures, texturesNeedPaint2, texturesWithoutPictures, type PictureKept, type PictureRef } from "./painting";
 
 /**
  * Materials a part type brings with it. A saved part, and one a person wears,
@@ -31,14 +33,22 @@ export type PartMaterial = z.infer<typeof partMaterialSchema>;
 export const partMaterialsSchema = z.array(partMaterialSchema).max(PART_MATERIAL_LIMITS.materials).superRefine((materials, ctx) => {
   const seen = new Set<string>();
   const total = { coords: 0, pixels: 0, drawn: 0, filled: 0, pictures: 0 };
-  for (const { id, textures } of materials) {
+  // Materials that show the same painting share one drawing of it, so its pixels count once.
+  const drawnOnce = new Set<string>();
+  for (const { id, color, roughness, textures } of materials) {
     if (seen.has(id)) ctx.addIssue({ code: "custom", message: `The part has two materials called ${id}` });
     seen.add(id);
     for (const layer of PAINT_LAYERS) {
       const painting = textures?.paint?.[layer];
       if (!painting) continue;
       const cost = paintingCost(painting);
-      for (const key of ["coords", "drawn", "filled", "pictures"] as const) total[key] += cost[key];
+      total.coords += cost.coords;
+      total.pictures += cost.pictures;
+      const key = [layer, layer === "color" ? color : layer === "roughness" ? roughness : "", textures?.cutout !== undefined, contentKey(painting)].join("|");
+      if (drawnOnce.has(key)) continue;
+      drawnOnce.add(key);
+      total.drawn += cost.drawn;
+      total.filled += cost.filled;
       total.pixels += painting.width * painting.height;
     }
   }
@@ -48,7 +58,16 @@ export const partMaterialsSchema = z.array(partMaterialSchema).max(PART_MATERIAL
   }
 });
 
+/** Whether a part type's own materials need a peer that reads `materials:paint_2`. */
+export function materialsNeedPaint2(materials: readonly PartMaterial[] | undefined): boolean {
+  if (!materials) return false;
+  // An older peer counts a painting for every material that shows it.
+  const counted = materials.reduce((sum, { textures }) => sum + PAINT_LAYERS.reduce((all, layer) => all + (textures?.paint?.[layer]?.width ?? 0) * (textures?.paint?.[layer]?.height ?? 0), 0), 0);
+  return counted > PART_MATERIAL_LIMITS.pixels || materials.some((m) => texturesNeedPaint2(m.textures));
+}
+
 export interface OwnsMaterials {
+  readonly model?: PartTypeDefinition["model"];
   readonly materials?: readonly PartMaterial[] | undefined;
 }
 
@@ -72,20 +91,46 @@ export function partOwnMaterial(definition: OwnsMaterials, ref: string | undefin
 }
 
 /**
+ * The pictures a part type's own surface files bring (`skinPicture`), as they are; what `others` says of any other. They
+ * are no picture file of the project: whoever has the surface has them, and a part without them is no use to anyone.
+ */
+export function broughtPictures({ model }: Pick<OwnsMaterials, "model">, others: PictureKept = () => null): PictureKept {
+  const files = new Set((model?.features ?? []).flatMap((f) => (f.kind === "skin" && f.surface ? [f.surface.contentHash] : [])));
+  return (picture) => (files.has(picture.fileId.split("#")[0] ?? "") ? picture : others(picture));
+}
+
+/**
  * The part type as a library may keep it, and how many pictures stayed
  * behind. A picture file is read by the people of the project that keeps it,
- * so a library's copy never names one. What was drawn goes. Everything that
- * writes a part type into a library passes it through here first.
+ * so a library's copy never names one: only the library's own copies, which
+ * `keptBy` knows. What was drawn goes. Everything that writes a part type into
+ * a library passes it through here first.
  */
-export function partWithoutPictures<T extends OwnsMaterials>(definition: T): { readonly definition: T; readonly pictures: number } {
+export function partWithoutPictures<T extends OwnsMaterials>(definition: T, keptBy: PictureKept = () => null): { readonly definition: T; readonly pictures: number } {
   let pictures = 0;
+  let changed = false;
+  const kept = broughtPictures(definition, keptBy);
   const materials = definition.materials?.map((m) => {
-    const held = m.textures?.paint ? paintPictures(m.textures.paint).length : 0;
-    if (!m.textures?.paint || held === 0) return m;
-    pictures += held;
-    return { ...m, textures: texturesWithoutPictures(m.textures) };
+    const named = m.textures?.paint ? paintPictures(m.textures.paint) : [];
+    if (!m.textures?.paint || named.every((picture) => kept(picture) === picture)) return m;
+    changed = true;
+    pictures += named.filter((picture) => kept(picture) === null).length;
+    return { ...m, textures: texturesWithoutPictures(m.textures, kept) };
   });
-  return pictures > 0 ? { definition: { ...definition, materials }, pictures } : { definition, pictures };
+  return changed ? { definition: { ...definition, materials }, pictures } : { definition, pictures };
+}
+
+/** Every picture file of the project the part type's own materials name, each file once. */
+export function partPictures(definition: OwnsMaterials): PictureRef[] {
+  const brought = broughtPictures(definition);
+  const all = (definition.materials ?? []).flatMap((m) => (m.textures?.paint ? paintPictures(m.textures.paint) : [])).filter((picture) => brought(picture) === null);
+  return [...new Map(all.map((picture) => [`${picture.fileId} ${picture.contentHash}`, picture])).values()];
+}
+
+/** What a save says about the pictures the library copies for itself; empty when there are none. */
+export function picturesCopiedWords(pictures: number): string {
+  if (pictures === 0) return "";
+  return pictures === 1 ? " The library keeps its own copy of the picture on it." : ` The library keeps its own copies of the ${pictures} pictures on it.`;
 }
 
 /** What a save to a library says about the pictures it leaves behind; empty when it leaves none. */
@@ -94,10 +139,38 @@ export function picturesLeftWords(pictures: number): string {
   return pictures === 1 ? " Its picture stays in this project, so copies elsewhere show the color under it." : ` Its ${pictures} pictures stay in this project, so copies elsewhere show the color under them.`;
 }
 
-/** Which solids of a part take a finish: those of these bodies, those that wear this material now, or both. Absent: all of them. */
+/** Every material the part type's solids, and the surfaces and spans of its skins, name now, each once. A stored type can lack its solids, or hold damaged ones: the rest still count. */
+export function partBodyMaterials({ geometry, model }: MayLack<Pick<PartTypeDefinition, "geometry" | "model">, "geometry">): readonly string[] {
+  const names = new Set<string>();
+  const wears = (surface: object) => {
+    if ("material" in surface && typeof surface.material === "string") names.add(surface.material);
+  };
+  storedList(geometry).forEach(wears);
+  for (const f of storedList(model?.features)) {
+    wears(f);
+    if (f.kind === "skin") for (const m of skinWears(f)) if (typeof m === "string") names.add(m);
+  }
+  return [...names];
+}
+
+/** The part type with each material its solids and skins name renamed by `to`; one it gives back as it was stays, and so does what can't be read. */
+export function renamePartBodyMaterials(definition: PartTypeDefinition, to: (name: string) => string): PartTypeDefinition {
+  const worn = <T extends object>(of: T): T => ("material" in of && typeof of.material === "string" ? { ...of, material: to(of.material) } : of);
+  const { geometry, model } = definition;
+  const features = Array.isArray(model?.features)
+    ? model.features.map((f) => (isRecord(f) ? worn(f.kind === "skin" ? mapSkinWears(f, (m) => (typeof m === "string" ? to(m) : m)) : f) : f))
+    : undefined;
+  return {
+    ...definition,
+    ...(Array.isArray(geometry) ? { geometry: geometry.map((solid) => (isRecord(solid) ? worn(solid) : solid)) } : {}),
+    ...(model && features ? { model: { ...model, features } as typeof model } : {}),
+  };
+}
+
+/** Which solids of a part take a finish: those of these bodies, those that wear this material now (null: those with none of their own), or both. Absent: all of them. */
 export interface PaintWhere {
   readonly bodies?: readonly string[];
-  readonly replaces?: string;
+  readonly replaces?: string | null;
 }
 
 /** The features a body is made of, with those its patterns and mirrors repeat: a copy has its source's finish. */
@@ -125,15 +198,21 @@ export function paintPart(definition: PartTypeDefinition, material: PartMaterial
   const within = where.bodies && (model ? bodyFeatures(model, where.bodies) : new Set<string>());
   let found = 0;
   const takes = (now: string | undefined) => {
-    const yes = where.replaces === undefined || now === where.replaces;
+    const yes = where.replaces === undefined || (now?.trim() || null) === where.replaces;
     if (yes) found++;
     return yes;
   };
-  const features = model?.features.map((f) => ("operation" in f && f.operation === "join" && (!within || within.has(f.id)) && takes(f.material) ? { ...f, material: material.id } : f));
+  const worn = <T extends { readonly material?: string | undefined }>(of: T): T => (takes(of.material) ? { ...of, material: material.id } : of);
+  const features = model?.features.map((f) => {
+    if (!("operation" in f) || f.operation !== "join" || (within && !within.has(f.id))) return f;
+    if (f.kind !== "skin") return worn(f);
+    // Each patch and span of a skin that names a material is one more surface to choose.
+    return worn(mapSkinWears(f, (m) => (takes(m) ? material.id : m)));
+  });
   const geometry = definition.geometry.map((solid) => (!within && takes(solid.material) ? { ...solid, material: material.id } : solid));
   if (found === 0) return null;
   const painted: PartTypeDefinition = { ...definition, geometry, ...(model && features ? { model: { ...model, features } as typeof model } : {}) };
-  const named = JSON.stringify([geometry, features, definition.behaviors]);
-  const kept = (definition.materials ?? []).filter((m) => m.id !== material.id && named.includes(JSON.stringify(m.id)));
+  const inUse = JSON.stringify([geometry, features, definition.behaviors]);
+  const kept = (definition.materials ?? []).filter((m) => m.id !== material.id && inUse.includes(JSON.stringify(m.id)));
   return { ...painted, materials: [...kept, material] };
 }

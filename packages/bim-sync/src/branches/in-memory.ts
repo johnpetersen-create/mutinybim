@@ -26,11 +26,12 @@ import {
   type RecordedLineageAct,
 } from "@permitzip/bim-kernel/lineages";
 import { SyncHub, type HubOptions } from "../hub";
-import { Sequencer } from "../sequencer";
+import { Sequencer, type FileBringer } from "../sequencer";
 import { InMemoryCommitStore } from "../store";
 import { SavedInMemoryCommitStore } from "../saved-store";
 import { branchHistory, lazyHistory, storeHistory, type HistoryReader, type MergeFork } from "./history";
 import { computeBranchRebase } from "./rebase";
+import { receivedReader } from "./received";
 import { BranchRefusal, InMemoryBranchRegistry, type InMemoryRegistrySnapshot } from "./registry";
 import { BranchService } from "./service";
 import type { BranchMergeIntoHost } from "./merge-into";
@@ -88,6 +89,8 @@ export class InMemoryLineageActs implements LineageActRecorder {
 }
 
 export interface InMemoryLineageOptions {
+  /** Where the files of part types a model doesn't have yet come from, for Main and its copies (`Sequencer.setFileBringer`). */
+  readonly bringFiles?: FileBringer;
   /** Latest server-owned rules. Read in the decision queue, even on open sockets. */
   readonly pullRules?: () => PullRules | undefined;
   /** Where copies' checkpoints live; absent: copies replay from their fork. */
@@ -136,6 +139,8 @@ export class InMemoryBranchHost {
   private readonly branches = new Map<string, Promise<ServedModel | null>>();
   /** Own changesets of copies closed in this process (`reopen` reads them, as a restarted server reads its database). */
   private readonly ownLog = new Map<string, readonly Changeset[]>();
+  private pendingRecords: { registry: InMemoryRegistrySnapshot; replacement?: { id: string; history: readonly Changeset[] } } | null = null;
+  private recordsGeneration = 0;
   private readonly changeListeners = new Set<(what: InMemoryHostChange) => void>();
 
   private constructor(
@@ -157,8 +162,10 @@ export class InMemoryBranchHost {
   static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | InMemoryMergeSession | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot, persistence: InMemoryHostPersistence | null = null): Promise<InMemoryBranchHost> {
     const store = InMemoryBranchHost.storeFor(restored ? restored.main.head : initial, restored ? restored.main.history : [], persistence);
     const sequencer = await Sequencer.start(store);
+    if (lineageOptions.bringFiles) sequencer.setFileBringer(lineageOptions.bringFiles);
     sequencer.setWriteGate(write => branchWriteRefusal(pullRuleFor(lineageOptions.pullRules?.(), ROOT_LINEAGE_ID), write));
-    const registry = new InMemoryBranchRegistry(undefined, restored?.registry);
+    const registry = new InMemoryBranchRegistry(undefined, restored?.registry,
+      persistence ? (snapshot, replacement) => host.saveRecords(snapshot, replacement) : undefined);
     const modelId = restored ? restored.main.head.modelId : initial.modelId;
     const served: { host: InMemoryBranchHost | null } = { host: null };
     const historyOfBranch = async (branchId: string) => {
@@ -174,17 +181,21 @@ export class InMemoryBranchHost {
     const service = new BranchService({ modelId, registry, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served) });
     const lineages = InMemoryBranchHost.lineageService(modelId, ROOT_LINEAGE_ID, registry, served, lineageOptions);
     const hub = new SyncHub(sequencer, { ...hubOptions, branches: service, lineages });
-    const host = new InMemoryBranchHost({ store, sequencer, hub, opened: null }, registry, hubOptions, mergeSource, lineageOptions, persistence);
+    const host: InMemoryBranchHost = new InMemoryBranchHost({ store, sequencer, hub, opened: null }, registry, hubOptions, mergeSource, lineageOptions, persistence);
     served.host = host;
     for (const [modelId, own] of Object.entries(restored?.copies ?? {})) host.ownLog.set(modelId, own);
     sequencer.onCommit(() => host.changed("edit"));
-    registry.onStored(() => host.changed("records"));
+    registry.onStored(() => {
+      host.pendingRecords = null;
+      host.recordsGeneration++;
+      host.changed("records");
+    });
     return host;
   }
 
   /**
    * Called after any edit on Main or a copy, and after a branch, copy or saved version changes: the cue to save `snapshot()`.
-   * A host started with `persistence` is already asked to save each edit, so it needs this for `records` only.
+   * With `persistence`, both edits and records already have a save barrier.
    */
   onChange(listener: (what: InMemoryHostChange) => void): () => void {
     this.changeListeners.add(listener);
@@ -198,14 +209,36 @@ export class InMemoryBranchHost {
   /** Main, every copy and every saved version now, as plain data. */
   async snapshot(): Promise<InMemoryHostSnapshot> {
     const base = await this.baseModelId();
-    const copies: Record<string, readonly Changeset[]> = {};
-    for (const ref of await this.registry.list(base)) copies[ref.modelId] = await this.ownChanges(ref);
-    // Read last and in one step: an edit decided while the copies were read is then in both the head and the history, or in neither.
-    return { main: this.main.store.headWithHistory(), registry: this.registry.snapshot(), copies };
+    for (;;) {
+      const generation = this.recordsGeneration;
+      const registry = this.pendingRecords?.registry ?? this.registry.snapshot();
+      const replacement = this.pendingRecords?.replacement;
+      const copies: Record<string, readonly Changeset[]> = {};
+      for (const ref of registry.branches) {
+        if (ref.baseModelId !== base) continue;
+        copies[ref.modelId] = replacement?.id === ref.modelId ? replacement.history : await this.ownChanges(ref);
+      }
+      // A rebase may have landed during an asynchronous history read. Never mix generations.
+      if (generation === this.recordsGeneration) return { main: this.main.store.headWithHistory(), registry, copies };
+    }
+  }
+
+  private async saveRecords(registry: InMemoryRegistrySnapshot, replacement?: { id: string; history: readonly Changeset[] }): Promise<void> {
+    if (!this.persistence) throw new Error("Missing host persistence");
+    this.pendingRecords = { registry, ...(replacement ? { replacement } : {}) };
+    this.recordsGeneration++;
+    try {
+      await this.persistence.save();
+    } catch (error) {
+      this.pendingRecords = null;
+      this.recordsGeneration++;
+      throw error;
+    }
   }
 
   /** Every edit decided so far on Main and on each open copy is saved (rejects when one could not be). */
   async drain(): Promise<void> {
+    await this.registry.drain();
     await this.main.sequencer.settled();
     for (const opening of [...this.branches.values()]) {
       const served = await opening.catch(() => null);
@@ -230,10 +263,23 @@ export class InMemoryBranchHost {
     };
     return {
       line: (branchId) => hostOf().line(branchId),
-      land: async ({ target, source, actor, plan, sourceRevision, targetHead, label }) => {
+      upgradePolicy: async (branchId) => (await hostOf().servedLineage(branchId)).sequencer.upgradePolicy(),
+      decided: async (branchId) => (await hostOf().servedLineage(branchId)).sequencer.decided(),
+      closeSource: async (source, revision, mayClose) => {
+        const host = hostOf();
+        const opened = await host.open(source.modelId);
+        if (!opened) return null;
+        return opened.sequencer.serialize(async () => {
+          if ((await opened.sequencer.head()).revision !== revision) return null;
+          // No await between checking the current fork and changing its state and pin.
+          if (!mayClose(host.registry.rowsNow(source.baseModelId))) return null;
+          return host.registry.close(source.modelId);
+        });
+      },
+      land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
         const opened = await hostOf().open(target.modelId);
         if (!opened) return { ok: false, message: `Branch "${target.name}" can't be opened right now. Try again.` };
-        return sequencerLander({ sequencer: opened.sequencer, actor, branchModelId: source.modelId }).land({
+        return sequencerLander({ sequencer: opened.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
           writes: plan.writes,
           add: plan.addConnections,
           remove: plan.removeConnections,
@@ -330,6 +376,17 @@ export class InMemoryBranchHost {
     const readers = new Map<string, HistoryReader>();
     for (const link of chain) readers.set(link.lineage.id, storeHistory((await this.servedLineage(link.lineage.id)).store));
     return { head: () => served.store.head(), history: lineageHistory(chain, (id) => readers.get(id)) };
+  }
+
+  /** How many pages, agents and guests are on Main and the copies open here. */
+  async connections(): Promise<number> {
+    const copies = await Promise.all([...this.branches.values()].map((opening) => opening.catch(() => null)));
+    return copies.reduce((sum, copy) => sum + (copy?.hub.connectionCount() ?? 0), this.main.hub.connectionCount());
+  }
+
+  /** Main, or a copy that is already open here. It opens nothing. */
+  async ifOpen(modelId: string): Promise<ServedModel | null> {
+    return modelId === (await this.baseModelId()) ? this.main : (await this.branches.get(modelId)) ?? null;
   }
 
   /** The hub for a model id: Main, an existing copy at any depth, or null ("No such model"). */
@@ -435,6 +492,7 @@ export class InMemoryBranchHost {
     const ref = this.registry.getNow(modelId);
     if (!ref || ref.baseModelId !== base) return null;
     sequencer.onCommit(() => this.changed("edit"));
+    if (this.lineageOptions.bringFiles) sequencer.setFileBringer(this.lineageOptions.bringFiles);
     const rule = () => pullRuleFor(this.lineageOptions.pullRules?.(), ref.branchId);
     sequencer.setWriteGate(write => {
       const state = this.registry.stateOf(modelId) ?? "closed";
@@ -449,6 +507,12 @@ export class InMemoryBranchHost {
     });
     const targetHistory = async (lineageId: string) => (lineageId === where().parentId ? parentHistory : (await this.line(lineageId)).history);
     const ownHistory = branchHistory(() => this.registry.baseRevisionOf(modelId) ?? pin, store, parentHistory);
+    const received = receivedReader({
+      baseModelId: base,
+      rows: () => this.registry.rows(base),
+      line: (id) => this.line(id),
+      decided: async (id) => (await this.servedLineage(id)).sequencer.decided(),
+    }, here.lineage.id, () => where().target.lineage.id);
     const service = new BranchService({
       modelId,
       registry: this.registry,
@@ -463,6 +527,7 @@ export class InMemoryBranchHost {
       },
       branch: ref,
       head: () => sequencer.head(),
+      mainHead: () => this.main.sequencer.head(),
       mergeInto: InMemoryBranchHost.mergeIntoVia({ host: this }),
       rebaseReparents: true,
       rebase: (who, resolutions) =>
@@ -501,6 +566,7 @@ export class InMemoryBranchHost {
             branchHeadModel,
             mainHistory: await targetHistory(target.lineage.id),
             branchHistory: ownHistory,
+            received,
             upgradePolicy: sequencer.upgradePolicy(),
             ...(target.lineage.parent !== null ? { ontoName: `"${target.lineage.name}"` } : {}),
             ...(fork ? { fork } : {}),
@@ -529,12 +595,17 @@ export class InMemoryBranchHost {
           const refusal = branchWriteRefusal(rule(), "direct");
           if (refusal) throw new BranchRefusal(refusal);
           const ownNext = computed.ownChangeset ? [computed.ownChangeset] : [];
-          await store.replaceBranchState(computed.model, ownNext);
-          this.ownLog.set(modelId, ownNext);
           await this.lineageOptions.checkpoints?.clear?.(modelId);
+          // Keep the old live branch until the complete replacement snapshot has landed.
+          if (!(store instanceof SavedInMemoryCommitStore)) await store.replaceBranchState(computed.model, ownNext);
+          const replacement = store instanceof SavedInMemoryCommitStore ? {
+            history: ownNext,
+            install: () => store.installSavedBranchState(computed.model, ownNext),
+          } : undefined;
           const updated = fork
-            ? await this.registry.reparent(modelId, { lineageId: target.lineage.id, modelId: lineageModelId(base, target.lineage) }, computed.baseRevision)
-            : await this.registry.rebase(modelId, computed.baseRevision);
+            ? await this.registry.reparent(modelId, { lineageId: target.lineage.id, modelId: lineageModelId(base, target.lineage) }, computed.baseRevision, replacement)
+            : await this.registry.rebase(modelId, computed.baseRevision, replacement);
+          this.ownLog.set(modelId, ownNext);
           this.changed("edit");
           return {
             status: "rebased",
@@ -546,6 +617,8 @@ export class InMemoryBranchHost {
             autoMergedIds: computed.autoMergedIds,
             conflicts: [],
             ...(computed.warnings ? { warnings: computed.warnings } : {}),
+            ...(computed.notDeleted ? { notDeleted: computed.notDeleted } : {}),
+            ...(computed.checkCutShort ? { checkCutShort: true } : {}),
             message: computed.message,
           };
         }),
@@ -554,7 +627,7 @@ export class InMemoryBranchHost {
     // A merge compares with and lands on the line this copy merges into now: its parent, or the line the parent merged into.
     const sides = async (): Promise<MergeSides> => {
       const { target, fork } = where();
-      return { branch: service.current() ?? ref, mainHistory: await targetHistory(target.lineage.id), branchHistory: ownHistory, branchHead: await sequencer.head(), ...(fork ? { fork } : {}) };
+      return { branch: service.current() ?? ref, mainHistory: await targetHistory(target.lineage.id), branchHistory: ownHistory, branchHead: await sequencer.head(), received, ...(fork ? { fork } : {}) };
     };
     const targetSequencer = () => servedOf(where().target.lineage.id).sequencer;
     const merge = typeof source === "function"
@@ -566,7 +639,7 @@ export class InMemoryBranchHost {
           who: (_connectionId, principal, actor) => ({ userId: principal.actorId === "*" && actor ? actor.id : principal.actorId, token: "", canEdit: principal.lineage ? (principal.lineage.rights.get(where().target.lineage.id)?.has("edit") ?? false) : principal.canWrite }),
           lander: (actor) => sequencerLander({ sequencer: targetSequencer(), actor, branchModelId: modelId }),
           onAnswered: async (_msg, reply) => {
-            if (reply.type === "merge_apply_result" && reply.allLanded) this.registry.markMerged(modelId);
+            if (reply.type === "merge_apply_result" && reply.allLanded) await this.registry.markMerged(modelId);
           },
         })
       : null;

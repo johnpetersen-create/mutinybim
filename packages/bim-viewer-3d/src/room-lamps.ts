@@ -3,7 +3,8 @@
  * How lamps light the room they hang in: how far one reaches, how strong it may
  * be, and the light the room's own surfaces give back.
  */
-import type { Color } from "three";
+import { Color } from "three";
+import { FLICKER_GROUPS } from "./walk-light";
 
 /** What one lamp needs to say about itself, in scene metres. */
 export interface RoomLamp {
@@ -12,6 +13,8 @@ export interface RoomLamp {
   readonly mountM: number;
   readonly intensity: number;
   readonly colorHex: number;
+  /** How far its color passes for white (`lampWhiteness`). */
+  readonly whiteness: number;
   /** Which lamps it flickers with. */
   readonly group: number;
 }
@@ -76,28 +79,109 @@ const ROOM_SPAN_MAX_M = 30;
 const GIVEN_BACK = 0.07;
 /** However many lamps there are, a room gives back less than this. The exposure is fixed, where an eye would adapt. */
 const GIVEN_BACK_MOST = 2;
-/** How much of a lamp's tint the eye gets used to in what the room gives back. The lamp's own light keeps all of it. */
-const TINT_ADAPTED = 0.6;
+/** How much of all tint goes from what is given back outdoors, where eyes aren't used to the lamps. */
+const PLAIN_OUTDOORS = 0.6;
+/** What a room gives back, as a share of all the light on its floor. */
+const OF_ALL = 0.25;
+
+/** The light of lamps summed up, white and colored apart, for each group that flickers together. Lighting it anew costs the same however many lamps there are. */
+export class LampSum {
+  private readonly groups = Array.from({ length: FLICKER_GROUPS }, () => ({ white: new Color(), colored: new Color() }));
+  private readonly scratch = new Color();
+
+  clear(): void {
+    for (const { white, colored } of this.groups) {
+      white.setRGB(0, 0, 0);
+      colored.setRGB(0, 0, 0);
+    }
+  }
+
+  add({ group, colorHex, whiteness }: RoomLamp, light: number): void {
+    const into = this.groups[group];
+    if (!into) return;
+    into.white.add(this.scratch.setHex(colorHex).multiplyScalar(light * whiteness));
+    into.colored.add(this.scratch.setHex(colorHex).multiplyScalar(light * (1 - whiteness)));
+  }
+
+  /** The white ones while none of them flickers, written to `out`. */
+  whites(out: Color): Color {
+    out.setRGB(0, 0, 0);
+    for (const { white } of this.groups) out.add(white);
+    return out;
+  }
+
+  /** All of them, each group lit as far as `levelOf` says and white ones as `seen` by eyes used to them, written to `out`. */
+  light(levelOf: (group: number) => number, seen: Color, out: Color): Color {
+    out.setRGB(0, 0, 0);
+    for (const [i, { white, colored }] of this.groups.entries()) {
+      out.add(this.scratch.copy(white).multiply(seen).add(colored).multiplyScalar(levelOf(i)));
+    }
+    return out;
+  }
+}
+
+/** Less than `GIVEN_BACK_MOST` however bright it is, and hardly less while it is dim. */
+export function holdBack(light: Color): Color {
+  return light.multiplyScalar(1 / (1 + Math.max(light.r, light.g, light.b) / GIVEN_BACK_MOST));
+}
+
+/** The larger of two lights, color by color, kept in the first. */
+export function brighter(color: Color, than: Color): void {
+  color.setRGB(Math.max(color.r, than.r), Math.max(color.g, than.g), Math.max(color.b, than.b));
+}
+
+/** What a lamp puts on the floor right under it, for each unit of its intensity. */
+const underLamp = (mountM: number): number => mountM ** -LAMP_DECAY;
+
+/** A lamp's light on a floor adds up to that under it on this much floor, times the square of its height. */
+const LIT_FLOOR = 2;
+
+/** Averaged over a floor of `areaM2`, the light a lamp puts on it, and what the room gives back of that. */
+export function lampInRoom({ intensity, mountM }: RoomLamp, areaM2: number): { readonly floor: number; readonly back: number } {
+  const under = intensity * underLamp(mountM), span = Math.min(ROOM_SPAN_MAX_M, mountM * ROOM_SPAN);
+  return {
+    floor: under * Math.min(1, (LIT_FLOOR * mountM ** 2) / areaM2),
+    // The same as someone in the middle of many such lamps gets of `LampsNear`.
+    back: under * GIVEN_BACK * Math.min(1, (Math.PI * span ** 2) / 3 / areaM2),
+  };
+}
 
 /**
- * The light a room gives back round someone standing in it, written to `out`:
- * every lamp near them on their own storey, less the farther off. It fades in
- * and out as they walk, and doesn't change as they turn round.
+ * The lamps round someone, summed up where they stand. Going through them again
+ * is only needed once they have moved.
  */
-export function roomLight(lamps: LampGrid<RoomLamp>, eye: { readonly x: number; readonly y: number; readonly z: number }, levelOf: (group: number) => number, scratch: Color, out: Color): Color {
-  out.setRGB(0, 0, 0);
-  lamps.near(eye.x, eye.z, ROOM_SPAN_MAX_M, (lamp, away) => {
-    const span = Math.min(ROOM_SPAN_MAX_M, lamp.mountM * ROOM_SPAN);
-    if (away >= span) return;
-    // On the storey the lamp lights, fading over a metre above it and below its floor.
-    const over = eye.y - lamp.pos[1], under = lamp.pos[1] - lamp.mountM - eye.y;
-    const storey = 1 - Math.min(1, Math.max(0, over, under));
-    if (storey === 0) return;
-    const near = (1 - (away / span) ** 2) ** 2;
-    out.add(scratch.setHex(lamp.colorHex).multiplyScalar(lamp.intensity * lamp.mountM ** -LAMP_DECAY * near * storey * levelOf(lamp.group) * GIVEN_BACK));
-  });
-  // Toward a grey as light as it is, so warm lamps make a warm room and not an orange one.
-  const grey = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
-  out.lerp(scratch.setRGB(grey, grey, grey), TINT_ADAPTED);
-  return out.multiplyScalar(1 / (1 + Math.max(out.r, out.g, out.b) / GIVEN_BACK_MOST));
+export class LampsNear {
+  private readonly sum = new LampSum();
+  private readonly scratch = new Color();
+
+  /** Every lamp near `eye` on its own storey, less the farther off. It fades in and out as they walk, and doesn't change as they turn round. */
+  gather(lamps: LampGrid<RoomLamp>, eye: { readonly x: number; readonly y: number; readonly z: number }): void {
+    this.sum.clear();
+    lamps.near(eye.x, eye.z, ROOM_SPAN_MAX_M, (lamp, away) => {
+      const span = Math.min(ROOM_SPAN_MAX_M, lamp.mountM * ROOM_SPAN);
+      if (away >= span) return;
+      // On the storey the lamp lights, fading over a metre above it and below its floor.
+      const over = eye.y - lamp.pos[1], under = lamp.pos[1] - lamp.mountM - eye.y;
+      const storey = 1 - Math.min(1, Math.max(0, over, under));
+      if (storey === 0) return;
+      const near = (1 - (away / span) ** 2) ** 2;
+      this.sum.add(lamp, lamp.intensity * underLamp(lamp.mountM) * near * storey * GIVEN_BACK);
+    });
+  }
+
+  /** The light the white ones throw on the floor here while none of them flickers, written to `out`. */
+  whites(out: Color): Color {
+    return this.sum.whites(out).multiplyScalar(1 / OF_ALL);
+  }
+
+  /**
+   * The light the room gives back of them, written to `out`: each group lit as far as `levelOf` says, white ones as `seen`
+   * by eyes used to them. `outdoors` from 0 to 1: there it is nearer to grey, so warm lamps don't turn the ground orange.
+   */
+  givenBack(levelOf: (group: number) => number, seen: Color, outdoors: number, out: Color): Color {
+    this.sum.light(levelOf, seen, out);
+    const grey = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
+    out.lerp(this.scratch.setRGB(grey, grey, grey), PLAIN_OUTDOORS * outdoors);
+    return holdBack(out);
+  }
 }

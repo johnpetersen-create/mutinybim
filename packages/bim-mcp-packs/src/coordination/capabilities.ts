@@ -18,6 +18,8 @@ export interface LintAcceptance {
   readonly reason: string;
   readonly acceptedBy: string;
   readonly acceptedAt: string;
+  /** The elements the finding listed. A long finding id can't name them all. Absent on rows stored without them. */
+  readonly elementIds?: readonly string[];
 }
 
 export interface LintRetraction extends LintAcceptance {
@@ -53,7 +55,7 @@ export interface BimLintStores {
   saveSettings(extra: unknown, projectId: string, modelId: string, config: LintConfig | null, scope: "thread" | "person"): Promise<void>;
   acceptedIds(extra: unknown, projectId: string, modelId: string): Promise<ReadonlySet<string>>;
   acceptances(extra: unknown, projectId: string, modelId: string): Promise<LintAcceptance[]>;
-  accept(extra: unknown, projectId: string, modelId: string, a: { findingId: string; rule: string; reason: string }): Promise<LintAcceptance>;
+  accept(extra: unknown, projectId: string, modelId: string, a: { findingId: string; rule: string; reason: string; elementIds?: readonly string[] }): Promise<LintAcceptance>;
   /** Retracts an active acceptance: the finding shows again; who, when and why are kept. */
   retract(extra: unknown, projectId: string, modelId: string, r: { findingId: string; reason: string }): Promise<LintRetraction>;
   linked(extra: unknown, projectId: string, opts?: LinkedReadOptions): Promise<LinkedForLint>;

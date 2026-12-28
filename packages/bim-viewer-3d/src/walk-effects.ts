@@ -1,5 +1,6 @@
 import { EffectIndex, EffectRun, type ModelState, type Usable, type UsableIndex } from "@permitzip/bim-kernel";
 import { activePackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { within } from "./frame-time";
 import type { EmitterState } from "./scene-lighting";
 
 export interface WalkEffectsHost {
@@ -19,15 +20,6 @@ const MAX_CALLED = 3;
 const LOOK_EACH = 15;
 /** Reading links takes this much of a frame at most, and a little more to put what it read to use. */
 const FRAME_MS = 2;
-
-function within(ms: number): () => boolean {
-  let end = 0;
-  return () => {
-    const now = performance.now();
-    end ||= now + ms;
-    return now < end;
-  };
-}
 
 /**
  * What is on and off in this walk (kernel effects/), and what to say and light

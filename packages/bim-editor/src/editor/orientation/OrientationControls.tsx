@@ -172,7 +172,7 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
             {!onWalkToggle && projection === 'orthographic'
               ? `Walk mode needs perspective projection. Switch to perspective (${PROJECTION_SHORTCUT}) to walk.`
               : anyWalking
-                ? 'First-person Walk active: WASD move, click viewport to look around, Shift sprint, Esc stops.'
+                ? 'First-person Walk active: WASD move, arrow keys look, click viewport to look with the mouse, Shift sprint, Esc stops.'
                 : 'Walk through the building in first person, with everyone else who is walking'}
           </TooltipContent>
         </Tooltip>

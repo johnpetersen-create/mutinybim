@@ -60,6 +60,8 @@ export interface FindingDisposition {
   /** ISO 8601. */
   readonly at: string;
   readonly scope: FindingDispositionScope;
+  /** The elements the finding listed, sorted. A long finding id can't name them all. Absent on decisions stored without them. */
+  readonly elementIds?: readonly string[];
 }
 
 /** The reliance finding's id for one sign-off record: "checked against an older rule". */
@@ -71,6 +73,11 @@ export type DispositionRead = { readonly ok: true; readonly value: FindingDispos
 
 function text(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+/** The element ids in a stored list, each once and sorted. Anything else in it is left out. */
+export function decisionElementIds(raw: unknown): readonly string[] {
+  return Array.isArray(raw) ? [...new Set(raw.filter((id): id is string => typeof id === "string" && id !== ""))].sort() : [];
 }
 
 /**
@@ -94,11 +101,12 @@ export function readFindingDisposition(raw: unknown): DispositionRead {
   const untilGate = text(s.untilGate ?? s.until_gate);
   const untilStage = text(s.untilStage ?? s.until_stage);
   const scope: FindingDispositionScope = { lineageId: lineage ?? MAIN_LINEAGE, ...(untilGate ? { untilGate } : {}), ...(untilStage ? { untilStage } : {}) };
-  return { ok: true, value: { findingId, sourceVersion, action, reason, by: by.value, at, scope } };
+  const elementIds = decisionElementIds(r.elementIds ?? r.element_ids);
+  return { ok: true, value: { findingId, sourceVersion, action, reason, by: by.value, at, scope, ...(elementIds.length > 0 ? { elementIds } : {}) } };
 }
 
 /** The payload a host appends (snake_case keys, the shape `readFindingDisposition` reads back). */
-export function writeFindingDisposition(d: FindingDisposition): { readonly [key: string]: string | { readonly [key: string]: unknown } } {
+export function writeFindingDisposition(d: FindingDisposition): { readonly [key: string]: string | readonly string[] | { readonly [key: string]: unknown } } {
   return {
     finding_id: d.findingId,
     source_version: d.sourceVersion,
@@ -107,6 +115,7 @@ export function writeFindingDisposition(d: FindingDisposition): { readonly [key:
     by: writeAuthorRef(d.by),
     at: d.at,
     scope: { lineage_id: d.scope.lineageId, ...(d.scope.untilGate ? { until_gate: d.scope.untilGate } : {}), ...(d.scope.untilStage ? { until_stage: d.scope.untilStage } : {}) },
+    ...(d.elementIds?.length ? { element_ids: [...d.elementIds] } : {}),
   };
 }
 

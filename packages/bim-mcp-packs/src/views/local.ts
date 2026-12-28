@@ -4,7 +4,7 @@ import { diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { builtinRegistry, type Registry } from "@permitzip/bim-kernel";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
 import { savedDrawingsApart } from "@permitzip/bim-mcp";
-import type { SheetTitle } from "@permitzip/bim-editor/contracts/building-model/sheet-title";
+import type { SheetTitle } from "@permitzip/bim-editor-contracts/building-model/sheet-title";
 import type { FirmClassesSource, LinkedModelsForFit, SheetImagesFor, StoreSheetPdf, ViewToolsHost } from "./capabilities";
 import type { ResolveSheetTitle } from "./sheet-title";
 import { LOCAL_LINK_SECONDS, localFileLink } from "../support/local-file-link";

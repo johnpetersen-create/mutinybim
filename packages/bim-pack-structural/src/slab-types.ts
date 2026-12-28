@@ -1,4 +1,5 @@
-import { assignedMaterialId, elevationText, paperLengthText, slabTop, type BimElement, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
+import { constructionMaterialId, elementsOfKind, elevationText, paperLengthText, readableSlab, slabTop, type BimElement, type Command, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
+import { bareDeckNote, wrapPlanNote } from "./plan-symbols";
 import { elementTypeValue, type FieldResolverDef } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -31,17 +32,21 @@ export const SLAB_TYPE_KEYS = {
   rebarDirection: "struct.slab_rebar_direction",
   /** `top`, `bottom` or `both`. */
   rebarLayer: "struct.slab_rebar_layer",
-  /** Construction notes of the type ("ON PREPARED SUBGRADE"). */
+  /** Construction notes of the type. Entered, they take the place of the full note's standard wording after the reinforcement. */
   notes: "struct.slab_notes",
-  /** A slab's own added instruction, written after the model-linked text of its note. */
+  /** An added instruction on the type or the slab, printed after the model-linked note. */
   customNote: "struct.slab_custom_note",
-  /** How a plan tag names the slab: `note` (direct note, the default) or `mark` (type key and legend). On the type, or on one slab to override its type. */
+  /** The sheet the general notes are on (`S0.00`), named in the full note. */
+  reference: "struct.slab_reference",
+  /** `yes` or `no`, for a slab the model can't tell is on grade. */
+  onGrade: "struct.slab_on_grade",
+  /** How a plan tag names the slab: `note` (the full note, the default), `short` (thickness and reinforcement alone) or `mark` (type key and legend). On the type, or on one slab to override its type. */
   annotation: "struct.slab_annotation",
 } as const;
 
-export type SlabAnnotationStyle = "note" | "mark";
-export const SLAB_ANNOTATION_STYLES: readonly SlabAnnotationStyle[] = ["note", "mark"];
-/** Direct notes are the default. */
+export type SlabAnnotationStyle = "note" | "short" | "mark";
+export const SLAB_ANNOTATION_STYLES: readonly SlabAnnotationStyle[] = ["note", "short", "mark"];
+/** The full note is the default. */
 export const DEFAULT_SLAB_ANNOTATION: SlabAnnotationStyle = "note";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -49,6 +54,12 @@ type Elements = Readonly<Record<string, BimElement>>;
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 const value = (els: Elements, el: BimElement, key: string): unknown => elementTypeValue(els, el, key);
+
+/** One entered value of a slab or deck as text, its own or its type's; empty when nobody entered it. */
+export function enteredText(els: Elements, el: BimElement, key: string): string {
+  const v = value(els, el, key);
+  return typeof v === "number" ? String(v) : (text(v) ?? "");
+}
 
 /** The slab's type mark (`S1`), or null when it has no type or its type names no mark. */
 export function slabTypeMark(els: Elements, slab: BimElement): string | null {
@@ -64,7 +75,7 @@ export function slabTypeMark(els: Elements, slab: BimElement): string | null {
 export function concreteMaterial(els: Elements, slab: Slab): string | null {
   if (text(value(els, slab, "material.layer_set"))) return null;
   // Even an unregistered instance material must override a concrete type default.
-  const id = text(assignedMaterialId(els, slab));
+  const id = text(constructionMaterialId(els, slab));
   return id === "architecture.concrete_slab" || id === "architecture.concrete" || id === text(value(els, slab, SLAB_TYPE_KEYS.concreteMaterialId)) ? id : null;
 }
 
@@ -93,10 +104,74 @@ export function slabTypeNotes(els: Elements, slab: BimElement): string | null {
   return text(value(els, slab, SLAB_TYPE_KEYS.notes))?.toUpperCase() ?? null;
 }
 
-/** The slab's own added instruction, upper case, or null. */
-export function slabCustomNote(_els: Elements, slab: BimElement): string | null {
-  const own = slab.kind === "slab" ? slab.values?.[SLAB_TYPE_KEYS.customNote] : null;
-  return text(own)?.toUpperCase() ?? null;
+/** A floor thinner than this with no material is sheathing or a topping, not a slab, mm. */
+const THINNEST_SLAB_MM = 75;
+
+/** Floors that hold no bars, whatever their type lists. */
+const TIMBER = /wood|oak|timber|plywood|osb|clt/i;
+/** Building materials that are a floor themselves, and no finish on a concrete one. */
+const NO_FINISH = /wood|oak|timber|plywood|osb|clt|steel|metal|bronze|alumin|glass|gypsum/i;
+
+const beamMarks = new WeakMap<object, ReadonlySet<string>>();
+/** A slab with a beam's mark is that precast piece's flange (a double tee's, say), not a slab cast in place. */
+function isPieceFlange(els: Elements, slab: Slab): boolean {
+  const mark = text(value(els, slab, "mark"));
+  if (!mark) return false;
+  let marks = beamMarks.get(els);
+  if (!marks) {
+    marks = new Set(elementsOfKind(els, "beam").flatMap((b) => text(b.values?.mark) ?? []));
+    beamMarks.set(els, marks);
+  }
+  return marks.has(mark);
+}
+
+/**
+ * Whether a plan note calls the slab concrete: a known solid concrete material; bars the engineer entered, whatever the
+ * finish on top; or a floor thick enough to be a slab with no material, or with only a finish named. Paving, planting,
+ * timber and layered assemblies without bars are not. Quantities ask `concreteMaterial`, which takes only a stated material.
+ */
+function notedAsConcrete(els: Elements, slab: Slab): boolean {
+  if (isPieceFlange(els, slab)) return false;
+  if (concreteMaterial(els, slab) !== null) return true;
+  if (slab.classId === "struct.roof_deck") return false;
+  const material = text(constructionMaterialId(els, slab));
+  if (text(value(els, slab, SLAB_TYPE_KEYS.rebarSize)) && !(material && TIMBER.test(material))) return true;
+  if (slab.classId === "struct.floor_deck" || text(value(els, slab, "material.layer_set")) || slab.thickness < THINNEST_SLAB_MM) return false;
+  return material === null || (material.startsWith("architecture.") && !NO_FINISH.test(material));
+}
+
+type Box = readonly [minX: number, minY: number, maxX: number, maxY: number];
+const boxOf = (pts: readonly { readonly x: number; readonly y: number }[]): Box => [Math.min(...pts.map((p) => p.x)), Math.min(...pts.map((p) => p.y)), Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y))];
+const overlaps = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/** A slab on a level this far below another's puts that one on an upper storey, mm. */
+const STOREY_MM = 2400;
+
+/** A slab bears on the ground when it says so, or when it is on the model's lowest storey with no slab under it and no beam holding it up. */
+export function slabIsOnGrade(els: Elements, slab: Slab): boolean {
+  const said = text(value(els, slab, SLAB_TYPE_KEYS.onGrade))?.toLowerCase();
+  if (said === "yes" || said === "no") return said === "yes";
+  if (slab.classId === "struct.roof_deck" || slab.classId === "struct.floor_deck") return false;
+  const p = slab.placement;
+  const level = p?.kind === "area" ? els[p.levelId] : undefined;
+  if (level?.kind !== "level") return true;
+  const drawing = readableSlab(slab, "drawing");
+  if (!drawing) return false;
+  const own = boxOf(drawing.outline);
+  for (const b of elementsOfKind(els, "beam")) if (b.placement?.kind === "line" && b.placement.levelId === level.id && overlaps(own, boxOf([b.start, b.end]))) return false;
+  for (const s of elementsOfKind(els, "slab")) {
+    const under = s.id !== slab.id && s.placement?.kind === "area" ? els[s.placement.levelId] : undefined;
+    if (under?.kind !== "level" || under.elevationMm >= level.elevationMm) continue;
+    if (under.elevationMm <= level.elevationMm - STOREY_MM) return false;
+    const below = readableSlab(s, "drawing");
+    if (below && overlaps(own, boxOf(below.outline))) return false;
+  }
+  return true;
+}
+
+/** A slab-specific instruction overrides its type's until the override is cleared. */
+export function slabCustomNote(els: Elements, slab: BimElement): string | null {
+  return text(value(els, slab, SLAB_TYPE_KEYS.customNote))?.toUpperCase() ?? null;
 }
 
 /**
@@ -105,32 +180,105 @@ export function slabCustomNote(_els: Elements, slab: BimElement): string | null 
  */
 export function slabToscText(els: Elements, slab: Slab, units: UnitSystem): string | null {
   const p = slab.placement;
-  if (p?.kind !== "area" || !concreteMaterial(els, slab)) return null;
+  if (p?.kind !== "area" || !notedAsConcrete(els, slab)) return null;
   if (p.slope && p.slope.rise !== 0) return null;
   const level = els[p.levelId];
   if (level?.kind !== "level") return null;
   return `TOSC EL = ${elevationText(level.elevationMm + slabTop(slab).topMm, units)}`;
 }
 
-/** The direct note: `8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT ON PREPARED SUBGRADE.` Reinforcement and notes appear only when entered. */
-export function slabNoteText(els: Elements, slab: Slab, units: UnitSystem): string {
-  if (!concreteMaterial(els, slab)) return `${slabThicknessText(slab, units)} SLAB.`;
-  const reinf = slabReinforcementText(els, slab, units, "note");
-  const parts = [`${slabThicknessText(slab, units)} CONC SLAB`, reinf === null ? null : `REINF WITH ${reinf}`, slabTypeNotes(els, slab)].filter((p) => p !== null);
-  return `${parts.join(" ").replace(/\.$/, "")}.`;
+/** A roof or floor deck that is bare steel: no concrete, no layered assembly, and no other material than steel or metal. */
+export function isBareDeck(els: Elements, slab: Slab): boolean {
+  if (slab.classId !== "struct.roof_deck" && slab.classId !== "struct.floor_deck") return false;
+  if (concreteMaterial(els, slab) || text(value(els, slab, "material.layer_set"))) return false;
+  const material = text(constructionMaterialId(els, slab));
+  return material === null || /steel|metal/i.test(material);
 }
 
-/** How this slab's plan tag reads: its own choice, else its type's, else the direct note. */
+/** The structural deck a record is, or null: a floor or roof deck placed as an area. */
+export function deckOf(el: BimElement | undefined): (Slab & { readonly placement: Extract<NonNullable<Slab["placement"]>, { kind: "area" }> }) | null {
+  return el?.kind === "slab" && (el.classId === "struct.roof_deck" || el.classId === "struct.floor_deck") && el.placement?.kind === "area" ? (el as never) : null;
+}
+
+/**
+ * Turn a deck: its ribs run, and it spans, along `spanDeg` (0 left to right, 90 up the plan). The plan's circle and the
+ * load path read this one value, so the symbol never says something the loads don't follow. Null when `el` is no deck.
+ */
+export function deckSpanCommand(el: BimElement | undefined, spanDeg: number): Command | null {
+  const deck = deckOf(el);
+  if (!deck) return null;
+  const { placement } = deck;
+  return { type: "set_element_placement", elementId: deck.id, placement: { ...placement, outline: [...placement.outline], ...(placement.holes ? { holes: placement.holes.map((h) => [...h]) } : {}), spanDirectionDeg: spanDeg } } as Command;
+}
+
+/** Whether anything that names the deck was entered: its profile, gauge, type or an instruction. */
+const deckIsDescribed = (els: Elements, deck: BimElement): boolean => ["profile", "gauge", "type", "instructions"].some((k) => text(value(els, deck, `struct.deck_${k}`)) !== null);
+
+/**
+ * The bare steel deck note, as the plan symbol words it, from what the engineer entered. A roof deck nobody has described
+ * yet prints a blank where its profile and gauge go; a floor deck, which may be composite, prints nothing until it is.
+ */
+export function deckNoteText(els: Elements, deck: BimElement): string {
+  const v = (k: string): string | undefined => text(value(els, deck, `struct.deck_${k}`)) ?? undefined;
+  const described = deckIsDescribed(els, deck);
+  if (!described && !(deck.kind === "slab" && deck.classId === "struct.roof_deck")) return "";
+  return bareDeckNote({ profile: described ? v("profile") : NOT_ENTERED, gauge: v("gauge"), deckType: v("type"), reference: v("reference"), instructions: v("instructions") });
+}
+
+/** Where the engineer writes the bars or the deck profile, until entered: a note never leaves them out or makes them up. */
+const NOT_ENTERED = "________";
+const SUBGRADE = "THE GEOTECHNICAL REPORT FOR SUBGRADE PREPARATION AND SLAB CONSTRUCTION NOTES. (PROVIDE VAPOR RETARDER PER SPECS IMMEDIATELY BELOW THE SLAB)";
+
+/**
+ * The slab's plan note, or empty for a floor that is no concrete slab (timber, a layered assembly).
+ *
+ * - `note`: `8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT, ON PREPARED SUBGRADE. REF SHT S0.00, AND THE GEOTECHNICAL
+ *   REPORT FOR SUBGRADE PREPARATION AND SLAB CONSTRUCTION NOTES. (PROVIDE VAPOR RETARDER PER SPECS IMMEDIATELY BELOW THE SLAB)`.
+ *   The type's own notes replace the wording after the reinforcement. A slab off the ground says nothing of subgrade.
+ * - `short`: `5" SLAB ON GRADE REINF WITH #4 AT 12" OC EA WAY TOP.`
+ */
+export function slabNoteText(els: Elements, slab: Slab, units: UnitSystem, style: "note" | "short" = "note"): string {
+  if (isBareDeck(els, slab)) return deckNoteText(els, slab);
+  if (!notedAsConcrete(els, slab)) return "";
+  const grade = slabIsOnGrade(els, slab);
+  const thick = slabThicknessText(slab, units);
+  const reinf = slabReinforcementText(els, slab, units, "note") ?? NOT_ENTERED;
+  if (style === "short") return `${thick} ${grade ? "SLAB ON GRADE" : "CONC SLAB"} REINF WITH ${reinf.replace(/\bEW\b/, "EA WAY")}.`;
+  const head = `${thick} CONC SLAB REINF WITH ${reinf}`;
+  const notes = slabTypeNotes(els, slab);
+  if (notes) return `${head}, ${notes.replace(/\.$/, "")}.`;
+  const sheet = text(value(els, slab, SLAB_TYPE_KEYS.reference))?.toUpperCase();
+  if (grade) return `${head}, ON PREPARED SUBGRADE. REF ${sheet ? `SHT ${sheet}, AND ` : ""}${SUBGRADE}`;
+  return `${head}.${sheet ? ` REF SHT ${sheet} FOR SLAB CONSTRUCTION NOTES.` : ""}`;
+}
+
+/** Cap height of a note's text, and how wide its lines run, in paper millimetres: a full note breaks where a hand-drafted one does. */
+const NOTE_TEXT_MM = 2;
+const NOTE_LINE_MM = { note: 59.4, short: 51, deck: 44.8 } as const;
+
+/** A note as its box prints it, line by line. */
+export function slabNoteLines(els: Elements, slab: Slab, note: string, style: SlabAnnotationStyle): string[] {
+  return wrapPlanNote(note, 400, NOTE_TEXT_MM, isBareDeck(els, slab) ? NOTE_LINE_MM.deck : style === "short" ? NOTE_LINE_MM.short : NOTE_LINE_MM.note);
+}
+
+/** How this slab's plan tag reads: its own choice, else its type's, else the full note. */
 export function slabAnnotationStyle(els: Elements, slab: BimElement): SlabAnnotationStyle {
   const v = text(value(els, slab, SLAB_TYPE_KEYS.annotation))?.toLowerCase();
+  if (v === "short") return "short";
   return v === "mark" && slabTypeMark(els, slab) !== null ? "mark" : DEFAULT_SLAB_ANNOTATION;
+}
+
+/** The note this slab's style prints, or null when it prints its type key or has nothing to say. */
+function tagNote(els: Elements, slab: Slab, units: UnitSystem): string | null {
+  const style = slabAnnotationStyle(els, slab);
+  return style === "mark" ? null : slabNoteLines(els, slab, slabNoteText(els, slab, units, style), style).join("\n") || null;
 }
 
 const isSlab = (el: BimElement): el is Slab => el.kind === "slab";
 const NO_TYPE = "NO TYPE";
 
 type Field = NonNullable<FieldProvider["fields"]>[number];
-const READS = { elementKinds: ["level", "element_type"] } as const;
+const READS = { elementKinds: ["level", "element_type", "beam", "slab"] } as const;
 const locked = { kind: "none", reason: "Set the slab type's values (struct.slab_*) on its type, or on the slab to override." } as const;
 
 const slabField = (path: string, label: string, read: (slab: Slab, els: Elements, units: UnitSystem) => string | null): Field => ({
@@ -158,12 +306,12 @@ export const SLAB_TYPE_FIELDS: readonly Field[] = [
   slabField("struct.slab_reinforcement", "Slab reinforcement", (s, e, u) => slabReinforcementText(e, s, u, "legend")),
   slabField("struct.slab_type_notes", "Slab type notes", (s, e) => slabTypeNotes(e, s)),
   slabField("struct.slab_tosc", "Top of structural concrete", (s, e, u) => slabToscText(e, s, u)),
-  slabField("struct.slab_note", "Slab direct note", (s, e, u) => slabNoteText(e, s, u)),
+  slabField("struct.slab_note", "Slab full note", (s, e, u) => slabNoteText(e, s, u) || null),
   slabField("struct.slab_custom_note", "Slab added instruction", (s, e) => slabCustomNote(e, s)),
   slabField("struct.slab_tag_mark", "Slab tag: type key", (s, e) => (slabAnnotationStyle(e, s) === "mark" ? slabTypeMark(e, s) : null)),
-  slabField("struct.slab_tag_tosc", "Slab tag: TOSC line", (s, e, u) => (slabAnnotationStyle(e, s) === "note" ? slabToscText(e, s, u) : null)),
-  slabField("struct.slab_tag_note", "Slab tag: direct note", (s, e, u) => (slabAnnotationStyle(e, s) === "note" ? slabNoteText(e, s, u) : null)),
-  slabField("struct.slab_tag_custom", "Slab tag: added instruction", (s, e) => (slabAnnotationStyle(e, s) === "note" ? slabCustomNote(e, s) : null)),
+  slabField("struct.slab_tag_tosc", "Slab tag: TOSC line", (s, e, u) => (slabAnnotationStyle(e, s) !== "mark" ? slabToscText(e, s, u) : null)),
+  slabField("struct.slab_tag_note", "Slab tag: note", (s, e, u) => tagNote(e, s, u)),
+  slabField("struct.slab_tag_custom", "Slab tag: added instruction", (s, e) => (slabAnnotationStyle(e, s) !== "mark" ? slabCustomNote(e, s) : null)),
 ];
 
 /** The lines the slab tag style prints, in order; a line with no value drops out. */

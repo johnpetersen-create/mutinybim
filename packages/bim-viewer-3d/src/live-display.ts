@@ -1,16 +1,15 @@
 /**
  * How each element shows in the live model for the open view: its group and
- * phase (`displayResolver`), then the view's Visibility/Graphics switches
- * for its category line (`elementLook`), the same answer the printed
- * drawing reads. A category switched off is not drawn or picked; one set to
- * halftone draws see-through.
+ * phase, then the view's Visibility/Graphics switches for its category line
+ * (`viewElementDisplay`), the same answer the printed drawing reads. A
+ * category switched off is not drawn or picked; one set to halftone draws
+ * see-through.
  */
-import { disciplineTone, displayResolver, elementLook, phaseStandingOf, isPlannedDate, leftOutOfDisciplineView, lookTone, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type PhaseStanding, type ViewElement } from "@permitzip/bim-kernel";
+import { phaseStandingOf, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, viewElementDisplay, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type PhaseStanding, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
 export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string; readonly viewType?: ViewElement["viewType"] };
 
-const SHOWN: ElementDisplay = { visible: true, halftone: false, dashed: false };
 const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false };
 
 function playbackDateOf(ctx: DisplayContext | null): string | null {
@@ -35,28 +34,26 @@ export function liveStandingOf(model: ModelState, ctx: DisplayContext | null): P
  * choices). With a 4D playback date (`ctx.plannedDate`), work planned to
  * start later hides and work under way draws halftone. Follow the latest
  * linked phase only when explicitly selected for this playback session.
+ *
+ * A view drawn for one discipline fades the others, as its sheet does.
+ * `walking`: someone stands in the building, so nothing around them fades for
+ * that. A view that wants something see-through in a walk too says so with a
+ * halftone in `categoryOverrides` or `groupDisplay`, or with its phase filter.
  */
-export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null): ((el: BimElement) => ElementDisplay) | null {
+export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null, walking = false): ((el: BimElement) => ElementDisplay) | null {
   const plannedDate = playbackDateOf(ctx);
   const shown = shownContextOf(model, ctx);
-  const resolve = shown ? displayResolver(model, shown) : null;
-  const lookView = view?.props ? view : null;
+  const lookView = view?.props ? (walking ? { props: { ...view.props, discipline: undefined } } : view) : null;
   const planned = plannedDate ? plannedStateResolver(model.elements, plannedDate) : null;
-  if (!resolve && !lookView && !planned) return null;
+  if (!shown && !lookView && !planned) return null;
+  const drawnAs = viewElementDisplay(model, shown, lookView);
+  if (!planned) return (el) => drawnAs(el);
   return (el) => {
-    let d = resolve ? resolve(el) : SHOWN;
-    if (d.visible && planned) {
-      const state = planned(el);
-      if (state === "not-started") return HIDDEN;
-      if (state === "in-progress" && !d.halftone) d = { ...d, halftone: true };
-    }
-    if (!d.visible || !lookView) return d;
-    const look = elementLook(model, lookView, el);
-    if (!look.visible) return HIDDEN;
-    // Match printed views: an explicit category tone wins, otherwise the
-    // selected discipline leaves other disciplines visible as halftone context.
-    const tone = lookTone(look, disciplineTone(lookView, el));
-    return tone === "halftone" && !d.halftone ? { ...d, halftone: true } : d;
+    const d = drawnAs(el);
+    if (!d.visible) return d;
+    const state = planned(el);
+    if (state === "not-started") return HIDDEN;
+    return state === "in-progress" && !d.halftone ? { ...d, halftone: true } : d;
   };
 }
 

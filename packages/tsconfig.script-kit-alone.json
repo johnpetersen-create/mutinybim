@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.bim.json",
+  "include": [],
+  "files": [
+    "./bim-script/src/index.ts"
+  ]
+}

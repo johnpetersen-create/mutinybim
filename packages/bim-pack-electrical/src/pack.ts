@@ -11,7 +11,7 @@
  */
 import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS } from "./annotation/electrical-symbols";
 import { ELECTRICAL_EFFECTS } from "./connections/effects";
-import { EFFECT_SOURCE_POINT, TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, BUILTIN_PART_TYPES, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
+import { EFFECT_SOURCE_POINT, LAMP_SOURCE_POINT, TAG_STYLE_PRESET_POINT, BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, SERVICE_HOP, type BlockDependencyDef, type BlockHopDef, catalogElementId, linkAdapterId, linkServing, loadAnchorOf, loadIndexOf, FORM_SCHEDULE_POINT, type BimElement, type ElementId, type PartInstance, SYMBOL_POINT, symbolOfComponent, COMMAND_POINT, type PackCommandDef, refuse, POSITION_POLICY_POINT, NETWORK_ADAPTER_POINT, CATALOG_ENTRY_POINT, CONNECTION_FIELD_POINT, DIAGRAM_LAYOUT_POINT, VIEW_GRAPHICS_POINT, LOAD_SECTION_POINT, type NetworkAdapterItem, DIAGRAM_GRAPH_POINT, type DiagramGraphDef, FIELD_PROVIDER_POINT, type FieldProviderRow, FIELD_RESOLVER_POINT, DEDICATED_SPACE_RULE, DERIVED_ZONE_RULE_POINT, type DerivedZoneRuleDef, BUILTIN_LIBRARY_VERSION, BUILTIN_PART_TYPES, PART_TYPE_POINT, type BuiltinPartTypeRow } from "@permitzip/bim-kernel";
 import { distributionOf, electricalConnectorIds } from "./connections/systems";
 import { ELECTRICAL_CATALOG_ROWS, ELECTRICAL_CONNECTION_FIELDS, demandProfileEntries, electricalLinkDesign, feederTypeScheduleRecords } from "./catalog";
 import { LOAD_CLASS_POINT, loadClassRowProblems } from "./catalog/load-classes";
@@ -47,11 +47,12 @@ import { CALC_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupplyR
 import { ELECTRICAL_AGENT_TOOLS, ELECTRICAL_PACK_READS } from "./agent-tools";
 import { MODELED_CONDUIT_FILL_READ } from "./calc/modeled-fill";
 import { ELECTRICAL_SCRIPT_READS } from "./script-reads";
+import { LOAD_SCENARIO_SHEET } from "./load-scenarios-sheet";
 import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
 import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
-import { deviceProducts } from "./library/device-products";
+import { deviceProducts, earlierDeviceProducts } from "./library/device-products";
 import { gearProducts } from "./library/gear-products";
 import { fireAlarmProducts } from "./library/fire-alarm-products";
 import { electricalStarterTypes, supersededElectricalStarterTypes } from "./library/electrical";
@@ -64,9 +65,12 @@ import { TRANSFORMER_PARAMETERS } from "./diagrams/transformer";
 import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
-import { ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { ELECTRICAL_LAMPS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { LIGHTING_SHEET_CHECK } from "./photometrics/sheet-check";
+import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAMETER_SET } from "./controls/values";
+import { ELECTRICAL_SUPPLY_PARAMETER_SET } from "./connections/host-supply";
 
 const DISCONNECT_PARAM_CLASSES = [
   "mep.equipment",
@@ -185,7 +189,37 @@ const WALL_FACE_DEVICE_COPY_COMMAND: PackCommandDef = {
 /** The NEC 110.26(E) dedicated equipment space above a panel: a placed part's clearances that keep out foreign systems. */
 const DEDICATED_SPACE: DerivedZoneRuleDef = { id: DEDICATED_SPACE_RULE, label: "Dedicated equipment space", ifcPredefinedType: "RESERVATION", takes: (z) => z.excludes === "foreign_systems" };
 
-const ADAPTER: NetworkAdapterItem = { id: "electrical", adapter: electricalAdapter, sourcesFor: electricalSourcesFor, connect: electricalConnect };
+const SURFACES: NetworkAdapterItem["surfaces"] = {
+  groups: {
+    electrical: { label: "Electrical default", color: 0xd9a21b, roughness: 0.5, metalness: 0.2, realistic: { color: 0xe3e4e1, roughness: 0.42, metalness: 0.05 } },
+  },
+  parts: { electrical_equipment: "electrical", electrical_device: "electrical", lighting_fixture: "electrical" },
+  runs: {
+    profile: {
+      segment: "electrical",
+      material: (el) => {
+        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+        return size?.shape === "rect" && size.openWallMm !== undefined ? "electrical.cable_tray_aluminum" : "electrical.switchgear_ansi61";
+      },
+    },
+    conduit: {
+      segment: "electrical", useSystemColor: false,
+      material: (el) => {
+        const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+        const values = "values" in el ? el.values : undefined;
+        const spec = String(values?.["conduitType"] ?? values?.["racewayType"] ?? (size?.shape === "conduit" ? size.conduitType : "")).toLowerCase();
+        if (spec.includes("pvc")) return "electrical.pvc_conduit";
+        if (spec.includes("rmc") || spec.includes("imc") || spec.includes("rigid")) return "electrical.rmc_conduit";
+        return "electrical.emt_conduit";
+      },
+    },
+  },
+};
+
+const ADAPTER: NetworkAdapterItem = {
+  surfaces: SURFACES, id: "electrical", adapter: electricalAdapter, sourcesFor: electricalSourcesFor, connect: electricalConnect,
+  assetSupply: { serviceId: "power", basis: "the served-from circuit and feeders that power it" },
+};
 
 const ELECTRICAL_DIAGRAM_UI = {
   treeOrdering: true,
@@ -333,23 +367,25 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...gearProducts(productBases).map((entry) => ({ entry })),
   ...fireAlarmStarters.map((entry) => ({ entry })),
   ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
-  ...[...earlierStarters, ...priorProducts].map((entry) => ({ entry, superseded: true })),
+  ...[...earlierStarters, ...priorProducts, ...earlierDeviceProducts(productBases)].map((entry) => ({ entry, superseded: true })),
 ];
 
 /** This pack's contributions: the wave-1 kernel rows in their order, then the demand rule sets, calcs, part types, lint rules and agent tools. */
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS, ELECTRICAL_SUPPLY_PARAMETER_SET]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(EFFECT_SOURCE_POINT, [ELECTRICAL_EFFECTS]),
+  contribute(LAMP_SOURCE_POINT, [ELECTRICAL_LAMPS]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),
   contribute(LINK_TYPE_CATALOG_POINT, [FEEDER_TYPES]),
   contribute(CATALOG_ENTRY_POINT, ELECTRICAL_CATALOG_ROWS),
   contribute(CONNECTION_FIELD_POINT, ELECTRICAL_CONNECTION_FIELDS),
   contribute(DIAGRAM_LAYOUT_POINT, [ONE_LINE_LAYOUT_ROW, CONTROLS_DIAGRAM_LAYOUT_ROW]),
   contribute(VIEW_GRAPHICS_POINT, [CIRCUIT_GRAPHICS_ROW, PHOTOMETRIC_GRID_ROW]),
+  contribute(CALC_SHEET_POINT, [LIGHTING_SHEET_CHECK, LOAD_SCENARIO_SHEET]),
   contribute(LOAD_SECTION_POINT, [ELECTRICAL_LOAD_SECTION]),
   contribute(SERVICE_POINT, [...ELECTRICAL_SERVICE_ROWS, ...ELECTRICAL_PROFILE_SERVICE_ROWS, CONTROL_SERVICE, BATTERY_DC_SERVICE]),
   contribute(FITTING_FAMILY_POINT, [...ELECTRICAL_PROFILE_FITTINGS, ...CONDUIT_FITTINGS]),

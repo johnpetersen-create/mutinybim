@@ -3,12 +3,14 @@ import { connections, type Mesh } from '@permitzip/bim-meetings/mesh'
 import { watchTalking } from '@permitzip/bim-meetings/talking'
 import { canLockVoice, voiceLock, type VoiceLock } from '@permitzip/bim-meetings/voice-lock'
 import { IN_FULL, type VoicePlace } from '@permitzip/bim-meetings/voice-stage'
-import type { MeetingAct, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
+import type { AskChange, AskPlace, MeetingAct, MeetingAsk, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
 
 /** Chat kept in the panel. Nothing is saved anywhere. */
 const CHAT_KEPT = 100
 /** Ask for new relay access this long before it runs out. */
 const RELAY_EARLY_MS = 5 * 60_000
+/** An assistant that listens takes a request at once. Between two of its calls there can be a few seconds. */
+const NOBODY_LISTENS_MS = 20_000
 /** With none yet, ask again this soon. */
 const RELAY_AGAIN_MS = 60_000
 /** Several connections' worth of notes, for the second it takes the relay to answer. */
@@ -56,6 +58,12 @@ export interface RoomState {
   /** Voices fade with distance. Off until this person chooses it: nobody should miss a word without knowing why. */
   readonly fading: boolean
   readonly chat: readonly ChatLine[]
+  /** What people here asked their own assistants for, one each. */
+  readonly asks: readonly MeetingAsk[]
+  /** This person's own request that no assistant took in time. */
+  readonly unheard: string | null
+  /** What the ready ones would change, for whoever may see it. */
+  readonly changes: readonly AskChange[]
   /** The browser wants a click before it plays sound. */
   readonly soundBlocked: boolean
   /** People whose voice couldn't connect, for the retry button. */
@@ -99,6 +107,8 @@ export class MeetRoom {
   private sentFlags = ''
   private lines = 0
   private passingTimer: ReturnType<typeof setTimeout> | undefined
+  /** This person's own request that waits to be taken, and when to say that nobody listens. */
+  private waiting: { readonly id: string; readonly timer: ReturnType<typeof setTimeout> } | null = null
   /** The microphone was on when the line dropped. */
   private speakAgain = false
 
@@ -190,6 +200,11 @@ export class MeetRoom {
         const name = from ? shownName(from) : 'Someone who left'
         return this.change({ chat: [...state.chat, { id: ++this.lines, from: event.from, name, text: event.text }].slice(-CHAT_KEPT) })
       }
+      case 'asks':
+        this.waitForAssistant(event.asks.find((ask) => ask.from === state.you && ask.state === 'waiting')?.id)
+        return this.change({ asks: event.asks, changes: state.changes.filter((c) => event.asks.some((ask) => ask.id === c.id && ask.state === 'ready')) })
+      case 'ask_change':
+        return this.change({ changes: [...state.changes.filter((c) => c.id !== event.id), { id: event.id, count: event.count, drawn: event.drawn }] })
       case 'muted':
         if (this.mesh && !this.mesh.muted()) void this.mesh.toggleMic()
         return this.change({ notice: 'The host muted you. You can turn your microphone back on.' })
@@ -197,6 +212,14 @@ export class MeetRoom {
         this.change({ notice: `${state.people.find((p) => p.id === event.to)?.name ?? 'The host'} brought everyone together.` })
         return this.port.gather(event.to)
     }
+  }
+
+  /** The time a request has belongs to the request, whatever is on screen meanwhile and through a dropped line. */
+  private waitForAssistant(id: string | undefined): void {
+    if (this.waiting?.id === id) return
+    clearTimeout(this.waiting?.timer)
+    this.waiting = id === undefined ? null : { id, timer: setTimeout(() => this.change({ unheard: id }), NOBODY_LISTENS_MS) }
+    this.change({ unheard: null })
   }
 
   private enter(event: Extract<MeetingEvent, { kind: 'state' }>): void {
@@ -208,7 +231,7 @@ export class MeetRoom {
     this.closeMesh()
     this.state = {
       you: event.you, host: event.host, startedAt: event.startedAt, people: event.people, canEnd: event.canEnd,
-      muted: true, noVoice: null, direct: false, fading: previous?.fading ?? false, chat: previous?.chat ?? [], soundBlocked: false, failed: [], notice: null, passing: null,
+      muted: true, noVoice: null, direct: false, fading: previous?.fading ?? false, chat: previous?.chat ?? [], asks: [], unheard: previous?.unheard ?? null, changes: [], soundBlocked: false, failed: [], notice: null, passing: null,
     }
     this.sentFlags = JSON.stringify([true, false])
     const noVoice = this.startVoice(event)
@@ -333,6 +356,12 @@ export class MeetRoom {
     return line !== '' && this.act({ kind: 'chat', text: line })
   }
 
+  /** Ask this person's own assistant for a change. A second request replaces the first. */
+  ask(text: string, place: AskPlace | undefined): boolean {
+    const words = text.trim()
+    return words !== '' && this.act({ kind: 'ask', text: words, ...(place ? { place } : {}) })
+  }
+
   act(act: MeetingAct): boolean {
     const sent = this.port.send(act)
     if (!sent) this.change({ notice: 'The connection dropped. Coming back…' })
@@ -372,6 +401,7 @@ export class MeetRoom {
     this.stopped.abort()
     clearTimeout(this.relayTimer)
     clearTimeout(this.passingTimer)
+    clearTimeout(this.waiting?.timer)
     this.closeMesh()
     this.state = null
     this.port.over(message)

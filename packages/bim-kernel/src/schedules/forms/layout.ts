@@ -1,4 +1,5 @@
-import { emForCapHeight, textWidth } from "../../annotation/text-layout";
+import { paperTextWidth as measure } from "../../annotation/text-layout";
+import { DEFAULT_FORM_PADDING_MM as PAD_MM, formPadding, templateColumnKeys } from "./support";
 import type { Primitive } from "../../drawing/sheet";
 import {
   pushTableFillRect,
@@ -30,35 +31,17 @@ export interface FormTableOptions {
  */
 
 const DEFAULT_TEXT_MM = 2.0;
-const PAD_MM = 1.2;
 const MIN_COL_MM = 5;
 const MAX_COL_MM = 70;
-/** The note font's metrics run a few percent narrower than printed Helvetica. */
-const WIDTH_SAFETY = 1.08;
-
-function measure(text: string, size: number, bold: boolean): number {
-  return textWidth(bold ? "bold" : "regular", text, emForCapHeight(size)) * WIDTH_SAFETY;
-}
-
 /** Columns are sized to exactly their longest text; the slack absorbs float rounding so that text is never clipped. */
 const FIT_SLACK_MM = 0.01;
 
-function fit(text: string, width: number, size: number, bold: boolean): string {
-  const room = width - PAD_MM * 2 + FIT_SLACK_MM;
+function fit(text: string, width: number, size: number, bold: boolean, pad: number): string {
+  const room = width - pad * 2 + FIT_SLACK_MM;
   if (measure(text, size, bold) <= room) return text;
   let out = text;
   while (out.length > 1 && measure(`${out}…`, size, bold) > room) out = out.slice(0, -1);
   return `${out}…`;
-}
-
-const SINGLE_PLACEHOLDER_RE = /^\{\s*([A-Za-z0-9_.-]+)\s*\}$/;
-
-function templateColumnKeys(def: FormScheduleDefinition): readonly (string | null)[] {
-  if (def.template.body.layout !== "rows") return [];
-  return def.template.body.columns.map((col) => {
-    const m = SINGLE_PLACEHOLDER_RE.exec(col.value.trim());
-    return m?.[1] ?? null;
-  });
 }
 
 function widthsFor(
@@ -66,6 +49,7 @@ function widthsFor(
   rows: readonly (readonly string[])[],
   fixed: readonly (number | undefined)[],
   size: number,
+  pad: number,
   columnKeys?: readonly (string | null)[],
   resolveDocumentUrl?: DocumentUrlResolver,
 ): number[] {
@@ -83,26 +67,26 @@ function widthsFor(
       seen.add(c);
       longest = Math.max(longest, measure(c, size, false));
     }
-    return Math.min(MAX_COL_MM, Math.max(MIN_COL_MM, longest + PAD_MM * 2));
+    return Math.min(MAX_COL_MM, Math.max(MIN_COL_MM, longest + pad * 2));
   });
 }
 
 /** A panel's grid is reused while its circuits are unchanged (evaluate.ts), and so are its measured widths. */
-const measuredGrids = new WeakMap<FormGrid, { readonly size: number; readonly keysSig: string; readonly widths: readonly number[] }>();
+const measuredGrids = new WeakMap<FormGrid, { readonly size: number; readonly pad: number; readonly keysSig: string; readonly widths: readonly number[] }>();
 
 function columnKeysSignature(columnKeys?: readonly (string | null)[]): string {
   if (!columnKeys || columnKeys.length === 0) return "";
   return columnKeys.map((k) => k ?? "").join("\u0001");
 }
 
-function measuredGridWidths(grid: FormGrid, size: number, columnKeys?: readonly (string | null)[], resolveDocumentUrl?: DocumentUrlResolver): readonly number[] {
+function measuredGridWidths(grid: FormGrid, size: number, pad: number, columnKeys?: readonly (string | null)[], resolveDocumentUrl?: DocumentUrlResolver): readonly number[] {
   const keysSig = columnKeysSignature(columnKeys);
   if (!resolveDocumentUrl) {
     const known = measuredGrids.get(grid);
-    if (known && known.size === size && known.keysSig === keysSig) return known.widths;
+    if (known && known.pad === pad && known.size === size && known.keysSig === keysSig) return known.widths;
   }
-  const widths = widthsFor(grid.headings, grid.rows, grid.widths, size, columnKeys, resolveDocumentUrl);
-  if (!resolveDocumentUrl) measuredGrids.set(grid, { size, keysSig, widths });
+  const widths = widthsFor(grid.headings, grid.rows, grid.widths, size, pad, columnKeys, resolveDocumentUrl);
+  if (!resolveDocumentUrl) measuredGrids.set(grid, { size, pad, keysSig, widths });
   return widths;
 }
 
@@ -114,8 +98,8 @@ function stretch(widths: readonly number[], to: number): number[] {
 }
 
 /** Word-wrap form cell text to fit column width without ellipsis truncation (up to 4 lines). */
-function wrapFormCell(shown: string, width: number, size: number, bold: boolean): string[] {
-  const room = width - PAD_MM * 2 + FIT_SLACK_MM;
+function wrapFormCell(shown: string, width: number, size: number, bold: boolean, pad: number): string[] {
+  const room = width - pad * 2 + FIT_SLACK_MM;
   if (!shown || measure(shown, size, bold) <= room) return [shown];
   const words = shown.split(/\s+/).filter(Boolean);
   if (words.length <= 1) return [shown];
@@ -138,6 +122,7 @@ function rowHeightsFor(
   widths: readonly number[],
   rowH: number,
   t: number,
+  pad: number,
   columnKeys?: readonly (string | null)[],
   resolveDocumentUrl?: DocumentUrlResolver,
 ): readonly number[] {
@@ -151,7 +136,7 @@ function rowHeightsFor(
       if (!c) return;
       const shown = i === 0 ? c : formatScheduleCell(c, { columnKey: columnKeys?.[j], heading: headings[j], resolveDocumentUrl, isCutSheetCol: cutSheetCols[j] ?? false }).text;
       if (!shown) return;
-      const lines = wrapFormCell(shown, widths[j] ?? MIN_COL_MM, t, bold);
+      const lines = wrapFormCell(shown, widths[j] ?? MIN_COL_MM, t, bold, pad);
       if (lines.length > maxL) maxL = lines.length;
     });
     return rowH + (maxL - 1) * lead;
@@ -161,7 +146,7 @@ function rowHeightsFor(
 /** Unchanged form grids reuse their measured row heights across edits. */
 const measuredGridHeights = new WeakMap<
   FormGrid,
-  { readonly rowH: number; readonly t: number; readonly keysSig: string; readonly widthsSig: string; readonly heights: readonly number[] }
+  { readonly rowH: number; readonly t: number; readonly pad: number; readonly keysSig: string; readonly widthsSig: string; readonly heights: readonly number[] }
 >();
 
 function measuredGridRowHeights(
@@ -169,6 +154,7 @@ function measuredGridRowHeights(
   widths: readonly number[],
   rowH: number,
   t: number,
+  pad: number,
   columnKeys?: readonly (string | null)[],
   resolveDocumentUrl?: DocumentUrlResolver,
 ): readonly number[] {
@@ -176,10 +162,10 @@ function measuredGridRowHeights(
   const widthsSig = widths.join(",");
   if (!resolveDocumentUrl) {
     const known = measuredGridHeights.get(grid);
-    if (known && known.rowH === rowH && known.t === t && known.keysSig === keysSig && known.widthsSig === widthsSig) return known.heights;
+    if (known && known.pad === pad && known.rowH === rowH && known.t === t && known.keysSig === keysSig && known.widthsSig === widthsSig) return known.heights;
   }
-  const heights = rowHeightsFor(grid.headings, grid.rows, widths, rowH, t, columnKeys, resolveDocumentUrl);
-  if (!resolveDocumentUrl) measuredGridHeights.set(grid, { rowH, t, keysSig, widthsSig, heights });
+  const heights = rowHeightsFor(grid.headings, grid.rows, widths, rowH, t, pad, columnKeys, resolveDocumentUrl);
+  if (!resolveDocumentUrl) measuredGridHeights.set(grid, { rowH, t, pad, keysSig, widthsSig, heights });
   return heights;
 }
 
@@ -212,7 +198,7 @@ export function formTable(model: Pick<ModelState, "elements">, def: FormSchedule
   const form = evaluateFormSchedule(model, def);
   const g = def.graphics;
   const t = g?.textSizeMm ?? def.textSizeMm ?? DEFAULT_TEXT_MM;
-  const pad = g?.cellPaddingMm !== undefined ? Math.max(0.4, Math.min(6, g.cellPaddingMm)) : PAD_MM;
+  const pad = formPadding(g?.cellPaddingMm);
   const rowHeight = Math.max(3.2, t * 2.2 + Math.max(0, pad - PAD_MM) * 0.7);
   const titleHeight = rowHeight * 1.5;
   const cols = Math.max(1, form.headerColumns);
@@ -223,8 +209,8 @@ export function formTable(model: Pick<ModelState, "elements">, def: FormSchedule
     return measure(`${f.label}:`, t, true) + measure(shown, t, false) + pad * 3;
   });
   const headerWidth = cols * Math.max(0, ...headerCellWidths);
-  const gridNatural = measuredGridWidths(form.grid, t, gridColumnKeys, resolveDocumentUrl);
-  const summaryNatural = form.summary ? widthsFor(form.summary.headings, form.summary.rows, [], t, undefined, resolveDocumentUrl) : [];
+  const gridNatural = measuredGridWidths(form.grid, t, pad, gridColumnKeys, resolveDocumentUrl);
+  const summaryNatural = form.summary ? widthsFor(form.summary.headings, form.summary.rows, [], t, pad, undefined, resolveDocumentUrl) : [];
   const totalsLabelWidth = Math.max(0, ...form.totals.map((x) => measure(x.label, t, true))) + pad * 2;
   const totalsValueWidth = Math.max(0, ...form.totals.map((x) => measure(x.value, t, false))) + pad * 2;
   const totalsWidth = form.totals.length > 0 ? totalsLabelWidth + totalsValueWidth : 0;
@@ -244,8 +230,8 @@ export function formTable(model: Pick<ModelState, "elements">, def: FormSchedule
   // A list with nothing to list says so; a panel's slot grid always has its slots.
   const placeholder = def.template.body.layout === "rows" && form.grid.headings.length > 0 && form.grid.rows.length === 0 && !form.problem ? scheduleEmptyRow(def.emptyText) : null;
   const totalsRows = form.totals.length;
-  const gridRowHeights = form.grid.headings.length > 0 ? measuredGridRowHeights(form.grid, gridWidths, rowHeight, t, gridColumnKeys, resolveDocumentUrl) : [];
-  const summaryRowHeights = form.summary ? rowHeightsFor(form.summary.headings, form.summary.rows, summaryWidths, rowHeight, t, undefined, resolveDocumentUrl) : [];
+  const gridRowHeights = form.grid.headings.length > 0 ? measuredGridRowHeights(form.grid, gridWidths, rowHeight, t, pad, gridColumnKeys, resolveDocumentUrl) : [];
+  const summaryRowHeights = form.summary ? rowHeightsFor(form.summary.headings, form.summary.rows, summaryWidths, rowHeight, t, pad, undefined, resolveDocumentUrl) : [];
   const summaryH = sum(summaryRowHeights);
   const totalsH = totalsRows * rowHeight;
   const heights = {
@@ -278,7 +264,7 @@ export function formTable(model: Pick<ModelState, "elements">, def: FormSchedule
 }
 
 function textAt(prims: Primitive[], text: string, x: number, w: number, y: number, size: number, align: FormAlign, bold: boolean, pad = PAD_MM): void {
-  const shown = fit(text, w, size, bold);
+  const shown = fit(text, w, size, bold, pad);
   const at = align === "left" ? { x: x + pad, y } : align === "right" ? { x: x + w - pad, y } : { x: x + w / 2, y };
   prims.push({ kind: "text", at, text: shown, size, anchor: align === "left" ? "start" : align === "right" ? "end" : "middle", bold });
 }
@@ -302,14 +288,14 @@ function table(
   const columnDivider: SheetTableDivider = graphics?.columnDivider ?? "hairline";
   const headerFill: SheetTableHeaderFill = graphics?.headerFill ?? "none";
   const zebraStripe = graphics?.zebraStripe === true;
-  const pad = graphics?.cellPaddingMm !== undefined ? Math.max(0.4, Math.min(6, graphics.cellPaddingMm)) : PAD_MM;
+  const pad = formPadding(graphics?.cellPaddingMm);
   const rowPen = resolveTableDividerPen(rowDivider);
   const colPen = resolveTableDividerPen(columnDivider);
   const hdrGrey = resolveTableHeaderGrey(headerFill, "header");
 
   const w = sum(widths);
   const lines = [headings, ...rows];
-  const rowHs = rowHeightsFor(headings, rows, widths, rowH, t, columnKeys, resolveDocumentUrl);
+  const rowHs = rowHeightsFor(headings, rows, widths, rowH, t, pad, columnKeys, resolveDocumentUrl);
   const cutSheetCols = headings.map((h, j) => isCutSheetColumn(columnKeys?.[j], h));
   const lead = t * 1.38;
   let y = y0;
@@ -334,7 +320,7 @@ function table(
         const align: FormAlign = i === 0 ? "center" : (aligns[j] ?? "center");
         const bold = i === 0;
         const formatted = i === 0 ? { text: c } : formatScheduleCell(c, { columnKey: columnKeys?.[j], heading: headings[j], resolveDocumentUrl, isCutSheetCol: cutSheetCols[j] ?? false });
-        const wrapped = formatted.text ? wrapFormCell(formatted.text, cw, t, bold) : [];
+        const wrapped = formatted.text ? wrapFormCell(formatted.text, cw, t, bold, pad) : [];
         const firstY = y + rh / 2 + t / 2 - ((wrapped.length - 1) * lead) / 2;
         const anchor = align === "left" ? "start" : align === "right" ? "end" : "middle";
         const tx = align === "left" ? x + pad : align === "right" ? x + cw - pad : x + cw / 2;
@@ -343,7 +329,7 @@ function table(
           prims.push({
             kind: "text",
             at: { x: tx, y: firstY + k * lead },
-            text: fit(ln, cw, t, bold),
+            text: fit(ln, cw, t, bold, pad),
             size: t,
             anchor,
             bold,
@@ -378,7 +364,7 @@ export function drawFormTable(prims: Primitive[], ft: FormTable, topLeft: Vec2):
   const border: SheetTableBorder = graphics?.border ?? "box";
   const headerFill: SheetTableHeaderFill = graphics?.headerFill ?? "none";
   const titleAlign: SheetTableTitleAlign = graphics?.titleAlign ?? "center";
-  const pad = graphics?.cellPaddingMm !== undefined ? Math.max(0.4, Math.min(6, graphics.cellPaddingMm)) : PAD_MM;
+  const pad = formPadding(graphics?.cellPaddingMm);
   const titleGrey = resolveTableHeaderGrey(headerFill, "title");
   const showRules = border !== "none" || (graphics?.rowDivider ?? "hairline") !== "none";
 
@@ -388,7 +374,7 @@ export function drawFormTable(prims: Primitive[], ft: FormTable, topLeft: Vec2):
   if (titleGrey !== null) pushTableFillRect(prims, x0, y, W, heights.title, titleGrey);
   const titleAnchor = titleAlign === "left" ? "start" : "middle";
   const titleX = titleAlign === "left" ? x0 + pad : x0 + W / 2;
-  prims.push({ kind: "text", at: { x: titleX, y: y + heights.title * 0.68 }, text: fit(form.title, W, t * 1.4, true), size: t * 1.4, anchor: titleAnchor, bold: true });
+  prims.push({ kind: "text", at: { x: titleX, y: y + heights.title * 0.68 }, text: fit(form.title, W, t * 1.4, true, pad), size: t * 1.4, anchor: titleAnchor, bold: true });
   y += heights.title;
   const titleBottomY = y;
   if (showRules) prims.push({ kind: "line", a: { x: x0, y }, b: { x: x0 + W, y }, pen: "medium" });
@@ -413,7 +399,7 @@ export function drawFormTable(prims: Primitive[], ft: FormTable, topLeft: Vec2):
           prims.push({
             kind: "text",
             at: { x: cx + pad * 2 + lw, y: cy },
-            text: fit(formatted.text, cw - lw - pad, t, false),
+            text: fit(formatted.text, cw - lw - pad, t, false, pad),
             size: t,
             anchor: "start",
             ...(formatted.href ? { href: formatted.href } : {}),
@@ -446,7 +432,7 @@ export function drawFormTable(prims: Primitive[], ft: FormTable, topLeft: Vec2):
     form.totals.forEach((r, i) => {
       const ry = ty + rowH * i + rowH / 2 + t / 2;
       prims.push({ kind: "text", at: { x: tx + pad, y: ry }, text: r.label, size: t, anchor: "start", bold: true });
-      prims.push({ kind: "text", at: { x: tx + ft.totalsLabelWidth + pad, y: ry }, text: fit(r.value, W - (tx - x0) - ft.totalsLabelWidth, t, false), size: t, anchor: "start" });
+      prims.push({ kind: "text", at: { x: tx + ft.totalsLabelWidth + pad, y: ry }, text: fit(r.value, W - (tx - x0) - ft.totalsLabelWidth, t, false, pad), size: t, anchor: "start" });
     });
     y += heights.summary;
     if (showRules) prims.push({ kind: "line", a: { x: x0, y }, b: { x: x0 + W, y }, pen: "medium" });
@@ -454,12 +440,12 @@ export function drawFormTable(prims: Primitive[], ft: FormTable, topLeft: Vec2):
   if (heights.notes > 0) {
     y += pad / 2;
     form.notes.forEach((n, i) => {
-      prims.push({ kind: "text", at: { x: x0 + pad, y: y + rowH * 0.85 * i + rowH * 0.6 }, text: fit(n, W, t, false), size: t, anchor: "start" });
+      prims.push({ kind: "text", at: { x: x0 + pad, y: y + rowH * 0.85 * i + rowH * 0.6 }, text: fit(n, W, t, false, pad), size: t, anchor: "start" });
     });
     y += heights.notes + pad / 2;
   }
   if (form.footer) {
-    prims.push({ kind: "text", at: { x: x0 + pad, y: y + rowH * 0.65 }, text: fit(form.footer, W, t * 0.85, false), size: t * 0.85, anchor: "start" });
+    prims.push({ kind: "text", at: { x: x0 + pad, y: y + rowH * 0.65 }, text: fit(form.footer, W, t * 0.85, false, pad), size: t * 0.85, anchor: "start" });
     y += heights.footer;
   }
   pushTableOuterBorder(prims, x0, top, W, Math.max(y - top, ft.size.y), border, { pen: "wide", headerBottomY: titleBottomY });

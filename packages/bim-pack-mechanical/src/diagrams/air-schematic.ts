@@ -2,6 +2,7 @@ import {
   appendDiagramTitleAndNotes,
   asRevision,
   DEFAULT_SETTINGS,
+  diagramContinuationMark,
   diagramContinuationText,
   diagramSheetCount,
   diagramSheetIndex,
@@ -442,7 +443,8 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
           existing.summaries.push(`${tag} ${flow}`);
           existing.primaryCfm = Math.max(existing.primaryCfm, rootLoad);
         }
-        const prev = roots[existing.idx]!;
+        const prev = roots[existing.idx];
+        if (!prev) throw new Error(`The air schematic lost the box it drew for unit ${unitId}.`);
         roots[existing.idx] = {
           ...prev,
           lines: [{ text: prev.name, bold: true }, { text: existing.summaries.join(" · ") }],
@@ -464,8 +466,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
     }
   }
   // Append Total Required ESP summary to each served HVAC unit box when duct pressure is calculable.
-  for (let i = 0; i < roots.length; i++) {
-    const r = roots[i]!;
+  for (const [i, r] of roots.entries()) {
     if (!r.elementId) continue;
     const reqEsp = pressureSummary.unitEspInWcByUnitId.get(r.elementId);
     if (reqEsp === undefined || reqEsp <= 0) continue;
@@ -721,17 +722,6 @@ interface ContinuationWords {
   from(band: number): string;
 }
 
-/** A, B … Z, AA, AB …: the letter that joins the two halves of a cut line. */
-function continuationMark(index: number): string {
-  let n = index;
-  let out = "";
-  do {
-    out = String.fromCharCode(65 + (n % 26)) + out;
-    n = Math.floor(n / 26) - 1;
-  } while (n >= 0);
-  return out;
-}
-
 /**
  * Cut the forest across its depth at `cuts` (ascending depths, each the first depth of the next band). A line that
  * crosses a cut ends on a lettered mark in one band and starts from the same letter in the next, so every station is
@@ -758,8 +748,8 @@ function cutBands(roots: readonly DiagramNode[], cuts: readonly number[], words:
   let next = 0;
   for (const list of crossing) {
     for (const n of list) {
-      while (reserved.has(continuationMark(next))) next++;
-      markOf.set(n.id, continuationMark(next++));
+      while (reserved.has(diagramContinuationMark(next))) next++;
+      markOf.set(n.id, diagramContinuationMark(next++));
     }
   }
 

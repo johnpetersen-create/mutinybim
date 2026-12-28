@@ -141,7 +141,7 @@ describe('sheetDiffHost stacking order over 3D controls (#1496)', () => {
       {
         name: 'WalkShell',
         tag: expectSingleTag(findJsxTags(surface, (tag) => hasTagName(tag, 'WalkShell')), 'WalkShell'),
-        z: zIndexOfClassName(expectSingleTag(findJsxTags(walkShell, (tag) => hasTestId(tag, 'walk-controls-hud')), 'walk-controls-hud'), 'walk-controls-hud'),
+        z: zIndexOfClassName(expectSingleTag(findJsxTags(walkShell, (tag) => hasTestId(tag, 'walk-stack')), 'walk-stack'), 'walk-stack'),
       },
     ]
 

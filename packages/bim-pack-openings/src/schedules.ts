@@ -1,5 +1,5 @@
 /** The door hardware schedule (a library schedule template) and the hardware-set form schedule. */
-import { catalogRecords, formScheduleSupport, type FormScheduleDef, type FormScheduleDefinition, type FormTemplate, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { storedFields, catalogRecords, formScheduleSupport, type FormScheduleDef, type FormScheduleDefinition, type FormTemplate, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import type { LibraryRow } from "@permitzip/bim-pack/runtime";
 import { HARDWARE_SET_SCHEMA } from "./hardware-sets";
 import { DOOR_SCHEDULE_KEY, DOOR_SCHEDULE_TEMPLATE_ID, EGRESS_DOOR_KEY, HARDWARE_SET_FORM_KIND, HARDWARE_SET_KEY, HARDWARE_SET_TYPE } from "./ids";
@@ -104,7 +104,7 @@ function faultedFields(entry: unknown): ReadonlySet<string> {
 
 function evaluateHardwareSets(model: Pick<ModelState, "elements">, def: FormScheduleDefinition) {
   const rows = catalogRecords(model, HARDWARE_SET_TYPE).map((r) => {
-    const entry = r.entry as unknown as Readonly<Record<string, unknown>>;
+    const entry = storedFields(r.entry);
     const faulted = faultedFields(entry);
     const map = new Map<string, string>(FIELDS.map((f) => [f, f === "egressRestraints" ? restraintsText(entry[f], faulted.has(f)) : cellText(entry[f], faulted.has(f), ABSENT[f] ?? "")]));
     return { ids: [r.id as string], value: (path: string) => map.get(path) ?? "" };

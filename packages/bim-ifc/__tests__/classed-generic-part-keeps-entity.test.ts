@@ -8,10 +8,12 @@
  * frame piece drawn as a part), the same plate was written as an
  * IfcBuildingElementProxy. A child written as the same bare proxy writes as
  * the parent does, and names its own class in MutinyBIM_Element. The class
- * is export only: nothing from a file comes in as structure by guessing.
+ * is export only: nothing from a file comes in as structure by guessing. A part
+ * cast in concrete (`struct.cast_in_part`) also comes back as its own class from
+ * a file that names it.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { activeClassRegistry, buildClassIndex, elementViewCategory, executeCommand, landImport, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { activeClassRegistry, buildClassIndex, commandSchema, elementsAabb, elementViewCategory, executeCommand, landImport, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource, resolveIfcClass } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
@@ -21,6 +23,7 @@ const opts = { model: hostModel(), referenceId: "ref", sourceKey: "class", sourc
 const project = { id: "sheets", name: "Sheet controls" };
 const timeStamp = "2026-12-01T00:00:00";
 const CLASS = "struct.framing_part";
+const CAST_IN = "struct.cast_in_part";
 
 function importedPlate(): { model: ModelState; partId: string } {
   const t = IfcText.start();
@@ -56,7 +59,7 @@ describe("a generic part classed under the generic model keeps the IFC entity it
     expect(elementViewCategory(model.elements, part!)).not.toBe("structure");
   });
 
-  it.each([CLASS, "arch.roof_part"])("writes an imported plate as an IfcPlate before and after it is classed as %s", (classId) => {
+  it.each([CLASS, CAST_IN, "arch.roof_part"])("writes an imported plate as an IfcPlate before and after it is classed as %s", (classId) => {
     const { model, partId } = importedPlate();
     expect(written(model)).toMatchObject({ entity: "IfcPlate", predefinedType: "SHEET" });
 
@@ -75,15 +78,57 @@ describe("a generic part classed under the generic model keeps the IFC entity it
     expect(resolveIfcClass(registry, buildClassIndex(registry, res.model), part, type.definition)).toMatchObject({ classId, entity: "IfcPlate", predefinedType: "SHEET", note: null });
   });
 
-  it("a part drawn here, with no IFC source, is still the proxy a generic model writes as", () => {
+  it.each([CLASS, CAST_IN])("a part drawn here as %s, with no IFC source, is still the proxy a generic model writes as", (classId) => {
     const { model, partId } = importedPlate();
     const part = model.elements[partId]!;
     const type = part.kind === "part" ? model.elements[part.typeId] : null;
     if (part.kind !== "part" || type?.kind !== "part_type") throw new Error("Expected the plate and its part type");
     const drawn = { ...type, definition: { ...type.definition, source: { kind: "script" as const } } };
-    const elements = { ...model.elements, [type.id]: drawn, [partId]: { ...part, classId: CLASS } };
+    const elements = { ...model.elements, [type.id]: drawn, [partId]: { ...part, classId } };
     const registry = activeClassRegistry();
     const next = { ...model, elements } as ModelState;
-    expect(resolveIfcClass(registry, buildClassIndex(registry, next), elements[partId]!, drawn.definition)).toMatchObject({ classId: CLASS, entity: "IfcBuildingElementProxy" });
+    expect(resolveIfcClass(registry, buildClassIndex(registry, next), elements[partId]!, drawn.definition)).toMatchObject({ classId, entity: "IfcBuildingElementProxy" });
+  });
+
+  const classesOf = (model: ModelState) => Object.values(model.elements).flatMap((e) => (e.kind === "part" ? [[e.mark, e.classId ?? null]] : []));
+  const landed = (text: string) => withUpgradePolicy(() => true, () => landImport(opts.model, importIfc(text, opts).records)).model;
+
+  it("a tie drawn here and classed as cast in comes back as cast in, in its shape", () => {
+    const bar = (center: readonly number[], size: readonly number[]) => ({ kind: "box", center, size });
+    const tie = {
+      familyName: "Tie", typeName: "300 x 350", category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"], source: { kind: "script", key: "test" },
+      symbol: [{ kind: "polyline", closed: false, points: [[0, 0], [100, 0]] }],
+      geometry: [bar([-150, 0, -225], [10, 10, 350]), bar([150, 0, -225], [10, 10, 350]), bar([0, 0, -55], [290, 10, 10]), bar([0, 0, -395], [290, 10, 10])],
+    };
+    const levelId = Object.values(opts.model.elements).find((e) => e.kind === "level")?.id;
+    let model = opts.model;
+    for (const c of [
+      { type: "place_part", partId: "tie", typeId: "type-tie", partType: tie, levelId, position: { x: 1000, y: 2000 }, offsetMm: 0, mark: "T1" },
+      { type: "set_element_class", elementIds: ["tie"], classId: CAST_IN },
+    ]) {
+      const res = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse(c)));
+      if (!res.ok) throw new Error(res.error.message);
+      model = res.model;
+    }
+    const back = landed(exportIfc({ model, project, timeStamp }).text);
+    expect(classesOf(back)).toEqual([["T1", CAST_IN]]);
+    const id = Object.values(back.elements).find((e) => e.kind === "part")?.id ?? "";
+    const [was, is] = [elementsAabb(model, ["tie"]), elementsAabb(back, [id])];
+    for (const end of ["min", "max"] as const) for (const axis of ["x", "y", "z"] as const) expect(is?.[end][axis]).toBeCloseTo(was?.[end][axis] ?? NaN, 1);
+  });
+
+  it("another program's plate comes in as no cast-in part, and its anchor bolt stays in the linked model", () => {
+    const product = (entity: string, rest: string) => {
+      const t = IfcText.start();
+      t.storey("Level 1", 0);
+      t.product("Level 1", entity, "Anchor", [1000, 2000, 0], t.body([t.extrude(t.rect(20, 20), 400)]), rest, { tag: "T-1" });
+      return t.text();
+    };
+    const plate = landed(product("IFCPLATE", ".SHEET."));
+    expect(classesOf(plate)).toEqual([["T-1", null]]);
+    expect(written(plate)).toMatchObject({ entity: "IfcPlate", predefinedType: "SHEET" });
+    const bolt = product("IFCMECHANICALFASTENER", "$,$,.ANCHORBOLT.");
+    expect(importIfc(bolt, opts).report).toMatchObject({ converted: 0, stayLinked: 1 });
+    expect(classesOf(landed(bolt))).toEqual([]);
   });
 });

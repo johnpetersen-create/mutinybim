@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { asElementId, type BimElement } from "@permitzip/bim-kernel";
-import { controlProblem, unitControlDef, type SequenceControlSetting, type UnitControlDef } from "@permitzip/bim-pack-thermal";
+import { controlNumber, controlProblem, controlText, unitControlDef, type SequenceControlSetting, type UnitControlDef } from "@permitzip/bim-pack-thermal";
 import { findUnit, KINDS, measure, parseMeasure, UnitError, type Measure } from "@permitzip/bim-units";
 import type { ControlPoint } from "../controls/points";
 import { SETTINGS } from "./aliases";
@@ -51,18 +51,32 @@ export function settingProblem(point: Pick<ControlPoint, "purpose" | "setpoint" 
 
 export function unitControlSettings(elements: Elements, unitId: string): readonly SequenceControlSetting[] | null {
   if (!unitFactsOf(elements, unitId)) return null;
-  const out: SequenceControlSetting[] = [];
-  for (const [purpose, { point }] of unitPointsOf(elements, unitId).byPurpose) {
-    const setting = unitControlDef(purpose);
+  // The first point identifies a setting but cannot settle its value. Compare
+  // all points in the setting's own unit before any consumer chooses a control.
+  const settings = new Map<string, Map<string, SequenceControlSetting>>();
+  for (const { point } of unitPointsOf(elements, unitId).points) {
+    const setting = unitControlDef(point.purpose);
     if (!setting) continue;
+    const { id } = setting;
     const recordId = asElementId(String(point.id));
-    if (point.setpoint.trim() === "") {
-      out.push({ id: setting.id, value: null, recordId });
+    const value = point.setpoint.trim() === "" ? null : readSetpoint(point, setting);
+    const problem = typeof value === "string" ? value : value && controlProblem(id, value);
+    const usable = typeof value !== "string" && !problem ? value : null;
+    const key = usable ? String(controlNumber(id, usable)) : problem ?? "";
+    const group = settings.get(id) ?? new Map<string, SequenceControlSetting>();
+    if (!group.has(key)) group.set(key, { id, value: usable, recordId, ...(problem ? { problem } : {}) });
+    settings.set(id, group);
+  }
+  const out: SequenceControlSetting[] = [];
+  for (const group of settings.values()) {
+    const [first, ...others] = group.values();
+    if (!first) continue;
+    if (!others.length) {
+      out.push(first);
       continue;
     }
-    const value = readSetpoint(point, setting);
-    const problem = settingProblem(point);
-    out.push(problem === null && typeof value !== "string" ? { id: setting.id, value, recordId } : { id: setting.id, value: null, problem: problem ?? "", recordId });
+    const labels = [first, ...others].map((s) => s.value ? controlText(s.id, s.value) : s.problem ?? "blank").sort();
+    out.push({ id: first.id, recordId: first.recordId, value: null, problem: `has conflicting settings (${labels.join(", ")})` });
   }
   return out.length > 0 ? out : null;
 }

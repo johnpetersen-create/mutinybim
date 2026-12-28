@@ -275,7 +275,7 @@ export default defineScript({
       viewTopRef: "level_above",
       viewBottom: ft(0),
       viewDepth: ft(0),
-      browserGroup: "Plumbing",
+      browserGroup: "Plumbing / Domestic Water",
       sortOrder: 201,
       detailLevel: "medium",
     });
@@ -285,6 +285,7 @@ export default defineScript({
       // Keep fixture marks and pipe sizes. The pressure report still uses every fixture load.
       hints: { detail: "schematic", pipeLabels: ["size"] },
     });
+    documents.setDiagram(ctx, waterRiser, { discipline: "plumbing", browserGroup: "Plumbing / Domestic Water" });
     const fixtureSchedule = documents.schedule(ctx, {
       name: uniqueViewName("Plumbing Fixture Schedule"),
       category: "plumbing_fixture",

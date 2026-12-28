@@ -31,7 +31,7 @@ export function outfallAuditSpec(model: Pick<ModelState, "elements">, request: C
 
   const o = audit.outfall;
   const fixtureBranches = audit.branches.filter((b) => b.fixtureMark !== null);
-  const fixtureList = fixtureBranches.map((b) => b.fixtureMark!).sort();
+  const fixtureList = fixtureBranches.flatMap((b) => (b.fixtureMark === null ? [] : [b.fixtureMark])).sort();
 
   let lowestInvertMm: number | null = null;
   for (const b of audit.branches) {

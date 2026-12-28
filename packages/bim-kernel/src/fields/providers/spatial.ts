@@ -1,3 +1,6 @@
+import { SPOOL_VALUE_KEY, spoolOfSegment } from "../../qto/spools";
+import { partDisplayName } from "../../part-display-name";
+import { locatingSheets as shownOnSheets } from "../../drawing/sheet-lookup";
 import { ALLOCATION_POLICY_LABELS, allocationPolicyOf } from "../../requirements/policy";
 import { groupIdOf, isOrganized, organizationOf } from "../../organization/model";
 import { BUILTIN_CLASSES } from "../../registry/builtin";
@@ -128,7 +131,7 @@ const inRoom: RelationshipResolver = (el, ctx) => {
 
 // ---------------------------------------------------------------- base fields
 
-const markOf = (el: BimElement): string | null => {
+export const markOf = (el: BimElement): string | null => {
   if ("mark" in el && typeof el.mark === "string") return textOrNull(el.mark);
   if (el.kind === "riser_segment") return textOrNull(el.riserId);
   if (el.kind === "mep_system") return textOrNull(el.name);
@@ -136,10 +139,10 @@ const markOf = (el: BimElement): string | null => {
   return null;
 };
 
-function typeNameOf(elements: Elements, el: BimElement): string | null {
+export function typeNameOf(elements: Elements, el: BimElement, units?: "imperial" | "metric"): string | null {
   if (el.kind === "part") {
     const t = elements[el.typeId];
-    return t?.kind === "part_type" ? textOrNull(t.definition.typeName) : null;
+    return t?.kind === "part_type" ? textOrNull(partDisplayName(t.definition, units)) : null;
   }
   if (el.kind === "wall") return textOrNull(el.wallType);
   if (el.kind === "beam") return textOrNull(el.sectionName);
@@ -160,7 +163,7 @@ function typeMarkOf(elements: Elements, el: BimElement): string | null {
   return t?.kind === "part_type" ? textOrNull(t.definition.typeMark) : null;
 }
 
-function familyOf(elements: Elements, el: BimElement): string | null {
+export function familyOf(elements: Elements, el: BimElement): string | null {
   if (el.kind === "part") {
     const t = elements[el.typeId];
     return t?.kind === "part_type" ? textOrNull(t.definition.familyName) : null;
@@ -182,12 +185,15 @@ function markWriter(registry: Registry, root: ClassId): FieldWriter {
 
 const MOVE_LEVEL = "Move it to another level to change this.";
 const ROOMS = "Worked out from the room it stands in.";
+const SHEETS = "Show it on a plan, or link a detail to it, to change this.";
 
 function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderField[] {
   const out: ProviderField[] = [];
   for (const root of roots) {
     const classes = [root];
     const read = (f: (elements: Elements, el: BimElement) => string | null): FieldReader => (el, ctx) => f(ctx.elements, el);
+    const rootDiscipline = registry.getClass(root)?.discipline;
+    const disciplineOfRoot = rootDiscipline && rootDiscipline !== "general" ? rootDiscipline : null;
     out.push(
       { path: "mark", label: "Mark", classes, valueType: "text", writer: markWriter(registry, root), group: "Identity", read: (el) => markOf(el) },
       {
@@ -202,8 +208,19 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
         read: read((elements, el) => isOrganized(el) ? groupIdOf(organizationOf({ elements, connections: [] }), el) : null),
       },
       { path: "type_mark", label: "Type Mark", classes, valueType: "text", writer: locked("Edit the part type to change its Type Mark."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(typeMarkOf) },
-      { path: "type_name", label: "Type", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(typeNameOf) },
+      { path: "type_name", label: "Type", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: (el, ctx) => typeNameOf(ctx.elements, el, ctx.unitSystem) },
       { path: "family", label: "Family", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(familyOf) },
+      {
+        path: "level_id",
+        label: "Level ID",
+        classes,
+        valueType: "element",
+        writer: locked(MOVE_LEVEL),
+        deps: { elementKinds: ["level", "wall", "run_segment", "run_fitting"] },
+        group: "Location",
+        description: "The level’s stable ID. A schedule filtered by this field follows a level rename.",
+        read: read((els, el) => levelOf(els, el)?.id ?? null),
+      },
       { path: "level", label: "Level", classes, valueType: "text", writer: locked(MOVE_LEVEL), deps: { elementKinds: ["level"] }, group: "Location", read: read((els, el) => textOrNull(levelOf(els, el)?.name)) },
       {
         path: "room",
@@ -217,6 +234,17 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
           const r = roomOf(els, el);
           return r ? roomText(r) : null;
         }),
+      },
+      {
+        path: "sheet",
+        label: "Sheet",
+        classes,
+        valueType: "text",
+        writer: locked(SHEETS),
+        deps: { elementKinds: ["sheet", "view", "viewport", "level", "organization"] },
+        group: "Location",
+        description: "The first sheet that locates it: a plan that shows it, a detail linked to it. Its own discipline's sheets first. Sections and 3D views show everything, so they don't count.",
+        read: read((els, el) => shownOnSheets(els, el, disciplineOfRoot)[0]?.number ?? null),
       },
       { path: "count", label: "Count", classes, valueType: "quantity", kind: "count", unit: "ea", aggregation: "sum", writer: locked("Each row counts once."), group: "Quantities", read: () => 1 },
     );
@@ -411,6 +439,15 @@ const runBaseFields: ProviderField[] = [
     writer: command("resize_run", "profile"),
     group: "Dimensions",
     read: (el) => (el.kind === "run_segment" ? textOrNull(sizeLabel(el.size)) : null),
+  },
+  {
+    path: SPOOL_VALUE_KEY,
+    label: "Spool number",
+    classes: PIPE_CLASS,
+    valueType: "text",
+    writer: locked("Assign segments together with routes.makeSpools."),
+    group: "Identity",
+    read: (el) => (el.kind === "run_segment" && el.domain === "pipe" ? spoolOfSegment(el) : null),
   },
   {
     path: "material",

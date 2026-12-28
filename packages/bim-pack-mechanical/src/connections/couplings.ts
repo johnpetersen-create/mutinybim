@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   componentBeyond,
+  connectorRoleOf,
   declaredConnectorDemand,
   elementsOfKind,
   linkDesign,
@@ -347,7 +348,8 @@ function findSupplyOutletInTree(elements: Elements, order: readonly Node[], excl
     if (p?.kind !== "part") continue;
     const def = partDefOf(elements, p);
     const c = def ? connectorDefOf(def, m.slice(hash + 1)) : null;
-    if (c && c.domain === "pipe" && c.flowDirection === "out") return m;
+    // A valve outlet points downstream but does not supply the circuit.
+    if (c?.domain === "pipe" && c.flowDirection === "out" && connectorRoleOf(elements, p, c.id) === "source") return m;
   }
   return null;
 }
@@ -499,6 +501,8 @@ function sumComponentHydronicGpm(
     if (!cDef || cDef.domain !== "pipe" || cDef.flowDirection === "out") continue;
     trackRead(p.id);
     trackRead(p.typeId);
+    // Through-flow on a valve or pump is not an additional downstream demand.
+    if (connectorRoleOf(elements, p, cId) !== "load") continue;
     if (isAirHydronicCoupler(elements, p)) {
       total += coilConnectorGpm(elements, p, cId, outletSystemKind);
     } else {
@@ -532,6 +536,13 @@ function carryHydronicPlantLoads({ elements, tree, systemKind, neighbours, own, 
     if (!def) continue;
     const conn = connectorDefOf(def, connId);
     if (!conn || conn.domain !== "pipe" || conn.flowDirection === "out") continue;
+
+    // Parallel inlets on one return tree share the same supply circuit. Its total
+    // says nothing about each leg's share. Leave those loads to their own ports.
+    if (isHydronicReturnKind(conn.systemKind) && conn.flowDirection === "in" && def.connectors.some(other =>
+      other.id !== connId && other.domain === "pipe" && other.systemKind === conn.systemKind &&
+      other.flowDirection === "in" && part.links?.[other.id] && tree.parent.has(partNode(part.id, other.id)),
+    )) continue;
 
     // Find coupled hydronic supply outlets on a DIFFERENT system (e.g. HX secondary or chiller evaporator)
     const outlets = def.connectors.filter(

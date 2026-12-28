@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { z } from "zod";
 import { canonicalize, reviewSourceIntake, sha256HexOf, sourceAliasKey, type SourceIntakeReview } from "@permitzip/bim-kernel/received-files";
 import { hashBytes, osCode, probeCandidate, readBounded, readManifest, readPin, SourceIntakeError,
   SourceReadBudget, SourceReadBudgetError, withinOrSame, type Manifest, type Mount, type SourceReadLimits } from "./source-intake-probe";
@@ -27,6 +28,26 @@ type EntryBody = {
   readonly removals: readonly string[];
   readonly reverses?: string;
 };
+const pin = { path: z.string(), sha256: z.string() };
+const entryBodySchema: z.ZodType<EntryBody> = z.looseObject({
+  kind: z.enum(["apply", "undo"]),
+  ordinal: z.number(),
+  parent: z.string().nullable(),
+  projectId: z.string(),
+  approvedPlan: z.string(),
+  bindings: z.array(z.looseObject({
+    id: z.string(), root: z.string(), candidateId: z.string(),
+    sentinel: z.looseObject(pin), files: z.array(z.looseObject({ id: z.string(), ...pin })),
+  })),
+  additions: z.array(z.looseObject({
+    id: z.string(), mountId: z.string(), fileId: z.string(), destination: z.string(), transfer: z.enum(["copy", "link"]), sha256: z.string(),
+    original: z.looseObject({ root: z.string(), path: z.string() }),
+  })),
+  removals: z.array(z.string()),
+  reverses: z.string().exactOptional(),
+});
+/** The fields the fingerprint and order checks read, before the rest of a receipt is trusted. */
+const receiptSchema = z.looseObject({ receipt: z.unknown(), projectId: z.unknown(), ordinal: z.unknown(), parent: z.unknown() });
 type Entry = EntryBody & { readonly receipt: string };
 type ActiveAlias = { readonly row: Alias; readonly receipt: string };
 interface Ledger {
@@ -60,23 +81,31 @@ async function subdirectory(store: string, name: "receipts" | "objects", create 
   return child;
 }
 
+/** A store folder, made when it isn't there yet. */
+async function privateFolder(store: string, name: "receipts" | "objects"): Promise<string> {
+  return await subdirectory(store, name, true) ?? fail("The private source intake folder disappeared while it was being written.");
+}
+
 async function readLedger(store: string, projectId: string, budget?: SourceReadBudget): Promise<Ledger> {
   const aliases = new Map<string, ActiveAlias>();
   const bindings = new Map<string, Binding>();
   const directory = await subdirectory(store, "receipts");
-  const names = directory ? (await readdir(directory)).filter((name) => /^[0-9]{6}\.json$/.test(name)).sort() : [];
+  if (!directory) return { entries: [], aliases, bindings, head: null };
+  const names = (await readdir(directory)).filter((name) => /^[0-9]{6}\.json$/.test(name)).sort();
   if (names.length >= MAX_LEDGER_ENTRIES) return fail("This local receipt history reached its review limit.");
   const entries: Entry[] = [];
   let head: string | null = null;
   for (const [i, name] of names.entries()) {
-    const file = path.join(directory!, name);
+    const file = path.join(directory, name);
     if (name !== sequenceName(i + 1) || !(await lstat(file)).isFile()) return fail("The private receipt history is incomplete.");
     try {
-      const { receipt, ...body } = JSON.parse((await readBounded(file, MAX_RECEIPT_BYTES, budget)).toString("utf8")) as Entry;
-      if (body.projectId !== projectId) return fail("This private receipt store belongs to a different project.");
-      if (body.ordinal !== i + 1 || body.parent !== head || receipt !== digest("source-intake-receipt-v1", body)) {
+      const saved: unknown = JSON.parse((await readBounded(file, MAX_RECEIPT_BYTES, budget)).toString("utf8"));
+      const { receipt, ...stored } = receiptSchema.parse(saved);
+      if (stored.projectId !== projectId) return fail("This private receipt store belongs to a different project.");
+      if (stored.ordinal !== i + 1 || stored.parent !== head || typeof receipt !== "string" || receipt !== digest("source-intake-receipt-v1", stored)) {
         return fail("The private receipt history does not match its saved fingerprints.");
       }
+      const body = entryBodySchema.parse(stored);
       for (const binding of body.bindings) bindings.set(binding.id, binding);
       for (const remove of body.removals) aliases.delete(remove);
       for (const row of body.additions) {
@@ -97,7 +126,7 @@ async function readLedger(store: string, projectId: string, budget?: SourceReadB
 /** Publish a complete event once. The sequence slot is the compare-and-set. */
 async function append(store: string, body: EntryBody): Promise<string> {
   const receipt = digest("source-intake-receipt-v1", body);
-  const directory = (await subdirectory(store, "receipts", true))!;
+  const directory = await privateFolder(store, "receipts");
   const temp = path.join(directory, `.${randomUUID()}.tmp`);
   const target = path.join(directory, sequenceName(body.ordinal));
   const bytes = Buffer.from(JSON.stringify({ ...body, receipt }) + "\n");
@@ -170,7 +199,8 @@ async function prepare(manifest: Manifest, store: string, ledger: Ledger, budget
   const changes = [];
   for (const mount of review.mounts) {
     if (!mount.candidateId) continue;
-    const binding = proofs.get(`${mount.id}/${mount.candidateId}`)!;
+    const binding = proofs.get(`${mount.id}/${mount.candidateId}`);
+    if (!binding) return fail("A reviewed source folder has no saved proof. Preview the batch again.");
     verified.set(mount.id, binding);
     if (canonicalize(binding) !== canonicalize(ledger.bindings.get(mount.id) ?? null)) changes.push(binding);
   }
@@ -204,8 +234,9 @@ async function prepareAliasFiles(review: SourceIntakeReview, verified: ReadonlyM
       }
     }
     for (const row of ready) {
-      const binding = verified.get(row.mountId)!;
-      const file = binding.files.find(({ id }) => id === row.fileId)!;
+      const binding = verified.get(row.mountId);
+      const file = binding?.files.find(({ id }) => id === row.fileId);
+      if (!binding || !file) return fail("A reviewed file is no longer in its source folder's list. Preview the batch again.");
       additions.push({ id: row.id, mountId: row.mountId, fileId: row.fileId, destination: row.destination, transfer: row.transfer,
         sha256: file.sha256, original: { root: binding.root, path: file.path } });
     }
@@ -218,7 +249,7 @@ async function prepareAliasFiles(review: SourceIntakeReview, verified: ReadonlyM
 
 async function saveCopies(store: string, projectId: string, copies: ReadonlyMap<string, Buffer>) {
   if (!copies.size) return;
-  const directory = (await subdirectory(store, "objects", true))!;
+  const directory = await privateFolder(store, "objects");
   const { localStoreProjectFile } = await import("@permitzip/bim-mcp-packs/drawings/local-files");
   const localStore = localStoreProjectFile(directory);
   for (const [sha, bytes] of copies) {
@@ -285,13 +316,16 @@ async function executeLocalSourceIntake(action: string, manifestFile: string, op
     const reverses = options.get("receipt");
     const event = ledger.entries.find(({ receipt, kind }) => receipt === reverses && kind === "apply");
     if (!event) return fail("Choose an existing apply receipt from source history.");
-    const rows = event.additions.map(({ destination }) => ({
-      destination, status: ledger.aliases.get(sourceAliasKey(destination)!)?.receipt === reverses ? "ready" : "no-longer-current",
-    }));
+    const rows = event.additions.map(({ destination }) => {
+      const key = sourceAliasKey(destination);
+      const current = key === undefined ? undefined : ledger.aliases.get(key);
+      return { destination, status: current?.receipt === reverses ? "ready" : "no-longer-current" };
+    });
     const approval = digest("source-intake-undo-v1", { store, projectId: manifest.projectId, head: ledger.head, reverses, rows });
     if (action === "undo-preview") return { status: "undo-preview", reverses, rows, approval };
     confirm(options.get("approve-digest"), approval);
-    const removals = rows.filter(({ status }) => status === "ready").map(({ destination }) => sourceAliasKey(destination)!);
+    const removals = rows.filter(({ status }) => status === "ready")
+      .map(({ destination }) => sourceAliasKey(destination) ?? fail("A saved alias has a name that can't be read."));
     if (!removals.length) return fail("None of this receipt's aliases are still current.");
     const receipt = await append(store, { ordinal, parent: ledger.head, projectId: manifest.projectId, kind: "undo",
       reverses: event.receipt, approvedPlan: approval, bindings: [], additions: [], removals });

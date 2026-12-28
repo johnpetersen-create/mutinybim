@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { diagramSelectionIndex, evaluateDiagram, unitSystemOf, type DiagramNodeBox, type DiagramTextBox, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
+import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { Button } from '../../ui/button'
 import type { SubmitCommand } from '../views-sheets/types'
 import { pinCommand, resetTextCommand, textLeaderCommand, textOffsetCommand } from './diagram-commands'
@@ -231,7 +232,7 @@ export function DiagramLayer(props: Props) {
 
 function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selectedIds, canEdit, blockedReason, submit, onSelect, hint }: Props) {
   const units = unitSystemOf(model)
-  const evaluation = useMemo(() => evaluateDiagram(model.elements, view, units), [model.elements, view, units])
+  const evaluation = useMemo(() => withModelStatePacks(model, () => evaluateDiagram(model.elements, view, units)), [model, view, units])
   const [drag, setDrag] = useState<Drag | null>(null)
   const [hover, setHover] = useState<number | null>(null)
   const [hoverText, setHoverText] = useState<string | null>(null)
@@ -407,17 +408,16 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
   if (!evaluation) return null
   // Bigger boxes first, so a node's own target sits over the bus of what feeds it (and a run over the floor it crosses).
   const boxes = evaluation.boxes.map((b, i) => ({ b, i })).sort((x, y) => (y.b.max.x - y.b.min.x) * (y.b.max.y - y.b.min.y) - (x.b.max.x - x.b.min.x) * (x.b.max.y - x.b.min.y) || x.i - y.i)
-  const paperRects = boxes.map(({ b }) => rectOf(b, toPaper))
+    .map(({ b, i }) => ({ b, i, paper: rectOf(b, toPaper) }))
   const warned = new Set(evaluation.warnings.map((w) => w.elementId))
   // Keep every node, standalone, moved, and selected-owner label directly draggable in one gesture, while letting an unselected run take clicks before its own unmoved callout label.
   const isUnselectedOwnRunCallout = (t: DiagramTextBox) => {
     if (t.elementId === null || t.moved) return false
     const ownerId = t.elementId
     const tr = rectOf(t, toPaper)
-    return boxes.some(({ b, i }, idx) => {
+    return boxes.some(({ b, i, paper: br }) => {
       if (!b.pipe || lit.has(i)) return false
       if (b.elementId !== ownerId && !b.pipe.elementIds.includes(ownerId)) return false
-      const br = paperRects[idx]!
       const cx = br.x + br.w / 2
       const cy = br.y + br.h / 2
       return cx >= tr.x - 0.5 && cx <= tr.x + tr.w + 0.5 && cy >= tr.y - 0.5 && cy <= tr.y + tr.h + 0.5
@@ -613,8 +613,7 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
 
   return (
     <g data-testid="diagram-layer" data-diagram-kind={evaluation.kind}>
-      {boxes.map(({ b, i }, idx) => {
-        const r = paperRects[idx]!
+      {boxes.map(({ b, i, paper: r }, idx) => {
         const pipe = b.pipe !== undefined
         // Clamp the 1 mm click halo against adjacent sibling nodes so stacked targets never overlap each other.
         let padL = pipe ? 0 : 1
@@ -623,8 +622,9 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
         let padB = pipe ? 0 : 1
         if (!pipe) {
           for (let j = 0; j < boxes.length; j++) {
-            if (j === idx || boxes[j]!.b.pipe !== undefined) continue
-            const o = paperRects[j]!
+            const other = boxes[j]
+            if (!other || j === idx || other.b.pipe !== undefined) continue
+            const o = other.paper
             if (o.x < r.x + r.w && r.x < o.x + o.w) {
               if (o.y + o.h <= r.y) padT = Math.min(padT, Math.max(0, (r.y - (o.y + o.h)) / 2))
               if (r.y + r.h <= o.y) padB = Math.min(padB, Math.max(0, (o.y - (r.y + r.h)) / 2))

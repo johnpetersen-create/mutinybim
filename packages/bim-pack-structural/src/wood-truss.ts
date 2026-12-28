@@ -15,6 +15,8 @@ import { z } from "zod";
  */
 
 export const WOOD_TRUSS_CLASS = "struct.wood_truss";
+/** A truss of cold-formed steel C-sections, entered from its shop drawing the same way. */
+export const CFS_TRUSS_CLASS = "struct.cfs_truss";
 export const WOOD_TRUSS_MAX_PLIES = 6;
 
 const finite = z.number().finite();
@@ -32,12 +34,20 @@ const memberSchema = {
   depthMm: positive,
   /** Species and grade as the drawing gives them ("SP No.2"). */
   grade: z.string().trim().min(1).max(80).optional(),
+  /** Steel trusses: the C-section's flange across the truss, its steel and its lip. */
+  steel: z.strictObject({ flangeMm: positive, thicknessMm: positive, lipMm: finite.nonnegative() }).optional(),
 };
 const endCut = z.enum(["plumb", "square"]);
+
+/** The load cases a supplier's reactions are given in, by the names the gravity load path uses. */
+export const TRUSS_REACTION_CASES = ["dead", "floor_live", "roof_live", "snow", "wind_down", "wind_up"] as const;
+export type TrussReactionCase = (typeof TRUSS_REACTION_CASES)[number];
 
 export const woodTrussDataSchema = z.looseObject({
   schema: z.literal(1),
   mark: z.string().trim().min(1).max(48),
+  /** Left out for wood. */
+  material: z.literal("steel").optional(),
   /** The named shape it was made from, or "explicit". */
   configuration: z.string().trim().min(1).max(40),
   plies: z.number().int().min(1).max(WOOD_TRUSS_MAX_PLIES),
@@ -67,13 +77,18 @@ export const woodTrussDataSchema = z.looseObject({
     fromMm: finite, widthMm: positive, elevationMm: finite,
     support: z.string().trim().min(1).max(80).optional(),
     downN: finite.nonnegative().optional(), upliftN: finite.nonnegative().optional(), horizontalN: finite.nonnegative().optional(),
+    /**
+     * The supplier's reactions one load case at a time, unfactored and uncombined: down positive, lifting negative;
+     * horizontal positive along the truss's x. `downN` and `upliftN` stay the largest of the supplier's combinations.
+     */
+    cases: z.array(z.looseObject({ case: z.enum(TRUSS_REACTION_CASES), verticalN: finite, horizontalN: finite.optional() })).max(6).optional(),
   })).min(1).max(8),
   designLoads: z.looseObject({
     topLivePa: finite.nonnegative().optional(), topSnowPa: finite.nonnegative().optional(), topDeadPa: finite.nonnegative().optional(),
     bottomLivePa: finite.nonnegative().optional(), bottomDeadPa: finite.nonnegative().optional(),
     windMps: finite.nonnegative().optional(), notes: z.string().trim().min(1).max(400).optional(),
   }).optional(),
-  supplier: z.looseObject({ name: words.optional(), job: words.optional(), drawing: words.optional() }).optional(),
+  supplier: z.looseObject({ name: words.optional(), job: words.optional(), drawing: words.optional(), revision: words.optional(), date: words.optional() }).optional(),
   /** Where the reactions and loads were read. */
   source: words.optional(),
   /** How many the supplier ships of this mark. */

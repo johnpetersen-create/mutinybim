@@ -56,6 +56,20 @@ async function run(body: Parameters<typeof defineScript>[0]["run"]): Promise<str
 const source = (reads: string, body: string) =>
   ['import { defineScript, documents, drafting } from "@permitzip/bim-script";', `export default defineScript({ kind: "layout", reads: ${reads}, parameters: {}, run(ctx) {`, body, "} });", ""].join("\n");
 
+test("documents.updateKeynoteList refuses blank descriptions but can remove the row explicitly", async () => {
+  const update = (remove: boolean) => run((ctx) => {
+    const sheet = documents.sheet(ctx, { number: "G-100", name: "Plan notes" });
+    const notes = documents.keynoteList(ctx, sheet, { x: units.mm(10), y: units.mm(10) }, {
+      keynotes: [{ key: "G1", text: "Verify access." }],
+    });
+    documents.updateKeynoteList(ctx, notes, remove
+      ? { removeKeynotes: ["G1"] }
+      : { keynoteReplace: [{ key: "G1", replace: [{ old: "Verify access.", new: "" }] }] });
+  });
+  expect(await update(false)).toMatch(/Keynote "G1".*blank/);
+  expect(await update(true)).toBe("edits");
+});
+
 describe("documents.inspectSheet reports the title block a sheet prints with", () => {
   it("a custom title block's name, not the built-in one the sheet still stores; built-in sheets stay as they were", async () => {
     let custom: SheetSummary | null = null;

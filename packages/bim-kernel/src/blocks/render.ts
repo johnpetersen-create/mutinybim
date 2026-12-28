@@ -1,3 +1,5 @@
+import { UNITS } from "@permitzip/bim-units";
+import { displayProfileOf, unitSystemOf } from "../display-units";
 import { documentIndex } from "../commands/views";
 import type { DrawingItem } from "../documents";
 import { fieldProviderRegistry } from "../fields/providers";
@@ -11,7 +13,7 @@ import { isLiveElement } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { renderCalcBlock, type CalcBlockContext } from "./calc-block";
 import { BLOCK_DEPENDENCY_POINT } from "./dependency-point";
-import { renderTableBlock, type BlockTableModel } from "./table-block";
+import { renderTableBlockWithRecords, type BlockTableModel, type RecordSetRenderer } from "./table-block";
 import type { BlockFreshness, BlockSnapshot, FieldBlockSpec, RenderedBlock } from "./types";
 
 /**
@@ -167,9 +169,9 @@ function fallbackPaths(parts: readonly TemplatePart[], out: Set<string>): Set<st
  * Render a block against a model, deterministically: the same elements give
  * the same text, unresolved list and dependencies, in the same order.
  */
-export function renderFieldBlock(model: BlockTableModel, spec: FieldBlockSpec, opts: BlockRenderOptions = {}): RenderedBlock {
+export function renderFieldBlockWithRecords(renderRecordSetTable: RecordSetRenderer, model: BlockTableModel, spec: FieldBlockSpec, opts: BlockRenderOptions = {}): RenderedBlock {
   if (spec.calc) return renderCalcBlock(model, spec.calc, spec.subjectId, opts.calc);
-  if (spec.table) return renderTableBlock(model, spec.table);
+  if (spec.table) return renderTableBlockWithRecords(renderRecordSetTable, model, spec.table);
   return renderTokens(model, spec, opts, {});
 }
 
@@ -184,7 +186,7 @@ function renderTokens(model: BlockTableModel, spec: Pick<FieldBlockSpec, "templa
     ...(typeof model.settings?.connectorToleranceMm === "number" ? { connectorToleranceMm: model.settings.connectorToleranceMm } : {}),
   };
   const registry = opts.registry ?? fieldProviderRegistry();
-  const fieldOpts: FieldOptions = opts.rules === undefined ? {} : { rules: opts.rules };
+  const fieldOpts: FieldOptions = { unitSystem: unitSystemOf(model), ...(opts.rules === undefined ? {} : { rules: opts.rules }) };
   const deps = new Set<ElementId>();
   const unresolved: string[] = [];
   const hopTargets = new Map<string, ElementId | null>();
@@ -206,6 +208,13 @@ function renderTokens(model: BlockTableModel, spec: Pick<FieldBlockSpec, "templa
       // Kept when it is gone too: the text changes again if it comes back.
       deps.add(id);
       rest = dot < 0 ? "name" : path.slice(dot + 1);
+    } else if (first === "units" && dot > 0 && !hop) {
+      // An optional comparison such as "10 m²[ (107.6 {units.ft2|})]"
+      // prints only if the display profile actually uses that unit. Explicit
+      // refs and registered hops still take precedence over model fields.
+      const code = path.slice(dot + 1);
+      const choice = Object.values(displayProfileOf(model).kinds).find((entry) => entry?.unit === code);
+      return choice ? UNITS[choice.unit].symbol : "";
     } else if (hop) {
       if (!hopTargets.has(hop.id)) hopTargets.set(hop.id, hop.target(model, spec.subjectId, fieldOpts));
       id = hopTargets.get(hop.id) ?? null;

@@ -7,6 +7,7 @@ import { formatMoney, money } from '@permitzip/bim-units'
 import {
   auditPricingIntegrity,
   capturePricingBaseline,
+  phasesWithWork,
   type BidLevelingComparison,
   type ModelState,
   type PricedTakeoff,
@@ -47,6 +48,8 @@ type CompareState =
   | { readonly kind: 'ready'; readonly readables: readonly ReadablePriceBook[] }
 
 const NOT_PRICED = '__not_priced__'
+const ALL_PHASES = '__all_phases__'
+const phaseOption = (id: string) => `phase:${id}`
 
 function stageName(model: ModelState, stageId: string | null): string {
   if (stageId === null) return 'No stage'
@@ -80,6 +83,15 @@ export function PriceWith({
   const [picked, setPicked] = useState<Picked>({ kind: 'none' })
   const [compare, setCompare] = useState<CompareState>({ kind: 'closed' })
   const [baseline, setBaseline] = useState<PricingBaseline | null>(null)
+  const [pickedPhase, setPickedPhase] = useState(ALL_PHASES)
+  const phases = useMemo(() => (model ? phasesWithWork(model) : []), [model])
+  // A phase deleted while it was picked goes back to all of them.
+  const phaseId = phases.find((p) => phaseOption(p.id) === pickedPhase)?.id
+  const pickPhase = useCallback((id: string) => {
+    setPickedPhase(id)
+    // A pinned total covers the phase it was pinned for.
+    setBaseline(null)
+  }, [])
   const retryBooks = useCallback(() => setAttempt((a) => a + 1), [])
 
   useEffect(() => {
@@ -130,25 +142,25 @@ export function PriceWith({
   const priced = useMemo((): { ok: true; value: PricedTakeoff } | { ok: false; message: string } | null => {
     if (picked.kind !== 'ready' || !model) return null
     try {
-      return { ok: true, value: priceWithBook(model, picked.readable) }
+      return { ok: true, value: priceWithBook(model, picked.readable, phaseId) }
     } catch (err) {
       console.error('[PriceWith] pricing the takeoff failed', err)
       return { ok: false, message: err instanceof Error ? err.message : 'The takeoff could not be priced.' }
     }
-  }, [picked, model])
+  }, [picked, model, phaseId])
 
   const leveling = useMemo((): BidLevelingComparison | null => {
     if (compare.kind !== 'ready' || !model) return null
     try {
-      return comparePriceBooks(model, compare.readables, compare.readables[0]?.book.id)
+      return comparePriceBooks(model, compare.readables, compare.readables[0]?.book.id, phaseId)
     } catch (err) {
       console.error('[PriceWith] comparing price books failed', err)
       return null
     }
-  }, [compare, model])
+  }, [compare, model, phaseId])
 
   const integrityAudit = useMemo((): PricingIntegrityAudit | null => {
-    if (!baseline || !model) return null
+    if (!baseline || !model || baseline.phaseId !== phaseId) return null
     try {
       if (picked.kind === 'ready') {
         const source = priceBookCostSource(picked.readable)
@@ -159,7 +171,7 @@ export function PriceWith({
       console.error('[PriceWith] pricing integrity audit failed', err)
       return null
     }
-  }, [baseline, model, picked])
+  }, [baseline, model, picked, phaseId])
 
   const pinBaseline = useCallback(() => {
     if (!model || !priced?.ok) return
@@ -211,6 +223,23 @@ export function PriceWith({
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {phases.length >= 2 && (
+              <Select value={phaseId === undefined ? ALL_PHASES : pickedPhase} onValueChange={pickPhase}>
+                <SelectTrigger className="w-56" aria-label="Phase to price" data-testid="price-with-phase">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value={ALL_PHASES}>All phases after Existing</SelectItem>
+                    {phases.map((p) => (
+                      <SelectItem key={p.id} value={phaseOption(p.id)}>
+                        {p.name} only
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
             {books.books.length >= 2 && (
               <Button size="sm" variant={compare.kind !== 'closed' ? 'secondary' : 'outline'} onClick={toggleCompare} data-testid="price-with-compare-bids">
                 <GitCompare className="mr-1.5 size-3.5" aria-hidden />
@@ -220,7 +249,7 @@ export function PriceWith({
             {picked.kind === 'ready' && priced?.ok && (
               <Button size="sm" variant="outline" onClick={pinBaseline} data-testid="price-with-pin-baseline">
                 <ShieldCheck className="mr-1.5 size-3.5" aria-hidden />
-                {baseline ? 'Refresh pricing baseline' : 'Pin pricing baseline'}
+                {baseline && baseline.phaseId === phaseId ? 'Refresh pricing baseline' : 'Pin pricing baseline'}
               </Button>
             )}
           </>
@@ -366,8 +395,11 @@ export function BidLevelingTable({ comparison, model }: { readonly comparison: B
         </TableHeader>
         <TableBody>
           {comparison.lines.map((line) => (
-            <TableRow key={`${line.system}-${line.code}-${line.stageId ?? ''}-${line.measure}`}>
-              <TableCell className="font-medium">{line.code}</TableCell>
+            <TableRow key={`${line.work ?? ''}-${line.system}-${line.code}-${line.stageId ?? ''}-${line.measure}`}>
+              <TableCell className="font-medium">
+                <div>{line.code}</div>
+                {line.work && <div className="text-[11px] font-normal text-muted-foreground">Demolition</div>}
+              </TableCell>
               <TableCell>{model ? stageName(model, line.stageId) : (line.stageId ?? 'No stage')}</TableCell>
               <TableCell className="text-right tabular-nums">
                 {qty(line.quantity)} {line.per}
@@ -468,14 +500,26 @@ export function PricedTwiceNotice({ items }: { readonly items: PricedTakeoff['pr
   )
 }
 
-function PricedTable({ model, readable, priced }: { readonly model: ModelState; readonly readable: ReadablePriceBook; readonly priced: PricedTakeoff }) {
+/** Elements built and demolished in one phase count both ways; often they were there before the job and nobody said so. Null when none. */
+export function TemporaryWorkNotice({ temporary }: { readonly temporary: PricedTakeoff['temporary'] }) {
+  if (!temporary) return null
+  return (
+    <Alert data-testid="price-with-temporary">
+      <AlertTriangle className="size-4" aria-hidden />
+      <AlertTitle>Some elements are built and demolished in the same phase</AlertTitle>
+      <AlertDescription className="text-xs">{temporary.message}</AlertDescription>
+    </Alert>
+  )
+}
+
+export function PricedTable({ model, readable, priced }: { readonly model: ModelState; readonly readable: ReadablePriceBook; readonly priced: PricedTakeoff }) {
   const { book } = readable
   const owner = book.owner.name ?? 'another company'
   const whose = `${book.name}, ${owner}'s ${PRICE_BOOK_BASIS_LABELS[book.basis].toLowerCase()} as of ${book.effectiveDate}`
   const fmt = (minor: number) => formatMoney(money(minor, book.currency))
   const hasBreakdown = priced.breakdownTotals !== undefined
 
-  if (priced.lines.length === 0 && priced.noRate.length === 0 && priced.unpriced.length === 0) {
+  if (priced.lines.length === 0 && priced.noRate.length === 0 && priced.unpriced.length === 0 && !priced.existing) {
     return <p className="text-sm text-muted-foreground">Nothing in this model has a cost code from {book.name}&apos;s code lists yet. Set cost codes on types or elements, then price again.</p>
   }
 
@@ -483,6 +527,7 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
     <div className="flex flex-col gap-2">
       <BreakdownGapsNotice gaps={priced.breakdownGaps} />
       <PricedTwiceNotice items={priced.pricedTwice} />
+      <TemporaryWorkNotice temporary={priced.temporary} />
       {priced.breakdownTotals && (
         <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/30 p-2 text-xs sm:grid-cols-6" data-testid="price-with-breakdown-summary">
           <div>
@@ -529,6 +574,7 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
             <TableRow key={l.takeoffKey} data-testid="price-with-line">
               <TableCell className="font-medium" title={l.description}>
                 <div>{l.code}</div>
+                {l.work && <div className="text-[11px] font-normal text-muted-foreground">Demolition</div>}
                 {l.description && <div className="text-[11px] font-normal text-muted-foreground">{l.description}</div>}
               </TableCell>
               <TableCell>{stageName(model, l.stageId)}</TableCell>
@@ -548,26 +594,44 @@ function PricedTable({ model, readable, priced }: { readonly model: ModelState; 
             </TableRow>
           ))}
           {priced.noRate.map((l) => (
-            <TableRow key={`no-rate-${l.system}-${l.code}-${l.stageId ?? ''}`} data-testid="price-with-no-price">
-              <TableCell className="font-medium">{l.code}</TableCell>
+            <TableRow key={`no-rate-${l.work ?? ''}-${l.system}-${l.code}-${l.stageId ?? ''}`} data-testid="price-with-no-price">
+              <TableCell className="font-medium">
+                <div>{l.code}</div>
+                {l.work && <div className="text-[11px] font-normal text-muted-foreground">Demolition</div>}
+              </TableCell>
               <TableCell>{stageName(model, l.stageId)}</TableCell>
               <TableCell className="text-right text-muted-foreground">
                 {l.elementCount} element{l.elementCount === 1 ? '' : 's'}
               </TableCell>
               <TableCell colSpan={hasBreakdown ? 4 : 2} className="text-right text-muted-foreground">
-                No price: {book.name} has no rate for {l.code}
+                No price: {book.name} has no {l.work ? 'demolition rate' : 'rate'} for {l.code}
               </TableCell>
             </TableRow>
           ))}
           {priced.unpriced.map((u) => (
             <TableRow key={`unpriced-${u.takeoffKey}`} data-testid="price-with-no-price">
-              <TableCell className="font-medium">{u.code ?? u.groupLabel}</TableCell>
+              <TableCell className="font-medium">
+                <div>{u.code ?? u.groupLabel}</div>
+                {u.work && <div className="text-[11px] font-normal text-muted-foreground">Demolition</div>}
+              </TableCell>
               <TableCell>{u.stageId !== undefined ? stageName(model, u.stageId) : ''}</TableCell>
               <TableCell className="text-right text-muted-foreground">
                 {u.elementCount !== undefined ? `${u.elementCount} element${u.elementCount === 1 ? '' : 's'}` : u.measure.replace(/^qto\./, '').replace(/_/g, ' ')}
               </TableCell>
               <TableCell colSpan={hasBreakdown ? 4 : 2} className="text-right text-muted-foreground">
                 No price: {u.reason}
+              </TableCell>
+            </TableRow>
+          ))}
+          {priced.existing?.map((l) => (
+            <TableRow key={`existing-${l.system}-${l.code}`} data-testid="price-with-existing">
+              <TableCell className="font-medium">{l.system === 'class' ? l.groupLabel : l.code}</TableCell>
+              <TableCell />
+              <TableCell className="text-right text-muted-foreground">
+                {l.elementCount} element{l.elementCount === 1 ? '' : 's'}
+              </TableCell>
+              <TableCell colSpan={hasBreakdown ? 4 : 2} className="text-right text-muted-foreground">
+                Existing, stays: not part of the work
               </TableCell>
             </TableRow>
           ))}

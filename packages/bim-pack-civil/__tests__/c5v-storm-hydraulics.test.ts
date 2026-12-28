@@ -12,6 +12,7 @@
  *   underground chamber routing (attenuation + volume conservation), HEC-14 riprap
  *   apron sizing, detention calc plugin, and EPA SWMM 5 `.inp` adapter export.
  */
+import { runInNewContext } from "node:vm";
 import { runPackLint } from "@permitzip/bim-pack";
 import { isCalcUnit, type CalcContext } from "@permitzip/bim-pack/runtime";
 import {
@@ -267,6 +268,11 @@ describe("hec22: partial flow, multi-branch backwater HGL/EGL, profile series, a
     expect(hglOnly).toHaveLength(1);
     expect(hglOnly[0]).toMatchObject({ label: "10-YR HGL", style: "dashed", pen: "medium" });
     expect(hglOnly[0]!.points.length).toBeGreaterThanOrEqual(4);
+
+    expect(stormProfileHydraulicSeries(res, Object.fromEntries(stations), { returnPeriodYr: 10 })).toEqual(hglOnly);
+    const otherRealm = runInNewContext("new Map(stations)", { stations });
+    expect(stormProfileHydraulicSeries(res, otherRealm, { returnPeriodYr: 10 })).toEqual(hglOnly);
+    expect(stormProfileHydraulicSeries(res, Object.create(Object.fromEntries(stations)))).toEqual([]);
 
     const withEgl = stormProfileHydraulicSeries(res, stations, { returnPeriodYr: 10, includeEgl: true });
     expect(withEgl).toHaveLength(2);

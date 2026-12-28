@@ -67,7 +67,17 @@ export type NecClause =
   | "dedicated_space"
   | "dedicated_space_ceiling"
   | "ignitable_material"
-  | "interrupting_rating";
+  | "interrupting_rating"
+  | "box_volume"
+  | "box_fill"
+  | "box_fill_table"
+  | "box_fill_conductor"
+  | "box_fill_clamp"
+  | "box_fill_support"
+  | "box_fill_device"
+  | "box_fill_ground"
+  | "box_fill_terminal_block"
+  | "box_large_conductors";
 
 const COMMON: Readonly<Record<NecClause, string>> = {
   ampacity_table: "Table 310.16",
@@ -124,6 +134,17 @@ const COMMON: Readonly<Record<NecClause, string>> = {
   dedicated_space_ceiling: "110.26(E)(1)(a) Exception",
   ignitable_material: "240.24(D)",
   interrupting_rating: "110.9",
+  box_volume: "314.16(A)",
+  box_fill: "314.16(B)",
+  box_fill_table: "Table 314.16(B)",
+  box_fill_conductor: "314.16(B)(1)",
+  box_fill_clamp: "314.16(B)(2)",
+  box_fill_support: "314.16(B)(3)",
+  box_fill_device: "314.16(B)(4)",
+  box_fill_ground: "314.16(B)(5)",
+  // New in 2023. The 2020 edition has no terminal block rule, so this only names where one would be.
+  box_fill_terminal_block: "314.16(B)",
+  box_large_conductors: "314.28",
 };
 
 /**
@@ -155,6 +176,8 @@ const CLAUSES: Readonly<Record<NecEditionYear, Readonly<Record<NecClause, string
     ambient_correction: "Table 310.15(B)(1)(1)",
     lighting_demand: "Table 220.45",
     receptacle_demand: "Table 220.47",
+    box_fill_table: "Table 314.16(B)(1)",
+    box_fill_terminal_block: "314.16(B)(6)",
   },
 };
 

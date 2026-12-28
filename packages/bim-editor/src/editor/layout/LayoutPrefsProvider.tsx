@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import { clampLayoutWidth, type LayoutSurfacePrefs } from '../../contracts/building-model/layout-prefs'
+import type { EditorLayout } from './focused-layout'
 
 /**
  * How this person left the Building Model's sidebars (collapsed sections, rail
@@ -28,8 +29,19 @@ interface LayoutPrefsValue {
   bulkRevision(surface: string): number
   width(surface: string): number | null
   setWidth(surface: string, px: number): void
+  /** Full (every tab and panel) or Focused (`focused-layout.ts`). Saved with the rest of the layout. */
+  readonly layout: EditorLayout
+  setLayout(layout: EditorLayout): void
   retryLoad(): void
 }
+
+/**
+ * Where Full or Focused is kept: the `workspace` surface's `focused` entry,
+ * true for Focused. The stored row has no other column for it, and a person
+ * with no entry keeps Full.
+ */
+export const WORKSPACE_SURFACE = 'workspace'
+export const FOCUSED_LAYOUT_KEY = 'focused'
 
 const LayoutPrefsContext = createContext<LayoutPrefsValue | null>(null)
 
@@ -171,6 +183,8 @@ export function LayoutPrefsProviderFrom({ port, children }: { port: EditorDataHo
       bulkRevision: (surface) => bulkRevs[surface] ?? 0,
       width: (surface) => surfaces[surface]?.widthPx ?? null,
       setWidth: (surface, px) => update(surface, (prev) => ({ ...prev, widthPx: clampLayoutWidth(px) })),
+      layout: surfaces[WORKSPACE_SURFACE]?.collapsed[FOCUSED_LAYOUT_KEY] === true ? 'focused' : 'full',
+      setLayout: (layout) => update(WORKSPACE_SURFACE, (prev) => ({ ...prev, collapsed: { ...prev.collapsed, [FOCUSED_LAYOUT_KEY]: layout === 'focused' } })),
       retryLoad: () => {
         setStatus('loading')
         setLoadAttempt((n) => n + 1)
@@ -193,6 +207,8 @@ const NO_PREFS: LayoutPrefsValue = {
   bulkRevision: () => 0,
   width: () => null,
   setWidth: () => undefined,
+  layout: 'full',
+  setLayout: () => undefined,
   retryLoad: () => undefined,
 }
 

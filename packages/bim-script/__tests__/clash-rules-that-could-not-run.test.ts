@@ -8,17 +8,19 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { builtinPartType, withUpgradePolicy, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
-import { LintEngine, linkedIndexesFromSources, readLintConfig } from "@permitzip/bim-lint";
+import { LINT_RULE_POINT, LintEngine, linkedIndexesFromSources, readLintConfig, type RuleDef } from "@permitzip/bim-lint";
+import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-pack";
+import { LAYER_THICKNESS_RULE } from "@permitzip/bim-pack-architecture";
 import { checks, defineScript, runScript, sliceModel } from "@permitzip/bim-script";
 import { Model } from "../../bim-lint/__tests__/fixtures";
-import { evaluateClashReport } from "../src/kit-checks";
+import { evaluateClashReport, type ClashType } from "../src/kit-checks";
 
 installFirstPartyAddOns();
 
 const SENSOR = builtinPartType("builtin:occupancy-sensor-ceiling@1")!.definition;
 const { hosting: _says, ...SAYS_NOTHING } = SENSOR;
 const NAMED = { onlyRules: ["no-host"] };
-const WHY = "No ceilings in this model or its linked models to host terminals";
+const WHY = "No ceilings in this model or its linked models to check against";
 const NOT_RUN = [{ rule: "no-host", title: expect.stringContaining("made for a ceiling"), reason: WHY }];
 
 /** A ceiling sensor and a light whose type says nothing, in mid-air, with no ceiling anywhere. */
@@ -68,6 +70,25 @@ describe("a rule asked for by name that can't run", () => {
     expect(evaluateClashReport(head, { ...NAMED, ids: ["sensor"], involving: true }, [], undefined, LINKED).not_checked).toBeUndefined();
   });
 
+  it("does not count losing the last ceiling as resolving a sensor or adding it as introducing a clash", () => {
+    const m = bare();
+    const before = m.head;
+    withUpgradePolicy(() => true, () => m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "board", levelId: "lvl-1", heightMm: 2600, outline: [{ x: 5000, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 4000 }, { x: 5000, y: 4000 }] }] }));
+    const options = { ...NAMED, compare: true };
+    const lost = evaluateClashReport(before, options, [], m.head);
+    expect(lost).toMatchObject({ total: 0, not_run: NOT_RUN });
+    expect(lost.changes).toBeUndefined();
+    expect(lost.warning).toContain("no-host did not run on the edited model");
+    const placement = evaluateClashReport(before, { types: ["placement"], ruleset: "issue", compare: true }, [], m.head);
+    expect(placement.warning).toContain("no-host did not run on the edited model");
+    expect(placement.changes).toBeUndefined();
+    const added = evaluateClashReport(m.head, options, [], before);
+    expect(added).toMatchObject({ total: 1, not_checked: [{ elementIds: ["light"] }] });
+    expect(added.changes).toBeUndefined();
+    expect(added.warning).toContain("no-host did not run on the input model");
+    expect(evaluateClashReport(m.head, options, [], m.head).changes).toMatchObject({ retained: 1 });
+  });
+
   it("stays out of an ordinary report, which would list every rule the model has nothing for", () => {
     const report = evaluateClashReport(bare().head);
     expect(report.not_run).toBeUndefined();
@@ -95,6 +116,48 @@ describe("a rule asked for by name that can't run", () => {
     expect(evaluateClashReport(head, { ...NAMED, types: ["placement"] }).not_run).toEqual(NOT_RUN);
     expect(evaluateClashReport(head, { types: ["hard"] }).not_run).toBeUndefined();
     expect(evaluateClashReport(head, { types: ["hard"], onlyRules: ["clash-hard"] }).not_run).toBeUndefined();
+  });
+
+  it.each(["duplicates", "nearby_family"] as const)("is still listed when the types asked for are a proximity review (%s)", (type) => {
+    expect(evaluateClashReport(bare().head, { ...NAMED, types: [type] }).not_run).toEqual([{ rule: "no-host", title: expect.stringContaining("made for a ceiling"), reason: `The types asked for (${type}) leave it out` }]);
+  });
+
+  it("withholds a before and after comparison of a rule the types leave out, and says why", () => {
+    const { head } = bare();
+    const compared = (types: readonly ClashType[]) => evaluateClashReport(head, { ...NAMED, types, compare: true }, [], head, LINKED);
+    expect(compared(["duplicates"]).changes).toBeUndefined();
+    expect(compared(["duplicates"]).warning).toContain("Could not compare clashes. no-host did not run on the edited model. The types asked for (duplicates) leave it out");
+    expect(compared(["placement"]).changes).toMatchObject({ introduced: 0, resolved: 0 });
+  });
+
+  it.each(["duplicate-run", LAYER_THICKNESS_RULE])("lists a review that runs only on request, named without its type (%s)", (rule) => {
+    expect(evaluateClashReport(bare().head, { onlyRules: [rule], types: ["hard"] }).not_run).toEqual([{ rule, title: expect.any(String), reason: "The types asked for (hard) leave it out" }]);
+  });
+
+  it("runs a proximity review named alone", () => {
+    expect(evaluateClashReport(bare().head, { onlyRules: ["duplicate-run"] }).not_run).toBeUndefined();
+  });
+
+  it("files what a rule skipped under that rule's own type, or under none", () => {
+    const rule = (id: string, group?: "junctions"): RuleDef => ({
+      id, title: "Skips every light", pack: "fixture", version: 1, severity: "info", scope: "element", kinds: ["part"], run: () => undefined,
+      ...(group ? { coordinationGroup: group } : {}),
+      notChecked: { skips: (_, el) => el.id === "light", words: (count) => `skipped ${count}` },
+    });
+    const pack = definePack({ id: "fixture", name: "Fixture", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(LINT_RULE_POINT, [rule("fixture.junction", "junctions"), rule("fixture.other")])]);
+    withPackSet(PackSet.create([pack]), () => {
+      const typeOf = (id: string) => evaluateClashReport(bare().head, { onlyRules: [id] }).not_checked;
+      expect(typeOf("fixture.junction")).toEqual([{ type: "junctions", rule: "fixture.junction", count: 1, message: "skipped 1", elementIds: ["light"] }]);
+      expect(typeOf("fixture.other")).toEqual([{ rule: "fixture.other", count: 1, message: "skipped 1", elementIds: ["light"] }]);
+      expect(evaluateClashReport(bare().head, NAMED, [], undefined, LINKED).not_checked).toEqual([expect.objectContaining({ type: "placement", rule: "no-host" })]);
+    });
+  });
+
+  it("files equipment the air clearance rule skipped under clearance, the type that runs it", () => {
+    const m = new Model();
+    m.ok({ type: "place_part", partId: "unit", typeId: "test:unit", partType: { ...SAYS_NOTHING, category: "mechanical_equipment", connectors: [] }, levelId: "lvl-1", position: { x: 1000, y: 1000 }, offsetMm: 0, mark: "AH-1" });
+    const rule = "equipment-air-clearance-missing";
+    expect(evaluateClashReport(m.head, { onlyRules: [rule] }).not_checked).toEqual([expect.objectContaining({ type: "clearance", rule, elementIds: ["unit"] })]);
   });
 
   it("is reported by checks.clashes too, once", async () => {

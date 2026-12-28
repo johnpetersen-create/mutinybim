@@ -10,7 +10,7 @@
  */
 import { buildSheetSceneFor, buildViewScene, cameraFrame, isKind, modelToPaper, sceneToSvg, sheetProof, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PRINTED_3D_FLOORS_IDS, PRINTED_3D_FLOORS_OPENINGS, PRINTED_3D_FLOORS_ORIGIN, PRINTED_3D_FLOORS_SHEET, PRINTED_3D_FLOORS_STAIR_HOLE, PRINTED_3D_FLOORS_VAULT, PRINTED_3D_FLOORS_VIEWS, printed3dFloorsElementIds } from "../src/seed/showcase-printed-3d-floors";
+import { PRINTED_3D_FLOORS_CHASE, PRINTED_3D_FLOORS_IDS, PRINTED_3D_FLOORS_OPENINGS, PRINTED_3D_FLOORS_ORIGIN, PRINTED_3D_FLOORS_SHEET, PRINTED_3D_FLOORS_STAIR_HOLE, PRINTED_3D_FLOORS_VAULT, PRINTED_3D_FLOORS_VIEWS, printed3dFloorsElementIds } from "../src/seed/showcase-printed-3d-floors";
 
 type Line = Extract<Primitive, { kind: "line" }>;
 type P3 = { x: number; y: number; z: number };
@@ -111,6 +111,19 @@ describe("Showcase A-1097: printed 3D views draw floors, roofs and ceilings", ()
     expect(shown(at(17 + half, 3, 10), at(17 + half, 11, 10))).toBe(0);
     // The ceiling under the floor: not a stroke of it, not even where the floor's triangles meet.
     for (const [a, b] of [[at(1, 1, 9), at(15, 1, 9)], [at(15, 1, 9), at(15, 23, 9)], [at(15, 23, 9), at(1, 23, 9)]] as const) expect(shown(a, b)).toBe(0);
+  });
+
+  it("prints the floor as one body round its stair hole and the pipe chase in line with it, with no joint across its cut face", () => {
+    const { lines, paper } = printed(m, PRINTED_3D_FLOORS_VIEWS.cut);
+    const shown = (a: P3, b: P3) => coverage(lines, paper(a), paper(b));
+    const chase = PRINTED_3D_FLOORS_CHASE;
+    const corners = [at(chase.x0, chase.y0, floorTop), at(chase.x1, chase.y0, floorTop), at(chase.x1, chase.y1, floorTop), at(chase.x0, chase.y1, floorTop)];
+    for (let i = 0; i < 4; i++) expect(shown(corners[i]!, corners[(i + 1) % 4]!)).toBeGreaterThan(0.95);
+    // Cut across the ridge at x = 16 ft. Drawn in pieces, the floor had a joint in line with each side of an opening.
+    const across = printed(m, PRINTED_3D_FLOORS_VIEWS.vault);
+    for (const y of [chase.y0, chase.y1, hole.y0, hole.y1]) {
+      expect(coverage(across.lines, across.paper(at(16, y, floorBottom)), across.paper(at(16, y, floorTop)))).toBeLessThan(0.1);
+    }
   });
 
   /** Height above Level 1 of the vault's underside at `y` ft north of the south wall, ft. */

@@ -62,9 +62,10 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   // create
   "add_architecture": "create", "add_construction_stage": "create", "add_drawing_item": "create",
   "add_field_block": "create", "add_local_rule": "create", "add_question": "create", "add_sheet_markup": "create",
-  "add_submittal": "create", "civil.build_grading_surface": "create", "civil.create_feature_line": "create",
+  "add_submittal": "create", "architecture.state_barriers": "create", "civil.build_grading_surface": "create", "civil.create_feature_line": "create",
+  "civil.create_alignment": "create", "civil.layout_road": "create", "civil.grade_road": "create",
   "civil.create_spot_elevation": "create", "civil.create_terrain_wall_contact": "create",
-  "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create",
+  "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create", "civil.import_street_reference": "create", "civil.layout_storm": "create",
   "copy_drawing_items": "create", "copy_elements": "create", "copy_to_levels": "create",
   "copy_wall_face_device_with_branch": "create", "copy_wall_face_part_to_storey": "create",
   "create_3d_view": "create", "create_ceiling": "create", "create_element": "create",
@@ -72,7 +73,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "create_level": "create", "create_load": "create", "create_load_point": "create",
   "create_mounting_plane": "create", "create_phase": "create", "create_phase_filter": "create",
   "create_service_link": "create", "create_sheet": "create", "create_space": "create", "create_tag_style": "create",
-  "create_text_note": "create", "create_text_style": "create", "create_view": "create",
+  "create_graphic_style": "create", "create_graphic_style_set": "create", "create_text_note": "create", "create_text_style": "create", "create_view": "create",
   "create_view_template": "create", "create_zone": "create", "duplicate_view": "create",
   "ensure_starter_level": "create", "insert_library_view": "create", "mechanical.create_control_points": "create", "mechanical.create_sequence_steps": "create", "mechanical.record_sequence_test": "create", "make_ceiling_from_space_height": "create",
   "make_spaces_from_rooms": "create", "place_devices": "create", "place_part": "create",
@@ -81,7 +82,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "record_determination": "create", "record_divergence": "create", "record_reference_measurement": "create",
   "save_catalog_entry": "create", "save_connection_type": "create", "save_part_types": "create",
   "split_load": "create", "split_load_point": "create", "split_space": "create",
-  "struct.create_column_head_contact": "create", "struct.save_pad_calc": "create", "supersede_determination": "create",
+  "struct.create_column_head_contact": "create", "struct.save_pad_calc": "create", "struct.save_wood_design": "create", "supersede_determination": "create",
   "upsert_operating_schedule": "create", "upsert_performance_curve": "create",
   // delete
   "clear_sheet_markups": "delete", "delete_catalog_entry": "delete", "delete_ceilings": "delete",
@@ -90,12 +91,12 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "delete_operating_schedule": "delete", "delete_performance_curve": "delete", "delete_phase": "delete",
   "delete_phase_filter": "delete", "delete_questions": "delete", "delete_sheet": "delete", "delete_spaces": "delete",
   "delete_stacks": "delete", "delete_tag_style": "delete", "delete_text_note": "delete",
-  "delete_text_style": "delete", "delete_underlays": "delete", "delete_view": "delete",
+  "delete_graphic_style": "delete", "delete_graphic_style_set": "delete", "delete_text_style": "delete", "delete_underlays": "delete", "delete_view": "delete",
   "delete_view_template": "delete", "delete_zones": "delete", "demolish_elements": "delete",
-  "remove_viewport": "delete", "struct.delete_pad_calc": "delete", "unplace_part": "delete",
+  "remove_viewport": "delete", "struct.delete_pad_calc": "delete", "struct.delete_wood_design": "delete", "unplace_part": "delete",
   // geometry
   "align_elements": "geometry", "attach_run_face": "geometry", "auto_connect_runs": "geometry",
-  "calibrate_underlay": "geometry", "change_elevation": "geometry", "connect_into": "geometry",
+  "calibrate_underlay": "geometry", "change_elevation": "geometry", "civil.bucket_cut": "geometry", "connect_into": "geometry",
   "connect_runs": "geometry", "disconnect_run": "geometry", "drag_run": "geometry", "elbow_to_tee": "geometry",
   "join_parts": "geometry", "merge_space_children": "geometry", "move_elements": "geometry",
   "move_equipment": "geometry", "move_line_end": "geometry", "move_load": "geometry", "move_tag": "geometry",
@@ -105,11 +106,12 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "resize_viewport": "geometry", "rotate_elements": "geometry", "route_flex": "geometry",
   "route_into_flex": "geometry", "route_run": "geometry", "set_element_anchor": "geometry",
   "set_element_placement": "geometry", "set_element_thickness": "geometry", "set_mounting_plane": "geometry",
-  "set_opening_size": "geometry", "set_part_host": "geometry", "set_part_level": "geometry",
+  "set_beam_depth": "geometry", "set_opening_size": "geometry", "set_part_host": "geometry", "set_part_level": "geometry",
   "set_part_position": "geometry", "set_pipe_sizes": "geometry", "set_project_origin": "geometry",
   "set_slab_edge_thickening": "geometry", "set_slope": "geometry", "set_straight_slider": "geometry",
   "set_survey_point": "geometry", "set_true_north": "geometry", "set_wall_end_attachment": "geometry",
-  "slide_branch": "geometry", "split_run": "geometry", "stretch_to_side": "geometry", "swap_fitting": "geometry",
+  "slide_branch": "geometry", "split_run": "geometry", "stretch_to_side": "geometry",
+  "struct.set_w_beam_section": "geometry", "swap_fitting": "geometry",
   "sync_levels": "geometry", "trim_extend_runs": "geometry",
   // property
   "add_link_members": "property", "answer_question": "property", "apply_construction_stage_date_rebase": "property",
@@ -124,13 +126,13 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "rename_view": "property", "save_analysis_result": "property", "reorder_construction_stages": "property", "replace_reference_pdf": "property",
   "reply_question": "property", "review_reference_measurement": "property", "set_3d_crop_box": "property",
   "set_3d_view_camera": "property", "set_active_group": "property", "set_active_phase": "property",
-  "set_classification": "property", "set_construction_stage": "property", "set_element_class": "property",
+  "set_classification": "property", "set_construction_stage": "property", "set_install_status": "property", "set_element_class": "property",
   "set_element_linked_copy": "property", "set_element_phases": "property", "set_element_supports": "property",
   "set_element_type": "property", "set_element_values": "property", "set_fitting_coefficient": "property",
   "set_group_typical": "property", "set_level_linked_storey": "property", "set_load_allocation_policy": "property",
   "set_model_addon": "property", "set_model_unit_system": "property", "set_parameters": "property",
   "set_part_clearances": "property", "set_part_type": "property", "set_pipe_insulation": "property",
-  "set_print_black_only": "property", "set_project_parameters": "property", "set_project_publication": "property",
+  "set_print_black_only": "property", "set_print_capitals": "property", "set_project_parameters": "property", "set_project_publication": "property",
   "set_question_status": "property", "set_record_notes": "property", "set_requirement_state": "property",
   "set_routing_zone_rules": "property", "set_run_insulation": "property", "set_run_support": "property",
   "set_sheet_properties": "property", "set_site_crs": "property", "set_site_location": "property",
@@ -139,7 +141,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "set_tag_text": "property", "set_terminal_cfm": "property", "set_typical_cap": "property",
   "set_view_crop": "property", "set_view_properties": "property", "set_viewport_north_arrow": "property",
   "set_viewport_scale": "property", "set_viewport_title": "property", "set_working_angle": "property",
-  "take_over_question": "property", "unpin_firm_discipline": "property", "update_drawing_item": "property",
+  "take_over_question": "property", "unpin_firm_discipline": "property", "update_drawing_item": "property", "detach_drawing_item_references": "property",
   "update_group": "property", "update_level": "property", "update_phase": "property",
   "update_phase_filter": "property", "update_sheet_markup": "property", "update_tag_style": "property",
   "update_text_style": "property", "update_view_template": "property",
@@ -247,7 +249,7 @@ const BOOKKEEPING: ReadonlySet<string> = new Set(["version", "authoredRev", "sch
 const GEOMETRY_FIELDS: ReadonlySet<string> = new Set([
   "start", "end", "position", "origin", "location", "at", "points", "path", "polygon", "boundary", "outline", "vertices",
   "rotation", "rotationDeg", "angleDeg", "angle", "levelId", "level", "storeyId", "placement", "geometry", "transform",
-  "bodyProfile", "endAttachments", "profile", "slope", "size", "width", "height", "depth", "length", "thickness", "diameter",
+  "bodyProfile", "endAttachments", "profile", "sectionName", "slope", "size", "width", "height", "depth", "length", "thickness", "diameter",
   "baseSurface", "topSurface", "hostId", "anchor", "crop", "cropBox", "camera",
 ]);
 
@@ -547,7 +549,8 @@ function geometrySummary(before: BimElement, after: BimElement, changes: readonl
 
 function nameOf(el: BimElement): string | undefined {
   const n = (el as { name?: unknown }).name;
-  return typeof n === "string" && n.length > 0 ? clip(n) : undefined;
+  if (typeof n === "string" && n.length > 0) return clip(n);
+  return "sectionName" in el && el.sectionName ? clip(el.sectionName) : undefined;
 }
 
 function idsToCompare(input: ConsequenceInput): string[] {
@@ -694,6 +697,9 @@ export function consequenceHeading(g: ConsequenceGroup): string {
   const ops = g.operations.map((o) => `${o.type}${o.count > 1 ? ` ×${o.count}` : ""}`).join(", ");
   const head = g.family === "delete" ? `DELETES ${plural(g.elements, "element")}`
     : g.family === "export" ? `EXPORTS ${plural(g.files?.length ?? 0, "file")} after saving`
+    // A resize during creation is a step, while the element itself counts once under create.
+    : g.family === "geometry" && g.elements === 0 && g.operations.length > 0
+      ? `${g.label}: ${plural(g.operations.reduce((count, op) => count + op.count, 0), "step")}`
     : g.family === "revert" && g.elements === 0 ? g.label
     : `${g.label}: ${plural(g.elements, "element")}`;
   return `${head}${ops ? ` (${ops})` : ""}`;

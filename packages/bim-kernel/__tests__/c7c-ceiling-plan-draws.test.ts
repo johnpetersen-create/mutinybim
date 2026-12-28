@@ -47,6 +47,13 @@ describe("c7c ceiling plans draw ceilings", () => {
     expect(dashed.length).toBeGreaterThanOrEqual(4);
   });
 
+  it("prints a slope in degrees in a metric model, and a slight one in percent", () => {
+    const metric = commit(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    expect(texts(buildViewScene(metric, "rcp-1").scene.primitives)).toContain("UP 14°");
+    const slight = commit(metric, { type: "edit_ceiling", ceilingId: "sl", slope: { directionDeg: 0, pitch: -0.02 } });
+    expect(texts(buildViewScene(slight, "rcp-1").scene.primitives)).toContain("DOWN 2%");
+  });
+
   it("uses the same dashed outline and label for an open role or form, ignoring a retained grid", () => {
     const sceneFor = (mode: "form" | "role") => {
       const open = commit(m, { type: "edit_ceiling", ceilingId: "c1", [mode]: "open_to_structure", grid: { spacingXMm: 609.6, spacingYMm: 609.6 } });

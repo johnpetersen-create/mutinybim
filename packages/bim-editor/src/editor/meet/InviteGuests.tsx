@@ -20,6 +20,7 @@ export function leftOutWords({ leftOut, linkedModels = 0 }: Pick<EditorGuestLink
   ]
   const words = [
     ...(parts.length > 0 ? [`Guests don't see ${parts.join(' or ')}.`] : []),
+    ...(leftOut.lamps ? [`${some(leftOut.lamps, 'light shines', 'lights shine')} for guests as ${leftOut.lamps === 1 ? 'a plain one' : 'plain ones'}, because the shape of ${leftOut.lamps === 1 ? 'its' : 'their'} light is in a file.`] : []),
     ...(leftOut.sounds ? [`Guests don't hear ${some(leftOut.sounds, "of the game's sounds", "of the game's sounds")}, because ${leftOut.sounds === 1 ? 'it comes' : 'they come'} from a web address.`] : []),
   ]
   return words.length > 0 ? words.join(' ') : null
@@ -44,7 +45,8 @@ export function InviteGuests({ invite: { link, busy, copied, byHand, copy, endsS
       {byHand && <Input readOnly autoFocus aria-label="Guest link" className="h-7 text-xs" value={byHand} onFocus={(e) => e.currentTarget.select()} />}
       <p className="text-muted-foreground">
         Anyone with this link can walk, play and talk in this building {link ? `until ${clockTime(link.expires)}` : 'for two hours'}, without an account.
-        They get a copy of its 3D model and parts, hidden ones too, and the names shown on parts. No drawings, notes or files.
+        They get a copy of what the 3D view they start in shows, and what the view of each game shows, with the names shown on parts.
+        They can play every game in this model. No drawings, notes or files. They may keep what they&apos;ve been sent.
       </p>
       {link && endsSoon && (
         <div className="flex items-center gap-2" role="status">

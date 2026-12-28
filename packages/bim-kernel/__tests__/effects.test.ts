@@ -179,6 +179,24 @@ describe("what people use, joined to what the model's links turn on and off", ()
     expect(late.run.isSupplied("part")).toBe(false);
   });
 
+  it("turns nothing when it is told again where something stands, or of a use that only shares its value", () => {
+    const works = two({ turns: { off: "On" }, works: { node: "way", startsOff: false } });
+    const { run, play } = playing([works]);
+    play.place({ element: "part", use: "flap", value: 1 });
+    // Another switch on the same node has turned it back on since.
+    run.put("way", true);
+    expect(play.place({ element: "part", use: "flap", value: 1 })).toBe(true);
+    expect(run.isSupplied("part")).toBe(true);
+    // The one used turns nothing; the one beside it would, and nobody used it.
+    const plain = two({ id: "plain" });
+    for (const uses of [[plain, works], [works, plain]]) {
+      const here = playing(uses), late = playing(uses);
+      here.play.use("part", "plain", 1);
+      for (const state of here.play.states()) late.play.place(state);
+      expect([here.run.isSupplied("part"), late.run.isSupplied("part")]).toEqual([true, true]);
+    }
+  });
+
   it("goes round while it runs, rests where it stops, and goes on from there", () => {
     const { run, play } = playing([two({ id: "blades", trigger: "run", seconds: 2 })]);
     expect(play.step(1)).toEqual({ moved: [], settled: false });
@@ -259,17 +277,17 @@ describe("links in a model", () => {
     });
   });
 
-  it("makes a handle nothing works yet into something people use, under an id that stays the same", () => {
+  it("makes a handle nothing works yet into something people use, called by its place", () => {
     withRow(row({}), () => {
       const m = walls();
       const { uses, graph } = effectLinksOf(m.head.elements);
-      expect(uses.usesOf("w1")).toMatchObject([{ id: "way-1", trigger: "use", works: { node: "way-1" } }, { id: "way-2" }]);
+      expect(uses.usesOf("w1")).toMatchObject([{ id: "way:1", trigger: "use", works: { node: "way-1" } }, { id: "way:2", works: { node: "way-2" } }]);
       const run = new EffectRun(graph);
       const play = new PartPlay((id) => ({ uses: uses.usesOf(id), values: {} }), () => uses.ids());
       play.connect(run);
-      play.use("w1", "way-1");
+      play.use("w1", "way:1");
       expect([run.isRunning("w2"), run.without("w2"), run.because("w2")]).toEqual([false, "Nothing here", ["way-1"]]);
-      expect(play.states()).toEqual([{ element: "w1", use: "way-1", value: 1 }]);
+      expect(play.states()).toEqual([{ element: "w1", use: "way:1", value: 1 }]);
     });
   });
 
@@ -291,10 +309,13 @@ describe("links in a model", () => {
       follow("bell", "lever#arm");
       expect(after("lever")).toEqual([false, true]);
       follow("bell", "w1#2");
-      expect([after("w1", "way-1"), after("w1", "way-2")]).toEqual([[true, true], [true, false]]);
+      expect([after("w1", "way:1"), after("w1", "way:2")]).toEqual([[true, true], [true, false]]);
+      follow("bell", "w1#way:2");
+      expect(effectLinksOf(m.head.elements).graph.unstated).toEqual([]);
+      expect([after("w1", "way:1"), after("w1", "way:2")]).toEqual([[true, true], [true, false]]);
       // What only runs, and has nothing to turn on it.
       follow("bell", "w2");
-      expect(after("w1", "way-1")).toEqual([true, false]);
+      expect(after("w1", "way:1")).toEqual([true, false]);
       follow("bell", "w1#9");
       expect(effectLinksOf(m.head.elements).graph.unstated).toEqual([expect.stringMatching(/bell follows "9" on w1/)]);
       follow("bell", null);
@@ -447,6 +468,7 @@ describe("an edit while people walk", () => {
     play.step(1);
     uses = [stays, two({ id: "c" })];
     play.modelChanged();
-    expect([play.valuesOf("part"), play.states().map((s) => s.use)]).toEqual([{ q: 1 }, ["a", "c"]]);
+    // The new one shares its value, and nobody has used it.
+    expect([play.valuesOf("part"), play.states().map((s) => s.use)]).toEqual([{ q: 1 }, ["a"]]);
   });
 });

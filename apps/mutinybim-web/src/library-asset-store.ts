@@ -235,6 +235,8 @@ export type LibraryAssetStoreOptions = {
 export interface LibraryAssetStore {
   uploadBlob(input: LibraryBlobUploadInput): Promise<LibraryBlobUploadResult>;
   readBlob(sha256OrKey: string): Promise<LibraryBlobReadResult | null>;
+  /** The 3D file this library gave this address to, for somebody who may open it. Null for any other address: it is only ever read as a name. */
+  ownFile(actor: string, address: string): Promise<Uint8Array | null>;
   listVisualAssets(filter?: LibraryVisualAssetFilter): Promise<readonly StoredLibraryVisualAsset[]>;
   saveVisualAsset(input: SaveLibraryVisualAssetInput): Promise<StoredLibraryVisualAsset>;
   recordVisualAssetDownload(id: string): Promise<number | null>;
@@ -413,6 +415,11 @@ export function validateLibraryBlobUpload(bytes: Uint8Array, contentType: string
   };
 }
 
+const isOffset = (v: unknown): v is readonly [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number");
+
+const isBounds = (v: unknown): v is VisualAssetBoundsMm =>
+  isRecord(v) && typeof v.widthMm === "number" && typeof v.depthMm === "number" && typeof v.heightMm === "number";
+
 /** Projects a stored visual asset record into the kernel `VisualAssetDef` contract. */
 export function toVisualAssetDef(asset: StoredLibraryVisualAsset): VisualAssetDef {
   const meta = asset.metadata;
@@ -421,10 +428,8 @@ export function toVisualAssetDef(asset: StoredLibraryVisualAsset): VisualAssetDe
   const description = typeof meta.description === "string" ? meta.description : undefined;
   const scale = typeof meta.scale === "number" ? meta.scale : undefined;
   const rotationDeg = typeof meta.rotationDeg === "number" ? meta.rotationDeg : undefined;
-  const offsetMm = Array.isArray(meta.offsetMm)
-    ? (meta.offsetMm as unknown as readonly [number, number, number])
-    : undefined;
-  const boundsMm = isRecord(meta.boundsMm) ? (meta.boundsMm as unknown as VisualAssetBoundsMm) : undefined;
+  const offsetMm = isOffset(meta.offsetMm) ? meta.offsetMm : undefined;
+  const boundsMm = isBounds(meta.boundsMm) ? meta.boundsMm : undefined;
   const previewColor = typeof meta.previewColor === "string" ? meta.previewColor : undefined;
   const thumbnailUri = typeof meta.thumbnailUri === "string" ? meta.thumbnailUri : undefined;
   const materialIds = Array.isArray(meta.materialIds)
@@ -457,6 +462,19 @@ export function toVisualAssetDef(asset: StoredLibraryVisualAsset): VisualAssetDe
   };
 }
 
+const TEXTURE_TEXTS = ["albedo", "normal", "roughness", "ao", "metalness", "emissive", "bump"];
+const TEXTURE_NUMBERS = ["tileWidthMm", "tileHeightMm", "rotationDeg", "normalScale"];
+
+/** The stored texture maps without any map or size of the wrong type. `paint` has its own reader wherever it is used. */
+function textureMapsOf(stored: unknown): MaterialTextureMaps | undefined {
+  if (!isRecord(stored)) return undefined;
+  const wrong = new Set([
+    ...TEXTURE_TEXTS.filter((key) => typeof stored[key] !== "string"),
+    ...TEXTURE_NUMBERS.filter((key) => typeof stored[key] !== "number"),
+  ]);
+  return Object.fromEntries(Object.entries(stored).filter(([key]) => !wrong.has(key)));
+}
+
 /** Projects a stored material record into the kernel `MaterialDef` contract. */
 export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
   const meta = material.metadata;
@@ -467,7 +485,7 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
     typeof meta.planCutFill === "string" || typeof meta.planCutFill === "number" ? meta.planCutFill : undefined;
   const planCutHatch = typeof meta.planCutHatch === "string" ? (meta.planCutHatch as MaterialCutHatch) : undefined;
   const surfaceHatch = typeof meta.surfaceHatch === "string" ? (meta.surfaceHatch as MaterialSurfaceHatch) : undefined;
-  const textures = isRecord(meta.textures) ? (meta.textures as unknown as MaterialTextureMaps) : undefined;
+  const textures = textureMapsOf(meta.textures);
 
   return {
     id: material.id,
@@ -713,7 +731,10 @@ class MemoryState {
 
 /** Creates an in-memory library metadata repository (ideal for tests and ephemeral runs). */
 export function createInMemoryLibraryAssetRepository(): LibraryAssetRepository {
-  const state = new MemoryState();
+  return memoryRepository(new MemoryState());
+}
+
+function memoryRepository(state: MemoryState): LibraryAssetRepository {
   return {
     async blobUsage(userId) {
       return state.blobUsage(userId);
@@ -808,101 +829,50 @@ export function createJsonFileLibraryAssetRepository(filePath: string): LibraryA
           const parsed: unknown = JSON.parse(text);
           state.load(parseRepositorySnapshot(parsed));
         } catch (err) {
-          if (!isEnoent(err)) throw err;
+          if (!isEnoent(err)) {
+            loadPromise = null;
+            throw err;
+          }
         }
       })();
     }
     return loadPromise;
   }
 
-  function persist(): Promise<void> {
+  // A failed rename must leave no cached entry for a retry to mistake for a durable row.
+  function write<T>(mutate: (repo: LibraryAssetRepository) => Promise<T>): Promise<T> {
     const task = writeQueue.then(async () => {
+      await ensureLoaded();
+      const draft = new MemoryState();
+      draft.load(state.snapshot());
+      const result = await mutate(memoryRepository(draft));
       const dir = path.dirname(resolved);
       await mkdir(dir, { recursive: true });
       const tmp = path.join(dir, `.${path.basename(resolved)}.${randomUUID()}.tmp`);
-      const serialized = `${JSON.stringify(state.snapshot(), null, 2)}\n`;
-      await writeFile(tmp, serialized, "utf8");
+      const snapshot = draft.snapshot();
+      await writeFile(tmp, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
       await rename(tmp, resolved);
+      state.load(snapshot);
+      return result;
     });
-    writeQueue = task.catch(() => undefined);
+    writeQueue = task.then(() => undefined, () => undefined);
     return task;
   }
 
+  const read = memoryRepository(state);
   return {
-    async blobUsage(userId) {
-      await ensureLoaded();
-      return state.blobUsage(userId);
-    },
-    async getBlob(sha256) {
-      await ensureLoaded();
-      return state.blobs.get(sha256.toLowerCase()) ?? null;
-    },
-    async getBlobByStorageKey(storageKey) {
-      await ensureLoaded();
-      return state.blobsByKey.get(storageKey) ?? null;
-    },
-    async saveBlob(blob) {
-      await ensureLoaded();
-      const existing = state.blobs.get(blob.sha256);
-      if (existing) return existing;
-      state.indexBlob(blob);
-      await persist();
-      return blob;
-    },
-    async getVisualAsset(id) {
-      await ensureLoaded();
-      return state.visualAssets.get(id) ?? null;
-    },
-    async listVisualAssets(filter) {
-      await ensureLoaded();
-      return filterVisualAssets(state.visualAssets.values(), filter);
-    },
-    async saveVisualAsset(asset, previous) {
-      await ensureLoaded();
-      replaceRow(state.visualAssets, asset, previous);
-      await persist();
-      return asset;
-    },
-    async incrementVisualAssetDownload(id) {
-      await ensureLoaded();
-      const existing = state.visualAssets.get(id);
-      if (!existing) return null;
-      const nextCount = existing.downloadCount + 1;
-      state.visualAssets.set(id, {
-        ...existing,
-        downloadCount: nextCount,
-        updatedAt: new Date().toISOString(),
-      });
-      await persist();
-      return nextCount;
-    },
-    async getMaterial(id) {
-      await ensureLoaded();
-      return state.materials.get(id) ?? null;
-    },
-    async listMaterials(filter) {
-      await ensureLoaded();
-      return filterMaterials(state.materials.values(), filter);
-    },
-    async saveMaterial(material, previous) {
-      await ensureLoaded();
-      replaceRow(state.materials, material, previous);
-      await persist();
-      return material;
-    },
-    async incrementMaterialDownload(id) {
-      await ensureLoaded();
-      const existing = state.materials.get(id);
-      if (!existing) return null;
-      const nextCount = existing.downloadCount + 1;
-      state.materials.set(id, {
-        ...existing,
-        downloadCount: nextCount,
-        updatedAt: new Date().toISOString(),
-      });
-      await persist();
-      return nextCount;
-    },
+    async blobUsage(userId) { await ensureLoaded(); return read.blobUsage(userId); },
+    async getBlob(hash) { await ensureLoaded(); return read.getBlob(hash); },
+    async getBlobByStorageKey(key) { await ensureLoaded(); return read.getBlobByStorageKey(key); },
+    async getVisualAsset(id) { await ensureLoaded(); return read.getVisualAsset(id); },
+    async listVisualAssets(filter) { await ensureLoaded(); return read.listVisualAssets(filter); },
+    async getMaterial(id) { await ensureLoaded(); return read.getMaterial(id); },
+    async listMaterials(filter) { await ensureLoaded(); return read.listMaterials(filter); },
+    saveBlob: blob => write(repo => repo.saveBlob(blob)),
+    saveVisualAsset: (asset, previous) => write(repo => repo.saveVisualAsset(asset, previous)),
+    incrementVisualAssetDownload: id => write(repo => repo.incrementVisualAssetDownload(id)),
+    saveMaterial: (material, previous) => write(repo => repo.saveMaterial(material, previous)),
+    incrementMaterialDownload: id => write(repo => repo.incrementMaterialDownload(id)),
   };
 }
 
@@ -1082,6 +1052,13 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     };
   }
 
+  async function ownFile(actor: string, address: string): Promise<Uint8Array | null> {
+    const name = address.startsWith(`${blobUrlPrefix}/`) ? address.slice(blobUrlPrefix.length + 1) : "";
+    const hash = /^([0-9a-f]{64})\.glb$/.exec(name)?.[1];
+    if (!hash || (opts.claims && !await opts.claims.ownsBlob(actor, hash))) return null;
+    return (await readBlob(name))?.bytes ?? null;
+  }
+
   async function readBlob(sha256OrKey: string): Promise<LibraryBlobReadResult | null> {
     const trimmed = sha256OrKey.trim();
     if (!trimmed) return null;
@@ -1228,9 +1205,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       updatedAt: now,
     };
 
-    const problems = visualAssetRowProblems([toVisualAssetDef(record)]);
-    if (problems.length > 0) {
-      throw new LibraryValidationError(problems[0]!);
+    const [problem] = visualAssetRowProblems([toVisualAssetDef(record)]);
+    if (problem !== undefined) {
+      throw new LibraryValidationError(problem);
     }
 
     return opts.repo.saveVisualAsset(libraryRowWithoutPictures(record), existing);
@@ -1292,9 +1269,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       updatedAt: now,
     };
 
-    const problems = materialRowProblems([toMaterialDef(record)]);
-    if (problems.length > 0) {
-      throw new LibraryValidationError(problems[0]!);
+    const [problem] = materialRowProblems([toMaterialDef(record)]);
+    if (problem !== undefined) {
+      throw new LibraryValidationError(problem);
     }
 
     return opts.repo.saveMaterial(libraryRowWithoutPictures(record), existing);
@@ -1646,6 +1623,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
   return {
     uploadBlob,
     readBlob,
+    ownFile,
     listVisualAssets,
     saveVisualAsset,
     recordVisualAssetDownload,

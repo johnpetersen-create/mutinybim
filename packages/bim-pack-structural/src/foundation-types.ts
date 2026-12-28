@@ -1,8 +1,9 @@
-import { canonicalJson, elementsOfKind, elementValueSource, fineLengthText, instancesOfType, MAX_ELEMENT_IDS_PER_EDIT, measureElement, type Command, paperLengthText, type BimElement, type ElementId, type FieldProvider, type ScheduleColumnDef, type ScheduleDefinitionV2, type UnitSystem } from "@permitzip/bim-kernel";
+import { canonicalJson, elementsOfKind, elementValueSource, fineLengthText, instancesOfType, lengthText, MAX_ELEMENT_IDS_PER_EDIT, measureElement, type Command, paperLengthText, type BimElement, type ElementId, type FieldProvider, type ScheduleColumnDef, type ScheduleDefinitionV2, type UnitSystem } from "@permitzip/bim-kernel";
 import { elementTypeValue, type FieldResolverDef } from "@permitzip/bim-pack/runtime";
 import { concreteMaterial } from "./slab-types";
 import { footingThicknessMm } from "./bodies";
-import { FOOTING_STEPS_KEY, FOOTING_OUTLINE_KEY, outlineExtent, outlineText } from "./footing-outline";
+import { laidFootingFamily } from "./foundation-layout/footing-links";
+import { FOOTING_STEPS_KEY, FOOTING_OUTLINE_KEY, footingPlanSize, outlineExtent, outlineText } from "./footing-outline";
 
 /**
  * Foundation construction types: the one set of data the Pad, Continuous,
@@ -62,8 +63,8 @@ export const FND_THICKNESS_KEY = "struct.footing_thickness_mm";
 export const FND_HEIGHT_KEY = "struct.pedestal_height_mm";
 export const FND_SHAPE_KEY = "struct.pedestal_shape";
 
-export type FoundationFamily = "pad" | "continuous" | "pedestal" | "pier";
-export const FOUNDATION_FAMILIES: readonly FoundationFamily[] = ["pad", "continuous", "pedestal", "pier"];
+export type FoundationFamily = "pad" | "continuous" | "pedestal" | "pier" | "pile_cap";
+export const FOUNDATION_FAMILIES: readonly FoundationFamily[] = ["pad", "continuous", "pedestal", "pier", "pile_cap"];
 export type FoundationSource = "manual" | "design" | "model";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -84,7 +85,7 @@ export function foundationTypes(els: Elements): Extract<BimElement, { kind: "ele
 const typeText = (t: BimElement, key: string): string | null => text(own(t, key));
 export const foundationFamilyOf = (t: BimElement): FoundationFamily | null => {
   const v = typeText(t, FND_KEYS.family);
-  return v === "pad" || v === "continuous" || v === "pedestal" || v === "pier" ? v : null;
+  return v === "pad" || v === "continuous" || v === "pedestal" || v === "pier" || v === "pile_cap" ? v : null;
 };
 export const foundationMarkOf = (t: BimElement): string | null => typeText(t, FND_KEYS.mark);
 
@@ -95,7 +96,7 @@ export const feetText = (mm: number): string => (Math.round((mm / MM_PER_FT) * 1
 
 /**
  * The compact mark a type starts from. Pad: `F5.0` (square plan, side in feet). Continuous:
- * `CF5.0-2.5` (width, depth in feet). Pedestal `PD1`, pier `P0` count up. Null when what the mark
+ * `CF5.0-2.5` (width, depth in feet). Pedestal `PD1`, pile cap `PC1`, pier or pile `P1` count up. Null when what the mark
  * needs is missing: no mark is invented.
  */
 export function foundationMarkBase(family: FoundationFamily, dims: { readonly widthMm?: number | null; readonly depthMm?: number | null; readonly thicknessMm?: number | null }, existing: Iterable<string> = []): string | null {
@@ -105,9 +106,9 @@ export function foundationMarkBase(family: FoundationFamily, dims: { readonly wi
     const t = num(dims.thicknessMm);
     return w === null || t === null ? null : `CF${feetText(w)}-${feetText(t)}`;
   }
-  const prefix = family === "pedestal" ? "PD" : "P";
+  const prefix = family === "pedestal" ? "PD" : family === "pile_cap" ? "PC" : "P";
   const used = new Set([...existing].map((m) => m.trim().toUpperCase()));
-  for (let n = family === "pedestal" ? 1 : 0; n < 10_000; n++) if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
+  for (let n = 1; n < 10_000; n++) if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
   return null;
 }
 
@@ -218,19 +219,30 @@ export interface FoundationDifference {
   readonly type: string;
 }
 
+/** Whether the model made this type from a foundation's own size, rather than an engineer choosing it. */
+export const isModelMadeFoundationType = (t: BimElement): boolean => isFoundationType(t) && own(t, FND_KEYS.source) === "model";
+
+/** Everything the model writes on a type it makes from a foundation's own shape (`typeValues`, `proposeFoundationTypes`). */
+const MODEL_TYPE_KEYS: ReadonlySet<string> = new Set([FND_KEYS.family, FND_KEYS.mark, FND_KEYS.widthMm, FND_KEYS.depthMm, FND_KEYS.penetrationMm, FND_KEYS.source, FND_THICKNESS_KEY, FND_HEIGHT_KEY, FND_SHAPE_KEY, "struct.pile_length_mm"]);
+
+/** A type the model made that still says only the shape: nobody added reinforcement, notes or anything else to it. */
+export const isUntouchedModelFoundationType = (t: BimElement): boolean =>
+  t.kind === "element_type" && isModelMadeFoundationType(t) && t.version <= 1 && !t.size && !t.classification?.length
+  && Object.keys(t.values ?? {}).every((key) => MODEL_TYPE_KEYS.has(key));
+
 /** How an instance differs from the type it names: plan size and own values that override the type's. Empty means it matches. */
 export function foundationDifferences(els: Elements, el: BimElement, units: UnitSystem = "imperial"): FoundationDifference[] {
   const t = foundationTypeOf(els, el);
   if (!t || el.kind !== "component") return [];
   const out: FoundationDifference[] = [];
   const family = foundationFamilyOf(t);
-  const extent = outlineExtent(el.values, el.size);
+  const extent = footingPlanSize(el.values, el.size, family === "continuous");
   const w = num(own(t, FND_KEYS.widthMm));
   const d = num(own(t, FND_KEYS.depthMm));
   const same = (a: number, b: number): boolean => Math.abs(a - b) < 1;
   const L = (mm: number) => paperLengthText(mm, units);
-  // A strip's width is its short side; its run length is the model's and is never compared.
-  const planWidth = family === "continuous" ? Math.min(extent.x, extent.y) : extent.x;
+  // A strip’s run length belongs to the instance.
+  const planWidth = extent.x;
   if (w !== null && !same(planWidth, w)) out.push({ what: family === "pier" ? "diameter" : "width", instance: L(planWidth), type: L(w) });
   if (d !== null && family !== "continuous" && family !== "pier" && !same(extent.y, d)) out.push({ what: "depth", instance: L(extent.y), type: L(d) });
   for (const [key, what] of [
@@ -244,14 +256,19 @@ export function foundationDifferences(els: Elements, el: BimElement, units: Unit
   return out;
 }
 
-/** What a footing or pedestal with no type would be called, by the owner's convention: a square pad is `pad`, a nonsquare footing `continuous`, a round pedestal a pier. */
+/** What a foundation with no type would be called, by the owner's convention: a square pad is `pad`, a nonsquare footing `continuous`, a round pedestal a pier, a pile a pier, a pile cap a pile cap. */
 export function suggestFoundationFamily(els: Elements, el: BimElement): FoundationFamily | null {
   if (el.kind !== "component") return null;
   const cls = (el as { classId?: string }).classId;
   const category = (el as { category?: string }).category;
   if (category === "pedestal" || cls === "struct.pedestal") return elementTypeValue(els, el, FND_SHAPE_KEY) === "round" ? "pier" : "pedestal";
-  if (cls === "struct.pile_cap") return null;
+  if (cls === "struct.pile_cap") return "pile_cap";
+  // A pile and a drilled pier are one family: a round shaft with a diameter and a length below the reference.
+  if (cls === "struct.pile" || category === "pile") return "pier";
   if (category === "footing" || cls === "struct.footing" || cls === "struct.footing_pad") {
+    // One laid out under walls and columns was laid as one or the other: a pad under two columns isn't square.
+    const laid = laidFootingFamily(el);
+    if (laid) return laid;
     const e = outlineExtent(el.values, el.size);
     return Math.abs(e.x - e.y) < 1 ? "pad" : "continuous";
   }
@@ -262,15 +279,15 @@ export function suggestFoundationFamily(els: Elements, el: BimElement): Foundati
 
 const lengthOrNull = (mm: unknown, units: UnitSystem): string | null => {
   const n = num(mm);
-  return n === null ? null : paperLengthText(n, units);
+  return n === null ? null : lengthText(n, units);
 };
 
-/** `5'-0" X 5'-0"`, the schedule's L × B cell. Both sides or nothing. */
+/** Every length in a foundation schedule reads in feet and inches (`6'-0"`, `1'-6"`), never inches alone. `5'-0" X 5'-0"` is the schedule's L × B cell. Both sides or nothing. */
 export function foundationPlanText(t: BimElement, units: UnitSystem): string | null {
   const family = foundationFamilyOf(t);
   const w = lengthOrNull(own(t, FND_KEYS.widthMm), units);
   const d = lengthOrNull(own(t, FND_KEYS.depthMm), units);
-  if (family === "pad" || family === "pedestal") return w !== null && d !== null ? `${w} X ${d}` : null;
+  if (family === "pad" || family === "pedestal" || family === "pile_cap") return w !== null && d !== null ? `${w} X ${d}` : null;
   return w;
 }
 
@@ -328,12 +345,15 @@ export const FOUNDATION_TYPE_FIELDS: readonly Field[] = [
   typeField("fnd.diameter", "Pier diameter", null, lengthCell(FND_KEYS.widthMm)),
   typeField("fnd.thickness", "Thickness", null, lengthCell(FND_THICKNESS_KEY)),
   typeField("fnd.height", "Height", null, lengthCell(FND_HEIGHT_KEY)),
-  typeField("fnd.penetration", "Penetration", null, lengthCell(FND_KEYS.penetrationMm)),
+  // A pier drawn with only its length is as deep as it is long.
+  typeField("fnd.penetration", "Penetration", null, (t, _e, u) => lengthOrNull(own(t, FND_KEYS.penetrationMm), u) ?? (foundationFamilyOf(t) === "pier" ? lengthOrNull(own(t, FND_HEIGHT_KEY), u) : null)),
   typeField("fnd.top_reinf", "Top reinforcement", FND_KEYS.topReinf, reinforcementCell(FND_KEYS.topReinf, "top")),
   typeField("fnd.bottom_reinf", "Bottom reinforcement", FND_KEYS.bottomReinf, reinforcementCell(FND_KEYS.bottomReinf, "bottom")),
   typeField("fnd.vert_reinf", "Vertical reinforcement", FND_KEYS.vertReinf, textCell(FND_KEYS.vertReinf)),
   typeField("fnd.ties", "Ties / hoops", FND_KEYS.ties, reinforcementCell(FND_KEYS.ties, "ties")),
   typeField("fnd.notes", "Notes", FND_KEYS.notes, textCell(FND_KEYS.notes)),
+  // Limits a type schedule to one building or study: the groups its instances are in, empty when none is in a group.
+  typeField("fnd.groups", "Groups placed in", null, (t, e) => [...new Set(foundationInstances(e, t.id).flatMap((i) => (i.groupId ? [i.groupId] : [])))].sort().join(", ") || null),
   typeField("fnd.count", "Instances", null, (t, e) => instanceCount(e, t.id), { quantity: true }),
   typeField("fnd.status", "Check", null, (t, e, u) => {
     const dup = duplicateFoundationMarks(e);
@@ -350,13 +370,13 @@ export const FOUNDATION_TYPE_FIELDS: readonly Field[] = [
 // -------------------------------------------------- instance (plan) fields
 
 /** Where an instance's own quantities are summed from. Slab on grade is only what the engineer flagged. */
-export type ConcreteGroup = "Pad Footings" | "Continuous Footings" | "Pedestals" | "Piers" | "Slab on Grade";
-export const CONCRETE_GROUPS: readonly ConcreteGroup[] = ["Pad Footings", "Continuous Footings", "Pedestals", "Piers", "Slab on Grade"];
-const GROUP_OF: Readonly<Record<FoundationFamily, ConcreteGroup>> = { pad: "Pad Footings", continuous: "Continuous Footings", pedestal: "Pedestals", pier: "Piers" };
+export type ConcreteGroup = "PAD FOOTINGS" | "CONTINUOUS FOOTINGS" | "PILE CAPS" | "PEDESTALS" | "PIERS AND PILES" | "SLAB ON GRADE";
+export const CONCRETE_GROUPS: readonly ConcreteGroup[] = ["PAD FOOTINGS", "CONTINUOUS FOOTINGS", "PILE CAPS", "PEDESTALS", "PIERS AND PILES", "SLAB ON GRADE"];
+const GROUP_OF: Readonly<Record<FoundationFamily, ConcreteGroup>> = { pad: "PAD FOOTINGS", continuous: "CONTINUOUS FOOTINGS", pedestal: "PEDESTALS", pier: "PIERS AND PILES", pile_cap: "PILE CAPS" };
 
 /** The concrete group of an instance: its type's family, else the owner's convention for an element with no type. */
 export function concreteGroupOf(els: Elements, el: BimElement): ConcreteGroup | null {
-  if (el.kind === "slab") return elementTypeValue(els, el, FND_KEYS.slabOnGrade) === true && concreteMaterial(els, el) ? "Slab on Grade" : null;
+  if (el.kind === "slab") return elementTypeValue(els, el, FND_KEYS.slabOnGrade) === true && concreteMaterial(els, el) ? "SLAB ON GRADE" : null;
   const t = foundationTypeOf(els, el);
   const actual = suggestFoundationFamily(els, el);
   if (!actual) return null;
@@ -365,7 +385,7 @@ export function concreteGroupOf(els: Elements, el: BimElement): ConcreteGroup | 
   return GROUP_OF[actual];
 }
 
-const INSTANCE_CLASSES = ["struct.footing", "struct.pedestal", "arch.slab"] as const;
+const INSTANCE_CLASSES = ["struct.footing", "struct.pedestal", "struct.pile", "arch.slab"] as const;
 const instanceField = (path: string, label: string, read: (el: BimElement, els: Elements, units: UnitSystem) => string | null): Field => ({
   path,
   label,
@@ -407,7 +427,7 @@ export const FOUNDATION_INSTANCE_FIELDS: readonly Field[] = [
   }),
   instanceField("fnd.concrete_group", "Concrete type", (el, e) => concreteGroupOf(e, el)),
   // A pedestal or pier's footprint is not a quantity the summary reports: an area has no meaning there.
-  quantity("fnd.sum_area", "Footprint area", "area", "m2", "qto.area", ["Pedestals", "Piers"]),
+  quantity("fnd.sum_area", "Footprint area", "area", "m2", "qto.area", ["PEDESTALS", "PIERS AND PILES"]),
   quantity("fnd.sum_volume", "Concrete volume", "volume", "m3", "qto.volume"),
 ];
 
@@ -420,7 +440,7 @@ export const FOUNDATION_TAG_FIELD_RESOLVER: FieldResolverDef = {
   id: "struct.foundation",
   resolveRank: 5,
   listRank: 32,
-  paths: TAG_PATHS.map((path) => ({ path, label: path === "fnd.tag_mark" ? "Foundation mark" : "Foundation type mark", on: "class" as const, classes: ["struct.footing", "struct.pedestal"], example: "F5.0A" })),
+  paths: TAG_PATHS.map((path) => ({ path, label: path === "fnd.tag_mark" ? "Foundation mark" : "Foundation type mark", on: "class" as const, classes: ["struct.footing", "struct.pedestal", "struct.pile"], example: "F5.0A" })),
   resolve: (elements, elementId, path) => {
     const el = elements[elementId];
     if (!el || !(TAG_PATHS as readonly string[]).includes(path)) return null;
@@ -477,10 +497,21 @@ export const FOUNDATION_PEDESTAL_TYPE_SCHEDULE = typeList("PEDESTAL SCHEDULE", "
   col("notes", "fnd.notes", "NOTES"),
 ]);
 
+/** A pile cap: the footing a column bears on over piles, one row per type, like the pad schedule. */
+export const PILE_CAP_SCHEDULE = typeList("PILE CAP SCHEDULE", "pile_cap", [
+  col("mark", "fnd.mark", "MARK"),
+  col("plan", "fnd.plan", "L × B"),
+  col("thickness", "fnd.thickness", "THICKNESS"),
+  col("top", "fnd.top_reinf", "TOP REINF."),
+  col("bottom", "fnd.bottom_reinf", "BOTTOM REINF."),
+  col("notes", "fnd.notes", "NOTES"),
+]);
+
+/** Piers and piles are one family: a round shaft with a diameter, and a length or penetration below the reference. */
 export const PIER_SCHEDULE = typeList("PIER SCHEDULE", "pier", [
   col("mark", "fnd.mark", "MARK"),
   col("diameter", "fnd.diameter", "PIER DIAMETER"),
-  col("penetration", "fnd.penetration", "PENETR"),
+  col("penetration", "fnd.penetration", "PENTR"),
   col("vert", "fnd.vert_reinf", "VERT REINF"),
   col("ties", "fnd.ties", "HOOP TIES"),
 ]);
@@ -506,7 +537,7 @@ export const CONCRETE_QUANTITY_SUMMARY: ScheduleDefinitionV2 = {
   grandTotals: true,
   itemize: false,
   presentation: { kind: "list" },
-  display: { textSizeMm: 2.3, emptyText: "NO CONCRETE MODELED" },
+  display: { profile: "mutinybim.capitals", textSizeMm: 2.3, emptyText: "NO CONCRETE MODELED" },
 };
 
 /** The pier schedule's general notes: the engineer's own, numbered as typed. A new schedule starts with none. */
@@ -553,10 +584,10 @@ export function planDuplicateFoundationType(els: Elements, typeId: string): Foun
   const family = foundationFamilyOf(t);
   const base = mark.replace(/(\d)[A-Z]+$/, "$1");
   const used = usedFoundationMarks(els);
-  const next = family === "pier" || family === "pedestal" ? (foundationMarkBase(family, {}, used) ?? refuse("Give this type a new mark before making a copy.")) : nextFoundationMark(used, base);
+  const next = family === "pier" || family === "pedestal" || family === "pile_cap" ? (foundationMarkBase(family, {}, used) ?? refuse("Give this type a new mark before making a copy.")) : nextFoundationMark(used, base);
   const id = freshTypeId(els, `${typeId}-alt`);
   return {
-    commands: [{ type: "create_element_type", typeId: id, name: next, classId: FOUNDATION_TYPE_CLASS, forKinds: ["component"], values: { ...((t as { values?: Record<string, unknown> }).values ?? {}), [FND_KEYS.mark]: next } }],
+    commands: [{ type: "create_element_type", typeId: id, name: next, classId: FOUNDATION_TYPE_CLASS, forKinds: ["component"], values: { ...((t as { values?: Record<string, unknown> }).values ?? {}), [FND_KEYS.mark]: next, [FND_KEYS.source]: "manual" } }],
     summary: `Adds the type ${next} as a copy of ${mark}. ${mark} and its ${foundationInstances(els, typeId).length} instance(s) are unchanged.`,
     instanceIds: [],
   };
@@ -682,12 +713,13 @@ export function proposeFoundationTypes(els: Elements): FoundationTypeProposal[] 
     if (el.typeId !== undefined) continue;
     const family = suggestFoundationFamily(els, el);
     if (!family) continue;
-    const e = outlineExtent(el.values, el.size);
-    const depthKey = family === "pedestal" || family === "pier" ? FND_HEIGHT_KEY : FND_THICKNESS_KEY;
+    const e = footingPlanSize(el.values, el.size, family === "continuous");
+    const isPile = el.classId === "struct.pile" || el.category === "pile";
+    const depthKey = isPile ? "struct.pile_length_mm" : family === "pedestal" || family === "pier" ? FND_HEIGHT_KEY : FND_THICKNESS_KEY;
     const t = num(elementTypeValue(els, el, depthKey));
     if (t === null) continue;
-    const w = family === "continuous" ? Math.min(e.x, e.y) : e.x;
-    const d = family === "pad" || family === "pedestal" ? e.y : w;
+    const w = e.x;
+    const d = family === "pad" || family === "pedestal" || family === "pile_cap" ? e.y : w;
     const key = [family, Math.round(w), Math.round(d), Math.round(t)].join("|");
     const g = groups.get(key) ?? { family, w, d, t, ids: [], marks: new Set<string>() };
     g.ids.push(el.id);
@@ -703,7 +735,7 @@ export function proposeFoundationTypes(els: Elements): FoundationTypeProposal[] 
     const mark = g.family === "pad" || g.family === "continuous" ? nextFoundationMark(used, base) : base;
     used.push(mark);
     const values: Record<string, string | number> = { [FND_KEYS.family]: g.family, [FND_KEYS.mark]: mark, [FND_KEYS.widthMm]: g.w, [FND_KEYS.source]: "model" };
-    if (g.family === "pad" || g.family === "pedestal") values[FND_KEYS.depthMm] = g.d;
+    if (g.family === "pad" || g.family === "pedestal" || g.family === "pile_cap") values[FND_KEYS.depthMm] = g.d;
     if (g.t !== null) values[g.family === "pedestal" || g.family === "pier" ? FND_HEIGHT_KEY : FND_THICKNESS_KEY] = g.t;
     out.push({ family: g.family, mark, values, instanceIds: g.ids.sort(), currentMarks: [...g.marks].sort() });
   }

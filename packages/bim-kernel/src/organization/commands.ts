@@ -24,6 +24,7 @@ import {
   TAG_LEADER_ENDS,
   TAG_STYLE_BOXES,
   TAG_STYLE_CATEGORIES,
+  TAG_STYLE_CATEGORIES_SLAB,
   TAG_STYLE_ORIENTATIONS,
   TAG_STYLE_UNITS,
   TEXT_STYLE_BACKGROUNDS,
@@ -38,6 +39,10 @@ import {
   organizationOf,
   phaseCreatedOf,
   phaseDemolishedOf,
+  GRAPHIC_FILL_MODES,
+  GRAPHIC_STYLES_FEATURE,
+  type GraphicStyleEntry,
+  type GraphicStyleSetEntry,
   type GroupEntry,
   type Organization,
   type OrganizationElementRecord,
@@ -55,8 +60,10 @@ import {
 } from "./model";
 import { MAX_TYPICAL_COPIES, arrayCopies } from "./typicals";
 import { ORG_FIELDS, organizationFieldValue } from "./fields";
+import { DRAFTING_CAD_STANDARDS_FEATURE } from "../annotation/detailing";
+import { GRAPHIC_PEN_NAMES, GRAPHIC_TONES, HATCH_PATTERNS, LINE_PATTERNS, graphicStyleBindingProblem, graphicStyleNeedsCadStandards, graphicStyleProblem, referencesToGraphicStyle, referencesToGraphicStyleSet } from "./graphic-style-rules";
 import { keepFallbackLine, unresolvableTagStyleFields } from "../annotation/tag-types";
-import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
+import { DOCUMENTS_PRINT_CAPITALS_FEATURE, DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_SLAB_STYLES_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, VIEW_TITLE_TEXT_STYLE_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
 import { lockOf } from "../elements/read";
@@ -161,6 +168,20 @@ function tagStyleKindsStored(kinds: readonly TagStyleCategory[]): void {
 function tagStyleStructuralKindsStored(kinds: readonly TagStyleCategory[]): void {
   if (kinds.some((k) => TAG_STYLE_CATEGORIES_STRUCTURAL.includes(k)) && !peerReads(TAGS_STRUCTURAL_STYLES_FEATURE)) {
     refuse("invalid_value", "Beam, column and footing tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** Slab tag styles are stored only by peers that read them; say so before an older one refuses the shape. */
+function tagStyleSlabKindsStored(kinds: readonly TagStyleCategory[]): void {
+  if (kinds.some((k) => TAG_STYLE_CATEGORIES_SLAB.includes(k)) && !peerReads(TAGS_SLAB_STYLES_FEATURE)) {
+    refuse("invalid_value", "Slab tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+}
+
+/** View titles take a text style only on peers that read the role; say so before an older one refuses the shape. */
+function textStyleRolesStored(roles: readonly TextStyleRole[] | undefined): void {
+  if (roles?.includes("view_title") && !peerReads(VIEW_TITLE_TEXT_STYLE_FEATURE)) {
+    refuse("invalid_value", "A text style for view titles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
   }
 }
 
@@ -287,6 +308,39 @@ export const organizationCommandSchemas = [
     defaultFor: textStyleDefaults.optional(),
   }),
   z.object({ type: z.literal("delete_text_style"), styleId: id }),
+  /** A reusable graphical appearance. Immutable once written: a change is a new style id. Every setting is optional; an absent one inherits. */
+  z.object({
+    type: z.literal("create_graphic_style"),
+    styleId: id,
+    name,
+    fill: z.enum(GRAPHIC_FILL_MODES).optional(),
+    hatch: z.enum(HATCH_PATTERNS).optional(),
+    hatchSpacingMm: z.number().finite().min(0.3).max(50).optional(),
+    tone: z.enum(GRAPHIC_TONES).optional(),
+    grey: z.number().finite().min(0).max(1).optional(),
+    cutPen: z.enum(GRAPHIC_PEN_NAMES).optional(),
+    projectionPen: z.enum(GRAPHIC_PEN_NAMES).optional(),
+    linePattern: z.enum(LINE_PATTERNS).optional(),
+  }).strict(),
+  /** An immutable, versioned list of bindings from element identity to a style. Version 1 has no `supersedes`; a later version supersedes the one before it. */
+  z.object({
+    type: z.literal("create_graphic_style_set"),
+    setId: id,
+    name,
+    version: z.number().int().min(1).max(10000),
+    supersedes: id.optional(),
+    bindings: z.array(z.object({
+      match: z.object({
+        classIds: z.array(z.string().trim().min(1).max(120)).max(64).optional(),
+        elementCategories: z.array(z.string().trim().min(1).max(120)).max(64).optional(),
+      }).strict(),
+      styleId: id,
+    }).strict()).min(1).max(256),
+  }).strict(),
+  /** Refused while a style set binds the style or a drawing item names it. */
+  z.object({ type: z.literal("delete_graphic_style"), styleId: id }).strict(),
+  /** Refused while a view or view template names the set, or a newer version supersedes it. */
+  z.object({ type: z.literal("delete_graphic_style_set"), setId: id }).strict(),
   /** Make a group a typical (unit 001 repeated): copies listed, or laid out with `array`. Fields left out keep their value. */
   z.object({
     type: z.literal("set_group_typical"),
@@ -303,6 +357,8 @@ export const organizationCommandSchemas = [
   z.object({ type: z.literal("clear_group_typical"), groupId: id }),
   /** How many typical types the contract covers; more is a warning (STATUS decision 15). */
   z.object({ type: z.literal("set_typical_cap"), cap: z.number().int().min(1).max(MAX_TYPICAL_COPIES) }),
+  /** Draw and measure lettering in capitals while retaining the original text. */
+  z.object({ type: z.literal("set_print_capitals"), capitals: z.boolean() }),
   /** The project's sheets print black only (true) or in colour (false). */
   z.object({ type: z.literal("set_print_black_only"), blackOnly: z.boolean() }),
   /** Lock or unlock individual model elements against edits (move, parameter edit, delete). */
@@ -396,6 +452,8 @@ function uniqueName<E extends OrganizationEntry & { name: string }>(list: readon
   if (clash) refuse("already_exists", `There is already a ${what} named "${clash.entry.name}". Pick another name.`, [asElementId(clash.id)]);
 }
 
+const GRAPHIC_STYLES_UNREAD = "Graphic styles can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
+
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -446,14 +504,16 @@ class Edit {
     const kept = stored?.type === "settings" ? stored : null;
     // Every stored setting is kept; only the ones named change.
     const cap = kept?.typicalCap !== undefined ? { typicalCap: kept.typicalCap } : {};
+    const letters = kept?.printCapitals === true ? { printCapitals: true as const } : {};
     const black = kept?.printBlackOnly === true ? { printBlackOnly: true as const } : {};
     const lockedEls = kept?.lockedElementIds && kept.lockedElementIds.length > 0 ? { lockedElementIds: kept.lockedElementIds } : {};
     const lockedCats = kept?.lockedCategories && kept.lockedCategories.length > 0 ? { lockedCategories: kept.lockedCategories } : {};
-    const merged: OrganizationSettingsEntry = { type: "settings", activeGroupId: this.org.activeGroupId, activePhaseId: this.org.activePhaseId, ...cap, ...black, ...lockedEls, ...lockedCats, ...change };
+    const merged: OrganizationSettingsEntry = { type: "settings", activeGroupId: this.org.activeGroupId, activePhaseId: this.org.activePhaseId, ...cap, ...black, ...letters, ...lockedEls, ...lockedCats, ...change };
     // Defaults are omitted rather than stored as false/empty.
-    const { printBlackOnly: blackNow, lockedElementIds: idsNow, lockedCategories: catsNow, ...rest } = merged;
+    const { printCapitals, printBlackOnly: blackNow, lockedElementIds: idsNow, lockedCategories: catsNow, ...rest } = merged;
     const next: OrganizationSettingsEntry = {
       ...rest,
+      ...(printCapitals ? { printCapitals: true as const } : {}),
       ...(blackNow ? { printBlackOnly: true as const } : {}),
       ...(idsNow && idsNow.length > 0 ? { lockedElementIds: idsNow } : {}),
       ...(catsNow && catsNow.length > 0 ? { lockedCategories: catsNow } : {}),
@@ -668,6 +728,12 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         edit.putEntry(g.id, rest);
         return edit.done([`"${g.entry.name}" is no longer a typical: its copies are gone and its loads count once`]);
       }
+      case "set_print_capitals": {
+        if (!peerReads(DOCUMENTS_PRINT_CAPITALS_FEATURE)) refuse("invalid_value", "Update the model server before changing drawing lettering", []);
+        if (org.printCapitals === command.capitals) return edit.done(["Drawing lettering is unchanged"]);
+        edit.setSettings({ printCapitals: command.capitals });
+        return edit.done([command.capitals ? "Sheets now print in capitals. Check wrapping and fit before issue." : "Sheets now use the original lettering"]);
+      }
       case "set_print_black_only": {
         if (!peerReads(DOCUMENTS_PRINT_BLACK_ONLY_FEATURE)) refuse("invalid_value", "Black-only printing can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         if (org.printBlackOnly === command.blackOnly) return edit.done([command.blackOnly ? "Sheets already print black only" : "Sheets already print in colour"]);
@@ -807,14 +873,15 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       case "create_tag_style": {
         tagStyleKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
         tagStyleStructuralKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleSlabKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
         tagStyleFieldsKnown(command.lines, command.columns);
         tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles and masks on tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         if (command.textStyleId && !org.textStyleById.has(command.textStyleId)) {
-          refuse("element_not_found", `There is no text type "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
+          refuse("element_not_found", `There is no text style "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
         }
         mustBeNewId(edit, command.styleId);
         uniqueName(org.tagStyles, command.name, null, "tag style");
@@ -838,14 +905,15 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       case "update_tag_style": {
         tagStyleKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
         tagStyleStructuralKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
+        tagStyleSlabKindsStored([...(command.defaultFor ?? []), ...(command.appliesTo ?? [])]);
         tagStyleFieldsKnown(command.lines, command.columns);
         tagStyleKeepLinesStored(command.lines, command.columns);
         tagStyleArrowStored(command.arrow);
         if ((command.mask !== undefined || (command.textStyleId !== undefined && command.textStyleId !== "")) && !peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Tag style text types and masks can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles and masks on tag styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         if (command.textStyleId && !org.textStyleById.has(command.textStyleId)) {
-          refuse("element_not_found", `There is no text type "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
+          refuse("element_not_found", `There is no text style "${command.textStyleId}".`, [asElementId(command.textStyleId)]);
         }
         const s = liveTagStyle(org, command.styleId);
         if (command.name !== undefined) uniqueName(org.tagStyles, command.name, s.id, "tag style");
@@ -874,10 +942,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "create_text_style": {
         if (!peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Text types can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
+        textStyleRolesStored(command.defaultFor);
         mustBeNewId(edit, command.styleId);
-        uniqueName(org.textStyles, command.name, null, "text type");
+        uniqueName(org.textStyles, command.name, null, "text style");
         const defaultFor = command.defaultFor ?? [];
         const summary = takeTextDefaults(edit, org, command.styleId, defaultFor);
         const last = org.textStyles[org.textStyles.length - 1]?.entry.order;
@@ -898,10 +967,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "update_text_style": {
         if (!peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Text types can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         const s = liveTextStyle(org, command.styleId);
-        if (command.name !== undefined) uniqueName(org.textStyles, command.name, s.id, "text type");
+        textStyleRolesStored(command.defaultFor ?? s.entry.defaultFor);
+        if (command.name !== undefined) uniqueName(org.textStyles, command.name, s.id, "text style");
         const summary = command.defaultFor ? takeTextDefaults(edit, org, s.id, command.defaultFor) : [];
         const fontFamily = command.fontFamily !== undefined ? command.fontFamily : s.entry.fontFamily;
         const colorVal = command.color !== undefined ? command.color : s.entry.color;
@@ -925,12 +995,69 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       }
       case "delete_text_style": {
         if (!peerReads(ANNOTATION_TEXT_STYLES_FEATURE)) {
-          refuse("invalid_value", "Text types can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+          refuse("invalid_value", "Text styles can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         }
         const s = liveTextStyle(org, command.styleId);
-        if (org.textStyles.length <= 1) refuse("invalid_value", "Keep at least one text type in the model.", [asElementId(s.id)]);
+        if (org.textStyles.length <= 1) refuse("invalid_value", "Keep at least one text style in the model.", [asElementId(s.id)]);
         const tagUsers = org.tagStyles.filter((ts) => ts.entry.textStyleId === s.id).length;
         if (tagUsers > 0) refuse("in_use", `${plural(tagUsers, "tag style")} ${tagUsers === 1 ? "uses" : "use"} "${s.entry.name}". Switch them first.`, [asElementId(s.id)]);
+        edit.putEntry(s.id, s.entry, true);
+        return edit.done();
+      }
+      case "create_graphic_style": {
+        if (!peerReads(GRAPHIC_STYLES_FEATURE)) refuse("invalid_value", GRAPHIC_STYLES_UNREAD, []);
+        mustBeNewId(edit, command.styleId);
+        const { type: _t, styleId: _s, ...fields } = command;
+        const entry: GraphicStyleEntry = { type: "graphic_style", ...fields };
+        const problem = graphicStyleProblem(entry);
+        if (problem) refuse("invalid_value", problem, [asElementId(command.styleId)]);
+        if (graphicStyleNeedsCadStandards(entry) && !peerReads(DRAFTING_CAD_STANDARDS_FEATURE)) {
+          refuse("invalid_value", "Extended hatch patterns and tones can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [asElementId(command.styleId)]);
+        }
+        edit.putEntry(command.styleId, entry);
+        return edit.done();
+      }
+      case "create_graphic_style_set": {
+        if (!peerReads(GRAPHIC_STYLES_FEATURE)) refuse("invalid_value", GRAPHIC_STYLES_UNREAD, []);
+        mustBeNewId(edit, command.setId);
+        if (command.version === 1) {
+          if (command.supersedes !== undefined) refuse("invalid_value", "Version 1 of a style set supersedes nothing.", [asElementId(command.setId)]);
+        } else {
+          if (command.supersedes === undefined) refuse("invalid_value", `Version ${command.version} must say which version it supersedes. A first version is 1.`, [asElementId(command.setId)]);
+          const prior = org.graphicStyleSetById.get(command.supersedes);
+          if (!prior) refuse("element_not_found", `There is no style set "${command.supersedes}" to supersede.`, [asElementId(command.supersedes)]);
+          if (command.version !== prior.entry.version + 1) refuse("invalid_value", `A new version must follow "${prior.entry.name}" v${prior.entry.version} directly: it has to be version ${prior.entry.version + 1}, not ${command.version}.`, [asElementId(command.setId)]);
+          const sibling = [...org.graphicStyleSetById.values()].find((o) => o.entry.supersedes === prior.id);
+          if (sibling) refuse("invalid_value", `"${prior.entry.name}" v${prior.entry.version} is already superseded by ${sibling.id}. Supersede the latest version instead of branching.`, [asElementId(command.setId)]);
+        }
+        command.bindings.forEach((b, i) => {
+          const problem = graphicStyleBindingProblem(b, (sid) => org.graphicStyleById.has(sid));
+          if (problem) refuse("invalid_value", `Binding ${i + 1}: ${problem}`, [asElementId(command.setId)]);
+        });
+        edit.putEntry(command.setId, {
+          type: "graphic_style_set",
+          name: command.name,
+          version: command.version,
+          ...(command.supersedes !== undefined ? { supersedes: command.supersedes } : {}),
+          bindings: command.bindings.map((b) => ({ match: { ...(b.match.classIds ? { classIds: [...b.match.classIds] } : {}), ...(b.match.elementCategories ? { elementCategories: [...b.match.elementCategories] } : {}) }, styleId: b.styleId })),
+        } satisfies GraphicStyleSetEntry);
+        return edit.done();
+      }
+      case "delete_graphic_style": {
+        if (!peerReads(GRAPHIC_STYLES_FEATURE)) refuse("invalid_value", GRAPHIC_STYLES_UNREAD, []);
+        const s = org.graphicStyleById.get(command.styleId);
+        if (!s) refuse("element_not_found", `There is no graphic style "${command.styleId}". It may have been deleted.`, [asElementId(command.styleId)]);
+        const users = referencesToGraphicStyle(model, s.id);
+        if (users.length > 0) refuse("in_use", `"${s.entry.name}" is still used by ${users.slice(0, 5).join(", ")}${users.length > 5 ? ` and ${users.length - 5} more` : ""}. Remove those first.`, [asElementId(s.id)]);
+        edit.putEntry(s.id, s.entry, true);
+        return edit.done();
+      }
+      case "delete_graphic_style_set": {
+        if (!peerReads(GRAPHIC_STYLES_FEATURE)) refuse("invalid_value", GRAPHIC_STYLES_UNREAD, []);
+        const s = org.graphicStyleSetById.get(command.setId);
+        if (!s) refuse("element_not_found", `There is no graphic style set "${command.setId}". It may have been deleted.`, [asElementId(command.setId)]);
+        const users = referencesToGraphicStyleSet(model, s.id);
+        if (users.length > 0) refuse("in_use", `"${s.entry.name}" is still used by ${users.slice(0, 5).join(", ")}${users.length > 5 ? ` and ${users.length - 5} more` : ""}. Remove those first.`, [asElementId(s.id)]);
         edit.putEntry(s.id, s.entry, true);
         return edit.done();
       }
@@ -1234,11 +1361,11 @@ function tagStyleExtrasFrom(was: TagStyleEntry | undefined, c: TagStyleExtrasInp
 
 function liveTextStyle(org: Organization, styleId: string): Resolved<TextStyleEntry> {
   const s = org.textStyleById.get(styleId);
-  if (!s) refuse("element_not_found", `There is no text type "${styleId}". It may have been deleted; reopen Text types.`, [asElementId(styleId)]);
+  if (!s) refuse("element_not_found", `There is no text style "${styleId}". It may have been deleted; reopen Text styles.`, [asElementId(styleId)]);
   return s;
 }
 
-/** A role is the default of one text type: the roles `styleId` now takes come off every other text type. */
+/** A role is the default of one text style: the roles `styleId` now takes come off every other text style. */
 function takeTextDefaults(edit: Edit, org: Organization, styleId: string, roles: readonly TextStyleRole[]): string[] {
   const taking = new Set(roles);
   const summary: string[] = [];
@@ -1246,6 +1373,7 @@ function takeTextDefaults(edit: Edit, org: Organization, styleId: string, roles:
     if (other.id === styleId) continue;
     const kept = other.entry.defaultFor.filter((r) => !taking.has(r));
     if (kept.length === other.entry.defaultFor.length) continue;
+    textStyleRolesStored(kept);
     edit.putEntry(other.id, { ...other.entry, defaultFor: kept });
     summary.push(`"${other.entry.name}" is no longer the default for ${other.entry.defaultFor.filter((r) => taking.has(r)).map((r) => r.replace(/_/g, " ")).join(", ")}`);
   }

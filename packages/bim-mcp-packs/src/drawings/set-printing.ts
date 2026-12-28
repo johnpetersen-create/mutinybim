@@ -16,8 +16,8 @@ import {
 } from "@permitzip/bim-sheets";
 import { RenderJobError, SET_CHECK_STOPPED, SET_PRINT_STOPPED, savedDrawingsHere, type SavedDrawings } from "@permitzip/bim-mcp";
 import type { AgentSession } from "@permitzip/bim-sync";
-import { addRevisionCommand, nextRevisionNumber, sheetWithRevision } from "@permitzip/bim-editor/contracts/building-model/sheet-commands";
-import { issueSummarySchema, type IssueCheckResult, type IssueSetInput, type IssueSetResult, type IssueSummary, type PrintSetResult, type SetHistory } from "@permitzip/bim-editor/contracts/bim/drawing-set-results";
+import { addRevisionCommand, nextRevisionNumber, sheetWithRevision } from "@permitzip/bim-editor-contracts/building-model/sheet-commands";
+import { issueSummarySchema, type IssueCheckResult, type IssueSetInput, type IssueSetResult, type IssueSummary, type PrintSetResult, type SetHistory } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
 import { issueHoldsForSheets } from "@permitzip/bim-kernel/questions";
 import { editIdempotencyKey, type BimCaller, type Extra } from "../runtime";
 import { sessionImages } from "../views/capabilities";
@@ -68,7 +68,7 @@ export interface DrawingSetContext {
   readonly verify?: IssuedSheetRecorder;
 }
 
-export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary, IssueSummary, PrintSetResult, SetHistory, SetSheetPage } from "@permitzip/bim-editor/contracts/bim/drawing-set-results";
+export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary, IssueSummary, PrintSetResult, SetHistory, SetSheetPage } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
 
 export type OpenSession = <T>(work: (session: AgentSession) => Promise<T>) => Promise<T>;
 /** A preflight needs only the committed model. In-process hosts can supply their own head. */
@@ -99,6 +99,14 @@ function paths(ctx: Pick<DrawingSetContext, "projectId" | "modelId">) {
   const base = `projects/${ctx.projectId}/building-model`;
   const model = `${base}/sets/${safeSegment(ctx.modelId)}`;
   return { base, prints: `${model}/prints`, issues: `${model}/issues` };
+}
+
+/** The issue must use the exact revision we just serialized. Check only its envelope. */
+function isCapturedModel(value: unknown, source: ModelState): value is ModelState {
+  const record = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  return record(value) && value.modelId === source.modelId && value.revision === source.revision
+    && record(value.elements) && Array.isArray(value.connections) && record(value.settings);
 }
 
 function viewsOn(model: ModelState, sheets: readonly Sheet[]): ViewElement[] {
@@ -302,7 +310,8 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     const issueId = issueIdFor(ctx, input, sheets.map((sh) => sh.id), model.revision);
     const issueDir = `${paths(ctx).base}/issues/${issueId}`;
     const snapshotText = canonicalJson(model);
-    const captured: ModelState = JSON.parse(snapshotText);
+    const captured: unknown = JSON.parse(snapshotText);
+    if (!isCapturedModel(captured, model)) throw new RenderJobError("The captured model can't be read. Reopen the model and try again.");
     const issuedSheets = resolveSetSheets(captured, sheets.map((sh) => sh.id)).sheets;
     const { opts: issueOpts } = await drawOptions(ctx, captured, issuedSheets);
     s.requireOpen();

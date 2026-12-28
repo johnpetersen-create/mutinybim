@@ -36,15 +36,29 @@ The native door uses standard frame and pane dimensions. Export writes one
 `IfcDoor` with opaque frame members and a separately styled pane. Source RGB,
 exact transparency and individual rail dimensions are not preserved. No
 thermal or daylight rating is calculated from this geometry.
-The one rail height a door can set, **Bottom rail height**
-(`architecture.door_bottom_rail_mm`), goes out in the geometry and as
-`MutinyBIM_Architecture.BottomRailHeight`. Import reads the property back. It
-does not measure rails in another program's geometry.
+The two sizes a door can set, **Bottom rail height**
+(`architecture.door_bottom_rail_mm`) and **Stile width**
+(`architecture.door_stile_mm`, which the rail over the glass matches), go out in
+the geometry and as `MutinyBIM_Architecture.BottomRailHeight` and `StileWidth`.
+Import reads the properties back. It does not measure rails or stiles in another
+program's geometry.
 
 The same goes for any door the model draws with glass: a sliding, revolving or
 sectional door, a door with a fixed glazed side, or a door in a glazed storefront.
 A door drawn without glass goes out as one solid box, except a pocket door, which
 goes out as its frame and closed leaf.
+
+## Window geometry
+
+A window goes out as the model draws it: its frame, sill, mullions and rails, with
+each pane styled as glass. Its hole in the wall stays a plain box.
+
+Read back here, it draws the same. Three things its body alone can't settle are said in
+properties: the depth of its frame (`MutinyBIM_Architecture.FrameDepth`), how far it stands
+from the middle of its wall (`MutinyBIM_Placement.FillOffset`), and, where its hole reaches
+further past one end than the other, that its origin is its own middle
+(`MutinyBIM_Placement.Origin`). Doors say the same three. A file without them, from another
+program or exported before this, comes in as it always has.
 
 ## Which way a door opens
 

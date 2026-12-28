@@ -3,8 +3,8 @@
  * @jest-environment node
  *
  * Showcase A-204: what stands inside a wall. The check leaves a post, a
- * header, a pipe and a recessed box in a partition's studs alone, says how far
- * two that don't fit stand into which layer, and reads block as a solid. In a
+ * header, a pipe, a recessed box and a drain arm that turns down there in a
+ * partition's studs alone, says how far two that don't fit stand into which layer, and reads block as a solid. In a
  * block wall with a sloped top, a box in its own pocket is no clash, and one
  * set too far in says by how much.
  */
@@ -25,13 +25,14 @@ describe("Showcase A-204: inside a wall", () => {
     return engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["clash-hard", "clash-soft", "struct.member_clash"] }).filter((f) => f.elementIds.some((id) => strip.has(id)));
   });
 
-  it("reports the two that don't fit the studs, the pipe in block and the box past its pocket, and nothing else", () => {
+  it("reports the two that don't fit the studs, the riser out of the wall's end, the pipe in block and the box past its pocket, and nothing else", () => {
     const sorted = (rows: readonly (readonly [string, readonly string[]])[]) => rows.map(([rule, ids]) => `${rule} ${[...ids].sort().join(" ")}`).sort();
     expect(sorted(found.map((f) => [f.rule, f.elementIds]))).toEqual(sorted(STUD_SPACE_FINDINGS));
     const about = (id: string) => found.find((f) => f.elementIds.some((e) => e === id))?.message ?? "";
     expect(about("a204-pipe-2-s1")).toMatch(/doesn't fit in the studs of wall .* into .*[Gg]ypsum/);
     expect(about("a204-box-2")).toMatch(/BX-2 doesn't fit in the studs of wall .* into .*[Gg]ypsum/);
     expect(about("a204-pipe-3-s1")).toMatch(/passes .* into wall/);
+    expect(about("a204-pipe-5-s1")).toMatch(/comes 0\.287" out of the end of wall/);
     expect(about("a204-box-4")).toMatch(/BX-4 stands 0\.5" past its 0'-3" deep pocket in wall/);
     // The wall over the boxes really slopes.
     const wall = model.elements["a204-wall-4"];

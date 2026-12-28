@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { activePackSet, withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { timedWork, type ModelState, type Steps } from "@permitzip/bim-kernel";
 
 export { finishSteps as finish, type Steps } from "@permitzip/bim-kernel";
@@ -62,6 +62,9 @@ export function* stepsWithin<T>(scope: <R>(run: () => R) => R, steps: Steps<T>):
     steps.return(undefined as T);
   }
 }
+
+/** The add-ons in force for a model. */
+export const packsOf = (model: ModelState): unknown => withDefaultModelStatePacks(model, activePackSet);
 
 /** The steps under the model's add-ons, unless a caller's own scope is already in force. */
 export function inPacksOf<T>(model: ModelState, steps: Steps<T>): Steps<T> {

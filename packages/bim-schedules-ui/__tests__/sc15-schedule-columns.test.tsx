@@ -38,6 +38,8 @@ const DEF: ScheduleDefinitionV2 = {
   display: { textSizeMm: 2.5, emptyText: "NONE" },
 };
 
+const SHEET_FIELDS = ["Discipline", "Set order"].map((label) => ({ path: label.toLowerCase().replace(" ", "_"), label, valueType: "text", editable: false, aggregation: "none" }) as const);
+
 function open(overrides: Partial<Parameters<typeof ScheduleColumnsSheet>[0]> = {}) {
   const steps: ScheduleColumnStep[] = [];
   const onStep = jest.fn((step: ScheduleColumnStep) => {
@@ -72,6 +74,37 @@ describe("sc15 Columns panel: one step per change", () => {
       { op: "remove_column", columnId: "mbh" },
     ]);
     expect(within(panel).getByTestId("schedule-columns-feedback")).toHaveTextContent("Removed INPUT. Undo (Ctrl+Z) puts it back.");
+  });
+
+  it("puts a column's text left or right on paper, and centers it again", () => {
+    const { steps, panel } = open({ definition: { ...DEF, columns: DEF.columns.map((c) => (c.id === "level" ? { ...c, align: "right" as const } : c)) } });
+    const mark = within(panel).getByRole("combobox", { name: "Text of Mark on paper" });
+    expect(mark).toHaveDisplayValue("Centered");
+    fireEvent.change(mark, { target: { value: "left" } });
+    expect(within(panel).getByTestId("schedule-columns-feedback")).toHaveTextContent("Mark: text on the left on paper. Undo (Ctrl+Z) puts it back.");
+    const level = within(panel).getByRole("combobox", { name: "Text of Level on paper" });
+    expect(level).toHaveDisplayValue("Right");
+    fireEvent.change(level, { target: { value: "center" } });
+    expect(steps).toEqual([
+      { op: "align_column", columnId: "mark", align: "left" },
+      { op: "align_column", columnId: "level", align: null },
+    ]);
+  });
+
+  it("groups a list with nothing to total under headings only", () => {
+    const { steps, panel } = open({ fields: SHEET_FIELDS, definition: { ...DEF, source: { kind: "classes", classes: ["doc.sheet"], includeSubclasses: true }, columns: [{ id: "discipline", kind: "field", path: "discipline" }] } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Group" }));
+    expect(steps).toEqual([{ op: "group", groups: [{ path: "discipline", header: true, footer: false, totals: false }] }]);
+  });
+
+  it("shows a typed-in table's own alignment, and can center over it", () => {
+    const { steps, panel } = open({
+      definition: { ...DEF, source: { kind: "static", columns: [{ key: "item", label: "Item", align: "left" }], rows: [{ item: "Snow" }] }, columns: [{ id: "item", kind: "field", path: "item", heading: "Item" }], groups: [], sort: [] },
+    });
+    const item = within(panel).getByRole("combobox", { name: "Text of Item on paper" });
+    expect(item).toHaveDisplayValue("Left");
+    fireEvent.change(item, { target: { value: "center" } });
+    expect(steps).toEqual([{ op: "align_column", columnId: "item", align: "center" }]);
   });
 
   it("says why a text column has no total and why the last column stays; shows a refusal in words", () => {

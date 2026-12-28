@@ -10,10 +10,12 @@ import { inspectPlanRings } from "../placement/plan-rings";
 import { pointInOutline } from "../propose/perimeter";
 import { containsPoint } from "../spaces/space-geometry";
 import { spaceAt } from "../spaces/space-index";
-import { hostSupport, partBaseMm } from "../spatial";
+import { hostSupport, partBaseMm, standsOnRow, standsOnWord } from "../spatial";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Vec2 } from "../types";
-import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
+import { importSourceOf } from "../import/source-of";
+import { linkedFacesUsable, linkedRoofsOver, linkedSpanAt, linkedTopAt } from "./linked-roofs";
+import { faceHoldsUp, isRoofSlab, surfaceFaceKinds, surfaceFaceRow, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
 
 /**
  * What is under and over a point (ROADMAP S3, NEXT-BATCH 5b-4): the floor or
@@ -34,6 +36,42 @@ import { faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, type FacePair, type Surf
  * comes from the space index.
  */
 
+/** A straight service segment fitted to its linked faces in host millimetres. */
+export interface LinkedStraightBody {
+  readonly from: readonly [number, number, number];
+  readonly to: readonly [number, number, number];
+  readonly shape: "round" | "rect";
+  /** The outside diameter, or the section along `side`. */
+  readonly widthMm: number;
+  /** The outside diameter again, or the section the other way. */
+  readonly heightMm: number;
+  /** A rectangular section's width direction. */
+  readonly side?: readonly [number, number, number];
+}
+
+/**
+ * Bounds for queries against a linked solid. A faceted mesh can stop short
+ * of its fitted circle. Keep the observed extent too, including fit error.
+ * Project the end disks onto each world axis without lengthening the ends.
+ */
+export function linkedBodyBounds({ box, straight }: Pick<LinkedSurfaceElement, "box" | "straight">): LinkedSurfaceElement["box"] {
+  if (straight?.shape !== "round") return box;
+  const { from: a, to: b, widthMm } = straight;
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const length = Math.hypot(dx, dy, dz);
+  if (!(length >= 1e-6 && widthMm > 0 && Number.isFinite(length) && Number.isFinite(widthMm))) return box;
+  const scale = widthMm / (2 * length);
+  const x = scale * Math.hypot(dy, dz), y = scale * Math.hypot(dx, dz), z = scale * Math.hypot(dx, dy);
+  return [
+    Math.min(box[0], Math.min(a[0], b[0]) - x),
+    Math.min(box[1], Math.min(a[1], b[1]) - y),
+    Math.min(box[2], Math.min(a[2], b[2]) - z),
+    Math.max(box[3], Math.max(a[0], b[0]) + x),
+    Math.max(box[4], Math.max(a[1], b[1]) + y),
+    Math.max(box[5], Math.max(a[2], b[2]) + z),
+  ];
+}
+
 /** A linked model's element as the host indexes it (bim-lint `LinkedElement` fits as is). */
 export interface LinkedSurfaceElement {
   readonly globalId: string;
@@ -48,6 +86,8 @@ export interface LinkedSurfaceElement {
   readonly hull?: readonly number[];
   /** All faces of this occurrence in the host frame, nine coordinates per triangle. Missing means bounds only. */
   readonly trianglesMm?: readonly number[];
+  /** A service run's own axis and outside size, where its faces are one straight prism. Missing means its bounds are all that is known. */
+  readonly straight?: LinkedStraightBody;
   /** Host-mm exterior segments [x1,y1,x2,y2,...] at a known plan cut. */
   readonly wallCuts?: readonly { readonly zMm: number; readonly segments: readonly number[] }[];
   // What the linked file states about this occurrence. Every field below is
@@ -80,6 +120,8 @@ export interface LinkedSurfaceElement {
 export interface LinkedSurfaceSource {
   /** Stable across revisions of a linked file. */
   readonly linkId?: string;
+  /** The version of the linked file read here: what an import of it records as its `source`. Absent: `modelId`, where a host uses that for the version. */
+  readonly versionId?: string;
   readonly modelId: string;
   readonly label: string;
   readonly elements: readonly LinkedSurfaceElement[];
@@ -100,6 +142,8 @@ export interface LinkedSurfaceSource {
    * and a travel check stays Not proven.
    */
   readonly verifiedEmpty?: true;
+  /** The host left out some of this link's elements, so what isn't here can still be in the linked model. Absent: none, or the host didn't say. */
+  readonly partlyRead?: true;
 }
 
 export type SurfaceRole = "floor" | "ceiling" | "roof" | "structure";
@@ -149,6 +193,8 @@ const DISAGREE_MM = 25;
 
 interface LinkedFace {
   readonly kind: "slab" | "roof" | "covering";
+  readonly index: number;
+  readonly box: LinkedSurfaceElement["box"];
   readonly outline: readonly Vec2[];
   readonly bottom: number;
   readonly top: number;
@@ -168,7 +214,7 @@ function linkedFaceGrid(source: LinkedSurfaceSource): OutlineGrid<LinkedFace> {
   const hit = facesBySource.get(source);
   if (hit) return hit;
   // The label is in every answer's source, so a renamed reference is a different grid.
-  const revisionKey = source.revision === undefined ? null : `${source.modelId}\u0000${source.revision}\u0000${source.label}`;
+  const revisionKey = source.revision === undefined ? null : `${source.modelId}\u0000${source.revision}\u0000${source.label}\u0000${source.elements.length}`;
   if (revisionKey !== null) {
     const known = facesByRevision.get(revisionKey);
     if (known) {
@@ -193,15 +239,60 @@ function linkedFaceGrid(source: LinkedSurfaceSource): OutlineGrid<LinkedFace> {
 
 function linkedFaces(source: LinkedSurfaceSource): LinkedFace[] {
   const out: LinkedFace[] = [];
-  for (const e of source.elements) {
+  for (const [index, e] of source.elements.entries()) {
     if (e.kind !== "slab" && e.kind !== "roof" && e.kind !== "covering") continue;
     const [x0, y0, z0, x1, y1, z1] = e.box;
-    const outline: Vec2[] = [];
-    if (e.hull && e.hull.length >= 6) for (let i = 0; i + 1 < e.hull.length; i += 2) outline.push({ x: e.hull[i] as number, y: e.hull[i + 1] as number });
-    else outline.push({ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 });
-    out.push({ kind: e.kind, outline, bottom: z0, top: z1, origin: { kind: "linked", modelId: source.modelId, modelLabel: source.label, globalId: e.globalId, name: e.name || e.ifcClass, ifcClass: e.ifcClass } });
+    const outline = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    out.push({ kind: e.kind, index, box: e.box, outline, bottom: z0, top: z1, origin: { kind: "linked", modelId: source.modelId, modelLabel: source.label, globalId: e.globalId, name: e.name || e.ifcClass, ifcClass: e.ifcClass } });
   }
   return out;
+}
+
+// A reduced geometry read can supply a different hull at the same revision.
+const hulls = new WeakMap<readonly number[], readonly Vec2[]>();
+function insideLinkedHull(flat: readonly number[] | undefined, point: Vec2): boolean {
+  if (!flat || flat.length < 6) return true;
+  let hull = hulls.get(flat);
+  if (!hull) {
+    const points: Vec2[] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) points.push({ x: flat[i] as number, y: flat[i + 1] as number });
+    hull = points;
+    hulls.set(flat, hull);
+  }
+  return containsPoint(hull, point);
+}
+
+// Some files repeat a GlobalId. Check every occurrence field the grid reuses
+// before pairing a cached candidate with the current read's faces or hull.
+function matchesLinkedFace(face: LinkedFace, element: LinkedSurfaceElement | undefined): boolean {
+  return element !== undefined && element.globalId === face.origin.globalId && element.kind === face.kind
+    && element.ifcClass === face.origin.ifcClass && (element.name || element.ifcClass) === face.origin.name
+    && (element.box === face.box || face.box.every((value, i) => value === element.box[i]));
+}
+
+function linkedFacesAt(source: LinkedSurfaceSource, point: Vec2): LinkedFace[] {
+  const result: LinkedFace[] = [];
+  let hits = linkedFaceGrid(source).at(point);
+  // A re-ordered read has different array offsets. Rebuild its spatial index
+  // once instead of silently substituting a box for another occurrence.
+  if (hits.some(face => !matchesLinkedFace(face, source.elements[face.index]))) {
+    const local = new OutlineGrid(GRID_MM, containsPoint, linkedFaces(source));
+    facesBySource.set(source, local);
+    hits = local.at(point);
+  }
+  for (const face of hits) {
+    // The same revision can arrive with a different face budget. Keep only
+    // the bounds in the shared grid and measure this read's triangles.
+    const element = source.elements[face.index];
+    if (!element) continue;
+    const xyz = element.trianglesMm;
+    if (xyz && linkedFacesUsable(xyz)) {
+      const span = linkedSpanAt(xyz, point.x, point.y);
+      if (span) result.push({ ...face, ...span });
+      // A measured gap is empty, even if the plan hull covers it.
+    } else if (insideLinkedHull(element.hull, point)) result.push(face);
+  }
+  return result;
 }
 
 /** One of our own elements that offers faces (`kernel.surface_face`): a slab, an add-on's roof or deck. Ceilings have their own index. */
@@ -243,20 +334,80 @@ function nativeFaceGrid(model: Pick<ModelState, "elements">): OutlineGrid<Native
   return entry.grid;
 }
 
-/** Highest modeled roof top over a plan point, in world mm. Null when no native roof covers it. */
-export function highestRoofTopAt(model: Pick<ModelState, "elements">, point: Vec2): number | null {
-  let top: number | null = null;
+/** A roof top over a plan point, in world mm. */
+export interface RoofTopAt {
+  readonly topMm: number;
+  /** The linked roof it is. Null: one of this model's own. */
+  readonly linked: Extract<SurfaceOrigin, { kind: "linked" }> | null;
+}
+
+export interface HighestRoof {
+  /** The highest roof surface measured at the point, ours or linked. Null: none is measured there. */
+  readonly top: RoofTopAt | null;
+  /**
+   * A linked roof known only by its bounds that may reach higher: the highest point of the whole roof, wherever that is.
+   * The roof can be lower at this point, or not reach it, so this never proves that something is below a roof. What is
+   * above it clears that roof. Null: every roof here is measured, or none unmeasured goes above `top`.
+   */
+  readonly unmeasured: RoofTopAt | null;
+}
+
+const importedRoofs = new WeakMap<object, ReadonlySet<string>>();
+const importKey = (version: string, link: string | null, globalId: string): string => JSON.stringify([version, link, globalId]);
+
+/** The linked roofs that came into this model as roofs of its own, by the import record each one keeps. */
+function importedRoofKeys(elements: ModelState["elements"]): ReadonlySet<string> {
+  let keys = importedRoofs.get(elements);
+  if (!keys) {
+    const found = new Set<string>();
+    for (const el of recordsOfKinds(elements, surfaceFaceKinds().filter((k) => surfaceFaceRow(k)?.role === "roof"))) {
+      const from = importSourceOf(el);
+      if (from) for (const id of [from.globalId, ...from.partGlobalIds]) found.add(importKey(from.source, from.referenceId, id));
+    }
+    keys = found;
+    importedRoofs.set(elements, keys);
+  }
+  return keys;
+}
+
+/**
+ * The highest roof over a plan point, ours or a linked model's. A linked roof is measured on its faces at the point, or
+ * known only by its bounds when the host gave no usable faces. One that came into this model as a roof is left out, so
+ * ours speaks for it: the import record has to name this link, this version and the roof's GlobalId. An older import
+ * that names no link, or another version of the file, proves nothing, so both roofs count.
+ */
+export function highestRoofAt(model: Pick<ModelState, "elements">, point: Vec2, linked: readonly LinkedSurfaceSource[] = []): HighestRoof {
+  let top: RoofTopAt | null = null;
+  let unmeasured: RoofTopAt | null = null;
   for (const { el, row } of nativeFaceGrid(model).at(point)) {
     if (row.role !== "roof") continue;
     const face = row.faceAt(el, model.elements, point);
-    if (face && (top === null || face.top > top)) top = face.top;
+    if (face && (top === null || face.top > top.topMm)) top = { topMm: face.top, linked: null };
   }
-  return top;
+  for (const source of linked) {
+    for (const { element: e } of linkedRoofsOver(source, point)) {
+      if (importedRoofKeys(model.elements).has(importKey(source.versionId ?? source.modelId, source.linkId ?? null, e.globalId))) continue;
+      const measured = e.trianglesMm !== undefined && linkedFacesUsable(e.trianglesMm);
+      const topMm = measured && e.trianglesMm ? linkedTopAt(e.trianglesMm, point.x, point.y) : e.box[5];
+      if (topMm === undefined) continue;
+      const at: RoofTopAt = { topMm, linked: { kind: "linked", modelId: source.modelId, modelLabel: source.label, globalId: e.globalId, name: e.name || e.ifcClass, ifcClass: e.ifcClass } };
+      if (measured) {
+        if (top === null || topMm > top.topMm) top = at;
+      } else if (unmeasured === null || topMm > unmeasured.topMm) unmeasured = at;
+    }
+  }
+  return { top, unmeasured: unmeasured && top && unmeasured.topMm <= top.topMm ? null : unmeasured };
+}
+
+/** Highest measured roof top over a plan point, in world mm. Null when no roof is measured there. */
+export function highestRoofTopAt(model: Pick<ModelState, "elements">, point: Vec2, linked: readonly LinkedSurfaceSource[] = []): number | null {
+  return highestRoofAt(model, point, linked).top?.topMm ?? null;
 }
 
 /** Drop the face grid read from a working record an edit is still writing (a later write must not see a stale grid). */
 export function forgetSurfaceIndexes(elements: object): void {
   facedByElements.delete(elements);
+  importedRoofs.delete(elements);
 }
 
 function faceOrigin(f: NativeFace): SurfaceOrigin {
@@ -274,12 +425,12 @@ const ROOF_STRIP_MM = 1;
 
 /**
  * Where to ask for the roof over a room outline: `middle`, a point of the
- * room, unless one of our roofs has an opening there. One opening doesn't
+ * room, unless one of our roofs or roof slabs has an opening there. One opening doesn't
  * unroof the whole room, so then it is the middle of the largest piece the room
  * shares with what is left of that roof. `middle` when nothing is left of it.
  */
 export function roofedPointIn(model: Pick<ModelState, "elements">, outline: readonly Vec2[], middle: Vec2): Vec2 {
-  const openedAt = (p: Vec2) => nativeFaceGrid(model).at(p).filter((f) => f.row.role === "roof" && inDrawnHole(f.el, p));
+  const openedAt = (p: Vec2) => nativeFaceGrid(model).at(p).filter((f) => (f.row.role === "roof" || isRoofSlab(model.elements, f.el)) && inDrawnHole(f.el, p));
   const opened = openedAt(middle);
   if (opened.length === 0) return middle;
   const room = areaConvexPieces(outline);
@@ -298,12 +449,37 @@ export function roofedPointIn(model: Pick<ModelState, "elements">, outline: read
 }
 
 /** Our faced elements over a plan point with their faces there, leaving out a slab or a roof where the point is in one of its drawn holes. */
-function* nativeFacesAt(model: Pick<ModelState, "elements">, point: Vec2): Generator<{ readonly f: NativeFace; readonly face: FacePair }> {
+function* nativeFacesAt(model: Pick<ModelState, "elements">, point: Vec2, includeOpenings = false): Generator<{ readonly f: NativeFace; readonly face: FacePair; readonly opening: boolean }> {
   for (const f of nativeFaceGrid(model).at(point)) {
-    if (f.el.kind === "slab" ? inSlabOpening(f.el, point) : inDrawnHole(f.el, point)) continue;
+    const opening = f.el.kind === "slab" ? inSlabOpening(f.el, point) : inDrawnHole(f.el, point);
+    if (opening && !includeOpenings) continue;
     const face = f.row.faceAt(f.el, model.elements, point);
-    if (face) yield { f, face };
+    if (face) yield { f, face, opening };
   }
+}
+
+/** A floor or roof with its top at a plan point, or with a hole there. */
+export interface StandingTop {
+  readonly element: BimElement;
+  readonly topMm: number;
+  /** The point is in one of its openings, so nothing is at `topMm` there. */
+  readonly opening: boolean;
+}
+
+/**
+ * This model's floors, decks and roofs at a plan point that start at or under
+ * `reachMm`: what someone looking down from there can be standing on. One that
+ * is over it everywhere (a roof drawn on the floor below it) is left out, and a
+ * ramp that climbs past it isn't.
+ */
+export function standingTopsAt(model: Pick<ModelState, "elements">, point: Vec2, reachMm: number): StandingTop[] {
+  const out: StandingTop[] = [];
+  for (const { f, face, opening } of nativeFacesAt(model, point, true)) {
+    if (f.row.bindingOnly) continue;
+    const starts = face.top <= reachMm || f.outline.some((p) => (f.row.faceAt(f.el, model.elements, p)?.top ?? Infinity) <= reachMm);
+    if (starts) out.push({ element: f.el, topMm: face.top, opening });
+  }
+  return out;
 }
 
 /** The structure over a point as `surfacesAt` finds it in this model: the face, what it is and the element that offers it. */
@@ -322,18 +498,24 @@ export interface StructureAbove {
  * the face a top bound to `structure` runs to (`placement/surface-bind.ts`),
  * and `surfacesAt`'s `structureAbove` when no linked model is read.
  * Filter candidate faces before choosing the lowest, so an excluded surface
- * cannot hide another one over the same point.
+ * cannot hide another one over the same point. A caller measuring an interval
+ * can also observe the planes skipped at openings, to check either side.
  */
 export function structureAboveAt(
   model: Pick<ModelState, "elements">,
   point: Vec2,
   probeMm: number,
   include?: (element: BimElement) => boolean,
+  onOpening?: (element: BimElement, undersideMm: number) => void,
 ): StructureAbove | null {
   let best: StructureAbove | null = null;
-  for (const { f, face } of nativeFacesAt(model, point)) {
+  for (const { f, face, opening } of nativeFacesAt(model, point, !!onOpening)) {
     if (include && !include(f.el)) continue;
     if (faceHoldsUp(f.row.role, face, probeMm, STAND_TOLERANCE_MM)) continue;
+    if (opening) {
+      onOpening?.(f.el, face.underside);
+      continue;
+    }
     if (!best || face.underside < best.elevationMm) best = { elevationMm: face.underside, source: faceOrigin(f), element: f.el, role: f.row.role };
   }
   return best;
@@ -371,7 +553,8 @@ function probeOf(model: ModelState, target: SurfacesTarget): Probe | string {
     if (el.host?.kind === "linked") host = { topMm: el.host.topMm, name: `${el.host.name} (linked)`, surface: el.host.surface ?? null, globalId: el.host.globalId ?? null };
     else if (el.host?.kind === "slab") {
       const top = hostSupport(model, el).topMm;
-      if (top !== null) host = { topMm: top, name: `slab ${el.host.elementId}`, surface: "slab", globalId: null };
+      const surface = model.elements[el.host.elementId];
+      if (top !== null) host = { topMm: top, name: `${standsOnWord(surface)} ${el.host.elementId}`, surface: standsOnRow(surface)?.role === "roof" ? "roof" : "slab", globalId: null };
     }
     return { point: { x: el.position.x, y: el.position.y }, z: partBaseMm(model, el), level, host };
   }
@@ -389,7 +572,7 @@ export function surfacesAt(model: ModelState, target: SurfacesTarget, linked: re
   if (typeof probe === "string") return { ok: false, reason: probe };
   const { point, z } = probe;
   const notes: string[] = [];
-  const faces = linked.flatMap((s) => linkedFaceGrid(s).at(point));
+  const faces = linked.flatMap((s) => linkedFacesAt(s, point));
 
   // Floor: the part's stated host, else the highest surface under the probe (our slabs and roofs, linked slabs and roofs, the level's floor).
   type Candidate = { readonly elevationMm: number; readonly source: SurfaceOrigin; readonly roof: boolean };

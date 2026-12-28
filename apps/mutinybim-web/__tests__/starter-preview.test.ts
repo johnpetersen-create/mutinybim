@@ -57,19 +57,17 @@ test.each(["light", "dark"] as const)("the %s models page previews the real supp
   const html = await response.text();
   expect(html).toContain(`<html lang="en" data-mutiny-scheme="${theme}">`);
   expect(html).toContain(`--mutiny-panel:${scheme.colors.panel};`);
-  expect(html).toMatch(/<select[^>]*data-slot="native-select"[^>]*id="model-starter"/);
-  expect(html).toMatch(/<label[^>]*for="model-starter"[^>]*>Start from<\/label>/);
-  expect(html).toContain('aria-describedby="model-starter-hint"');
+  expect(html).toContain(`--mutiny-paper:${scheme.colors.paper};`);
+  expect(html).toMatch(/<fieldset[^>]*><legend[^>]*>Start from<\/legend>/);
   expect(html).toContain('data-testid="starter-preview-blank"');
   expect(html).toContain('data-testid="starter-preview-sample"');
   expect(html).toContain("L1 Ceiling (datum)");
   expect(html).not.toContain("19-sheet Arch D");
-  expect(html).toContain("not model-specific pins");
-  expect(html).toContain("Nothing is created until you press Make the model.");
-  const select = html.match(/<select[^>]+name="start"[^>]*>([\s\S]*?)<\/select>/)?.[1];
-  expect([...select!.matchAll(/<option value="([^"]+)"/g)].map((option) => option[1])).toEqual(["blank", "sample"]);
+  expect(html).toContain("Built-in add-ons, in every model here");
+  expect([...html.matchAll(/<input[^>]*name="start"[^>]*>/g)].map(([input]) => input.match(/value="([^"]+)"/)?.[1])).toEqual(["blank", "sample"]);
+  expect(html.match(/<input[^>]*checked=""[^>]*>/g)).toEqual([expect.stringContaining('value="blank"')]);
   const sample = previewsOfStarters().find(({ kind }) => kind === "sample");
-  expect(html).toContain(`data-testid="starter-sheet-count">${sample?.sheets.length} included`);
+  expect(html).toContain(`data-testid="starter-sheet-count">${sample?.sheets.length} sheets`);
   await expectNoNewModel();
 });
 

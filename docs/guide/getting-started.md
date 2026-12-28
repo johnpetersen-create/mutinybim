@@ -39,46 +39,78 @@ the two ways back in:
 ## My models
 
 After you log in you land on **My models**. The bar at the top of every
-signed-in page has **My models**, **Connect an assistant**, **Settings**,
-**Approvals**, a theme switch (**Light**, **Dark**, **Auto**) and
-**Log out**.
+signed-in page has **My models**, **Meet**, **Approvals** and **Connect an
+assistant**. Under your name, at the right, are **Settings**, the theme
+(**Light**, **Dark**, **Auto**) and **Log out**. On a phone or a small
+window, a person icon stands in for your name.
 
-<!-- screenshot: My models page with the Yours card and the New model form -->
+<!-- screenshot: My models page with a drawing of each model -->
 
-The page has these parts:
+Each model shows a drawing of its building, its name and when it last changed.
+A drawing appears a little after a model is made or changed. Until the first one
+is ready, the sheet says "No drawing yet".
 
-- **Yours.** The models you own, each with when it last changed. The card
-  also shows how many you have and how many a free account can keep.
-- **Shared with you.** Models other people shared with you, with whose they
-  are and a **Can edit** or **View only** badge. Only the owner can share,
-  rename or delete these. This card shows only once something is shared
-  with you.
-- **New model.** A form to make another one.
+- **Models** you own have **Share** and a **⋯** menu.
+- **Models shared with you** are in the same list, with whose they are, and
+  "view only" when you can't edit them. Only the owner can share, rename or
+  delete these.
+- **Invitations and ownership offers** come first, each with **Accept** and
+  **Decline**.
+- **Templates** are models you start other models from.
+
+Type in **Find** to show only the models whose name or owner matches. Find needs
+JavaScript; the rest of the page works without it. The line under the models
+says how many you have and how many a free account can keep.
 
 ### Make a model
 
-Under **New model**, type a **Name**, then pick what to **Start from**:
+Press **New model**, pick a start, type a name and press **Create**:
 
-- **A blank model with one level.**
-- **The sample mechanical model (an air handler with ducts and diffusers).**
-  Use it to look around before you draw anything.
+- **Blank** has one level and no sheets.
+- **Sample building** is one to look around in before you draw anything.
+- Each of **your templates**, once you have made one.
 
-Press **Make the model**. When you reach the most models a free account can
-keep, the form is replaced by a note; delete one to make another.
+**What's in it** lists the levels and sheets a start comes with. When you reach
+the most models a free account can keep, **New model** says so. Delete one to
+make another.
+
+### Make a template
+
+A template is a model you start other models from. Set up its title block,
+text styles, tag styles, view templates and sheets once, and every model made
+from it starts with them.
+
+Under **Templates**, press **New template**, type a name and pick what to
+make it from:
+
+- **A blank model** gives you an empty template to set up from scratch.
+- **One of your models** copies either its drawing setup without the building
+  (sheets, title blocks, views, details, types and styles) or everything in it.
+  The drawing setup leaves out the project's own facts, revisions, and placed
+  pictures and PDFs.
+  The original model isn't changed.
+
+Open the template and edit it like any other model. Later changes to it don't
+reach models already made from it. A template counts toward the models a free
+account can keep, and only you can start from it. To use one, press **Start a
+model** beside it.
+
+A new sheet starts with the title block the model's other sheets use most.
+**Edit title block** and **New sheet** list every title block in the model
+under **In this model**.
 
 ### Rename or delete a model
 
-Each of your models has four buttons: **Open**, **Share**, **Rename** and
-**Delete**.
+Both are in the **⋯** menu beside the model.
 
 - **Rename** opens a small box with the current name. Change it and press
   **Save**.
-- **Delete** asks first. People editing the model are disconnected and lose
+- **Delete** opens a warning in the menu, with **Yes, delete** under it. People editing the model are disconnected and lose
   access, and it can't be undone from here.
 
 ## Open a model
 
-Press **Open** (or the model's name). The model opens in the editor, on the
+Press the model's drawing or its name. The model opens in the editor, on the
 plan view.
 
 The slim bar above the editor has:
@@ -101,30 +133,35 @@ For what is inside the editor, see [A tour of the editor](editor-tour.md).
 
 Only the owner can share. On My models, press **Share** beside the model.
 
-<!-- screenshot: Share page with Who has it and Add someone -->
+<!-- screenshot: Share page with Owner and personal shares, Invitations and Invite someone -->
 
-The share page has two cards:
+The share page has these cards:
 
-- **Who has it.** You, marked **Owner**, and each person you shared with.
-  Change what someone can do with the drop-down (**View only** or
-  **Can edit**) and press **Change**. **Remove** stops sharing with them
-  (it asks first, and they are disconnected at once).
-- **Add someone.** Type **Their account email**, pick what they **Can** do
-  (**Edit** or **View only**), and press **Share**.
+- **Owner and personal shares.** You, marked **Owner**, and each person who
+  accepted. Change what someone can do with the drop-down (**View only** or
+  **Can edit**) and press **Change**. **Remove** ends their personal share.
+  Access they have through a team stays.
+- **Invitations.** The ones still waiting for an answer. **Cancel** stops one,
+  and its link no longer works.
+- **Invite someone.** Type **Their email**, pick what they **Can** do
+  (**Edit** or **View only**), and press **Invite**. Confirm your own email
+  address first, or this card sends you to **Settings**.
 
 What the two choices mean, in the app's words:
 
 - **Can edit** lets them change the model, make branches and save versions.
 - **View only** lets them look and nothing else.
 
-The person needs a MutinyBIM account on the same server. The app sends no
-email, so tell them yourself. They find the model under **Shared with you**
-on their My models page. People editing the same model see each other's
+Nothing is shared until they accept. If the server sends email, it emails them
+the invitation. If not, the page shows a link once, for you to send them. They
+accept it on their My models page, signed in to an account on the same server
+whose confirmed address is the one you invited. The model then shows there
+with your name under it. An invitation lasts 7 days. People editing the same model see each other's
 changes live.
 
 ## Settings
 
-**Settings** in the top bar has three cards.
+**Settings**, in the menu under your name, has three cards.
 
 ### Your account
 

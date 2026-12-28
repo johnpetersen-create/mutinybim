@@ -93,14 +93,15 @@ export interface TurnToLineInput {
 export function fixedTrackFoldAngle(input: TurnToLineInput, shoulder: Vec3Tuple, angle: number): number | null {
   if (!(Math.abs(angle) <= 90) || dot(input.axis, input.lineAlong) !== 0) return null;
   const along = input.lineAlong.findIndex((v) => Math.abs(v) === 1);
-  if (along === -1 || input.lineAlong.some((v, i) => i !== along && v !== 0)) return null;
+  const lineSign = input.lineAlong[along];
+  if (lineSign === undefined || input.lineAlong.some((v, i) => i !== along && v !== 0)) return null;
   const axial = input.axis.findIndex((v) => v === 1);
   if (axial === -1) return null;
   const across = 3 - axial - along;
   if (shoulder[across] !== input.axisAt[across] || shoulder[across] !== input.point[across] || shoulder[across] !== input.lineAt[across] || input.point[axial] !== input.lineAt[axial]) return null;
   const first = (input.axisAt[along] ?? 0) - (shoulder[along] ?? 0);
   const second = (input.point[along] ?? 0) - (input.axisAt[along] ?? 0);
-  if (Math.abs(first) < NO_LENGTH_MM || Math.sign(first) !== input.branch * input.lineAlong[along]! || Math.sign(first) !== Math.sign(second)) return null;
+  if (Math.abs(first) < NO_LENGTH_MM || Math.sign(first) !== input.branch * lineSign || Math.sign(first) !== Math.sign(second)) return null;
   const scaleMm = Math.max(1, ...[shoulder, input.axisAt, input.point, input.lineAt].flatMap((p) => p.map(Math.abs)));
   const unequal = Math.abs(first - second);
   // Resolve mirrored coordinates such as W-L and W-2L independently. Their

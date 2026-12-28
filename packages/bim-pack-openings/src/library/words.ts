@@ -44,12 +44,14 @@ export function isUnresolved(text: string): boolean {
 
 /** Whether `token` stands on its own in `text`: not run into other letters or digits on either side. */
 export function hasToken(text: string, token: string): boolean {
-  const at = text.toUpperCase().indexOf(token.toUpperCase());
-  if (at < 0) return false;
-  const word = /[A-Z0-9]/i;
-  for (let i = at; i >= 0; i = text.toUpperCase().indexOf(token.toUpperCase(), i + 1)) {
-    const before = i === 0 ? "" : text[i - 1]!;
-    const after = text[i + token.length] ?? "";
+  // Positions are only good in the string they were found in: capitals can take more letters ("ﬁ" is one, "FI" two).
+  const upper = text.toUpperCase();
+  const wanted = token.toUpperCase();
+  if (wanted === "") return false;
+  const word = /[A-Z0-9]/;
+  for (let i = upper.indexOf(wanted); i >= 0; i = upper.indexOf(wanted, i + 1)) {
+    const before = upper[i - 1] ?? "";
+    const after = upper[i + wanted.length] ?? "";
     if (!word.test(before) && !word.test(after)) return true;
   }
   return false;

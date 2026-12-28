@@ -1,30 +1,6 @@
+import { ACadVersion } from "@node-projects/acad-ts";
+import { organizationOf, withDrawingCapitals, buildSheetSceneFor, buildViewScene, paperToModel, projectModelForAudience, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import {
-  ACadVersion,
-  CadDocument,
-  Circle,
-  Color,
-  DwgWriter,
-  DxfWriter,
-  Face3D,
-  Layer,
-  Line,
-  LwPolyline,
-  LwPolylineVertex,
-  UnitsType,
-  XY,
-  XYZ,
-  type Entity,
-} from "@node-projects/acad-ts";
-import {
-  buildSheetSceneFor,
-  buildViewScene,
-  elementsOfKind,
-  type ModelState,
-  type Primitive,
-  type SheetScene,
-} from "@permitzip/bim-kernel";
-import {
-  extractExportScene,
   registerBuiltinExportTarget,
   type ExportDetail,
   type ExportScope,
@@ -33,14 +9,20 @@ import {
   type ExportTargetOutput,
   type ExportUnit,
 } from "@permitzip/bim-kernel/formats";
-import { cadText } from "./cad-text";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { CadReferences, type CadReference } from "./cad-references";
+import { CadDrawing, UNIT_SCALE_FROM_MM } from "./cad-drawing";
+import { writeModel } from "./cad-model";
+import { noCounts, SceneWriter, type CadCounts } from "./cad-scene";
+import { writeSheet } from "./cad-sheet";
+import { writeDwgBytes, writeDxfBytes } from "./dxf-file";
 
 export type CadDwgVersion = "AC1015" | "AC1018" | "AC1024" | "AC1032";
 
 export interface ExportCadOptions {
   /** Linear drawing unit (`"in"` | `"ft"` | `"mm"` | `"m"`). Default: `"in"` (imperial CAD standard). */
   readonly unit?: ExportUnit;
-  /** AutoCAD release version for DWG/DXF output (default `"AC1018"` R2004). */
+  /** File version for DWG/DXF output (default `"AC1018"` R2004). */
   readonly version?: CadDwgVersion;
   /** Geometry detail for 3D model/level/elements exports (default `"medium"`). */
   readonly detail?: ExportDetail;
@@ -55,20 +37,6 @@ export interface CadTargetOutput extends ExportTargetOutput {
   readonly unit: ExportUnit;
   readonly layerNames: readonly string[];
 }
-
-const UNIT_SCALE_FROM_MM: Readonly<Record<ExportUnit, number>> = {
-  mm: 1,
-  m: 0.001,
-  in: 1 / 25.4,
-  ft: 1 / 304.8,
-};
-
-const UNIT_TO_INSUNITS: Readonly<Record<ExportUnit, UnitsType>> = {
-  in: UnitsType.Inches,
-  ft: UnitsType.Feet,
-  mm: UnitsType.Millimeters,
-  m: UnitsType.Meters,
-};
 
 const VERSION_MAP: Readonly<Record<CadDwgVersion, ACadVersion>> = {
   AC1015: ACadVersion.AC1015,
@@ -90,291 +58,43 @@ function parseCadOptions(raw: Readonly<Record<string, unknown>> | undefined): Re
   return { unit, version, detail, mode, ...(centerAtOrigin !== undefined ? { centerAtOrigin } : {}) };
 }
 
-/** Deterministic pseudo-GUID from a seed string so identical inputs emit byte-identical DWG/DXF files. */
-function deterministicGuid(seed: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  let h3 = 0x85ebca6b;
-  let h4 = 0xc2b2ae35;
-  for (let i = 0; i < seed.length; i++) {
-    const ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ (ch + i), 0x01000193) >>> 0;
-    h3 = Math.imul(h3 ^ (ch * 31), 0x01000193) >>> 0;
-    h4 = Math.imul(h4 ^ (ch + 17 * i), 0x01000193) >>> 0;
-  }
-  const hex = (n: number) => n.toString(16).padStart(8, "0").toUpperCase();
-  const s = `${hex(h1)}${hex(h2)}${hex(h3)}${hex(h4)}`;
-  return `{${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20, 32)}}`;
-}
-
-function safeTimestamp(iso: string): Date {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? new Date("2026-01-01T00:00:00.000Z") : parsed;
-}
-
-function createDeterministicDoc(version: CadDwgVersion, unit: ExportUnit, timeStamp: string, seed: string): CadDocument {
-  const doc = new CadDocument(VERSION_MAP[version]);
-  const dt = safeTimestamp(timeStamp);
-  if (doc.header) {
-    doc.header.insUnits = UNIT_TO_INSUNITS[unit];
-    doc.header.createDateTime = dt;
-    doc.header.updateDateTime = dt;
-    doc.header.universalCreateDateTime = dt;
-    doc.header.universalUpdateDateTime = dt;
-    doc.header.fingerPrintGuid = deterministicGuid(`${seed}:fp`);
-    doc.header.versionGuid = deterministicGuid(`${seed}:ver`);
-  }
-  if (doc.summaryInfo) {
-    doc.summaryInfo.createdDate = dt;
-    doc.summaryInfo.modifiedDate = dt;
-  }
-  return doc;
-}
-
-interface LayerSpec {
-  readonly name: string;
-  readonly aci: number;
-}
-
-const KIND_LAYER_MAP: Readonly<Record<string, LayerSpec>> = {
-  wall: { name: "A-WALL", aci: 7 },
-  opening: { name: "A-DOOR", aci: 3 },
-  slab: { name: "A-FLOR", aci: 8 },
-  ceiling: { name: "A-CLNG", aci: 9 },
-  "architecture.roof": { name: "A-ROOF", aci: 6 },
-  "architecture.stair": { name: "A-STRS", aci: 2 },
-  "architecture.curtain_wall": { name: "A-GLAZ", aci: 4 },
-  column: { name: "S-COLS", aci: 1 },
-  beam: { name: "S-BEAM", aci: 1 },
-  "structural.footing": { name: "S-FNDN", aci: 8 },
-  run_segment: { name: "M-RUNS", aci: 5 },
-  run_fitting: { name: "M-FITT", aci: 5 },
-  duct_segment: { name: "M-DUCT", aci: 4 },
-  part: { name: "G-EQPM", aci: 3 },
-  grid: { name: "A-GRID", aci: 8 },
-};
-
-function layerSpecForKind(kind: string): LayerSpec {
-  const direct = KIND_LAYER_MAP[kind];
-  if (direct) return direct;
-  if (kind.startsWith("civil.")) return { name: "C-SITE", aci: 3 };
-  if (kind.startsWith("structural.")) return { name: "S-FRAM", aci: 1 };
-  if (kind.startsWith("architecture.")) return { name: "A-ARCH", aci: 7 };
-  if (kind.startsWith("electrical.")) return { name: "E-POWR", aci: 1 };
-  if (kind.startsWith("plumbing.")) return { name: "P-PIPE", aci: 5 };
-  if (kind.startsWith("mechanical.")) return { name: "M-HVAC", aci: 4 };
-  return { name: "G-MODL", aci: 7 };
-}
-
-function makeLayerCache(doc: CadDocument): { readonly get: (name: string, aci?: number) => Layer; readonly names: () => string[] } {
-  const byName = new Map<string, Layer>();
-  for (const existing of doc.layers ?? []) {
-    byName.set(existing.name.toUpperCase(), existing);
-  }
-  const get = (name: string, aci = 7): Layer => {
-    const key = name.toUpperCase();
-    const hit = byName.get(key);
-    if (hit) return hit;
-    const layer = new Layer(name);
-    layer.color = new Color(aci);
-    doc.layers?.add(layer);
-    byName.set(key, layer);
-    return layer;
+/** A view on its own as model space at full size, with text, dashes and dimensions sized to print at the view's scale. */
+function writeView(model: ModelState, viewId: string, unit: ExportUnit, drawing: CadDrawing, references?: CadReferences): { readonly counts: CadCounts; readonly images: number } {
+  const { scene, frame } = buildViewScene(model, viewId, [], { traceSources: true });
+  const unitsPerMm = UNIT_SCALE_FROM_MM[unit];
+  const mapPt = (p: Vec2): Vec2 => {
+    const q = paperToModel(frame, p);
+    return { x: q.x * unitsPerMm, y: q.y * unitsPerMm };
   };
-  return { get, names: () => [...byName.values()].map((l) => l.name) };
-}
-
-function addEntity(doc: CadDocument, ent: Entity, layer: Layer): void {
-  ent.layer = layer;
-  doc.entities?.add(ent);
-}
-
-function populateFrom3dScope(
-  doc: CadDocument,
-  model: ModelState,
-  scope: Extract<ExportScope, { kind: "model" | "level" | "elements" }>,
-  opts: { readonly unit: ExportUnit; readonly detail: ExportDetail; readonly centerAtOrigin?: boolean; readonly mode: "3d" | "2d" },
-): { readonly entities: number; readonly faces: number; readonly edges: number; readonly objects: number; readonly warnings: readonly string[] } {
-  const scene = extractExportScene(model, scope, {
-    doublePrecision: true,
-    detail: opts.detail,
-    ...(opts.centerAtOrigin !== undefined ? { centerAtOrigin: opts.centerAtOrigin } : {}),
+  const counts = noCounts();
+  references?.place(scene.images ?? [], { space: drawing.doc.modelSpace, mapPt });
+  new SceneWriter(model, drawing, scene.clipRegions ?? {}, counts, scene.fonts).write(scene.primitives, scene.textBlocks ?? [], {
+    space: drawing.doc.modelSpace,
+    mapPt,
+    unitsPerMm,
+    paperUnitsPerMm: unitsPerMm,
+    dashUnitsPerMm: unitsPerMm,
+    scale: frame.scale,
+    unclaimed: "view",
   });
-  const scale = UNIT_SCALE_FROM_MM[opts.unit];
-  const layers = makeLayerCache(doc);
-  let faces = 0;
-  let edges = 0;
-
-  for (const node of scene.nodes) {
-    const spec = layerSpecForKind(node.kind);
-    const layer = layers.get(spec.name, spec.aci);
-    const pos = node.positions;
-    const idx = node.indices;
-    if (opts.mode === "2d") {
-      // Emit unique XY boundary edges for lightweight 2D plan CAD export
-      const seenEdges = new Set<string>();
-      for (let i = 0; i + 2 < idx.length; i += 3) {
-        const tri = [idx[i]!, idx[i + 1]!, idx[i + 2]!] as const;
-        for (let e = 0; e < 3; e++) {
-          const i0 = tri[e]!;
-          const i1 = tri[(e + 1) % 3]!;
-          const x0 = Math.round((pos[i0 * 3] ?? 0) * scale * 1000) / 1000;
-          const y0 = Math.round((pos[i0 * 3 + 1] ?? 0) * scale * 1000) / 1000;
-          const x1 = Math.round((pos[i1 * 3] ?? 0) * scale * 1000) / 1000;
-          const y1 = Math.round((pos[i1 * 3 + 1] ?? 0) * scale * 1000) / 1000;
-          if (Math.hypot(x1 - x0, y1 - y0) < 1e-4) continue;
-          const k = x0 < x1 || (x0 === x1 && y0 < y1) ? `${x0},${y0}|${x1},${y1}` : `${x1},${y1}|${x0},${y0}`;
-          if (seenEdges.has(k)) continue;
-          seenEdges.add(k);
-          const line = new Line();
-          line.startPoint = new XYZ(x0, y0, 0);
-          line.endPoint = new XYZ(x1, y1, 0);
-          addEntity(doc, line, layer);
-          edges += 1;
-        }
-      }
-      continue;
-    }
-
-    // 3D mode: emit Face3D triangles for solid fidelity in AutoCAD / Revit / BricsCAD
-    for (let i = 0; i + 2 < idx.length; i += 3) {
-      const i0 = idx[i]!;
-      const i1 = idx[i + 1]!;
-      const i2 = idx[i + 2]!;
-      const p0 = new XYZ((pos[i0 * 3] ?? 0) * scale, (pos[i0 * 3 + 1] ?? 0) * scale, (pos[i0 * 3 + 2] ?? 0) * scale);
-      const p1 = new XYZ((pos[i1 * 3] ?? 0) * scale, (pos[i1 * 3 + 1] ?? 0) * scale, (pos[i1 * 3 + 2] ?? 0) * scale);
-      const p2 = new XYZ((pos[i2 * 3] ?? 0) * scale, (pos[i2 * 3 + 1] ?? 0) * scale, (pos[i2 * 3 + 2] ?? 0) * scale);
-      const face = new Face3D();
-      face.firstCorner = p0;
-      face.secondCorner = p1;
-      face.thirdCorner = p2;
-      face.fourthCorner = p2;
-      addEntity(doc, face, layer);
-      faces += 1;
-    }
-  }
-
-  // Include structural/datum grids on A-GRID for model and level scopes
-  if (scope.kind === "model" || scope.kind === "level") {
-    const gridLayer = layers.get("A-GRID", 8);
-    const originMm = scene.facts.originMm ?? [0, 0, 0];
-    const ox = scene.centered ? originMm[0] : 0;
-    const oy = scene.centered ? originMm[1] : 0;
-    const oz = scene.centered ? originMm[2] : 0;
-    for (const grid of elementsOfKind(model.elements, "grid")) {
-      const line = new Line();
-      line.startPoint = new XYZ((grid.start.x - ox) * scale, (grid.start.y - oy) * scale, opts.mode === "2d" ? 0 : -oz * scale);
-      line.endPoint = new XYZ((grid.end.x - ox) * scale, (grid.end.y - oy) * scale, opts.mode === "2d" ? 0 : -oz * scale);
-      addEntity(doc, line, gridLayer);
-      edges += 1;
-    }
-  }
-
-  return { entities: faces + edges, faces, edges, objects: scene.nodes.length, warnings: scene.warnings };
+  if (drawing.doc.header) drawing.doc.header.lineTypeScale = frame.scale;
+  const { x, y } = frame.modelCenter;
+  // paperToModel undoes the plan's turn. Frame the drawing in those same axes.
+  const size = frame.windowSize ?? frame.size;
+  const reach = { x: (size.x / 2) * frame.scale, y: (size.y / 2) * frame.scale };
+  drawing.frameModel({ min: { x: (x - reach.x) * unitsPerMm, y: (y - reach.y) * unitsPerMm }, max: { x: (x + reach.x) * unitsPerMm, y: (y + reach.y) * unitsPerMm } });
+  return { counts, images: scene.images?.length ?? 0 };
 }
 
-function populateFromPrimitives(
-  doc: CadDocument,
-  prims: readonly Primitive[],
-  mapPt: (p: { readonly x: number; readonly y: number }) => { readonly x: number; readonly y: number },
-  sizeScale: number,
-): { readonly entities: number; readonly lines: number; readonly circles: number; readonly texts: number } {
-  const layers = makeLayerCache(doc);
-  const layerCut = layers.get("G-CUT", 7);
-  const layerLine = layers.get("G-LINE", 7);
-  const layerHalftone = layers.get("G-HALFTONE", 8);
-  const layerAnno = layers.get("G-ANNO", 2);
-  const layerBorder = layers.get("G-BORDER", 7);
+const plural = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
-  let lines = 0;
-  let circles = 0;
-  let texts = 0;
-
-  const layerFor = (pen: string | undefined, tone: string | undefined): Layer => {
-    if (tone === "halftone" || tone === "screened") return layerHalftone;
-    if (pen === "heavy" || pen === "wide") return layerCut;
-    return layerLine;
-  };
-
-  for (const prim of prims) {
-    if (prim.kind === "line") {
-      const a = mapPt(prim.a);
-      const b = mapPt(prim.b);
-      if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
-      const line = new Line();
-      line.startPoint = new XYZ(a.x, a.y, 0);
-      line.endPoint = new XYZ(b.x, b.y, 0);
-      addEntity(doc, line, layerFor(prim.pen, prim.tone));
-      lines += 1;
-    } else if (prim.kind === "rect") {
-      const p0 = mapPt(prim.at);
-      const p1 = mapPt({ x: prim.at.x + prim.size.x, y: prim.at.y });
-      const p2 = mapPt({ x: prim.at.x + prim.size.x, y: prim.at.y + prim.size.y });
-      const p3 = mapPt({ x: prim.at.x, y: prim.at.y + prim.size.y });
-      const poly = new LwPolyline();
-      poly.isClosed = true;
-      poly.vertices.push(
-        new LwPolylineVertex(new XY(p0.x, p0.y)),
-        new LwPolylineVertex(new XY(p1.x, p1.y)),
-        new LwPolylineVertex(new XY(p2.x, p2.y)),
-        new LwPolylineVertex(new XY(p3.x, p3.y)),
-      );
-      addEntity(doc, poly, prim.pen === "heavy" ? layerBorder : layerFor(prim.pen, undefined));
-      lines += 1;
-    } else if (prim.kind === "circle") {
-      const c = mapPt(prim.at);
-      const r = prim.r * sizeScale;
-      if (!(r > 1e-6)) continue;
-      const circle = new Circle();
-      circle.center = new XYZ(c.x, c.y, 0);
-      circle.radius = r;
-      addEntity(doc, circle, layerFor(prim.pen, prim.tone));
-      circles += 1;
-    } else if (prim.kind === "fill" && prim.points.length >= 3) {
-      const poly = new LwPolyline();
-      poly.isClosed = true;
-      for (const q of prim.points) {
-        const mapped = mapPt(q);
-        poly.vertices.push(new LwPolylineVertex(new XY(mapped.x, mapped.y)));
-      }
-      addEntity(doc, poly, prim.tone === "halftone" || prim.tone === "screened" ? layerHalftone : layerCut);
-      lines += 1;
-    } else if (prim.kind === "stroke" && prim.points.length >= 2) {
-      const poly = new LwPolyline();
-      poly.isClosed = Boolean(prim.closed);
-      for (const q of prim.points) {
-        const mapped = mapPt(q);
-        poly.vertices.push(new LwPolylineVertex(new XY(mapped.x, mapped.y)));
-      }
-      addEntity(doc, poly, layerAnno);
-      lines += 1;
-    } else if (prim.kind === "text" && prim.text.trim().length > 0) {
-      addEntity(doc, cadText(prim, mapPt, sizeScale), prim.tone === "halftone" || prim.tone === "screened" ? layerHalftone : layerAnno);
-      texts += 1;
-    }
-  }
-  return { entities: lines + circles + texts, lines, circles, texts };
+function drawnSummary({ entities, lines, fills, masks, texts, notes, dimensions }: CadCounts): string {
+  return `${plural(entities, "object")} (${plural(lines, "line")}, ${plural(fills + masks, "fill")}, ${plural(texts + notes, "text")}, ${plural(dimensions, "dimension")})`;
 }
 
-function writeDxfBytes(doc: CadDocument): Uint8Array {
-  const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  const stream = {
-    write(data: string | Uint8Array): void {
-      if (typeof data === "string") chunks.push(encoder.encode(data));
-      else chunks.push(data.slice());
-    },
-  };
-  DxfWriter.writeToStream(stream as unknown as Uint8Array, doc, false);
-  const total = chunks.reduce((acc, c) => acc + c.byteLength, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return out;
+/** Pictures aren't in the file: a CAD drawing only links to them. */
+function imageWarnings(images: number): string[] {
+  return images === 0 ? [] : [`${images === 1 ? "1 picture or linked PDF is" : `${images} pictures and linked PDFs are`} not in the file. Attach ${images === 1 ? "it" : "them"} in your CAD program.`];
 }
 
 function defaultCadFileName(input: ExportTargetInput, ext: ".dwg" | ".dxf"): string {
@@ -402,57 +122,55 @@ function defaultCadFileName(input: ExportTargetInput, ext: ".dwg" | ".dxf"): str
   return `${base}${ext}`;
 }
 
-function writeCadTarget(format: "dwg" | "dxf", input: ExportTargetInput): CadTargetOutput {
+function writeCadTarget(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[]): CadTargetOutput {
+  return withDrawingCapitals(organizationOf(input.model).printCapitals, () => writeCadInScope(format, input, files));
+}
+
+function writeCadInScope(format: "dwg" | "dxf", input: ExportTargetInput, files?: CadReference[]): CadTargetOutput {
   const opts = parseCadOptions(input.options);
   const ext = format === "dwg" ? ".dwg" : ".dxf";
-  const label = format === "dwg" ? `AutoCAD DWG (${opts.version})` : `AutoCAD DXF (${opts.version})`;
+  const label = format === "dwg" ? `DWG (${opts.version})` : `DXF (${opts.version})`;
   const seed = `${input.model.modelId}:${input.model.revision}:${format}:${JSON.stringify(input.scope)}:${input.timeStamp}`;
-  const doc = createDeterministicDoc(opts.version, opts.unit, input.timeStamp, seed);
+  const drawing = new CadDrawing({ format, version: VERSION_MAP[opts.version], unit: opts.unit, timeStamp: input.timeStamp, seed, trueColor: opts.version !== "AC1015" });
+  const { doc } = drawing;
+  const fileName = defaultCadFileName(input, ext);
+  const references = files ? new CadReferences(drawing, opts.version === "AC1024" || opts.version === "AC1032", fileName) : undefined;
 
   let summary = "";
   let warnings: readonly string[] = [];
-  let counts: Record<string, number> = {};
+  let counts: Readonly<Record<string, number>> = {};
 
   if (input.scope.kind === "view") {
-    const { scene, frame } = buildViewScene(input.model, input.scope.viewId);
-    const scale = UNIT_SCALE_FROM_MM[opts.unit];
-    const stats = populateFromPrimitives(
-      doc,
-      scene.primitives,
-      (p) => ({
-        x: (frame.modelCenter.x + (p.x - frame.center.x) * frame.scale) * scale,
-        y: (frame.modelCenter.y - (p.y - frame.center.y) * frame.scale) * scale,
-      }),
-      frame.scale * scale,
-    );
-    counts = { entities: stats.entities, lines: stats.lines, circles: stats.circles, texts: stats.texts };
-    summary = `${label} view export (${opts.unit}): ${stats.entities.toLocaleString("en-US")} entities (${stats.lines} lines, ${stats.circles} circles, ${stats.texts} texts)`;
+    const view = writeView(input.model, input.scope.viewId, opts.unit, drawing, references);
+    counts = { ...view.counts };
+    warnings = references?.warnings ?? imageWarnings(view.images);
+    summary = `${label} view export (${opts.unit}): ${drawnSummary(view.counts)}`;
   } else if (input.scope.kind === "sheet") {
-    const sheetScene: SheetScene = buildSheetSceneFor(input.model, input.scope.sheetId, { projectName: input.project.name });
-    const scale = UNIT_SCALE_FROM_MM[opts.unit];
-    const h = sheetScene.paper.y;
-    const stats = populateFromPrimitives(
-      doc,
-      sheetScene.primitives,
-      (p) => ({ x: p.x * scale, y: (h - p.y) * scale }),
-      scale,
-    );
-    counts = { entities: stats.entities, lines: stats.lines, circles: stats.circles, texts: stats.texts };
-    summary = `${label} sheet export (${opts.unit}): ${stats.entities.toLocaleString("en-US")} entities (${stats.lines} lines, ${stats.circles} circles, ${stats.texts} texts)`;
+    const scene = buildSheetSceneFor(input.model, input.scope.sheetId, { projectName: input.project.name, traceSources: true });
+    const sheet = input.model.elements[input.scope.sheetId];
+    if (sheet?.kind !== "sheet") throw new Error(`Sheet ${input.scope.sheetId} does not exist`);
+    // An AC1015 DWG keeps its viewports in a table acad-ts doesn't write, so they open switched off and blank.
+    const written = writeSheet(input.model, sheet, scene, opts.unit, drawing, { viewports: format !== "dwg" || opts.version !== "AC1015", references });
+    counts = { ...written.counts };
+    warnings = [...written.warnings, ...(references?.warnings ?? imageWarnings(scene.images?.length ?? 0))];
+    summary = `${label} sheet export (${opts.unit}): ${drawnSummary(written.counts)}${written.counts.viewports === 0 ? "" : ` in ${plural(written.counts.viewports, "viewport")}`}`;
   } else {
-    const stats = populateFrom3dScope(doc, input.model, input.scope, opts);
+    const stats = writeModel(input.model, input.scope, opts, drawing);
     warnings = stats.warnings;
-    counts = { entities: stats.entities, objects: stats.objects, faces: stats.faces, edges: stats.edges };
-    summary = `${label} ${opts.mode.toUpperCase()} export (${opts.unit}): ${stats.objects} object${stats.objects === 1 ? "" : "s"}, ${stats.entities.toLocaleString("en-US")} entities`;
+    counts = { entities: stats.faces + stats.edges, objects: stats.objects, faces: stats.faces, edges: stats.edges };
+    summary = `${label} ${opts.mode.toUpperCase()} export (${opts.unit}): ${plural(stats.objects, "object")}, ${(stats.faces + stats.edges).toLocaleString("en-US")} entities`;
   }
 
-  const bytes = format === "dwg" ? DwgWriter.writeToBuffer(doc) : writeDxfBytes(doc);
-  const layerNames: string[] = [];
-  for (const l of doc.layers ?? []) layerNames.push(l.name);
+  if (files && references) {
+    if (references.files.some(file => "data" in file)) doc.updateImageReactors();
+    files.push(...references.files);
+  }
+  const bytes = format === "dwg" ? writeDwgBytes(doc) : writeDxfBytes(doc);
+  const { layerNames } = drawing;
 
   return {
     bytes,
-    fileName: defaultCadFileName(input, ext),
+    fileName: references ? references.stem + ext : fileName,
     summary,
     warnings,
     counts: { ...counts, layers: layerNames.length },
@@ -462,9 +180,20 @@ function writeCadTarget(format: "dwg" | "dxf", input: ExportTargetInput): CadTar
   };
 }
 
+/** Write one projected drawing and the companions a host must store beside it. */
+export function exportCadWithReferences(
+  format: "dwg" | "dxf",
+  input: ExportTargetInput & { readonly scope: Extract<ExportScope, { kind: "sheet" | "view" }> },
+): CadTargetOutput & { readonly references: readonly CadReference[] } {
+  const references: CadReference[] = [];
+  const options = { ...input.options, version: input.options?.version ?? "AC1032" };
+  const model = projectModelForAudience(input.model);
+  return withModelStatePacks(model, () => ({ ...writeCadTarget(format, { ...input, model, options }, references), references }));
+}
+
 export const DWG_EXPORT_TARGET: ExportTargetDef<CadTargetOutput> = {
   id: "dwg",
-  label: "AutoCAD DWG",
+  label: "DWG",
   extension: ".dwg",
   mediaType: "image/vnd.dwg",
   scopes: ["model", "level", "elements", "view", "sheet"],
@@ -473,7 +202,7 @@ export const DWG_EXPORT_TARGET: ExportTargetDef<CadTargetOutput> = {
 
 export const DXF_EXPORT_TARGET: ExportTargetDef<CadTargetOutput> = {
   id: "dxf",
-  label: "AutoCAD DXF",
+  label: "DXF",
   extension: ".dxf",
   mediaType: "image/vnd.dxf",
   scopes: ["model", "level", "elements", "view", "sheet"],

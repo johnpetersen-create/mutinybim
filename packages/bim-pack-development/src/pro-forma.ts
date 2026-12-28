@@ -1,4 +1,4 @@
-import { costSourceFor, priceTakeoff, type BimElement, type CostRate, type ModelState, type PricingCoverage, type ReaderCostSources } from "@permitzip/bim-kernel";
+import { storedField, costSourceFor, priceTakeoff, type BimElement, type CostRate, type ModelState, type PricingCoverage, type ReaderCostSources } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-pack/runtime";
 import { addMoney, formatMoney, money, multiplyMoney, type MoneyAmount } from "@permitzip/bim-units";
 import { DEAL_COST_SYSTEM, DEVELOPMENT_KIND, DEVELOPMENT_VALUE, FRACTION_ASSUMPTIONS, MONEY_ASSUMPTIONS } from "./ids";
@@ -75,7 +75,7 @@ export interface ProFormaResult {
 type Raw = Readonly<Record<string, unknown>>;
 
 function valuesOf(el: BimElement): Raw {
-  const v: unknown = (el as unknown as Raw).values;
+  const v = storedField(el, "values");
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Raw) : {};
 }
 

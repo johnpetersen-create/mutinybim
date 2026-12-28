@@ -72,8 +72,8 @@ const modes: readonly Mode[] = ["normal", "backup", "island"];
 function findPath(edges: ReadonlyMap<string, readonly Edge[]>, from: string, to: string): Edge[] | undefined {
   const visited = new Map<string, Edge | undefined>([[from, undefined]]);
   const queue = [from];
-  for (let i = 0; i < queue.length; i++) {
-    const at = queue[i]!;
+  // The loop also visits ports added to the queue while it runs.
+  for (const at of queue) {
     if (at === to) {
       const result: Edge[] = [];
       for (let edge = visited.get(at); edge; edge = visited.get(edge.from)) result.push(edge);
@@ -127,16 +127,19 @@ export function comparePowerVariants(ctx: ScriptContext, input: PowerVariantComp
     }
   }
   // Existing rules still check native connector reads, AC/DC sides, source pins, and the declared mode.
-  const reports = input.variants.map((variant) => powerScenario(ctx, { expected: input.expected, devices: input.devices, connections: variant.connections }));
+  const scenario = (variant: DeclaredPowerVariant) => powerScenario(ctx, { expected: input.expected, devices: input.devices, connections: variant.connections });
+  const [variantBefore, variantAfter] = input.variants;
+  const reportBefore = scenario(variantBefore), reportAfter = scenario(variantAfter);
   return savedHandoff(ctx, "electrical.comparePowerVariants", input.expected, (model) => {
     const build = (variant: DeclaredPowerVariant, evidence: PowerScenarioReport) => {
       const edges: Edge[] = evidence.connections.flatMap((row) => row.activeIn.includes(variant.mode) && port(row.from) && port(row.to)
         ? [{ kind: "connection", id: row.id, from: endpointKey(row.from), to: endpointKey(row.to),
           ...(row.state === "unresolved" ? { issue: row.unresolved.join(" ") } : {}) }] : []);
       for (const row of variant.transfers) {
-        const device = evidence.devices.find((item) => item.id === row.device)!;
-        const from = device.ports.find((item) => item.id === row.inputPort)!;
-        const to = device.ports.find((item) => item.id === row.outputPort)!;
+        const device = evidence.devices.find((item) => item.id === row.device);
+        const from = device?.ports.find((item) => item.id === row.inputPort);
+        const to = device?.ports.find((item) => item.id === row.outputPort);
+        if (!device || !from || !to) throw new ScriptRunError(`Transfer "${row.id}" needs ports that device "${row.device}" lists. Check its inputPort and outputPort.`);
         const pin = handoffSource(model, row.source);
         const issue = from.direction === "output" || to.direction === "input" ? "The declared transfer needs a receiving port and an outgoing port."
           : device.source.status !== "pinned" || pin.status !== "pinned" || device.partState === "missing" || from.native === "missing" || to.native === "missing"
@@ -146,11 +149,13 @@ export function comparePowerVariants(ctx: ScriptContext, input: PowerVariantComp
       }
       return { variant, qualified: adjacency(edges, true), declared: adjacency(edges, false) };
     };
-    const before = build(input.variants[0], reports[0]!);
-    const after = build(input.variants[1], reports[1]!);
+    const before = build(variantBefore, reportBefore);
+    const after = build(variantAfter, reportAfter);
     const outcome = (graph: typeof before, load: NamedPort): Outcome => {
       const { variant, qualified, declared } = graph;
-      const allowed = new Set(variant.loads.find((row) => row.loadId === load.id)!.permittedSourceIds);
+      const permissions = variant.loads.find((row) => row.loadId === load.id);
+      if (!permissions) throw new ScriptRunError(`Variant "${variant.id}" does not list load "${load.id}". Give its permittedSourceIds.`);
+      const allowed = new Set(permissions.permittedSourceIds);
       const target = endpointKey(load.at);
       const witness = (sourceId: string, path: readonly Edge[]): Witness => ({ sourceId,
         steps: path.map(({ id, kind }) => ({ id, kind })),

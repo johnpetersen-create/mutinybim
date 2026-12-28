@@ -3,8 +3,10 @@
 import { Button } from "@permitzip/bim-ui";
 import { useId, useMemo, useState } from "react";
 import { Checkbox, Input, NativeSelect, NativeSelectOption, Textarea } from "./components/ui/fields";
+import { alignToStore, ColumnAlignSelect, printedAlign, withAlign } from "./ColumnAlignSelect";
 import type { ExpandPaper, ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "./contracts";
 import { FILTER_OPS, isListFilter, tidyFilter, withFilterOp } from "./filter-ops";
+import { groupOn } from "./group-on";
 import { LibraryBrowser } from "./LibraryBrowser";
 import type { CatalogField, FormulaEnginePort, FormulaError, FormulaSchema, FormulaType, LibraryProviderPort, ScheduleCatalog } from "./ports";
 import { SaveToLibraryDialog } from "./SaveToLibrary";
@@ -271,6 +273,11 @@ export function ScheduleBuilder({ open, onOpenChange, catalog, formulaEngine, li
                     />
                     Total
                   </label>
+                  <ColumnAlignSelect
+                    column={heading}
+                    value={printedAlign(draft.source, c)}
+                    onChange={(align) => update({ columns: draft.columns.map((x) => (x.id === c.id ? withAlign(x, alignToStore(draft.source, x, align)) : x)) })}
+                  />
                   {refusal ? (
                     <span id={`${ids}-total-${c.id}`} className="mutiny-sched-help mutiny-sched-list-note">
                       {refusal}
@@ -494,7 +501,7 @@ export function ScheduleBuilder({ open, onOpenChange, catalog, formulaEngine, li
                 id={`${ids}-group`}
                
                 value={draft.groups[0]?.path ?? ""}
-                onChange={(e) => update({ groups: e.target.value ? [{ path: e.target.value, header: true, footer: true, totals: draft.groups[0]?.totals ?? true }] : [] })}
+                onChange={(e) => update({ groups: e.target.value ? [groupOn(e.target.value, fields, draft.columns, draft.groups[0]?.totals)] : [] })}
               >
                 <NativeSelectOption value="">No groups</NativeSelectOption>
                 {fields
@@ -508,7 +515,7 @@ export function ScheduleBuilder({ open, onOpenChange, catalog, formulaEngine, li
             </div>
           </div>
           <label className="mutiny-sched-row">
-            <Checkbox checked={draft.groups[0]?.totals ?? false} disabled={!draft.groups[0]} onChange={(e) => update({ groups: draft.groups.map((g, k) => (k === 0 ? { ...g, totals: e.target.checked } : g)) })} /> Totals for each group
+            <Checkbox checked={draft.groups[0]?.totals ?? false} disabled={!draft.groups[0]} onChange={(e) => update({ groups: draft.groups.map((g, k) => (k === 0 ? { ...g, totals: e.target.checked, footer: g.footer || e.target.checked } : g)) })} /> Totals for each group
           </label>
           {draft.presentation.kind === "list" && (
             <label className="mutiny-sched-row">

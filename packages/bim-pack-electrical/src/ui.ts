@@ -9,7 +9,7 @@ export const ADDON_UI = {
   addon: "electrical",
   name: "Electrical",
   tabs: [
-    { id: "electrical", label: "Electrical", placement: "ribbon", plan: "electrical", scheduleStart: "electrical_device" },
+    { id: "electrical", label: "Electrical", placement: "ribbon", plan: "electrical", scheduleStart: "electrical_device", discipline: "electrical" },
     { id: "circuit", label: "Circuit", placement: "contextual" },
   ],
   scheduleTemplates: [{ key: "lighting_fixture_schedule", name: "Lighting fixture schedule" }],

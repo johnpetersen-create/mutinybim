@@ -102,6 +102,8 @@ export type Interest = z.infer<typeof interestSchema>;
  * part on any level can always find its level and its type.
  */
 export const GLOBAL_LEVEL = "*";
+/** Zone every view, sheet and sheet item lives in, so an area load can include or skip documents. */
+export const DOCUMENT_ZONE = "documents";
 export const GLOBAL_PARTITION: Partition = { level: GLOBAL_LEVEL, zone: "*", discipline: "architecture" };
 
 /**
@@ -391,7 +393,8 @@ export function sharePartitionIndex(
     if (!group) return false;
     const ids: string[] = [];
     const pos = group.pos.filter((_, i) => {
-      const id = group.ids[i]!;
+      const id = group.ids[i];
+      if (id === undefined) throw new Error("The partition index has a position with no element id.");
       if (dropped.has(id)) return false;
       ids.push(id);
       return true;

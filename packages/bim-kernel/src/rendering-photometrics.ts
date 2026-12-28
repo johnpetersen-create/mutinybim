@@ -77,18 +77,24 @@ export function foldPhotometricAzimuthDeg(
 
 function findBracket(angles: readonly number[], target: number): { readonly lo: number; readonly hi: number; readonly t: number } {
   const n = angles.length;
+  const first = angles[0];
+  const last = angles[n - 1];
   if (n <= 1) return { lo: 0, hi: 0, t: 0 };
-  if (target <= angles[0]!) return { lo: 0, hi: 0, t: 0 };
-  if (target >= angles[n - 1]!) return { lo: n - 1, hi: n - 1, t: 0 };
+  if (first !== undefined && target <= first) return { lo: 0, hi: 0, t: 0 };
+  if (last !== undefined && target >= last) return { lo: n - 1, hi: n - 1, t: 0 };
   let lo = 0;
   let hi = n - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
-    if (angles[mid]! <= target) lo = mid;
+    const angle = angles[mid];
+    if (angle !== undefined && angle <= target) lo = mid;
     else hi = mid;
   }
-  const span = angles[hi]! - angles[lo]!;
-  const t = span > 1e-9 ? clamp01((target - angles[lo]!) / span) : 0;
+  const from = angles[lo];
+  const to = angles[hi];
+  if (from === undefined || to === undefined) return { lo, hi, t: 0 };
+  const span = to - from;
+  const t = span > 1e-9 ? clamp01((target - from) / span) : 0;
   return { lo, hi, t };
 }
 
@@ -162,13 +168,13 @@ export function samplePhotometricDistribution(
   let hLo = 0;
   let hHi = 0;
   let hT = 0;
+  const firstH = hAngles[0];
+  const lastH = hAngles[hAngles.length - 1];
   if (hAngles.length > 1) {
-    const firstH = hAngles[0]!;
-    const lastH = hAngles[hAngles.length - 1]!;
-    if (dist.symmetry === "asymmetric" && foldedAz > lastH && lastH < 360 - 1e-6) {
+    if (dist.symmetry === "asymmetric" && lastH !== undefined && foldedAz > lastH && lastH < 360 - 1e-6) {
       hLo = hAngles.length - 1;
       hHi = 0;
-      const span = 360 - lastH + firstH;
+      const span = firstH === undefined ? 0 : 360 - lastH + firstH;
       hT = span > 1e-9 ? clamp01((foldedAz - lastH) / span) : 0;
     } else {
       const hb = findBracket(hAngles, foldedAz);

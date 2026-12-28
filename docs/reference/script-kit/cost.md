@@ -9,18 +9,36 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.procurementPlanDigest`](#costprocurementplandigest): Pin a separately retained procurement plan before reviewing it.
 - [`cost.reviewProcurement`](#costreviewprocurement): Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows.
 - [`cost.reviewProcurementScopeSet`](#costreviewprocurementscopeset): Review retained procurement ledgers side by side.
-- [`cost.auditIntegrity`](#costauditintegrity): Pricing Integrity Lint: compare the working model against a previously captured PricingBaseline (stored outside the model).
+- [`cost.auditIntegrity`](#costauditintegrity): Compare the model with a pinned price in its original phase or across the whole job.
 - [`cost.captureBaseline`](#costcapturebaseline): Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff.
 - [`cost.compareBids`](#costcomparebids): Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model.
 - [`cost.prepareCurrencyEvidence`](#costpreparecurrencyevidence): Build a replayable currency scenario with a named approved source, directional decimal quote, availability date, and explicit rounding.
 - [`cost.reopenCurrencyEvidence`](#costreopencurrencyevidence): Replay retained currency evidence with its own quote and check its contents.
+- [`cost.coatingQuantities`](#costcoatingquantities): Work out how much paint, primer, sealer or other coating covers measured areas: area × coats ÷ coverage, then × (1 + waste).
+- [`cost.wallPaint`](#costwallpaint): Paint for the wall faces rooms show, from the model.
+- [`cost.wallPaintReview`](#costwallpaintreview): Check a saved cost.wallPaint result against one worked now with the same options. status is current, or stale once a wall, opening, finish, room or recipe behind it changed; rows then name the faces with their net area before and now, and recipes the ones whose figures differ, even where the revision was not moved on.
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
+- [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
+- [`cost.layerTakeoff`](#costlayertakeoff): Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds.
+- [`cost.layerPackages`](#costlayerpackages): Count the whole boards, boxes or rolls the material layers of walls, slabs and roofs take: gypsum board, sheathing, insulation board, or floor tile where the tile is a layer of the slab.
+- [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
+- [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
+- [`cost.quantityChange`](#costquantitychange): The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds).
+- [`cost.quantityChangeBlock`](#costquantitychangeblock): A live quantity change table for a sheet (Showcase G-935).
+- [`cost.bidPackages`](#costbidpackages): Split the model's work into bid packages by trade and check that every takeoff line lands in exactly one.
+- [`cost.bidPackagesBlock`](#costbidpackagesblock): A live bid package coverage table for a sheet (Showcase G-990).
+- [`cost.roofEdges`](#costroofedges): Measure ridge, hip, valley, eave and rake lengths of roofs, in mm along the slope, less the roof's own openings.
+- [`cost.roomTrim`](#costroomtrim): Measure baseboard and crown molding lengths by room, in mm, along the inside wall faces.
+- [`cost.trimStock`](#costtrimstock): Work out which lengths of baseboard and crown to buy and what to cut from each.
 - [`cost.repeatingAssembly`](#costrepeatingassembly): Count slats, boards or baffles at regular spacing on a flat, axis-aligned ceiling or slab without openings.
+- [`cost.roomWallFinishes`](#costroomwallfinishes): Measure the finish each wall shows a room, and how much of it: per room and wall face, the side of the wall the room is on, its material and which assignment it came from, height and what set it, gross area, openings and net area, in m².
+- [`cost.wallFinishBands`](#costwallfinishbands): Measure finishes that cover only some heights of a wall, such as a tile wainscot, a splashback or a shower surround, and check them against a height you state. bands: [{ id, materialId, from?, to, spaceIds?, faces? }], heights above the room's floor.
 - [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
+- [`cost.areaAllowance`](#costareaallowance): Waste and full packages on native face areas.
 - [`cost.fundingBasis`](#costfundingbasis): Read the saved model ID and revision to retain alongside exact quantity evidence.
 - [`cost.fundingMapDigest`](#costfundingmapdigest): Pin a retained funding classification map.
 - [`cost.reviewFunding`](#costreviewfunding): Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates.
@@ -203,7 +221,7 @@ export default defineScript({
 
 ## cost.auditIntegrity
 
-Pricing Integrity Lint: compare the working model against a previously captured PricingBaseline (stored outside the model). Flags added, modified, deleted, reclassified, or restaged elements with exact quantity deltas, optional live cost delta, and visualDiff ID sets for 3D/2D highlighting.
+Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs.
 
 ```ts
 auditIntegrity(ctx: ScriptContext, baseline: PricingBaseline, options?: AuditPricingIntegrityOptions): PricingIntegrityAudit
@@ -412,6 +430,245 @@ export default defineScript({
 
 </details>
 
+## cost.coatingQuantities
+
+Work out how much paint, primer, sealer or other coating covers measured areas: area × coats ÷ coverage, then × (1 + waste). Each product gives its areas with labels, whole coats, coverage as a pair (this volume covers this area, for one coat), waste as a ratio, and optionally containerVolume. Returns the inputs, appliedVolume, wasteVolume and unrounded requiredVolume, a share for each area, and containers { count, purchaseVolume, leftoverVolume } rounded up once for the product, never per room. Metric and US units mix; gal is the US gallon. Coverage and waste are required and never assumed: take them from the product's data sheet. Areas must be measured net areas before waste, such as a room's net wall finish area; one that already includes a waste allowance would count it twice. A product listed twice is refused. Needs no model and edits nothing.
+
+```ts
+coatingQuantities(products: readonly CoatingProduct[]): readonly CoatingQuantity[]
+```
+
+Topics: paint quantity, how many gallons, how many litres, coating, primer, sealer, coverage rate, spreading rate, coats of paint, paint cans, floor coating, epoxy, waste factor, quantity takeoff
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- coating-quantities
+ * Coverage, waste and container size below are example inputs. Take the real ones from the product's data sheet.
+ * Give measured net areas, before waste: this adds the waste, so an area that already has it would count it twice.
+ */
+import { cost, defineScript, units } from "@permitzip/bim-script";
+
+const m2 = (value: number) => units.of("area", value, "m2");
+const litres = (value: number) => units.of("volume", value, "L");
+const percent = (value: number) => units.of("ratio", value, "%");
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const quantities = cost.coatingQuantities([
+      {
+        product: "Wall paint, eggshell",
+        areas: [{ label: "101", area: m2(62) }, { label: "102", area: m2(38) }],
+        coats: 2,
+        coverage: { area: m2(10), volume: litres(1) },
+        waste: percent(10),
+        containerVolume: litres(5),
+      },
+      {
+        // US units: one coat, 350 sq ft a gallon, and no container size, so none are counted.
+        product: "Primer",
+        areas: [{ label: "102", area: units.of("area", 409, "ft2") }],
+        coats: 1,
+        coverage: { area: units.of("area", 350, "ft2"), volume: units.of("volume", 1, "gal") },
+        waste: percent(5),
+      },
+    ]);
+    for (const q of quantities) {
+      const unit = q.input.product === "Primer" ? "gal" : "L";
+      const volume = (m: typeof q.requiredVolume) => Number(units.in_(m, unit).toFixed(3));
+      ctx.report(`${q.input.product}, ${unit}`, {
+        applied: volume(q.appliedVolume), waste: volume(q.wasteVolume), required: volume(q.requiredVolume),
+        byArea: q.areas.map((a) => ({ where: a.label, required: volume(a.requiredVolume) })),
+        ...(q.containers ? { containers: q.containers.count, purchase: volume(q.containers.purchaseVolume), leftover: volume(q.containers.leftoverVolume) } : {}),
+      });
+    }
+  },
+});
+```
+
+</details>
+
+## cost.wallPaint
+
+Paint for the wall faces rooms show, from the model. Give finish recipes: each has an id, a revision, the source of its figures, the materialId it paints and its products in order (primer, then topcoat), each with coats, coverage, waste and containerVolume. Each face takes the recipe for the material it shows, so the two sides of a wall can differ; faces: [{ wallId, side?, spaceId?, recipeId? }] picks single faces, or gives one a recipe by name. Returns rows (room, wall side, gross, openings, net, recipe) and products (volume before waste, waste, required, and containers rounded up once over every room and recipe that uses the product). Nothing is assumed: a row with a gap (material_not_told, no_recipe, net_area_not_known, shown_by_two_rooms) is left out of the paint, a product with a figure missing isn't worked, and complete is then false. A room and its own part are not counted twice: name the rooms to read. Outside faces have no room, so they are listed in facesNotFound. Set reads: { all: true }. Edits nothing.
+
+```ts
+wallPaint(ctx: ScriptContext, spec: WallPaintOptions): WallPaintTakeoff
+```
+
+Topics: paint takeoff, paint a wall, wall paint, primer and topcoat, finish recipe, paint schedule, how much paint for a room, wall face, accent wall, coverage, coats, paint cans, A-1116
+
+Search phrases: count paint cans, how many cans, paint quantity, wall coating area, primer volume
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- wall-paint
+ * With --showcase and showcase set to true, measures office 219 on Showcase A-1116 instead.
+ * Coverage, waste and container size below are example inputs. Take the real ones from the product's data sheet.
+ */
+import { building, cost, defineScript, rendering, units, type FinishRecipe, type FinishRecipeProduct, type WallPaintTakeoff } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+const m2 = (value: number) => units.of("area", value, "m2");
+const litres = (value: number) => units.of("volume", value, "L");
+
+const primer: FinishRecipeProduct = { product: "Wall primer", coats: 1, coverage: { area: m2(12), volume: litres(1) }, waste: units.of("ratio", 5, "%"), containerVolume: litres(5) };
+const topcoat = (product: string): FinishRecipeProduct =>
+  ({ product, coats: 2, coverage: { area: m2(10), volume: litres(1) }, waste: units.of("ratio", 10, "%"), containerVolume: litres(5) });
+/** The primer is one product in every recipe, so its cans are rounded once. */
+const recipe = (id: string, name: string, materialId?: string): FinishRecipe =>
+  ({ id, revision: "1", source: "Example inputs, not product data", ...(materialId ? { materialId } : {}), products: [primer, topcoat(name)] });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", default: false, label: "Measure office 219 on Showcase A-1116" } },
+  run(ctx, params) {
+    const tell = (title: string, takeoff: WallPaintTakeoff) => ctx.report(title, {
+      complete: takeoff.complete,
+      faces: takeoff.rows.map((r) => ({ room: r.roomNumber, wall: r.wallId, side: r.side, recipe: r.recipeId, gap: r.gap, netM2: r.netArea ? units.in_(r.netArea, "m2") : null })),
+      products: takeoff.products.map((p) => ({
+        product: p.product, requiredL: p.requiredVolume ? units.in_(p.requiredVolume, "L") : null, containers: p.containers?.count,
+        for: p.uses.map((u) => ({ recipe: u.recipeId, netM2: units.in_(u.netArea, "m2") })),
+      })),
+    });
+
+    if (params.showcase) {
+      // 219A and 219B are the two parts of 219. Reading all three would count each wall twice.
+      const rooms = ["sp-219a", "sp-219b"];
+      const materials = new Set(cost.roomWallFinishes(ctx, { spaceIds: rooms }).rooms.flatMap((r) => r.byMaterial.flatMap((t) => (t.materialId ? [t.materialId] : []))));
+      tell("Office 219", cost.wallPaint(ctx, { spaceIds: rooms, recipes: [...materials].map((id) => recipe(id, "Office wall paint", id)) }));
+      return;
+    }
+
+    ctx.note({ publicNote: "Build two rooms that share a wall to work out the paint each one needs." });
+    const at = (x: number, y: number) => ({ x: m(x), y: m(y) });
+    const level = building.level(ctx, { name: "Paint level", elevation: m(100) });
+    const white = rendering.defineMaterial(ctx, { id: "project.paint_white", name: "Paint, white", category: "finish", color: "#f4f1ea" });
+    const green = rendering.defineMaterial(ctx, { id: "project.paint_green", name: "Paint, green", category: "finish", color: "#8fae93" });
+    const size = { level, height: mm(3000), thickness: mm(200) };
+    const shell = building.walls(ctx, { ...size, closed: true, points: [at(0, 0), at(7, 0), at(7, 4), at(0, 4)] });
+    rendering.setMaterial(ctx, [1, 2, 3, 4].map((n) => shell.element(n)), white);
+    // Drawn south to north, so the washroom is on its left.
+    const shared = building.wall(ctx, { ...size, from: at(3, 0), to: at(3, 4) });
+    rendering.setFaceMaterials(ctx, shared, { exterior: green, interior: white, exteriorSide: "left" });
+    building.door(ctx, { wall: shared, along: m(1), width: mm(900), height: mm(2100) });
+    const washroom = building.spaceInWalls(ctx, { level, inside: at(1, 2), number: "101", name: "Washroom" });
+    const office = building.spaceInWalls(ctx, { level, inside: at(5, 2), number: "102", name: "Office" });
+
+    const options = {
+      spaceIds: [washroom, office],
+      recipes: [recipe("white", "Eggshell, white", "project.paint_white"), recipe("green", "Eggshell, green", "project.paint_green"), recipe("accent", "Eggshell, dark blue")],
+    };
+    const first = cost.wallPaint(ctx, options);
+    tell("Every wall face", first);
+    // One face of one room, in a color the model doesn't show yet.
+    tell("The office's east wall in the accent color", cost.wallPaint(ctx, { ...options, faces: [{ wallId: shell.element(2), spaceId: office, recipeId: "accent" }] }));
+
+    building.window(ctx, { wall: shell.element(2), along: m(2), width: mm(1500), height: mm(1200), sill: mm(900) });
+    const review = cost.wallPaintReview(first, cost.wallPaint(ctx, options));
+    ctx.report("After a window is added to the east wall", { status: review.status, faces: review.rows.map((r) => ({ wall: r.wallId, side: r.side, change: r.change })) });
+  },
+});
+```
+
+</details>
+
+## cost.wallPaintReview
+
+Check a saved cost.wallPaint result against one worked now with the same options. status is current, or stale once a wall, opening, finish, room or recipe behind it changed; rows then name the faces with their net area before and now, and recipes the ones whose figures differ, even where the revision was not moved on. A saved result edited by hand is refused. Needs no model.
+
+```ts
+wallPaintReview(saved: WallPaintTakeoff, now: WallPaintTakeoff): WallPaintReview
+```
+
+Topics: stale paint quantity, paint out of date, saved takeoff, finish changed, recheck paint
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- wall-paint
+ * With --showcase and showcase set to true, measures office 219 on Showcase A-1116 instead.
+ * Coverage, waste and container size below are example inputs. Take the real ones from the product's data sheet.
+ */
+import { building, cost, defineScript, rendering, units, type FinishRecipe, type FinishRecipeProduct, type WallPaintTakeoff } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+const m2 = (value: number) => units.of("area", value, "m2");
+const litres = (value: number) => units.of("volume", value, "L");
+
+const primer: FinishRecipeProduct = { product: "Wall primer", coats: 1, coverage: { area: m2(12), volume: litres(1) }, waste: units.of("ratio", 5, "%"), containerVolume: litres(5) };
+const topcoat = (product: string): FinishRecipeProduct =>
+  ({ product, coats: 2, coverage: { area: m2(10), volume: litres(1) }, waste: units.of("ratio", 10, "%"), containerVolume: litres(5) });
+/** The primer is one product in every recipe, so its cans are rounded once. */
+const recipe = (id: string, name: string, materialId?: string): FinishRecipe =>
+  ({ id, revision: "1", source: "Example inputs, not product data", ...(materialId ? { materialId } : {}), products: [primer, topcoat(name)] });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", default: false, label: "Measure office 219 on Showcase A-1116" } },
+  run(ctx, params) {
+    const tell = (title: string, takeoff: WallPaintTakeoff) => ctx.report(title, {
+      complete: takeoff.complete,
+      faces: takeoff.rows.map((r) => ({ room: r.roomNumber, wall: r.wallId, side: r.side, recipe: r.recipeId, gap: r.gap, netM2: r.netArea ? units.in_(r.netArea, "m2") : null })),
+      products: takeoff.products.map((p) => ({
+        product: p.product, requiredL: p.requiredVolume ? units.in_(p.requiredVolume, "L") : null, containers: p.containers?.count,
+        for: p.uses.map((u) => ({ recipe: u.recipeId, netM2: units.in_(u.netArea, "m2") })),
+      })),
+    });
+
+    if (params.showcase) {
+      // 219A and 219B are the two parts of 219. Reading all three would count each wall twice.
+      const rooms = ["sp-219a", "sp-219b"];
+      const materials = new Set(cost.roomWallFinishes(ctx, { spaceIds: rooms }).rooms.flatMap((r) => r.byMaterial.flatMap((t) => (t.materialId ? [t.materialId] : []))));
+      tell("Office 219", cost.wallPaint(ctx, { spaceIds: rooms, recipes: [...materials].map((id) => recipe(id, "Office wall paint", id)) }));
+      return;
+    }
+
+    ctx.note({ publicNote: "Build two rooms that share a wall to work out the paint each one needs." });
+    const at = (x: number, y: number) => ({ x: m(x), y: m(y) });
+    const level = building.level(ctx, { name: "Paint level", elevation: m(100) });
+    const white = rendering.defineMaterial(ctx, { id: "project.paint_white", name: "Paint, white", category: "finish", color: "#f4f1ea" });
+    const green = rendering.defineMaterial(ctx, { id: "project.paint_green", name: "Paint, green", category: "finish", color: "#8fae93" });
+    const size = { level, height: mm(3000), thickness: mm(200) };
+    const shell = building.walls(ctx, { ...size, closed: true, points: [at(0, 0), at(7, 0), at(7, 4), at(0, 4)] });
+    rendering.setMaterial(ctx, [1, 2, 3, 4].map((n) => shell.element(n)), white);
+    // Drawn south to north, so the washroom is on its left.
+    const shared = building.wall(ctx, { ...size, from: at(3, 0), to: at(3, 4) });
+    rendering.setFaceMaterials(ctx, shared, { exterior: green, interior: white, exteriorSide: "left" });
+    building.door(ctx, { wall: shared, along: m(1), width: mm(900), height: mm(2100) });
+    const washroom = building.spaceInWalls(ctx, { level, inside: at(1, 2), number: "101", name: "Washroom" });
+    const office = building.spaceInWalls(ctx, { level, inside: at(5, 2), number: "102", name: "Office" });
+
+    const options = {
+      spaceIds: [washroom, office],
+      recipes: [recipe("white", "Eggshell, white", "project.paint_white"), recipe("green", "Eggshell, green", "project.paint_green"), recipe("accent", "Eggshell, dark blue")],
+    };
+    const first = cost.wallPaint(ctx, options);
+    tell("Every wall face", first);
+    // One face of one room, in a color the model doesn't show yet.
+    tell("The office's east wall in the accent color", cost.wallPaint(ctx, { ...options, faces: [{ wallId: shell.element(2), spaceId: office, recipeId: "accent" }] }));
+
+    building.window(ctx, { wall: shell.element(2), along: m(2), width: mm(1500), height: mm(1200), sill: mm(900) });
+    const review = cost.wallPaintReview(first, cost.wallPaint(ctx, options));
+    ctx.report("After a window is added to the east wall", { status: review.status, faces: review.rows.map((r) => ({ wall: r.wallId, side: r.side, change: r.change })) });
+  },
+});
+```
+
+</details>
+
 ## cost.convertCurrency
 
 Preserve an approved native amount beside a pinned currency view. The quote is in major units, with one rounding into the target minor unit.
@@ -528,13 +785,13 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
 ```
 
-Topics: cost, price, labor, material, breakdown, breakdownGaps, rate breakdown, takeoff, 5d, classId, systemKind, sizeGroup, coverage
+Topics: cost, price, labor, material, breakdown, breakdownGaps, rate breakdown, takeoff, 5d, classId, systemKind, sizeGroup, coverage, phase, demolition, existing, renovation
 
 <details><summary>Example script</summary>
 
@@ -575,13 +832,13 @@ export default defineScript({
 
 ## cost.priceDelta
 
-Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
+Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
 
 ```ts
 priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta
 ```
 
-Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size
+Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, demolition, demolition rate, renovation
 
 <details><summary>Example script</summary>
 
@@ -619,6 +876,754 @@ export default defineScript({
     ];
     const priced = cost.priceDelta(ctx, deltas, "owner-csi", "owner-1", { sources: [book] });
     ctx.report("Change order priced", { coverage: priced.coverage.status, total: priced.total, noPrice: priced.noRate.map((l) => l.label) });
+  },
+});
+```
+
+</details>
+
+## cost.caseworkRuns
+
+Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order. Base cabinets on the floor and uppers above it are separate runs with separate totals. Rotated runs work. Gaps up to gapsUpTo (default 1 m) are reported, not bridged. Corners, steps in depth or height, pieces that face opposite ways and overlaps are listed under joints. A piece with no height of its own is listed under notMeasured. It names no product, price, fabrication or countertop. Needs reads: { all: true }. Changes nothing.
+
+```ts
+caseworkRuns(ctx: ScriptContext, spec?: CaseworkRunsSpec): CaseworkRuns
+```
+
+Topics: casework, cabinet run, cabinets, base cabinets, upper cabinets, wall cabinets, millwork, linear feet, cabinet length, quantity takeoff, filler gap, kitchen
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Cabinet runs from the boxes as placed. Three 600 mm bases make one 1,800 mm run. A 50 mm gap starts a new one,
+ * the uppers are measured apart, and the return round the corner is reported as a corner, not added on.
+ */
+import { building, cost, defineScript, units } from "@permitzip/bim-script";
+
+const mm = units.mm;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const base = (id: string, x: number, y: number, rotationDeg = 0) =>
+      building.furniture(ctx, { id, category: "casework", level, at: { x: mm(x), y: mm(y) }, width: mm(600), depth: mm(600), height: mm(900), rotationDeg, label: "Base cabinet" });
+    base("base-1", 300, 0);
+    base("base-2", 900, 0);
+    base("base-3", 1500, 0);
+    base("base-4", 2150, 0); // 50 mm after base-3
+    base("return-1", 0 - 300, 0, 90); // round the corner, against the side of base-1
+    for (const [i, x] of [450, 1350].entries()) {
+      building.furniture(ctx, { id: `upper-${i + 1}`, category: "casework", level, at: { x: mm(x), y: mm(150) }, width: mm(900), depth: mm(300), height: mm(750), baseOffset: mm(1400), label: "Upper cabinet" });
+    }
+    const turn = (30 * Math.PI) / 180;
+    for (const i of [0, 1, 2]) base(`turned-${i + 1}`, 5000 + Math.cos(turn) * 600 * i, Math.sin(turn) * 600 * i, 30);
+
+    ctx.report("Casework runs", cost.caseworkRuns(ctx));
+  },
+});
+```
+
+</details>
+
+## cost.layerTakeoff
+
+Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds. A layer listed twice in its set counts twice. `space` says whether a layer is solid, framed (studs with space between) or an air-gap cavity. solidVolumeM3 is given for solid layers only; nominalVolumeM3 of a framed layer or cavity is the space, not framing or insulation material. Layers that miss the element's thickness by more than 10 mm or 2 % keep their areas, lose their volumes and are listed in thicknessMismatch. notMeasured names each element left out and why. Needs reads: { all: true }. Reads only, and overlaps cost.takeoff, so never add the two. Ceilings are not included.
+
+```ts
+layerTakeoff(ctx: ScriptContext, options?: LayerTakeoffOptions): LayerTakeoff
+```
+
+Topics: quantity takeoff, material layers, layer takeoff, material quantities, layer set, insulation area, gypsum area, drywall area, sheathing area, finish area, assembly, build-up, wall layers, roof layers, slab layers, volume by material, material list, cavity
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// npm run example -- layer-takeoff
+import { building, cost, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  // Every record: a wall whose door was not read would measure too large.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { mm } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const at = (x: number, y: number) => ({ x: mm(250000 + x), y: mm(280000 + y) });
+    const wall = (from: readonly [number, number], to: readonly [number, number], thickness: number, layerSet?: string) => building.wall(ctx, {
+      level, from: at(...from), to: at(...to), thickness: mm(thickness), height: mm(3000),
+      ...(layerSet ? { values: { "material.layer_set": layerSet } } : {}),
+    });
+    // Cedar 22, batt 140, block 90 and plaster 16: 268 mm.
+    const cedar = "architecture.ext_wall_cedar_rainscreen";
+    const south = wall([0, 0], [6000, 0], 268, cedar);
+    const room = [south, wall([6000, 0], [6000, 4000], 268, cedar), wall([6000, 4000], [0, 4000], 268, cedar), wall([0, 4000], [0, 0], 268, cedar)];
+    building.door(ctx, { wall: south, along: mm(3000), width: mm(900), height: mm(2100), mark: "LT-1" });
+    const thick = wall([9000, 0], [12000, 0], 328, cedar);
+    const plain = wall([9000, 3000], [12000, 3000], 150);
+
+    ctx.report("Four walls and a door", cost.layerTakeoff(ctx, { elementIds: room }));
+    ctx.report("Insulation only", cost.layerTakeoff(ctx, { elementIds: room, functions: ["insulation"] }).lines);
+    const problems = cost.layerTakeoff(ctx, { elementIds: [thick, plain] });
+    ctx.report("60 mm too thick for its layers", { mismatch: problems.thicknessMismatch, volumes: problems.lines.map((l) => l.nominalVolumeM3) });
+    ctx.report("No layers named", problems.notMeasured);
+    ctx.label("Measure the material layers of a small room");
+    ctx.note({ publicNote: "Net quantities with no waste. These lines overlap the ordinary takeoff, so do not add the two." });
+  },
+});
+```
+
+</details>
+
+## cost.layerPackages
+
+Count the whole boards, boxes or rolls the material layers of walls, slabs and roofs take: gypsum board, sheathing, insulation board, or floor tile where the tile is a layer of the slab. For each product give materialId, covers (an area, or width and length) and waste; add thickness when one material comes in two. The area is cost.layerTakeoff's, net of openings, and each layer counts, so board on both faces is two. Each product is rounded up once for the lot. Nothing is assumed: layers no product covers are in unordered, products nothing uses in unused, elements with no layers in notMeasured. It counts by area. It doesn't lay out sheets, so leave enough waste for narrow or tall walls. To print it on a sheet and have it follow the walls, place the live block: documents.placeCalcBlock(ctx, sheet, "architecture.layer_packages", at, { subjectId: wallId, options: { products: "architecture.gypsum_partition, 2.973, 10" } }), with products as material, m2 each, waste % and an optional thickness in mm, semicolons between them, and more elements in elementIds with commas between. No prices. Set reads: { all: true }. Edits nothing.
+
+```ts
+layerPackages(ctx: ScriptContext, spec: LayerPackagesSpec): LayerPackageTakeoff
+```
+
+Topics: drywall sheets, gypsum board count, plywood sheets, sheathing count, insulation boards, tile boxes, how many sheets, 4x8, board order, waste, layer quantity, wall layers, A-1135
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- layer-packages
+ * Counts the boards for a small framed room, puts the count on a sheet as a live block, then widens the door.
+ * The 4 x 8 ft board and the waste are examples. Use your product's size and your own allowance.
+ */
+import { building, cost, defineScript, documents, rendering, units } from "@permitzip/bim-script";
+
+const BOARD = "architecture.gypsum_partition";
+const WOOL = "project.sample_wool_board";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1149", maxLength: 20 } },
+  run(ctx, params) {
+    const { mm } = units;
+    ctx.note({ publicNote: "Build a sample room and count the boards its walls take on a new sheet." });
+    rendering.defineMaterial(ctx, { id: WOOL, name: "Sample wool board", category: "insulation", color: "#d8cfae" });
+    rendering.defineLayerSet(ctx, {
+      id: "project.sample_boarded_wall", name: "Sample boarded wall",
+      layers: [
+        { material: BOARD, thickness: mm(16), function: "finish" },
+        { material: WOOL, thickness: mm(100), function: "insulation" },
+        { material: BOARD, thickness: mm(16), function: "finish" },
+      ],
+    });
+    const level = building.level(ctx, { name: "Board count level", elevation: units.m(100) });
+    const p = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+    const corners = [p(0, 0), p(6, 0), p(6, 4), p(0, 4)];
+    const walls = corners.map((from, i) => building.wall(ctx, {
+      level, from, to: corners[(i + 1) % 4] ?? from, thickness: mm(132), height: mm(3000), values: { "material.layer_set": "project.sample_boarded_wall" },
+    }));
+    const door = building.door(ctx, { wall: walls[0] ?? "", along: units.m(3), width: mm(900), height: mm(2100) });
+
+    // Use the same unrounded coverage for the takeoff and the live block.
+    const covers = units.of("area", 4 * 8, "ft2");
+    const tell = (title: string) => {
+      const t = cost.layerPackages(ctx, {
+        elementIds: walls,
+        products: [{ materialId: BOARD, covers, waste: units.of("ratio", 10, "%") }],
+      });
+      ctx.report(title, { boards: t.packages.map((x) => ({ count: x.count, netM2: x.areaM2, wasteM2: x.wasteM2 })), noProduct: t.unordered.map((l) => l.material), notMeasured: t.notMeasured });
+    };
+    tell("With a 900 mm door");
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "BOARDS BY LAYER" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.layer_packages", { x: mm(20), y: mm(20) }, {
+      title: "SAMPLE ROOM: BOARDS", options: { products: `${BOARD}, ${units.in_(covers, "m2")}, 10`, elementIds: walls.join(", ") },
+    });
+
+    // The block on the sheet follows this. Nothing on it is typed again.
+    building.resizeOpening(ctx, door, { width: mm(2400) });
+    tell("With a 2400 mm door");
+    ctx.label("Boards for a sample room");
+  },
+});
+```
+
+</details>
+
+## cost.tileLayout
+
+Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order. Give the tile's length, width and joint, the corner it starts from, and the waste; add angle, rowOffset (50 % for half), perBox, and minCut to count thin cuts. Move start and run it again to lose them. Openings drawn in a slab or floor finish are left out; a room is taken as its whole outline. A slope is measured along the slope. Each cut takes a new tile, so offcuts aren't used again. A slab cut by something hosted on it is refused. To print it on a sheet and have it follow the floor, place the live block: documents.placeCalcBlock(ctx, sheet, "architecture.tile_layout", at, { subjectId: floorId, options: { lengthMm: 597, widthMm: 297, jointMm: 3, startXMm: 0, startYMm: 0, rowOffset: 0.5, wastePct: 10, perBox: 8, minCutMm: 75 } }). No prices. Set reads: { all: true }. Edits nothing.
+
+```ts
+tileLayout(ctx: ScriptContext, spec: TileLayoutSpec): TileLayout
+```
+
+Topics: tile layout, tile count, floor tile, cut tiles, full tiles, how many tiles, tile boxes, grout joint, running bond, offset pattern, starting point, sliver cuts, setting out, tile takeoff, A-1141
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- tile-layout
+ * Lays 600 x 300 mm tile on a small floor with a shaft, moves the starting point to lose the thin cuts, and puts the
+ * layout on a sheet as a live block. The tile, joint, waste and box size are examples. Use your product's.
+ */
+import { building, cost, defineScript, documents, units, type TileLayoutSpec } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1142", maxLength: 20 } },
+  run(ctx, params) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Build a sample floor, lay tile on it two ways and put the better one on a new sheet." });
+    const p = (x: number, y: number) => ({ x: m(x), y: m(y) });
+    const level = building.level(ctx, { name: "Tile layout level", elevation: m(110) });
+    const floor = building.floor(ctx, {
+      level, points: [p(0, 0), p(4.86, 0), p(4.86, 3.12), p(0, 3.12)], thickness: mm(150),
+      holes: [[p(3, 1.8), p(3.6, 1.8), p(3.6, 2.4), p(3, 2.4)]],
+    });
+    const tile = {
+      target: floor, tile: { length: mm(597), width: mm(297), joint: mm(3) }, rowOffset: units.of("ratio", 50, "%"),
+      waste: units.of("ratio", 10, "%"), perBox: 8, minCut: mm(75),
+    };
+    const tell = (title: string, start: TileLayoutSpec["start"]) => {
+      const t = cost.tileLayout(ctx, { ...tile, start });
+      ctx.report(title, { whole: t.full, cut: t.cut, smallestCutMm: t.smallestCutMm, narrowCuts: t.narrowCuts, order: t.order, boxes: t.boxes });
+    };
+    tell("Starting in the corner", p(0, 0));
+    // 60 mm is left at the far edges. Starting half of that plus half a tile in puts an even cut at both sides.
+    tell("Starting further in", { x: mm(130), y: mm(210) });
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "TILE LAYOUT" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.tile_layout", { x: mm(20), y: mm(20) }, {
+      title: "SAMPLE FLOOR: TILE", subjectId: floor,
+      options: { lengthMm: 597, widthMm: 297, jointMm: 3, startXMm: 130, startYMm: 210, rowOffset: 0.5, wastePct: 10, perBox: 8, minCutMm: 75 },
+    });
+    ctx.label("Tile layout for a sample floor");
+  },
+});
+```
+
+</details>
+
+## cost.versionDelta
+
+The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, one line per measure and group (+98 ft of 15" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book. Measured with the model's add-ons in force. Refuses another model's version, a backwards pair, more than 20,000 changed elements or 5,000 lines, and a run loaded with a level or zone, in words.
+
+```ts
+versionDelta(ctx: ScriptContext, spec?: VersionDeltaSpec): VersionDelta
+```
+
+Topics: cost, change summary, what changed, saved version, versions, issue, revision, quantity delta, quantity change, delta, compare versions, change order, reissue, 5d
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * What changed between two saved versions, in quantities (#2274).
+ *
+ * Save a version named "Issue 1" in the Versions panel, make the revision,
+ * then save "Issue 2". This script reads the quantity change between them:
+ * the host resolves both names through the model's saved versions and reads
+ * only the elements that changed, before the script runs. Each line names
+ * the elements behind it. Nothing is priced: pass `change.lines` to
+ * `cost.priceDelta` with your own book when you want money. Saves nothing.
+ *
+ * On a model server without saved versions (or before both are saved) the
+ * script reports why, in words.
+ *
+ * Read-only start: npm run example -- version-delta --showcase
+ */
+import { cost, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { versionDelta: { from: "Issue 1", to: "Issue 2" } },
+  notes: { publicNote: "Read the quantity change between two saved versions of the model. Quantities only." },
+  parameters: {},
+  run(ctx) {
+    let change;
+    try {
+      change = cost.versionDelta(ctx, { from: "Issue 1", to: "Issue 2" });
+    } catch (err) {
+      ctx.report("Version change", { compared: false, reason: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    ctx.report("Version change", {
+      compared: true,
+      from: `${change.fromName} (version ${change.fromRevision})`,
+      to: `${change.toName} (version ${change.toRevision})`,
+      changedElements: change.changedCount,
+      lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
+      digest: change.digest,
+    });
+  },
+});
+```
+
+</details>
+
+## cost.quantityChange
+
+The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds). Pass added: the element ids. Returns present and missing ids, one line per measure and group (+98 ft of 15" reinforced concrete pipe) with the elements behind it, and the lines' digest. Worked from the elements' current records, so it follows every edit; the same lines a live quantity change block prints (cost.quantityChangeBlock). Not saved versions: that is cost.versionDelta. Quantities only. Needs reads: { all: true }.
+
+```ts
+quantityChange(ctx: ScriptContext, spec: QuantityChangeSpec): QuantityChangeRead
+```
+
+Topics: cost, change summary, what changed, issue, quantity delta, quantity change, delta, added elements, live, sheet, 5d
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * A live quantity change table on a sheet (#2274, Showcase G-935).
+ *
+ * Reads the quantity change the named elements make to the model as it stands
+ * (cost.quantityChange): the model without them against the model with them.
+ * Then it puts the same table on a new sheet as a live block
+ * (cost.quantityChangeBlock with documents.placeCalcBlock). The block keeps
+ * only the two issue names and the element ids; each time the sheet draws or
+ * prints it measures them again, so an edit to one of them, or its undo,
+ * changes the printed lines. The earlier issue is the model without those
+ * elements, not a saved copy: cost.versionDelta compares saved versions (the
+ * version-delta example). Quantities only.
+ *
+ * The default elements are the Showcase's C-101 storm network.
+ *
+ * Run it: npm run example -- quantity-change-block --showcase
+ */
+import { cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "A live table of the quantities some elements add, on a new sheet. Quantities only." },
+  parameters: {
+    added: { type: "text", label: "Elements the later issue added (ids, comma-separated)", default: "ci-1,ci-2,smh-1,of-1,st-101-s1,st-102-s1,st-103-s1", maxLength: 400 },
+    from: { type: "text", label: "Earlier issue's name", default: "Issue 1", maxLength: 80 },
+    to: { type: "text", label: "Later issue's name", default: "Issue 2", maxLength: 80 },
+  },
+  run(ctx, { added, from, to }) {
+    const ids = added.split(",").map((id) => id.trim()).filter((id) => id !== "");
+    const change = cost.quantityChange(ctx, { added: ids });
+    ctx.report("Quantity change", {
+      from: `${from} (this model without the elements below)`,
+      to,
+      elements: change.present,
+      notInModel: change.missing,
+      lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
+      digest: change.digest,
+    });
+    if (change.present.length === 0) {
+      ctx.label("None of the named elements is in this model: nothing placed");
+      return;
+    }
+    const block = cost.quantityChangeBlock({ from, to, added: ids });
+    const sheet = documents.sheet(ctx, { number: "G-936", name: "QUANTITY CHANGE (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: `QUANTITY CHANGE FROM ${from.toUpperCase()} TO ${to.toUpperCase()}`, options: block.options, textSize: units.mm(2.6) });
+    ctx.label(`Live quantity change table for ${change.present.length} elements on G-936`);
+  },
+});
+```
+
+</details>
+
+## cost.quantityChangeBlock
+
+A live quantity change table for a sheet (Showcase G-935). Pass from and to (the two issue names it prints) and added (the elements the later issue added); hand the returned template and options to documents.placeCalcBlock. The block stores only those, and measures the elements again each time the sheet draws or prints, so an edit to one of them, or its undo, changes the printed lines. It says on the sheet that the earlier issue is the model without those elements, not a saved copy. Quantities only.
+
+```ts
+quantityChangeBlock(spec: QuantityChangeBlockSpec): QuantityChangeBlock
+```
+
+Topics: cost, change summary, quantity change, issue, live block, calc block, sheet, placeCalcBlock, G-935, delta
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * A live quantity change table on a sheet (#2274, Showcase G-935).
+ *
+ * Reads the quantity change the named elements make to the model as it stands
+ * (cost.quantityChange): the model without them against the model with them.
+ * Then it puts the same table on a new sheet as a live block
+ * (cost.quantityChangeBlock with documents.placeCalcBlock). The block keeps
+ * only the two issue names and the element ids; each time the sheet draws or
+ * prints it measures them again, so an edit to one of them, or its undo,
+ * changes the printed lines. The earlier issue is the model without those
+ * elements, not a saved copy: cost.versionDelta compares saved versions (the
+ * version-delta example). Quantities only.
+ *
+ * The default elements are the Showcase's C-101 storm network.
+ *
+ * Run it: npm run example -- quantity-change-block --showcase
+ */
+import { cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "A live table of the quantities some elements add, on a new sheet. Quantities only." },
+  parameters: {
+    added: { type: "text", label: "Elements the later issue added (ids, comma-separated)", default: "ci-1,ci-2,smh-1,of-1,st-101-s1,st-102-s1,st-103-s1", maxLength: 400 },
+    from: { type: "text", label: "Earlier issue's name", default: "Issue 1", maxLength: 80 },
+    to: { type: "text", label: "Later issue's name", default: "Issue 2", maxLength: 80 },
+  },
+  run(ctx, { added, from, to }) {
+    const ids = added.split(",").map((id) => id.trim()).filter((id) => id !== "");
+    const change = cost.quantityChange(ctx, { added: ids });
+    ctx.report("Quantity change", {
+      from: `${from} (this model without the elements below)`,
+      to,
+      elements: change.present,
+      notInModel: change.missing,
+      lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
+      digest: change.digest,
+    });
+    if (change.present.length === 0) {
+      ctx.label("None of the named elements is in this model: nothing placed");
+      return;
+    }
+    const block = cost.quantityChangeBlock({ from, to, added: ids });
+    const sheet = documents.sheet(ctx, { number: "G-936", name: "QUANTITY CHANGE (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: `QUANTITY CHANGE FROM ${from.toUpperCase()} TO ${to.toUpperCase()}`, options: block.options, textSize: units.mm(2.6) });
+    ctx.label(`Live quantity change table for ${change.present.length} elements on G-936`);
+  },
+});
+```
+
+</details>
+
+## cost.bidPackages
+
+Split the model's work into bid packages by trade and check that every takeoff line lands in exactly one. A package is { id, label?, system?, codes?, exclude?, include? }: code prefixes in one code system ("03" takes "03 30 00"; a prefix is matched exactly as written), elements taken out by id, elements put in by id. Returns each package's lines (takeoff key, group, measure, value, unit, elementIds), then unassigned (lines in no package whose elements carry a code the packages read: a gap), uncoded (lines in no package with no code in any package's system), doubleAssigned (elements in two or more packages, with the packages), empty (packages with no lines), namedProblems (ids named that are not in the model, have no work measured, or are excluded but no code takes them) and each package's unmatchedCodes. Work is what pricing counts; phaseId splits one phase alone. Rooms and spaces are left out and counted. An empty list puts every line in no package; unknown keys, empty prefixes, duplicate ids and an id both excluded and included are refused. Packages are inputs: nothing is stored and no money is read. Needs reads: { all: true }.
+
+```ts
+bidPackages(ctx: ScriptContext, packages: readonly BidPackageDef[], options?: BidPackageOptions): BidPackageSplit
+```
+
+Topics: cost, bid package, bid packages, trade, scope, scope split, subcontractor, cost code, csi, masterformat, coverage, gap, double counted, procurement, 5d
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Bid packages by trade, with a check that every line lands in exactly one (#2284, Showcase G-990).
+ *
+ * Splits the model's work into packages by cost code (cost.bidPackages): each
+ * package is code prefixes in one code system, with elements taken out or put
+ * in by id. It reports each package's lines and quantities, the lines in no
+ * package, the elements in more than one, and the packages with nothing in
+ * them. Then it places the same check on a new sheet as a live block
+ * (cost.bidPackagesBlock with documents.placeCalcBlock) that splits the model
+ * again each time the sheet draws or prints. Packages are inputs: nothing is
+ * stored in the model, and no amounts are read or printed.
+ *
+ * The defaults split the Showcase's Building B (the data center phase) by
+ * CSI MasterFormat division, and take CRAH-1 out of HVAC so the check has a gap.
+ *
+ * Run it: npm run example -- bid-packages --showcase
+ */
+import { cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "Splits the work into bid packages by cost code and checks the split. Quantities only." },
+  parameters: {
+    system: { type: "text", label: "Code system", default: "firm:csi_2018", maxLength: 80 },
+    phaseId: { type: "text", label: "Phase (blank: every phase after Existing)", default: "phase-2-data-center", maxLength: 80 },
+    leftOut: { type: "text", label: "Element taken out of HVAC (blank: none)", default: "dc-crah-1", maxLength: 80 },
+  },
+  run(ctx, { system, phaseId, leftOut }) {
+    const packages = [
+      { id: "BP-03", label: "Concrete", system, codes: ["03"] },
+      { id: "BP-05", label: "Structural steel", system, codes: ["05"] },
+      { id: "BP-23", label: "HVAC", system, codes: ["23"], ...(leftOut.trim() !== "" ? { exclude: [leftOut.trim()] } : {}) },
+      { id: "BP-26", label: "Electrical", system, codes: ["26"] },
+      { id: "BP-27", label: "Communications", system, codes: ["27"] },
+    ];
+    let options: { phaseId?: string } = phaseId.trim() !== "" ? { phaseId: phaseId.trim() } : {};
+    let split;
+    try {
+      split = cost.bidPackages(ctx, packages, options);
+    } catch (err) {
+      // A model without that phase (a new one) is split for the whole job instead, and the report says so.
+      if (options.phaseId === undefined || !String(err).includes("no phase")) throw err;
+      ctx.report("Phase", `This model has no phase ${options.phaseId}: the whole job is split instead.`);
+      options = {};
+      split = cost.bidPackages(ctx, packages, options);
+    }
+    ctx.report("Bid packages", {
+      packages: split.packages.map((p) => ({ id: p.id, label: p.label, lines: p.lines.length, elements: p.elementIds.length, unmatchedCodes: p.unmatchedCodes })),
+      inNoPackage: split.unassigned.map((l) => ({ line: `${l.groupLabel} ${l.measure}`, value: l.value, unit: l.unit, elements: l.elementIds })),
+      inTwoOrMore: split.doubleAssigned.map((d) => ({ element: d.elementId, packages: d.packageIds })),
+      empty: split.empty,
+      uncodedElements: new Set(split.uncoded.flatMap((l) => l.elementIds)).size,
+      namedProblems: split.namedProblems,
+    });
+    const block = cost.bidPackagesBlock(packages, options);
+    const sheet = documents.sheet(ctx, { number: "G-991", name: "BID PACKAGE COVERAGE (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: "BID PACKAGE COVERAGE", options: block.options, textSize: units.mm(2.4) });
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    ctx.label(`${plural(split.packages.length, "bid package")}: ${plural(split.unassigned.length, "line")} in no package, ${plural(split.doubleAssigned.length, "element")} in two or more; live check on G-991`);
+  },
+});
+```
+
+</details>
+
+## cost.bidPackagesBlock
+
+A live bid package coverage table for a sheet (Showcase G-990). Pass the same packages and options as cost.bidPackages; hand the returned template and options to documents.placeCalcBlock. The block stores only the packages and the phase, and splits the model again each time the sheet draws or prints, so a new element, a changed code or a delete changes the printed lines. It lists the packages, each package's lines with quantities, the coverage check and the lines in no package. Quantities and element counts only, never amounts. At most 40 packages; a code prefix can't contain ";" and an id can't contain ","; each package's codes or ids must fit in 400 characters.
+
+```ts
+bidPackagesBlock(packages: readonly BidPackageDef[], options?: BidPackageOptions): BidPackagesBlock
+```
+
+Topics: cost, bid package, trade, coverage, live block, calc block, sheet, placeCalcBlock, G-990
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Bid packages by trade, with a check that every line lands in exactly one (#2284, Showcase G-990).
+ *
+ * Splits the model's work into packages by cost code (cost.bidPackages): each
+ * package is code prefixes in one code system, with elements taken out or put
+ * in by id. It reports each package's lines and quantities, the lines in no
+ * package, the elements in more than one, and the packages with nothing in
+ * them. Then it places the same check on a new sheet as a live block
+ * (cost.bidPackagesBlock with documents.placeCalcBlock) that splits the model
+ * again each time the sheet draws or prints. Packages are inputs: nothing is
+ * stored in the model, and no amounts are read or printed.
+ *
+ * The defaults split the Showcase's Building B (the data center phase) by
+ * CSI MasterFormat division, and take CRAH-1 out of HVAC so the check has a gap.
+ *
+ * Run it: npm run example -- bid-packages --showcase
+ */
+import { cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "Splits the work into bid packages by cost code and checks the split. Quantities only." },
+  parameters: {
+    system: { type: "text", label: "Code system", default: "firm:csi_2018", maxLength: 80 },
+    phaseId: { type: "text", label: "Phase (blank: every phase after Existing)", default: "phase-2-data-center", maxLength: 80 },
+    leftOut: { type: "text", label: "Element taken out of HVAC (blank: none)", default: "dc-crah-1", maxLength: 80 },
+  },
+  run(ctx, { system, phaseId, leftOut }) {
+    const packages = [
+      { id: "BP-03", label: "Concrete", system, codes: ["03"] },
+      { id: "BP-05", label: "Structural steel", system, codes: ["05"] },
+      { id: "BP-23", label: "HVAC", system, codes: ["23"], ...(leftOut.trim() !== "" ? { exclude: [leftOut.trim()] } : {}) },
+      { id: "BP-26", label: "Electrical", system, codes: ["26"] },
+      { id: "BP-27", label: "Communications", system, codes: ["27"] },
+    ];
+    let options: { phaseId?: string } = phaseId.trim() !== "" ? { phaseId: phaseId.trim() } : {};
+    let split;
+    try {
+      split = cost.bidPackages(ctx, packages, options);
+    } catch (err) {
+      // A model without that phase (a new one) is split for the whole job instead, and the report says so.
+      if (options.phaseId === undefined || !String(err).includes("no phase")) throw err;
+      ctx.report("Phase", `This model has no phase ${options.phaseId}: the whole job is split instead.`);
+      options = {};
+      split = cost.bidPackages(ctx, packages, options);
+    }
+    ctx.report("Bid packages", {
+      packages: split.packages.map((p) => ({ id: p.id, label: p.label, lines: p.lines.length, elements: p.elementIds.length, unmatchedCodes: p.unmatchedCodes })),
+      inNoPackage: split.unassigned.map((l) => ({ line: `${l.groupLabel} ${l.measure}`, value: l.value, unit: l.unit, elements: l.elementIds })),
+      inTwoOrMore: split.doubleAssigned.map((d) => ({ element: d.elementId, packages: d.packageIds })),
+      empty: split.empty,
+      uncodedElements: new Set(split.uncoded.flatMap((l) => l.elementIds)).size,
+      namedProblems: split.namedProblems,
+    });
+    const block = cost.bidPackagesBlock(packages, options);
+    const sheet = documents.sheet(ctx, { number: "G-991", name: "BID PACKAGE COVERAGE (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: "BID PACKAGE COVERAGE", options: block.options, textSize: units.mm(2.4) });
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    ctx.label(`${plural(split.packages.length, "bid package")}: ${plural(split.unassigned.length, "line")} in no package, ${plural(split.doubleAssigned.length, "element")} in two or more; live check on G-991`);
+  },
+});
+```
+
+</details>
+
+## cost.roofEdges
+
+Measure ridge, hip, valley, eave and rake lengths of roofs, in mm along the slope, less the roof's own openings. For ridge cap, valley metal, eave drip edge and rake trim. Works on flat, shed, gable, hip and slope-zone roofs. totalsMm adds each kind; edges gives every one with its plan ends, plan length and the length openings took out. A shed's high side is high_edge and a face with no slope has flat_edge. Edges that fit none have kind null with a reason: pitch_change, step or skew_edge, and add up in unclassifiedMm. A step is where two faces part in height. They can slope differently along it, so it has a plan length only: lengthMm is null, and steps add up in stepPlanMm instead. Each roof is measured alone: where two roofs meet no valley is invented, and roofsNearby names the other roofs over the same plan to check by hand. notMeasured names a roof whose faces don't match its outline, such as a hip on an L shape. Opening perimeters, flashing laps and waste are not included. Needs reads: { all: true }. Reads only.
+
+```ts
+roofEdges(ctx: ScriptContext, spec?: { readonly roofIds?: readonly string[] }): RoofEdgeTakeoff
+```
+
+Topics: roof takeoff, ridge length, hip length, valley length, eave length, rake length, ridge cap, drip edge, roof trim, roof edge, fascia length, shed roof, gable roof, hip roof, quantity takeoff
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- roof-edges
+ * With --showcase and showcase set to true, measures the gable on Showcase A-1109 instead.
+ * Lengths run along the slope, less the roof's own openings.
+ */
+import { building, cost, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", default: false, label: "Measure the A-1109 gable in the Showcase" } },
+  run(ctx, params) {
+    let roofIds = ["a1109-roof"];
+    if (!params.showcase) {
+      ctx.note({ publicNote: "Build a gable, a hip and a shed roof to measure their edges." });
+      const level = building.level(ctx, { name: "Roof edge level", elevation: units.m(100) });
+      const rect = (x: number, y: number, width: number, depth: number) =>
+        [[x, y], [x + width, y], [x + width, y + depth], [x, y + depth]].map(([px = 0, py = 0]) => ({ x: units.m(px), y: units.m(py) }));
+      const roof = (form: "gable" | "hip" | "shed", x: number, holes: ReturnType<typeof rect>[] = []) =>
+        building.roof(ctx, { level, points: rect(x, 0, 10, 6), thickness: units.mm(250), form, slopeRise: 0.5, slopeDirectionDeg: 90, holes });
+      // The gable has a 1 m opening across its ridge.
+      roofIds = [roof("gable", 0, [rect(4, 2.5, 1, 1)]), roof("hip", 20), roof("shed", 40)];
+    }
+    const { roofs, notMeasured } = cost.roofEdges(ctx, { roofIds });
+    for (const r of roofs) ctx.report(`Roof ${r.roofId}, mm`, { ...r.totalsMm, unclassified: r.unclassifiedMm, stepsInPlan: r.stepPlanMm, takenOutByOpenings: r.edges.reduce((sum, e) => sum + (e.openingsMm ?? 0), 0), roofsNearby: r.roofsNearby });
+    ctx.report("Not measured", notMeasured);
+  },
+});
+```
+
+</details>
+
+## cost.roomTrim
+
+Measure baseboard and crown molding lengths by room, in mm, along the inside wall faces. Each run gives grossMm, deductedMm and netMm with its wall sourceIds and openings. Heights are above the room's level: baseboardHeight, and crown { top, height? }. An opening is deducted where it reaches the trim's height, by the width its outline has there, so a door breaks the baseboard, a window above it doesn't, and overlapping openings count once. Separation lines have no wall and are reported as virtualMm. netMm is null, with an unknown_opening or unsupported_host issue, when an opening can't be placed. A wall that doesn't cover the trim's height is left out and listed as wall_misses_trim. Only rooms found from their walls (building.spaceInWalls) have wall edges; notMeasured names the others. A room split by separation lines overlaps its parts, so don't add them. No waste, mitres, casework or free-standing columns. Needs reads: { all: true }. Reads only: it draws no trim.
+
+```ts
+roomTrim(ctx: ScriptContext, spec: RoomTrimSpec): RoomTrimTakeoff
+```
+
+Topics: baseboard, skirting, crown molding, cornice, room trim, trim length, millwork takeoff, wall base, linear feet, room perimeter, quantity takeoff, door deduction
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- room-trim
+ * With --showcase and showcase set to true, measures office 219 instead (Showcase A-103).
+ * Trim follows the inside wall faces. A door breaks the baseboard; an opening breaks the crown only if it reaches it.
+ */
+import { building, cost, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", default: false, label: "Measure office 219 in the Showcase" } },
+  run(ctx, params) {
+    let spaceIds = ["sp-219", "sp-219a", "sp-219b"];
+    if (!params.showcase) {
+      ctx.note({ publicNote: "Build a sample office to measure how doors, windows and openings change the trim lengths." });
+      const level = building.level(ctx, { name: "Trim level", elevation: units.m(100) });
+      const walls = building.walls(ctx, {
+        level, height: units.mm(3000), thickness: units.mm(200), closed: true,
+        points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(6), y: units.m(0) }, { x: units.m(6), y: units.m(4) }, { x: units.m(0), y: units.m(4) }],
+      });
+      building.door(ctx, { wall: walls.element(1), along: units.m(2), width: units.mm(900), height: units.mm(2100) });
+      building.window(ctx, { wall: walls.element(3), along: units.m(3), width: units.mm(1200), height: units.mm(1200), sill: units.mm(900) });
+      building.opening(ctx, { wall: walls.element(1), along: units.m(4), width: units.mm(1000), height: units.mm(3000) });
+      spaceIds = [building.spaceInWalls(ctx, { level, inside: { x: units.m(3), y: units.m(2) }, number: "101", name: "Office" })];
+    }
+    const takeoff = cost.roomTrim(ctx, {
+      spaceIds,
+      baseboardHeight: units.mm(100),
+      crown: { top: units.mm(2700), height: units.mm(90) },
+    });
+    ctx.report("Room trim, mm", takeoff.rooms.map((r) => ({
+      room: `${r.number} ${r.name}`,
+      baseboard: r.baseboard && { gross: r.baseboard.grossMm, openings: r.baseboard.deductedMm, net: r.baseboard.netMm, issues: r.baseboard.issues },
+      crown: r.crown && { gross: r.crown.grossMm, openings: r.crown.deductedMm, net: r.crown.netMm, issues: r.crown.issues },
+      separationLines: r.virtualMm,
+    })));
+    ctx.report("Not measured", takeoff.notMeasured);
+  },
+});
+```
+
+</details>
+
+## cost.trimStock
+
+Work out which lengths of baseboard and crown to buy and what to cut from each. It takes the unbroken stretches cost.roomTrim measures, from a corner or opening to the next, and fits them into your stockLengths. plan.least applies to those cuts. Other joint positions may use less stock. Walls in one straight line share a piece. kerf is what a saw cut takes out. allowance is added to every piece for mitres. Both are yours; nothing is assumed. A stretch longer than every stock length is listed in tooLong and left out of buy, unless shortestJoined lets it be joined from pieces at least that long. complete is false when a room wasn't read, an edge wasn't measured (issues) or a stretch is too long, so check it before ordering. Name whole rooms, not a room and its parts. To print it on a sheet and have it follow the rooms, place the live block: documents.placeCalcBlock(ctx, sheet, "architecture.trim_stock", at, { subjectId: spaceId, options: { baseboardHeightMm: 100, stockMm: "2400, 4800", kerfMm: 3 } }), which also takes spaceIds with commas between, crownTopMm, crownHeightMm, allowanceMm and shortestJoinedMm. No prices. Set reads: { all: true }. Edits nothing.
+
+```ts
+trimStock(ctx: ScriptContext, spec: TrimStockSpec): TrimStockTakeoff
+```
+
+Topics: trim cut list, baseboard order, crown molding order, skirting lengths, stock length, cutting plan, saw kerf, offcut, waste, mitre allowance, trim joints, millwork order, A-1134
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- trim-stock
+ * Fits a room's baseboard and crown into lengths you can buy, puts the list on a sheet as a live block, then widens
+ * the door. The stock lengths, saw cut and allowance are examples. Use your supplier's lengths and your own saw.
+ */
+import { building, cost, defineScript, documents, units } from "@permitzip/bim-script";
+
+const STOCK_MM = [2400, 3600, 4800, 6000];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1145", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Build a sample office and list its trim to buy and cut on a new sheet." });
+    const level = building.level(ctx, { name: "Trim stock level", elevation: units.m(100) });
+    const walls = building.walls(ctx, {
+      level, height: units.mm(3000), thickness: units.mm(200), closed: true,
+      points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(6), y: units.m(0) }, { x: units.m(6), y: units.m(4) }, { x: units.m(0), y: units.m(4) }],
+    });
+    const door = building.door(ctx, { wall: walls.element(1), along: units.m(2), width: units.mm(900), height: units.mm(2100) });
+    building.opening(ctx, { wall: walls.element(3), along: units.m(4), width: units.mm(1000), height: units.mm(3000) });
+    const room = building.spaceInWalls(ctx, { level, inside: { x: units.m(3), y: units.m(2) }, number: "101", name: "Office" });
+
+    const tell = (title: string) => {
+      const t = cost.trimStock(ctx, {
+        spaceIds: [room], baseboardHeight: units.mm(100), crown: { top: units.mm(2700), height: units.mm(90) },
+        stockLengths: STOCK_MM.map((x) => units.mm(x)), kerf: units.mm(3), allowance: units.mm(20),
+      });
+      ctx.report(title, { complete: t.complete, trim: t.lines.map((l) => ({
+        trim: l.trim,
+        buy: l.buy.map((b) => `${b.count} at ${b.stockMm} mm`),
+        cut: l.plan.sticks.map((s) => `${s.stockMm}: ${s.pieces.map((p) => `${p.key} ${Math.round(p.lengthMm)}`).join(", ")}`),
+        leastForTheseCuts: l.plan.least,
+      })) });
+    };
+    tell("With a 900 mm door");
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "TRIM TO BUY AND CUT" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.trim_stock", { x: units.mm(20), y: units.mm(20) }, {
+      subjectId: room, title: "OFFICE 101: TRIM TO BUY AND CUT",
+      options: { baseboardHeightMm: 100, crownTopMm: 2700, crownHeightMm: 90, stockMm: STOCK_MM.join(", "), kerfMm: 3, allowanceMm: 20 },
+    });
+
+    // The block on the sheet follows this. Nothing on it is typed again.
+    building.resizeOpening(ctx, door, { width: units.mm(1800) });
+    tell("With an 1800 mm door");
+    ctx.label("Office trim to buy and cut");
   },
 });
 ```
@@ -667,6 +1672,153 @@ export default defineScript({
 
 </details>
 
+## cost.roomWallFinishes
+
+Measure the finish each wall shows a room, and how much of it: per room and wall face, the side of the wall the room is on, its material and which assignment it came from, height and what set it, gross area, openings and net area, in m². A wall between two rooms shows each its own face. Height is the wall's own body from the room's floor up, cut at a ceiling only where one is drawn or typed on the room (heightSource); it never uses the next storey or a usual height. An opening is taken off once, and only where it crosses that room's stretch of the wall. Nothing is guessed: two different faces with no exteriorSide give material null and side_not_stated (set it with rendering.setFaceMaterials); netM2 is null when an opening can't be placed; edges under a sloped or partial ceiling are listed in notMeasured. Separation lines are virtualMm and have no finish. Only rooms found from their walls (building.spaceInWalls) have wall edges; notRead names the others. Opening returns, trim and waste aren't included. Reads only. Needs reads: { all: true }.
+
+```ts
+roomWallFinishes(ctx: ScriptContext, spec?: RoomWallFinishesSpec): RoomWallFinishTakeoff
+```
+
+Topics: wall finish area, room finish, finish schedule, paint area, tile area, wallcovering, interior finish, net wall area, gross wall area, which side of the wall, wall face material, room elevation area, quantity takeoff
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- room-wall-finishes
+ * With --showcase and showcase set to true, measures office 219 on Showcase A-1106 instead.
+ * One wall stands between a washroom and an office: tile on the washroom's side, paint on the office's.
+ */
+import { building, cost, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", default: false, label: "Measure office 219 on Showcase A-1106" } },
+  run(ctx, params) {
+    let spaceIds = ["sp-219", "sp-219a", "sp-219b"];
+    if (!params.showcase) {
+      ctx.note({ publicNote: "Build two rooms that share a wall to measure the finish each one sees." });
+      const at = (x: number, y: number) => ({ x: m(x), y: m(y) });
+      const level = building.level(ctx, { name: "Finish level", elevation: m(100) });
+      const paint = rendering.defineMaterial(ctx, { id: "project.eggshell_paint", name: "Interior paint, eggshell", category: "finish", color: "#efe9dc" });
+      const tile = rendering.defineMaterial(ctx, { id: "project.wall_tile", name: "Ceramic wall tile", category: "finish", color: "#a9c4cc" });
+      const size = { level, height: mm(3000), thickness: mm(200) };
+      const shell = building.walls(ctx, { ...size, closed: true, points: [at(0, 0), at(7, 0), at(7, 4), at(0, 4)] });
+      rendering.setMaterial(ctx, [1, 2, 3, 4].map((n) => shell.element(n)), paint);
+      // Drawn south to north, so the washroom is on its left.
+      const shared = building.wall(ctx, { ...size, from: at(3, 0), to: at(3, 4) });
+      rendering.setFaceMaterials(ctx, shared, { exterior: tile, interior: paint, exteriorSide: "left" });
+      building.door(ctx, { wall: shared, along: m(1), width: mm(900), height: mm(2100) });
+      // The window crosses the end of the shared wall, so each room has part of it.
+      building.window(ctx, { wall: shell.element(1), along: m(3.2), width: mm(1500), height: mm(1200), sill: mm(900) });
+      const washroom = building.spaceInWalls(ctx, { level, inside: at(1, 2), number: "101", name: "Washroom" });
+      const office = building.spaceInWalls(ctx, { level, inside: at(5, 2), number: "102", name: "Office" });
+      building.ceiling(ctx, { level, outline: [at(0, 0), at(3, 0), at(3, 4), at(0, 4)], height: mm(2400), space: washroom });
+      spaceIds = [washroom, office];
+    }
+    const takeoff = cost.roomWallFinishes(ctx, { spaceIds });
+    for (const room of takeoff.rooms) {
+      ctx.report(`${room.number} ${room.name}, m²`, {
+        byMaterial: room.byMaterial,
+        faces: room.faces.map((f) => ({
+          wall: f.wallId, side: f.side, finish: f.material?.name ?? f.materialProblem, from: f.material?.source,
+          heightMm: f.heightMm, heightFrom: f.heightSource, gross: f.grossM2, openings: f.openingsM2, net: f.netM2,
+        })),
+        notMeasured: room.notMeasured,
+      });
+    }
+    if (takeoff.notRead.length > 0) ctx.report("Rooms not read", takeoff.notRead);
+  },
+});
+```
+
+</details>
+
+## cost.wallFinishBands
+
+Measure finishes that cover only some heights of a wall, such as a tile wainscot, a splashback or a shower surround, and check them against a height you state. bands: [{ id, materialId, from?, to, spaceIds?, faces? }], heights above the room's floor. Returns rows (band, room, wall side, gross, openings, net), totals per band, and remainders: the area left on those faces for the wall's own finish. Openings come out only where they reach into the band. required: [{ id, source, to, materialIds?, spaceIds?, faces? }] gives cover rows: covered, short (uncovered lists the bare heights and area), face_too_low (the wall or ceiling stops first) or not_known. The height and its source are yours: no code height is built in, and covered doesn't say the backing or waterproofing is right. Bands may meet but not overlap. A face that isn't found or measured makes complete false. Keep digest with a copy to see later whether it is out of date. Set reads: { all: true }. Edits nothing.
+
+```ts
+wallFinishBands(ctx: ScriptContext, spec: WallFinishBandOptions): WallFinishBandTakeoff
+```
+
+Topics: wainscot, splashback, backsplash, tile to height, partial height finish, shower surround, wall protection, finish band, required finish height, washable finish height, wall tile area, A-1131
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- wall-finish-bands
+ * With --showcase and showcase set to true, measures the break room side of office 219 on Showcase A-1131 instead.
+ * The heights below are example inputs. Take the real ones from the project's specification or the code that applies.
+ */
+import { building, cost, defineScript, rendering, units, type WallFinishBandTakeoff } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", default: false, label: "Measure office 219 on Showcase A-1131" } },
+  run(ctx, params) {
+    const m2 = (area: { readonly value: number } | null) => area?.value ?? null;
+    const tell = (title: string, t: WallFinishBandTakeoff) => ctx.report(title, {
+      complete: t.complete,
+      bands: t.totals.map((b) => ({ band: b.bandId, faces: b.faces, grossM2: m2(b.grossArea), netM2: m2(b.netArea) })),
+      leftForTheWallsOwnFinishM2: t.remainders.map((r) => ({ wall: r.wallId, netM2: m2(r.netArea) })),
+      cover: t.cover.map((c) => ({ rule: c.requirementId, wall: c.wallId, status: c.status, bareM2: c.uncovered.map((u) => m2(u.area)) })),
+    });
+
+    if (params.showcase) {
+      const place = { faces: [{ wallId: "w-dh-ops-w", spaceId: "sp-219b" }, { wallId: "w-dh-noc-s", spaceId: "sp-219b" }] };
+      tell("Office 219B wainscot", cost.wallFinishBands(ctx, {
+        bands: [{ id: "wainscot", materialId: "architecture.ceramic_tile", to: units.ft(4), ...place }],
+        required: [{ id: "washable", source: "Example project standard", to: units.ft(4), ...place }],
+      }));
+      return;
+    }
+
+    ctx.note({ publicNote: "Build a washroom to measure its tile wainscot and splashback." });
+    const at = (x: number, y: number) => ({ x: m(x), y: m(y) });
+    const level = building.level(ctx, { name: "Tile level", elevation: m(100) });
+    const paint = rendering.defineMaterial(ctx, { id: "project.wall_paint", name: "Paint, white", category: "finish", color: "#f4f1ea" });
+    const tile = rendering.defineMaterial(ctx, { id: "project.wall_tile", name: "Tile, grey", category: "finish", color: "#b8bcbd" });
+    // Wall 1 is south, 2 east, 3 north, 4 west.
+    const shell = building.walls(ctx, { level, height: mm(2700), thickness: mm(200), closed: true, points: [at(0, 0), at(3.2, 0), at(3.2, 2.7), at(0, 2.7)] });
+    rendering.setMaterial(ctx, [1, 2, 3, 4].map((n) => shell.element(n)), paint);
+    building.door(ctx, { wall: shell.element(1), along: m(1), width: mm(900), height: mm(2100) });
+    building.window(ctx, { wall: shell.element(2), along: m(1.35), width: mm(600), height: mm(900), sill: mm(900) });
+    const room = building.spaceInWalls(ctx, { level, inside: at(1.6, 1.3), number: "101", name: "Washroom" });
+
+    const others = [1, 2, 4].map((n) => ({ wallId: shell.element(n), spaceId: room }));
+    const basin = [{ wallId: shell.element(3), spaceId: room }];
+    const work = (splashTop: number) => cost.wallFinishBands(ctx, {
+      bands: [
+        { id: "wainscot", materialId: tile, to: mm(1200), faces: others },
+        { id: "splashback", materialId: tile, to: mm(splashTop), faces: basin },
+      ],
+      required: [
+        { id: "walls", source: "Example project standard", to: mm(1200), materialIds: [tile], spaceIds: [room] },
+        { id: "basin", source: "Example project standard", to: mm(1500), materialIds: [tile], faces: basin },
+      ],
+    });
+    const first = work(1350);
+    tell("Splashback to 1.35 m", first);
+    const raised = work(1500);
+    tell("Splashback raised to 1.5 m", raised);
+    ctx.report("The first takeoff is still current", first.digest === raised.digest);
+  },
+});
+```
+
+</details>
+
 ## cost.takeoff
 
 Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC). Electrical branch circuits also emit 3D Manhattan `qto.conductor_length` / `qto.ground_length` when explicit `lengthFt` is unset. Quantities only — never prices.
@@ -688,6 +1840,66 @@ export default defineScript({
   run(ctx) {
     const lines = cost.takeoff(ctx, { system: "firm:csi_2018" });
     ctx.report("Takeoff lines", lines.length);
+  },
+});
+```
+
+</details>
+
+## cost.areaAllowance
+
+Waste and full packages on native face areas. Needs reads: { all: true } so every opening is deducted. One row per gross/net pair from the same walls (or only the net-area keys in `rows`): the basis with each contributing element and the opening deduction, the waste area, the area required after waste, and with `packageArea` the full package count, the area in full packages and the rounding that adds. Waste is a ratio (0 to 1000 %). Never changes model quantities or writes money. The editor's quantity handoff has the same preview.
+
+```ts
+areaAllowance(ctx: ScriptContext, spec: { waste: Measure; packageArea?: Measure; rows?: readonly string[] }): readonly AreaAllowance[]
+```
+
+Topics: waste, waste factor, allowance, packages, boxes, order quantity, wall area, net area, gross area, openings deducted, takeoff, quantity handoff, quantity-allowance
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Waste and full packages on a wall's face area, from the model's own gross
+ * and net takeoff.
+ *
+ * A 5 m wall, 3 m tall, with a 1 x 2 m door: 15 m² gross, 2 m² of opening
+ * deducted, 13 m² net. With 10 % waste that needs 14.3 m², and in boxes of
+ * 2.88 m² that is 5 full boxes (14.4 m²), 0.1 m² of rounding.
+ * `cost.areaAllowance` returns one row per gross/net pair; the script picks
+ * the row its own wall is in. That row also holds any other wall of the same
+ * kind and type, so in a model that already has untyped walls its totals are
+ * larger than this wall's. Model quantities are not changed.
+ *
+ * On Showcase, sheet G-931 shows the same allowance for the acoustic partitions. The
+ * editor's quantity handoff (Schedules › Quantity handoff) has the same preview.
+ * Run it: `npm run example -- quantity-allowance`.
+ */
+import { building, cost, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Allowance example", elevation: units.mm(0) });
+    // Well clear of anything else in the model.
+    const at = (x: number) => ({ x: units.mm(-420_000 + x), y: units.mm(-420_000) });
+    const wall = building.wall(ctx, { level, from: at(0), to: at(5000), thickness: units.mm(200), height: units.mm(3000) });
+    building.door(ctx, { wall, along: units.mm(2500), width: units.mm(1000), height: units.mm(2000), mark: "QA-1" });
+
+    const rows = cost.areaAllowance(ctx, { waste: units.of("ratio", 10, "%"), packageArea: units.of("area", 2.88, "m2") });
+    const mine = rows.find((row) => row.basis.contributors.some((c) => c.elementId === wall));
+    if (!mine) throw new Error("The new wall has no gross/net face-area pair.");
+    const own = mine.basis.contributors.find((c) => c.elementId === wall)!;
+    ctx.report("Wall face allowance", {
+      row: mine.basis.modelKey, wallGrossM2: own.grossM2, wallNetM2: own.netM2,
+      rowNetM2: mine.basis.net.value, wasteM2: mine.wasteArea.value, requiredM2: mine.requiredArea.value,
+      boxes: mine.packaging?.packageCount, orderM2: mine.packaging?.orderArea.value,
+    });
+    ctx.note({ publicNote: "Example wall and door to show a waste and full-box plan on their net face area." });
+    ctx.label("Plan waste and full boxes on a wall's net face area");
   },
 });
 ```

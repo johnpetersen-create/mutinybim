@@ -1,10 +1,11 @@
-import { partTypeIssues, readPartCategory, type PartTypeDefinition, type StoredPartTypeDefinition } from "@permitzip/bim-kernel";
+import { knownHostingMode, partTypeIssues, readPartCategory, type PartTypeDefinition, type StoredPartTypeDefinition } from "@permitzip/bim-kernel";
 import type { LibraryItem } from "../schema";
 import { SCRIPT_KINDS, scriptSourceIssues, type ScriptItem, type ScriptParameter, type ScriptValue } from "./script";
 
-/** The definition as the kernel's checks read it: an add-on category it doesn't know behaves as generic. */
-export function checkableDefinition(def: StoredPartTypeDefinition): PartTypeDefinition {
-  return { ...def, category: readPartCategory(def.category)?.behavesAs ?? "generic" };
+/** The definition as the kernel's checks read it: an add-on category it doesn't know behaves as generic, and a mounting it doesn't know reads as blank. */
+export function checkableDefinition({ hosting, ...def }: StoredPartTypeDefinition): PartTypeDefinition {
+  const mode = knownHostingMode(hosting);
+  return { ...def, category: readPartCategory(def.category)?.behavesAs ?? "generic", ...(mode ? { hosting: mode } : {}) };
 }
 
 /** Plain-words problems with a part type or script item beyond its schema; empty when it is fine. Other item types: none here. */

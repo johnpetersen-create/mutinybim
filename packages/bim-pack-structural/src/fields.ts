@@ -1,10 +1,11 @@
 import { beamSizeComponents, fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
+import { foundationPart, laidFootingFamily } from "./foundation-layout/footing-links";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
-import { STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
+import { beamDepthMm, beamLabelOf, STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { SLAB_TYPE_FIELDS } from "./slab-types";
 import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
@@ -153,6 +154,11 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
     mmLength("base_offset", "Base offset", ["struct.column"], (el) => (el.kind === "column" && el.placement?.kind === "point" ? el.placement.offsetMm : null)),
     mmLength("top_offset", "Top offset", ["struct.column"], (el) => (el.kind === "column" && (el.placement?.kind === "point" || el.placement?.kind === "line") ? (el.placement.topOffsetMm ?? 0) : null)),
     { path: "section", label: "Section", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.section on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => sectionDisplayOf(ctx.elements, el) },
+    {
+      path: "struct.beam_label", label: "Beam label", classes: ["struct.beam"], valueType: "text",
+      writer: locked("Set the steel beam's section or the beam's mark on the member or its type."),
+      group: "Structural", deps: READS_TYPE, read: (el, ctx) => beamLabelOf(ctx.elements, el),
+    },
     { path: "material.id", label: "Material ID", classes: ["struct.beam"], valueType: "text", writer: locked("Set the material on the member or its type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "material.id")) },
     { path: "grade", label: "Material grade", classes: ["struct.column", "struct.beam"], valueType: "text", writer: locked("Set struct.grade on the member or its type."), group: "Structural", deps: READS_TYPE, read: (el, ctx) => textOrNull(elementTypeValue(ctx.elements, el, "struct.grade")) },
     {
@@ -202,13 +208,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       "depth",
       "Depth",
       ["struct.beam"],
-      (el, els) => {
-        if (el.kind !== "beam") return null;
-        if (memberSectionOutline(el)) return el.depthMm ?? null;
-        const sec = memberSectionOf(els, el);
-        if (sec) return to(sec.depth, "mm");
-        return el.classId === "struct.beam_steel" ? null : beamSizeComponents(els, el).depthMm ?? null;
-      },
+      (el, els) => (el.kind === "beam" ? beamDepthMm(els, el) : null),
       locked("Its section or its own stated size sets the depth. Change it in the model."),
       READS_TYPE,
     ),
@@ -265,6 +265,16 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
     {
+      path: "deflection_input_status",
+      label: "Deflection input status",
+      classes: ["struct.beam"],
+      valueType: "text",
+      writer: locked("Computed by the gravity load path from the inputs it could read."),
+      group: "Loads",
+      deps: READS_FRAME,
+      read: (el, ctx) => loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id)?.deflectionInputStatus ?? "Unavailable",
+    },
+    {
       path: "max_live_deflection",
       label: "Live-load max deflection",
       classes: ["struct.beam"],
@@ -314,6 +324,10 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
         if (el.kind !== "component") return null;
         if (el.classId === "struct.pile_cap") return "Pile cap";
         if (el.classId === "struct.footing_pad") return "Pad";
+        if (laidFootingFamily(el) === "continuous") {
+          const part = foundationPart(el);
+          return part === "leg" ? "Step leg" : part === "infill" ? "Step infill" : "Continuous";
+        }
         return "Unspecified";
       },
     },
@@ -328,7 +342,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       read: (el) => {
         if (el.kind !== "component") return null;
         const o = readFootingOutline(el.values);
-        return o.kind === "ok" ? `Polygonal (${o.points.length} corners)` : o.kind === "invalid" ? "Outline can't be used" : "Rectangular";
+        return o.kind === "ok" ? o.curved ? "Curved" : `Polygonal (${o.points.length} corners)` : o.kind === "invalid" ? "Outline can't be used" : "Rectangular";
       },
     },
     // The pads a strip footing runs into (a link: each keeps its own row).

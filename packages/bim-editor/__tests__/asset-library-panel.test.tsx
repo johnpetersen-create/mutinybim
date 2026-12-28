@@ -272,7 +272,47 @@ function makeCatalogPackSet(): PackSet {
   ])
 }
 
+const STUD_ASSET: VisualAssetDef = {
+  id: 'struct.test_stud',
+  name: 'Test stud',
+  domain: 'structural',
+  category: 'Dimensional lumber',
+  componentType: 'stud',
+  materialIds: ['architecture.wood_oak'],
+  partTypeId: 'builtin:test-stud@1',
+  origin: 'The middle of its foot.',
+  dimensionBasis: 'illustrative',
+  uri: 'https://assets.example.com/stud.glb',
+  format: 'glb',
+  boundsMm: { widthMm: 38, depthMm: 89, heightMm: 2353 },
+  tags: ['stud'],
+}
+
 describe('AssetLibraryPanel', () => {
+  it('filters by category, material and component, and places only assets that have a part type', () => {
+    const onPlace = jest.fn()
+    const packSet = PackSet.create([
+      ...makeCatalogPackSet().packs.filter((pack) => pack.manifest.id !== 'struct'),
+      definePack({ id: 'struct', name: 'Structural Test Pack', version: '1.0.0', kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(VISUAL_ASSET_POINT, [STUD_ASSET])]),
+    ])
+    render(<AssetLibraryPanel packSet={packSet} onAttachVisualAsset={jest.fn()} onPlaceVisualAsset={onPlace} />)
+    const pick = (facet: string, option: string) => {
+      fireEvent.keyDown(screen.getByTestId(`asset-library-facet-${facet}`), { key: 'ArrowDown' })
+      fireEvent.click(screen.getByRole('option', { name: option }))
+    }
+    for (const [facet, option] of [['category', 'Dimensional Lumber'], ['materialId', 'Oak Wood'], ['componentType', 'Stud']] as const) {
+      expect(screen.getByTestId(`asset-card-${ARCH_CHAIR_ASSET.id}`)).toBeInTheDocument()
+      pick(facet, option)
+      expect(screen.getByTestId(`asset-card-${STUD_ASSET.id}`)).toHaveTextContent('Generic illustration, not a product.')
+      expect(screen.queryByTestId(`asset-card-${ARCH_CHAIR_ASSET.id}`)).toBeNull()
+      const any = { category: 'Any category', materialId: 'Any material', componentType: 'Any component' }[facet]
+      pick(facet, any)
+    }
+    fireEvent.click(screen.getByTestId(`asset-place-${STUD_ASSET.id}`))
+    expect(onPlace).toHaveBeenCalledWith(expect.objectContaining({ partTypeId: STUD_ASSET.partTypeId }))
+    expect(screen.queryByTestId(`asset-place-${ARCH_CHAIR_ASSET.id}`)).toBeNull()
+  })
+
   it('renders all 3 tabs from active pack contributions (VISUAL_ASSET_POINT, MATERIAL_POINT, MATERIAL_LAYER_SET_POINT)', () => {
     const packSet = makeCatalogPackSet()
 

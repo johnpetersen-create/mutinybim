@@ -6,7 +6,9 @@ import { KernelError, TrackedReader, requireKind } from "../model";
 import { resolveConnectors } from "../parts";
 import { draftElements } from "../store";
 import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
-import { hostName, hostState, partHostSchema, slabSupportTopMm, type PartHost } from "../spatial";
+import { hostName, hostState, hostWord, partHostSchema, surfaceSupportTopMm, type PartHost } from "../spatial";
+import { standingHost } from "./standing-host";
+import { carryHostedIndex } from "../qto/hosted";
 import { RunPropagator } from "../routing/propagate";
 import { refuseShrunkPieces } from "../routing/shrunk-pieces";
 import { partLabelOf, runLabel } from "../routing/validate";
@@ -28,8 +30,8 @@ import { ELEMENT_ID_MAX_LENGTH } from "../ids";
  * - keep "elevation": where it is in the building; its height above the new
  *   level is worked out, and nothing joined to it moves.
  *
- * Its host is checked at the new level. A part that stood on a slab must still
- * stand on its host there: name the slab it stands on at the new level
+ * Its host is checked at the new level. A part that stood on a slab or roof must
+ * still stand on it there: name the one it stands on at the new level
  * (`host`), keep its elevation, or take it off (`host: null`). A part mounted on
  * a wall or along a beam keeps that host only at the same elevation. A part on
  * a mounting plane leaves the plane (the plane is on the old level).
@@ -44,7 +46,7 @@ export const setPartLevelSchema = z
     levelId: idSchema,
     /** offset (default): the same height above the new level. elevation: the same elevation in the building; its height above the new level is worked out. */
     keep: z.enum(["offset", "elevation"]).optional(),
-    /** What it stands on at the new level: one of our slabs or a linked slab or roof. Null: nothing. Absent: its host is kept, and checked. */
+    /** What it stands on at the new level: one of our slabs or roofs, or a linked one. Null: nothing. Absent: its host is kept, and checked. */
     host: partHostSchema.nullable().optional(),
   })
   .strict();
@@ -92,13 +94,9 @@ export function setPartLevel(model: ModelState, command: SetPartLevel): ExecuteR
   const keep = command.keep ?? "offset";
   const given = command.host;
   if (given && given.kind !== "slab" && given.kind !== "linked") {
-    refuse("invalid_value", `A part moved to ${level.name} can stand on one of our slabs or a linked slab or roof there; mount it on a wall or along a beam afterwards with set_part_host`);
+    refuse("invalid_value", `A part moved to ${level.name} can stand on one of our slabs or roofs or a linked one there; mount it on a wall or along a beam afterwards with set_part_host`);
   }
-  if (given?.kind === "slab") {
-    const slab = reader.find(asElementId(given.elementId));
-    if (!slab) refuse("element_not_found", `There is no slab ${given.elementId} to stand the parts on at ${level.name}`, [asElementId(given.elementId)]);
-    requireKind(slab, "slab");
-  }
+  const surface = given?.kind === "slab" ? standingHost(reader, given, "the parts", []) : null;
   const working = draftElements(model.elements);
   const touched = new Set<ElementId>();
   const authored: AuthoredWrite[] = [];
@@ -129,11 +127,8 @@ export function setPartLevel(model: ModelState, command: SetPartLevel): ExecuteR
         [part.id],
       );
     }
-    if (given?.kind === "slab") {
-      const slab = requireKind(reader.get(asElementId(given.elementId)), "slab");
-      if (slabSupportTopMm(model, slab, part) === null) {
-        refuse("outside_host", `${name} isn't over ${hostName(model, given)}: its insertion point is outside the slab or its footprint is wholly over an opening. Name the slab under it at ${level.name}`, [part.id, slab.id]);
-      }
+    if (given && surface && surfaceSupportTopMm(model, surface, part) === null) {
+      refuse("outside_host", `${name} isn't over ${hostName(model, given)}: its insertion point is outside the ${hostWord(model, given)} or its footprint is wholly over an opening. Name the slab or roof under it at ${level.name}`, [part.id, surface.id]);
     }
     const { host: _host, planeId, ...rest } = part;
     const next: PartInstance = {
@@ -151,13 +146,15 @@ export function setPartLevel(model: ModelState, command: SetPartLevel): ExecuteR
 
     // A part that stood on its host still stands on it (or on the one named) at the new level.
     if (host && !mounted) {
+      // A roof's openings come from what it hosts, which this edit doesn't change: carry that index, never rebuild it.
+      if (host.kind === "slab" && model.elements[host.elementId]?.kind !== "slab") carryHostedIndex(model.elements, working, []);
       const now = hostState({ ...model, elements: working }, next);
       if (given && now.status !== "seated") {
-        refuse("unsupported_geometry", `${name} would not stand on ${hostName(model, host)} at ${level.name}: ${now.label}. Name the slab at its base, or move it without a host (host null) and seat it with set_part_host`, [part.id]);
+        refuse("unsupported_geometry", `${name} would not stand on ${hostName(model, host)} at ${level.name}: ${now.label}. Name the slab or roof at its base, or move it without a host (host null) and seat it with set_part_host`, [part.id]);
       }
       if (part.host && now.status !== "seated" && hostState(model, part).status === "seated") {
         const how = keep === "offset" ? "at the same height above the level" : "at the same elevation";
-        const instead = `Name the slab it stands on at ${level.name} (host), ${keep === "offset" ? 'keep its elevation (keep "elevation")' : "keep its height above the level"}, or take it off its host (host null)`;
+        const instead = `Name the slab or roof it stands on at ${level.name} (host), ${keep === "offset" ? 'keep its elevation (keep "elevation")' : "keep its height above the level"}, or take it off its host (host null)`;
         refuse("unsupported_geometry", `${name} stands on ${hostName(model, part.host)}. Moved to ${level.name} ${how}, ${now.status === "missing" ? now.label.charAt(0).toLowerCase() + now.label.slice(1) : `it would be ${now.label}`}. ${instead}`, [part.id]);
       }
     }

@@ -93,17 +93,25 @@ function stemsOf(sec: PrecastSection): readonly { readonly name: string; readonl
   return [{ name: sec.family === "rectangular_beam" || sec.family === "spandrel" ? "section" : "web", lo: -half, hi: half }];
 }
 
+/** The corner at `i` of a ring, counting round past either end. */
+function cornerAt<T>(ring: readonly T[], i: number): T {
+  const at = (i + ring.length) % ring.length;
+  const corner = ring[at];
+  if (corner === undefined) throw new Error(`Corner ${at + 1} of a precast section's outline is missing.`);
+  return corner;
+}
+
 /** True when every vertical line meets the outline in one interval (each catalogue profile does): a cut down through it leaves one piece. */
 function xMonotone(profile: readonly ProfilePoint[]): boolean {
   const n = profile.length;
   if (n < 3) return false;
   let iMin = 0;
-  for (let i = 1; i < n; i++) if (profile[i]!.x < profile[iMin]!.x) iMin = i;
+  for (let i = 1; i < n; i++) if (cornerAt(profile, i).x < cornerAt(profile, iMin).x) iMin = i;
   // From the leftmost corner the outline runs right to its rightmost, then back left, never turning back on the way.
   let phase = 0;
   for (let k = 0; k < n; k++) {
-    const a = profile[(iMin + k) % n]!;
-    const b = profile[(iMin + k + 1) % n]!;
+    const a = cornerAt(profile, iMin + k);
+    const b = cornerAt(profile, iMin + k + 1);
     const dx = b.x - a.x;
     if (phase === 0 && dx < -EPS) phase = 1;
     else if (phase === 1 && dx > EPS) return false;
@@ -127,9 +135,9 @@ export function blockoutSegments(profile: readonly ProfilePoint[], blockouts: re
   });
   const sorted = [...stations].sort((a, b) => a - b);
   const out: BlockoutSegment[] = [];
-  for (let k = 0; k + 1 < sorted.length; k++) {
-    const s0 = sorted[k]!;
-    const s1 = sorted[k + 1]!;
+  for (const [k, s0] of sorted.entries()) {
+    const s1 = sorted[k + 1];
+    if (s1 === undefined) break;
     if (s1 - s0 <= EPS) continue;
     let lo = min;
     let hi = max;
@@ -169,10 +177,10 @@ export function blockoutsProblem(sec: PrecastSection, lengthMm: number, blockout
     }
     if (b.depthMm >= width - ROUNDING) return `Blockout ${n} is ${len(b.depthMm)} deep, as deep as ${name} is wide (${len(width)}): it would cut it through.`;
   }
-  for (let i = 0; i < blockouts.length; i++) {
+  for (const [i, a] of blockouts.entries()) {
     for (let j = i + 1; j < blockouts.length; j++) {
-      const a = blockouts[i]!;
-      const b = blockouts[j]!;
+      const b = blockouts[j];
+      if (!b) break;
       if (a.side !== b.side) continue;
       if (a.alongMm - a.lengthMm / 2 < b.alongMm + b.lengthMm / 2 - ROUNDING && b.alongMm - b.lengthMm / 2 < a.alongMm + a.lengthMm / 2 - ROUNDING) {
         return `Blockouts ${i + 1} and ${j + 1} overlap on the ${a.side} side of ${name}: make them one blockout.`;
@@ -188,9 +196,9 @@ export function blockoutsProblem(sec: PrecastSection, lengthMm: number, blockout
       if (seg.lo >= stem.hi - ROUNDING) return `Blockout ${seg.right + 1} would cut ${sec.id}'s ${stem.name} away entirely: make it less than ${len(stem.hi - min, "down")} deep.`;
     }
   }
-  for (let k = 0; k + 1 < segments.length; k++) {
-    const a = segments[k]!;
-    const b = segments[k + 1]!;
+  for (const [k, a] of segments.entries()) {
+    const b = segments[k + 1];
+    if (!b) break;
     if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) <= ROUNDING) {
       const left = a.left >= 0 ? a.left : b.left;
       const right = a.right >= 0 ? a.right : b.right;
@@ -268,10 +276,9 @@ interface RefinedPoint {
 /** The outline with a corner added wherever an edge crosses one of the vertical lines `cuts`, counterclockwise as given. */
 function refine(profile: readonly ProfilePoint[], cuts: readonly number[]): readonly RefinedPoint[] {
   const out: RefinedPoint[] = [];
-  const n = profile.length;
-  for (let e = 0; e < n; e++) {
-    const a = profile[e]!;
-    const b = profile[(e + 1) % n]!;
+  for (let e = 0; e < profile.length; e++) {
+    const a = cornerAt(profile, e);
+    const b = cornerAt(profile, e + 1);
     out.push({ p: a, edge: e, i: out.length });
     const hits: { t: number; p: ProfilePoint }[] = [];
     for (const c of cuts) {
@@ -296,8 +303,8 @@ function clipConvex(ring: readonly ProfilePoint[], lo: number, hi: number): Prof
   for (const [bound, keep] of [[lo, (x: number) => x >= lo] as const, [hi, (x: number) => x <= hi] as const]) {
     const next: ProfilePoint[] = [];
     for (let i = 0; i < pts.length; i++) {
-      const a = pts[i]!;
-      const b = pts[(i + 1) % pts.length]!;
+      const a = cornerAt(pts, i);
+      const b = cornerAt(pts, i + 1);
       const ka = keep(a.x);
       const kb = keep(b.x);
       if (ka) next.push(a);
@@ -310,7 +317,7 @@ function clipConvex(ring: readonly ProfilePoint[], lo: number, hi: number): Prof
     if (pts.length < 3) return [];
   }
   return pts.filter((q, i) => {
-    const prev = pts[(i + pts.length - 1) % pts.length]!;
+    const prev = cornerAt(pts, i - 1);
     return Math.hypot(q.x - prev.x, q.y - prev.y) > 1e-6;
   });
 }
@@ -337,8 +344,8 @@ function capTriangles(ring: readonly ProfilePoint[]): readonly (readonly [number
 /** A ring with its straight-through corners dropped (a fallback for the caps). */
 function withoutCollinear(ring: readonly ProfilePoint[]): ProfilePoint[] {
   return ring.filter((q, i) => {
-    const a = ring[(i + ring.length - 1) % ring.length]!;
-    const b = ring[(i + 1) % ring.length]!;
+    const a = cornerAt(ring, i - 1);
+    const b = cornerAt(ring, i + 1);
     return Math.abs((q.x - a.x) * (b.y - a.y) - (b.x - a.x) * (q.y - a.y)) > 1e-9 * Math.max(1, Math.hypot(b.x - a.x, b.y - a.y) ** 2);
   });
 }
@@ -346,7 +353,8 @@ function withoutCollinear(ring: readonly ProfilePoint[]): ProfilePoint[] {
 /**
  * A profile swept straight from `start` (top at `zStart`) to `end` (top at
  * `zEnd`) with its blockouts cut out, as one closed mesh, plus the same body
- * as convex pieces for clash and clearance checks. Each plane of the body
+ * as convex pieces for clash and clearance checks. `depthScale` is a sloped
+ * beam's `beamDepthScale`. Each plane of the body
  * (a side face, a blockout's face, an end) shares its own corners, so only
  * its edges draw, never the seams between its triangles.
  */
@@ -358,6 +366,7 @@ export function blockedOutSweep(
   end: Vec2,
   zStart: number,
   zEnd: number,
+  depthScale = 1,
 ): { readonly positionsMm: number[]; readonly indices: number[]; readonly convex: readonly ConvexLoft[] } | null {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
@@ -371,8 +380,10 @@ export function blockedOutSweep(
   const { min, max } = xRange(profile);
   const cuts = [...new Set(segments.flatMap((s) => [s.lo, s.hi]).filter((c) => c > min + EPS && c < max - EPS))];
   const refined = refine(profile, cuts);
-  const stations = [segments[0]!.s0, ...segments.map((s) => s.s1)];
-  const world = (q: ProfilePoint, s: number): readonly [number, number, number] => [start.x + ux * s + nx * q.x, start.y + uy * s + ny * q.x, zStart + ((zEnd - zStart) * s) / len + q.y];
+  const [firstSegment] = segments;
+  if (!firstSegment) throw new Error("A blocked-out member has no stretch to draw.");
+  const stations = [firstSegment.s0, ...segments.map((s) => s.s1)];
+  const world = (q: ProfilePoint, s: number): readonly [number, number, number] => [start.x + ux * s + nx * q.x, start.y + uy * s + ny * q.x, zStart + ((zEnd - zStart) * s) / len + q.y * depthScale];
 
   const positionsMm: number[] = [];
   const indices: number[] = [];
@@ -382,7 +393,9 @@ export function blockedOutSweep(
     const key = `${plane}|${q.x},${q.y}|${k}`;
     const hit = welded.get(key);
     if (hit !== undefined) return hit;
-    const [x, y, z] = world(q, stations[k]!);
+    const station = stations[k];
+    if (station === undefined) throw new Error(`A blocked-out member has no station ${k + 1} along it.`);
+    const [x, y, z] = world(q, station);
     positionsMm.push(x, y, z);
     const i = positionsMm.length / 3 - 1;
     welded.set(key, i);
@@ -395,8 +408,8 @@ export function blockedOutSweep(
   segments.forEach((seg, k) => {
     const ring = slabRing(refined, seg.lo, seg.hi);
     for (let j = 0; j < ring.length; j++) {
-      const a = ring[j]!;
-      const b = ring[(j + 1) % ring.length]!;
+      const a = cornerAt(ring, j);
+      const b = cornerAt(ring, j + 1);
       const plane = (a.i + 1) % n === b.i ? `e${a.edge}` : `x${a.p.x}${b.p.y > a.p.y ? "+" : "-"}`;
       const s0 = vertex(plane, a.p, k);
       const s1 = vertex(plane, b.p, k);
@@ -417,9 +430,9 @@ export function blockedOutSweep(
     }
     if (!tris) return;
     const plane = `c${k}${facesEnd ? "+" : "-"}${lo},${hi}`;
-    const at = ring.map((q) => vertex(plane, q, k));
+    const vertices = ring.map((q) => vertex(plane, q, k));
     // Counterclockwise in (across, up) faces along the member: an end-facing face as is, a start-facing one reversed.
-    for (const [a, b, c] of tris) indices.push(...(facesEnd ? [at[a]!, at[b]!, at[c]!] : [at[a]!, at[c]!, at[b]!]));
+    for (const [a, b, c] of tris) indices.push(cornerAt(vertices, a), cornerAt(vertices, facesEnd ? b : c), cornerAt(vertices, facesEnd ? c : b));
   };
   const minus = (a: BlockoutSegment, b: BlockoutSegment | undefined): (readonly [number, number])[] => {
     if (!b) return [[a.lo, a.hi]];
@@ -458,13 +471,13 @@ export function blockedOutPlanOutline(profile: readonly ProfilePoint[], blockout
   for (const seg of segments) pts.push({ s: seg.s0, x: seg.lo }, { s: seg.s1, x: seg.lo });
   for (const seg of [...segments].reverse()) pts.push({ s: seg.s1, x: seg.hi }, { s: seg.s0, x: seg.hi });
   const dedup = pts.filter((q, i) => {
-    const prev = pts[(i + pts.length - 1) % pts.length]!;
+    const prev = cornerAt(pts, i - 1);
     return Math.abs(q.s - prev.s) > EPS || Math.abs(q.x - prev.x) > EPS;
   });
   // Drop corners a straight edge runs through.
   return dedup.filter((q, i) => {
-    const a = dedup[(i + dedup.length - 1) % dedup.length]!;
-    const b = dedup[(i + 1) % dedup.length]!;
+    const a = cornerAt(dedup, i - 1);
+    const b = cornerAt(dedup, i + 1);
     return Math.abs((q.s - a.s) * (b.x - a.x) - (b.s - a.s) * (q.x - a.x)) > EPS;
   });
 }

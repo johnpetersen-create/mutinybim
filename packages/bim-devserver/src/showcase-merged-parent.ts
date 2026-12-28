@@ -44,6 +44,6 @@ export async function seedShowcaseMergedParent(host: InMemoryBranchHost): Promis
     writes: [{ elementId: record.id, record }], add: [], remove: [], label: `Merge ${SHOWCASE_MERGED_PARENT_BRANCH}`, discipline: "architecture",
   });
   if (!landed.ok) throw new Error(`showcase merged parent: ${landed.message}`);
-  registry.markMerged(parent.modelId);
+  await registry.markMerged(parent.modelId);
   return child.modelId;
 }

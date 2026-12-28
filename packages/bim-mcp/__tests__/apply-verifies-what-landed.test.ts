@@ -17,8 +17,13 @@ import { executeCommand, withUpgradePolicy, type Command, type ModelState } from
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
+import { UNTIMED_LANDED_CHECK, withSuiteRunner } from "../testing/local-runner";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
+// Bundle once before the client's deadline starts. Every host still owns its
+// preview store and access, and each script executes in a fresh process.
+const runner = withSuiteRunner(REPO_ROOT);
+const testHost = (server: LocalModelServer) => createLocalHost({ server, repoRoot: REPO_ROOT, approve: "auto", runner });
 const FT = 304.8;
 const IN = 25.4;
 
@@ -110,6 +115,7 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
 
   beforeAll(async () => {
     installFirstPartyAddOns();
+    await expect(runner.availability()).resolves.toEqual({ ok: true });
     models = startInMemoryModelServer();
     await models.seed(starterModel("clean"));
     await models.seed(seeded("returns", [duct("ra", RETURN, [[30, 0], [30, 30]])]));
@@ -123,7 +129,7 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     } as Command]));
     const line = (itemId: string) => ({ type: "add_drawing_item", itemId, ownerId: "v-detail", shape: "line", points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }] }) as Command;
     await models.seed(seeded("drawn", [{ type: "create_view", viewId: "v-detail", name: "Sample detail", viewType: "detail" } as Command, line("a"), line("b"), line("c")]));
-    ({ client, call } = await connect(createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" })));
+    ({ client, call } = await connect({ ...testHost(models), landedCheckLimits: UNTIMED_LANDED_CHECK }));
   }, 120_000);
   afterAll(async () => {
     await client.close();
@@ -139,6 +145,7 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     expect(v.previewed).toEqual(v.landed);
     expect(preview.changes).toMatchObject({ creates: 1, edits: 0, deletes: 0 });
     expect(v.preservation).toEqual({ ok: true, changed_outside: 0 });
+    expect(v.findings.note).toBeUndefined();
     expect(v.findings.introduced).toEqual([]);
     expect(v.previewed_not_landed).toBeUndefined();
     expect(v.landed_not_previewed).toBeUndefined();
@@ -163,10 +170,15 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
   }, 120_000);
 
   it("an apply that makes a clash returns verified with new findings, listing only the new clash", async () => {
-    const { saved } = await previewAndApply(call, "returns", CROSSING_SUPPLY);
+    const { preview, saved } = await previewAndApply(call, "returns", CROSSING_SUPPLY);
+    // The simulated clash stays visible before approval. The save independently
+    // reports the actual clash on fresh readback, not the preview's report.
+    expect(preview.self_clashes).toMatchObject({ total: 1, byRule: { "clash-hard": 1 } });
+    expect(saved.verification).toMatchObject({ evidence: { source: "fresh_session", model_id: "returns" } });
     const v = saved.verification as Verification;
     expect(v.verdict).toBe("verified with new findings");
     expect(v.preservation.ok).toBe(true);
+    expect(v.findings.note).toBeUndefined();
     const clashes = v.findings.introduced.filter((f) => f.rule === "clash-hard");
     expect(clashes).toHaveLength(1);
     expect(clashes[0]?.severity).toBe("error");
@@ -174,6 +186,18 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     expect(clashes[0]?.element_ids.some((id) => id.startsWith("sa"))).toBe(true);
     expect(clashes[0]?.element_ids.some((id) => id.startsWith("ra"))).toBe(true);
     expect(v.summary).toMatch(/^Verified with new findings: .*clash-hard/);
+  }, 120_000);
+
+  it("a clash check that runs out of time says so, and names no finding", async () => {
+    await models.seed(seeded("cut-short", [duct("ra", RETURN, [[30, 0], [30, 30]])]));
+    const hurried = await connect({ ...testHost(models), landedCheckLimits: { findingsMs: Infinity, clashStepMs: -1 } });
+    try {
+      const { saved } = await previewAndApply(hurried.call, "cut-short", CROSSING_SUPPLY);
+      const v = saved.verification as Verification;
+      expect(v.findings).toMatchObject({ introduced: [], resolved: 0 });
+      expect(v.findings.note).toContain("The clash check did not finish");
+      expect(v.summary).toContain("saved, not checked for clashes");
+    } finally { await hurried.client.close(); }
   }, 120_000);
 
   it("a lock saved under the caller's own name is verified, not a mismatch over who locked it", async () => {
@@ -191,6 +215,7 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     const along = script(['ctx.label("Slide the supply along itself");', `ctx.edit({ type: "move_elements", ids: ${JSON.stringify(sa)}, delta: { x: ${FT}, y: 0 } });`]);
     const { saved } = await previewAndApply(call, "crossed", along);
     const v = saved.verification as Verification;
+    expect(v.findings.note).toBeUndefined();
     expect(v.findings.introduced.filter((f) => f.rule === "clash-hard")).toEqual([]);
     expect(v.findings.already_present).toBeGreaterThanOrEqual(1);
     expect(v.verdict).toBe("verified");
@@ -209,7 +234,7 @@ describe("apply-verifies-what-landed: a landed set that differs from the preview
 
   /** A file host whose independent read disagrees with the edit session. */
   function stubbedHost(change: (after: ModelState) => ModelState): LocalHost {
-    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const host = testHost(models);
     return {
       ...host,
       edit: (tool, extra, args, editArgs, build, afterSave) =>
@@ -224,7 +249,7 @@ describe("apply-verifies-what-landed: a landed set that differs from the preview
   it.each(["warning", "unavailable"])("reports incomplete linked coverage on a provider %s without failing the save", async mode => {
     const id = "linked-" + mode;
     await models.seed(starterModel(id));
-    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const host = testHost(models);
     const { client, call } = await connect({
       ...host,
       linkedSurfaces: async () => {
@@ -244,7 +269,7 @@ describe("apply-verifies-what-landed: a landed set that differs from the preview
 
   it.each(["different-branch", "revoked"])("withholds derived details after a save with %s access", async mode => {
     await models.seed(starterModel(mode));
-    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const host = testHost(models);
     let revoked = false;
     const { client, call } = await connect({
       ...host,
@@ -270,7 +295,7 @@ describe("apply-verifies-what-landed: a landed set that differs from the preview
 
   it("withholds verification when the fresh session sees the edit ahead of its durable watermark", async () => {
     await models.seed(starterModel("ahead"));
-    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const host = testHost(models);
     const { client, call } = await connect({
       ...host,
       withModel: (extra, args, work) => host.withModel(extra, args, session => {

@@ -221,18 +221,24 @@ describe("a part they use", () => {
 });
 
 describe("a part their hand is on", () => {
-  const holding = () => {
-    const me = walkIn([1900, 700], [1900, 5000], place("leaves", leaves(4), [0, 2000]));
+  const holding = (y = 1100) => {
+    const me = walkIn([1900, y], [1900, 5000], place("leaves", leaves(4), [0, 2000]));
     me.tap("KeyE");
     me.pass(0.5);
     expect(me.holding()).toBe(1);
     return me;
   };
 
-  it("is held until it has opened", () => {
-    const me = holding();
-    me.pass(0.5);
-    expect(me.holding()).toBe(1);
+  it("is held as it opens, for as long as an arm reaches it", () => {
+    const near = holding();
+    near.pass(1.5);
+    expect(near.holding()).toBe(1);
+    near.pass(1.5);
+    expect(near.holding()).toBe(0);
+    near.close();
+    const back = holding(700);
+    back.pass(0.5);
+    expect(back.holding()).toBe(0);
   });
 
   it.each([["is moved", move("leaves", 0, 100)], ["is deleted", drop("leaves")]])("%s, and they let go", (_, change) => {

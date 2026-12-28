@@ -4,7 +4,7 @@ import { PARAM_NAME } from "../part-dim";
 import type { PartIssue, PartTypeDefinition } from "../parts";
 import { DEFAULT_WALKER_BODY } from "../walk/body";
 import { FREE_WALK_PAIRS, type FreeWalkPair } from "../walk/keys";
-import { behaviorReader, type PartBehaviorRow, type PartBehaviorSubject } from "./behaviors";
+import { behaviorReader, type BehavingDefinition, type PartBehaviorRow, type PartBehaviorSubject } from "./behaviors";
 import { partGripSchema } from "./grips";
 import { applyMat4, IDENTITY_MAT4 } from "./mat4";
 import type { ResolvedBody } from "./resolve-common";
@@ -41,6 +41,13 @@ export const driveControlSchema = z.looseObject({
   perSecond: z.number().positive().max(100_000),
   /** The key that raises the value and the key that lowers it. Absent: the next free pair, starting R and F. */
   keys: z.tuple([letter, letter]).optional(),
+  /** What goes round and round as the value is raised: a handle that is pumped, a crank. It finishes the round it is in and rests at its smallest value. Lowering never moves it. */
+  stroke: z.looseObject({
+    /** The instance parameter that goes round between its own min and max, where it looks the same. */
+    param: z.string().regex(PARAM_NAME),
+    /** How far one round raises the control, in the control's own unit. */
+    per: z.number().positive("more than 0, how far one stroke raises it").max(100_000),
+  }).optional(),
 });
 export type DriveControl = z.infer<typeof driveControlSchema>;
 
@@ -50,6 +57,7 @@ const bodyId = z.string().min(1).max(80);
 const drivenGrip = partGripSchema.extend({
   at: z.tuple([mm, mm, mm]),
   thicknessMm: z.number().positive().max(200).optional(),
+  depthMm: z.number().positive().max(200).optional(),
   /** The body it is on, by id: a wheel that turns, a lever. The hand goes where it goes. Absent: the body the seat is on. */
   body: bodyId.optional(),
 });
@@ -64,6 +72,8 @@ export const partDriveSchema = z.looseObject({
   seatBody: bodyId.optional(),
   /** They stand to drive it. Absent: they sit. */
   standing: z.boolean().optional(),
+  /** They walk with it, their feet on the floor at the seat's x and y: a hand truck, a mower. So they stand, and their body has to fit where it goes. */
+  onFoot: z.boolean().optional(),
   /** Which way is forward, degrees counterclockwise from the part's x axis. Absent: 90, along its y axis. */
   forwardDeg: z.number().min(-360).max(360).optional(),
   topSpeedMmPerSec: z.number().min(100).max(60_000),
@@ -77,6 +87,8 @@ export const partDriveSchema = z.looseObject({
   controls: z.array(driveControlSchema).max(MAX_DRIVE_CONTROLS).optional(),
   /** What each of the driver's hands holds, in the part's own frame as drawn: the sides of a wheel, a pair of levers. Absent: nothing. */
   grips: z.looseObject({ left: drivenGrip.optional(), right: drivenGrip.optional() }).optional(),
+  /** The body that goes in under a load and lifts it, by id, and the most it lifts, kilograms (load.ts). Absent: it lifts nothing. */
+  forks: z.looseObject({ body: bodyId, capacityKg: z.number().positive().max(1_000_000).optional() }).optional(),
   /** The length parameter that says how far it has rolled, backward down. It goes round between that parameter's min and max, so whole turns apart they look the same. */
   rolled: z.string().regex(PARAM_NAME).optional(),
   /** The angle parameter that says how far it is steered: its max at full left, 0 straight ahead, its min at full right. */
@@ -98,8 +110,11 @@ export function driveControls(drive: PartDrive): (DriveControl & { readonly keys
   });
 }
 
+/** Whether the driver is on their feet, on the part or beside it. */
+export const driverStands = ({ standing, onFoot }: PartDrive): boolean => standing === true || onFoot === true;
+
 /** How high the driver's eyes are above the seat, millimetres. */
-export const driverEyeMm = (drive: PartDrive): number => (drive.standing ? DEFAULT_WALKER_BODY.eyeHeightMm : DRIVER_EYE_MM);
+export const driverEyeMm = (drive: PartDrive): number => (driverStands(drive) ? DEFAULT_WALKER_BODY.eyeHeightMm : DRIVER_EYE_MM);
 
 /**
  * How the body the driver goes with has moved, with the part's bodies where
@@ -120,7 +135,7 @@ export function driveSeat(drive: PartDrive, bodies: readonly Pick<ResolvedBody, 
 /** How high the driver's feet are above the floor the part is on, millimetres: where they stand, or how far a seat has been raised. */
 export function driverFootMm(drive: PartDrive, bodies: readonly Pick<ResolvedBody, "id" | "transform">[]): number {
   const { z } = driveSeat(drive, bodies);
-  return drive.standing ? z : z - drive.seat.z;
+  return driverStands(drive) ? z : z - drive.seat.z;
 }
 
 /** What is wrong with the parameters a drive sets by itself as it goes (drive-follow.ts). */
@@ -138,6 +153,26 @@ function followerIssues(drive: PartDrive, { definition, moves, redraws, standsAt
     else if (redraws(param)) say("changes a body's drawn shape; name one that only turns joints");
     else if (moves) for (const value of [p.min, p.max]) issues.push(...standsAt({ [param]: value }, field, `${drive.name} with ${p.label} at ${value}`));
   }
+  const goesRound = new Set<string>([drive.rolled, drive.steered, ...(drive.controls ?? []).map((c) => c.param)].filter((param) => param !== undefined));
+  for (const { name: control, param: raised, stroke } of drive.controls ?? []) {
+    if (!stroke) continue;
+    const { param, per } = stroke;
+    const field = `controls.${raised}.stroke`;
+    const say = (why: string) => issues.push({ field, message: `${control} is raised in strokes of ${param}, which ${why}` });
+    const p = definition.instanceParams.find((q) => q.name === param);
+    if (!p || (p.kind !== "number" && p.kind !== "length" && p.kind !== "angle") || p.formula) say("isn't a number, length or angle that a placed part can set");
+    else if (goesRound.has(param)) say("the drive already moves; give each its own parameter");
+    else if (p.min === undefined || p.max === undefined || p.max <= p.min) say("needs a smallest and a largest value to go round between, where it looks the same");
+    else if (p.default !== p.min) say(`rests at its smallest value, so make its default ${p.min}`);
+    else if (redraws(param)) say("changes a body's drawn shape; name one that only turns joints");
+    else if (moves) for (const value of [p.min, (p.min + p.max) / 2, p.max]) issues.push(...standsAt({ [param]: value }, field, `${control} with ${p.label} at ${value}`));
+    goesRound.add(param);
+    const whole = definition.instanceParams.find((q) => q.name === raised);
+    if (whole?.min !== undefined && whole.max !== undefined && per > whole.max - whole.min) {
+      const unit = whole.kind === "length" ? " mm" : whole.kind === "angle" ? " degrees" : "";
+      issues.push({ field, message: `One stroke raises ${control} by ${per}${unit}, further than it goes (${whole.min} to ${whole.max}${unit}); say how far one stroke raises it, in the unit of ${whole.label}` });
+    }
+  }
   return issues;
 }
 
@@ -152,10 +187,15 @@ function driveIssues(drive: PartDrive, part: PartBehaviorSubject): PartIssue[] {
   }
   if (definition.model && isPartModel3(definition.model)) {
     const bodies = [GROUND_BODY, ...definition.model.bodies.map((b) => b.id)];
-    const { seatBody, grips } = drive;
-    for (const [field, what, body] of [["seatBody", "seat", seatBody], ["grips.left", "left hand", grips?.left?.body], ["grips.right", "right hand", grips?.right?.body]] as const) {
+    const { seatBody, grips, forks } = drive;
+    for (const [field, what, body] of [["seatBody", "seat", seatBody], ["grips.left", "left hand", grips?.left?.body], ["grips.right", "right hand", grips?.right?.body], ["forks", "fork", forks?.body]] as const) {
       if (body !== undefined && !bodies.includes(body)) issues.push({ field, message: `${drive.name}'s ${what} is on the body ${body}, which the part doesn't have (it has ${bodies.join(", ")})` });
     }
+  }
+  if (drive.onFoot) {
+    if (drive.standing === false) issues.push({ field: "standing", message: `Whoever takes ${drive.name} walks with it, so they stand; leave standing out` });
+    if (drive.seatBody !== undefined) issues.push({ field: "seatBody", message: `Whoever takes ${drive.name} walks with it on the floor, so no body of it can carry them; leave out the seat's body` });
+    if (drive.seat.z !== 0) issues.push({ field: "seat", message: `Whoever takes ${drive.name} walks with it on the floor, so make the height of the seat 0` });
   }
   const keys = new Set<string>();
   for (const { name: control, param, keys: own } of drive.controls ?? []) {
@@ -182,8 +222,36 @@ function driveIssues(drive: PartDrive, part: PartBehaviorSubject): PartIssue[] {
 }
 
 export const DRIVE_BEHAVIOR: PartBehaviorRow<PartDrive> = { kind: "drive", label: "How it is driven", schema: partDriveSchema, issues: driveIssues };
+
+const ON_A_FIXED_BASE = { error: "On a fixed base, set the top speed, acceleration and turning speed to 0, and leave out turning in place, reversing, rolled and steered" };
+const NO_CONTROLS = { error: "Give it at least one control for people to work" };
+
+/** A fixed base with a seat and joint controls. A distinct kind lets older readers
+ * preserve the data without trying to move the base or rejecting its zero speeds. */
+export const STATIONARY_DRIVE_BEHAVIOR: PartBehaviorRow<PartDrive> = {
+  kind: "stationary_drive",
+  label: "Stationary controls",
+  schema: partDriveSchema.extend({
+    topSpeedMmPerSec: z.literal(0, ON_A_FIXED_BASE),
+    accelerationMmPerSec2: z.literal(0, ON_A_FIXED_BASE),
+    turnDegPerSec: z.literal(0, ON_A_FIXED_BASE),
+    turnsInPlace: z.literal(false, ON_A_FIXED_BASE).optional(),
+    reverses: z.literal(false, ON_A_FIXED_BASE).optional(),
+    rolled: z.never(ON_A_FIXED_BASE).optional(),
+    steered: z.never(ON_A_FIXED_BASE).optional(),
+    controls: z.array(driveControlSchema, NO_CONTROLS).min(1, NO_CONTROLS).max(MAX_DRIVE_CONTROLS),
+  }),
+  issues(drive, part) {
+    if (mobileDrive(part.definition)) return [{ field: "", message: "Choose either stationary controls or a mobile drive." }];
+    return driveIssues(drive, part);
+  },
+};
+const mobileDrive = behaviorReader(DRIVE_BEHAVIOR);
+const stationaryDrive = behaviorReader(STATIONARY_DRIVE_BEHAVIOR);
 /** How a person drives this type, null when nobody can. */
-export const driveOf = behaviorReader(DRIVE_BEHAVIOR);
+export function driveOf(definition: BehavingDefinition): PartDrive | null {
+  return mobileDrive(definition) ?? stationaryDrive(definition);
+}
 
 /** Getting on and off is a use too, by this id, so no interaction of a part to drive can have it. */
 export const DRIVE_USE_ID = "drive";
@@ -255,6 +323,7 @@ const one = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 
 
 /** How much of the steering takes at this speed, less than nothing going backward. */
 export function steerGrip({ turnsInPlace, topSpeedMmPerSec }: PartDrive, speedMmPerSec: number): number {
+  if (topSpeedMmPerSec === 0) return 0;
   return turnsInPlace ? (speedMmPerSec < 0 ? -1 : 1) : one(speedMmPerSec / (topSpeedMmPerSec * FULL_LOCK_SPEED));
 }
 
@@ -269,6 +338,7 @@ export function stepDrive(drive: PartDrive, state: DriveState, input: DriveInput
 
 /** `stepDrive`, with what the step covered: wheels turn by that (drive-follow.ts). */
 export function travelDrive(drive: PartDrive, state: DriveState, input: DriveInput, seconds: number, fits: (pose: DrivePose) => boolean): { readonly state: DriveState; readonly travel: DriveTravel } {
+  if (drive.topSpeedMmPerSec === 0) return { state: DRIVE_START, travel: { rolledMm: 0, seconds: 0 } };
   if (!(seconds > 0)) return { state, travel: { rolledMm: 0, seconds: 0 } };
   const elapsed = Math.min(seconds, MAX_STEP_SECONDS);
   const throttle = one(input.throttle);

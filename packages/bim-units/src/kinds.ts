@@ -34,6 +34,7 @@ const LIST: readonly KindDefinition[] = [
   kind("stress", "Stress", dim({ M: 1, L: -1, T: -2 }), intensive, ["structural"]),
   kind("pressure", "Pressure", dim({ M: 1, L: -1, T: -2 }), intensive, ["mechanical", "plumbing", "fire_protection", "civil"]),
   kind("area_load", "Area load", dim({ M: 1, L: -1, T: -2 }), optional, ["structural"]),
+  kind("linear_stiffness", "Linear stiffness", dim({ M: 1, T: -2 }), optional, ALL_TRADES),
   kind("line_load", "Line load", dim({ M: 1, T: -2 }), optional, ["structural"]),
   kind("density", "Density", dim({ M: 1, L: -3 }), intensive, ["structural", "civil", "mechanical"]),
   kind("velocity", "Velocity", dim({ L: 1, T: -1 }), intensive, ["mechanical", "plumbing", "civil", "fire_protection"]),

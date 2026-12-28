@@ -7,6 +7,10 @@ import { KernelError, type TrackedReader } from "../model";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { peerReads } from "../elements/feature";
 import { DRAFTING_CAD_STANDARDS_FEATURE } from "./detailing";
+import { LEADER_ROUTING_FEATURE, NOTE_LEADER_REFS_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
+import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
+import { BOX_EDGE_ANCHORS } from "./annotations";
+import { leadersOf, resolveReference } from "./anchor-resolution";
 import {
   DEFAULT_NOTE_SIZE_MM,
   NOTE_LIMITS,
@@ -216,6 +220,56 @@ function checkOn3d(reader: TrackedReader, owner: BimElement, leaders: readonly N
   }
 }
 
+const COORDINATE_REMEDY = "Detach it first (detach_drawing_item_references) to point it at a place on the drawing, or keep its `ref`.";
+
+/**
+ * Leaders that follow something: only on a plan, section, elevation or detail, only to something that resolves there,
+ * only when every peer reads them, and never silently dropped by an edit that did not name them. Returns the leaders with
+ * each cached `to` set to where its reference resolves now.
+ */
+function checkLeaderRefs(reader: TrackedReader, owner: BimElement, leaders: readonly NoteLeader[], before: readonly NoteLeader[], itemId: string): readonly NoteLeader[] {
+  const wanted = leaders.filter((l) => l.ref !== undefined);
+  const kept = before.filter((l) => l.ref !== undefined);
+  // Removing a leader is a plain delete; leaving one in the place of a followed one is what must be said out loud.
+  if (kept.length > wanted.length && leaders.filter((l) => l.ref === undefined).length > before.filter((l) => l.ref === undefined).length) {
+    const first = kept[0]?.ref;
+    fail(`This note's leader follows ${first ? first.elementId : "something"}; this edit would leave it pointing at a fixed place instead. ${COORDINATE_REMEDY}`, [itemId, ...(first ? [first.elementId] : [])]);
+  }
+  if (wanted.length === 0) return leaders;
+  const view = owner.kind === "view" ? owner : null;
+  if (!view || view.viewType === "three_d") fail(view ? "A note on a 3D view ties its leader to a point in the model with `anchor`, not `ref`." : "Only a note in a plan, a section, an elevation or a detail view can follow an element or drawing item. On a sheet, say where the leader points.", [itemId]);
+  if (leaders.some((l) => l.ref && l.anchor)) fail("A leader follows a reference (`ref`) or a point in the model (`anchor`), not both.", [itemId]);
+  if (!peerReads(NOTE_LEADER_REFS_FEATURE)) fail("A leader that follows an element can't be saved yet: the model server this model is open on is an older version. Point the leader at a place on the drawing, or try again once it is updated.", [itemId]);
+  return leaders.map((l) => {
+    const ref = l.ref;
+    if (!ref) return l;
+    if (parseLinkedElementKey(ref.elementId)) fail("A note's leader can't follow an element of a linked model; point it at a place on the drawing.", [itemId, ref.elementId]);
+    const target = reader.find(asElementId(ref.elementId));
+    if (!target || ("deleted" in target && target.deleted)) fail(`The element ${ref.elementId} this leader points at doesn't exist.`, [itemId, ref.elementId], "element_not_found");
+    if (target.kind === "drawing_item" && target.ownerId !== view.id) fail("A leader can follow drawing items only in its own view.", [itemId, ref.elementId]);
+    if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor) && !peerReads(PLACEMENT_ANCHORS_FEATURE)) {
+      fail("A leader to the side of a footing or column can't be saved yet: the model server this model is open on is an older version. Point it at the centre, or try again once it is updated.", [itemId]);
+    }
+    const r = resolveReference(reader.model, view, ref);
+    if (r.state === "orphaned") fail(`The element ${ref.elementId} this leader points at doesn't exist.`, [itemId, ref.elementId], "element_not_found");
+    if (r.state !== "ok") fail(`This leader can't follow ${ref.elementId} (${ref.anchor}) in "${view.name}": ${r.reason}`, [itemId, ref.elementId]);
+    return { ...l, to: roundVec(r.at) };
+  });
+}
+
+/**
+ * Leaders whose path is chosen when drawn (`route: "auto"`): only on a plan, section, elevation or detail, never with a
+ * 3D `anchor`, and only when every peer reads them. Leaving the setting off is the way back to a hand-placed leader, so
+ * an edit that names the leaders without it is not refused; its reference, if any, is kept by `checkLeaderRefs`.
+ */
+export function checkLeaderRouting(owner: BimElement, leaders: readonly NoteLeader[], itemId: string): readonly NoteLeader[] {
+  if (!leaders.some((l) => l.route !== undefined)) return leaders;
+  if (owner.kind !== "view" || owner.viewType === "three_d") fail("Only a note in a plan, a section, an elevation or a detail view can route its leader automatically. Place the leader by hand first.", [itemId]);
+  if (leaders.some((l) => l.route && l.anchor)) fail("A leader tied to a point in a 3D view is drawn as placed; it can't be routed automatically.", [itemId]);
+  if (!peerReads(LEADER_ROUTING_FEATURE)) fail("A leader routed automatically can't be saved yet: the model server this model is open on is an older version. Place the leader by hand, or try again once it is updated.", [itemId]);
+  return leaders;
+}
+
 function liveNote(reader: TrackedReader, itemId: string): DrawingItem {
   const el = reader.find(asElementId(itemId));
   if (!el || ("deleted" in el && el.deleted)) fail("That note no longer exists. Someone may have deleted it.", [itemId], "element_not_found");
@@ -255,7 +309,7 @@ function asRich(item: DrawingItem, space: "paper" | "model", scale: number): { n
 
 /** A note's leaders as stored: the first as `leader`, the rest as `leaders`, coordinates rounded. */
 function leaderFields(list: readonly NoteLeader[]): Pick<RichTextNote, "leader" | "leaders"> {
-  const clean = list.map((l) => ({ to: roundVec(l.to), ...(l.elbow ? { elbow: roundVec(l.elbow) } : {}), ...(l.arrow ? { arrow: l.arrow } : {}), ...(l.anchor ? { anchor: l.anchor } : {}) }));
+  const clean = list.map((l) => ({ to: roundVec(l.to), ...(l.elbow ? { elbow: roundVec(l.elbow) } : {}), ...(l.arrow ? { arrow: l.arrow } : {}), ...(l.anchor ? { anchor: l.anchor } : {}), ...(l.route ? { route: l.route } : {}), ...(l.ref ? { ref: l.ref } : {}) }));
   const [first, ...rest] = clean;
   return { ...(first ? { leader: first } : {}), ...(rest.length > 0 ? { leaders: rest } : {}) };
 }
@@ -289,7 +343,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         paragraphs,
         lineSpacing: command.lineSpacing ?? 1,
         ...(command.mask ? { mask: true } : {}),
-        ...leaderFields(command.leaders ?? (command.leader ? [{ to: command.leader }] : [])),
+        ...leaderFields(checkLeaderRouting(owner, checkLeaderRefs(reader, owner, command.leaders ?? (command.leader ? [{ to: command.leader }] : []), [], command.itemId), command.itemId)),
       };
       write({
         version: 0,
@@ -396,7 +450,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
       checkOnSheet(paper, at, item.id);
       const { leader: _leader, leaders: _leaders, mask: _oldMask, ...withoutLeader } = note;
       // Pointing the first leader at a place on the drawing lets go of the model point it followed.
-      const { anchor: _followed, ...firstLeader } = note.leader ?? { to: { x: 0, y: 0 } };
+      const { anchor: _followed, ref: _followedRef, ...firstLeader } = note.leader ?? { to: { x: 0, y: 0 } };
       const leaders: readonly NoteLeader[] =
         command.leaders !== undefined
           ? command.leaders
@@ -410,7 +464,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         ...withoutLeader,
         box: { ...note.box, ...(command.rotation !== undefined ? { rotation: normRotation(command.rotation) } : {}) },
         ...(nextMask ? { mask: true } : {}),
-        ...leaderFields(leaders),
+        ...leaderFields(command.leaders !== undefined || command.leader !== undefined ? checkLeaderRouting(owner, checkLeaderRefs(reader, owner, leaders, leadersOf(note), item.id), item.id) : leaders),
       };
       const { text: _plain, ...rest } = item;
       const next: DrawingItem = { ...rest, points: [at], note: nextNote };

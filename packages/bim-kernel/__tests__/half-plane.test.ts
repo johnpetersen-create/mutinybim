@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { clipConvexHalfPlane, convexIntersectionArea, signedPolygonArea } from "../src/placement/area-pieces";
+import { clipConvexHalfPlane, convexIntersectionArea, forEachRingEdge, signedPolygonArea } from "../src/placement/area-pieces";
 
 const square = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }];
 
@@ -18,4 +18,15 @@ it("measures the same overlap in either winding even far from zero", () => {
   expect(convexIntersectionArea(other, shifted.slice().reverse())).toBe(6);
   expect(signedPolygonArea(clipConvexHalfPlane(shifted, p => p.x - (1e8 + 2)))).toBe(8);
   expect(convexIntersectionArea(square, square.map(({ x, y }) => ({ x: x + 4, y })))).toBe(0);
+});
+
+it("walks every outline edge once and refuses to bridge missing corners", () => {
+  const edge = jest.fn();
+  forEachRingEdge([], edge);
+  expect(edge).not.toHaveBeenCalled();
+  forEachRingEdge(square, edge);
+  expect(edge.mock.calls).toEqual(square.map((a, i) => [a, square[(i + 1) % square.length]]));
+  const incomplete = square.slice();
+  delete incomplete[2];
+  expect(() => forEachRingEdge(incomplete, edge)).toThrow("no corner 3");
 });

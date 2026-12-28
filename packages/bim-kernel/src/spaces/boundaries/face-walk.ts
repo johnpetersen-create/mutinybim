@@ -95,14 +95,13 @@ function cuts(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number[] {
   return [Math.min(1, Math.max(0, t))];
 }
 
-function boxesMeet(a: WalkSegment, b: WalkSegment): boolean {
-  const pad = SAME_POINT_MM;
-  return (
-    Math.min(a.start.x, a.end.x) - pad <= Math.max(b.start.x, b.end.x) &&
-    Math.min(b.start.x, b.end.x) - pad <= Math.max(a.start.x, a.end.x) &&
-    Math.min(a.start.y, a.end.y) - pad <= Math.max(b.start.y, b.end.y) &&
-    Math.min(b.start.y, b.end.y) - pad <= Math.max(a.start.y, a.end.y)
-  );
+/** Compare each pair against the same padded bounds, without visiting segments farther east. */
+function bounds(s: WalkSegment) {
+  return {
+    s,
+    west: Math.min(s.start.x, s.end.x) - SAME_POINT_MM, east: Math.max(s.start.x, s.end.x),
+    south: Math.min(s.start.y, s.end.y) - SAME_POINT_MM, north: Math.max(s.start.y, s.end.y),
+  };
 }
 
 function signedArea(points: readonly Vec2[]): number {
@@ -144,17 +143,23 @@ function arrange(segments: readonly WalkSegment[]): Arrangement {
   const segs = [...segments].filter((s) => Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) > SAME_POINT_MM).sort((a, b) => (a.elementId < b.elementId ? -1 : a.elementId > b.elementId ? 1 : 0));
   const vs = new Vertices();
   const owner = new Map<string, ElementId>();
-  for (let i = 0; i < segs.length; i++) {
-    const s = segs[i] as WalkSegment;
+  // Keep vertex and edge ownership in element order. Only the cut search uses spatial order.
+  const boxes = segs.map(bounds);
+  const byWest = [...boxes].sort((a, b) => a.west - b.west);
+  for (const box of boxes) {
+    const { s } = box;
     const ts = [0, 1];
-    for (let j = 0; j < segs.length; j++) {
-      if (j === i) continue;
-      const o = segs[j] as WalkSegment;
-      if (boxesMeet(s, o)) ts.push(...cuts(s.start, s.end, o.start, o.end));
+    for (const other of byWest) {
+      if (other.west > box.east) break;
+      if (box === other || box.west > other.east || box.south > other.north || other.south > box.north) continue;
+      ts.push(...cuts(s.start, s.end, other.s.start, other.s.end));
     }
     ts.sort((a, b) => a - b);
     let prev: number | null = null;
+    let last = -1;
     for (const t of ts) {
+      if (t === last) continue;
+      last = t;
       const v = vs.at({ x: s.start.x + (s.end.x - s.start.x) * t, y: s.start.y + (s.end.y - s.start.y) * t });
       if (prev !== null && prev !== v) {
         const key = edgeKey(prev, v);
@@ -223,11 +228,11 @@ function boundedCycles(arr: Arrangement): Array<{ readonly cycle: number[]; read
  * The smallest closed region holding `seed`, bounded by `segments`. Overlapping
  * pieces of two elements are one edge, kept for the element that sorts first.
  */
-export function faceAround(segments: readonly WalkSegment[], seed: Vec2): FaceFound | NoFace {
+export function faceAround(segments: readonly WalkSegment[], seed: Vec2, reportGap = true): FaceFound | NoFace {
   const arr = arrange(segments);
   let best: { readonly cycle: number[]; readonly area: number } | null = null;
   for (const f of boundedCycles(arr)) if ((!best || f.area < best.area) && inside(f.points, seed)) best = f;
-  if (!best) return gapNear(arr.vs, arr.segs, arr.tails, seed);
+  if (!best) return reportGap ? gapNear(arr.vs, arr.segs, arr.tails, seed) : { ok: false };
   return tidy(best.cycle, (i) => (arr.vs.all[i] as Vertex).p, arr.owner);
 }
 
@@ -315,14 +320,28 @@ function seen(segs: readonly WalkSegment[], seed: Vec2, p: Vec2): boolean {
  * nearest loose end at all.
  */
 function gapNear(vs: Vertices, segs: readonly WalkSegment[], tails: ReadonlyMap<number, number>, seed: Vec2): NoFace {
-  const ends = [...tails].flatMap(([i, tail]) => {
-    const p = (vs.all[i] as Vertex).p;
-    const seg = segs.find((s) => Math.hypot(s.start.x - p.x, s.start.y - p.y) <= SAME_POINT_MM || Math.hypot(s.end.x - p.x, s.end.y - p.y) <= SAME_POINT_MM);
-    return seg ? [{ at: p, elementId: seg.elementId, open: tail >= OPEN_TAIL_MM, d: Math.hypot(p.x - seed.x, p.y - seed.y) }] : [];
+  const ends = [...tails].map(([i, tail]) => {
+    const at = (vs.all[i] as Vertex).p;
+    return { at, open: tail >= OPEN_TAIL_MM, d: Math.hypot(at.x - seed.x, at.y - seed.y) };
   });
   ends.sort((a, b) => a.d - b.d);
-  const pick = ends.find((e) => e.open && seen(segs, seed, e.at)) ?? ends.find((e) => seen(segs, seed, e.at)) ?? ends[0];
-  return pick ? { ok: false, gap: { at: pick.at, elementId: pick.elementId } } : { ok: false };
+  // Resolve the owning endpoint only for candidates we might report. A split can
+  // leave a loose vertex with no original endpoint, so keep looking in that case.
+  const atEnd = (a: Vec2, b: Vec2): boolean =>
+    Math.abs(a.x - b.x) <= SAME_POINT_MM && Math.abs(a.y - b.y) <= SAME_POINT_MM && Math.hypot(a.x - b.x, a.y - b.y) <= SAME_POINT_MM;
+  const owner = (at: Vec2) => segs.find((s) => atEnd(s.start, at) || atEnd(s.end, at));
+  for (const open of [true, false]) {
+    for (const end of ends) {
+      if (end.open !== open || !seen(segs, seed, end.at)) continue;
+      const seg = owner(end.at);
+      if (seg) return { ok: false, gap: { at: end.at, elementId: seg.elementId } };
+    }
+  }
+  for (const { at } of ends) {
+    const seg = owner(at);
+    if (seg) return { ok: false, gap: { at, elementId: seg.elementId } };
+  }
+  return { ok: false };
 }
 
 function angle(from: Vec2, to: Vec2): number {

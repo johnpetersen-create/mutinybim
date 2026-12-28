@@ -96,6 +96,41 @@ describe("equipment.place with a curb", () => {
   });
 });
 
+describe("equipment on a roof", () => {
+  const roof = (ctx: ScriptContext, slopeRise?: number) => building.roof(ctx, {
+    level: "L1", points: square(0, 0, 40, 20), thickness: units.in(10), baseOffset: units.ft(12),
+    ...(slopeRise === undefined ? { form: "flat" as const } : { form: "shed" as const, slopeRise, slopeDirectionDeg: 90 }),
+  });
+  const FLAT_TOP = 12 * 12 * IN + 10 * IN;
+
+  it.each([["flat", undefined, 0], ["pitched", 0.25, 10 * 0.25 * 12 * IN]] as const)("seats a part on a %s roof where its origin is, with a curb or without", async (_form, slopeRise, rise) => {
+    const m = await land((ctx) => {
+      const id = roof(ctx, slopeRise);
+      equipment.place(ctx, { id: "curbed", level: "L1", type: HEATER, at: at(10, 10), onSlab: id, curb: units.in(14) });
+      equipment.place(ctx, { id: "bare", level: "L1", type: HEATER, at: at(20, 10), onSlab: id });
+      equipment.place(ctx, { id: "stated", level: "L1", type: HEATER, at: at(30, 10), onSlab: id, height: units.ft(14) });
+    });
+    expect(part(m, "curbed").offsetMm).toBeCloseTo(FLAT_TOP + rise + 14 * IN, 0);
+    expect(part(m, "curbed").curbMm).toBeCloseTo(14 * IN, 3);
+    expect(part(m, "bare").offsetMm).toBeCloseTo(FLAT_TOP + rise, 0);
+    expect(part(m, "bare").curbMm).toBeUndefined();
+    // A height given is the height it gets; the check says when that isn't on the roof.
+    expect(part(m, "stated").offsetMm).toBeCloseTo(14 * 12 * IN, 3);
+    for (const id of ["curbed", "bare", "stated"]) expect(part(m, id).host?.kind).toBe("slab");
+  });
+
+  it("stands a placed part on a roof with setHost, and refuses one past the roof's edge", async () => {
+    const placed = await land((ctx) => {
+      building.roof(ctx, { id: "roof", level: "L1", points: square(0, 0, 40, 20), thickness: units.in(10), baseOffset: units.ft(12), form: "flat" });
+      equipment.place(ctx, { id: "wh", level: "L1", type: HEATER, at: at(10, 10) });
+      equipment.place(ctx, { id: "off", level: "L1", type: HEATER, at: at(60, 10) });
+    });
+    const seated = await land((ctx) => equipment.setHost(ctx, { parts: "wh", onSlab: "roof", curb: units.in(12) }), placed);
+    expect(part(seated, "wh").offsetMm).toBeCloseTo(FLAT_TOP + 12 * IN, 3);
+    await expect(land((ctx) => equipment.setHost(ctx, { parts: "off", onSlab: "roof" }), placed)).rejects.toThrow(/isn't over roof roof on Level 1: its insertion point is outside the roof/);
+  });
+});
+
 describe("equipment.setHost", () => {
   it("raises a placed part onto a stand, changes it, and takes it off", async () => {
     const placed = await land((ctx) => {

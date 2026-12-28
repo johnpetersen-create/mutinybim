@@ -5,7 +5,7 @@ import { KernelError, OPENING_FILL_OFFSET_KEY, anchorOf, connectorPointUnlessKep
 import { deriveNetwork, establishedFacts, factsPackSet, knownConsistent, knownIssues, knownNetworkOf, knownValid, markKnownIssues, networkOf, registerColdFacts, registerFactsTranslation, sameTopology, sortBy, type NetworkIndex } from "./network";
 import { buildLedger, carryPointReads, detachedPointIndex, hasPointReads, hasUsablePointReads, installPointIndex, noteColdPass, recordInto, seedSparseLedger, settlePointReads, updateLedger, validLedger, withoutPackSetRecorder, type DetachedPointIndex, type Ledger, type UnitChecks } from "./validate-ledger";
 import { registerRevisionCarry } from "./revision-carry";
-import type { PackSet } from "./packs/set";
+import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "./packs/set";
 export { ledgerStats as incrementalValidationStats, type LedgerStats as IncrementalValidationStats } from "./validate-ledger";
 import { activePackSet, withPackSet } from "./packs/scope";
 import { derivedCheck, isFullyDerived, recomputeDerived } from "./derived";
@@ -21,13 +21,18 @@ import { elementCount, elementSlots, elementsOfKind } from "./store";
 import { instancesOfChangedPartTypes } from "./elements/types";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState, type PartInstance, type Profile } from "./types";
 import type { KernelErrorCode } from "./model";
-import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartTypeDefinition } from "./parts";
+import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartIssue, type PartTypeDefinition } from "./parts";
+import { fileShapeKeys, shapesFromFiles } from "./part-model/bodies";
+import { partMeshProviderGeneration } from "./part-model/mesh-provider";
 import { isPartModel3 } from "./part-model/schema-3";
 import { canonicalJson } from "./canonical";
 import { routingIssues, routingNeighbours } from "./routing/validate";
 import { serviceIssues } from "./connections/validate";
 import { serviceNeighbours } from "./connections/model";
 import { serviceLinksByRun } from "./connections/realized";
+
+/** Area reads can omit records that a model-wide service link still names. */
+export type ValidationCoverage = "whole-model" | "visible-slice";
 
 export interface ValidationIssue {
   readonly code: KernelErrorCode;
@@ -84,8 +89,43 @@ function missing(issues: ValidationIssue[], el: BimElement, ref: ElementId, what
 /** How a check reads a referenced element: `model.elements[id]`, or the same answer from a faster source. */
 type ElementLookup = (id: ElementId) => BimElement | undefined;
 
+/** What a stored type's first problem was, and everything beside its record that the answer came from. */
+interface TypeCheck {
+  readonly first: PartIssue | undefined;
+  readonly units: UnitSystem;
+  /** The add-ons in force, and the first-party ones under every set. */
+  readonly rules: PackSet;
+  readonly base: number;
+  /** The geometry engine a sweep is measured with. */
+  readonly meshes: number;
+  /** Each shape file as loaded for the model being read. */
+  readonly files: string;
+}
+const typeChecks = new WeakMap<PartTypeDefinition, TypeCheck>();
+
+/**
+ * The first thing wrong with a stored part type, worked out once for each record. Checking a type that moves solves
+ * its sketches and stands it in each of its positions, and adding a door or window checks the whole model again.
+ *
+ * `partTypeIssues` is given the definition and the units and no other element, and a definition in a model is never
+ * changed in place. The rest of what it reads is compared here. A check that reads anything more belongs in this key,
+ * or outside this function. While reads of the add-ons are being recorded the type is checked, so they are noted.
+ */
+function firstPartTypeIssue(definition: PartTypeDefinition, units: UnitSystem): PartIssue | undefined {
+  if (packSetReadsRecorded()) return partTypeIssues(definition, units)[0];
+  const rules = activePackSet();
+  const base = firstPartyBaseRevision();
+  const meshes = partMeshProviderGeneration;
+  const files = definition.model ? fileShapeKeys(shapesFromFiles(definition.model.features), "fine").join() : "";
+  const held = typeChecks.get(definition);
+  if (held && held.units === units && held.rules === rules && held.base === base && held.meshes === meshes && held.files === files) return held.first;
+  const first = partTypeIssues(definition, units)[0];
+  typeChecks.set(definition, { first, units, rules, base, meshes, files });
+  return first;
+}
+
 /** Building and document checks: walls long enough, openings inside their wall, references resolve. */
-function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup, units: UnitSystem): void {
+function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementLookup, units: UnitSystem, coverage: ValidationCoverage): void {
   switch (el.kind) {
     case "wall": {
       const len = wallLength(el);
@@ -134,13 +174,15 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
       for (const ref of el.viewIds) if (!get(ref)) missing(issues, el, ref, "places view");
       return;
     case "part_type": {
-      const first = partTypeIssues(el.definition, units)[0];
+      const first = firstPartTypeIssue(el.definition, units);
       if (first) issues.push({ code: "invalid_value", message: `${el.definition.typeName}: ${first.message}`, elementIds: [el.id] });
       return;
     }
     case "part": {
       const type = get(el.typeId);
-      if (!type || type.kind !== "part_type") {
+      // Imported types can be stored outside the instance's partition.
+      const unloadedType = coverage === "visible-slice" && el.provenance && type === undefined;
+      if (!unloadedType && type?.kind !== "part_type") {
         missing(issues, el, el.typeId, "is a");
         return;
       }
@@ -149,10 +191,11 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
         missing(issues, el, el.levelId, "is hosted on level");
         return;
       }
-      const first = instanceValueIssues(type.definition, el.values)[0];
-      if (first) issues.push({ code: "invalid_value", message: `${el.mark || type.definition.typeName}: ${first.message}`, elementIds: [el.id] });
+      const definition = type?.kind === "part_type" ? type.definition : undefined;
+      const name = el.mark || definition?.typeName || el.id;
+      const first = definition && instanceValueIssues(definition, el.values)[0];
+      if (first) issues.push({ code: "invalid_value", message: `${name}: ${first.message}`, elementIds: [el.id] });
       if (el.planned !== undefined) {
-        const name = el.mark || type.definition.typeName;
         if (el.planned.levelHint !== undefined && get(el.planned.levelHint)?.kind !== "level") missing(issues, el, el.planned.levelHint, "is planned for level");
         if (el.planned.spaceHint !== undefined && get(el.planned.spaceHint)?.kind !== "space") missing(issues, el, el.planned.spaceHint, "is planned for space");
         // A run end sits on a connector in the drawing; a part that isn't drawn has nowhere for it to sit.
@@ -202,12 +245,12 @@ interface PassRules {
 }
 
 /** Per-element checks. For a placed hosted record with a valid host, returns the host id (its spacing group). */
-function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssue[], lookup?: ElementLookup, rules?: PassRules, ends?: ConnectorEndsTable): ElementId | null {
+function elementIssues(model: ModelState, el: BimElement, issues: ValidationIssue[], lookup?: ElementLookup, rules?: PassRules, ends?: ConnectorEndsTable, coverage: ValidationCoverage = "whole-model"): ElementId | null {
   const { settings } = model;
   const get = lookup ?? ((id: ElementId) => model.elements[id]);
-  buildingIssues(el, issues, get, unitSystemOf(settings));
-  routingIssues(model.elements, el, settings, issues);
-  serviceIssues(model.elements, el, issues);
+  buildingIssues(el, issues, get, unitSystemOf(settings), coverage);
+  routingIssues(model.elements, el, settings, issues, coverage);
+  serviceIssues(model.elements, el, issues, coverage);
   // A kind an add-on owns brings its own checks (its row on `ELEMENT_KIND_POINT`).
   (rules?.kinds ?? elementKindTable()).row(el.kind)?.check?.(el, settings, issues);
   const at = placedOf(el, ends);
@@ -259,12 +302,12 @@ function spacingIssues(model: ModelState, hostId: ElementId, taps: readonly { id
  * Deterministic network validation. Runs identically in the browser
  * (prediction), on the sequencer (commit) and in workers.
  */
-export function validateModel(model: ModelState): ValidationIssue[] {
-  return timedWork("model checks", elementCount(model.elements), () => finishSteps(validateModelSteps(model)));
+export function validateModel(model: ModelState, coverage: ValidationCoverage = "whole-model"): ValidationIssue[] {
+  return timedWork("model checks", elementCount(model.elements), () => finishSteps(validateModelSteps(model, coverage)));
 }
 
 /** `validateModel`, one connection or element a step. */
-export function* validateModelSteps(model: ModelState): Steps<ValidationIssue[]> {
+export function* validateModelSteps(model: ModelState, coverage: ValidationCoverage = "whole-model"): Steps<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   // The index already resolved every connection end to a slot: read the ends by slot, not by id.
   const net = networkOf(model);
@@ -283,7 +326,7 @@ export function* validateModelSteps(model: ModelState): Steps<ValidationIssue[]>
   for (let slot = 0; slot < slots.size; slot++) {
     const el = slots.at(slot);
     if (!el) continue;
-    const hostId = elementIssues(model, el, issues, get, undefined, ends);
+    const hostId = elementIssues(model, el, issues, get, undefined, ends, coverage);
     yield;
     const at = hostId === null ? null : placedOf(el, ends);
     if (hostId === null || at === null) continue;

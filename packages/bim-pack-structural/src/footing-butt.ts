@@ -107,7 +107,8 @@ export function computeButt(input: ButtInput): ButtResult {
     cutters.push({ outline, fromMm, toMm });
   }
   if (active.length === 0) return whole();
-  const slabs = subtractPlanPrisms({ outline: strip, fromMm: 0, toMm: t }, cutters);
+  // A strip that ends flush with the far edge of a pad can miss it by rounding: what that leaves is no concrete.
+  const slabs = subtractPlanPrisms({ outline: strip, fromMm: 0, toMm: t }, cutters).filter((s) => area(s.outline) > EPS_AREA_MM2);
   const areaMm2 = slabs.reduce((s, sl) => sl.fromMm === 0 ? s + area(sl.outline) : s, 0);
   const volumeMm3 = slabs.reduce((s, sl) => s + area(sl.outline) * (sl.toMm - sl.fromMm), 0);
   return { active, inactive, slabs, areaMm2, volumeMm3 };

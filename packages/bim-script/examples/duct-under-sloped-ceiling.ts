@@ -44,7 +44,10 @@ export default defineScript({
     const through = duct(0);
     ctx.report("Out through the low end", check([through]));
 
-    ceiling(12, [rect(6, 10.75, 15.5, 13.25)]);
+    const opening = rect(6, 10.75, 15.5, 13.25);
+    ceiling(12, [opening]);
+    // The exposed area marks the plan. There is no ceiling board at its height.
+    building.ceiling(ctx, { level, form: "open_to_structure", height: inch(115), outline: opening });
     ctx.report("Through an opening", check([duct(12)]));
 
     // The finding says the top clears at 8'-11 1/2": down 1'-0 1/2" from 10 ft.

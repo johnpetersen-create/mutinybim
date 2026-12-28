@@ -1,4 +1,4 @@
-import { areaRingsProblem, IFC_IMPORT_RULE_POINT, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
 import { RAILING_KIND } from "./railing";
 import { ROOF_KIND, roofBlocks, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
@@ -292,14 +292,14 @@ function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleCo
   if ((p.openings ?? 0) > 0 || slabs.some((s) => (s.openings ?? 0) > 0)) return fail(SLOPED_OPENING);
   const madeOf = slabs.map((s) => s.sourceId);
   const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
-  if (roof) return { ok: true, records: [{ ...base(ctx, p, level), ...roof } as unknown as BimElement], madeOf };
+  if (roof) return { ok: true, records: [{ ...base(ctx, p, level), ...roof, id: asElementId(roof.id) }], madeOf };
   if (plates.length !== slabs.length) return fail("a part it is made of is several solids (layers or pieces)");
   // Not one roof: each plate is a roof of its own, as its slab.
   const records: BimElement[] = [];
   for (const [i, slab] of slabs.entries()) {
     const plate = oneRoof([plates[i] as Plate], level, ctx.idFor(slab.sourceId));
     if (!plate) return fail("a plate of it isn't one a roof here can be");
-    records.push({ ...base(ctx, slab, level), ...plate } as unknown as BimElement);
+    records.push({ ...base(ctx, slab, level), ...plate, id: asElementId(plate.id) });
   }
   ctx.note(`${p.name?.trim() || p.sourceId}: its ${slabs.length} sloped parts aren't one shed, gable or hip roof here, so each came in as a roof of its own`);
   return { ok: true, records, madeOf };
@@ -323,7 +323,7 @@ export const ROOF_IMPORT_RULE: ImportRuleDef = {
       if (typeof plates === "string") return fail(plates);
       const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
       if (!roof) return fail(sloped ? "its sloped plates aren't one shed, gable or hip roof here" : "its plates have openings through them and aren't one roof here");
-      return { ok: true, records: [{ ...base(ctx, p, level), ...roof } as unknown as BimElement] };
+      return { ok: true, records: [{ ...base(ctx, p, level), ...roof, id: asElementId(roof.id) }] };
     }
     const outline = hull(blocks.flatMap((b) => b.outline)).map(roundPlan);
     if (outline.length < 3) return fail("its footprint has no area");
@@ -331,7 +331,7 @@ export const ROOF_IMPORT_RULE: ImportRuleDef = {
     const top = Math.max(...blocks.map((b) => b.top));
     if (blocks.length > 1) ctx.note(`${p.name?.trim() || p.sourceId}: its openings come in on their own; the roof is drawn round them`);
     const roof: RoofRecord = { id: ctx.idFor(p.sourceId), kind: ROOF_KIND, levelId: level.id, outline, thicknessMm: round(top - bottom), baseOffsetMm: round(bottom - level.elevationMm) };
-    return { ok: true, records: [{ ...base(ctx, p, level), ...roof } as unknown as BimElement] };
+    return { ok: true, records: [{ ...base(ctx, p, level), ...roof, id: asElementId(roof.id) }] };
   },
 };
 
@@ -600,7 +600,7 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
       const { stair, madeOf } = made;
       const form = stair.form ?? (stair.landingDepthMm ? "straight_landing" : "straight");
       if (said !== null && FORM_OF[said] !== form) return fail(`the file calls it ${said}, but its flights make ${FORM_WORDS[form]}`);
-      return { ok: true, records: [{ ...base(ctx, p, level), ...stair } as unknown as BimElement], madeOf };
+      return { ok: true, records: [{ ...base(ctx, p, level), ...stair, id: asElementId(stair.id) }], madeOf };
     }
     if (p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
     // A body of steps reads as one straight run only.
@@ -634,7 +634,7 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
     const c = (c0 + c1) / 2;
     const at = (a: number): Vec2 => roundPlan({ x: a * u.x - c * u.y, y: a * u.y + c * u.x });
     const stair: StairRecord = { id: ctx.idFor(p.sourceId), kind: STAIR_KIND, levelId: level.id, start: at(a0), end: at(a1), widthMm: round(c1 - c0), ...(risers !== null && risers >= 2 ? { risers: Math.round(risers) } : {}) };
-    return { ok: true, records: [{ ...base(ctx, p, level), ...stair } as unknown as BimElement] };
+    return { ok: true, records: [{ ...base(ctx, p, level), ...stair, id: asElementId(stair.id) }] };
   },
 };
 

@@ -2,9 +2,9 @@ import { canonicalize, sha256HexOf } from "../authorship/canonical";
 import type { AuthorRef } from "../authorship/types";
 import { readValueBasis } from "../basis/read";
 import type { ReaderCostSources, ReaderParty } from "../cost/sources";
-import type { QuantityDelta } from "../graph/types";
 import type { PackSet } from "../packs/set";
 import { activePackSet } from "../packs/scope";
+import type { QuantityDeltaEvidence } from "../qto/delta";
 import { priceQuantityDeltas } from "../qto/delta-price";
 import { qtoGroupOf } from "../qto/group";
 import { measureElement } from "../qto/measure";
@@ -105,22 +105,30 @@ export interface GatePricing {
 }
 
 export function gateCostByBasis(lines: readonly GateQuantityLine[], pricing: GatePricing, set: PackSet = activePackSet()): Record<string, GateMoney> {
-  const byBasis = new Map<string, QuantityDelta[]>();
+  return priceGate(lines, pricing, set).byBasis;
+}
+
+/** The same prices, with the groups the list has no price for by any measure, by label. */
+function priceGate(lines: readonly GateQuantityLine[], pricing: GatePricing, set: PackSet): { readonly byBasis: Record<string, GateMoney>; readonly unpriced: readonly string[] } {
+  const byBasis = new Map<string, QuantityDeltaEvidence[]>();
   for (const line of lines) {
     for (const [basis, value] of Object.entries(line.byBasis)) {
       const list = byBasis.get(basis) ?? [];
-      list.push({ measure: line.measure, group: line.group, delta: value, unit: line.unit, label: line.label });
+      // A frozen code total has no class breakdown. Only a rate for the whole code is defensible.
+      list.push({ measure: line.measure, group: line.group, delta: value, unit: line.unit, label: line.label, classId: null });
       byBasis.set(basis, list);
     }
   }
   const out: Record<string, GateMoney> = {};
+  const pricedGroups = new Set<string>();
   for (const [basis, deltas] of byBasis) {
     const priced = priceQuantityDeltas(deltas, set, pricing.sourceId, pricing.reader, pricing.extra ?? []);
+    for (const l of priced.lines) pricedGroups.add(l.group);
     // A basis the list prices nothing of has no amount (never $0).
     if (priced.lines.length === 0) continue;
     out[basis] = { minor: priced.total.minor, currency: priced.total.currency, sourceId: priced.source.id, party: priced.source.party.id, listBasis: priced.source.basis };
   }
-  return out;
+  return { byBasis: out, unpriced: [...new Set(lines.filter((l) => !pricedGroups.has(l.group)).map((l) => l.label))].sort() };
 }
 
 export interface FreezeInput {
@@ -220,6 +228,8 @@ export interface GateComparison {
   readonly lines: readonly GateLineChange[];
   /** Only for bases both gates priced in one currency, or one side priced. */
   readonly cost: readonly GateCostChange[];
+  /** Groups in either gate that the reader's list has no price for, by label: `cost` leaves them out. Present only when there is one. */
+  readonly unpriced?: readonly string[];
 }
 
 /**
@@ -246,8 +256,11 @@ export function compareGates(a: GateBody, b: GateBody, pricing?: GatePricing, se
   }
   lines.sort((p, q) => Math.abs(q.delta) - Math.abs(p.delta) || p.group.localeCompare(q.group));
   const cost: GateCostChange[] = [];
-  const ca = pricing ? gateCostByBasis(a.totals.quantities.lines, pricing, set) : (a.totals.costByBasis ?? {});
-  const cb = pricing ? gateCostByBasis(b.totals.quantities.lines, pricing, set) : (b.totals.costByBasis ?? {});
+  const pa = pricing ? priceGate(a.totals.quantities.lines, pricing, set) : undefined;
+  const pb = pricing ? priceGate(b.totals.quantities.lines, pricing, set) : undefined;
+  const ca = pa?.byBasis ?? a.totals.costByBasis ?? {};
+  const cb = pb?.byBasis ?? b.totals.costByBasis ?? {};
+  const unpriced = [...new Set([...(pa?.unpriced ?? []), ...(pb?.unpriced ?? [])])].sort();
   for (const basis of [...new Set([...Object.keys(ca), ...Object.keys(cb)])].sort()) {
     const x = ca[basis];
     const y = cb[basis];
@@ -263,5 +276,6 @@ export function compareGates(a: GateBody, b: GateBody, pricing?: GatePricing, se
     sameLineage: a.lineageId === b.lineageId,
     lines,
     cost,
+    ...(unpriced.length > 0 ? { unpriced } : {}),
   };
 }

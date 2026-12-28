@@ -1,7 +1,7 @@
 'use client'
 
-import { boundsRooms, elementsOfKind, keepsOwnHeight, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
-import { asRoof, doorBottomRailMm, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, hasBottomRail, hasGlazedLeaf, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
+import { boundsRooms, elementsOfKind, geometryAt, keepsOwnHeight, elementValueSource, lengthText, pitchText, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
+import { asRoof, asStair, stairGeometry, stairLayout, stairLandingDepth, doorLeafSizes, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, hasGlazedLeaf, hasLeafSizes, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Badge } from '../../ui/badge'
@@ -18,7 +18,7 @@ import { instanceRatingField } from './type-fields'
 import { doorFlipCommand } from './tools/door-flips'
 import { typeDescription } from './tools/tool-types'
 import { WallBaseField, WallTopField } from './WallTopField'
-import { BottomRailField } from './BottomRailField'
+import { LeafSizeField } from './LeafSizeField'
 import { OpeningSillField } from './OpeningSillField'
 import { CeilingThicknessField } from './CeilingThicknessField'
 import { ComponentHeightField } from './ComponentHeightField'
@@ -311,7 +311,7 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
   const glazing = elementValueSource(model.elements, el, GLAZED_LEAF_KEY)
   const glazed = hasGlazedLeaf(el, model.elements)
   const dividers = elementValueSource(model.elements, el, GLAZING_DIVIDERS_KEY)
-  const bottomRail = doorBottomRailMm(el, model.elements)
+  const leaf = doorLeafSizes(el, model.elements)
   const setGlazing = (value: boolean | null) => {
     const err = submit({ type: 'set_element_values', elementIds: [el.id], values: { [GLAZED_LEAF_KEY]: value } }, 'Change door leaf glazing')
     if (err) notify(err, 'error')
@@ -338,9 +338,11 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
         </div>
       ) : null}
       <FieldDescription>{editBlocked ?? hingeWhy ?? 'Hinge: the jamb it hangs on. Swing: the side of the wall it opens to.'}</FieldDescription>
-      {hasBottomRail(el, model.elements) ? <BottomRailField key={JSON.stringify([el.id, bottomRail])} model={model} el={el} submit={submit} blocked={editBlocked !== null} /> : null}
+      {hasLeafSizes(el, model.elements) ? (['bottomRailMm', 'stileMm'] as const).map((which) => (
+        <LeafSizeField key={JSON.stringify([el.id, which, leaf[which], unitSystemOf(model)])} which={which} model={model} el={el} submit={submit} blocked={editBlocked !== null} />
+      )) : null}
       {singleSwing && glazing.value === true ? (
-        <GlazingDividerFields key={JSON.stringify([el.id, el.width, el.height, bottomRail, dividers.from, dividers.value])} el={el} source={dividers} bottomRailMm={bottomRail} units={unitSystemOf(model)} submit={submit} blocked={editBlocked !== null} />
+        <GlazingDividerFields key={JSON.stringify([el.id, el.width, el.height, leaf, dividers.from, dividers.value])} el={el} source={dividers} leaf={leaf} units={unitSystemOf(model)} submit={submit} blocked={editBlocked !== null} />
       ) : null}
     </Field>
   )
@@ -369,23 +371,18 @@ function MaterialField({ model, el, what, submit, editBlocked, notify }: { reado
 
 /** Readout, live material picker & guidance for architectural add-on kinds (`architecture.roof`, `architecture.stair`, `architecture.railing`). */
 function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readonly model: ModelState; readonly el: BimElement; readonly submit: SubmitCommand; readonly editBlocked: string | null; readonly notify: Props['notify'] }): ReactNode {
-  if (String(el.kind) === 'architecture.railing') {
-    const r = el as unknown as {
-      readonly start?: { x: number; y: number }
-      readonly end?: { x: number; y: number }
-      readonly points?: readonly { x: number; y: number }[]
-      readonly heightMm?: number
-      readonly style?: string
-      readonly handrail?: boolean
-      readonly values?: Readonly<Record<string, unknown>>
-    }
+  if (el.kind === 'architecture.railing') {
+    const r = el
     const rawPath = r.values?.['architecture.railing_path']
     const parsedPath = typeof rawPath === 'string' && rawPath.includes(';')
       ? rawPath.split(';').map((s) => { const [xs, ys] = s.split(','); return { x: Number(xs), y: Number(ys) } }).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
       : null
     const pts = parsedPath && parsedPath.length >= 2 ? parsedPath : r.points && r.points.length >= 2 ? r.points : r.start && r.end ? [r.start, r.end] : []
     let lenMm = 0
-    for (let i = 0; i < pts.length - 1; i++) lenMm += Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.y - pts[i]!.y)
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = geometryAt(pts, i), b = geometryAt(pts, i + 1)
+      lenMm += Math.hypot(b.x - a.x, b.y - a.y)
+    }
     const currentStyle = String(r.values?.['architecture.railing_style'] ?? r.style ?? 'picket').toLowerCase()
     const heightMm = typeof r.values?.['architecture.railing_height_mm'] === 'number' ? Number(r.values['architecture.railing_height_mm']) : typeof r.heightMm === 'number' ? r.heightMm : 1067
     const heightPreset = heightMm >= 1040 ? '1067' : '914'
@@ -466,7 +463,7 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
     const roof = asRoof(el)
     const rise = roof?.slope?.rise ?? 0
     const form = roof?.zones ? 'falls to drains' : (roof?.form ?? (rise > 0 ? 'shed' : 'flat'))
-    const pitch = roof?.zones ? `${roof.zones.length} slope zones` : rise > 0 ? `${Math.round(rise * 120) / 10} in 12` : 'Flat (0 in 12)'
+    const pitch = roof?.zones ? `${roof.zones.length} slope zones` : rise > 0 ? pitchText(rise, unitSystemOf(model)) : unitSystemOf(model) === 'metric' ? 'Flat' : 'Flat (0 in 12)'
     return (
       <FieldGroup data-testid="architecture-roof-properties">
         <Field orientation="horizontal">
@@ -485,15 +482,14 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
       </FieldGroup>
     )
   }
-  const s = el as unknown as {
-    readonly start?: { x: number; y: number }
-    readonly end?: { x: number; y: number }
-    readonly widthMm?: number
-    readonly form?: string
-    readonly turn?: string
-    readonly values?: Readonly<Record<string, unknown>>
-  }
-  const runMm = s.start && s.end ? Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) : 0
+  if (el.kind !== 'architecture.stair') return null
+  const s = el
+  const drawnStair = asStair(el)
+  const stairGeom = drawnStair && model ? stairGeometry(drawnStair, model.elements) : null
+  const layout = drawnStair && stairGeom ? stairLayout(drawnStair, stairGeom, 0) : null
+  const flight = layout?.flights[0]
+  const landing = layout?.landings[0]
+  const runMm = flight?.runMm ?? (s.start && s.end ? Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) : 0)
   const currentForm = String(s.values?.['architecture.stair_form'] ?? s.form ?? 'straight').toLowerCase()
   const currentTurn = String(s.values?.['architecture.stair_turn'] ?? s.turn ?? 'right').toLowerCase()
   const blocked = editBlocked !== null
@@ -544,6 +540,18 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
         <FieldLabel>Flight span</FieldLabel>
         <Badge variant="outline">{feetText(runMm, unitSystemOf(model))}</Badge>
       </Field>
+      {flight ? (
+        <Field orientation="horizontal">
+          <FieldLabel>Tread depth</FieldLabel>
+          <Badge variant="outline">{lengthText(flight.treadMm, unitSystemOf(model))}</Badge>
+        </Field>
+      ) : null}
+      {flight && landing ? (
+        <Field orientation="horizontal">
+          <FieldLabel>Landing depth</FieldLabel>
+          <Badge variant="outline">{lengthText(stairLandingDepth(landing, flight.u), unitSystemOf(model))}</Badge>
+        </Field>
+      ) : null}
       {typeof s.widthMm === 'number' ? (
         <Field orientation="horizontal">
           <FieldLabel>Clear width</FieldLabel>
@@ -552,7 +560,8 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
       ) : null}
       <MaterialField key={`mat-${el.id}`} model={model} el={el} what="stair" submit={submit} editBlocked={editBlocked} notify={notify} />
       <FieldDescription>
-        IBC/IRC code-compliant stair (min 11&quot; treads, waisted 3D steps + steel guardrails, intermediate landing platforms, AIA cut-break plan graphics).
+        {drawnStair?.treadMm !== undefined ? 'Drawn at the sizes it was given.' : 'Drawn with default treads where needed.'}
+        {' '}Review stair checks for code limits.
       </FieldDescription>
     </FieldGroup>
   )

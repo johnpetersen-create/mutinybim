@@ -6,6 +6,7 @@
  * on its own level's floor whatever partition it is filed under, and linked
  * models draw as halftone context inside the box only.
  */
+import { Resvg } from "@resvg/resvg-js";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildViewScene, elementsAabb, executeCommand, withUpgradePolicy, type Command, type LinkedSurfaceSource, type ModelState, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
 import { defineScript, documents, parseScriptOutput, runScript, sliceModel } from "@permitzip/bim-script";
@@ -49,6 +50,23 @@ describe("fitted 3D views print what they were fitted to", () => {
     // The same drawing (draw order follows the partition, so compare as a set).
     const sorted = (ps: readonly Primitive[]) => ps.map((p) => JSON.stringify(p)).sort();
     expect(sorted(b)).toEqual(sorted(a));
+  });
+
+  it("renders ink in a fitted close-up of a pipe far above its partition", async () => {
+    const pipe = SHOWCASE.elements[PIPE];
+    if (!pipe || pipe.kind !== "run_segment") throw new Error("Showcase pipe missing");
+    const start = { x: 670000, y: -335000, z: 25000 };
+    const raised = { ...pipe, start, end: { ...start, x: start.x + 800 } };
+    const model = apply({ ...SHOWCASE, elements: { ...SHOWCASE.elements, [PIPE]: raised } }, [
+      { type: "create_level", levelId: "high", name: "High", elevationMm: 20000 },
+    ]);
+    const fitted = withView(model, [PIPE]);
+    const [image] = await renderScriptRequests(fitted, [{ kind: "view", targetId: "v-fit", label: "Pipe", maxPx: 600 }]);
+    if (!image) throw new Error("No fitted view returned");
+    // Decode the actual PNG. A blank view has the same signature and size.
+    const { widthPx: w, heightPx: h, png } = image;
+    const { pixels } = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><image width="${w}" height="${h}" href="data:image/png;base64,${png.toString("base64")}"/></svg>`).render();
+    expect(pixels.some((red, i) => i % 4 === 0 && red < 220 && pixels[i + 3] === 255)).toBe(true);
   });
 
   it("aims the camera at the box the kernel fits, not at a box worked out from the script's slice", async () => {

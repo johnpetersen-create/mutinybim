@@ -8,7 +8,7 @@
  * then everything else waited on it, so nothing could land. Every case goes
  * through `applyMerge` with Main's own sequencer.
  */
-import { asElementId, validateModel, type BimElement, type Command, type MergeApprovalRecord, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, catalogEntryInputSchema, validateModel, type BimElement, type Command, type MergeApprovalRecord, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { loadType, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { applyMerge, InMemoryBranchHost, previewMerge, sequencerLander, type ApplyOutcome, type ApprovalSnapshot, type MergeApprovalSource, type MergeSides } from "../src";
 import { attach, avery, expectAnswer, settle } from "./support/b8-branch-host";
@@ -203,4 +203,89 @@ test("a new water system and the pipe that creates it need the same review", asy
   expect(held).toMatchObject({ landed: [], revisions: 0 });
   const approved = await merge({ edits, unapproved: ["architecture"] });
   expect(approved).toMatchObject({ landed: ["plumbing"], waiting: [], revisions: 1 });
+});
+
+describe("a part type whose body names one of the project's materials", () => {
+  const material = (color = "#b08d57"): Command => ({ type: "save_catalog_entry", entry: catalogEntryInputSchema.parse({ type: "material", id: "project.brass", name: "Brass", color }) });
+  const MATERIAL = "etype:material:PROJECT.BRASS";
+  const wearing = (material?: string): PartTypeDefinition => ({ ...UNIT, typeName: "Trimmed", geometry: UNIT.geometry.map((solid) => ({ ...solid, ...(material ? { material } : {}) })) });
+  const place = (id: string, material?: string): Command => ({ type: "place_part", partId: id, typeId: "type-trim", partType: wearing(material), levelId: "lvl-1", position: { x: 0, y: 12_000 }, mark: "T-1", values: {} });
+  const save = (material?: string): Command => ({ type: "save_part_types", types: [{ typeId: "type-trim", definition: wearing(material) }] });
+  const disciplineOf = (out: Awaited<ReturnType<typeof merge>>, id: string) => out.parts.find((p) => p.elementIds.includes(asElementId(id)))?.discipline ?? "";
+
+  test.each(["project.brass", "Project.Brass"])("lands after the material when each has its own reviewer (%s)", async (ref) => {
+    // Parts go in the order the branch first touched them, so the plain unit puts Mechanical first.
+    const plain: Command = { type: "place_part", partId: "plain", typeId: "type-unit", levelId: "lvl-1", position: { x: 5000, y: 12_000 }, mark: "U-2", values: {} };
+    const out = await merge({ edits: [plain, material(), place("trim", ref)] });
+    expect(out.parts.findIndex((p) => p.elementIds.includes(asElementId("type-trim")))).toBeLessThan(out.parts.findIndex((p) => p.elementIds.includes(asElementId(MATERIAL))));
+    expect(out).toMatchObject({ allLanded: true, waiting: [] });
+    expect(out.head.elements[MATERIAL]).toBeDefined();
+    expect(out.head.elements["type-trim"]).toBeDefined();
+  });
+
+  test("an unchanged finish on Main lets Plumbing land while Architecture waits", async () => {
+    const sink = { ...wearing("project.brass"), familyName: "Sink", category: "plumbing_fixture" } as const;
+    const out = await merge({
+      before: [material()],
+      edits: [{ type: "save_part_types", types: [{ typeId: "type-sink", definition: sink }] },
+        { type: "edit_service_link", linkId: "f-h1", description: "Distribution" }],
+      unapproved: ["architecture"],
+    });
+    expect(out).toMatchObject({ landed: ["plumbing"], revisions: 1 });
+    expect(out.head.elements["type-sink"]).toBeDefined();
+  });
+
+  test("waits for the material's approval, and says so", async () => {
+    const edits = [material(), place("trim", "project.brass")];
+    const { parts } = await merge({ edits });
+    const reviewer = parts.find((p) => p.elementIds.includes(asElementId(MATERIAL)))?.discipline ?? "";
+    const out = await merge({ edits, unapproved: [reviewer] });
+    expect(out).toMatchObject({ landed: [], revisions: 0 });
+    expect(out.waiting.map((w) => w.words)).toContainEqual(expect.stringMatching(/Unit Trimmed depends on Brass in .*, which is still waiting\.$/));
+  });
+
+  test("lands alone when Main already has the material and the branch only recolors it", async () => {
+    const before = [material(), place("trim", "project.brass")];
+    const taller: PartTypeDefinition = { ...wearing("project.brass"), symbol: [{ kind: "rect", center: [0, 0], size: [500, 300] }] };
+    const edits: Command[] = [material("#8a6a3a"), { type: "save_part_types", types: [{ typeId: "type-trim", definition: taller }] }];
+    const all = await merge({ before, edits });
+    const out = await merge({ before, edits, unapproved: [disciplineOf(all, MATERIAL)] });
+    expect(out.landed).toEqual([disciplineOf(all, "type-trim")]);
+    expect(out.waiting).toHaveLength(1);
+    expect(out.head.elements["type-trim"]).toMatchObject({ definition: { symbol: taller.symbol } });
+  });
+
+  test("lands no later than the material's removal", async () => {
+    const before = [material(), place("trim", "project.brass")];
+    const edits: Command[] = [save(), { type: "delete_catalog_entry", entryType: "material", name: "project.brass" }];
+    const all = await merge({ before, edits });
+    expect(all).toMatchObject({ allLanded: true, waiting: [] });
+    expect(all.head.elements[MATERIAL]).toBeUndefined();
+    const held = await merge({ before, edits, unapproved: [disciplineOf(all, "type-trim")] });
+    expect(held).toMatchObject({ landed: [], revisions: 0 });
+  });
+});
+
+describe("a unit planned in a room", () => {
+  const room: Command = { type: "create_space", spaces: [{ spaceId: "room", levelId: "lvl-1", name: "Boiler room", number: "101" }] };
+  const plan: Command = { type: "plan_part", partId: "later", typeId: "type-unit", levelHint: "lvl-1", spaceHint: "room", mark: "U-9" };
+
+  test("lands after the room when each has its own reviewer", async () => {
+    // Parts go in the order the branch first touched them, so the plain unit puts Mechanical first.
+    const plain: Command = { type: "place_part", partId: "plain", typeId: "type-unit", levelId: "lvl-1", position: { x: 5000, y: 12_000 }, mark: "U-2", values: {} };
+    const out = await merge({ edits: [plain, room, plan] });
+    expect(out).toMatchObject({ allLanded: true, waiting: [] });
+    expect(out.head.elements.later).toMatchObject({ planned: { spaceHint: "room" } });
+  });
+
+  test("waits for the room's approval, and says so", async () => {
+    const out = await merge({ edits: [room, plan], unapproved: ["general", "architecture"] });
+    expect(out).toMatchObject({ landed: [], revisions: 0 });
+    expect(out.waiting.find((w) => w.discipline === "mechanical")?.words).toBe("Mechanical can't land alone: U-9 depends on Boiler room in Architecture, which is still waiting.");
+  });
+
+  test("a room's removal waits for the unit planned in it to go", async () => {
+    const out = await merge({ before: [room, plan], edits: [remove("later"), { type: "delete_spaces", spaceIds: ["room"] }], unapproved: ["mechanical"] });
+    expect(out).toMatchObject({ landed: [], revisions: 0 });
+  });
 });

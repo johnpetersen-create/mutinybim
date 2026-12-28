@@ -54,6 +54,8 @@ export interface GlbPbrMaterial {
   readonly emissiveFactor?: readonly [number, number, number];
   readonly doubleSided?: boolean;
   readonly alphaMode?: "OPAQUE" | "BLEND";
+  /** The material it wears in a Realistic view, by id. */
+  readonly finish?: string;
 }
 
 export interface GlbMeshBucket {
@@ -108,10 +110,10 @@ export function encodeBase64(bytes: Uint8Array): string {
     const b2 = has2 ? (bytes[i + 2] ?? 0) : 0;
     const triple = (b0 << 16) | (b1 << 8) | b2;
     chunks.push(
-      BASE64_ALPHABET[(triple >> 18) & 0x3f]!,
-      BASE64_ALPHABET[(triple >> 12) & 0x3f]!,
-      has1 ? BASE64_ALPHABET[(triple >> 6) & 0x3f]! : "=",
-      has2 ? BASE64_ALPHABET[triple & 0x3f]! : "=",
+      BASE64_ALPHABET.charAt((triple >> 18) & 0x3f),
+      BASE64_ALPHABET.charAt((triple >> 12) & 0x3f),
+      has1 ? BASE64_ALPHABET.charAt((triple >> 6) & 0x3f) : "=",
+      has2 ? BASE64_ALPHABET.charAt(triple & 0x3f) : "=",
     );
   }
   return chunks.join("");
@@ -155,6 +157,7 @@ interface GltfMaterialJson {
   readonly emissiveFactor?: readonly [number, number, number];
   readonly doubleSided?: boolean;
   readonly alphaMode?: "OPAQUE" | "BLEND";
+  readonly extras?: { readonly finish: string };
 }
 
 /**
@@ -310,6 +313,7 @@ export function buildMultiMaterialGlb(assetName: string, buckets: readonly GlbMe
     const matIdx = materials.length;
     materials.push({
       name: mat.name,
+      ...(mat.finish ? { extras: { finish: mat.finish } } : {}),
       pbrMetallicRoughness: {
         baseColorFactor: [
           clamp01(mat.baseColorFactor[0]),
@@ -407,6 +411,39 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+type Triangle<T> = readonly [T, T, T];
+
+/** Two triangles for each step between a lower and an upper row of matching vertices. A ring also joins its last vertex to its first. */
+function trianglesBetween<T extends number | object>(lower: readonly T[], upper: readonly T[], ring: boolean): Triangle<T>[] {
+  const triangles: Triangle<T>[] = [];
+  const steps = ring ? lower.length : lower.length - 1;
+  for (let i = 0; i < steps; i++) {
+    const next = (i + 1) % lower.length;
+    const v00 = lower[i], v10 = lower[next], v11 = upper[next], v01 = upper[i];
+    if (v00 === undefined || v10 === undefined || v11 === undefined || v01 === undefined) throw new Error("Two rows of a mesh need the same number of vertices.");
+    triangles.push([v00, v10, v11], [v00, v11, v01]);
+  }
+  return triangles;
+}
+
+/** A flat cap: one triangle from `centre` to each step round `ring`, turning the way the ring does, or against it. */
+function capTriangles(centre: number, ring: readonly number[], turn: "with_ring" | "against_ring"): Triangle<number>[] {
+  return ring.flatMap((from, i) => {
+    const to = ring[(i + 1) % ring.length];
+    if (to === undefined) return [];
+    return [turn === "with_ring" ? [centre, from, to] : [centre, to, from]];
+  });
+}
+
+/** One welded corner of a cushion, before it is tilted and placed. */
+interface CushionVertex {
+  readonly index: number;
+  readonly at: Vec3;
+  readonly normal: Vec3;
+  /** Sum of the area-weighted normals of the triangles round it. */
+  readonly faceSum: [number, number, number];
+}
+
 export interface LatheOptions {
   readonly radialSegments?: number;
   readonly fluteCount?: number;
@@ -446,6 +483,10 @@ export class ProceduralMeshBuilder {
     bucket.positions.push(x, y, z);
     bucket.normals.push(nx, ny, nz);
     return idx;
+  }
+
+  private pushTriangles(bucket: GlbMeshBucket, triangles: readonly Triangle<number>[]): void {
+    for (const [a, b, c] of triangles) bucket.indices.push(a, b, c);
   }
 
   /** Crisp 24-vertex flat-shaded box (compact for rails, trims, grommets, plinths). */
@@ -560,12 +601,11 @@ export class ProceduralMeshBuilder {
       { uVals: [...ys].reverse(), vVals: zs, evalPt: (u, v) => [-hx, u, v] }, // -X
     ];
 
-    const localPositions: number[] = [];
-    const localNormals: number[] = [];
-    const localIndices: number[] = [];
-    const weldMap = new Map<string, number>();
+    const vertices: CushionVertex[] = [];
+    const triangles: Triangle<CushionVertex>[] = [];
+    const weldMap = new Map<string, CushionVertex>();
 
-    const getOrAddVertex = (px: number, py: number, pz: number): number => {
+    const getOrAddVertex = (px: number, py: number, pz: number): CushionVertex => {
       const clx = clamp(px, -ix, ix);
       const cly = clamp(py, -iy, iy);
       const clz = clamp(pz, -iz, iz);
@@ -589,91 +629,57 @@ export class ProceduralMeshBuilder {
       const existing = weldMap.get(key);
       if (existing !== undefined) return existing;
 
-      const idx = localPositions.length / 3;
-      weldMap.set(key, idx);
-      localPositions.push(rx, ry, rz);
-      localNormals.push(nx, ny, nz);
-      return idx;
+      const vertex: CushionVertex = { index: vertices.length, at: [rx, ry, rz], normal: [nx, ny, nz], faceSum: [0, 0, 0] };
+      weldMap.set(key, vertex);
+      vertices.push(vertex);
+      return vertex;
     };
 
     for (const spec of faceSpecs) {
-      const nu = spec.uVals.length;
-      const nv = spec.vVals.length;
-      const grid: number[] = [];
-      for (let j = 0; j < nv; j++) {
-        const v = spec.vVals[j] ?? 0;
-        for (let i = 0; i < nu; i++) {
-          const u = spec.uVals[i] ?? 0;
-          const [px, py, pz] = spec.evalPt(u, v);
-          grid.push(getOrAddVertex(px, py, pz));
-        }
-      }
-      for (let j = 0; j < nv - 1; j++) {
-        for (let i = 0; i < nu - 1; i++) {
-          const v00 = grid[j * nu + i]!;
-          const v10 = grid[j * nu + i + 1]!;
-          const v11 = grid[(j + 1) * nu + i + 1]!;
-          const v01 = grid[(j + 1) * nu + i]!;
-          localIndices.push(v00, v10, v11, v00, v11, v01);
-        }
+      let below: CushionVertex[] | undefined;
+      for (const v of spec.vVals) {
+        const row = spec.uVals.map((u) => getOrAddVertex(...spec.evalPt(u, v)));
+        if (below) triangles.push(...trianglesBetween(below, row, false));
+        below = row;
       }
     }
 
     // Recompute smooth area-weighted normals when crown deformation is active
-    const vertCount = localPositions.length / 3;
     if (crown > 0) {
-      const accum = new Float64Array(vertCount * 3);
-      for (let t = 0; t < localIndices.length; t += 3) {
-        const i0 = localIndices[t]!;
-        const i1 = localIndices[t + 1]!;
-        const i2 = localIndices[t + 2]!;
-        const ax = localPositions[i0 * 3]!;
-        const ay = localPositions[i0 * 3 + 1]!;
-        const az = localPositions[i0 * 3 + 2]!;
-        const bx = localPositions[i1 * 3]! - ax;
-        const by = localPositions[i1 * 3 + 1]! - ay;
-        const bz = localPositions[i1 * 3 + 2]! - az;
-        const ex = localPositions[i2 * 3]! - ax;
-        const ey = localPositions[i2 * 3 + 1]! - ay;
-        const ez = localPositions[i2 * 3 + 2]! - az;
+      for (const triangle of triangles) {
+        const [p0, p1, p2] = triangle;
+        const [ax, ay, az] = p0.at;
+        const bx = p1.at[0] - ax;
+        const by = p1.at[1] - ay;
+        const bz = p1.at[2] - az;
+        const ex = p2.at[0] - ax;
+        const ey = p2.at[1] - ay;
+        const ez = p2.at[2] - az;
         const fnx = by * ez - bz * ey;
         const fny = bz * ex - bx * ez;
         const fnz = bx * ey - by * ex;
-        for (const vi of [i0, i1, i2]) {
-          accum[vi * 3] = (accum[vi * 3] ?? 0) + fnx;
-          accum[vi * 3 + 1] = (accum[vi * 3 + 1] ?? 0) + fny;
-          accum[vi * 3 + 2] = (accum[vi * 3 + 2] ?? 0) + fnz;
+        for (const { faceSum } of triangle) {
+          faceSum[0] += fnx;
+          faceSum[1] += fny;
+          faceSum[2] += fnz;
         }
-      }
-      for (let i = 0; i < vertCount; i++) {
-        const [nx, ny, nz] = normalize3(accum[i * 3] ?? 0, accum[i * 3 + 1] ?? 0, accum[i * 3 + 2] ?? 1);
-        localNormals[i * 3] = nx;
-        localNormals[i * 3 + 1] = ny;
-        localNormals[i * 3 + 2] = nz;
       }
     }
 
     // Emit rotated & translated into destination bucket
     const b = this.bucketFor(material);
     const base = b.positions.length / 3;
-    for (let i = 0; i < vertCount; i++) {
-      const lx = localPositions[i * 3]!;
-      const ly = localPositions[i * 3 + 1]!;
-      const lz = localPositions[i * 3 + 2]!;
+    for (const { at: [lx, ly, lz], normal, faceSum } of vertices) {
       const ry = ly * cosT - lz * sinT;
       const rz = ly * sinT + lz * cosT;
 
-      const lnx = localNormals[i * 3]!;
-      const lny = localNormals[i * 3 + 1]!;
-      const lnz = localNormals[i * 3 + 2]!;
+      const [lnx, lny, lnz] = crown > 0 ? normalize3(...faceSum) : normal;
       const rny = lny * cosT - lnz * sinT;
       const rnz = lny * sinT + lnz * cosT;
 
       this.pushVertex(b, cx + lx, cy + ry, cz + rz, lnx, rny, rnz);
     }
-    for (const idx of localIndices) {
-      b.indices.push(base + idx);
-    }
+    this.pushTriangles(b, triangles.map(([v0, v1, v2]) => [base + v0.index, base + v1.index, base + v2.index]));
     return this;
   }
 
@@ -690,6 +696,9 @@ export class ProceduralMeshBuilder {
     options: LatheOptions = {},
   ): this {
     if (profile.length < 2) return this;
+    const [first] = profile;
+    const last = profile[profile.length - 1];
+    if (!first || !last) throw new Error("A lathe profile needs its first and last points.");
     const b = this.bucketFor(material);
     const seg = Math.max(6, Math.round(options.radialSegments ?? 18));
     const fluteCount = options.fluteCount ?? 0;
@@ -699,13 +708,12 @@ export class ProceduralMeshBuilder {
     const capBottom = options.capBottom ?? true;
     const capTop = options.capTop ?? true;
 
-    const ringCount = profile.length;
-    const ringVerts: number[][] = [];
+    let below: number[] | undefined;
 
-    for (let j = 0; j < ringCount; j++) {
-      const [rCur, zCur] = profile[j]!;
-      const prev = profile[Math.max(0, j - 1)]!;
-      const next = profile[Math.min(ringCount - 1, j + 1)]!;
+    for (const [j, point] of profile.entries()) {
+      const [rCur, zCur] = point;
+      const prev = profile[j - 1] ?? point;
+      const next = profile[j + 1] ?? point;
       const dr = next[0] - prev[0];
       const dz = next[1] - prev[1];
       const [nrBase, , nzBase] = normalize3(dz, 0, -dr);
@@ -727,23 +735,10 @@ export class ProceduralMeshBuilder {
         const [nx, ny, nz] = normalize3(nxRaw, nyRaw, nzBase);
         ring.push(this.pushVertex(b, x, y, z, nx, ny, nz));
       }
-      ringVerts.push(ring);
+      if (below) this.pushTriangles(b, trianglesBetween(below, ring, true));
+      below = ring;
     }
 
-    for (let j = 0; j < ringCount - 1; j++) {
-      const r0 = ringVerts[j]!;
-      const r1 = ringVerts[j + 1]!;
-      for (let i = 0; i < seg; i++) {
-        const iNext = (i + 1) % seg;
-        const v00 = r0[i]!;
-        const v10 = r0[iNext]!;
-        const v11 = r1[iNext]!;
-        const v01 = r1[i]!;
-        b.indices.push(v00, v10, v11, v00, v11, v01);
-      }
-    }
-
-    const first = profile[0]!;
     if (capBottom && first[0] > 1e-3) {
       const zBot = zBase + first[1];
       const cIdx = this.pushVertex(b, cx, cy, zBot, 0, 0, -1);
@@ -754,12 +749,9 @@ export class ProceduralMeshBuilder {
         const r = Math.max(0, first[0] + fluteDepth * fluteWave);
         capRing.push(this.pushVertex(b, cx + r * Math.cos(theta) * sx, cy + r * Math.sin(theta) * sy, zBot, 0, 0, -1));
       }
-      for (let i = 0; i < seg; i++) {
-        b.indices.push(cIdx, capRing[(i + 1) % seg]!, capRing[i]!);
-      }
+      this.pushTriangles(b, capTriangles(cIdx, capRing, "against_ring"));
     }
 
-    const last = profile[ringCount - 1]!;
     if (capTop && last[0] > 1e-3) {
       const zTop = zBase + last[1];
       const cIdx = this.pushVertex(b, cx, cy, zTop, 0, 0, 1);
@@ -770,9 +762,7 @@ export class ProceduralMeshBuilder {
         const r = Math.max(0, last[0] + fluteDepth * fluteWave);
         capRing.push(this.pushVertex(b, cx + r * Math.cos(theta) * sx, cy + r * Math.sin(theta) * sy, zTop, 0, 0, 1));
       }
-      for (let i = 0; i < seg; i++) {
-        b.indices.push(cIdx, capRing[i]!, capRing[(i + 1) % seg]!);
-      }
+      this.pushTriangles(b, capTriangles(cIdx, capRing, "with_ring"));
     }
 
     return this;
@@ -827,10 +817,7 @@ export class ProceduralMeshBuilder {
       ring1.push(this.pushVertex(b, p1[0] + rx * r1, p1[1] + ry * r1, p1[2] + rz * r1, nx, ny, nz));
     }
 
-    for (let i = 0; i < seg; i++) {
-      const iNext = (i + 1) % seg;
-      b.indices.push(ring0[i]!, ring0[iNext]!, ring1[iNext]!, ring0[i]!, ring1[iNext]!, ring1[i]!);
-    }
+    this.pushTriangles(b, trianglesBetween(ring0, ring1, true));
 
     if (capped && r0 > 1e-3) {
       const c0 = this.pushVertex(b, p0[0], p0[1], p0[2], -axis[0], -axis[1], -axis[2]);
@@ -844,9 +831,7 @@ export class ProceduralMeshBuilder {
         const rz = u[2] * cosT + v[2] * sinT;
         cap0.push(this.pushVertex(b, p0[0] + rx * r0, p0[1] + ry * r0, p0[2] + rz * r0, -axis[0], -axis[1], -axis[2]));
       }
-      for (let i = 0; i < seg; i++) {
-        b.indices.push(c0, cap0[(i + 1) % seg]!, cap0[i]!);
-      }
+      this.pushTriangles(b, capTriangles(c0, cap0, "against_ring"));
     }
 
     if (capped && r1 > 1e-3) {
@@ -861,9 +846,7 @@ export class ProceduralMeshBuilder {
         const rz = u[2] * cosT + v[2] * sinT;
         cap1.push(this.pushVertex(b, p1[0] + rx * r1, p1[1] + ry * r1, p1[2] + rz * r1, axis[0], axis[1], axis[2]));
       }
-      for (let i = 0; i < seg; i++) {
-        b.indices.push(c1, cap1[i]!, cap1[(i + 1) % seg]!);
-      }
+      this.pushTriangles(b, capTriangles(c1, cap1, "with_ring"));
     }
 
     return this;
@@ -882,6 +865,9 @@ export class ProceduralMeshBuilder {
   ): this {
     const n = profile2d.length;
     if (n < 3 || zTop <= zBottom) return this;
+    const [first] = profile2d;
+    const last = profile2d[n - 1];
+    if (!first || !last) throw new Error("An extruded outline needs its first and last corners.");
     const b = this.bucketFor(material);
     const bv = clamp(bevelMm, 0, (zTop - zBottom) * 0.42);
 
@@ -895,20 +881,19 @@ export class ProceduralMeshBuilder {
     cy /= n;
 
     // Inset polygon toward centroid by bevelMm for upper/lower chamfer ledges
-    const inset: Vec2[] = profile2d.map(([x, y]) => {
+    const insetOf = ([x, y]: Vec2): Vec2 => {
       const vx = x - cx;
       const vy = y - cy;
       const dist = Math.hypot(vx, vy);
       if (dist <= bv + 1) return [cx, cy] as const;
       const scale = (dist - bv) / dist;
       return [cx + vx * scale, cy + vy * scale] as const;
-    });
+    };
 
     // Smooth vertex radial normals in XY
-    const xyNormals: Vec2[] = profile2d.map((_, i) => {
-      const pPrev = profile2d[(i - 1 + n) % n]!;
-      const pCur = profile2d[i]!;
-      const pNext = profile2d[(i + 1) % n]!;
+    const xyNormalAt = (pCur: Vec2, i: number): Vec2 => {
+      const pPrev = profile2d[i - 1] ?? last;
+      const pNext = profile2d[i + 1] ?? first;
       const e0x = pCur[0] - pPrev[0];
       const e0y = pCur[1] - pPrev[1];
       const e1x = pNext[0] - pCur[0];
@@ -920,7 +905,7 @@ export class ProceduralMeshBuilder {
       const ny = -e0x / l0 - e1x / l1;
       const nl = Math.hypot(nx, ny) || 1;
       return [nx / nl, ny / nl] as const;
-    });
+    };
 
     const invSqrt2 = Math.SQRT1_2;
     const rBotIn: number[] = [];
@@ -928,38 +913,32 @@ export class ProceduralMeshBuilder {
     const rTopOut: number[] = [];
     const rTopIn: number[] = [];
 
-    for (let i = 0; i < n; i++) {
-      const [ox, oy] = profile2d[i]!;
-      const [ix, iy] = inset[i]!;
-      const [nx, ny] = xyNormals[i]!;
+    const inset: Vec2[] = [];
+
+    for (const [i, corner] of profile2d.entries()) {
+      const [ox, oy] = corner;
+      const insetCorner = insetOf(corner);
+      const [ix, iy] = insetCorner;
+      const [nx, ny] = xyNormalAt(corner, i);
+      inset.push(insetCorner);
       rBotIn.push(this.pushVertex(b, ix, iy, zBottom, nx * invSqrt2, ny * invSqrt2, -invSqrt2));
       rBotOut.push(this.pushVertex(b, ox, oy, zBottom + bv, nx, ny, 0));
       rTopOut.push(this.pushVertex(b, ox, oy, zTop - bv, nx, ny, 0));
       rTopIn.push(this.pushVertex(b, ix, iy, zTop, nx * invSqrt2, ny * invSqrt2, invSqrt2));
     }
 
-    const stitch = (lower: readonly number[], upper: readonly number[]): void => {
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
-        b.indices.push(lower[i]!, lower[j]!, upper[j]!, lower[i]!, upper[j]!, upper[i]!);
-      }
-    };
-    stitch(rBotIn, rBotOut);
-    stitch(rBotOut, rTopOut);
-    stitch(rTopOut, rTopIn);
+    this.pushTriangles(b, trianglesBetween(rBotIn, rBotOut, true));
+    this.pushTriangles(b, trianglesBetween(rBotOut, rTopOut, true));
+    this.pushTriangles(b, trianglesBetween(rTopOut, rTopIn, true));
 
     // Flat top & bottom caps (separate vertices for crisp vertical normals)
     const cTop = this.pushVertex(b, cx, cy, zTop, 0, 0, 1);
     const capTop: number[] = inset.map(([ix, iy]) => this.pushVertex(b, ix, iy, zTop, 0, 0, 1));
-    for (let i = 0; i < n; i++) {
-      b.indices.push(cTop, capTop[i]!, capTop[(i + 1) % n]!);
-    }
+    this.pushTriangles(b, capTriangles(cTop, capTop, "with_ring"));
 
     const cBot = this.pushVertex(b, cx, cy, zBottom, 0, 0, -1);
     const capBot: number[] = inset.map(([ix, iy]) => this.pushVertex(b, ix, iy, zBottom, 0, 0, -1));
-    for (let i = 0; i < n; i++) {
-      b.indices.push(cBot, capBot[(i + 1) % n]!, capBot[i]!);
-    }
+    this.pushTriangles(b, capTriangles(cBot, capBot, "against_ring"));
 
     return this;
   }
@@ -1023,8 +1002,9 @@ export class ProceduralMeshBuilder {
       const key = a < bIdx ? `${a}:${bIdx}` : `${bIdx}:${a}`;
       const cached = midpointCache.get(key);
       if (cached !== undefined) return cached;
-      const va = verts[a]!;
-      const vb = verts[bIdx]!;
+      const va = verts[a];
+      const vb = verts[bIdx];
+      if (!va || !vb) throw new Error(`The foliage mesh has no edge from corner ${a} to ${bIdx}.`);
       const idx = verts.length;
       verts.push(normalize3(va[0] + vb[0], va[1] + vb[1], va[2] + vb[2]));
       midpointCache.set(key, idx);
@@ -1052,9 +1032,10 @@ export class ProceduralMeshBuilder {
     // Enforce outward CCW winding and accumulate smooth area-weighted normals
     const accum = new Float64Array(displaced.length * 3);
     for (const f of faces) {
-      const p0 = displaced[f[0]]!;
-      const p1 = displaced[f[1]]!;
-      const p2 = displaced[f[2]]!;
+      const p0 = displaced[f[0]];
+      const p1 = displaced[f[1]];
+      const p2 = displaced[f[2]];
+      if (!p0 || !p1 || !p2) throw new Error(`The foliage mesh has no triangle ${f.join(", ")}.`);
       const e1: Vec3 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
       const e2: Vec3 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
       let fn = cross3(e1, e2);
@@ -1077,10 +1058,11 @@ export class ProceduralMeshBuilder {
 
     const b = this.bucketFor(material);
     const base = b.positions.length / 3;
-    for (let i = 0; i < displaced.length; i++) {
-      const [px, py, pz] = displaced[i]!;
+    let i = 0;
+    for (const [px, py, pz] of displaced) {
       const [nx, ny, nz] = normalize3(accum[i * 3] ?? 0, accum[i * 3 + 1] ?? 0, accum[i * 3 + 2] ?? 1);
       this.pushVertex(b, px, py, pz, nx, ny, nz);
+      i++;
     }
     for (const [i0, i1, i2] of faces) {
       b.indices.push(base + i0, base + i1, base + i2);
@@ -1100,6 +1082,7 @@ export class ProceduralMeshBuilder {
 
 const MAT_OAK_NATURAL: GlbPbrMaterial = {
   name: "oak_natural",
+  finish: "architecture.wood_oak",
   baseColorFactor: hexToLinearRgba("#c5a176"),
   metallicFactor: 0,
   roughnessFactor: 0.46,
@@ -1107,6 +1090,7 @@ const MAT_OAK_NATURAL: GlbPbrMaterial = {
 
 const MAT_WALNUT_AMERICAN: GlbPbrMaterial = {
   name: "walnut_american",
+  finish: "architecture.walnut_wood",
   baseColorFactor: hexToLinearRgba("#5c402c"),
   metallicFactor: 0,
   roughnessFactor: 0.44,
@@ -1121,6 +1105,7 @@ const MAT_MATTE_STEEL: GlbPbrMaterial = {
 
 const MAT_CARRARA_MARBLE: GlbPbrMaterial = {
   name: "marble_carrara_honed",
+  finish: "architecture.marble_carrara",
   baseColorFactor: hexToLinearRgba("#eeece6"),
   metallicFactor: 0.02,
   roughnessFactor: 0.22,
@@ -1128,6 +1113,7 @@ const MAT_CARRARA_MARBLE: GlbPbrMaterial = {
 
 const MAT_BRUSHED_BRASS: GlbPbrMaterial = {
   name: "brass_brushed_satin",
+  finish: "architecture.brass_brushed",
   baseColorFactor: hexToLinearRgba("#c5a25b"),
   metallicFactor: 0.92,
   roughnessFactor: 0.26,
@@ -1150,6 +1136,7 @@ const MAT_GROMMET_STATUS: GlbPbrMaterial = {
 
 const MAT_BOUCLE_IVORY: GlbPbrMaterial = {
   name: "fabric_boucle_ivory",
+  finish: "architecture.fabric_boucle",
   baseColorFactor: hexToLinearRgba("#dfd7c9"),
   metallicFactor: 0,
   roughnessFactor: 0.92,
@@ -1157,6 +1144,7 @@ const MAT_BOUCLE_IVORY: GlbPbrMaterial = {
 
 const MAT_LEATHER_COGNAC: GlbPbrMaterial = {
   name: "leather_cognac_saddle",
+  finish: "architecture.leather_cognac",
   baseColorFactor: hexToLinearRgba("#8b522e"),
   metallicFactor: 0.02,
   roughnessFactor: 0.5,
@@ -1181,6 +1169,7 @@ const MAT_OLIVE_BARK: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#6b5948"),
   metallicFactor: 0,
   roughnessFactor: 0.82,
+  finish: "civil.tree_bark",
 };
 
 const MAT_OLIVE_FOLIAGE_DEEP: GlbPbrMaterial = {
@@ -1188,6 +1177,7 @@ const MAT_OLIVE_FOLIAGE_DEEP: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#4d6241"),
   metallicFactor: 0,
   roughnessFactor: 0.82,
+  finish: "civil.foliage_olive",
 };
 
 const MAT_OLIVE_FOLIAGE_SAGE: GlbPbrMaterial = {
@@ -1195,6 +1185,7 @@ const MAT_OLIVE_FOLIAGE_SAGE: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#6c805d"),
   metallicFactor: 0,
   roughnessFactor: 0.78,
+  finish: "civil.foliage_olive",
 };
 
 // =============================================================================
@@ -1254,65 +1245,22 @@ export const SHOWCASE_WORKTABLE_VISUAL: () => PartVisualAsset = createMemoizedVi
 });
 
 /**
- * 2. Café Break Island (6'-6" × 2'-6" × 36" H):
- * Waterfall honed Carrara marble top & end slabs, fluted American walnut
- * cabinet body, brushed-brass recessed toe-kick plinth, and 3 tucked stools.
+ * 2. Café Break Island (6'-6" × 2'-6" × 36" H), as its drawn body has it:
+ * honed Carrara marble top over a fluted American walnut case and a recessed
+ * brushed-brass plinth. It has no stools of its own: the drawings show none.
  */
 export const SHOWCASE_CAFE_ISLAND_VISUAL: () => PartVisualAsset = createMemoizedVisualAsset("showcase_cafe_island", (m) => {
-  // Honed Carrara marble beveled top slab (1981 × 762 × 44 mm at z = 870..914 mm)
+  // Honed Carrara marble beveled top slab (z = 870..914 mm)
   m.addChamferedBox(MAT_CARRARA_MARBLE, 0, 0, 892, 1981, 762, 44, 6, 1);
-  // Left & right waterfall marble side slabs descending to floor (z = 0..874 mm)
-  m.addBox(MAT_CARRARA_MARBLE, -968.5, 0, 437, 44, 758, 874);
-  m.addBox(MAT_CARRARA_MARBLE, 968.5, 0, 437, 44, 758, 874);
-
-  // Warm walnut recessed cabinet body (z = 100..870 mm, y = -350..+200 mm)
-  m.addBox(MAT_WALNUT_AMERICAN, 0, -75, 485, 1892, 550, 770);
-  // Architectural vertical walnut flutes along guest-facing (+Y) apron
+  // Walnut case (z = 100..870 mm), with vertical flutes under the seating overhang (+Y)
+  m.addBox(MAT_WALNUT_AMERICAN, 0, -70, 485, 1880, 560, 770);
   for (let i = -4; i <= 4; i++) {
     const fx = i * 204;
-    m.addTaperedCylinder(MAT_WALNUT_AMERICAN, [fx, 200, 112], [fx, 200, 858], 18, 18, 6, false);
+    m.addTaperedCylinder(MAT_WALNUT_AMERICAN, [fx, 210, 112], [fx, 210, 858], 18, 18, 6, false);
   }
-
-  // Brushed-brass recessed plinth & under-counter reveal strip
-  m.addBox(MAT_BRUSHED_BRASS, 0, -75, 50, 1820, 490, 100);
-  m.addBox(MAT_BRUSHED_BRASS, 0, 202, 864, 1892, 16, 14);
-
-  // 3 tucked counter stools along the +Y cantilevered seating overhang
-  const stoolSeatProfile: readonly Vec2[] = [
-    [125, 0],
-    [164, 14],
-    [168, 36],
-    [142, 48],
-  ];
-  const footrestProfile: readonly Vec2[] = [
-    [138, 0],
-    [146, 0],
-    [146, 12],
-    [138, 12],
-    [138, 0],
-  ];
-  for (const sx of [-540, 0, 540]) {
-    const sy = 310;
-    // Sculpted cognac-leather round cushion seat (z = 615..663 mm)
-    m.addLathe(MAT_LEATHER_COGNAC, sx, sy, 615, stoolSeatProfile, { radialSegments: 10 });
-    // 4 splayed slender matte-steel legs (z = 0..622 mm)
-    for (let k = 0; k < 4; k++) {
-      const ang = (Math.PI / 4) + (k * Math.PI) / 2;
-      const cosA = Math.cos(ang);
-      const sinA = Math.sin(ang);
-      m.addTaperedCylinder(
-        MAT_MATTE_STEEL,
-        [sx + cosA * 172, sy + sinA * 172, 0],
-        [sx + cosA * 108, sy + sinA * 108, 622],
-        11,
-        13,
-        5,
-        false,
-      );
-    }
-    // Circular brushed-brass footrest ring (z = 215 mm)
-    m.addLathe(MAT_BRUSHED_BRASS, sx, sy, 215, footrestProfile, { radialSegments: 10, capBottom: false, capTop: false });
-  }
+  // Brushed-brass recessed plinth and the reveal strip under the counter
+  m.addBox(MAT_BRUSHED_BRASS, 0, -70, 50, 1780, 480, 100);
+  m.addBox(MAT_BRUSHED_BRASS, 0, 212, 864, 1880, 16, 12);
 });
 
 /**

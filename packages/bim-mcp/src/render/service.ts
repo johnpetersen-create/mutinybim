@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { availableParallelism } from "node:os";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { z } from "zod";
+import { modelEnvelopeSchema, type ModelState } from "@permitzip/bim-kernel";
 import { PRESENTATION_RENDER_LIMITS, type ScriptExportRequest } from "@permitzip/bim-script";
 import { renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./job";
 import { MAX_MACHINE_CLOCK_SKEW_MS, MIN_MACHINE_SECRET_CHARS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "../machine/signing";
@@ -143,16 +144,30 @@ function decodeResult(body: Buffer): PresentationRenderArtifact | null {
   };
 }
 
-function jobRequestIssue(body: unknown): string | null {
-  if (!isRecord(body)) return "The render request isn't a JSON object.";
-  if (body.protocol !== RENDER_SERVICE_PROTOCOL) return `This render machine speaks protocol ${RENDER_SERVICE_PROTOCOL}, and the request is protocol ${JSON.stringify(body.protocol)}. Deploy the app and its render machine from the same commit.`;
-  const model = body.model;
-  if (!isRecord(model) || typeof model.modelId !== "string" || !Number.isInteger(model.revision) || !isRecord(model.elements) || !Array.isArray(model.connections) || !isRecord(model.settings)) return "The render request carries no saved model.";
-  const request = body.request;
-  if (!isRecord(request) || !isRecord(request.render) || !isRecord(request.scope) || (request.scope.kind !== "model" && request.scope.kind !== "view")) return "The render request names no render of the whole model or a saved view.";
-  if (typeof body.timeout_ms !== "number" || !(body.timeout_ms > 0)) return "The render request gives no time limit.";
-  if (body.max_triangles !== undefined && !(typeof body.max_triangles === "number" && body.max_triangles > 0)) return "The render request's triangle limit isn't a positive number.";
-  return null;
+const jobRequestSchema: z.ZodType<JobRequest> = z.looseObject({
+  protocol: z.number(),
+  // Only what picks the render is checked: `renderPresentation` reads the rest and refuses it in words.
+  request: z.custom<ScriptExportRequest>((v) => isRecord(v) && isRecord(v.render) && isRecord(v.scope) && (v.scope.kind === "model" || v.scope.kind === "view")),
+  model: modelEnvelopeSchema,
+  timeout_ms: z.number().positive(),
+  max_triangles: z.number().positive().optional(),
+});
+
+const REQUEST_PROBLEMS: Readonly<Record<string, string>> = {
+  model: "The render request carries no saved model.",
+  request: "The render request names no render of the whole model or a saved view.",
+  timeout_ms: "The render request gives no time limit.",
+  max_triangles: "The render request's triangle limit isn't a positive number.",
+};
+
+/** The job a request asks for, or what is wrong with it in words. */
+function readJobRequest(body: unknown): { readonly input: JobRequest } | { readonly issue: string } {
+  if (!isRecord(body)) return { issue: "The render request isn't a JSON object." };
+  if (body.protocol !== RENDER_SERVICE_PROTOCOL) return { issue: `This render machine speaks protocol ${RENDER_SERVICE_PROTOCOL}, and the request is protocol ${JSON.stringify(body.protocol)}. Deploy the app and its render machine from the same commit.` };
+  const read = jobRequestSchema.safeParse(body);
+  if (read.success) return { input: read.data };
+  const wrong = new Set(read.error.issues.map((i) => String(i.path[0])));
+  return { issue: Object.entries(REQUEST_PROBLEMS).find(([field]) => wrong.has(field))?.[1] ?? "The render request can't be read." };
 }
 
 // ---------------------------------------------------------------- the render machine
@@ -248,15 +263,17 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
   };
 
   const pump = () => {
-    while (running < maxRunning && queue.length > 0) {
-      const job = queue.shift()!;
+    while (running < maxRunning) {
+      const job = queue.shift();
+      if (!job) break;
       if (job.status !== "queued") continue;
       start(job);
     }
   };
 
   const start = (job: Job) => {
-    const input = job.input!;
+    const { input } = job;
+    if (!input) throw new Error("A queued render has no request.");
     const flythrough = input.request.render?.kind === "flythrough";
     if (job.deadlineAt <= now()) {
       settle(job, { message: ranPastWords(job.limitMs, flythrough) });
@@ -321,7 +338,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const existing = jobs.get(id);
     if (existing) {
       req.resume();
-      return existing.status === "done" ? reply.result(existing.result!) : reply.json(200, stateOf(existing));
+      return existing.result ? reply.result(existing.result) : reply.json(200, stateOf(existing));
     }
     if (taken() >= maxRunning + maxQueued) {
       req.resume();
@@ -361,12 +378,12 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
         drop();
         return reply.refuse(400, "bad_request", "The request's body isn't gzipped JSON. Nothing was rendered.");
       }
-      const issue = jobRequestIssue(parsed);
-      if (issue) {
+      const read = readJobRequest(parsed);
+      if ("issue" in read) {
         drop();
-        return reply.refuse(400, "bad_request", `${issue} Nothing was rendered.`);
+        return reply.refuse(400, "bad_request", `${read.issue} Nothing was rendered.`);
       }
-      const input = parsed as JobRequest;
+      const { input } = read;
       if (jobs.get(id) !== job) return reply.refuse(409, "stopped", "The render was stopped before it started. Nothing was saved.");
       job.input = input;
       job.inBytes = body.length;
@@ -406,7 +423,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
         req.on("close", done);
       });
     }
-    return job.status === "done" ? reply.result(job.result!) : reply.json(200, stateOf(job));
+    return job.result ? reply.result(job.result) : reply.json(200, stateOf(job));
   }
 
   function cancel(id: string, reply: Reply): void {
@@ -466,8 +483,8 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
       res.end("ok");
       return;
     }
-    const match = JOB_PATH.exec(url.pathname);
-    if (!match) {
+    const id = JOB_PATH.exec(url.pathname)?.[1];
+    if (id === undefined) {
       req.resume();
       return plain(res, 404, "not_found", "Nothing here.");
     }
@@ -482,7 +499,8 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const left = header(H.left) ?? "";
     const textToVerify = time && bodyHash ? requestText(req.method ?? "", url.pathname + url.search, time, left, bodyHash) : null;
     const matchedSecret = signingSecret(textToVerify, signature, secret, previousSecret);
-    if (!matchedSecret) {
+    // A secret only matches a request that carries both, so the first two checks just tell the compiler so.
+    if (bodyHash === undefined || signature === undefined || !matchedSecret) {
       req.resume();
       log(`request refused: its signature doesn't match this machine's secret`);
       return plain(res, 401, "unauthorized", "The render machine refused the request: its signature doesn't match the render machine's secret. Nothing was rendered.");
@@ -491,20 +509,19 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
       req.resume();
       return plain(res, 401, "stale", "The render machine refused the request: it was signed more than two minutes before it arrived, so the two machines' clocks disagree or it was sent again. Nothing was rendered.");
     }
-    const reply = signedReply(res, signature!, matchedSecret);
+    const reply = signedReply(res, signature, matchedSecret);
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
       return reply.refuse(409, "build", `The render machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was rendered.`);
     }
-    const id = match[1]!;
     if (req.method === "PUT") {
       const leftMs = Number(left);
       if (!(leftMs > 0)) {
         req.resume();
         return reply.refuse(400, "bad_request", "The request gives no time left to render. Nothing was rendered.");
       }
-      return put(id, req, bodyHash!, leftMs, reply);
+      return put(id, req, bodyHash, leftMs, reply);
     }
     req.resume();
     if (req.method === "GET") return status(id, url, req, reply);
@@ -576,8 +593,9 @@ export async function startRenderService(options: RenderServiceOptions & { reado
  *   MUTINYBIM_BUILD           this build's commit; a request from another build is refused (optional)
  */
 export function renderServiceOptionsFromEnv(env: NodeJS.ProcessEnv): RenderServiceOptions & { readonly host: string; readonly port: number } {
-  const issue = secretIssue(env.MUTINYBIM_RENDER_SECRET, "MUTINYBIM_RENDER_SECRET");
-  if (issue) throw new Error(`[mutinybim-render] ${issue}`);
+  const secret = env.MUTINYBIM_RENDER_SECRET;
+  const issue = secretIssue(secret, "MUTINYBIM_RENDER_SECRET");
+  if (!secret || issue) throw new Error(`[mutinybim-render] ${issue}`);
   const previousSecret = env.MUTINYBIM_RENDER_SECRET_PREVIOUS?.trim() || undefined;
   if (previousSecret) {
     const prevIssue = secretIssue(previousSecret, "MUTINYBIM_RENDER_SECRET_PREVIOUS");
@@ -597,7 +615,7 @@ export function renderServiceOptionsFromEnv(env: NodeJS.ProcessEnv): RenderServi
   const threads = count("MUTINYBIM_RENDER_THREADS", 1);
   const build = env.MUTINYBIM_BUILD?.trim();
   return {
-    secret: env.MUTINYBIM_RENDER_SECRET!,
+    secret,
     ...(previousSecret ? { previousSecret } : {}),
     host: env.MUTINYBIM_RENDER_HOST?.trim() || "127.0.0.1",
     port,
@@ -738,9 +756,8 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
     // same id, which renders at most once however many times it arrives.
     let lastReason = "no answer";
     let attempt = 0;
-    let accepted = false;
     let first: Heard | undefined;
-    while (!accepted) {
+    while (!first) {
       if (signal?.aborted) {
         stopRemote();
         throw stoppedWords();
@@ -752,7 +769,6 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
       const heard = await call("PUT", path, body, Math.min(30_000, left()), left(), signal);
       if (heard.kind === "answer") {
         if (heard.status === 200 || heard.status === 202) {
-          accepted = true;
           first = heard;
           break;
         }
@@ -787,7 +803,7 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
     // Read its progress until it ends.
     let seen = -1;
     let lastHeard = Date.now();
-    let heard: Heard = first!;
+    let heard: Heard = first;
     for (;;) {
       if (heard.kind === "answer") {
         lastHeard = Date.now();

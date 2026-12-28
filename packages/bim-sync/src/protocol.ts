@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
+import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, MAX_WALK_ACTIONS, MAX_WALK_ELAPSED_MS, saidLoadsSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
 import { protocolSchema, type Protocol } from "./protocol-version";
 import { scheduleClientMessageSchemas, type ScheduleServerMessage } from "./schedules/protocol";
 import { branchClientMessageSchemas, type BranchServerMessage } from "./branches/protocol";
 import { mergeClientMessageSchemas, type MergeServerMessage } from "./merge/messages";
 import { quantityDeltaRequestSchema, type QuantityDeltaServerMessage } from "./delta/messages";
 import { lineageClientMessageSchemas, type LineageServerMessage } from "./lineages/protocol";
+import { askClientMessageSchemas, type AskServerMessage } from "./meetings/ask-agent";
 import { meetingClientMessageSchema, type MeetingServerMessage } from "./meetings/protocol";
 
 /** The names a walk action had before anything could be used by any add-on. A new reader still takes them, with the limits they had. */
@@ -19,12 +20,22 @@ const walkUse = { id: z.string().trim().min(1).max(200), use: z.string().min(1).
  */
 const walkStateSchema = z.object({
   ...walkUse,
+  /** The newer reader gets this part's ordered history rather than a state-only greeting. */
+  ordered: z.literal(true).optional(),
   /**
    * A part to drive: where it is, measured from where the model has it, the
-   * floor its driver has under it there, and its controls. Its `value` is 1 while the sender is at the wheel, else 0.
+   * floor its driver has under it there, its controls, and the steering they hold, 1 left to -1 right. Its `value` is 1 while the sender is at the wheel, else 0.
    * The hub lets one walker at a time be there (walk-leases.ts).
    */
-  drive: z.object({ pose: drivePoseSchema, floor: driveFloorSchema, controls: driveControlValuesSchema.optional() }).optional(),
+  drive: z.object({ pose: drivePoseSchema, floor: driveFloorSchema, controls: driveControlValuesSchema.optional(),
+    steer: z.number().min(-1).max(1).optional(),
+    /**
+     * Loads its forks have moved. Someone at the wheel of a truck with forks always says this, so an empty list means
+     * nothing is on them. An older server or page drops it and shows loads where the model has them, and an older page
+     * never says it: absent means nothing is known. Anyone may say where a truck set loads down, also of one that
+     * someone else drives. What is on its forks is its driver's to say.
+     */
+    loads: saidLoadsSchema.optional().catch(undefined) }).optional(),
 });
 export type WalkState = z.infer<typeof walkStateSchema>;
 export const MAX_WALK_STATES = 256;
@@ -43,10 +54,22 @@ const walkInteractionSchema = z.object({
   use: walkUse.use.optional(),
   value: walkUse.value,
   seq: z.number().int().nonnegative(),
+  /** Bounded simulation time in a greeting. Never supplied with a live press. */
+  elapsedMs: z.number().int().nonnegative().max(MAX_WALK_ELAPSED_MS).optional(),
+  /** Immutable origin and time, not a receiver's local frame time. */
+  order: z.object({ at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), origin: z.string().min(1).max(80), seq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), eye: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).readonly().optional() }).optional(),
   /** Where its signal left everything it reaches, so hearing of it twice moves nothing twice. Absent: it reaches nothing, or the sender didn't say. */
   reached: z.array(z.object(walkUse)).max(MAX_WALK_STATES).optional(),
-}).refine(a => a.kind === undefined ? a.use !== undefined : saidBefore(a.kind, a.use, a.value));
+}).refine(a => (a.kind === undefined ? a.use !== undefined : saidBefore(a.kind, a.use, a.value)) && (!a.order || (a.use !== undefined && a.order.seq === a.seq)));
 export type WalkInteraction = z.infer<typeof walkInteractionSchema>;
+/** Histories come in successive small messages; no silent prefix truncation. */
+export const MAX_WALK_HISTORY = 4;
+const historyPageSchema = z.object({
+  serial: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  count: z.number().int().positive().max(Math.ceil(MAX_WALK_ACTIONS / MAX_WALK_HISTORY)),
+}).refine(p => p.index < p.count);
+export type WalkHistoryPage = z.infer<typeof historyPageSchema>;
 
 /** Whether the older form has room for this. */
 function saidBefore(kind: (typeof OLD_WALK_KINDS)[number], use: string | undefined, value: number): boolean {
@@ -86,6 +109,18 @@ const walkRoundSchema = z.object({
 }).refine((r) => r.runs || r.said.length <= MAX_WALK_ROUND_ASK_CHARS);
 export type WalkRoundMessage = z.infer<typeof walkRoundSchema>;
 
+const walkSpotSchema = z.object({ x: walkPointSchema.shape.x, y: walkPointSchema.shape.y, z: walkPointSchema.shape.z });
+/** What someone climbing holds on to, scene metres: left hand, then right. A hand between holds has none. */
+const walkClimbSchema = z.object({ hands: z.tuple([walkSpotSchema.nullable(), walkSpotSchema.nullable()]) });
+export type WalkClimb = z.infer<typeof walkClimbSchema>;
+
+/** Where someone's hand-held viewer is open: the spot in scene metres, and the way they look at it. Each page works out for itself what its own model has there. */
+const walkInsideSchema = z.object({
+  ...walkSpotSchema.shape,
+  dx: z.number().min(-1).max(1), dy: z.number().min(-1).max(1), dz: z.number().min(-1).max(1),
+}).refine(({ dx, dy, dz }) => Math.abs(Math.hypot(dx, dy, dz) - 1) < 0.01, "The way they look is one long");
+export type WalkInside = z.infer<typeof walkInsideSchema>;
+
 /** Ephemeral activity: never persisted, never a model edit. */
 export const presenceSchema = z.object({
   actor: actorSchema,
@@ -100,13 +135,23 @@ export const presenceSchema = z.object({
       stance: z.enum(["crouch", "air"]).optional().catch(undefined),
       /** The part type this person wears, by id: never its shape. A reader whose model has no such type draws its own default. */
       avatar: z.string().min(1).max(200).optional().catch(undefined),
-      action: walkInteractionSchema.optional(),
+      action: walkInteractionSchema.refine((a) => a.elapsedMs === undefined).optional(),
       /** "Look at this", sent once. An older server or page drops it and shows nothing. */
       point: walkPointSchema.optional().catch(undefined),
       /** One that is too long or can't be read costs the round's update, never the position. */
       round: walkRoundSchema.optional().catch(undefined),
+      /** Sent as a hand takes another hold, and now and then while they hang there; null once they are off. */
+      climb: walkClimbSchema.nullable().optional().catch(undefined),
+      /** Said in every pose while they hold the viewer up, so a pose without it closes theirs. An older server or page drops it and shows nothing. */
+      inside: walkInsideSchema.optional().catch(undefined),
       /** Where everything used so far stands, sent when someone joins. A driver sends the one thing they drive each time. */
       states: z.array(walkStateSchema).max(MAX_WALK_STATES).optional(),
+      /** Independent, already accepted actions for a late arrival. */
+      /** Every capable pose says so, even when there is no history to send. Absent means use ordinary Walk. */
+      orderedWalk: z.literal(true).optional().catch(undefined),
+      history: z.array(walkInteractionSchema.refine((a) => a.order !== undefined)).max(MAX_WALK_HISTORY).optional().catch(undefined),
+      historyPage: historyPageSchema.optional().catch(undefined),
+      historyRequest: z.literal(true).optional().catch(undefined),
     }).optional() }),
     z.object({
       kind: z.literal("dragging_tap"),
@@ -149,6 +194,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("presence"), presence: presenceSchema }),
   /** The meeting on this model (meetings/protocol.ts): never persisted, never a model edit. */
   meetingClientMessageSchema,
+  /** An assistant hearing what its person asked for in a meeting (meetings/ask-agent.ts). */
+  ...askClientMessageSchemas,
   /** What this session measured (regional sessions); the server logs it and shows totals on /metrics. */
   z.object({ type: z.literal("report"), report: z.lazy(() => sessionReportSchema) }),
   /** Schedule subscriptions and cell holds (schedules/protocol.ts). */
@@ -218,7 +265,7 @@ export type ServerMessage =
   /** `protocol`: what this server stores and forwards (absent from servers before round 5: version 1, no features). */
   /** `branch`: present when this session is on a branch (servers advertising `branches:sessions`). */
   /** `actor`: when the server canonicalized the connection's actor (e.g. an agent key), clients adopt it for edits and undo. */
-  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean; readonly canManage?: boolean; readonly actor?: import("@permitzip/bim-kernel").Actor }
+  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly copyGeneration?: string; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean; readonly canManage?: boolean; readonly actor?: import("@permitzip/bim-kernel").Actor }
   | { readonly type: "model_access"; readonly canWrite: boolean; readonly canManage?: boolean }
   /** `durable`: the server's durable revision when this was sent (may be below this changeset's). */
   | { readonly type: "changeset"; readonly changeset: import("@permitzip/bim-kernel").Changeset; readonly durable?: number }
@@ -266,7 +313,8 @@ export type ServerMessage =
   /** Round 11 W11: answers to the lineage messages. */
   | LineageServerMessage
   /** The meeting on this model (servers advertising `presence:meetings`, to people whose page reads it). */
-  | MeetingServerMessage;
+  | MeetingServerMessage
+  | AskServerMessage;
 
 export type UnsavedReason = "storage_unavailable" | "not_owner";
 

@@ -294,7 +294,7 @@ export default defineScript({ kind: "layout", reads: { levels: true, kinds: ["vi
 
   it("gives a client's 60 s room to spare, and leaves the server its memory", () => {
     expect(VIEW_RENDER_LIMITS.timeoutMs).toBeLessThanOrEqual(30_000);
-    // The hosted app's machine has 8 GB and gives its own heap 3 GB (apps/mutinybim-web/fly.toml).
+    // The hosted app's machine has 8 GB and gives its own heap 4.5 GB at most (apps/mutinybim-web/fly.toml).
     expect(VIEW_RENDER_LIMITS.maxRunning * VIEW_RENDER_LIMITS.memoryMb).toBeLessThanOrEqual(4096);
   });
 });

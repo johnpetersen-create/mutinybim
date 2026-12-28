@@ -1,10 +1,10 @@
 import type { Mat4Tuple, Vec3Tuple } from "@permitzip/bim-geometry";
-import { paramValue, resolveDim, type PartTypeDefinition } from "../parts";
+import { localBounds, paramValue, resolveDim, resolveGeometry, type PartTypeDefinition } from "../parts";
 import type { ParamValue } from "../types";
 import { partBodyPoses, partPieces, type PartPiece } from "./engine";
-import { gripAlong, gripFromShape, gripStill, type GripBox } from "./grip-shape";
+import { gripAlong, gripFromShape, gripsToCarry, gripStill, hangsFrom, type CarryShape, type GripBox } from "./grip-shape";
 import type { PartGrip } from "./grips";
-import type { PartInteraction } from "./interactions";
+import { CARRY_TRIGGER, partInteractions, type PartInteraction } from "./interactions";
 import { applyMat4, mulMat4 } from "./mat4";
 import { useStep, useValues } from "./play";
 
@@ -107,4 +107,91 @@ function stillGrip(
   const back = undo(body.transform);
   const inBody = applyMat4(back, near);
   return { body: body.id, grip: grip && at ? { ...grip, at: gripAlong(grip, piece, inBody, at) } : gripStill({ piece, eye: applyMat4(back, eye), near: inBody }) };
+}
+
+type Point = [number, number, number];
+
+/** Somebody who takes a part along. */
+export interface CarryReach extends Omit<CarryShape, "pieces"> {
+  /** Which way is up and which way they face, in the part's own frame: as it lies, or as it goes along. */
+  readonly up: Vec3Tuple;
+  readonly ahead: Vec3Tuple;
+  /** Its boxes in that frame, for a part whose type has none of its own. */
+  readonly drawn?: readonly GripBox[];
+}
+
+/** What each hand has of a part somebody takes along, in the part's own frame. */
+export interface CarryGrips {
+  readonly left: PartGrip | null;
+  readonly right: PartGrip | null;
+  /** One hand has all of it, so it goes at that side of them and not in front. */
+  readonly beside: boolean;
+  /** The way of its own that goes ahead of them, so they hold it square. */
+  readonly ahead: Vec3Tuple;
+  /** The box round all of it. */
+  readonly box: GripBox;
+}
+
+const along = (axis: number, sign: number): Vec3Tuple => [axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0];
+/** The way of its own nearest to one, square to another. */
+function nearestAxis(to: Vec3Tuple, square?: Vec3Tuple): Vec3Tuple {
+  const best = [0, 1, 2].reduce((b, axis) => (square && square[axis] !== 0 ? b : b < 0 || Math.abs(to[axis] ?? 0) > Math.abs(to[b] ?? 0) + 1e-6 ? axis : b), -1);
+  return along(best, (to[best] ?? 0) < 0 ? -1 : 1);
+}
+
+/**
+ * How a person takes a part along: as its type says (up to two interactions
+ * set off by carrying it, each with a grip; one alone is the right hand's), or
+ * else as its shape suggests. No solid is built for it. Null with nothing to hold.
+ */
+export function carryGrips(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, { up: upward, ahead: facing, drawn = [], both, along: spots }: CarryReach): CarryGrips | null {
+  const up = nearestAxis(upward), ahead = nearestAxis(facing, up);
+  const right: Vec3Tuple = [ahead[1] * up[2] - ahead[2] * up[1], ahead[2] * up[0] - ahead[0] * up[2], ahead[0] * up[1] - ahead[1] * up[0]];
+  const toThem: Mat4Tuple = [right[0], ahead[0], up[0], 0, right[1], ahead[1], up[1], 0, right[2], ahead[2], up[2], 0, 0, 0, 0, 1];
+  const back = undo(toThem);
+  const own = def.model
+    ? partPieces(def, values).flatMap(({ transform, drawnBounds }) => drawnBounds.map((box) => boxAt(transform, box)))
+    : resolveGeometry(def, values).map((solid) => localBounds([solid]));
+  const pieces = (own.length > 0 ? own : drawn).map((box) => boxAt(toThem, box));
+  const [first] = pieces;
+  if (!first) return null;
+  const whole = pieces.reduce<GripBox>((box, { min, max }) => ({
+    min: [Math.min(box.min[0], min[0]), Math.min(box.min[1], min[1]), Math.min(box.min[2], min[2])], max: [Math.max(box.max[0], max[0]), Math.max(box.max[1], max[1]), Math.max(box.max[2], max[2])],
+  }), first);
+  const said = partInteractions(def).flatMap(({ trigger, grip }) => {
+    if (trigger !== CARRY_TRIGGER || !grip) return [];
+    const at: Point = [resolveDim(def, values, grip.at[0]), resolveDim(def, values, grip.at[1]), resolveDim(def, values, grip.at[2])];
+    const thick = grip.thicknessMm === undefined ? {} : { thicknessMm: resolveDim(def, values, grip.thicknessMm) };
+    return [{ ...grip, at, ...thick, ...(grip.depthMm === undefined ? {} : { depthMm: resolveDim(def, values, grip.depthMm) }) }];
+  });
+  const [one, two] = said;
+  const box = boxAt(back, whole);
+  const side = (at: Vec3Tuple) => applyMat4(toThem, at)[0];
+  // A handle that runs across them is turned to run the way they go.
+  const lengthwise = (grip: PartGrip) => { const way = grip.along && nearestAxis(grip.along); return way && right.some((n, i) => n !== 0 && way[i] !== 0) ? right : ahead; };
+  if (one) {
+    if (two) return side(one.at) <= side(two.at) ? { left: one, right: two, beside: false, ahead, box } : { left: two, right: one, beside: false, ahead, box };
+    const hangs = !both && hangsFrom(whole, applyMat4(toThem, one.at));
+    return { left: null, right: one, beside: hangs || whole.max.every((n, i) => n - (whole.min[i] ?? 0) <= 160), ahead: hangs ? lengthwise(one) : ahead, box };
+  }
+  const held = gripsToCarry({ pieces, ...(both ? { both } : {}), ...(spots ? { along: spots } : {}) });
+  if (!held) return null;
+  const inPart = (grip: PartGrip | null): PartGrip | null => {
+    if (!grip) return null;
+    const turned = (v: Vec3Tuple): Point => { const [a, b, c] = applyMat4(back, v); return [a, b, c]; }, [x, y, z] = grip.at;
+    return { ...grip, at: typeof x === "number" && typeof y === "number" && typeof z === "number" ? turned([x, y, z]) : grip.at, out: turned(grip.out), ...(grip.along ? { along: turned(grip.along) } : {}), ...(grip.free ? { free: turned(grip.free) } : {}) };
+  };
+  const taken = { left: inPart(held.left), right: inPart(held.right) };
+  return { ...taken, beside: held.beside, ahead: held.beside && !spots && taken.right?.kind === "bar" ? lengthwise(taken.right) : ahead, box };
+}
+
+/** The box round a moved box, square to the axes. */
+function boxAt(m: Mat4Tuple, { min, max }: GripBox): GripBox {
+  const from: Point = [m[12], m[13], m[14]], to: Point = [m[12], m[13], m[14]];
+  for (const row of [0, 1, 2] as const) for (const axis of [0, 1, 2] as const) {
+    const a = (m[axis * 4 + row] ?? 0) * min[axis], b = (m[axis * 4 + row] ?? 0) * max[axis];
+    from[row] += Math.min(a, b);
+    to[row] += Math.max(a, b);
+  }
+  return { min: from, max: to };
 }

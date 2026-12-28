@@ -58,6 +58,7 @@ describe("c8 reader source", () => {
     const p = priceTakeoff(model, source.id, "co-a", { sources: [source] });
     expect(p.total).toEqual({ minor: 45 * 4_250 + 30 * 5_000, currency: "USD" });
     expect(p.source.party.id).toBe("co-a");
+    expect(p.rateSnapshot).toMatch(/^sha384:[0-9a-f]{96}$/);
     expect(p.noRate).toEqual([]);
   });
 

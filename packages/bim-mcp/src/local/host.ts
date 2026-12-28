@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { RUNNER_CONTRACT, type ScriptRunner } from "@permitzip/bim-script";
+import type { OfferedFigures } from "@permitzip/bim-script/offered-figures";
 import { autoApproval, elicitationApproval, type ApprovalGate } from "../approvals";
 import { createActiveBranchStore, sessionBranchActions, type BranchActions } from "../branches";
 import type { BimToolHost, ScriptAnalysisRunner, ScriptRunnerAvailability, ScriptRunnerHost } from "../host";
+import { demoPointCloudLinks, localPointClouds, type LocalPointCloudLink } from "./point-clouds";
 import { MemoryScriptLibrary } from "./library";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, type EnergyPlusAnalysisHandlerConfig } from "../scripts/analysis-runner";
 import { MemoryScriptPreviewStore } from "../scripts/previews";
@@ -57,6 +59,13 @@ export interface LocalHostOptions {
   readonly thermalWorker?: EnergyPlusAnalysisHandlerConfig;
   /** Optional linked IFC/architectural surface provider for `bim_model_summary` and `ctx.model.linked*`. */
   readonly linkedSurfaces?: BimToolHost["linkedSurfaces"];
+  /** Figures scripts may place by name. The model server must bring their files (`InMemoryModelServerOptions.bringFiles`, or its own). */
+  readonly figures?: OfferedFigures;
+  /**
+   * Point clouds linked to the models served here, for `reads.pointClouds` (#2272). Default: the local demo's
+   * synthetic Showcase scan (`demoPointCloudLinks`), offered to every model. Set a project and model target for each custom scan.
+   */
+  readonly pointClouds?: readonly LocalPointCloudLink[];
 }
 
 export const LOCAL_RUNS_WHERE = "in a fresh process on this computer only (network access possible, 1 GB memory, 30 s, 2 MB output)";
@@ -82,8 +91,12 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
   const models = localModelAccess(access);
   const library = new MemoryScriptLibrary(person);
   const kept = new MemoryScriptPreviewStore();
-  const ownedRunner = options.runner ? null : new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
-  const runner = options.runner ?? ownedRunner!;
+  let runner = options.runner;
+  let ownedRunner: LocalScriptRunner | undefined;
+  if (!runner) {
+    ownedRunner = new LocalScriptRunner({ repoRoot: options.repoRoot, limits: RUNNER_CONTRACT });
+    runner = ownedRunner;
+  }
   let unwatchServer: (() => void) | undefined;
   const dispose = () => {
     unwatchServer?.();
@@ -112,6 +125,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     runner: () => runnerHost,
     scope: (_extra, projectId) => ({ conversationId: runId, projectId }),
     library: async () => library.forCaller(!options.readOnly),
+    offeredPartTypes: async (_extra, patterns, has) => options.figures ? options.figures.partTypes(patterns, has) : { partTypes: {} },
     author: (_extra, callerId) => ({ provider: "mutinybim-local", subject: `agent:${runId}`, kind: "agent", onBehalfOf: { provider: "mutinybim-local", subject: callerId, kind: "person" } }),
     async authorize() {
       return scriptsOff ? { ok: false, reason: SCRIPTS_DISABLED } : { ok: true };
@@ -133,6 +147,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     branches: options.branches ?? sessionBranchActions(activeBranches),
     ...(options.readOnly ? { branchWriteRefusal: READ_ONLY_REFUSAL } : {}),
     ...(options.linkedSurfaces ? { linkedSurfaces: options.linkedSurfaces } : {}),
+    pointClouds: localPointClouds(options.pointClouds ?? demoPointCloudLinks(options.repoRoot)),
     dispose,
     ...(allowPrivateNotes
       ? {

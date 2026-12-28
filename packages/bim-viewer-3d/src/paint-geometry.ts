@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { MaterialTextureMaps } from "@permitzip/bim-kernel";
+import { laidWhole, type MaterialTextureMaps } from "@permitzip/bim-kernel";
 import { MM } from "./coords";
 import { laidUVs, paintUVs, type PaintSurface } from "./paint-uvs";
 
@@ -20,8 +20,8 @@ function surfaceOf(geometry: THREE.BufferGeometry, toPart: THREE.Matrix4 | undef
 
 /**
  * The geometry with a painting's `textures` laid on it, for a material from
- * `buildPbrMaterial`. "repeat" is read from `uv` at real size, "once" from
- * `uv1` over each side. A geometry that brings its own keeps them: a surface
+ * `buildPbrMaterial`. "repeat" is read from `uv` at real size, "once" and "wrap"
+ * from `uv1` over each side. A geometry that brings its own keeps them: a surface
  * that already knows how it unrolls does so better than its sides can say.
  *
  * `drawn` is the body or bodies it joins, before any joint or mount moved
@@ -30,7 +30,7 @@ function surfaceOf(geometry: THREE.BufferGeometry, toPart: THREE.Matrix4 | undef
  */
 export function paintedGeometry(geometry: THREE.BufferGeometry, textures: MaterialTextureMaps | undefined, drawn?: readonly PaintSurface[], toPart?: THREE.Matrix4): THREE.BufferGeometry {
   if (!textures?.paint) return geometry;
-  const once = textures.fit === "once";
+  const once = laidWhole(textures.fit);
   if (geometry.hasAttribute(once ? "uv1" : "uv")) return geometry;
   const corners = geometry.index?.count ?? geometry.getAttribute("position").count;
   const kept = drawn && drawn.reduce((n, piece) => n + piece.indices.length, 0) === corners;

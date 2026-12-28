@@ -1789,6 +1789,15 @@
       "p95": 40,
       "status": "pending"
     },
+    "design_metrics.one_edit.250k": {
+      "label": "Design metrics (area by use and level, counts) carried after one floor grows on a 250,050-element model",
+      "unit": "ms",
+      "scope": "in-process",
+      "cache": "warm",
+      "p50": 5,
+      "p95": 10,
+      "status": "pending"
+    },
     "qto.one_edit.250k": {
       "label": "Quantities carried after one wall moves on a 250,370-element model",
       "unit": "ms",

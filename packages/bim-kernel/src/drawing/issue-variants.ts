@@ -55,8 +55,8 @@ function text(s: unknown, what: string): string {
   return word(s) ? s : fail(`Enter ${what} as one line of public text.`);
 }
 
-function xy(p: Vec2): Vec2 {
-  if (!finite(p?.x) || !finite(p?.y)) fail("A selected drawing point is not readable.");
+function xy(p: Vec2 | undefined): Vec2 {
+  if (!p || !finite(p.x) || !finite(p.y)) return fail("A selected drawing point is not readable.");
   return { x: p.x, y: p.y };
 }
 
@@ -77,12 +77,12 @@ function meta(id: string) {
 }
 
 function plainNote(source: DrawingItem, id: string, owner: Sheet, paper: Vec2, right: number): DrawingItem {
-  const box = source.note?.box;
-  if (source.shape !== "text" || !source.note || !box || source.note.space !== "paper" || source.note.leader || source.note.leaders?.length || source.note.mask ||
+  const note = source.note;
+  const box = note?.box;
+  if (source.shape !== "text" || !note || !box || note.space !== "paper" || note.leader || note.leaders?.length || note.mask ||
       (box.rotation ?? 0) !== 0 || !finite(box.width) || box.width <= 0 ||
-      (box.height !== null && (!finite(box.height) || box.height <= 0))) fail("Selected notes must be static, unrotated paper text without leaders.");
-  const note = source.note!;
-  const anchor = xy(source.points[0]!);
+      (box.height !== null && (!finite(box.height) || box.height <= 0))) return fail("Selected notes must be static, unrotated paper text without leaders.");
+  const anchor = xy(source.points[0]);
   if (anchor.x < 12.7 || anchor.y < 12.7 || anchor.x + note.box.width > right || anchor.y >= paper.y - 12.7) {
     fail("A selected note starts outside its printable sheet area.");
   }

@@ -14,6 +14,7 @@ import {
   isKind,
   planCommit,
   TEXT_WIDTH_PER_CHAR,
+  viewFrameSource,
   viewWindowIn,
   type BimElement,
   type Changeset,
@@ -70,6 +71,20 @@ function edges(m: ModelState, vpId: string): { left: number; right: number; top:
   const f = frameForViewport(m, vp, el(m, vp.viewId, "view"));
   return { left: f.center.x - f.size.x / 2, right: f.center.x + f.size.x / 2, top: f.center.y - f.size.y / 2, bottom: f.center.y + f.size.y / 2 };
 }
+
+test("frame dependencies follow the data used by the drawing window", () => {
+  expect(viewFrameSource({ viewType: "floor_plan" })).toBe("view");
+  expect(viewFrameSource({ viewType: "elevation", props: { cropView: false } })).toBe("model");
+  expect(viewFrameSource({ viewType: "detail", props: { cropView: false } })).toBe("drawing_items");
+  expect(viewFrameSource({ viewType: "schedule" })).toBe("model");
+  expect(viewFrameSource({ viewType: "chart" })).toBe("view");
+  expect(viewFrameSource({ viewType: "profile" })).toBe("view");
+  const m = commit(createDemoModel(), { type: "create_view", viewId: "camera", name: "3D", viewType: "three_d" }).model;
+  const view = el(m, "camera", "view");
+  if (!view.props?.camera3d || !view.props.cropBox3d) throw new Error("Expected a boxed camera");
+  expect(viewFrameSource(view)).toBe("view");
+  expect(viewFrameSource({ viewType: "three_d", props: { camera3d: view.props.camera3d } })).toBe("model");
+});
 
 describe("set_view_crop", () => {
   test("dragging the crop's east edge widens the viewport on the sheet; the west edge stays put on paper", () => {

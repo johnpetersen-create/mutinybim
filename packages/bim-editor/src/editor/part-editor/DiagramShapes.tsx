@@ -90,8 +90,7 @@ function Conditions({when, change}: {when?: SchematicCondition; change: (v?: Sch
       {when && <>
         <PickField label="Parameter enabled" options={['Either','Yes','No']} value={when.truthy === undefined ? 'Either' : when.truthy ? 'Yes' : 'No'}
           change={v => change({...when,truthy:v === 'Either' ? undefined : v === 'Yes'})}/>
-        {(['equals','notEquals','in'] as const).map((k,i) => {
-          const name = ['Equals','Does not equal','One of'][i]!
+        {([['equals','Equals'],['notEquals','Does not equal'],['in','One of']] as const).map(([k,name]) => {
           const v = when[k]
           return <div key={k} className="flex flex-col gap-1">
             <label className="flex items-center gap-1.5"><Checkbox aria-label={name} checked={v !== undefined}

@@ -4,7 +4,8 @@ import { unitSystemOf } from "../display-units";
 import { finish, refuse, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { GLOBAL_PARTITION } from "../partition";
-import { partTypeDefinitionSchema, partTypeIssues, retiredInstanceParams, type PartTypeDefinition } from "../parts";
+import { checkParamValue, partTypeDefinitionSchema, partTypeIssues, retiredInstanceParams, type PartTypeDefinition } from "../parts";
+import { linkPortRules } from "../connections/model";
 import { strandedPartRun } from "./reload-impact";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type ElementId, type ModelState, type PartTypeElement } from "../types";
@@ -25,7 +26,7 @@ export const partModelCommandSchemas = [
     type: z.literal("save_part_types"),
     /** What the save does, in words, for the approval card and history. */
     label: z.string().trim().min(1).max(160).optional(),
-    /** When updating an existing part type, keep existing `instanceParams` omitted by the replacement definition. */
+    /** Keep omitted instance parameters and carry shared values onto existing units when a parameter becomes per-unit. */
     preserveInstanceParams: z.boolean().optional(),
     /** Explicitly remove retired instance parameters and their stored values from placed parts in this undoable change. */
     allowDropInstanceParams: z.boolean().optional(),
@@ -58,12 +59,27 @@ function mergePreservedInstanceParams(
   return { ...replacement, instanceParams: [...replacement.instanceParams, ...kept] };
 }
 
+/** Carry stored type values only to existing placements, never to future
+ * ones. Resolve each move once per type, alongside retired parameters. */
+function instanceTransfers(before: PartTypeDefinition, after: PartTypeDefinition) {
+  return after.instanceParams.flatMap((param) => {
+    const value = before.typeValues[param.name];
+    if (value === undefined || value === "") return [];
+    const source = before.typeParams.find((p) => p.name === param.name);
+    if (!source) return [];
+    const problem = param.formula || source.kind !== param.kind || source.unit !== param.unit
+      ? "the new parameter has a different kind, unit or formula"
+      : checkParamValue(param, value);
+    return [{ name: param.name, value, problem }];
+  });
+}
+
 function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteResult {
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
   const touched: ElementId[] = [];
   const seen = new Set<string>();
-  const replaced = new Map<string, { before: PartTypeDefinition; after: PartTypeDefinition; retired: ReadonlySet<string> }>();
+  const replaced = new Map<string, { before: PartTypeDefinition; after: PartTypeDefinition; retired: ReadonlySet<string>; transfers: ReturnType<typeof instanceTransfers> }>();
   let created = 0;
   for (const { typeId, definition: rawDefinition } of command.types) {
     const id = asElementId(typeId);
@@ -79,7 +95,11 @@ function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteRes
     if (first) refuse("invalid_value", `${definition.typeName}: ${first.message}`, [id]);
     if (existingType) {
       if (canonicalJson(existingType.definition) === canonicalJson(definition)) continue;
-      replaced.set(typeId, { before: existingType.definition, after: definition, retired: retiredInstanceParams(existingType.definition, definition) });
+      const before = existingType.definition;
+      replaced.set(typeId, {
+        before, after: definition, retired: retiredInstanceParams(before, definition),
+        transfers: command.preserveInstanceParams ? instanceTransfers(before, definition) : [],
+      });
       working[id] = { ...existingType, definition };
     } else {
       const type: PartTypeElement = { id, kind: "part_type", version: 0, authoredRev: {}, partition: GLOBAL_PARTITION, definition };
@@ -92,6 +112,7 @@ function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteRes
   let affected = 0;
   let removedValues = 0;
   if (replaced.size > 0) {
+    const linked = new Set<ElementId>();
     const droppedByType = new Map<string, { readonly names: Set<string>; readonly partIds: ElementId[] }>();
     for (const part of elementsOfKind(model.elements, "part")) {
       const change = replaced.get(part.typeId);
@@ -100,14 +121,21 @@ function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteRes
       affected++;
       const why = strandedPartRun(part, change.before, change.after);
       if (why) refuse("has_dependents", `Nothing saved: ${why.reason}. Disconnect the run or keep that connector where it is.`, [part.id, asElementId(part.typeId)]);
-      if (!change.retired.size) continue;
-      const dropped = Object.keys(part.values).filter((name) => change.retired.has(name));
-      if (!dropped.length) continue;
-      if (command.allowDropInstanceParams) {
+      for (const id of part.feeds ?? []) linked.add(id);
+      for (const id of Object.values(part.served ?? {})) linked.add(id);
+      if (!change.retired.size && !change.transfers.length) continue;
+      const dropped = change.retired.size ? Object.keys(part.values).filter((name) => change.retired.has(name)) : [];
+      const transfers = change.transfers.filter(({ name }) => !Object.hasOwn(part.values, name));
+      if (!dropped.length && !transfers.length) continue;
+      if (!dropped.length || command.allowDropInstanceParams) {
         // Write only the affected placements so validation, locks, replicas
         // and undo see the same atomic edit as the library definition.
         const values = { ...part.values };
         for (const name of dropped) delete values[name];
+        for (const { name, value, problem } of transfers) {
+          if (problem) refuse("invalid_value", `Nothing saved: cannot keep ${name} on ${part.id} because ${problem}. Keep the type parameter or use a compatible instance parameter.`, [part.id, asElementId(part.typeId)]);
+          values[name] = value;
+        }
         working[part.id] = { ...part, values };
         touched.push(part.id);
         removedValues += dropped.length;
@@ -120,6 +148,31 @@ function savePartTypes(model: ModelState, command: PartModelCommand): ExecuteRes
       }
       for (const name of dropped) entry.names.add(name);
       entry.partIds.push(part.id);
+    }
+    // Check each affected logical link once, after staging all definitions and instance values.
+    // A planned part can have a served connector or feed without any physical run.
+    for (const id of linked) {
+      const link = reader.find(id);
+      if (link?.kind !== "service_link") continue;
+      const source = reader.find(link.source.elementId);
+      if (source?.kind !== "part") continue;
+      reader.find(source.typeId);
+      const prior = linkPortRules(model.elements, link);
+      const next = linkPortRules(working, link);
+      if (prior && next?.service !== prior.service) {
+        refuse("has_dependents", `Nothing saved: ${source.mark || source.id} cannot supply ${prior.service} at ${link.source.port}. Disconnect it first.`, [source.id, link.id]);
+      }
+      if (!next) continue;
+      if (next.refusal) refuse("has_dependents", next.refusal, [source.id, link.id]);
+      for (const { elementId, connector } of link.members) {
+        const member = working[elementId];
+        if (member?.kind !== "part" || (!replaced.has(source.typeId) && !replaced.has(member.typeId))) continue;
+        reader.get(elementId);
+        reader.find(member.typeId);
+        if (!next.connectors(member).includes(connector)) {
+          refuse("has_dependents", `Nothing saved: ${member.mark || member.id} cannot receive ${next.service} at ${connector}. Disconnect it first.`, [member.id, link.id]);
+        }
+      }
     }
     for (const [typeId, { names, partIds }] of droppedByType) {
       const sorted = [...names].sort();

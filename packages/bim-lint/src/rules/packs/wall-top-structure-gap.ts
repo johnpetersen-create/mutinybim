@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  elementMarkText, lengthText, organizationOf, phaseCoversOverlap, slabCutKinds, surfaceFaceKinds, surfaceFaceRow, unitSystemOf, wallHeadStations,
-  type BimElement, type UnitSystem, type Wall, type WallHeadStation,
+  clipPolygonToConvex, elementMarkText, lengthText, organizationOf, phaseCoversOverlap, slabCutKinds, surfaceFaceKinds, surfaceFaceRow, uncoveredStretches, unitSystemOf, wallHeadMaterial, wallHeadStations,
+  type BimElement, type Stretch, type UnitSystem, type Wall, type WallHeadStation,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { verticalSpan, type Aabb } from "../../geometry/convex";
+import { penetration, planarHull, pointsInBand, prismConvex, verticalSpan, type Aabb } from "../../geometry/convex";
 import { clip, feet } from "../format";
 import type { LintElementKind, RuleContext, RuleDef } from "../registry";
 import { finePositiveLength, ROUND_OFF_MM } from "./junction-measurements";
@@ -12,13 +12,16 @@ import { finePositiveLength, ROUND_OFF_MM } from "./junction-measurements";
 export const WALL_TOP_STRUCTURE_GAP = "wall-top-structure-gap";
 
 const MM_PER_IN = 25.4;
+/** A gap between joists up to 4 ft apart is expected. This is a coordination check, not a span rating. */
+const REST_REACH_MM = 610;
 
 function reads(): readonly LintElementKind[] {
   const set = activePackSet();
   return set.memo("lint.wall-top-structure-gap.reads", () => {
     const faced = surfaceFaceKinds(set).filter((kind) => surfaceFaceRow(kind, set)?.role !== "ceiling");
     // Faced kinds supply the slabs and roofs over a wall; beams and tees hang between; cutters change slab material.
-    return [...new Set(["level", "organization", "beam", ...faced, ...slabCutKinds()])] as LintElementKind[];
+    // An add-on's framing set is a component that draws its joists.
+    return [...new Set(["level", "organization", "beam", "component", "part", "part_type", ...faced, ...slabCutKinds()])] as LintElementKind[];
   });
 }
 
@@ -67,12 +70,71 @@ function underMember(ctx: RuleContext, wall: Wall, station: WallHeadStation): bo
   return false;
 }
 
+/**
+ * Framing that rests on the wall top beside the station and reaches the
+ * structure: a bearing wall stops at the joists it carries. The space between
+ * two joists is not a gap, and a joist that only passes over, or stops short of
+ * the slab, holds nothing up. Any structural body counts, whichever add-on draws it.
+ */
+function gapBesideFraming(ctx: RuleContext, wall: Wall, station: WallHeadStation, fitMm: number): WallHeadStation | null {
+  const low = station.wallTopMm;
+  const high = station.structure.elevationMm;
+  const length = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+  const ux = (wall.end.x - wall.start.x) / length;
+  const uy = (wall.end.y - wall.start.y) / length;
+  // A joist near the middle doesn't prove that the ends of this interval are covered.
+  const [start, end] = station.intervalMm;
+  const from = Math.max(0, start - REST_REACH_MM);
+  const to = Math.min(length, end + REST_REACH_MM);
+  const covered: Stretch[] = [];
+  const side = wall.thickness / 2;
+  const at = (along: number, across: number) => ({ x: wall.start.x + ux * along - uy * across, y: wall.start.y + uy * along + ux * across });
+  const stretch = [at(from, -side), at(to, -side), at(to, side), at(from, side)];
+  // Penetration must exceed round-off. Include contact at the exact fit
+  // limit, even when the project sets zero allowance.
+  const probeDepth = fitMm + 2 * ROUND_OFF_MM;
+  const seat = prismConvex(stretch, low, low + probeDepth);
+  const underside = prismConvex(stretch, high - probeDepth, high);
+  const box: Aabb = {
+    min: { x: Math.min(...stretch.map((p) => p.x)), y: Math.min(...stretch.map((p) => p.y)), z: low },
+    max: { x: Math.max(...stretch.map((p) => p.x)), y: Math.max(...stretch.map((p) => p.y)), z: high },
+  };
+  for (const body of ctx.bodiesNear(box)) {
+    if (body.elementId === null ? body.linkedKind !== "beam" : body.kind !== "structure" || body.elementId === station.structure.element.id) continue;
+    const member = body.elementId === null ? null : ctx.model.elements[body.elementId];
+    if (member === undefined || (member && !phaseCoversOverlap(organizationOf(ctx.model), member, wall, station.structure.element))) continue;
+    for (const piece of body.pieces()) {
+      if (!(penetration(piece, seat) > ROUND_OFF_MM && penetration(piece, underside) > ROUND_OFF_MM)) continue;
+      // A column running below the wall top stands beside it. Judge an inclined
+      // joist where it crosses the wall, regardless of its remote end heights.
+      const bearing = pointsInBand(piece, (p) => (p.y - wall.start.y) * ux - (p.x - wall.start.x) * uy, side, ROUND_OFF_MM);
+      if (bearing.some((p) => p.z < low - fitMm - ROUND_OFF_MM)) continue;
+      // Clip before projecting: a skew joist may extend far beyond its actual bearing on the wall.
+      const contact = clipPolygonToConvex(planarHull(bearing), stretch);
+      if (contact.length < 3) continue;
+      const along = contact.map((p) => (p.x - wall.start.x) * ux + (p.y - wall.start.y) * uy);
+      covered.push([Math.min(...along) - REST_REACH_MM, Math.max(...along) + REST_REACH_MM]);
+    }
+  }
+  if (!covered.length) return station;
+  for (const [a, b] of uncoveredStretches([[start, end]], covered, ROUND_OFF_MM)) {
+    if (a <= station.stationMm && station.stationMm <= b) return station;
+    for (const [lo, hi] of wallHeadMaterial(ctx.model.elements, wall, station.structure.element, station, [a, b])) {
+      const [atGap] = wallHeadStations(ctx.model, wall, (lo + hi) / 2);
+      if (atGap && atGap.structure.element.id === station.structure.element.id &&
+          Math.abs(atGap.wallTopMm - low) <= ROUND_OFF_MM && !underMember(ctx, wall, atGap)) return atGap;
+    }
+  }
+  return null;
+}
+
 /** An unbound wall top short of the structure over it. A top attached to a surface is wall-top-slab-clearance's and wall-junction-clearance's. */
 export const wallTopStructureGapRule: RuleDef = {
   id: WALL_TOP_STRUCTURE_GAP,
   title: "A wall top stops short of the slab or flat roof over it",
   version: 1,
   pack: "coordination",
+  constructability: "gap at structure",
   severity: "warning",
   scope: "element",
   kinds: ["wall"],
@@ -99,7 +161,8 @@ export const wallTopStructureGapRule: RuleDef = {
       if (!station.structureFlat || station.gapMm <= minMm + ROUND_OFF_MM || station.gapMm > maxMm + ROUND_OFF_MM) continue;
       if (worst && station.gapMm <= worst.gapMm) continue;
       if (underMember(ctx, wall, station)) continue;
-      worst = station;
+      const gap = gapBesideFraming(ctx, wall, station, minMm);
+      if (gap) worst = gap;
     }
     if (!worst) return;
     const units = unitSystemOf(ctx.model);

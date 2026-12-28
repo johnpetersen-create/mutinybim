@@ -1,4 +1,4 @@
-import type { Command, CommandError, CommandRequest } from "@permitzip/bim-kernel";
+import { canonicalJson, type Command, type CommandError, type CommandRequest } from "@permitzip/bim-kernel";
 import type { CommitOutcome } from "../store";
 import type { ScheduleChannel } from "../client";
 import { applyRowPatch } from "@permitzip/bim-kernel/schedules";
@@ -36,6 +36,8 @@ export interface CellEdit extends CellRef {
 }
 
 export interface CellEditBatch {
+  /** Exact plan shown to the user. Compared locally after waiting for other editors. */
+  readonly previewKey?: string;
   readonly source: "type" | "paste" | "fill_down" | "clear";
   readonly edits: readonly CellEdit[];
 }
@@ -47,6 +49,7 @@ export interface TypeScopeImpact {
 }
 
 export interface GroupedRowImpact {
+  readonly lockedCount?: number;
   readonly rowKey: RowKey;
   readonly itemCount: number;
   readonly columnHeading: string;
@@ -56,6 +59,7 @@ export interface GroupedRowImpact {
 export type CellRefusal = CellRef & { readonly reason: string };
 
 export interface EditPreview {
+  readonly previewKey?: string;
   readonly typeScope: readonly TypeScopeImpact[];
   readonly groupedRows?: readonly GroupedRowImpact[];
   readonly refusals: readonly CellRefusal[];
@@ -104,6 +108,29 @@ export interface CellCommandPlanner {
     readonly refusals: readonly CellRefusal[];
   };
   explain?(rows: RowSet, cell: CellRef): string | null;
+}
+
+type SchedulePlan = ReturnType<CellCommandPlanner["plan"]>;
+
+/** Keep the exact commands and impact shown, even for two rows with the same
+ * unlocked count. The comparison stays local. Server locks still apply on commit. */
+function schedulePreviewKey(plan: SchedulePlan): string {
+  return canonicalJson([plan.command, plan.typeScope, plan.groupedRows ?? []]);
+}
+
+export function previewSchedulePlan(plan: SchedulePlan): EditPreview {
+  return {
+    previewKey: schedulePreviewKey(plan),
+    typeScope: plan.typeScope,
+    ...(plan.groupedRows?.length ? { groupedRows: plan.groupedRows } : {}),
+    refusals: plan.refusals,
+  };
+}
+
+export function schedulePlanChanged(batch: CellEditBatch, plan: SchedulePlan): EditOutcome | null {
+  return batch.previewKey !== undefined && batch.previewKey !== schedulePreviewKey(plan)
+    ? { ok: false, message: "The items this edit affects have changed. Review the row and try again." }
+    : null;
 }
 
 /** The parts of SyncClient a schedule connection uses. */
@@ -283,12 +310,7 @@ export class SyncScheduleConnection implements ScheduleConnection {
   private preview(sub: OpenSubscription, batch: CellEditBatch): EditPreview {
     const planner = this.options.planner;
     if (!planner || !sub.rows) return { typeScope: [], refusals: batch.edits.map((e) => refusal(e, EDITING_NOT_AVAILABLE)) };
-    const plan = planner.plan(sub.rows, batch);
-    return {
-      typeScope: plan.typeScope,
-      ...(plan.groupedRows && plan.groupedRows.length > 0 ? { groupedRows: plan.groupedRows } : {}),
-      refusals: plan.refusals,
-    };
+    return previewSchedulePlan(planner.plan(sub.rows, batch));
   }
 
   private async edit(sub: OpenSubscription, batch: CellEditBatch): Promise<EditOutcome> {
@@ -302,6 +324,8 @@ export class SyncScheduleConnection implements ScheduleConnection {
       const reasons = [...new Set(plan.refusals.map((r) => r.reason))];
       return { ok: false, message: reasons.length > 0 ? `Nothing was changed: ${reasons.join(" ")}` : "Nothing was changed." };
     }
+    const changed = schedulePlanChanged(batch, plan);
+    if (changed) return changed;
     const sent = this.client.submit(plan.command);
     if (!sent.ok) return { ok: false, message: sent.error.message };
     const outcome = await new Promise<CommitOutcome>((resolve) => this.outcomes.set(sent.request.idempotencyKey, resolve));

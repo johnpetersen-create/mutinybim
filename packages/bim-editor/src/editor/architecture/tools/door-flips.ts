@@ -26,9 +26,8 @@ export function doorFlipCommand(elements: Elements, el: BimElement, which: 'hing
     const curSwing = elementValueSource(elements, el, DOOR_SWING_KEY)?.value
     if (typeof curSwing === 'string') values[DOOR_SWING_KEY] = nextSide === -1 ? 'OUTWARD' : 'INWARD'
     const curHanding = elementValueSource(elements, el, DOOR_HANDING_KEY)?.value
-    if (typeof curHanding === 'string' && HANDING_SWING_FLIP[curHanding.toUpperCase()]) {
-      values[DOOR_HANDING_KEY] = HANDING_SWING_FLIP[curHanding.toUpperCase()]!
-    }
+    const nextHanding = typeof curHanding === 'string' ? HANDING_SWING_FLIP[curHanding.toUpperCase()] : undefined
+    if (nextHanding) values[DOOR_HANDING_KEY] = nextHanding
     return { type: 'set_element_values', elementIds: [el.id], values }
   }
   const op = resolveDoorOperation(el, elements)
@@ -36,9 +35,8 @@ export function doorFlipCommand(elements: Elements, el: BimElement, which: 'hing
   if (!flipped) return 'This door is symmetric (pair, overhead, or revolving): there is no hinge side to flip. Flip swing still changes the side it opens to.'
   const values: Record<string, ParamValue | null> = { [DOOR_OPERATION_KEY]: flipped }
   const curHanding = elementValueSource(elements, el, DOOR_HANDING_KEY)?.value
-  if (typeof curHanding === 'string' && HANDING_HINGE_FLIP[curHanding.toUpperCase()]) {
-    values[DOOR_HANDING_KEY] = HANDING_HINGE_FLIP[curHanding.toUpperCase()]!
-  }
+  const nextHanding = typeof curHanding === 'string' ? HANDING_HINGE_FLIP[curHanding.toUpperCase()] : undefined
+  if (nextHanding) values[DOOR_HANDING_KEY] = nextHanding
   return { type: 'set_element_values', elementIds: [el.id], values }
 }
 

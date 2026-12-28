@@ -82,11 +82,13 @@ export function hostedPullRequests(modelId: string, userId: string, send: typeof
   }
 }
 
-export function hostedResponsibilities(modelId: string, userId: string, send: typeof fetch = fetch): EditorResponsibilitiesPort {
+/** `reviews`: this person may review merges here. The server refuses everything below to anyone else, so their page doesn't ask. */
+export function hostedResponsibilities(modelId: string, userId: string, send: typeof fetch = fetch, reviews = true): EditorResponsibilitiesPort {
   const post = mergeTransport(modelId, userId, send)
   // Do not inherit local simulated assignments alongside real approvals.
   const unavailable = async () => jsonAnswer({ error: 'The model owner reviews these merges. Responsibility assignments are unavailable here.' }, 403)
   return {
+    ...(reviews ? {} : { unavailable: 'Only people who can edit this model can see and review its merges.' }),
     list: ({ projectId }, { signal }) => post(projectId, { action: 'responsibilities' }, signal),
     merges: ({ projectId }, { signal }) => post(projectId, { action: 'list' }, signal),
     proposeMerge: async ({ projectId, body }) => {

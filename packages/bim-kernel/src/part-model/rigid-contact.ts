@@ -23,11 +23,16 @@ function unit(v: Vec3Tuple): Vec3Tuple | null {
   const n = norm(v);
   return n > 1e-100 && Number.isFinite(n) ? [v[0] / n, v[1] / n, v[2] / n] : null;
 }
+function direction(v: Vec3Tuple): Vec3Tuple {
+  const n = unit(v);
+  if (!n) throw new Error("An axis of this contact check has no direction.");
+  return n;
+}
 const finite = (v: Vec3Tuple) => v.length === 3 && v.every(Number.isFinite);
 
 function pose(vertices: readonly Vec3Tuple[], motion: RigidContactMotion, t: number): Vec3Tuple[] {
   if (motion.kind === "slide") return vertices.map(p => [p[0] + t * motion.delta[0], p[1] + t * motion.delta[1], p[2] + t * motion.delta[2]]);
-  const axis = unit(motion.axis)!;
+  const axis = direction(motion.axis);
   const angle = motion.angleDeg * Math.PI / 180 * t, c = Math.cos(angle), s = Math.sin(angle);
   return vertices.map(p => {
     const q = sub(p, motion.origin), x = cross(axis, q), d = dot(axis, q);
@@ -35,12 +40,21 @@ function pose(vertices: readonly Vec3Tuple[], motion: RigidContactMotion, t: num
   });
 }
 
-function edgeAxes(v: readonly Vec3Tuple[]): Vec3Tuple[] {
-  return [sub(v[1]!, v[0]!), sub(v[3]!, v[0]!), sub(v[4]!, v[0]!)];
+type BoxAxes = readonly [Vec3Tuple, Vec3Tuple, Vec3Tuple];
+
+function corner(v: readonly Vec3Tuple[], i: number): Vec3Tuple {
+  const p = v[i];
+  if (!p) throw new Error("A rectangular prism needs eight corners.");
+  return p;
 }
 
-function faceAxes(edges: Vec3Tuple[]): Vec3Tuple[] {
-  return edges.map((_, i) => unit(cross(edges[(i + 1) % 3]!, edges[(i + 2) % 3]!))!);
+function edgeAxes(v: readonly Vec3Tuple[]): BoxAxes {
+  const origin = corner(v, 0);
+  return [sub(corner(v, 1), origin), sub(corner(v, 3), origin), sub(corner(v, 4), origin)];
+}
+
+function faceAxes([x, y, z]: BoxAxes): BoxAxes {
+  return [direction(cross(y, z)), direction(cross(z, x)), direction(cross(x, y))];
 }
 
 // The two rings must describe the same full-dimensional rectangular prism.
@@ -48,17 +62,15 @@ function faceAxes(edges: Vec3Tuple[]): Vec3Tuple[] {
 function boxGeometry(v: readonly Vec3Tuple[], guard: number): boolean {
   if (v.length !== 8 || !v.every(finite)) return false;
   const edges = edgeAxes(v);
-  const axes = edges.map(unit);
-  if (axes.some(a => !a) || edges.some(e => norm(e) < 32 * guard)) return false;
-  for (let i = 0; i < 3; i++) {
-    if (Math.abs(dot(axes[i]!, axes[(i + 1) % 3]!)) > 1e-8) return false;
-  }
+  const x = unit(edges[0]), y = unit(edges[1]), z = unit(edges[2]);
+  if (!x || !y || !z || edges.some(e => norm(e) < 32 * guard)) return false;
+  if (Math.abs(dot(x, y)) > 1e-8 || Math.abs(dot(y, z)) > 1e-8 || Math.abs(dot(z, x)) > 1e-8) return false;
   return [0, 1, 3, 2, 4, 5, 7, 6].every((mask, i) => {
-    const p: [number, number, number] = [...v[0]!];
-    for (let e = 0; e < 3; e++) if (mask & (1 << e)) {
-      for (const k of [0, 1, 2] as const) p[k] += edges[e]![k];
+    const p: [number, number, number] = [...corner(v, 0)];
+    for (const e of [0, 1, 2] as const) if (mask & (1 << e)) {
+      for (const k of [0, 1, 2] as const) p[k] += edges[e][k];
     }
-    return norm(sub(p, v[i]!)) < guard / 8;
+    return norm(sub(p, corner(v, i))) < guard / 8;
   });
 }
 
@@ -91,13 +103,15 @@ function interiorWitness(a: readonly Vec3Tuple[], b: readonly Vec3Tuple[], guard
   const pa = planes(a), pb = planes(b);
   const common = (p: Vec3Tuple) => [...pa, ...pb].every(({ n, lo, hi }) => dot(n, p) > lo && dot(n, p) < hi);
   function clip(v: readonly Vec3Tuple[], other: typeof pa): boolean {
-    const center = v[0]!.map((x, k) => (x + v[6]![k]!) / 2) as unknown as Vec3Tuple;
+    const near = corner(v, 0), far = corner(v, 6);
+    const center: Vec3Tuple = [(near[0] + far[0]) / 2, (near[1] + far[1]) / 2, (near[2] + far[2]) / 2];
     if (common(center)) return true;
     const shrink = 4 * guard / Math.min(...edgeAxes(v).map(norm));
-    const inside = v.map(q => q.map((x, k) => x + (center[k]! - x) * shrink) as unknown as Vec3Tuple);
+    const toward = (q: Vec3Tuple, k: 0 | 1 | 2) => q[k] + (center[k] - q[k]) * shrink;
+    const inside = v.map((q): Vec3Tuple => [toward(q, 0), toward(q, 1), toward(q, 2)]);
     for (const p of inside) if (common(p)) return true;
     for (const [i, j] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]] as const) {
-      const p = inside[i]!, d = sub(inside[j]!, p);
+      const p = corner(inside, i), d = sub(corner(inside, j), p);
       let low = 0, high = 1;
       for (const { n, lo, hi } of other) {
         const dp = dot(d, n), start = dot(p, n);
@@ -128,7 +142,7 @@ function motionScale(motion: RigidContactMotion): number {
 
 function maxSpeed(vertices: readonly Vec3Tuple[], motion: RigidContactMotion): number {
   return motion.kind === "slide" ? norm(motion.delta) :
-    Math.max(...vertices.map(p => norm(cross(sub(p, motion.origin), unit(motion.axis)!)))) * Math.abs(motion.angleDeg) * Math.PI / 180;
+    Math.max(...vertices.map(p => norm(cross(sub(p, motion.origin), direction(motion.axis))))) * Math.abs(motion.angleDeg) * Math.PI / 180;
 }
 
 /** Fixed-axis motion of an ordered rectangular prism. t runs from 0 to 1.
@@ -140,10 +154,12 @@ export function firstRigidContact(vertices: readonly Vec3Tuple[], motion: RigidC
   const unknown = (reason: string) => ({ kind: "not-checked", reason } as const);
   if (!validMotion(motion) || !vertices.every(finite)) return unknown("The motion is outside the proof range.");
   let scale = Math.max(1, ...vertices.map(norm), motionScale(motion));
+  const boxes: { readonly id: string; readonly vertices: readonly Vec3Tuple[]; readonly motion?: RigidContactMotion }[] = [];
   for (const o of obstacles) {
     if (o.vertices?.length !== 8 || !o.vertices.every(finite)) return unknown("Unresolved obstacle: " + o.id);
     if (o.motion && !validMotion(o.motion)) return unknown("Invalid obstacle motion: " + o.id);
     scale = Math.max(scale, ...o.vertices.map(norm), o.motion ? motionScale(o.motion) : 0);
+    boxes.push({ id: o.id, vertices: o.vertices, motion: o.motion });
   }
   if (!(scale <= 1e8)) return unknown("Coordinates exceed the proof range.");
   // Account for the input, pose, normalized directions and projections. Work
@@ -152,12 +168,12 @@ export function firstRigidContact(vertices: readonly Vec3Tuple[], motion: RigidC
   // The live preview stores mesh vertices in Float32. Leave room for both
   // solids' rounding, in addition to the double-precision predicate guard.
   const clearanceGuard = guard + scale * 2 ** -22;
-  if (!boxGeometry(vertices, guard) || obstacles.some(o => !boxGeometry(o.vertices!, guard))) return unknown("A solid is not a supported rectangular prism.");
+  if (!boxGeometry(vertices, guard) || boxes.some(o => !boxGeometry(o.vertices, guard))) return unknown("A solid is not a supported rectangular prism.");
   const speed = maxSpeed(vertices, motion);
   // Compare both poses at the same time. A fixed separating plane can lose
   // at most the sum of their point speeds over the interval.
-  const solids = obstacles.map(o => {
-    const v = o.vertices!;
+  const solids = boxes.map(o => {
+    const v = o.vertices;
     return {
       id: o.id, vertices: v,
       at: (t: number) => o.motion ? pose(v, o.motion, t) : v,
@@ -168,14 +184,16 @@ export function firstRigidContact(vertices: readonly Vec3Tuple[], motion: RigidC
   const stack: [number, number][] = [[0, 1]];
   let budget = 16384;
   while (stack.length && --budget > 0) {
-    const [lo, hi] = stack.pop()!;
+    const span = stack.pop();
+    if (!span) break;
+    const [lo, hi] = span;
     const mid = (lo + hi) / 2;
     const points = pose(vertices, motion, mid);
     const possible = solids.filter(o => !(separation(points, o.at(mid)) > clearanceGuard + o.speed * (hi - lo) / 2));
-    if (!possible.length) continue;
+    const hit = possible[0];
+    if (!hit) continue;
     // hi and mid are candidate witnesses, never evidence of interval clearance.
     if (hi - lo <= 1 / 16384 && possible.length === 1) {
-      const hit = possible[0]!;
       for (const t of [mid, hi]) {
         if (interiorWitness(pose(vertices, motion, t), hit.at(t), guard)) {
           return { kind: "contact-bracket", clearT: lo, contactT: t, obstacleId: hit.id };

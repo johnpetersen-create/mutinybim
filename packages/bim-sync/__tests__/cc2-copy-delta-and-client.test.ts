@@ -34,6 +34,8 @@ describe("cc2: what a review or accept back cites, and copy questions from the b
     // The two airflows, and the records sized from them.
     expect(whole.changedIds).toEqual(expect.arrayContaining(["sd-1", "sd-2"]));
     expect(whole.anchor.lineageId).toBe("main");
+    // Every changed record has a name for the screen.
+    expect(Object.keys(whole.names ?? {}).sort()).toEqual([...whole.changedIds]);
     const some = expectLineage(await averyOnDesign.ask({ type: "lineage_delta", lineageId, recordIds: ["sd-1"], atRevision: whole.headRevision }), "lineage_delta_result");
     expect(some.changedIds).toEqual(["sd-1"]);
     expect(some.deltaDigest).not.toBe(whole.deltaDigest);

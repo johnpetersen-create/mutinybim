@@ -8,7 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`use.set`](#useset): Changes what using something does while people walk through the model, on an ordinary door or any part with one thing to use. byHand: false stops people using it by hand, name is what the prompt calls it, seconds is how long it takes to move, and returnAfterSeconds sends it back by itself, as a closer does. sends names a signal that using it sends, and hears a signal it answers, so a button can open a door and a door can start a machine.
 - [`use.list`](#uselist): Everything a person walking through the model can use, or what is on one element: doors, thermostats, breakers, switches, parts with interactions, and whatever other add-ons offer.
-- [`use.play`](#useplay): Uses things in order, the way people walking would, and returns every event (what was used, moved by a signal or went back by itself, and the state it is now in) and what ended up changed.
+- [`use.play`](#useplay): Uses things in order, the way people walking would, and returns every event (what was used, moved by a signal or went back by itself, and the state it is now in) what ended up changed, and in values, by element id, every parameter of each part that moved as the steps end, worked formulas too: a latch's travel, a leaf's angle.
 - [`use.ride`](#useride): Makes one placed part go along when something else moves in a walk, or stops it. on names what it moves with, in place of what it is put on: a door, or another part with bodies that move. piece names the moving piece for all of it, and stays: true keeps it still. null puts back what its type or its place says.
 - [`use.follow`](#usefollow): Makes one thing run only while another does: a light that comes on with a door, a fan that goes with a wall switch, a sign that shows while a machine runs.
 - [`use.riders`](#useriders): The parts that go along when a door or a part moves in a walk, by what their types, their own settings and the add-ons say.
@@ -169,13 +169,13 @@ export default defineScript({
 
 ## use.play
 
-Uses things in order, the way people walking would, and returns every event (what was used, moved by a signal or went back by itself, and the state it is now in) and what ended up changed. A step names the element, its use when it has several, the state or level to go to, and the seconds to wait after it. A breaker, a switch or a thermostat turns off or on what the model links to it, and a step that has no power does nothing and is listed in stopped. It tests a game, a button or a self-closing door without a viewer, and never edits the model. Set reads: { all: true }.
+Uses things in order, the way people walking would, and returns every event (what was used, moved by a signal or went back by itself, and the state it is now in) what ended up changed, and in values, by element id, every parameter of each part that moved as the steps end, worked formulas too: a latch's travel, a leaf's angle. A step names the element, its use when it has several, the state or level to go to, and the seconds to wait after it. A breaker, a switch or a thermostat turns off or on what the model links to it, and a step that has no power does nothing and is listed in stopped. It tests a game, a button or a self-closing door without a viewer, and never edits the model. Set reads: { all: true }.
 
 ```ts
 play(ctx: ScriptContext, steps: readonly UseStep[]): UseOutcome
 ```
 
-Topics: use, play, simulate, test, signal, button, door, walk, events, game
+Topics: use, play, simulate, test, signal, button, door, walk, events, game, values, part formula, latch, leaf angle
 
 Search phrases: test a button without walking, try a door in a script, simulate using parts
 
@@ -403,7 +403,7 @@ export default defineScript({
     ctx.report("Circuit 3 off", outcome.changed);
     if (outcome.changed.length !== 1 || outcome.changed[0]?.part !== powerDoor.id) throw new Error("Only the door should have lost its power.");
     // The same with the things people use: the door stays shut without its circuit, and opens with it.
-    const played = use.play(ctx, [{ element: panel, use: "electrical:way:wired-door", to: "Off" }, { element: powerDoor }, { element: panel, use: "electrical:way:wired-door", to: "On" }, { element: powerDoor, wait: 2 }]);
+    const played = use.play(ctx, [{ element: panel, use: "way:3", to: "Off" }, { element: powerDoor }, { element: panel, use: "way:3", to: "On" }, { element: powerDoor, wait: 2 }]);
     ctx.report("Tried in order", played);
     if (played.stopped.length !== 1 || played.events.length !== 3) throw new Error("The door should have opened only once its circuit was back on.");
     ctx.label("Place a wired room: press W in 3D, then E at the switch, the panel or the door");

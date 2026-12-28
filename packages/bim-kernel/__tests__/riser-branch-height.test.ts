@@ -72,6 +72,19 @@ describe("a sloped side branch off a vertical riser to a fixture's connector", (
     expect(waste.z - teeZ).toBeLessThan(1.25 * IN);
   });
 
+  it("refuses a drawn tee that leaves no fall and still grades a free tee", () => {
+    const { m, waste } = site();
+    const stack = riser(m);
+    const join = { type: "connect_into" as const, from: [{ elementId: "lav", port: "waste" }], into: stack.id, idPrefix: "arm" };
+    const axis = { x: 0, y: 4 * FT };
+    expect(m.refused({ ...join, points: [{ ...axis, elevationMm: waste.z }] })).toMatch(/Sloped at/);
+    expect(m.takeoffsOn(stack.id)).toEqual([]);
+    m.ok({ ...join, points: [axis] });
+    // The default fall is 1/4 inch per foot for this 1¼ inch drain.
+    const fall = (axis.y - waste.y) * 0.25 / 12;
+    expect(m.takeoffsOn(stack.id)[0]?.position.z).toBeCloseTo(waste.z - fall, 2);
+  });
+
   it("with exactly the connector's height routes the same as with none", () => {
     const a = site();
     a.m.ok(arm({}, riser(a.m).id));

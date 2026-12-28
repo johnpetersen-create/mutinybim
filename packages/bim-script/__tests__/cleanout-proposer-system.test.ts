@@ -11,7 +11,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { serverProtocol } from "@permitzip/bim-sync";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
 import { defineScript, plumbing, runScript, sliceModel, units, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import plumbingRiserExample from "../examples/plumbing-riser";
@@ -40,7 +40,7 @@ function applyOutput(model: ModelState, output: ScriptOutput): ModelState {
 }
 
 async function run(model: ModelState, script: ScriptDefinition): Promise<{ output: ScriptOutput; model: ModelState }> {
-  const output = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:cleanout-system" })) as ScriptOutput;
+  const output = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], serverProtocol().features), values: {}, scriptHash: "sha256:cleanout-system" })) as ScriptOutput;
   return { output, model: applyOutput(model, output) };
 }
 

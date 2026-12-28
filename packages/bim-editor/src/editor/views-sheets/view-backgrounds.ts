@@ -306,8 +306,8 @@ export function useViewBackgroundsFrom(
       }
       if (!pruned) return prev
       const next: Record<string, Slot> = {}
-      for (const k of Object.keys(prev)) {
-        if (activeKeys.has(k)) next[k] = prev[k]!
+      for (const [k, slot] of Object.entries(prev)) {
+        if (activeKeys.has(k)) next[k] = slot
       }
       return next
     })

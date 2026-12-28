@@ -245,3 +245,7 @@ model while its pack's class or fields are unavailable.
 
 Stop the demo and revert the two local host edits after the exercise. Keep
 the tutorial package and its test as the starting point for your own pack.
+
+To share a data pack (rows only) with other firms, scaffold it with
+`mutiny pack init` and follow [Release a data pack](PACK-SDK.md): test,
+build, sign with ML-DSA-87 and publish to a static registry.

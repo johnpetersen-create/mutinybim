@@ -1,7 +1,7 @@
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { USE_SETTING_PREFIX } from "../use/settings";
-import type { ParamValue } from "../types";
+import type { BimElement, ModelState, ParamValue } from "../types";
 import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY } from "../hosting/rows";
 import { PLAY_VALUES_POINT, type PlayValuesRow } from "./face";
 
@@ -10,6 +10,7 @@ const KERNEL_VALUES: ReadonlySet<string> = new Set(["host.side", OPENING_SILL_KE
 
 interface AddOnReads {
   readonly keys: ReadonlyMap<string, PlayValuesRow>;
+  readonly scoped: readonly NonNullable<PlayValuesRow["forClass"]>[];
   readonly unseen: ReadonlySet<string>;
 }
 
@@ -21,7 +22,7 @@ function addOnReads(): AddOnReads {
   let reads = readsOf.get(packs);
   if (!reads) {
     const rows = packs.items(PLAY_VALUES_POINT);
-    reads = { keys: new Map(rows.flatMap((row) => row.keys.map((key) => [key, row] as const))), unseen: new Set(rows.flatMap((row) => row.unseenKinds ?? [])) };
+    reads = { scoped: rows.flatMap((row) => row.forClass ? [row.forClass] : []), keys: new Map(rows.flatMap((row) => row.keys.map((key) => [key, row] as const))), unseen: new Set(rows.flatMap((row) => row.unseenKinds ?? [])) };
     readsOf.set(packs, reads);
   }
   return reads;
@@ -46,4 +47,13 @@ export function playValues(values: Readonly<Record<string, ParamValue>>, own?: R
     if (said !== null) out[key] = said;
   }
   return out;
+}
+
+/** A class may need values that would reveal project text on a different record or a part type. */
+export function addClassValues(out: Record<string, ParamValue>, classId: string, el: BimElement, elements: ModelState["elements"]): void {
+  for (const row of addOnReads().scoped) {
+    if (row.classId !== classId) continue;
+    const own = row.read(el, elements);
+    for (const key of row.keys) if (Object.hasOwn(own, key) && own[key] !== undefined) out[key] = own[key];
+  }
 }

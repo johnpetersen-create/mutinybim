@@ -41,6 +41,12 @@ export interface MutinyColors {
   /** Text on `danger`. */
   readonly dangerForeground: string;
   readonly focusRing: string;
+  /** A sheet of paper shown in the app, such as a model's picture in a list. Never the sheet editor or a print: those stay white. */
+  readonly paper: string;
+  /** Text and filled buttons on `paper`. */
+  readonly paperText: string;
+  /** Secondary text and control edges on `paper`. */
+  readonly paperMuted: string;
 }
 
 export interface MutinyViewerColors {
@@ -100,6 +106,8 @@ export interface MutinyThemeOverrides {
 export const MUTINY_PALETTE = {
   cream: "#FBF6EA",
   ink: "#1C1E1B",
+  /** Cream paper on a dark page. Darker than `cream`, which is text there. */
+  paperCream: "#F3E9D2",
   charcoal: "#182126",
   slate: "#626C73",
   lime: "#D7E620",
@@ -132,6 +140,9 @@ export const mutinyDefaultTheme: MutinyTheme = {
     danger: "#B8402C",
     dangerForeground: MUTINY_PALETTE.white,
     focusRing: MUTINY_PALETTE.charcoal,
+    paper: MUTINY_PALETTE.white,
+    paperText: MUTINY_PALETTE.charcoal,
+    paperMuted: MUTINY_PALETTE.slate,
   },
   viewer: {
     background: MUTINY_PALETTE.lightGray,
@@ -172,11 +183,14 @@ function kebab(key: string): string {
   return key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 }
 
+/** Copies the slots: `Object.entries` reads an interface's values as `any`, and a spread's by type. */
+const slots = (colors: MutinyColors | MutinyViewerColors) => Object.entries<string>({ ...colors });
+
 /** The CSS custom properties a MutinyBIM root carries. All names start with `--mutiny-`. */
 export function themeToCssVars(theme: MutinyTheme): Record<string, string> {
   const vars: Record<string, string> = {};
-  for (const [key, value] of Object.entries(theme.colors)) vars[`--mutiny-${kebab(key)}`] = value;
-  for (const [key, value] of Object.entries(theme.viewer)) vars[`--mutiny-viewer-${kebab(key)}`] = value;
+  for (const [key, value] of slots(theme.colors)) vars[`--mutiny-${kebab(key)}`] = value;
+  for (const [key, value] of slots(theme.viewer)) vars[`--mutiny-viewer-${kebab(key)}`] = value;
   vars["--mutiny-font-heading"] = theme.typography.fontHeading;
   vars["--mutiny-font-body"] = theme.typography.fontBody;
   vars["--mutiny-font-mono"] = theme.typography.fontMono;
@@ -194,10 +208,10 @@ export function isHexColor(value: string): value is HexColor {
 /** Problems with a theme a host built, in plain words. Empty when the theme is usable. */
 export function themeProblems(theme: MutinyTheme): string[] {
   const problems: string[] = [];
-  for (const [key, value] of Object.entries(theme.viewer)) {
+  for (const [key, value] of slots(theme.viewer)) {
     if (!isHexColor(value)) problems.push(`Viewer color "${key}" must be a #rrggbb color, got "${value}".`);
   }
-  for (const [key, value] of Object.entries(theme.colors)) {
+  for (const [key, value] of slots(theme.colors)) {
     if (value.trim() === "") problems.push(`Color "${key}" is empty.`);
   }
   if (theme.brand.productName.trim() === "") problems.push("Brand product name is empty.");

@@ -1,9 +1,11 @@
 import { convert, unitCandidates, type UnitCode } from "@permitzip/bim-units";
+import { changeWorkReader, idsMovedByPhaseList, type ChangeWork } from "../cost/phase-work";
 import type { QuantityDelta } from "../graph/types";
 import type { BimElement } from "../types";
 import { carryHostedIndex, hostIdOf } from "./hosted";
-import { measureElement } from "./measure";
+import { measureClassOf, measureElement } from "./measure";
 import { qtoGroupOf, type QtoGroup } from "./group";
+import { carryReaders, elementsToRemeasure } from "./readers";
 import type { MeasureDef } from "./types";
 
 /**
@@ -11,11 +13,16 @@ import type { MeasureDef } from "./types";
  * "-2 doors". Lane G's `dependsOn` carries these next to what a change
  * re-opens (NEXT-BATCH-7 §3 lane Q, "Impact in quantities").
  *
- * Reads only the given ids and the hosts they name, before and after,
- * through the measure rules: never the whole model. `ids` must be every
- * element that differs between `before` and `after` (what a changeset or a
- * scenario overlay touched); a host whose hosted openings changed is
- * re-measured even when it isn't listed.
+ * Measures only the given ids and the elements whose quantities read them,
+ * before and after: never the whole model. `ids` must be every element that
+ * differs between `before` and `after` (what a changeset or a scenario
+ * overlay touched). An unlisted element is re-measured when what it reads
+ * changed: a host's openings, its type's weight or cost code, a room a space
+ * takes its area from, the level a column stops at.
+ *
+ * With `byWork`, rows are kept apart by phase the way a price is (cost/price):
+ * new work, demolition, and what was there and stays. Demolishing something in
+ * place changes no quantity of the model, so only these rows show it.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -36,6 +43,13 @@ export interface QuantityContributor {
 /** Separate from graph answers and their script declarations, which don't carry contributor details. */
 export interface QuantityDeltaEvidence extends QuantityDelta {
   readonly contributors?: readonly QuantityContributor[];
+  /**
+   * The other measures that every contributor also has, whether or not they
+   * changed. A price list that rates one of these already covers this row.
+   */
+  readonly alsoMeasured?: readonly string[];
+  /** The class every contributor is, or null when they differ or have none. A rate for one class prices only its own rows. */
+  readonly classId?: string | null;
 }
 
 export interface QuantityDeltaOptions {
@@ -45,6 +59,8 @@ export interface QuantityDeltaOptions {
   readonly all?: boolean;
   /** Group by this classification system's codes. Absent: each element's first code. */
   readonly system?: string;
+  /** Keep new work, demolition and existing elements in separate rows (`QuantityDelta.work`). Default false: phases are not read. */
+  readonly byWork?: boolean;
   /** How labels print numbers. Default `us` (ft, ft², ft³, lb). */
   readonly display?: "us" | "metric";
 }
@@ -70,12 +86,29 @@ function groupWords(group: QtoGroup, n: number): string {
   return label;
 }
 
-/** "+42 ft of 1-hour wall", "-2 doors", "+1 × TEST-0100". */
-export function quantityDeltaLabel(def: MeasureDef, group: QtoGroup, delta: number, display: "us" | "metric" = "us"): string {
+/** An amount in words without a sign or a group: "42 ft", "1,250 ft²", "3 ea". US display converts to feet and pounds. */
+export function quantityAmountWords(def: MeasureDef, value: number, display: "us" | "metric" = "us"): string {
+  if (def.kind === "count") return `${rounded(value)} ea`;
+  const us = display === "us" ? US_UNIT[def.kind] : undefined;
+  const from = unitCandidates(def.unit).find((c) => c === def.unit);
+  if (us && from) {
+    try {
+      return `${rounded(convert(value, from, us.unit))} ${us.word}`;
+    } catch (err) {
+      console.error("[qto/delta] a measure's unit doesn't convert for display; shown in its own unit", { key: def.key, unit: def.unit, err });
+    }
+  }
+  return `${rounded(value)} ${METRIC_WORD[def.unit] ?? def.unit}`;
+}
+
+/** "+42 ft of 1-hour wall", "-2 doors", "+1 × TEST-0100"; with `work`, "+42 ft of 1-hour wall to demolish" or "+42 ft of existing 1-hour wall". */
+export function quantityDeltaLabel(def: MeasureDef, group: QtoGroup, delta: number, display: "us" | "metric" = "us", work?: ChangeWork): string {
   const sign = delta > 0 ? "+" : "-";
+  const existing = work === "existing" ? "existing " : "";
+  const after = work === "demolition" ? " to demolish" : "";
   if (def.kind === "count") {
     const n = rounded(delta);
-    return group.kind === "class" || group.kind === "kind" ? `${sign}${n} ${groupWords(group, delta)}` : `${sign}${n} × ${group.label}`;
+    return group.kind === "class" || group.kind === "kind" ? `${sign}${n} ${existing}${groupWords(group, delta)}${after}` : `${sign}${n} × ${existing}${group.label}${after}`;
   }
   const us = display === "us" ? US_UNIT[def.kind] : undefined;
   let value = delta;
@@ -89,72 +122,134 @@ export function quantityDeltaLabel(def: MeasureDef, group: QtoGroup, delta: numb
       console.error("[qto/delta] a measure's unit doesn't convert for display; shown in its own unit", { key: def.key, unit: def.unit, err });
     }
   }
-  return `${sign}${rounded(value)} ${word} of ${groupWords(group, 2)}`;
+  return `${sign}${rounded(value)} ${word} of ${existing}${groupWords(group, 2)}${after}`;
+}
+
+/**
+ * A size group's row label: `4" cast iron` + `Pipe` reads `4" cast iron Pipe`. A size
+ * group that already names the group's word (a pack material printing
+ * `15" Reinforced concrete pipe`) is the label on its own, so a change never
+ * says "pipe pipe" (#2656). Case and a plural group word are ignored.
+ */
+export function sizedGroupLabel(sizeGroup: string, groupLabel: string): string {
+  const size = sizeGroup.trim().toLowerCase();
+  const word = groupLabel.trim().toLowerCase();
+  const words = word.endsWith("s") ? [word, word.slice(0, -1)] : [word];
+  return words.some((w) => w !== "" && (size === w || size.endsWith(` ${w}`))) ? sizeGroup : `${sizeGroup} ${groupLabel}`;
 }
 
 interface Acc {
   def: MeasureDef;
   group: QtoGroup;
   delta: number;
+  work: ChangeWork;
+  pricingClass?: string | null;
   byElement?: Map<string, { before: number; after: number }>;
+  /** The measures each element has in this group and size, shared by the group's rows. */
+  measuredBy?: Map<string, Set<string>>;
 }
 
-function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, sign: 1 | -1, opts: QuantityDeltaOptions): void {
+function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, sign: 1 | -1, works: readonly ChangeWork[], opts: QuantityDeltaOptions, measuredByGroup: Map<string, Map<string, Set<string>>>): void {
   const m = measureElement(elements, el);
-  if (!m) return;
+  if (!m || works.length === 0) return;
   const group = qtoGroupOf(elements, el, opts.system);
   const keep = opts.all === true ? m.rule.measures : m.rule.measures.filter((d) => d.primary === true);
-  for (const ruleDef of keep) {
-    const v = m.values[ruleDef.key];
-    if (v === undefined || v === 0) continue;
-    const def = ruleDef;
-    const key = `${ruleDef.key}\u0000${group.key}\u0000${m.sizeGroup ?? ""}`;
-    let row = acc.get(key);
-    if (row) row.delta += sign * v;
-    else {
-      row = { def: m.sizeGroup ? { ...def, from: `${def.from} (${m.sizeGroup})` } : def, group: m.sizeGroup ? { ...group, key: `${group.key}|${m.sizeGroup}`, label: `${m.sizeGroup} ${group.label}` } : group, delta: sign * v };
-      if (opts.explain) row.byElement = new Map();
-      acc.set(key, row);
+  // The review can price one class independently, even when two classes share
+  // a code and their counts cancel. Keep the primary rows an order signs intact.
+  const pricingClass = opts.all && group.classification ? measureClassOf(elements, el) : undefined;
+  for (const work of works) {
+    const groupKey = `${group.key}\u0000${m.sizeGroup ?? ""}\u0000${pricingClass ?? ""}\u0000${work}`;
+    let measuredBy: Map<string, Set<string>> | undefined;
+    if (opts.explain) {
+      measuredBy = measuredByGroup.get(groupKey);
+      if (!measuredBy) measuredByGroup.set(groupKey, (measuredBy = new Map<string, Set<string>>()));
+      const keys = measuredBy.get(el.id) ?? new Set<string>();
+      for (const def of m.rule.measures) if (m.values[def.key] !== undefined) keys.add(def.key);
+      measuredBy.set(el.id, keys);
     }
-    if (row.byElement) {
-      const amounts = row.byElement.get(el.id) ?? { before: 0, after: 0 };
-      amounts[sign === -1 ? "before" : "after"] += v;
-      row.byElement.set(el.id, amounts);
+    for (const ruleDef of keep) {
+      const v = m.values[ruleDef.key];
+      if (v === undefined || v === 0) continue;
+      const def = ruleDef;
+      const key = `${ruleDef.key}\u0000${groupKey}`;
+      let row = acc.get(key);
+      if (row) row.delta += sign * v;
+      else {
+        row = { def: m.sizeGroup ? { ...def, from: `${def.from} (${m.sizeGroup})` } : def, group: m.sizeGroup ? { ...group, key: `${group.key}|${m.sizeGroup}`, label: sizedGroupLabel(m.sizeGroup, group.label) } : group, delta: sign * v, work };
+        if (pricingClass !== undefined) row.pricingClass = pricingClass;
+        if (measuredBy) {
+          row.byElement = new Map();
+          row.measuredBy = measuredBy;
+        }
+        acc.set(key, row);
+      }
+      if (row.byElement) {
+        const amounts = row.byElement.get(el.id) ?? { before: 0, after: 0 };
+        amounts[sign === -1 ? "before" : "after"] += v;
+        row.byElement.set(el.id, amounts);
+      }
     }
   }
 }
 
-/** Quantity changes between two records of a model over the elements `ids` (and the hosts they name). */
+/** The measures in every one of `sets`, less `own`. */
+function sharedMeasures(sets: readonly (ReadonlySet<string> | undefined)[], own: string): string[] {
+  const [first, ...rest] = sets;
+  return [...(first ?? [])].filter((key) => key !== own && rest.every((s) => s?.has(key))).sort();
+}
+
+const NEW_WORK: readonly ChangeWork[] = ["new"];
+
+/**
+ * The work an element's quantities count under at each end. When something
+ * already there is marked for demolition (or no longer is), only the
+ * demolition row moves: it was never new work, and it hasn't gone anywhere.
+ */
+function worksAtEnds(before: Elements, after: Elements, byWork: boolean | undefined): (b: BimElement | undefined, a: BimElement | undefined) => readonly [readonly ChangeWork[], readonly ChangeWork[]] {
+  if (!byWork) return () => [NEW_WORK, NEW_WORK];
+  const readBefore = changeWorkReader(before);
+  const readAfter = changeWorkReader(after);
+  return (b, a) => {
+    const was = b ? readBefore(b) : [];
+    const now = a ? readAfter(a) : [];
+    return [now.includes("demolition") ? was.filter((w) => w !== "existing") : was, was.includes("demolition") ? now.filter((w) => w !== "existing") : now];
+  };
+}
+
+function classIn(elements: Elements, id: string): string | null {
+  const el = elements[id];
+  return el ? measureClassOf(elements, el) : null;
+}
+
+/** Quantity changes between two records of a model over the elements `ids` (and those whose quantities read them). */
 export function quantityDeltasBetween(before: Readonly<Record<string, BimElement>>, after: Readonly<Record<string, BimElement>>, ids: readonly string[], options: QuantityDeltaOptions = {}): QuantityDeltaEvidence[] {
-  const touched = new Set<string>(ids);
-  /** Hosts named by a changed element: re-measured even when their own record is unchanged (a door removed changes its wall's net area). */
-  const hosts = new Set<string>();
+  /** The changed elements hosted on each element, for `explain`. */
   const causes = options.explain ? new Map<string, Set<string>>() : undefined;
-  for (const id of ids) {
-    const hb = hostIdOf(before[id]);
-    const ha = hostIdOf(after[id]);
-    if (hb !== null) hosts.add(hb);
-    if (ha !== null) hosts.add(ha);
-    if (causes) for (const host of [hb, ha]) {
-      if (host === null) continue;
-      const changed = causes.get(host) ?? new Set<string>();
-      changed.add(id);
-      causes.set(host, changed);
-    }
+  if (causes) for (const id of ids) for (const host of [hostIdOf(before[id]), hostIdOf(after[id])]) {
+    if (host === null) continue;
+    const changed = causes.get(host) ?? new Set<string>();
+    changed.add(id);
+    causes.set(host, changed);
   }
-  for (const h of hosts) touched.add(h);
-  carryHostedIndex(before, after, ids);
+  // An id listed but unchanged at both ends (an edit undone in the range) reaches nothing.
+  const changedIds = ids.filter((id) => before[id] !== after[id]);
+  carryHostedIndex(before, after, changedIds);
+  const touched = elementsToRemeasure(before, after, changedIds);
+  carryReaders(before, after, changedIds);
+  if (options.byWork) for (const id of idsMovedByPhaseList(before, after)) touched.add(id);
+  const worksOf = worksAtEnds(before, after, options.byWork);
   const acc = new Map<string, Acc>();
+  const measuredByGroup = new Map<string, Map<string, Set<string>>>();
   for (const id of touched) {
     const b = before[id];
     const a = after[id];
-    if (b === a && !hosts.has(id)) continue;
-    if (b) addMeasured(acc, before, b, -1, options);
-    if (a) addMeasured(acc, after, a, 1, options);
+    const [was, now] = worksOf(b, a);
+    if (b) addMeasured(acc, before, b, -1, was, options, measuredByGroup);
+    if (a) addMeasured(acc, after, a, 1, now, options, measuredByGroup);
   }
   const display = options.display ?? "us";
   const out: QuantityDeltaEvidence[] = [];
-  for (const { def, group, delta, byElement } of acc.values()) {
+  for (const { def, group, delta, work, byElement, measuredBy, pricingClass } of acc.values()) {
     if (Math.abs(delta) < 1e-9) continue;
     const contributors = byElement && [...byElement]
       .filter(([, values]) => values.before !== values.after)
@@ -166,17 +261,24 @@ export function quantityDeltasBetween(before: Readonly<Record<string, BimElement
         existsAfter: Boolean(after[elementId]),
         changedHostedIds: [...(causes?.get(elementId) ?? [])].sort(),
       }));
+    const alsoMeasured = contributors && measuredBy && sharedMeasures(contributors.map((c) => measuredBy.get(c.elementId)), def.key);
+    const classes = pricingClass === undefined
+      ? new Set(contributors?.map(({ elementId }) => (after[elementId] ? classIn(after, elementId) : classIn(before, elementId))))
+      : new Set([pricingClass]);
     const classification = group.kind === "classification" && group.classification ? { system: group.classification.system, code: group.classification.code } : undefined;
     out.push({
       measure: def.key,
       group: group.key,
       ...(classification ? { classification } : {}),
+      ...(work === "new" ? {} : { work }),
       delta,
       unit: def.unit,
-      label: quantityDeltaLabel(def, group, delta, display),
+      label: quantityDeltaLabel(def, group, delta, display, work),
       ...(contributors ? { contributors } : {}),
+      ...(alsoMeasured ? { alsoMeasured } : {}),
+      ...(pricingClass !== undefined || contributors ? { classId: classes.size === 1 ? ([...classes][0] ?? null) : null } : {}),
     });
   }
-  out.sort((x, y) => x.group.localeCompare(y.group) || x.measure.localeCompare(y.measure));
+  out.sort((x, y) => x.group.localeCompare(y.group) || x.measure.localeCompare(y.measure) || (x.classId ?? "").localeCompare(y.classId ?? "") || (x.work ?? "").localeCompare(y.work ?? ""));
   return out;
 }

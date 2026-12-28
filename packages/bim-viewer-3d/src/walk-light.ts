@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 import type { ViewFlashlight, ViewFog, ViewMood } from "@permitzip/bim-kernel";
-import type { ScenePresetConfig } from "./scene-lighting";
+import type { SceneFog, ScenePresetConfig } from "./scene-lighting";
 
 /** Clear air, in the light of day. */
 const FOG_HEX = 0xc6ced4;
@@ -16,9 +16,11 @@ function dim(hex: number, by: number): number {
  * Eyes open up in the dark. With this, darker never looks brighter anywhere:
  * daylight falls by more than the picture gains.
  */
-const EYES_OPEN = 3;
+export const EYES_OPEN = 3;
 /** Opening up takes a second or two. They close at once, so lights that come on don't dazzle. */
 const EYES_OPEN_S = 0.6;
+/** Getting used to the color of the lamps takes a little longer, so a doorway shows no step. */
+const EYES_USED_S = 0.9;
 
 /**
  * How far eyes are open, 1 in full light. They go by how dark the place is set,
@@ -27,6 +29,9 @@ const EYES_OPEN_S = 0.6;
 export class Eyes {
   private aim = 1;
   private now = 1;
+  /** How they see lamps now, as a share of each of red, green and blue: 1 of each until they get used to a tint. */
+  readonly lamps = new THREE.Color(1, 1, 1);
+  private readonly lampsAim = new THREE.Color(1, 1, 1);
 
   get open(): number {
     return this.now;
@@ -36,6 +41,21 @@ export class Eyes {
   see(open: number, atOnce: boolean): void {
     this.aim = open;
     this.now = atOnce ? open : Math.min(this.now, open);
+  }
+
+  /** The lamps here come to look like this. `atOnce` as for `see`. */
+  seeLamps(as: THREE.Color, atOnce: boolean): void {
+    this.lampsAim.copy(as);
+    if (atOnce) this.lamps.copy(as);
+  }
+
+  /** One frame of getting used to the lamps. True until they are. */
+  stepLamps(dt: number): boolean {
+    const { lamps, lampsAim } = this;
+    if (lamps.equals(lampsAim)) return false;
+    lamps.lerp(lampsAim, 1 - Math.exp(-dt / EYES_USED_S));
+    if (Math.max(Math.abs(lamps.r - lampsAim.r), Math.abs(lamps.g - lampsAim.g), Math.abs(lamps.b - lampsAim.b)) < 0.005) lamps.copy(lampsAim);
+    return true;
   }
 
   /** One frame. True when they opened further. */
@@ -76,12 +96,12 @@ export function exposedBy(cfg: ScenePresetConfig, offset: number): ScenePresetCo
   return offset === 0 ? cfg : { ...cfg, exposure: Math.max(0, cfg.exposure + offset) };
 }
 
-function fogOf(fog: ViewFog, cfg: ScenePresetConfig, day: number): { readonly colorHex: number; readonly density: number } {
+function fogOf(fog: ViewFog, cfg: ScenePresetConfig, day: number): SceneFog {
   // The fog of a dark preset is dark too, unless the view says its color.
   const color = new THREE.Color(fog.color ?? FOG_HEX);
   if (!fog.color && cfg.mood !== "day") color.multiply(new THREE.Color(cfg.backgroundHex));
   // three.js fades by 1 - exp(-(density x distance)²).
-  return { colorHex: color.multiplyScalar(day).getHex(), density: Math.sqrt(-Math.log(LOST_AT)) / (fog.visibilityMm / 1000) };
+  return { colorHex: color.multiplyScalar(day).getHex(), density: Math.sqrt(-Math.log(LOST_AT)) / (fog.visibilityMm / 1000), ...(fog.sky ? { sky: true } : {}) };
 }
 
 /** Lamps flicker in this many groups, so a room doesn't blink as one and a thousand lamps cost the same as four. */

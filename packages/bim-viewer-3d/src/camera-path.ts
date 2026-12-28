@@ -318,7 +318,7 @@ interface OverlayCanvas extends StreamCapableCanvas {
 
 function createOverlayCanvas(width: number, height: number): OverlayCanvas | null {
   if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
-  const canvas = document.createElement("canvas") as unknown as OverlayCanvas;
+  const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
   return canvas.getContext("2d") ? canvas : null;
@@ -426,7 +426,7 @@ export async function recordFlythroughTimeline<F extends FlythroughTimelineFrame
         const w = overlayCanvas.width;
         const h = overlayCanvas.height;
         overlayCtx.clearRect(0, 0, w, h);
-        overlayCtx.drawImage(sourceCanvas as unknown as CanvasImageSource, 0, 0, w, h);
+        overlayCtx.drawImage(sourceCanvas as HTMLCanvasElement, 0, 0, w, h);
         opts.drawOverlay(overlayCtx, frame, w, h);
       }
       return frame;

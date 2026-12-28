@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { sha384Digest } from "../authorship/sha384";
 import { isRegistryIdShape } from "../ids";
+import { playSky } from "../play/sky";
 import type { WalkGame } from "./game";
 import { WALK_RULES_MAX_WAITING, walkRuleAsksWhat } from "./rules";
-import { isKnownWord, WALK_GAME_MAX_SECONDS, WALK_SCORE, WALK_STATE_NAME_MAX_CHARS, WALK_USE_MAX_CHARS, walkSeatName, type WalkWhen } from "./words";
+import type { ViewAtmosphere } from "../view-atmosphere";
+import { WALK_CHASE_MAX_CRUMBS } from "./chase";
+import { DEFAULT_WALK_WITHIN_MM, isKnownWord, isWalkSeatOf, WALK_GAME_MAX_SECONDS, walkLookSchema, walkRoleOf, WALK_SCORE, WALK_STATE_NAME_MAX_CHARS, WALK_USE_MAX_CHARS, walkSeatName, type WalkWhen } from "./words";
 
 /**
  * Where a play of a walk game stands, as plain data in small entries, so
@@ -18,7 +21,7 @@ import { isKnownWord, WALK_GAME_MAX_SECONDS, WALK_SCORE, WALK_STATE_NAME_MAX_CHA
  *   with each update, so no device's time matters, and nothing has to be sent
  *   because time passes.
  */
-export type WalkStateValue = number | string | readonly (number | string | Readonly<Record<string, number | string | boolean | undefined>>)[];
+export type WalkStateValue = number | string | readonly (number | string | Readonly<Record<string, number | string | boolean | undefined>>)[] | ViewAtmosphere;
 export type WalkGameState = Readonly<Record<string, WalkStateValue>>;
 
 /** What of a state changed, and the entries that stand as the game starts them again. */
@@ -39,6 +42,9 @@ const who = z.string().min(1).max(WHO_MAX_CHARS);
 /** The longest an entry's name can be: its kind, a name of the game's, and someone's seat or something people use. */
 export const WALK_STATE_MAX_KEY_CHARS = 16 + WHO_MAX_CHARS + WALK_USE_MAX_CHARS;
 
+/** A way back is told this many points at a time. */
+export const WALK_TRAIL_PIECE = 8;
+
 const word = z.string().max(WALK_STATE_NAME_MAX_CHARS).optional();
 const amount = z.number().optional();
 /** What set a rule off (`WalkHappening`), with where as three numbers. */
@@ -51,10 +57,14 @@ const happening = z.object({
  * The entries there are, by what comes before the first colon:
  * the game is over; an objective (opened, done or -1, late, seconds stayed); a
  * counter, or one person's; an item (who has it, or where it stands and how
- * far it was raised); someone's seat (an NPC's or not, and the watched places
+ * far it was raised), for one that leans, which way and how steeply, and for
+ * one of several in someone's hands, how many they took before it; someone's seat (an NPC's or not, and the watched places
  * they are in); seats given out in a role; an NPC on its way (when and where
  * from, where to and when there) or standing (when, where, which way); how far
- * it is through what it does; a person put somewhere; what a role did; a rule
+ * it is through what it does; an NPC out of the game or back in it, or one only
+ * some see; whom one is after (who, where last, since when it looks about,
+ * walking back) and its way back; who has met whom; how the game lights the
+ * view; a person put somewhere; what a role did; a rule
  * (fired, stopped); one that waits (which, until when, what set it off); a
  * penalty's times; and a part the game moved.
  */
@@ -63,15 +73,25 @@ export const WALK_STATE_ENTRIES = {
   objective: z.tuple([seconds, z.number().min(-1).max(WALK_GAME_MAX_SECONDS), flag, seconds]),
   counter: z.number().min(-1e9).max(1e9),
   item: z.union([who, z.tuple([whole, whole, whole, whole])]),
+  leans: z.tuple([z.number().min(-720).max(720), z.number().min(0).max(90)]),
+  nth: z.number().int().min(1).max(31),
   seat: z.tuple([flag]).rest(who),
   seated: z.number().int().min(0).max(1e6),
   npc: z.union([z.tuple([seconds, whole, whole, whole, whole]), z.tuple([seconds, whole, whole, whole, whole, whole, whole, z.number().min(0).max(1e6)])]),
   does: z.tuple([z.number().int().min(0).max(64), z.number().int().min(0).max(1024), seconds]).rest(z.number().int().min(0).max(64)),
+  away: flag,
+  only: flag,
+  chase: z.tuple([z.string().max(48), whole, whole, whole, z.number().min(-1).max(WALK_GAME_MAX_SECONDS), flag]),
+  trail: z.array(whole).max(3 * WALK_TRAIL_PIECE),
+  met: z.literal(1),
+  look: walkLookSchema,
   put: z.tuple([z.number().int().min(0).max(1e6), whole, whole, whole, z.number().min(-720).max(720).or(z.literal(""))]),
   stats: z.tuple([z.number().min(0).max(1e9), seconds, seconds, seconds]),
   rule: z.tuple([z.number().int().min(0).max(1e9), flag]),
   waits: z.tuple([who, z.number().min(0).max(2 * WALK_GAME_MAX_SECONDS), happening]),
   penalty: z.number().int().min(0).max(1e9),
+  /** When someone found that this can't be done. */
+  stop: seconds,
   part: z.union([z.string().max(WALK_STATE_NAME_MAX_CHARS), z.number().min(-1e9).max(1e9)]),
 } as const;
 type Entries = typeof WALK_STATE_ENTRIES;
@@ -100,6 +120,11 @@ export function readWalkStateKey(key: string): { readonly kind: WalkStateKind; r
 
 const stateSchema = z.record(z.string().min(1).max(WALK_STATE_MAX_KEY_CHARS), z.unknown());
 
+/** Round updates reach guests too. Keep a member's own sky in the local play only. */
+function sharedEntry(key: string, value: WalkStateValue): WalkStateValue {
+  return key.startsWith("look:") ? playSky(value as ViewAtmosphere) : value;
+}
+
 /** A state someone else sent, checked. Null when any entry this reader knows isn't what it should be; one it doesn't know is left out. */
 export function readWalkState(raw: unknown): WalkGameState | null {
   const read = stateSchema.safeParse(raw);
@@ -110,7 +135,7 @@ export function readWalkState(raw: unknown): WalkGameState | null {
     if (!kind) continue;
     const entry = readWalkEntry(kind, value);
     if (entry === null) return null;
-    out[key] = entry as WalkStateValue;
+    out[key] = sharedEntry(key, entry as WalkStateValue);
   }
   return out;
 }
@@ -122,7 +147,8 @@ export class WalkStateSent {
   /** What changed since the last call. */
   changes(state: WalkGameState): WalkStateChange {
     const set: Record<string, WalkStateValue> = {};
-    for (const [key, value] of Object.entries(state)) {
+    for (const [key, local] of Object.entries(state)) {
+      const value = sharedEntry(key, local);
       const text = JSON.stringify(value);
       if (this.told.get(key) === text) continue;
       this.told.set(key, text);
@@ -210,6 +236,8 @@ export function walkStateSize(game: WalkGame): WalkStateSize {
   count("counters everybody shares", "counter", counters(false), amount);
   count("counters and scores each person has (`each`, `scoreEach`)", "counter", counters(true), amount, seats);
   count("items", "item", (game.items ?? []).map((i) => i.part), [far, far, far, far]);
+  count("items", "leans", (game.items ?? []).map((i) => i.part), [-179.9, 75.5]);
+  if (game.carries) count("items", "nth", (game.items ?? []).map((i) => i.part), 31);
   count("people and NPCs", "seat", seats, [1, ...places.slice(0, 4)]);
   count("people and NPCs", "npc", seats, [at, far, far, far, far, far, far, at]);
   count("people and NPCs", "does", seats, [16, 32, at, 1, 2, 3, 4]);
@@ -225,6 +253,26 @@ export function walkStateSize(game: WalkGame): WalkStateSize {
     const event = asks.length > 0 ? { kind: "used", role, part: longest(parts), interaction: longest(asks.flatMap((r) => usesHeard(r.when))), state } : { kind: "counter", role };
     count("rules that wait (`afterSeconds`)", "waits", Array.from({ length: WALK_RULES_MAX_WAITING }, () => "1000000"), [longest(slow.map((r) => r.id)), at, event]);
   }
+  const chasers = game.roles.filter((r) => r.chases !== undefined).map((r) => r.id);
+  count("NPCs that chase", "chase", chasers, [longest(seats), far, far, far, at, 1]);
+  count("NPCs that chase", "trail", chasers, Array.from({ length: 3 * WALK_TRAIL_PIECE }, () => far), Array.from({ length: Math.ceil(WALK_CHASE_MAX_CRUMBS / WALK_TRAIL_PIECE) }, (_, n) => String(n)));
+  const away = game.roles.filter((r) => r.npc).map((r) => r.id);
+  count("people and NPCs", "away", away, 1);
+  count("people and NPCs", "only", away, 1);
+  const seatsOf = (role: string | undefined) => seats.filter((id) => (role === undefined ? game.roles.find((r) => r.id === walkRoleOf(id))?.npc !== true : isWalkSeatOf(role, id)));
+  // One set of who has met whom for each way of asking.
+  const near = new Map(rules.flatMap((r) => r.when.flatMap((w) => {
+    if (!isKnownWord("when", w) || w.kind !== "near") return [];
+    const { role, other, withinMm: within = DEFAULT_WALK_WITHIN_MM } = w;
+    return [[JSON.stringify([role ?? null, other, within, Boolean(w.sees)]), { role, other, within }] as const];
+  })));
+  for (const { role, other, within } of near.values()) {
+    count("people who can come near each other (`near`)", "met", seatsOf(role), 1, seatsOf(other).map((id) => `${id}:${within}:near`));
+  }
+  // However rules' lights add up, each setting comes from one of them.
+  const lights = rules.flatMap((r) => r.do.flatMap((w) => (isKnownWord("do", w) && w.kind === "look" ? [JSON.stringify(w.atmosphere)] : []))).join("");
+  if (lights !== "") count("light a game changes (`look`)", "look", ["bold", "gentle"], lights);
+  count("stops", "stop", (game.stops ?? []).map((s) => s.id), at);
   count("penalties", "penalty", (game.penalties ?? []).map((p) => p.id), 1_000_000);
   for (const [part, uses] of movedUses(game)) count("parts the game moves", "part", [part], state, [...uses]);
 

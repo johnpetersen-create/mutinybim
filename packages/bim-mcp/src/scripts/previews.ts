@@ -174,7 +174,7 @@ const sameRun = (a: KeptPreview, b: Pick<KeptPreview, "projectId" | "modelId" | 
  * noted its line (an older record, or none at all): then the caller has nothing to compare with.
  */
 export function previewLinesOf(script: KeptScript, projectId: string, outputHash: string): readonly string[] | null {
-  const lines = script.previews.filter((p) => p.projectId === projectId && p.outputHash === outputHash && p.line !== undefined).map((p) => p.line!);
+  const lines = script.previews.flatMap((p) => p.projectId === projectId && p.outputHash === outputHash && p.line !== undefined ? [p.line] : []);
   return lines.length > 0 ? [...new Set(lines)] : null;
 }
 

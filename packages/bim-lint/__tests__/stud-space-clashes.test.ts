@@ -10,7 +10,7 @@
  */
 import type { ModelState, WallBodyPoint } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { DEFAULT_LINT_CONFIG, LintEngine } from "../src";
+import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine } from "../src";
 
 const IN = 25.4, FT = 304.8;
 const GYP = 5 / 8, PLY = 1 / 2;
@@ -96,8 +96,9 @@ describe("a pipe in a stud wall", () => {
     expect(w.found()[0]).toMatch(/stands 0\.3\d*" into gypsum board/);
   });
 
-  it("stays the same error across the wall, out through a face, or out of a free end", () => {
-    const paths = [[[5, -30, 3], [5, 30, 3]], [[5, 0, 3], [5, 30, 3]], [[5, 0, 3], [8, 36, 3]], [[15, 0, 3], [23, 0, 3]]] as const;
+  it("stays the same error across the wall, or out through a face at a flat angle", () => {
+    // Across, ending in the far board, and 22 1/2 degrees off the wall's own direction.
+    const paths = [[[5, -30, 3], [5, 30, 3]], [[5, -2, 3], [5, 30, 3]], [[5, 0, 3], [10, 60 * Math.tan(Math.PI / 8), 3]]] as const;
     for (const path of paths) {
       const layered = wall(), plain = wall({ layers: [] });
       layered.pipe("p", path);
@@ -114,11 +115,33 @@ describe("a pipe in a stud wall", () => {
     expect(w.found()).toEqual([]);
   });
 
-  it("is the same error where it meets an opening", () => {
+  it("is an error that says how far it comes out of a free end", () => {
+    const along = wall();
+    along.pipe("p", [[15, 0, 3], [23, 0, 3]]);
+    expect(along.found()).toEqual([expect.stringMatching(/^clash-hard error: Cold water .* comes 3'-0" out of the end of wall Wall \| move it at least 3'-0" along the wall/)]);
+    const riser = wall();
+    riser.pipe("p", [[20 - 0.25 / 12, 0, 1], [20 - 0.25 / 12, 0, 8]]);
+    expect(riser.found()).toEqual([expect.stringMatching(/comes 0\.31\d*" out of the end of wall Wall/)]);
+  });
+
+  it("is an error that names the door it reaches into, and by how much", () => {
+    // A 1 in. riser, 1 1/8 in. across. The door's opening starts 18 in. from its middle.
+    const at = (clearIn: number) => {
+      const w = wall();
+      w.m.ok({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", mark: "D7", hostId: "wall", s: 10 * FT, side: 1, size: { widthMm: 36 * IN, heightMm: 84 * IN } });
+      const x = 10 + (18 + 0.5625 + clearIn) / 12;
+      w.pipe("p", [[x, 0, -2], [x, 0, 13]]);
+      return w.found();
+    };
+    expect(at(0.25)).toEqual([]);
+    expect(at(-0.25)).toEqual([expect.stringMatching(/^clash-hard error: Cold water .* reaches 0\.25" into the opening of door D7 in wall Wall \| move it at least 0'-0 1\/4" along the wall, clear of the opening/)]);
+  });
+
+  it("is an error that says it runs across an opening", () => {
     const w = wall();
     w.m.ok({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", hostId: "wall", s: 10 * FT, side: 1, size: { widthMm: 914, heightMm: 2134 } });
     w.pipe("p", [[8, 0, 3], [12, 0, 3]]);
-    expect(w.found()).toEqual([expect.stringMatching(SOLID)]);
+    expect(w.found()).toEqual([expect.stringMatching(/^clash-hard error: Cold water .* runs across the opening of door in wall Wall/)]);
   });
 
   it("runs past an opening that a demolished door leaves once it is gone", () => {
@@ -132,7 +155,7 @@ describe("a pipe in a stud wall", () => {
       w.m.ok({ type: "set_element_phases", ids: had(["run_segment"]), phaseCreated: "phase-new" });
       return w.found();
     };
-    expect(gone(false)).toEqual([expect.stringMatching(SOLID)]);
+    expect(gone(false)).toEqual([expect.stringMatching(/runs across the opening of door/)]);
     expect(gone(true)).toEqual([]);
   });
 
@@ -150,6 +173,105 @@ describe("a pipe in a stud wall", () => {
       const off = wall({ profile });
       off.pipe("along", [[3, 1.5, 4], [18, 1.5, 4]]);
       expect(off.found()).toEqual([expect.stringMatching(NOT_FIT)]);
+    }
+  });
+});
+
+describe("a pipe that comes into a stud wall and ends there", () => {
+  type Run = readonly (readonly [x: number, y: number, z: number])[];
+  const drain = (w: ReturnType<typeof wall>, id: string, points: Run, inches = 1.5) =>
+    w.m.ok({ type: "route_run", idPrefix: id, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: inches * IN, material: "pvc" }, elevationMm: (points[0]?.[2] ?? 0) * FT, system: { id: "san", kind: "sanitary", name: "Sanitary" }, points: points.map(([x, y, z]) => ({ x: x * FT, y: y * IN, elevationMm: z * FT })) });
+  const ARM: Run = [[5, 20, 1.5], [5, 0, 1.5], [5, 0, -3]];
+
+  it("is no clash for a trap arm, its bend and its riser, from either side of the wall", () => {
+    for (const side of [1, -1]) {
+      const w = wall();
+      drain(w, "arm", ARM.map(([x, y, z]) => [x, y * side, z] as const));
+      // The arm, the bend and the riser, and no clearance warning where the arm meets the bend outside the wall.
+      expect(Object.values(w.m.head.elements).filter((e) => e.kind === "run_segment" || e.kind === "run_fitting")).toHaveLength(3);
+      expect(w.found()).toEqual([]);
+    }
+  });
+
+  it("keeps the arm clearance warning when the bend had already been removed", () => {
+    const w = wall();
+    drain(w, "arm", ARM);
+    w.m.ok({ type: "set_element_phases", ids: ["arm-f1"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    expect(w.found()).toEqual([expect.stringMatching(/^clash-soft /)]);
+  });
+
+  it("is no clash for a supply stub, or for a tail that ends in the board at its escutcheon", () => {
+    const stub = wall();
+    stub.pipe("stub", [[5, 0, -1], [5, 0, 2], [5, 12, 2]], 0.5);
+    expect(stub.found()).toEqual([]);
+    const tail = wall();
+    tail.pipe("tail", [[5, 1.75, 2], [5, 12, 2]], 0.5);
+    expect(tail.found()).toEqual([]);
+  });
+
+  it("may come in at 45 degrees, and through a wall turned any way", () => {
+    for (const turn of [0, 45, 90]) {
+      const w = wall({ turn });
+      w.pipe("square", [[5, 0, 3], [5, 30, 3]]);
+      w.pipe("slant", [[10, 0, 3], [13, 36, 3]]);
+      expect(w.found()).toEqual([]);
+    }
+  });
+
+  it("is still an error when the pipe or its bend is too big for the studs", () => {
+    const w = wall();
+    drain(w, "arm", ARM, 4);
+    expect(w.found().filter((f) => f.startsWith("clash-hard"))).toHaveLength(2);
+    const stub = wall();
+    stub.pipe("stub", [[5, 0, 3], [5, 30, 3]], 4);
+    expect(stub.found()).toEqual([expect.stringMatching(SOLID)]);
+  });
+
+  it("is still an error when it stands along the gypsum board", () => {
+    const w = wall();
+    w.pipe("riser", [[5, 2, 1], [5, 2, 8]]);
+    expect(w.found()).toEqual([expect.stringMatching(/^clash-hard error/)]);
+  });
+
+  it("is still an error in a wall with no stud space, and through brick", () => {
+    for (const w of [wall({ layers: [] }), wall({ layers: [["project.brick", 8]] }), wall({ layers: [["project.brick", 3.5], ["project.ply", PLY], STUDS_2X4, ["project.gyp", GYP]], side: "left" })]) {
+      w.pipe("stub", [[5, 0, 3], [5, 30, 3]]);
+      expect(w.found()).toEqual([expect.stringMatching(SOLID)]);
+    }
+  });
+
+  it("is still an error when the line goes on out of the other face, though a reducer splits it in the studs", () => {
+    const w = wall();
+    w.pipe("main", [[5, 30, 3], [5, 0, 3]]);
+    expect(w.found()).toEqual([]);
+    w.m.ok({ type: "route_run", idPrefix: "on", levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 0.5 * IN, material: "copper" }, system: { id: "sys-main", kind: "domestic_cold_water" }, from: { kind: "run_end", elementId: "main-s1", port: "end" }, points: [{ x: 5 * FT, y: -30 * IN }] });
+    const pieces = Object.values(w.m.head.elements).filter((e) => e.kind === "run_segment" || e.kind === "run_fitting");
+    expect(pieces).toHaveLength(3);
+    // Both pipes. The reducer itself is wholly in the studs.
+    expect(w.found().filter((f) => SOLID.test(f))).toHaveLength(2);
+  });
+
+  it("is asked again by an edit that moves only the far piece of its line, past two fittings, out of the other face or back in", () => {
+    const w = wall({ layers: [["project.gyp", GYP], ["project.stud", 11.25, { function: "structure", studSpace: true }], ["project.gyp", GYP]] });
+    w.pipe("a", [[5, 30, 3], [5, 3.5, 3]], 1.5);
+    for (const [idPrefix, inches, from, y] of [["b", 1, "a-s1", -0.5], ["c", 0.5, "b-s1", -4]] as const) {
+      w.m.ok({ type: "route_run", idPrefix, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: inches * IN, material: "copper" }, system: { id: "sys-a", kind: "domestic_cold_water" }, from: { kind: "run_end", elementId: from, port: "end" }, points: [{ x: 5 * FT, y: y * IN }] });
+    }
+    const inside = w.m.head, last = inside.elements["c-s1"];
+    if (last?.kind !== "run_segment") throw new Error("Missing the far pipe");
+    const later = (m: ModelState) => (m.revision + 1) as ModelState["revision"];
+    const through: ModelState = { ...inside, revision: later(inside), elements: { ...inside.elements, [last.id]: { ...last, end: { ...last.end, y: -30 * IN } } } };
+    const edit = (before: ModelState, after: ModelState) => lintEdit(new LintEngine(), { before, after, changedIds: [last.id], budgetMs: 60_000, options: { config: DEFAULT_LINT_CONFIG, onlyRules: ["clash-hard"] } });
+    expect(edit(inside, through).new.map((f) => [...f.ids].sort().join(" ")).sort()).toEqual(["a-s1 wall", "c-s1 wall"]);
+    expect(edit(through, { ...inside, revision: later(through) }).resolved).toEqual(["clash-hard:a-s1|wall", "clash-hard:c-s1|wall"]);
+  });
+
+  it("is no clash for an arm that joins a stack in the wall, nor for a second one from the other side", () => {
+    const w = wall();
+    drain(w, "stack", [[5, 0, 8], [5, 0, -3]], 2);
+    for (const side of [1, -1]) {
+      w.m.ok({ type: "route_run", idPrefix: `arm${side}`, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 1.5 * IN, material: "pvc" }, elevationMm: (side > 0 ? 1.5 : 3) * FT, system: { id: "san", kind: "sanitary" }, to: { kind: "run_branch", segmentId: "stack-s1" }, points: [{ x: 5 * FT, y: side * 20 * IN }, { x: 5 * FT, y: 0 }] });
+      expect(w.found()).toEqual([]);
     }
   });
 });

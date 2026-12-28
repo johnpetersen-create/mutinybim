@@ -29,7 +29,7 @@ export function toleranceMm(vop: ViewOnPaper, paperMmPerPx: number, px = PICK_PX
 export function idsAt(index: ViewPickIndex, vop: ViewOnPaper, paper: Vec2, paperMmPerPx: number): string[] {
   const r = vop.paperRect
   if (paper.x < r.min.x || paper.x > r.max.x || paper.y < r.min.y || paper.y > r.max.y) return []
-  return pickAt(index, paperToDrawing(vop, paper), toleranceMm(vop, paperMmPerPx))
+  return pickAt(index, paperToDrawing(vop, paper), toleranceMm(vop, paperMmPerPx), vop.frame.scale)
 }
 
 /** Ids a paper box selects (window left to right, crossing right to left). */

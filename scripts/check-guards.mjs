@@ -7,6 +7,7 @@ import path from "node:path";
 import * as esbuild from "esbuild";
 
 const guards = [
+  ".github/scripts/__tests__/energyplus-ci.test.js",
   ".github/scripts/__tests__/secret-scan.test.js",
   "packages/bim-agent/__tests__/layer-guard.test.ts",
   "packages/bim-ai/__tests__/layer-guard.test.ts",
@@ -39,6 +40,8 @@ const guards = [
   "packages/bim-pack-openings/__tests__/clean-room.test.ts",
   "packages/bim-pack-plumbing/__tests__/c6p-kernel-has-no-plumbing.test.ts",
   "packages/bim-pack-plumbing/__tests__/p12-trade-terms-drop.test.ts",
+  "packages/bim-pack-structural/__tests__/wood-reads-kind-index.test.ts",
+  "packages/bim-sync/__tests__/protocol-shape.test.ts",
   "services/bim-authority/__tests__/image-packages.test.ts",
   "services/bim-authority/src/__tests__/s10-kept-state-wired.test.ts",
 ];

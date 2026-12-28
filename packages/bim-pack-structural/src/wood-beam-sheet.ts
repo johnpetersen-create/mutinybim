@@ -11,7 +11,8 @@ import { WOOD_BEAM_NOTICE, WOOD_BEAM_NOT_CHECKED, runWoodBeam } from "./wood-bea
 /**
  * `struct.wood_beam` as a live calculation block. The options are the calc's
  * own inputs. A block's options are flat, so one point load is written
- * `point_dead_lbf`, `point_live_lbf`, `point_at_ft` and `point_label`. When
+ * `point_dead_lbf`, `point_live_lbf`, `point_at_ft` and `point_label`, and the
+ * NDS Code of Record `nds_edition` and `nds_source`. When
  * the block names a beam, the span, the size and the mark come from it.
  */
 
@@ -41,7 +42,7 @@ function fromBeam(model: ModelState, el: BimElement | undefined, plies: number):
 }
 
 export function woodBeamSheetSpec(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | Refusal {
-  const { useBuiltinFallback: _unused, point_dead_lbf, point_live_lbf, point_at_ft, point_label, ...options } = request.options ?? {};
+  const { useBuiltinFallback: _unused, point_dead_lbf, point_live_lbf, point_at_ft, point_label, nds_edition, nds_source, ...options } = request.options ?? {};
   let read: Options = {};
   if (request.subjectId) {
     const clash = ["span_ft", "thickness_in", "depth_in"].filter((key) => options[key] !== undefined);
@@ -53,9 +54,10 @@ export function woodBeamSheetSpec(model: ModelState, request: CalcSheetBuildRequ
   }
   const point = { dead_lbf: point_dead_lbf, live_lbf: point_live_lbf, at_ft: point_at_ft, label: point_label };
   const hasPoint = Object.values(point).some((value) => value !== undefined);
-  const parsed = woodBeamInputSchema.safeParse({ ...read, ...options, ...(hasPoint ? { point_loads: [point] } : {}) });
+  const parsed = woodBeamInputSchema.safeParse({ ...read, ...options, ...(nds_edition !== undefined || nds_source !== undefined ? { nds: { edition: nds_edition, source_reference: nds_source } } : {}), ...(hasPoint ? { point_loads: [point] } : {}) });
   if (!parsed.success) return { refused: `This wood beam check needs: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "options"}: ${issue.message}`).join("; ")}` };
   const i = parsed.data;
+  const edition = i.nds?.edition ?? "2018";
   const { detail: r, issues } = runWoodBeam(i);
   const metric = unitSystemOf(model) === "metric";
   const worst = r.checks.reduce((a, c) => (c.utilisation > a.utilisation ? c : a));
@@ -85,14 +87,14 @@ export function woodBeamSheetSpec(model: ModelState, request: CalcSheetBuildRequ
     steps: [],
     checks: [],
     citations: [
-      { section: "NDS 3.3, 3.4, 3.5, 3.10 and Chapter 4 or 8", edition: "2018", note: "allowable stress design" },
+      { section: "NDS 3.3, 3.4, 3.5, 3.10 and Chapter 4 or 8", edition, note: i.nds ? `allowable stress design; ${i.nds.source_reference}` : "allowable stress design" },
       { section: "Not checked", note: WOOD_BEAM_NOT_CHECKED.replace(/^Not checked: /, "") },
       ...issues.filter((issue) => issue.severity === "warning").map((issue) => ({ section: "Caution", note: issue.message })),
       { section: "Use", note: WOOD_BEAM_NOTICE },
     ],
     sections: [
       {
-        title: "NDS 2018 checks",
+        title: `NDS ${edition} checks`,
         headers: ["Check", "Demand vs limit", "D/C", "", "NDS"],
         rows: r.checks.map((c) => [c.label, printableCalcText(metric ? c.wordsMetric ?? c.words : c.words), fmt(c.utilisation), passes(c) ? "WITHIN" : "OVER", c.cite.map((x) => x.clause).join(", ")]),
       },
@@ -103,7 +105,7 @@ export function woodBeamSheetSpec(model: ModelState, request: CalcSheetBuildRequ
 
 export const WOOD_BEAM_SHEET: CalcSheetTemplateRow = {
   id: WOOD_BEAM_CALC_ID,
-  label: "Wood beam (NDS 2018)",
+  label: "Wood beam (NDS 2018 or 2024)",
   discipline: "structure",
   subjectKinds: ["beam"],
   build: (model, request) => woodBeamSheetSpec(model, request),

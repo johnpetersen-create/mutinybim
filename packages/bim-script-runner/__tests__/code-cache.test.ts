@@ -6,8 +6,9 @@ import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { transform } from "esbuild";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
-import { DISCOVERY_CAPS, KIT_ENTRIES, SLICE_FORMAT } from "@permitzip/bim-script";
+import { DISCOVERY_CAPS, KIT_ENTRIES, kitDeclarations, SLICE_FORMAT } from "@permitzip/bim-script";
 import { SCRIPT_CHILD_BUNDLE, asciiProgram, buildScriptRunner } from "../src/build";
+import { discover } from "../src/discovery";
 import { OPT_IN_INVENTORY_FILE } from "../src/opt-in";
 import { childEnv, childNodeArgs, SCRIPT_CHILD_FILE, SCRIPT_RUNNER_CAPS, SCRIPT_RUNNER_FILE } from "../src/protocol";
 
@@ -60,6 +61,20 @@ it("runs the same part with a warm, rejected, stale or missing read-only cache",
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+it("keeps declaration lines in order across commands, types and namespaces", () => {
+  const text = kitDeclarations().split("\n");
+  const terms = ["EditCommand", "planpoint", "INSULAT", "missing-term-42"];
+  const expected = terms.map(term => {
+    const hits = text.filter(line => line.toLowerCase().includes(term.toLowerCase()));
+    return [hits.length, hits[0] ?? null, hits.at(-1) ?? null];
+  });
+  const query = `kit => ${JSON.stringify(terms)}.map(term => {
+    const hits = kit.lines(term);
+    return [hits.length, hits[0] ?? null, hits.at(-1) ?? null];
+  })`;
+  expect(JSON.parse(discover(query, 0))).toEqual({ result: expected });
+});
 
 it("leaves a lookup room to grow under its memory cap", async () => {
   const dir = mkdtempSync(join(tmpdir(), "script-lookup-memory-"));

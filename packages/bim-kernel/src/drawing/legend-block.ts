@@ -32,6 +32,7 @@ type PartTypeElement = Extract<BimElement, { kind: "part_type" }>;
  * Supports:
  * - `discipline`: optional registered discipline id filter (absent = whole model)
  * - `includeSystems`: `true` (default), `false`, or explicit list of system ids / service kinds
+ * - `excludeSystemIds`: omit these exact systems while keeping new routes live
  * - `includeParts`: `true` (default) or `false`
  * - `includeCategories` / `excludeCategories`: part / view / class category filters
  * - `showQuantities`: optional live instance counts (default `false`)
@@ -256,12 +257,13 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
     }
   }
 
+  const excluded = new Set(spec.excludeSystemIds);
   const matchedSystemIds = new Set<string>();
   const systems: LegendSystemEntry[] = [];
   if (includeSystems || includeRiseDrop) {
     const svcReg = activeServiceRegistry();
     for (const el of Object.values(elements)) {
-      if (el.kind !== "mep_system") continue;
+      if (el.kind !== "mep_system" || excluded.has(el.id)) continue;
       const segCount = segCountBySystem.get(el.id) ?? 0;
       if (segCount < 1) continue;
       if (includeSystems && !matchesSystemFilter(spec.includeSystems, el)) continue;
@@ -312,11 +314,16 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
       if (elId) deps.add(elId);
     };
 
+    // Even if the last system is excluded, the fallback for unmanaged runs
+    // must not reintroduce its fittings or rise/drop samples.
+    const usesSystem = (el: Extract<BimElement, { kind: "run_segment" | "run_fitting" }>): boolean =>
+      !excluded.has(el.systemId) && (matchedSystemIds.size > 0
+        ? matchedSystemIds.has(el.systemId)
+        : !spec.discipline || matchesDiscipline(spec.discipline, el.partition?.discipline));
     const fittingLinkedSegIds = new Set<string>();
     for (const el of Object.values(elements)) {
       if (el.kind === "run_segment") {
-        if (matchedSystemIds.size > 0 && !matchedSystemIds.has(el.systemId)) continue;
-        if (matchedSystemIds.size === 0 && spec.discipline && !matchesDiscipline(spec.discipline, el.partition?.discipline)) continue;
+        if (!usesSystem(el)) continue;
         const shape: "round" | "rect" = sizeIsRect(el.size) ? "rect" : "round";
         const singleLine = resolveRiseDropSingleLine(spec, el.domain, el.size, shape);
         observedProfiles.set(`${shape}|${singleLine ? "1" : "2"}`, { shape, singleLine });
@@ -325,8 +332,7 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
 
     for (const el of Object.values(elements)) {
       if (el.kind !== "run_fitting") continue;
-      if (matchedSystemIds.size > 0 && !matchedSystemIds.has(el.systemId)) continue;
-      if (matchedSystemIds.size === 0 && spec.discipline && !matchesDiscipline(spec.discipline, el.partition?.discipline)) continue;
+      if (!usesSystem(el)) continue;
       const rd = classifyRiseDrop(syntheticModel, el);
       if (!rd) continue;
       const sampleSize = el.ports[0]?.size;
@@ -342,8 +348,7 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
     // and standalone vertical risers not already represented by a transition fitting.
     for (const el of Object.values(elements)) {
       if (el.kind !== "run_segment") continue;
-      if (matchedSystemIds.size > 0 && !matchedSystemIds.has(el.systemId)) continue;
-      if (matchedSystemIds.size === 0 && spec.discipline && !matchesDiscipline(spec.discipline, el.partition?.discipline)) continue;
+      if (!usesSystem(el)) continue;
       const horizLen = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y);
       const vertLen = Math.abs(el.end.z - el.start.z);
       if (horizLen >= 0.01 || vertLen <= 1) continue;
@@ -715,11 +720,14 @@ function renderPartSymbolInCell(
       case "poly": {
         const pts = lp.pts.map(mapPt);
         const pen = legendPen(lp.pen);
-        for (let i = 0; i + 1 < pts.length; i++) {
-          prims.push({ kind: "line", a: pts[i]!, b: pts[i + 1]!, pen, ...owner });
+        const [first] = pts;
+        let from: Vec2 | undefined;
+        for (const to of pts) {
+          if (from) prims.push({ kind: "line", a: from, b: to, pen, ...owner });
+          from = to;
         }
-        if (lp.closed && pts.length > 2) {
-          prims.push({ kind: "line", a: pts[pts.length - 1]!, b: pts[0]!, pen, ...owner });
+        if (lp.closed && pts.length > 2 && from && first) {
+          prims.push({ kind: "line", a: from, b: first, pen, ...owner });
         }
         break;
       }
@@ -1044,11 +1052,12 @@ export function renderLegendBlockPrimitives(
 
       const displayText = showDescriptions ? sys.name : (sys.lineCode ?? sys.name);
       const descLines = wrapLegendText(displayText, labelW, baseSize);
-      if (descLines.length === 1) {
+      const [onlyLine] = descLines;
+      if (descLines.length === 1 && onlyLine !== undefined) {
         prims.push({
           kind: "text",
           at: { x: labelX, y: midY },
-          text: descLines[0]!,
+          text: onlyLine,
           size: baseSize,
           anchor: "start",
           vAlign: "middle",
@@ -1091,11 +1100,12 @@ export function renderLegendBlockPrimitives(
       renderRiseDropSample(entry, sampleX0, sampleX1, midY, prims, owner);
 
       const descLines = wrapLegendText(entry.label, labelW, baseSize);
-      if (descLines.length === 1) {
+      const [onlyLine] = descLines;
+      if (descLines.length === 1 && onlyLine !== undefined) {
         prims.push({
           kind: "text",
           at: { x: labelX, y: midY },
-          text: descLines[0]!,
+          text: onlyLine,
           size: baseSize,
           anchor: "start",
           vAlign: "middle",
@@ -1177,11 +1187,12 @@ export function renderLegendBlockPrimitives(
 
       const label = formatPartLabel(entry, showDescriptions);
       const descLines = wrapLegendText(label, descW, baseSize);
-      if (descLines.length === 1) {
+      const [onlyLine] = descLines;
+      if (descLines.length === 1 && onlyLine !== undefined) {
         prims.push({
           kind: "text",
           at: { x: descX, y: midY },
-          text: descLines[0]!,
+          text: onlyLine,
           size: baseSize,
           anchor: "start",
           vAlign: "middle",

@@ -28,14 +28,14 @@ account in a private window and share the model with it to edit together.
 | `/` | Reads what this is; signs up or logs in. |
 | `/signup`, `/login` | Email and password, or a configured sign-in provider ("Log in with …"). |
 | `/forgot`, `/reset/<link>` | Getting back in without email: a linked sign-in, or a one-time link from the operator. |
-| `/models` | Their models and the ones shared with them; makes one (blank or the sample); renames; deletes (asks first, and deletes the model's stored files with it). |
-| `/models/<model>/share` | The owner shares with an existing account by email, to view or to edit; changes or removes it (asks first). |
+| `/models` | Their models and the ones shared with them, each with its drawing. Finds one by name or owner; makes one (blank, the sample or one of their templates); makes templates; renames, forks or deletes from the **⋯** menu (asks first, and deletes the model's stored files with it); answers invitations and ownership offers. |
+| `/models/<model>/share` | The owner invites someone by email, to view or to edit. Nothing is shared until they accept from an account with that address confirmed. Changes or removes it (asks first). |
 | `/models/<model>/files` | The model's printed and issued drawing sets, newest first, each with a Download button. Anyone who can open the model sees the page and can download, view-only included. |
 | `/m/<model>` | The editor. The bar above it has the way back, the theme toggle, **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
 | `/connect` | The address to paste into Claude, ChatGPT, Grok or Cursor (`<this app>/mcp`), the assistants they have signed in (and Sign out), and agent keys for a tool server on their own computer. |
 | `/oauth/authorize` | "Let “<assistant>” use your models?": Allow or Don't allow. |
-| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. |
+| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. Once a newer preview of the same script is saved, its older requests close and say so with the revision. |
 
 ### Bring your own AI
 
@@ -88,14 +88,20 @@ by address and the person signs in; there is no key to paste.
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
-  lands the moment the person approves it. If the hosted script has visible
+  lands the moment the person approves it. Only an explicit no in the box
+  declines a change: a box that is closed or dismissed without an answer
+  leaves it waiting on the page. If the hosted script has visible
   plan linework, approval goes to that page even when the assistant has a
   text approval box. The person can toggle saved, proposed and overlay views
   of affected outlines from the exact checked model or copy revision. This
   view shows only supported 2D plan shapes, not a full model, 3D geometry, or
   every property change. Reading it saves no model change or file. A stale
-  proposal asks for a fresh preview, and a proposal that lost its copy approval
-  permission cannot be reopened. If the original script call timed out, the
+  proposal offers no Approve, names or counts the items a later change
+  touched, and asks for a fresh preview. When the same assistant connection
+  previews the same script again on that model or copy and the newer one is
+  saved, the older request closes as already saved, with the revision.
+  Without a confirmed revision it only reads as out of date. A proposal that
+  lost its copy approval permission cannot be reopened. If the original script call timed out, the
   assistant must send the exact checked apply call again after approval. The
   same page can return the script for changes with a note and one optional
   plan pin. Returning closes that approval without changing the model or
@@ -198,6 +204,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_MAIL_URL` | none | The SMTP server, with its sign-in: `smtps://user:password@smtp.example.com:465`, or `smtp://…:587`, which must upgrade with STARTTLS unless the server is this computer. It holds a password, so set it as a secret (for example `fly secrets set`), never in a file. Required when mail is on. |
 | `MUTINYBIM_WEB_MAIL_FROM` | none | The sender, such as `MutinyBIM <no-reply@app.example.com>`. Required when mail is on. The startup log shows only its domain. |
 | `MUTINYBIM_WEB_UPLOAD_BACKEND` | unset | Stable backend ID for [optional hosted uploads](#optional-hosted-uploads). |
+| `MUTINYBIM_WEB_FIGURE_LISTS` | none | Your own lists of people and other figures scripts may place by name: JSON files, by commas. See [Offer figures by name](../../docs/OFFERED-FIGURES.md). |
 | `MUTINYBIM_WEB_STORAGE` | `disk` | Set to `s3` for a [private bucket](#private-bucket). |
 | `MUTINYBIM_WEB_RENDER_URL` | none (renders on this machine) | A [render machine](#render-machine) for presentation renders, such as `http://mutinybim-render.flycast`. |
 | `MUTINYBIM_WEB_RENDER_SECRET` | none | The secret this app and its render machine share: 32+ random characters, set as a secret on both. With only one of the two set, every render is refused in words that say which is missing; the server still starts. |
@@ -490,6 +497,10 @@ provider’s own firm, invitation and publication checks in place.
   reads the saved result without submitting again. A differing result
   is shown as a conflict.
 
+An unfinished sketch, summary or confirmation stays in the open page while
+the person uses **Compare in model**, and returning to it sends nothing.
+It is never stored. Closing the review, switching browser tabs or losing access discards it.
+
 ### Quote link (off)
 
 Unset, there is no quote button, page or wording anywhere, and nothing turns
@@ -504,7 +515,7 @@ The owner of a model invites people by email to **Can edit** (edit, make
 branches, save versions) or **View only** (the model server refuses their
 edits). Inviting never looks up whether an account uses the address, so the
 reply is the same either way. Nothing is shared until an account whose
-**confirmed** address matches accepts, from a card on **My models** or from
+**confirmed** address matches accepts, on **My models** or from
 the invitation's link. The invitation works for 7 days, only while its inviter
 still owns the model. Only its link's digest is stored.
 
@@ -621,9 +632,60 @@ expired or revoked token gets 401, and a file outside the grant gets the same
 - Deleting a model deletes its rows and its stored sets. The model's own
   snapshot is still only set aside, as before.
 
+### Model pictures
+
+The app keeps one small picture of each model (a PNG, 640 px on its longer
+side), and My models shows it, so people can tell which building a model is. The
+picture's white takes the page's paper color.
+
+- `GET /models/<id>/picture` answers with it for anyone who can open the model:
+  the owner, personal shares and team shares, view-only included. Anyone else,
+  someone invited who hasn't accepted yet included, gets the same 404 as for a
+  model that doesn't exist. Access is checked on every request: the browser may
+  keep the picture but must ask again before showing it (`ETag`, 304).
+- The picture is the first 3D view, else the first floor plan, else the first
+  sheet, else a blank sheet. Views with nothing in them are passed over.
+  `PICTURE_CHOICES` in `src/model-pictures.ts` is that order. Within each type,
+  first means first in the model's own order, the same for everyone. Someone
+  who groups or sorts their list in the editor can see another one on top.
+- It shows Main only, without private notes, review markups or linked models.
+  Nobody's own working 3D view is used, since the editor lists it for that
+  person alone.
+- Pictures live in `<data>/model-pictures/<id>.png`. They aren't on the Files
+  page and don't count toward anyone's storage. Deleting a model deletes its
+  picture. Deleting the folder is safe: each picture is drawn again when
+  somebody next asks for it.
+- A model is drawn a minute after its last edit, or every ten minutes while
+  the edits don't stop, and never before a save is answered. A model with no
+  picture yet, or an old one, is drawn when somebody asks for it: until then
+  the answer is the old picture, or a 404 with `Retry-After`.
+- Models are drawn one at a time, in the process and within the limits of
+  [Sheet and view pictures](#sheet-and-view-pictures-and-pdfs). That process
+  reads the saved model itself, so the server doesn't load a model to have it
+  drawn. When a drawing fails or runs out of time the last picture stays, and
+  the model is left alone for ten minutes. A model whose first 3D view is
+  always too heavy to draw has no picture.
+
+### Imported 3D shapes
+
+The exact shapes of imported objects (mesh files) are named by their sha384
+digest and kept once per model:
+
+- By default under `<data>/assistant-files/model-content/<model>/`. Nothing is
+  written unless 1 GiB of disk stays free.
+- In the same folder of the [private bucket](#private-bucket), when there is one.
+- With the model's uploads, on a host that has [uploads](#optional-hosted-uploads).
+  Shapes stored earlier in one of the two places above stay readable.
+
+A branch uses its model's files. Deleting a part keeps its file, so undo works,
+and deleting the model deletes them. An independent copy, a template
+and a model made from one each get their own files.
+If they don't fit, no copy is made. If storing one fails after that, the copy stays
+in My models without it, and submitting the same form again adds it.
+
 ### Private bucket
 
-Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports and copy receipts. Models still need disk.
+Before switching, copy `assistant-files/` to the same prefix in the bucket. This moves drawing sets, exports, copy receipts and imported 3D shapes. Models still need disk.
 
 Set `MUTINYBIM_WEB_STORAGE=s3` and configure these variables with the prefix `MUTINYBIM_WEB_STORAGE_`.
 
@@ -644,8 +706,10 @@ retention and removal in its own backend.
 #### Managed storage and IFC references
 
 The hosted Fly configuration sets `MUTINYBIM_WEB_UPLOAD_BACKEND=managed-v1`.
-Apply the web migrations through `20261218000001_ifc_references.sql` before
-deploying. Configure Supabase Postgres and Auth as above. The server uses its
+Apply every web migration, through `20261227000001_model_files_together.sql`,
+before deploying. Without the last two everything works except storing imported
+3D shapes, and the log says so. Configure Supabase Postgres and Auth as
+above. The server uses its
 existing Supabase secret to provision and verify a private `mutinybim-files`
 bucket at startup and retry on first write. No client receives this secret. Do not grant direct
 access through Storage policies. File transfers pass through the authenticated
@@ -766,6 +830,15 @@ hash, with their existing format and size checks. Native models, versions,
 branches, issued sheets and generated exports are outside this allowance.
 These limits do not change the disk-only library policy.
 
+The exact shapes of imported objects ([mesh files](#imported-3d-shapes)) are
+kept with these uploads. They go where the model's owner stores model files:
+their own bucket, or else the included store, where they count against the
+owner's quota, whoever brought them. They aren't listed on the Files page. A
+handover always goes through. Files in the included store count against the new
+owner from then on. If that puts them over their quota, they can't store
+anything more there until there is room. Files in the earlier owner's bucket
+stay there, and are readable only while that person's credentials work.
+
 The browser posts `{name, size}` to `/api/models/<model>/uploads`, PUTs a Blob
 to the returned URL with the returned headers and posts to
 `/api/models/<model>/uploads/<id>/commit`. The signed URL is private and
@@ -789,6 +862,7 @@ applied, from the repository root:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/model-mesh-files.sql
 ```
 
 Run the provider contract with the test endpoint and disposable credentials
@@ -950,8 +1024,29 @@ a container platform with volumes), not a serverless host. One process serves
 everything; run one copy per data folder. The script box needs a Linux kernel
 that lets an ordinary user make namespaces (Fly.io machines are expected to; the start-up log says either way. Docker's
 default seccomp profile doesn't, so a plain `docker run` reports scripts off).
-Size the machine for the app (3 GB) plus about 1.2 GB per script running at
+Size the machine for the app (4.5 GB at most) plus about 1.2 GB per script running at
 once: 8 GB for the default two.
+
+**Open models.** A model is read from its file on first use and held in memory
+while a page or an assistant is on it. Five minutes after the last use it is let
+go, once its file holds every change, and read again when next asked for. Above
+60 % of the heap's limit (`NODE_OPTIONS`, 4.5 GB in `fly.toml`), models nobody
+has used for 90 seconds go at once, the one used longest ago first. When a large
+model is waiting for room, or the heap is 90 % full, the 90 seconds don't count.
+Files over 8 MB are read one
+after another. A large one that doesn't fit waits up to 20 seconds, and then the
+page or assistant hears that the server is full. No file is taken to need more
+than half the heap before it is read, so a very large one can still open; if it
+turns out not to fit, reading stops with the same message. The log says when a model is
+let go, when memory fills up and when a model is refused, with sizes and counts
+only. The limits are in `src/open-models.ts`.
+
+**Lists of models** don't open them. Each model has a small record beside its
+file, `models/records/<model>.json`: its revision, levels and counts, and which
+file they were made from. It is written a moment after a save. A record that is
+missing, damaged or about another file is never used. A thread of its own then
+validates the saved file one record at a time and rebuilds the summary from Main. Deleting the
+folder is safe: the next lists make it again.
 
 Model creation stages and flushes the starter file before publishing a
 hard link on the same volume. Linux also syncs the staging and model
@@ -975,7 +1070,7 @@ one already built, in the file `MUTINYBIM_WEB_STARTER_TEMPLATE` names
 (`src/build-starter-template.ts` writes it). A file built by other code, or a
 damaged one, is not used: the server logs why and builds the starter itself, as
 it does when the setting is unset. That takes most of a start. The start-up log
-gives the time as `starterTemplatesMs`. The **Start from** cards on My models
+gives the time as `starterTemplatesMs`. The starts under **New model** on My models
 never build it: they show the levels and sheets the Showcase seed declares
 (`SHOWCASE_OUTLINE` in `@permitzip/bim-first-party/seed`, checked against the
 real build by `packages/bim-first-party/__tests__/showcase-outline.test.ts`).
@@ -1100,13 +1195,85 @@ memory.
 - **Access** is checked here, in the web process: before linked plans are
   read, and again before each file is stored. A cancelled run stops its
   drawing. An export the person approved carries on.
-- **Memory.** At most 4 GB for drawings beside the web process's own 3 GB
-  heap on the 8 GB machine, and only while two heavy runs draw at once (the
-  whole Showcase campus in 3D takes about 0.9 GB). If the machine still runs
-  short, Linux ends a drawing's process before the web process.
+- **Memory.** Drawings share one [budget](#memory-for-other-processes) with
+  every other process this server starts. A picture takes 1 GB of it to start,
+  a print 1.5 GB, and either can grow to 2 GB (the whole Showcase campus in 3D
+  takes about 0.9 GB). Waiting for that is part of a run's time. If the machine
+  still runs short, Linux ends a drawing's process before the web process.
 - **Between runs** a process stays loaded for two minutes, because loading
-  takes about 3 s. It is given the model for one job and none of the app's
+  takes about 3 s. It keeps at most 1 GB, and ends at once when other work
+  needs that memory. It is given the model for one job and none of the app's
   secrets.
+
+### Memory for other processes
+
+Drawings, linked plans and surfaces, IFC conversions and scripts in this
+machine's own box each run in a process of their own, with a limit of its own.
+Added up, those limits are more than the machine has. So all of them share one
+budget (`packages/bim-mcp/src/child-memory.ts`): what is left of the machine
+after the web process's heap limit and 0.5 GB to spare, 2.25 GB at least.
+
+- **Work takes its share before its process starts**, and gives it back when
+  the process has ended, not when it is told to end. The share grows with the
+  process and counts all it holds, for a script the whole box. Only Linux says
+  how much that is.
+- **Work that doesn't fit waits.** People's requests go first, then background
+  work (the small pictures of models, and a branch's checks), each in the order
+  it came. Background work that keeps someone waiting for 5 s is stopped and
+  runs again later. A run that finds no room in its time is refused: "The
+  server is short of memory for this right now. Try again in a minute."
+- **When processes grow past the budget together**, a loaded process that is
+  doing nothing ends first, then background work, then the request started
+  last, then a script. An IFC conversion can take minutes, so it is stopped
+  only when nothing else is left to stop. Its own size alone never stops it.
+- **Not counted:** the short check at the start that the script box is sealed,
+  the build of the small scripts for a few pages, and presentation renders that
+  run on this machine, which are threads of the web process.
+- **In the log**, each of these is one line that starts with `[mutinybim] short
+  of memory:` and says which it was, how much memory the machine had free and
+  what the processes held. It never names a model or a person.
+
+### A branch's checks
+
+The automated checks of a pull request or a proposed branch lay out every sheet
+the branch changes. One sheet can take seconds in one piece, so they run in the
+drawing processes above too (`proposalChecksApart` in the same file, started by
+`src/hosted-checks.ts`). A made-up branch that adds a whole building (7,900
+elements, 75 sheets) takes 70 to 105 s. In the web process, one request in ten
+waited 2 to 6 s meanwhile and the longest 8 to 23 s. With the checks apart,
+half of them take 15 ms or less. Comparing the branch with its parent is still
+the web process's own work, and holds it for up to 3 s on a branch that size.
+
+- **Memory.** Checks take the place of a print, so one or the other runs,
+  beside one picture at most. That made-up branch takes 0.9 to 1.2 GB. They are
+  background work in the [budget](#memory-for-other-processes). They also give
+  way to the machine: they don't start unless the machine has
+  3 GB free (2 GB for them and 1 GB to spare), or 2 GB for a branch that changes
+  at most 100 elements and 25 sheets (measured at 0.65 to 0.8 GB). They stop if
+  less than 1 GB is left, whatever took it. The answer is then "The server is
+  short of memory, so it couldn't check the branch."
+- **Time.** 10 minutes for one run (`checkTimeoutMs`), not counting its wait
+  for a turn. People who ask about the same branch head share one run. A PDF
+  asked for behind a very long check can run out of time waiting, as it can
+  behind a long set, and says so.
+- **Asking for them** never outlasts a proxy. A pull request opens within
+  about 5 s (`CHECKS_READ_MS`), with "Checks running" until they end. Creating
+  or refreshing one says after 40 s (`CHECKS_ANSWER_MS`) that they are still
+  running, and to try again. An assistant's call then answers `pending`, and the
+  same call again reads the result. The checks run once, however often they are
+  asked for, and other reviews of the model don't wait for them.
+- **When they can't finish** (short of memory, a crash, a limit, add-ons that
+  differ from the server's) the answer says "The checks could not finish" and
+  why. It never counts as passed. They can run again after a minute if memory
+  was short, otherwise after 5, or as soon as the branch changes. Nothing runs
+  them again by itself for a pull request that already holds the answer: its
+  author or owner chooses **Recheck revisions** or has an assistant propose the
+  branch again, as the answer says.
+- **A save on the branch** stops the run and starts one for the new head. **A
+  restart** stops it as well. Nothing is saved, and whoever waits loses the
+  connection, so they ask again once the server is back.
+- **The log** gets the model's id, its revision and the reason, never what the
+  process printed.
 
 ### Render machine
 
@@ -1285,7 +1452,10 @@ request and socket behavior.
 
 An embedded host can pass a `storage` factory to `createApp`. It receives
 `{ config, db }` and returns one complete `WebStorage` bundle: `models`,
-`creator`, `files`, `library`, and `close`. The structural contracts live in
+`creator`, `files`, `library`, and `close`. It may add `content`, which keeps
+[imported 3D shapes](#imported-3d-shapes): without it only the sample's are
+there. `ModelContent` in `src/model-content.ts` says what it has to do, and
+`__tests__/model-content.test.ts` checks it. The structural contracts live in
 `src/web-storage.ts`; the model publication capability needs only Main's
 sequencer reads and submit operation, plus confirmation that the model saved.
 
@@ -1335,7 +1505,10 @@ four uploads can be in flight per process. Busy clients receive 429.
 - One machine. Each model is written to disk within a second of each change,
   whole (Main with its history, branches, saved versions), so very long-lived
   models grow their file; a deployment that outgrows that points the editor at
-  a model server with a Postgres commit store.
+  a model server with a Postgres commit store. A file of any size opens again,
+  but the larger it is, the longer opening takes and the more memory a save needs.
+  From 512 MiB, My models tells the owner the file's size, how much of it is
+  history, and that a fork starts a smaller file.
 - Sharing is by invitation to an email address on the same server. Someone
   without an account signs up with that address and confirms it before they
   can accept.
@@ -1363,6 +1536,7 @@ four uploads can be in flight per process. Busy clients receive 429.
 | --- | --- |
 | `src/server.ts` | Starts the app. |
 | `src/app.ts` | Routes, forms, sessions, sharing, the editor routes and the model server socket. |
+| `src/offer-files.ts` | Operator command that stores the files of the people offered by name (`npm run web:offer-files`). |
 | `src/admin.ts` | Operator commands (`npm run web:reset-password`, `npm run web:confirm-email`). |
 | `src/mailer.ts` | The `Mailer` interface, the fixed plain-text email templates and the SMTP transport (Nodemailer). |
 | `src/config.ts` | The settings above. |
@@ -1372,17 +1546,21 @@ four uploads can be in flight per process. Busy clients receive 429.
 | `src/assistant-approvals.ts` | Asking the person before a change lands (kept in the database). |
 | `src/script-sandbox.ts` | The sealed script box and its queue. |
 | `src/models.ts` | Serving and saving models (bim-sync's in-memory host, saved whole to one file per model). |
+| `src/model-summary.ts` | The small record lists read instead of a model, kept beside its file. |
 | `src/model-files.ts` | The `model_files` table: one row per stored file of a model (SQLite; the Postgres side is in `db/migrations/`). |
 | `src/model-file-store.ts` | Where printed and issued sets are stored: writes the row when a set lands, lists earlier sets once, removes a deleted model's sets. |
 | `src/oauth.ts` | "Log in with …" (OAuth 2.1 with PKCE, dynamic registration, UserInfo). |
 | `src/linked-hosts.ts` | Linked hosts: the narrow pass (kept encrypted), the host's list, and assistants' calls sent to the host's tool server. |
 | `src/secrets.ts` | Password hashing, random tokens and their digests. |
-| `src/pages.tsx`, `src/ui.tsx` | The server-rendered pages, drawn with `@permitzip/bim-ui` components and theme. |
+| `src/my-models.tsx` | The My models page. |
+| `src/pages.tsx`, `src/ui.tsx` | The other server-rendered pages and the frame they share, drawn with `@permitzip/bim-ui` components and theme. |
 | `styles/app.css` | Tailwind over the same primitives; no colors of its own. |
 | `tsconfig.runtime.json` | What tsx reads to run the app (automatic JSX for server rendering). |
 | `client/entry.tsx` | The editor page: the editor plus the hosted bar and Ask AI. |
 | `client/ai.ts`, `client/settings.ts` | Bring-your-own-AI in the browser. |
+| `client/my-models.ts` | My models in the browser: Find, asking again for a picture still being drawn, and dates in the reader's own day. |
 | `public/confirm.js` | The confirm-before-delete script. |
+| `public/menus.js` | Closes an open menu on Escape, a click outside it, or when focus leaves it. |
 
 A host may additionally include `comparison` in an authorized `ReviewDetail`.
 It is an opt-in, read-only published projection: a title, summary and up to 32
@@ -1449,9 +1627,9 @@ file and does not use this route.
 
 The owner can let people without an account walk, play and talk in a building. In the editor, choose **Meet**, then **Invite guests** in the meeting panel, and send the link. It opens the session you are in, Main or a branch. A guest types a name and lands in the same 3D model and the same walk as everyone else, in the project's meeting.
 
-- **What a guest gets.** A copy of the building made for walking: its 3D shapes and parts, hidden ones too, how they move, and the names shown while walking (on doors and other things people can use, and on avatars). If the view they start in has a game, they get that too, with its rules, roles and words, but no sound at a web address: they hear nothing there, and the panel says how many. It has no sheets, notes, schedules, costs, people, addresses or files. A painted surface shows without any picture file laid on it. Whatever nobody has said how to share is left out and counted, and the panel tells the owner. A guest can keep their copy. Ending the link can't take it back.
-- **What a guest can do.** Walk, use doors and other things, drive, play the view's game in the same round as everyone else, talk, chat and follow. The model server refuses everything else in one place, `packages/bim-sync/src/guests/protocol.ts`. An edit you make while they walk reaches them.
+- **What a guest gets.** A copy of the building made for walking: the 3D shapes and parts that the view they start in shows, and those that the view of each game shows, how they move, and the names shown while walking (on doors and other things people can use, and on avatars). What every one of those views hides stays in the project, whether it is hidden by itself, or by its category, group, phase, level or crop box. When you hide something or show it, guests lose it or get it right then. Something hidden still goes when what they see needs it: the wall a door is in, a door that makes a hole in a wall, and whatever a game names. A lamp that is hidden still lights the building, as it does for members: a guest gets where its light is, how it shines and whether it is on, and nothing else of the lamp. What only one game's view shows is drawn only while they play that game, but it is in their copy all the time. They get every game saved on a 3D view, except on somebody's own working view, with its rules, roles and words, but no sound at a web address: they hear nothing there, and the panel says how many. It has no sheets, notes, schedules, costs, people or addresses. The only files a guest can have are the exact shapes of imported objects in that copy. Their page asks for each one at `/api/walk/shape` after the building is on screen, and only while they are in it. A painted surface shows without any picture file laid on it. Whatever nobody has said how to share is left out and counted, and the panel tells the owner. A guest may keep what they've been sent. Hiding it later or ending the link can't take that back.
+- **What a guest can do.** Walk, use doors and other things, drive, play any of the games in the same round as everyone else, talk, chat and follow. The model server refuses everything else in one place, `packages/bim-sync/src/guests/protocol.ts`. An edit you make while they walk reaches them.
 - **How long.** Two hours, or two more each time the owner presses **Keep open** or copies the link again while someone who can edit or view the model has it open. Guests stay where they are. **End link** ends it at once, and so does merging or closing the branch, deleting the model or restarting the server. Links are held in memory, so keep one host process for each model. A link holds 32 guests, and up to 6 of them get a place in the meeting at once. The others walk and play without voice until a place is free.
 - **Taking someone out.** Removing a guest from the meeting puts them out of the building too, and the link lets nobody else in. Copy a new one to invite more people. Guests type their own names and nobody checks them, so they always say "guest". Never use one to approve anything.
 - **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. Without one, voice connects browsers directly, and the pages say so.
-- **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it.
+- **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it. A link tied to a view stops sending copies if the view disappears, becomes private or loses its template. Choose a shared 3D view and open a new link. While a link is open, copying it from a plan or a sheet gives the same link. Copying it from another 3D view is refused, so nobody shares one view and sends another: end the link first.

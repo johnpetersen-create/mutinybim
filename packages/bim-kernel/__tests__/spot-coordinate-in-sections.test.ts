@@ -4,7 +4,8 @@
  * A spot coordinate prints a point's northing and easting. A section's points
  * are (along the cut, height), and those two numbers used to print as the
  * coordinates. Away from a plan it now prints where the element it is tied to
- * stands, or says it has none.
+ * stands, or says it has none. A spot elevation says the same of a room its
+ * section no longer cuts.
  */
 import { asElementId, dimensionLabels, dimensionPoints, dimensionValues, type DrawingItem, type ModelState, type ViewElement } from "../src";
 import { commit, FT, officeModel, rect } from "./c7c-fixtures";
@@ -57,6 +58,23 @@ describe("a spot coordinate", () => {
     expect(spotAt(5 * FT)).toEqual(through);
     expect(spotAt(60 * FT)).toEqual({ prints: ["N ?", "E ?"], orphaned: [0] });
     expect(spotAt(5 * FT)).toEqual(through);
+  });
+
+  it.each([["s101", "EL. +4'-6\""], ["r102", "EL. +6'-6\""]])("tied to %s, a spot elevation says it has no height while the section is moved off it", (id, height) => {
+    const base = withRoom(model);
+    const item = { ...spot(id), dim: { ...spot(id).dim, kind: "spot_elevation" } } as DrawingItem;
+    const spotAt = (viewId: "section" | "elevation", y: number, depthMm = cut.depthMm) => {
+      const m = commit(base, { type: "set_view_properties", viewId, props: { section: { ...cut, depthMm, start: { x: 0, y }, end: { x: 40 * FT, y } } } });
+      return dimensionLabels(m, m.elements[asElementId(viewId)] as ViewElement, item);
+    };
+    // A plan reads the room's floor. A cut reads the middle of its height.
+    expect(dimensionLabels(base, base.elements[asElementId("floor_plan")] as ViewElement, item)).toEqual(["EL. +0'-0\""]);
+    expect(spotAt("section", 5 * FT)).toEqual([height]);
+    expect(spotAt("section", 60 * FT)).toEqual(["EL. ?"]);
+    expect(spotAt("section", 5 * FT)).toEqual([height]);
+    // An elevation sees a room it stands in front of, until the room is out of its depth.
+    expect(spotAt("elevation", -5 * FT)).toEqual([height]);
+    expect(spotAt("elevation", -5 * FT, 2 * FT)).toEqual(["EL. ?"]);
   });
 
   it("tied to what stands beyond the cut, keeps its numbers", () => {

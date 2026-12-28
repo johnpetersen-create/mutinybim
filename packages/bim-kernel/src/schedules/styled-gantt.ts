@@ -160,9 +160,10 @@ function columnOf(text: string): number {
 
 export function ganttCellPosition(text: string): { readonly column: number; readonly row: number } | null {
   const parsed = /^(\$?[A-Z]{1,3})(\$?[1-9]\d{0,6})$/i.exec(text);
-  if (!parsed) return null;
-  const column = columnOf(parsed[1]!.replace("$", "").toUpperCase());
-  const row = Number(parsed[2]!.replace("$", ""));
+  const letters = parsed?.[1], digits = parsed?.[2];
+  if (letters === undefined || digits === undefined) return null;
+  const column = columnOf(letters.replace("$", "").toUpperCase());
+  const row = Number(digits.replace("$", ""));
   return column <= MAX_EXCEL_COL && row <= MAX_EXCEL_ROW ? { column, row } : null;
 }
 
@@ -227,7 +228,9 @@ function dateOf(cell: GanttCellValue, dateSystem: StyledGanttEvidence["dateSyste
 
 function moved(date: string, count: number, period: StyledGanttLayout["period"]): string | null {
   const [year, month, day] = date.split("-").map(Number);
-  return period === "week" ? iso(Date.UTC(year!, month! - 1, day!) + count * 7 * DAY) : iso(Date.UTC(year!, month! - 1 + count, 1));
+  if (year === undefined || month === undefined) return null;
+  if (period !== "week") return iso(Date.UTC(year, month - 1 + count, 1));
+  return day === undefined ? null : iso(Date.UTC(year, month - 1, day) + count * 7 * DAY);
 }
 
 /** Read planned bars with their exact evidence and unknowns. Never returns model commands or observations. */

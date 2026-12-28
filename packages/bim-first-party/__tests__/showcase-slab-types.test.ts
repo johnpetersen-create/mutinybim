@@ -11,13 +11,13 @@ import { buildRowSet } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { slabLegendSchedule } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { SLAB_TYPES_QUANTITY_VIEW, SLAB_TYPES_GROUP, SLAB_TYPES_SHEET, SLAB_TYPES_SLABS, SLAB_TYPES_TAG_STYLE } from "../src/seed/showcase-slab-types";
+import { SLAB_TYPES_QUANTITY_VIEW, SLAB_TYPES_GROUP, SLAB_TYPES_SHEET, SLAB_TYPES_SLABS } from "../src/seed/showcase-slab-types";
 import { installFirstPartyAddOns } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
 
 const model: ModelState = createShowcaseDemoModel("showcase-s524");
-const tag = (id: string) => withModelStatePacks(model, () => tagLines(model, { elementId: id, template: "auto", leader: false, styleId: SLAB_TYPES_TAG_STYLE } as TagSpec));
+const tag = (id: string) => withModelStatePacks(model, () => tagLines(model, { elementId: id, template: "auto", leader: false } as TagSpec));
 const rows = (def: ReturnType<typeof slabLegendSchedule>) =>
   withModelStatePacks(model, () => {
     const set = buildRowSet(model, def, { viewId: "v", revision: model.revision, registry: fieldProviderRegistry() });
@@ -28,8 +28,9 @@ describe("Showcase S-524", () => {
   it("notes S1 slabs with the same text but their own elevations", () => {
     const a = tag(SLAB_TYPES_SLABS["SL-A"]);
     const b = tag(SLAB_TYPES_SLABS["SL-B"]);
-    expect(a?.[1]).toBe(b?.[1]);
-    expect(a?.[1]).toBe('5" CONC SLAB REINF WITH #4 AT 12" OC EW TOP TYPICAL SLAB.');
+    // SL-A shows the full note, SL-B the short one, from one type.
+    expect(a?.slice(1).join(" ")).toBe('5" CONC SLAB REINF WITH #4 AT 12" OC EW TOP, ON PREPARED SUBGRADE. REF SHT S-524, AND THE GEOTECHNICAL REPORT FOR SUBGRADE PREPARATION AND SLAB CONSTRUCTION NOTES. (PROVIDE VAPOR RETARDER PER SPECS IMMEDIATELY BELOW THE SLAB)');
+    expect(b?.slice(1).join(" ")).toBe('5" SLAB ON GRADE REINF WITH #4 AT 12" OC EA WAY TOP.');
     expect(a?.[0]).toMatch(/^TOSC EL = \d+'-\d+/);
     expect(a?.[0]).not.toBe(b?.[0]);
   });
@@ -37,7 +38,9 @@ describe("Showcase S-524", () => {
   it("shows the key alone on SL-C, and no invented reinforcement on the untyped SL-D", () => {
     expect(tag(SLAB_TYPES_SLABS["SL-C"])).toEqual(["S2"]);
     const d = (tag(SLAB_TYPES_SLABS["SL-D"]) ?? []).join(" ");
-    expect(d).not.toMatch(/REINF/);
+    // Nothing is made up: the reinforcement nobody entered is a blank to fill in.
+    expect(d).toContain("REINF WITH ________");
+    expect(d).not.toMatch(/#\d/);
   });
 
   it("lists one legend row per type used, and leaves the untyped slab out", () => {

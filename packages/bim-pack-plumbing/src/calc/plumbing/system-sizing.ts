@@ -192,6 +192,7 @@ export function pipeSizingService(kind: SystemKind): PipeSizingServiceKind | { r
   if (SIZED_DRAIN.has(kind)) return "drainage";
   if (kind === "storm") return "storm";
   const s = serviceOf(kind);
+  if (s === null) return { reason: "There is no sizing method for this service in the plumbing calculation." };
   if (s === "vent") return "vent";
   if (s === "gas") return { reason: "Gas systems are sized zone by zone by plumbing.gas_system." };
   return { reason: "Hydronic and condensate piping carry gpm, not fixture units; size them from their flow." };

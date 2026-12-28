@@ -1,0 +1,9 @@
+# Declared-scene planar steering
+
+This pure motion proof is part of bim-moves. It is not the model-backed checkVehicleMove API. It consumes only explicit, planar rectangular footprints and supplied static rectangular obstacles in mm, radians and seconds. A Clear result is about those supplied objects, never implicit building geometry, linked inventory, terrain, vertical fit, traction, motor load or actuator dynamics.
+
+The four existing steady families share one solve and one independently replayable witness contract: crab/all-wheel (instantaneous setpoints), articulated (one constant hinge angle), differential, X-layout Mecanum. The smallest feasible outer steady turning circle is a capability requirement separate from clearance of a finite trajectory. A clear prefix, a strict interior collision witness and a turning verdict are distinct. A witnessed overlap is not an exact first-contact claim. Missing proof never becomes Clear.
+
+Transferred from the public branch 5hyycjb77y/mutinybim claude/moves-answer at 2b4b21b94df56fccb876ae29353712f6add1e1a6. The independent reader does not call the solver or use its intervals. Keep its historical mutiny.spatial/2 content-addressed prefixed SHA256 wire receipts for compatibility (not signing or authority; do not infer trust from a digest). Receiving code must supply the exact expectedInput when claiming the receipt belongs to its scene. The private arithmetic module preserves the old writer's numerical conventions without modifying Main's interval contract. No steering slew / change-of-hinge or unequal-axle extension in this slice.
+
+This is a low-level package contract; script discovery, a native model-backed read, Showcase and live-editor integration require a later product-facing slice. No new MCP tool. Keep checkVehicleMove as-is.

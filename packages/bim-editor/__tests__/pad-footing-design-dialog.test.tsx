@@ -8,7 +8,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { DEFAULT_SETTINGS, elementsFromRows, type BimElement, type Command, type ModelState, type Revision } from '@permitzip/bim-kernel'
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
-import { padCalcRecordFor, readAnchorAssembly } from '@permitzip/bim-pack-structural'
+import { FND_KEYS, foundationDifferences, foundationTypeOf, isUntouchedModelFoundationType, padCalcRecordFor, readAnchorAssembly } from '@permitzip/bim-pack-structural'
 import { Log } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { PadFootingDesignDialog } from '../src/editor/structural/PadFootingDesignDialog'
 import { resolvePadTarget, type PadTarget } from '../src/editor/structural/pad-footing-design'
@@ -26,6 +26,12 @@ function startModel(): Log {
   log.ok({ type: 'create_element', elementId: 'f1', levelId: 'L1', kind: 'component', category: 'footing', classId: 'struct.footing_pad', baseOffsetMm: -(1.5 + 1.125) * 25.4, placement: { kind: 'point', position: { x: 3048, y: 6096 } }, size: { widthMm: 1500, depthMm: 1500 }, values: { 'struct.footing_thickness_mm': 457.2, mark: 'F1' } } as never)
   log.ok({ type: 'set_element_supports', elementId: 'f1', supports: ['c1'] } as never)
   return log
+}
+
+function padType(head: ModelState) {
+  const type = foundationTypeOf(head.elements, head.elements['f1']!)
+  if (!type) throw new Error('Missing pad type')
+  return type
 }
 
 const submitTo = (log: Log) => jest.fn((command: Command) => {
@@ -119,10 +125,33 @@ describe('Design pad footing dialog', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it.each(['edited', 'explicit'])('refuses a resize of an %s scheduled pad type before confirmation', (source) => {
+    const log = startModel()
+    const initial = padType(log.head)
+    if (source === 'edited') {
+      log.ok({ type: 'set_element_values', elementIds: [initial.id], values: { [FND_KEYS.bottomReinf]: '#6 @ 8 in' } } as never)
+    } else {
+      log.ok({ type: 'create_element_type', typeId: 'engineered', name: 'Engineered', classId: 'struct.foundation_type', forKinds: ['component'], values: { ...initial.values, [FND_KEYS.source]: 'design', [FND_KEYS.mark]: 'F9' } } as never)
+      log.ok({ type: 'set_element_type', elementIds: ['f1'], typeId: 'engineered' } as never)
+    }
+    const submit = submitTo(log)
+    open(log.head, resolvePadTarget(log.head, ['f1']) as PadTarget, submit)
+    fillInputs()
+    fireEvent.click(screen.getByTestId('pad-auto'))
+    fireEvent.click(screen.getByTestId('pad-apply'))
+    expect(screen.getByTestId('pad-refusal')).toHaveTextContent('Assign a matching pad type')
+    expect(screen.queryByTestId('pad-confirm-apply')).toBeNull()
+    expect(submit).not.toHaveBeenCalled()
+  })
+
   it('designs, confirms, applies in place, survives save and reopen, goes stale after an edit and rechecks', () => {
     const log = startModel()
     const submit = submitTo(log)
     const target = resolvePadTarget(log.head, ['f1']) as PadTarget
+    const shared = padType(log.head)
+    log.ok({ type: 'create_element', elementId: 'f2', levelId: 'L1', kind: 'component', category: 'footing', classId: 'struct.footing_pad', placement: { kind: 'point', position: { x: 12000, y: 6096 } }, size: { widthMm: 1500, depthMm: 1500 }, values: { 'struct.footing_thickness_mm': 457.2 } } as never)
+    const neighbour = log.head.elements['f2']!
+    expect(foundationTypeOf(log.head.elements, neighbour)).toEqual(shared)
     const first = open(log.head, target, submit)
     fillInputs()
     fireEvent.click(screen.getByTestId('pad-auto'))
@@ -144,6 +173,12 @@ describe('Design pad footing dialog', () => {
 
     const f1 = log.head.elements['f1'] as unknown as { size: { x: number; y: number }; supports: string[]; values: Record<string, unknown> }
     expect(f1.size.x).toBeGreaterThan(1500)
+    expect(log.head.elements['f2']).toEqual(neighbour)
+    expect(log.head.elements[shared.id]).toEqual(shared)
+    const resized = padType(log.head)
+    expect(resized.id).not.toBe(shared.id)
+    expect(isUntouchedModelFoundationType(resized)).toBe(true)
+    expect(foundationDifferences(log.head.elements, log.head.elements['f1']!)).toEqual([])
     expect(f1.supports).toEqual(['c1'])
     expect(f1.values['mark']).toBe('F1')
     expect(f1.values['struct.pad_design_status']).toBe('UNVERIFIED')
@@ -183,6 +218,9 @@ describe('Design pad footing dialog', () => {
     expect(submit3).toHaveBeenCalledTimes(1)
     expect((reopened.head.elements['f1'] as unknown as { values: Record<string, unknown> }).values['struct.pad_design_status']).toBe('FAIL')
     expect(padCalcRecordFor(reopened.head, 'f1')?.status).toBe('FAIL')
+    expect(padType(reopened.head).id).not.toBe(resized.id)
+    expect(foundationDifferences(reopened.head.elements, reopened.head.elements['f1']!)).toEqual([])
+    expect(reopened.head.elements[resized.id]).toEqual(resized)
     expect((reopened.head.elements['f1'] as unknown as { values: Record<string, unknown> }).values['struct.footing_thickness_mm']).toBe(304.8)
   })
 })

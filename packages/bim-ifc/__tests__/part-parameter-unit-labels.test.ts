@@ -75,3 +75,17 @@ it("writes a backflow preventer's design pressure drop in pascals under a label 
   // The file's pressure unit is the pascal, which is what the value is in.
   expect(out.text).toMatch(/IFCSIUNIT\(\*,\.PRESSUREUNIT\.,\$,\.PASCAL\.\)/);
 });
+
+it("exports the rated sprinkler's minimum pressure in pascals and retains its K-factor", () => {
+  const definition = partTypes().find(([, d]) => d.familyName === "Sample wet outlet" && d.typeName === "Rated sprinkler")?.[1];
+  if (!definition) throw new Error("Missing FP-601 rated sprinkler");
+  const outlet = [
+    { id: asElementId("pt-fp"), kind: "part_type", version: 1, authoredRev: {}, definition },
+    { id: asElementId("fp-1"), kind: "part", version: 1, authoredRev: {}, typeId: asElementId("pt-fp"), levelId: asElementId("lvl-1"), position: { x: 2000, y: 3000 }, offsetMm: 2500, rotationDeg: 0, mark: "FP-1", values: {} },
+  ] as BimElement[];
+  const { text } = exportIfc({ model: syntheticModel(outlet), project: { id: PROJECT_ID, name: "Synthetic wet sprinkler" }, timeStamp: TIME_STAMP });
+  const pressure = /IFCPROPERTYSINGLEVALUE\('Minimum pressure',\$,IFCPRESSUREMEASURE\(([^)]*)\)/.exec(text);
+  const factor = /IFCPROPERTYSINGLEVALUE\('K-factor',\$,IFCREAL\(([^)]*)\)/.exec(text);
+  expect(Number(pressure?.[1])).toBeCloseTo(7 * PSI, 6);
+  expect(Number(factor?.[1])).toBeCloseTo(5.6, 6);
+});

@@ -376,6 +376,24 @@ describe("Batch 1: Browser+PDF parity for calc tables, plan crossing breaks, and
     const summary1 = renderFieldBlock(model, blkSpec);
     expect(summary1.text).toContain("Storage Water Heater (Qty 2)");
 
+    // An excluded study leaves no system or transition samples, even if
+    // it is the only one. Another system of the same service still appears.
+    const scoped = run(model, {
+      type: "edit_field_block", itemId: "blk-legend-p001",
+      table: { kind: "legend", discipline: "plumbing", excludeSystemIds: ["sys-cw"] },
+    });
+    const labels = (m: ModelState) => buildSheetSceneFor(m, "sheet-p001", { projectName: "Legend Test" }).primitives
+      .flatMap((p) => p.noteId === "blk-legend-p001" && p.kind === "text" ? [p.text] : []);
+    expect(labels(scoped)).not.toContain("Domestic Cold Water");
+    const added = run(scoped, {
+      type: "route_run", idPrefix: "new-cw", levelId: "L1", domain: "pipe",
+      size: { shape: "pipe", nominalMm: 32, material: "copper" }, elevationMm: 500,
+      system: { id: "sys-cw-2", kind: "domestic_cold_water", name: "New cold water" },
+      points: [{ x: 0, y: 3500 }, { x: 3000, y: 3500 }],
+    });
+    expect(labels(added)).toContain("New cold water");
+    expect(labels(added)).not.toContain("Domestic Cold Water");
+
     // 2. Delete BOTH water heaters -> Storage Water Heater disappears IMMEDIATELY from the rendered Legend!
     const withoutWh = run(model, { type: "delete_elements", ids: ["wh-1", "wh-2"], policy: "disconnect" });
     const scene2 = buildSheetSceneFor(withoutWh, "sheet-p001", { projectName: "Legend Test" });

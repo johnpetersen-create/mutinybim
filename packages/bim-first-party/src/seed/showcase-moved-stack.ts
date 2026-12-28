@@ -16,6 +16,9 @@ export const MOVED_STACK_MOVED = "p104-stack-b";
 export const MOVED_STACK_SHEET = "sheet-p104";
 export const MOVED_STACK_VIEW = "view-p104-moved-stack";
 export const MOVED_STACK_VIEWPORT = "vp-p104-moved-stack";
+/** The stacks from the southwest with their floors marked, and from the southeast with the ceiling marked too. */
+export const MOVED_STACK_ISO_VIEW = "view-p104-iso-sw";
+export const MOVED_STACK_ISO_CEILING_VIEW = "view-p104-iso-se";
 export const MOVED_STACK_VIEW_L2 = "view-p104-moved-stack-l2";
 /** How far stack B was moved along the drain. */
 export const MOVED_STACK_BY_MM = FT;
@@ -176,6 +179,40 @@ export function showcaseMovedStackSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "3. On Level 2 each stack passes through with its open stub: the stub moved with its stack." }] },
         { runs: [{ text: "4. Stack C's lateral has two legs: north 3 ft off its wye, then east 4 ft to the stack. It was moved 1 ft east and 1 ft north as one edit. The leg that runs each way got 1 ft longer on its 1/4\" per foot slope, its wye stayed where it was on the drain, and the vertical piece at its foot is 1/2\" shorter for the 2 ft of rise the legs gained." }] },
         { runs: [{ text: "The move-stack and move-stack-legs scripts do the same in a demo copy. Moving the lateral and its wye whole off the drain is still refused, and a branch that ends on a fixture is refused when the move would drag the fixture." }] },
+      ],
+    },
+  ];
+}
+
+/**
+ * The same stacks as two live isometrics beside the plans. Each floor is
+ * marked where a stack passes it, since an isometric has no one height for a
+ * floor across the sheet. Run last among the sanitary examples: a piping
+ * diagram draws every system of its kinds but those it names.
+ */
+export function showcaseMovedStackIsometrics(model: ModelState): readonly Command[] {
+  const others = Object.values(model.elements)
+    .flatMap((el) => (el.kind === "mep_system" && el.systemKind === SYSTEM.kind && el.id !== MOVED_STACK_SYSTEM ? [el.id] : []))
+    .sort();
+  const hints = { systemKinds: [SYSTEM.kind], hidden: others, maxWidthMm: 240, showFloorDatums: true };
+  const views = [
+    { viewId: MOVED_STACK_ISO_VIEW, name: "Moved stacks from the southwest", hints, center: { x: 665, y: 160 } },
+    { viewId: MOVED_STACK_ISO_CEILING_VIEW, name: "Moved stacks from the southeast", hints: { ...hints, azimuth: "se" as const, showCeilingLevels: true }, center: { x: 665, y: 400 } },
+  ];
+  return [
+    ...views.flatMap(({ viewId, name, hints: drawn, center }): Command[] => [
+      { type: "create_view", viewId, name, viewType: "detail", props: { discipline: "plumbing", diagram: { kind: "plumbing_isometric", hints: drawn } } },
+      { type: "place_viewport", viewportId: viewId.replace("view-", "vp-"), sheetId: MOVED_STACK_SHEET, viewId, center },
+    ]),
+    {
+      type: "create_text_note",
+      itemId: "note-p104-isometrics",
+      ownerId: MOVED_STACK_SHEET,
+      at: { x: 565, y: 520 },
+      width: 200,
+      paragraphs: [
+        { runs: [{ text: "FLOORS ON AN ISOMETRIC", bold: true }] },
+        { runs: [{ text: "Each floor is marked where a stack passes it, with its name and height. The drawing from the southeast marks the Level 1 ceiling too. All three are settings of the diagram. Seen from any corner, names and sizes keep off the pipes." }] },
       ],
     },
   ];

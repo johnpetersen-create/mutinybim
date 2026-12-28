@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { builtinPartType, canonicalJson, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, type Command } from "@permitzip/bim-kernel";
+import { builtinPartType, canonicalJson, PARTS_DATUM_FRAMES_FEATURE, PARTS_HUNG_HOSTING_FEATURE, PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, type Command, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { showcaseSavedSliderSheet } from "../../bim-first-party/src/seed/showcase-saved-slider";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { clientProtocol, InMemoryBranchHost, type CommitOutcome } from "../src";
@@ -7,9 +7,10 @@ import { avery, settle } from "./support/b8-branch-host";
 
 const childId = "showcase-slider-shuttle";
 
+/** An edit from an up-to-date app. */
 async function send(host: InMemoryBranchHost, command: Command, idempotencyKey: string) {
   const { revision } = await host.main.store.head();
-  return host.main.sequencer.submit({ actor: avery, command, idempotencyKey, baseRevision: revision });
+  return host.main.sequencer.submit({ actor: avery, command, idempotencyKey, baseRevision: revision }, { writerReads: () => true });
 }
 
 // Reopen a new host from serialized history so undo has to find the original
@@ -76,32 +77,40 @@ test.each([
   { action: "remove", from: null, to: 0 },
   { action: "move", from: 0, to: 75 },
 ])("a peer missing only datum frames cannot $action a frame through Undo", async ({ from, to }) => {
-  const host = await InMemoryBranchHost.start(twoLevels("datum-undo").head);
-  const { hub, store } = host.main;
-  const typeId = "datum-type";
   const template = builtinPartType("builtin:plumbing-lavatory@1");
   if (!template) throw Error("Missing fixture type");
-  const save = (x: number | null): Command => ({
-    type: "save_part_types",
-    types: [{ typeId, definition: x === null ? template.definition : {
-      ...template.definition, datumFrames: [{ name: "Axis", originMm: [x, 0, 0], yawDeg: 0 }],
-    } }],
-  });
+  const datum = (x: number | null): PartTypeDefinition => x === null ? template.definition : {
+    ...template.definition, datumFrames: [{ name: "Axis", originMm: [x, 0, 0], yawDeg: 0 }],
+  };
+  await protectPartEdit(PARTS_DATUM_FRAMES_FEATURE, datum(from), datum(to));
+});
+
+test.each(["suspended", "ceiling_space"] as const)("an older app cannot write or undo back to %s", async (hosting) => {
+  const template = builtinPartType("builtin:troffer-2x4-led@1");
+  if (!template) throw Error("Missing fixture type");
+  await protectPartEdit(PARTS_HUNG_HOSTING_FEATURE, { ...template.definition, hosting }, template.definition);
+});
+
+async function protectPartEdit(feature: string, from: PartTypeDefinition, to: PartTypeDefinition) {
+  const host = await InMemoryBranchHost.start(twoLevels("part-undo").head);
+  const { hub, store } = host.main;
+  const typeId = "protected-type";
+  const save = (definition: PartTypeDefinition): Command => ({ type: "save_part_types", types: [{ typeId, definition }] });
   expect(await send(host, save(from), "initial")).toMatchObject({ status: "committed" });
   const original = (await store.head()).elements[typeId];
   expect(await send(host, save(to), "edit")).toMatchObject({ status: "committed" });
   const before = await store.head();
   const undo: Command = { type: "undo", revision: before.revision };
   const messages: { type: string; idempotencyKey?: string; outcome?: CommitOutcome }[] = [];
-  const conn = { id: "no-datums", send: (s: string) => messages.push(JSON.parse(s)) };
+  const conn = { id: "older", send: (s: string) => messages.push(JSON.parse(s)) };
   const protocol = clientProtocol();
-  const features = protocol.features.filter(f => f !== PARTS_DATUM_FRAMES_FEATURE);
+  const features = protocol.features.filter(f => f !== feature);
   hub.join(conn, { actorId: avery.id, canWrite: true });
   try {
     await hub.handle(conn, JSON.stringify({ type: "hello", actor: avery, lastRevision: -1, protocol: { ...protocol, features } }));
     await settle();
     expect(messages.map(m => m.type)).toContain("welcome");
-    expect(hub.everyoneReads(PARTS_DATUM_FRAMES_FEATURE)).toBe(false);
+    expect(hub.everyoneReads(feature)).toBe(false);
     expect(hub.everyoneReads(PARTS_SAVED_SLIDER_FEATURE)).toBe(true);
     for (const command of [save(from), undo]) {
       const idempotencyKey = "older-" + command.type;
@@ -120,9 +129,9 @@ test.each([
   } finally {
     hub.leave(conn);
   }
-  expect(hub.everyoneReads(PARTS_DATUM_FRAMES_FEATURE)).toBe(true);
+  expect(hub.everyoneReads(feature)).toBe(true);
   expect(await send(host, undo, "compatible-undo")).toMatchObject({ status: "committed" });
   const restored = (await store.head()).elements[typeId];
   if (original?.kind !== "part_type" || restored?.kind !== "part_type") throw Error("Missing part type");
-  expect(restored.definition.datumFrames).toEqual(original.definition.datumFrames);
-});
+  expect(restored.definition).toEqual(original.definition);
+}

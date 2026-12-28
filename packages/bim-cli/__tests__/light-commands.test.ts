@@ -40,6 +40,7 @@ it.each([
   { args: ["variants", "help"], exit: 0, stdout: /^mutiny variants pin/ },
   { args: ["intake", "help"], exit: 0, stdout: /^mutiny intake/ },
   { args: ["schedule", "gantt"], exit: 1, stderr: /^Usage: mutiny schedule gantt/ },
+  { args: ["info", "--model", "bad/target", "--server", "https://example.org"], exit: 2, stderr: /^Give a model ID from mutiny model list\./ },
   { args: ["auth", "nothing"], exit: 2, stderr: /^Use auth login, status, token or logout\.\n$/ },
 ])("mutiny $args answers without loading the model code", ({ args, exit, stdout = /^$/, stderr = /^$/ }) => {
   const run = mutiny(...args);
@@ -103,4 +104,23 @@ it("leaves whole compiled files for the next run", async () => {
   const empty = [];
   for (const name of files) if ((await stat(join(dir, name))).size === 0) empty.push(name);
   expect(empty).toEqual([]);
+});
+
+it("reports a missing native keychain dependency without printing the child process stack", () => {
+  const failKeyring = moduleUrl(`
+    export function resolve(name, context, next) {
+      if (name === "@napi-rs/keyring") throw new Error("private installation path");
+      return next(name, context);
+    }
+  `);
+  // The CLI forks a clean Node process to read saved credentials.
+  const intercept = moduleUrl(`import { register } from "node:module"; register(${JSON.stringify(failKeyring)});`);
+  const run = spawnSync(process.execPath, [BIN, "auth", "status"], {
+    encoding: "utf8", timeout: 20_000,
+    env: { ...process.env, MUTINYBIM_SERVER: "https://example.org", MUTINYBIM_TOKEN: undefined, NODE_OPTIONS: "--import=" + intercept },
+  });
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(1);
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toMatch(/^Remote command failed: [^\n]*KEYCHAIN_LOAD_FAILED[^\n]*npm ci[^\n]*\n$/);
 });

@@ -106,6 +106,17 @@ it("gives the full total and the next offset whenever findings are left out, and
   expect((await clashesOf({ scope: "all" })).findings).toEqual(report.findings);
 }, 60_000);
 
+it("uses the same filter and offset for the script and tool comparison", async () => {
+  const answer = await run(script(`
+    return checks.clashReport(ctx, { idPrefix: "duct-03", onlyRules: ["clash-hard"], compare: true, maxFindings: 1, offset: 1 }).changes;
+  `), { id_prefix: "duct-03", only_rules: ["clash-hard"], compare: true, max_findings: 1, offset: 1 });
+  expect(answer.clashes).toMatchObject({ scope: "all", total: GRID_PIPES, changes: {
+    introduced: 0, retained: GRID_PIPES, resolved: 0, next_offset: 2,
+    findings: [{ change: "retained", elementIds: answer.clashes?.findings[0]?.elementIds }],
+  } });
+  expect(answer.clashes).toMatchObject({ changes: answer.report?.[0]?.value });
+}, 120_000);
+
 it("narrows to an id prefix, to named elements and to a rule, in the whole model unless told otherwise", async () => {
   const one = await clashesOf({ id_prefix: "duct-03", only_rules: ["clash-hard"] });
   expect(one).toMatchObject({ scope: "all", total: GRID_PIPES, filtered_by: ["id prefix", "rules"], shown: 20 });

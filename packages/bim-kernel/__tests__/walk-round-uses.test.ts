@@ -155,3 +155,149 @@ describe("how big a round can get", () => {
 it("takes an id as long as people can be told of, and no longer", () => {
   expect([LONGEST, `${LONGEST}c`].map((id) => walkUseSchema.safeParse(id).success)).toEqual([true, false]);
 });
+
+/** A known use stop can become unverified when the building's linked inventory changes. */
+function serviceRound(checked?: boolean, objectiveId = "open", stopId = "stop-1"): WalkGame {
+  return make("panel", {
+    roles: [{ id: "player", name: "Player", start: "start" }],
+    bindings: {
+      levels: { floor: "floor" }, parts: { panel: "panel" },
+      places: { start: { level: "floor", x: 0, y: 0 }, alternate: { level: "floor", x: 9000, y: 0 } },
+    },
+    objectives: [
+      { id: objectiveId, label: "Open panel", role: "player", kind: "use", part: "panel", interaction: "cover", state: "Open", points: 10 },
+      { id: "alternate", label: "Take another way", role: "player", kind: "reach", at: "alternate", points: 10 },
+    ],
+    ways: [
+      { id: "primary", label: "Open it", objectives: [objectiveId] },
+      { id: "other", label: "Alternate", objectives: ["alternate"] },
+    ],
+    stops: [{
+      id: stopId, part: "panel", interaction: "cover", objectives: [objectiveId],
+      say: checked === false ? "Not checked: linked inventory unknown." : "The panel is blocked.",
+      ...(checked === undefined ? {} : { checked }),
+    }],
+  });
+}
+
+describe("a found stop becomes unverified", () => {
+  const stopKey = walkStateKey("stop", "stop-1");
+  const feet = new Map([["", { x: 0, y: 0, z: 0 }], ["page0", { x: 0, y: 0, z: 0 }], ["page1", { x: 0, y: 0, z: 0 }]]);
+
+  function assertStop(play: WalkGamePlay, state: "stopped" | "open" | "waiting", found: boolean) {
+    expect(play.status()).toMatchObject({
+      phase: "playing", score: 0,
+      objectives: [{ state }, { state: "open" }],
+      stops: [{ foundAtSeconds: found ? expect.any(Number) : null }],
+    });
+    if (found) expect(play.save()[stopKey]).toEqual(expect.any(Number));
+    else expect(play.save()[stopKey]).toBeUndefined();
+  }
+
+  it.each([false, true])("does not transfer old checked evidence into an unchecked round (follower changes first: %s)", (staggered) => {
+    const checked = serviceRound(), unknown = serviceRound(false);
+    const current: [WalkGame, WalkGame] = [checked, checked];
+    const line: (() => void)[] = [];
+    const full: WalkGameState[] = [];
+    let now = 0;
+    let rounds: readonly WalkRound[] = [];
+    const makeRound = (i: 0 | 1) => {
+      const { parts } = pageOf();
+      return new WalkRound(checked, {
+        fresh: () => new WalkGamePlay(current[i], bindWalkGame(current[i], elements), { parts }),
+        reset: () => undefined,
+        send: (said, runs) => {
+          const news = JSON.parse(said) as { all?: number; set?: unknown };
+          if (runs && news.all === 1) {
+            const state = readWalkState(news.set);
+            if (state) full.push(state);
+          }
+          line.push(() => rounds.forEach((to, n) => { if (n !== i) to.hear(`page${i}`, said, runs, now); }));
+        },
+      }, `page${i}`, () => `r${i}`);
+    };
+    const runner = makeRound(0), follower = makeRound(1);
+    rounds = [runner, follower];
+    const run = (seconds: number) => {
+      for (const end = now + seconds * 1000; now < end;) {
+        now += 50;
+        for (const say of line.splice(0)) say();
+        for (const r of rounds) r.step(0.05, feet, now);
+      }
+    };
+    const playOf = (round: WalkRound) => {
+      const play = round.now();
+      if (!play) throw new Error("round was not opened");
+      return play;
+    };
+    const both = (state: "stopped" | "open", found: boolean) => {
+      expect(runner.running()).toBe(true);
+      expect(follower.running()).toBe(false);
+      expect(runner.round()).toBe(follower.round());
+      for (const r of rounds) assertStop(playOf(r), state, found);
+    };
+    const change = (i: 0 | 1, game: WalkGame) => {
+      current[i] = game;
+      (i === 0 ? runner : follower).change(game, now);
+    };
+    runner.begin("player", 0);
+    run(0.5);
+    follower.begin(null, now);
+    run(0.5);
+    both("open", false);
+    expect(runner.tried("panel", "cover", now)).toBe(true);
+    run(0.5);
+    both("stopped", true);
+    const old = playOf(runner).save()[stopKey];
+
+    // Legacy stops omit checked. The discovered stop is still known on the same model.
+    change(0, serviceRound());
+    change(1, serviceRound());
+    run(1);
+    both("stopped", true);
+    expect(playOf(runner).save()[stopKey]).toEqual(old);
+
+    if (staggered) {
+      change(1, unknown);
+      const before = full.length;
+      run(0.8);
+      // A whole reply from the still-checked runner includes the old discovery.
+      expect(full.slice(before).some((state) => state[stopKey] === old)).toBe(true);
+      assertStop(playOf(runner), "stopped", true);
+      assertStop(playOf(follower), "open", false);
+      change(0, unknown);
+    } else {
+      change(0, unknown);
+      change(1, unknown);
+    }
+    run(1);
+    both("open", false);
+    expect(runner.tried("panel", "cover", now)).toBe(false);
+    expect(follower.tried("panel", "cover", now)).toBe(false);
+
+    change(0, checked);
+    change(1, checked);
+    run(1);
+    both("open", false);
+    expect(runner.tried("panel", "cover", now)).toBe(true);
+    run(0.5);
+    both("stopped", true);
+    expect(playOf(runner).save()[stopKey]).not.toEqual(old);
+    expect(playOf(follower).save()[stopKey]).toEqual(playOf(runner).save()[stopKey]);
+  });
+
+  it.each(["open", "replacement"])("rejects a saved discovery for an unverified stop on objective %s", (objectiveId) => {
+    const first = play(serviceRound(), pageOf().parts);
+    first.step(0.1, new Map([["player", { x: 0, y: 0, z: 0 }]]));
+    expect(first.tried("panel", "cover", "player")).toBe(true);
+    assertStop(first, "stopped", true);
+    const next = play(serviceRound(false, objectiveId), pageOf().parts);
+    next.restore(first.save(), first.secondsPlayed());
+    // A newly named objective has no saved opening time in this snapshot.
+    assertStop(next, objectiveId === "open" ? "open" : "waiting", false);
+    expect(next.tried("panel", "cover", "player")).toBe(false);
+    const rebound = play(serviceRound(false, objectiveId), pageOf().parts);
+    rebound.goOnFrom(first);
+    assertStop(rebound, "open", false);
+  });
+});

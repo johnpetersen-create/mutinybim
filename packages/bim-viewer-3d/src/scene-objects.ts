@@ -42,3 +42,29 @@ export function holdStill<T extends THREE.Object3D>(object: T): T {
   });
   return object;
 }
+
+/** The triangle data a mesh draws. Three permits replacing either buffer, or
+ * editing it in place and setting needsUpdate. Cache hits read no vertices. */
+export interface GeometryRevision {
+  readonly position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  readonly positionVersion: number;
+  readonly index: THREE.BufferAttribute | null;
+  readonly indexVersion: number | undefined;
+  readonly start: number;
+  readonly count: number;
+}
+const revisions = new WeakMap<THREE.BufferGeometry, GeometryRevision>();
+export function geometryRevision(geometry: THREE.BufferGeometry): GeometryRevision {
+  const held = revisions.get(geometry);
+  const position = geometry.getAttribute("position");
+  const positionVersion = "data" in position ? position.data.version : position.version;
+  const index = geometry.getIndex();
+  const indexVersion = index?.version;
+  const start = Math.max(0, geometry.drawRange.start);
+  const count = Math.max(0, Math.min(geometry.drawRange.count, (index?.count ?? position.count) - start));
+  if (held && held.start === start && held.count === count && held.position === position &&
+      held.positionVersion === positionVersion && held.index === index && held.indexVersion === indexVersion) return held;
+  const next = { position, positionVersion, index, indexVersion, start, count };
+  revisions.set(geometry, next);
+  return next;
+}

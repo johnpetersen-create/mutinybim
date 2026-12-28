@@ -1,4 +1,5 @@
 import { KIND_UNITS } from "./codes";
+import { pointForComma } from "./decimal-comma";
 import { UnitError } from "./errors";
 import { displayUnit } from "./format";
 import { KINDS } from "./kinds";
@@ -10,7 +11,8 @@ import { UNITS } from "./units";
 /**
  * Reads what a person types into a cell or formula: "199 MBH", "1,250.5",
  * "10'-6 1/4\"", "6\"", "1 1/2 in", "12+50.00", "$1,200". A bare number is in
- * the profile's display unit for the kind (or the kind's default unit).
+ * the profile's display unit for the kind (or the kind's default unit). A
+ * metric profile also reads a decimal comma ("12,5 mm").
  */
 
 const STATION = /^([+-]?)(\d+)\+(\d+(?:\.\d+)?)$/;
@@ -80,6 +82,8 @@ export function parseToSI(input: string, kind: Kind, profile?: DisplayProfile): 
     const special = lengthSpecial(length, profile);
     if (special !== null) return special;
   }
+  // A profile that doesn't group with commas reads "12,5" as 12.5. "1,250" stays the 1250 it was.
+  if (profile && profile.thousands !== ",") text = text.replace(/^[+-]?\d+,\d+(?![\d,.])/, pointForComma);
   const m = NUMBER.exec(text);
   if (!m) refuse(input, kind, "Start with a number, like 12.5 or 1,250.");
   let value = Number((m[2] ?? "").replace(/,/g, ""));

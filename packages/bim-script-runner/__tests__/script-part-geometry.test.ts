@@ -7,7 +7,7 @@
  * of time is stopped with no partial count.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -23,7 +23,7 @@ let dir = "";
 let childFile = "";
 beforeAll(async () => {
   installFirstPartyAddOns();
-  dir = mkdtempSync(join(tmpdir(), "script-part-geometry-"));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "script-part-geometry-")));
   childFile = (await buildScriptRunner(join(dir, "runner"), resolve(__dirname, "../../.."), { optInAddOns: [] })).child;
 }, 120_000);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -103,8 +103,10 @@ export default kit.defineScript({ kind: "report", reads: { all: true }, paramete
   ctx.report("result", { ...search, file, env: Object.keys(outer.process.env), globals: Object.getOwnPropertyNames(outer) });
 } });
 `;
-  const value = reportOf(await run(source))[0]?.value as { readonly seen: number; readonly globals: readonly string[] };
-  expect(value).toMatchObject({ found: [], file: "ERR_ACCESS_DENIED", env: [] });
+  const value = reportOf(await run(source))[0]?.value as { readonly seen: number; readonly globals: readonly string[]; readonly env: readonly string[] };
+  expect(value).toMatchObject({ found: [], file: "ERR_ACCESS_DENIED" });
+  // macOS may supply its own text-encoding variable even to an empty environment.
+  expect(value.env).toEqual(process.platform === "darwin" && value.env.includes("__CF_USER_TEXT_ENCODING") ? ["__CF_USER_TEXT_ENCODING"] : []);
   const bare = bareGlobals();
   // Zod's own two registries, there before the engine was.
   expect(value.globals.filter((name) => !bare.includes(name)).sort()).toEqual(["__zod_globalConfig", "__zod_globalRegistry"]);

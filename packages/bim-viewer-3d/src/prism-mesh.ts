@@ -4,11 +4,19 @@
  * outline, a ceiling, a stair's steps, an add-on's body. Outlines may be
  * concave (an L-shaped floor); caps are ear-clipped. Pure, no three.js.
  */
-import { areaConvexPieces, signedPolygonArea, tiltedZ, type ElementId, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, signedPolygonArea, tiltedZ, type ElementId, type OpenMotion, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { MM, type Vec3Tuple } from "./coords";
 import type { RenderGroup, Solid } from "./native-geometry";
 
+/** Half-open vertex range of one movable prism within the merged mesh. */
+export interface TravelRange {
+  readonly from: number;
+  readonly to: number;
+  readonly motion: OpenMotion;
+}
+
 export interface PrismBlock {
+  readonly motion?: OpenMotion;
   readonly outline: readonly Vec2[];
   readonly holes?: readonly (readonly Vec2[])[];
   /** World millimetres above project zero. */
@@ -84,16 +92,22 @@ export function triangulatePolygon(points: readonly Vec2[]): number[] {
 /** Clip a 2D polygon to the half-plane `distance(p) >= 0` (Sutherland-Hodgman). */
 export function clipHalfPlane2d(poly: readonly Vec2[], distance: (p: Vec2) => number): Vec2[] {
   const out: Vec2[] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    const da = distance(a);
+  const n = poly.length;
+  const first = poly[0];
+  if (first === undefined) return out;
+  let a = first;
+  let da = distance(first);
+  for (let i = 1; i <= n; i++) {
+    const b = i < n ? poly[i] : first;
+    if (b === undefined) throw new Error("A plan outline has a missing corner.");
     const db = distance(b);
     if (da >= -1e-6) out.push(a);
     if ((da >= 0) !== (db >= 0) && Math.abs(da - db) > 1e-9) {
       const t = da / (da - db);
       out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
     }
+    a = b;
+    da = db;
   }
   return out;
 }
@@ -112,7 +126,7 @@ function materialRing(points: readonly Vec2[], block: PrismBlock): Vec2[] {
 /** Blocks as one mesh solid in scene metres around the blocks' centre; null when no block has a face. */
 export function prismsSolid(elementId: ElementId, version: number, group: RenderGroup, blocks: readonly PrismBlock[]): Solid | null {
   // Hot path (every wall with openings, every door and window body): size the buffers once, no per-vertex tuples.
-  const faced: { readonly ring: Vec2[]; readonly caps: number[]; readonly sides: Vec2[][] | undefined; readonly z0: number; readonly z1: number; readonly tilt0: Tilt | undefined; readonly tilt1: Tilt | undefined }[] = [];
+  const faced: { readonly motion?: OpenMotion; readonly ring: Vec2[]; readonly caps: number[]; readonly sides: Vec2[][] | undefined; readonly z0: number; readonly z1: number; readonly tilt0: Tilt | undefined; readonly tilt1: Tilt | undefined }[] = [];
   let vertexCount = 0;
   let indexCount = 0;
   let loX = Infinity;
@@ -141,7 +155,7 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
       ring = points;
     } else caps = triangulatePolygon(ring);
     if (caps.length === 0) continue;
-    faced.push({ ring, caps, sides, z0: block.z0, z1: block.z1, tilt0: block.tilt0, tilt1: block.tilt1 });
+    faced.push({ ring, caps, sides, motion: block.motion, z0: block.z0, z1: block.z1, tilt0: block.tilt0, tilt1: block.tilt1 });
     const edges = sides ? sides.reduce((count, boundary) => count + boundary.length, 0) : ring.length;
     vertexCount += 2 * ring.length + 4 * edges;
     indexCount += 2 * caps.length + 6 * edges;
@@ -174,7 +188,8 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
     positions[v * 3 + 2] = -p.y * MM - cz;
     return v++;
   };
-  for (const { ring, caps, sides, z0, z1, tilt0, tilt1 } of faced) {
+  let travel: TravelRange[] | undefined;
+  for (const { ring, caps, sides, z0, z1, tilt0, tilt1, motion } of faced) {
     const lo = (p: Vec2) => tiltedZ(z0, tilt0, p);
     const hi = (p: Vec2) => tiltedZ(z1, tilt1, p);
     const bottom = v;
@@ -213,8 +228,9 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
         indices[w++] = p1;
       }
     }
+    if (motion) (travel ??= []).push({ from: bottom, to: v, motion });
     prismEnds[prism++] = w;
   }
   const size: Vec3Tuple = [hiX - loX, hiY - loY, hiZ - loZ];
-  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices, prismEnds } };
+  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices, prismEnds, ...(travel ? { travel } : {}) } };
 }

@@ -4,12 +4,13 @@
  * `building.annotateBeam`, `building.annotateColumn` and `documents.structuralAnnotation`: what they write, what they
  * refuse, and that a value cleared with null is gone rather than zero.
  */
-import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, WALLS_TOP_CONSTRAINT_FEATURE, withUpgradePolicy, type Beam, type Column, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, executeCommand, fieldProviderRegistry, planGraphicsContext, planKeyOf, tagLines, WALLS_TOP_CONSTRAINT_FEATURE, withUpgradePolicy, type Beam, type Column, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { installedFirstPartyPacks, PackSet, withPackSet } from "@permitzip/bim-pack";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { building, defineScript, documents, runScript, sliceModel, units, type ScriptContext } from "../src";
 
 const empty = (): ModelState => ({ modelId: "script-struct-annotation", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
-const features = [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE];
+const features = [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE];
 
 async function run(body: (ctx: ScriptContext) => void, start = empty()): Promise<ModelState> {
   const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run: body });
@@ -80,6 +81,74 @@ describe("structural annotation in the script kit", () => {
     expect(v["struct.base_plate_size"]).toBe('PL 14"X14"X1"');
     expect(v["struct.base_note"]).toBe("SEE S-501");
     expect(v["struct.grade_note"]).toBe("65 KSI");
+  });
+
+  it("refuses to write a slab annotation onto a beam type", async () => {
+    const made = withUpgradePolicy(() => true, () => executeCommand(empty(), { type: "create_element_type", typeId: "beam-type", name: "B1", forKinds: ["beam"] }));
+    if (!made.ok) throw new Error(made.error.message);
+    expect(await refusal((ctx) => building.annotateSlab(ctx, "beam-type", { tag: "mark" }), made.model)).toMatch(/not a slab or a slab type/);
+  });
+
+  it("prints the shared slab instruction unless the slab overrides it and restores it on clear", async () => {
+    const made = await run((ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
+      ctx.edit({ type: "create_element_type", typeId: "typical", name: "S1", forKinds: ["slab"], values: { "material.id": "architecture.concrete_slab", "struct.slab_mark": "S1" } });
+      for (const [id, x] of [["a", 0], ["b", 40]] as const) {
+        building.floor(ctx, { id, level: "L1", typeId: "typical", points: [p(x, 0), p(x + 30, 0), p(x + 30, 20), p(x, 20)], thickness: units.in(5) });
+      }
+    });
+    const annotated = await run((ctx) => {
+      building.annotateSlab(ctx, "typical", { tag: "short", instructions: "Saw cut joints" });
+      building.annotateSlab(ctx, "a", { instructions: "Verify depression" });
+    }, made);
+    const packs = PackSet.create([...installedFirstPartyPacks()]);
+    const read = (model: ModelState, id: string) => withPackSet(packs, () => {
+      const slab = model.elements[id]!;
+      const field = fieldProviderRegistry().fieldsFor("arch.slab").find((f) => f.path === "struct.slab_custom_note");
+      const ctx = planGraphicsContext(model, { scale: 48, levelId: "L1", detail: "medium", drawing: "sheet", discipline: "structure" });
+      const printed = planKeyOf(slab, ctx)?.flatMap((g) => g.form === "tag_place" ? [g.text] : []).join(" ");
+      return { field: field?.read?.(slab, { elements: model.elements }), printed, tag: tagLines(model, { elementId: id, template: "auto", leader: true }) };
+    });
+    const output = (instruction: string) => ({ field: instruction, printed: expect.stringContaining(instruction), tag: expect.arrayContaining([instruction]) });
+    expect(read(annotated, "a")).toEqual(output("VERIFY DEPRESSION"));
+    expect(read(annotated, "a").printed).not.toContain("SAW CUT JOINTS");
+    expect(read(annotated, "b")).toEqual(output("SAW CUT JOINTS"));
+    const cleared = await run((ctx) => building.annotateSlab(ctx, "a", { instructions: null }), annotated);
+    expect(read(cleared, "a")).toEqual(output("SAW CUT JOINTS"));
+    expect(read(cleared, "b")).toEqual(output("SAW CUT JOINTS"));
+    const marked = await run((ctx) => building.annotateSlab(ctx, "a", { tag: "mark" }), cleared);
+    expect(read(marked, "a")).toEqual({ field: "SAW CUT JOINTS", printed: "S1", tag: ["S1"] });
+  });
+
+  it("names a deck and turns it, notes a slab in its short form, sets camber, and turns a key", async () => {
+    const m0 = await run((ctx) => {
+      const outline = [p(0, 0), p(30, 0), p(30, 20), p(0, 20)];
+      building.floor(ctx, { id: "s1", level: "L1", points: outline, thickness: units.in(5) });
+    }, await frame());
+    const deck = { ...m0, elements: { ...m0.elements, d1: { ...m0.elements.s1!, id: "d1", classId: "struct.roof_deck", classSource: undefined, thickness: 38.1 } } } as unknown as ModelState;
+    const m = await run((ctx) => {
+      building.annotateDeck(ctx, "d1", { profile: "1.5B", gauge: "22", spanDirectionDeg: 90, reference: "S0.02" });
+      building.annotateSlab(ctx, "s1", { tag: "short", barSize: "#4", barSpacing: units.in(12), barDirection: "EW", barLayer: "top" });
+      building.annotateBeam(ctx, "b1", { camber: units.in(0.75) });
+      building.turnKey(ctx, "c1", "down_right");
+    }, deck);
+    expect(vals(m, "d1")).toMatchObject({ "struct.deck_profile": "1.5B", "struct.deck_gauge": "22", "struct.deck_reference": "S0.02" });
+    expect((m.elements.d1 as { placement?: { spanDirectionDeg?: number } }).placement?.spanDirectionDeg).toBe(90);
+    expect(vals(m, "s1")).toMatchObject({ "struct.slab_annotation": "short", "struct.slab_rebar_size": "#4" });
+    expect(vals(m, "b1")["struct.camber"]).toBeCloseTo(19.05, 6);
+    expect(vals(m, "c1")["struct.key_side"]).toBe("down_right");
+    expect(vals(await run((ctx) => building.turnKey(ctx, "c1", null), m), "c1")["struct.key_side"] ?? null).toBeNull();
+    expect(await refusal((ctx) => building.turnKey(ctx, "b1", "up_left"), m)).toMatch(/not a column or a foundation/);
+    expect(await refusal((ctx) => building.annotateDeck(ctx, "s1", { gauge: "22" }), m)).toMatch(/not a structural deck/);
+    // A script that catches the refusal keeps none of the call's edits, the turn of the deck before it included.
+    const caught = await run((ctx) => {
+      building.turnKey(ctx, "c1", "up_right");
+      expect(() => building.annotateDeck(ctx, ["d1", "s1"], { spanDirectionDeg: 0, gauge: "18" })).toThrow(/not a structural deck/);
+      building.annotateBeam(ctx, "b1", { camber: units.in(0.5) });
+    }, m);
+    expect((caught.elements.d1 as { placement?: { spanDirectionDeg?: number } }).placement?.spanDirectionDeg).toBe(90);
+    expect(vals(caught, "c1")["struct.key_side"]).toBe("up_right");
+    expect(vals(caught, "d1")["struct.deck_gauge"]).toBe("22");
   });
 
   it("sets a view's compact notation and a reference TOS from a level and offset", async () => {

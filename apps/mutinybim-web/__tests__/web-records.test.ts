@@ -102,9 +102,9 @@ test("a failed session lookup closes a joined socket and stops queued messages",
   } finally { socket.terminate(); }
 });
 
-test("verified native session context stays with each HTTP operation and socket message", async () => {
+test.each(["summaryOf", "head"] as const)("verified native session context stays with each HTTP operation and socket message via %s", async (method) => {
   const scope = new AsyncLocalStorage<VerifiedWebSession | null>();
-  const observed: { model: string; user: string | null }[] = [];
+  const observed: { read: "summaryOf" | "head"; model: string; user: string | null }[] = [];
   const sockets: WebSocket[] = [];
   const handled = Promise.withResolvers<void>();
   const settings = config(root);
@@ -113,10 +113,22 @@ test("verified native session context stays with each HTTP operation and socket 
     withVerifiedSession: (session, action) => scope.run(session, action),
     storage: (context) => {
       const local = createLocalWebStorage(context);
+      const observe = async (read: "summaryOf" | "head", model: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        observed.push({ read, model, user: scope.getStore()?.userId ?? null });
+      };
+      // The local store provides summaryOf. Other WebModels implementations can omit it.
+      if (method === "head") Object.defineProperty(local.models, "summaryOf", { value: undefined });
+      else {
+        const summaryOf = local.models.summaryOf.bind(local.models);
+        jest.spyOn(local.models, "summaryOf").mockImplementation(async (id) => {
+          await observe("summaryOf", id);
+          return summaryOf(id);
+        });
+      }
       const head = local.models.head.bind(local.models);
       jest.spyOn(local.models, "head").mockImplementation(async (id) => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        observed.push({ model: id, user: scope.getStore()?.userId ?? null });
+        await observe("head", id);
         return head(id);
       });
       const hubFor = local.models.hubFor.bind(local.models);
@@ -164,7 +176,7 @@ test("verified native session context stays with each HTTP operation and socket 
     const response = await fetch(`${base}/api/hosted/models/${model}/summary`, { headers: { cookie } });
     expect(response.status).toBe(200);
   }));
-  for (const { id, model } of users) expect(observed).toContainEqual({ model, user: id });
+  for (const { id, model } of users) expect(observed).toContainEqual({ read: method, model, user: id });
   expect(observed.every(({ model, user }) => users.some((record) => record.model === model && record.id === user))).toBe(true);
   // A cookie must never lend native-human authority to another person's bearer.
   const token = "synthetic-assistant-access-token";

@@ -92,6 +92,8 @@ describe("k14-stand-ins-gone", () => {
       "mechanical.flue",
       "mechanical.combustion_air",
       "mechanical.transfer_air",
+      "mechanical.steam_supply",
+      "mechanical.steam_condensate_return",
       "struct.gravity_load",
       "civil.storm",
       "civil.water",

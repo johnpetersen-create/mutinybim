@@ -98,6 +98,15 @@ describe("the plan outline of a solid's faces", () => {
     expect(meshPlanOutline([0, 0, 0, Number.NaN, 0, 0, 0, 1, 0])).toBeNull();
   });
 
+  it("gives no outline when any coordinate of a face is missing", () => {
+    const whole = prism(L, 0, 2400, L_FAN);
+    for (let i = 0; i < 9; i++) {
+      const holed = [...whole];
+      delete holed[i];
+      expect(meshPlanOutline(holed)).toBeNull();
+    }
+  });
+
   it("simplifies a round room to the corner budget and says what tolerance that took", () => {
     const n = 180, r = 5000;
     const ring: P[] = Array.from({ length: n }, (_, i) => [Math.round(r * Math.cos((2 * Math.PI * i) / n)), Math.round(r * Math.sin((2 * Math.PI * i) / n))] as const);

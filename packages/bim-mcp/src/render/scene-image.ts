@@ -64,6 +64,8 @@ export interface SceneImageOptions {
   readonly highlights?: readonly PaperBox[];
   readonly fontDir: string;
   readonly monochrome?: boolean;
+  /** Draws every line this many times as wide, so a big drawing still reads in a small picture. */
+  readonly penScale?: number;
 }
 
 let fontFiles: string[] | null = null;
@@ -127,7 +129,9 @@ export function rasterizeSceneImage(
       return `<rect x="${p.min.x}" y="${p.min.y}" width="${p.max.x - p.min.x}" height="${p.max.y - p.min.y}" fill="rgba(220,38,38,0.08)" stroke="#dc2626" stroke-width="${stroke}"/>`;
     })
     .join("");
-  const body = svg.slice(open + 1, svg.lastIndexOf("</svg>"));
+  const penScale = opts.penScale ?? 1;
+  const drawn = svg.slice(open + 1, svg.lastIndexOf("</svg>"));
+  const body = penScale === 1 ? drawn : drawn.replace(/ stroke-width="([\d.]+)"/g, (_, mm: string) => ` stroke-width="${(Number(mm) * penScale).toFixed(3)}"`);
   const doc = `${head}${body}${marks}</svg>`;
 
   const resvg = new Resvg(doc, {

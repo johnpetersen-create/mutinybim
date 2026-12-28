@@ -95,6 +95,23 @@ function linksOf(e: BimElement): Array<[string, { elementId: string; port: strin
 }
 
 describe("copy_to_levels (#1275)", () => {
+  it("keeps site records on the original floor only, including in the plan preview", () => {
+    const m = typicalFloor();
+    const ids = unitIds(m);
+    const installed = run(m, { type: "set_install_status", elementIds: ids, status: "installed", on: "2027-01-10" });
+    const inspected = run(installed, { type: "set_install_status", elementIds: ids, status: "inspected", on: "2027-01-12" });
+    const command = copyCmd(ids);
+    const plan = allowAll(() => planCopyToLevels(inspected, command as CopyToLevels));
+    const copied = run(inspected, command);
+    for (const id of ids) expect(copied.elements[id]).toHaveProperty("installStatus.inspected.on", "2027-01-12");
+    for (const record of plan.records) {
+      expect(record).not.toHaveProperty("installStatus");
+      expect(copied.elements[record.id]).not.toHaveProperty("installStatus");
+    }
+    const single = run(inspected, { type: "copy_elements", ids: ["sd-1b-1"], newIds: ["new-part"], delta: { x: FT, y: 0 } });
+    expect(single.elements["new-part"]).not.toHaveProperty("installStatus");
+  });
+
   it("copies a unit's parts, runs, fittings and soffit to two typical floors with every internal link rewired", () => {
     const m = typicalFloor();
     expect(validateModel(m)).toEqual([]);

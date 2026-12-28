@@ -194,13 +194,13 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
       viewId: AAV_RISER_VIEW,
       name: "Air admittance valve vent riser",
       viewType: "detail",
-      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["vent"], hidden: [...otherVentSystems, AAV_TOP_VENT_SYSTEM], pipeLabels: [] } } },
+      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["vent"], hidden: [...otherVentSystems, AAV_TOP_VENT_SYSTEM, "ROOF"], pipeLabels: [] } } },
     },
     {
       type: "create_text_note",
       itemId: "note-p001-aav",
       ownerId: "sheet-p001",
-      at: { x: 45, y: 165 },
+      at: { x: 45, y: 140 },
       width: 340,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: AIR ADMITTANCE VALVE ON A TRAP ARM (VIEWS AT RIGHT)", bold: true }] },

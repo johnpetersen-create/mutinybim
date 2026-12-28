@@ -2,6 +2,7 @@ import { lengthText, type UnitSystem } from "../display-units";
 import { viewFloorMm } from "../levels";
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
+import { seenCut } from "../section-cut";
 import type { ModelState, Vec2, ViewElement } from "../types";
 
 /**
@@ -12,7 +13,7 @@ import type { ModelState, Vec2, ViewElement } from "../types";
  * The drawing frame is the one `drawing/views.ts` draws in (`ViewFrame.modelCenter`):
  * - plan (floor and ceiling): u = model x, v = model y; depth = elevation (z; minus z
  *   for a ceiling plan, which looks up);
- * - section and elevation: u = distance along the cut from its start, v = elevation
+ * - section and elevation: u = distance along the cut from the end at the viewer's left (`seenCut`), v = elevation
  *   above project zero; depth = minus the distance beyond the cut line;
  * - 3D views print as an isometric, which has no unique model point under the
  *   pointer, so they map model → drawing only.
@@ -94,13 +95,13 @@ export function viewMapping(model: ModelState, view: ViewElement): ViewMapping {
     }
     case "section":
     case "elevation": {
-      const cut = view.props?.section;
-      if (!cut) break;
+      if (!view.props?.section) break;
+      const cut = seenCut(view.props.section);
       const len = Math.hypot(cut.end.x - cut.start.x, cut.end.y - cut.start.y);
       if (len < 1e-6) break;
       const axis = { x: (cut.end.x - cut.start.x) / len, y: (cut.end.y - cut.start.y) / len };
-      // Same convention as `sectionProjector`: perp(axis) = (-y, x), turned by the direction.
-      const look = { x: -axis.y * cut.direction, y: axis.x * cut.direction };
+      // Same convention as `sectionProjector`: it looks along perp(axis) = (-y, x).
+      const look = { x: -axis.y, y: axis.x };
       const s = cut.start;
       return {
         ...base,

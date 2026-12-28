@@ -1,3 +1,4 @@
+import { opaqueName } from "../authorship/content-digest";
 import { defineExtensionPoint } from "../packs/contract";
 import type { BimElement, ElementId } from "../types";
 
@@ -67,6 +68,8 @@ export interface EffectRead {
   readonly nodes?: readonly EffectNode[];
   readonly uses?: readonly EffectUse[];
   readonly handles?: readonly EffectHandle[];
+  /** Nodes it leaves off until someone turns them on. A switch that is drawn off says so by itself: this is for something nobody draws. */
+  readonly off?: readonly string[];
   /** Links the model leaves open, in words: what is missing and what to add. */
   readonly unstated?: readonly string[];
   /** Groups this record is in, by any name. What its records state together is asked of `readGroup`. */
@@ -121,6 +124,18 @@ const RUNNING = "running:";
 
 /** The node that is on while an element runs. One nothing turns on or off has none, and what follows it is always on. */
 export const runningNode = (elementId: string): string => `${RUNNING}${elementId}`;
+/** Whose node that is; undefined for any other node. */
+export const runsAt = (node: string): string | undefined => (node.startsWith(RUNNING) ? node.slice(RUNNING.length) : undefined);
+
+const SENT = /^sent:[0-9a-f]{24}$/;
+
+/**
+ * What a node goes by where its own id may not be seen: that is made from the
+ * ids of records, and a script can call a record anything. One that has such a
+ * name keeps it, so both sides of a link and both sides of a walk come to the
+ * same one. The node of an element that runs says only which element.
+ */
+export const sentNode = (id: string): string => (SENT.test(id) || id.startsWith(RUNNING) ? id : `sent:${opaqueName(id)}`);
 
 /** One thing that is on or off, joined to what it follows and what follows it. An element's own node is on while it runs. */
 export interface EffectItem {
@@ -183,8 +198,10 @@ function placed<T>(all: Piece<T>[], piece: string, stated: T): Piece<T>[] {
 
 const taken = <T>(all: Piece<T>[], piece: string): Piece<T>[] => (all.some(([of]) => of === piece) ? all.filter(([of]) => of !== piece) : all);
 
-/** Main handles first, then by position. */
-const handleOrder = (a: EffectHandle, b: EffectHandle) => (a.positions?.[0] ?? -1) - (b.positions?.[0] ?? -1) || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0);
+const nodeOrder = (a: string, b: string) => (a === b ? 0 : sentNode(a) < sentNode(b) ? -1 : 1);
+
+/** Main handles first, then by position. Two in one place come in the same order for a guest, who has other names for the nodes. */
+const handleOrder = (a: EffectHandle, b: EffectHandle) => (a.positions?.[0] ?? -1) - (b.positions?.[0] ?? -1) || nodeOrder(a.node, b.node);
 
 /**
  * What a model's links join, in pieces that are stated and taken back one at a
@@ -260,6 +277,7 @@ export class EffectGraph {
         if (left.length > 0) this.handlesOn.set(elementId, left);
         else this.handlesOn.delete(elementId);
       }
+      if (before.off) this.draw(piece, NOTHING);
       this.open.delete(piece);
       this.pieces.delete(piece);
     }
@@ -274,6 +292,7 @@ export class EffectGraph {
       item.uses = placed(item.uses, piece, use);
     }
     for (const handle of read.handles ?? NOTHING) this.handlesOn.set(handle.elementId, placed(this.handlesOn.get(handle.elementId) ?? NOTHING, piece, handle));
+    if (read.off?.length) this.draw(piece, read.off);
     if (read.unstated?.length) this.open.set(piece, read.unstated);
   }
 
@@ -283,10 +302,15 @@ export class EffectGraph {
     return item;
   }
 
-  /** The nodes whose handles an element draws off. */
-  draw(elementId: string, off: readonly string[]): void {
-    const before = this.drawnOff.get(elementId) ?? NOTHING;
-    if (before.length === off.length && before.every((id, i) => id === off[i])) return;
+  /** The nodes an element draws off. */
+  drawnOffAt(elementId: string): readonly string[] {
+    return this.drawnOff.get(elementId) ?? NOTHING;
+  }
+
+  /** The nodes whose handles an element draws off, or that a piece leaves off. False when it already did. */
+  draw(elementId: string, off: readonly string[]): boolean {
+    const before = this.drawnOffAt(elementId);
+    if (before.length === off.length && before.every((id, i) => id === off[i])) return false;
     for (const [ids, by] of [[before, -1], [off, 1]] as const) {
       for (const id of ids) {
         this.touch(id);
@@ -297,6 +321,7 @@ export class EffectGraph {
     }
     if (off.length > 0) this.drawnOff.set(elementId, off);
     else this.drawnOff.delete(elementId);
+    return true;
   }
 
   private touchElement(id: ElementId): Item {

@@ -289,10 +289,6 @@
       "dfu": 1,
       "breaker": 5
     },
-    "packages/bim-kernel/src/diagrams/riser-layout.ts": {
-      "electrical": 1,
-      "plumbing": 1
-    },
     "packages/bim-kernel/src/documents.ts": {
       "duct": 4,
       "electrical": 2,

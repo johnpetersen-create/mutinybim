@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isRegistryIdShape } from "../ids";
+import { viewAtmosphereSchema, type ViewAtmosphere } from "../view-atmosphere";
 
 /**
  * The words a game's rules are written in: when something happens, if
@@ -27,11 +28,15 @@ export const WALK_TIMER_MIN_SECONDS = 1;
 export const WALK_SAY_MAX_CHARS = 200;
 /** How long words stay up when nobody says. */
 export const DEFAULT_WALK_SAY_SECONDS = 4;
+/** How near counts as near someone, when nobody says. */
+export const DEFAULT_WALK_WITHIN_MM = 1200;
+/** How far in front of someone a character is put, when nobody says. */
+export const DEFAULT_WALK_AHEAD_MM = 1500;
 /** The counter that holds the score. */
 export const WALK_SCORE = "score";
 
 /** Sounds every viewer can make by itself. Open: a viewer stays silent for one it doesn't know. */
-export const WALK_SOUNDS = ["chime", "bell", "click", "buzzer", "alarm", "cheer"] as const;
+export const WALK_SOUNDS = ["chime", "bell", "click", "buzzer", "alarm", "cheer", "creak", "thud", "whoosh", "heartbeat", "music_box"] as const;
 export type WalkSound = (typeof WALK_SOUNDS)[number] | (string & {});
 
 /**
@@ -83,6 +88,8 @@ export type WalkWhen =
   /** `place`: only when it was set down there. */
   | { readonly kind: "drop"; readonly part: string; readonly role?: string; readonly place?: string }
   | { readonly kind: "done"; readonly objective: string }
+  /** `role` came this near to `other`. `sees`: and `other` can see them, so not from behind a wall or out of a hiding place. It counts again once they have parted. A role left out: any that people can play. */
+  | { readonly kind: "near"; readonly other: string; readonly role?: string; readonly withinMm?: number; readonly sees?: boolean }
   | WalkAddedWord;
 
 interface Not {
@@ -101,6 +108,14 @@ export type WalkIf =
   | ({ readonly kind: "role"; readonly role: string } & Not)
   | ({ readonly kind: "inside"; readonly place: string; readonly role?: string } & Not)
   | ({ readonly kind: "done"; readonly objective: string } & Not)
+  /** `role` is this near to `other` now. `sees`: and `other` can see them. */
+  | ({ readonly kind: "near"; readonly other: string; readonly role?: string; readonly withinMm?: number; readonly sees?: boolean } & Not)
+  /**
+   * For people who asked for a gentle game: nothing sudden, loud or flashing.
+   * Everyone plays the same round and each chooses for themselves, so a rule
+   * that asks this goes off for all, and only those it is for see and hear it.
+   */
+  | ({ readonly kind: "gentle" } & Not)
   | WalkAddedWord;
 
 /** What happens. */
@@ -113,8 +128,16 @@ export type WalkDo =
   | { readonly kind: "say"; readonly text: string; readonly seconds?: number; readonly place?: string }
   /** A sound every viewer knows, or the https address of one. */
   | { readonly kind: "sound"; readonly sound: WalkSound; readonly place?: string }
-  /** Put a person somewhere else at once. A role left out is whoever set the rule off. */
-  | { readonly kind: "move"; readonly place: string; readonly role?: string }
+  /**
+   * Put someone somewhere else at once: at a place, or in front of a role and
+   * facing them, as near as `aheadMm` and never past a wall. A role left out
+   * is whoever set the rule off. One that is `away` is back.
+   */
+  | { readonly kind: "move"; readonly place?: string; readonly before?: string; readonly aheadMm?: number; readonly role?: string }
+  /** Take an NPC out of the game until something moves it: nobody sees it or comes near it, and it does nothing. */
+  | { readonly kind: "away"; readonly role: string }
+  /** Change how the view is lit, for this play only: what is left out stays as it is. */
+  | { readonly kind: "look"; readonly atmosphere: ViewAtmosphere }
   | { readonly kind: "end"; readonly won?: boolean }
   | WalkAddedWord;
 
@@ -125,6 +148,15 @@ const amount = z.number().finite().min(-1_000_000).max(1_000_000);
 const saySeconds = z.number().finite().min(0.5).max(600);
 const range = { atLeast: amount.optional(), atMost: amount.optional() };
 const not = { not: z.boolean().optional() };
+/** How far apart two people are. */
+const apart = z.number().finite().min(200).max(50_000);
+const near = { other: name, role: name.optional(), withinMm: apart.optional(), sees: z.boolean().optional() };
+
+/** A view's own settings, checked as a view checks them. One a newer release added is kept, and changes nothing here. */
+export const walkLookSchema: z.ZodType<ViewAtmosphere> = z.custom<ViewAtmosphere>().superRefine((value: unknown, ctx) => {
+  const read = viewAtmosphereSchema.safeParse(value);
+  for (const issue of read.success ? [] : read.error.issues) if (issue.code !== "unrecognized_keys") ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+});
 
 /**
  * Whether a viewer may fetch a sound from this address: https, a public host
@@ -160,6 +192,7 @@ const WHEN: Fields = {
   pick: z.looseObject({ part: name, role: name.optional() }),
   drop: z.looseObject({ part: name, role: name.optional(), place: name.optional() }),
   done: z.looseObject({ objective: name }),
+  near: z.looseObject(near),
 };
 const IF: Fields = {
   counter: z.looseObject({ counter: name, ...range, ...not }),
@@ -169,13 +202,17 @@ const IF: Fields = {
   role: z.looseObject({ role: name, ...not }),
   inside: z.looseObject({ place: name, role: name.optional(), ...not }),
   done: z.looseObject({ objective: name, ...not }),
+  near: z.looseObject({ ...near, ...not }),
+  gentle: z.looseObject(not),
 };
 const DO: Fields = {
   set: z.looseObject({ part: name, interaction, state: stateName.optional(), to: amount.optional() }),
   count: z.looseObject({ counter: name, by: amount.optional(), to: amount.optional() }),
   say: z.looseObject({ text: z.string().trim().min(1).max(WALK_SAY_MAX_CHARS), seconds: saySeconds.optional(), place: name.optional() }),
   sound: z.looseObject({ sound, place: name.optional() }),
-  move: z.looseObject({ place: name, role: name.optional() }),
+  move: z.looseObject({ place: name.optional(), before: name.optional(), aheadMm: apart.optional(), role: name.optional() }),
+  away: z.looseObject({ role: name }),
+  look: z.looseObject({ atmosphere: walkLookSchema }),
   end: z.looseObject({ won: z.boolean().optional() }),
 };
 

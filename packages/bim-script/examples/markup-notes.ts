@@ -29,9 +29,10 @@ export default defineScript({
     const bare = markups.list(ctx, sheet).filter((m) => !m.note).map((m) => m.id);
     markups.setNote(ctx, bare, "Confirm this duct size against the schedule.");
 
-    const after = markups.list(ctx, sheet);
+    const after = markups.list(ctx, sheet, { includePaperPoints: true });
     ctx.report("Review markups and their notes", {
       strokes: after.length,
+      firstStrokeMm: after.find(m => m.id === "note-x-1")?.paperPointsMm,
       strokesThatHadNoNote: bare,
       strokesStillWithoutNote: after.filter((m) => !m.note).map((m) => m.id),
       notes: [...new Set(after.map((m) => m.note))],

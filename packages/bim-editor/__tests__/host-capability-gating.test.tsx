@@ -135,6 +135,19 @@ beforeAll(() => {
 })
 
 describe('host capability gating (#798, #799)', () => {
+  it('shows the current lettering choice and asks for its inverse only when available', () => {
+    const setPrintCapitals = jest.fn()
+    const find = (ctx: Partial<BuildingModelRibbonContext>) => findCommand(buildingModelRibbon(ribbonCtx(ctx)), 'print-capitals')
+    expect(find({}).disabledReason).toBeTruthy()
+    for (const printCapitals of [false, true]) {
+      const action = find({ printCapitals, setPrintCapitals })
+      expect(action.pressed).toBe(printCapitals)
+      expect(action.disabledReason).toBeNull()
+      action.run?.()
+      expect(setPrintCapitals).toHaveBeenLastCalledWith(!printCapitals)
+    }
+  })
+
   it('the standalone host without IFC export or set printing gives a reason for each; a host that serves them gives none', () => {
     const bare = createLocalEditorHost({ authorityUrl: AUTHORITY })
     expect(bare.data.ifcExport).toBeUndefined()

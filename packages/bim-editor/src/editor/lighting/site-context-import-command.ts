@@ -65,7 +65,7 @@ export function siteContextImportCommand(model: ModelState, payload: SiteContext
       role: 'existing',
       featureLineIds: [],
       spotPoints: points.map(({ id, xMm, yMm, elevationMm }) => ({ id, xMm, yMm, elevationMm })),
-    } as unknown as SiteImport['commands'][number])
+    })
   }
   if (!commands.length) throw new Error('No site changes to apply.')
   // The coordinates are already projected. A rebase could retain another editor’s new origin.

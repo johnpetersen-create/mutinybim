@@ -332,9 +332,11 @@ function drawSeriesPolyline(
   if (series.points.length < 2) return null;
   const stroke = seriesStroke(series);
   const segs: [Vec2, Vec2][] = [];
-  for (let i = 0; i + 1 < series.points.length; i++) {
-    const p0 = series.points[i]!;
-    const p1 = series.points[i + 1]!;
+  let previous: ProfileSeries["points"][number] | undefined;
+  for (const p1 of series.points) {
+    const p0 = previous;
+    previous = p1;
+    if (p0 === undefined) continue;
     const clipped = clipToRect(
       { x: p0.stationMm, y: p0.elevationMm },
       { x: p1.stationMm, y: p1.elevationMm },
@@ -385,7 +387,8 @@ function drawSeriesLabel(
   plotTop: number,
   plotBottom: number,
 ): void {
-  if (series.label.trim().length === 0 || segs.length === 0) return;
+  const lastSeg = segs[segs.length - 1];
+  if (series.label.trim().length === 0 || !lastSeg) return;
   const minX = Math.min(...segs.map(([a, b]) => Math.min(a.x, b.x)));
   const maxX = Math.max(...segs.map(([a, b]) => Math.max(a.x, b.x)));
   // Pick a candidate X inside the series span that maximizes clearance from all structure shafts.
@@ -401,7 +404,7 @@ function drawSeriesLabel(
       bestX = cx;
     }
   }
-  const yOnCurve = seriesYAtX(segs, bestX) ?? segs[segs.length - 1]![1].y;
+  const yOnCurve = seriesYAtX(segs, bestX) ?? lastSeg[1].y;
   // Place first series slightly above the curve and subsequent nearby series below/staggered so labels never collide.
   let labelY = placedLabelYs.length === 0 ? yOnCurve - 2.2 : yOnCurve + 3.0;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -603,15 +606,18 @@ function drawCrossing(
   const ry = Math.max(0.7, cr.diameterMm / (2 * effVScale));
 
   const steps = 24;
-  const pts: Vec2[] = [];
-  for (let i = 0; i < steps; i++) {
+  const pts = Array.from({ length: steps }, (_, i): Vec2 => {
     const a = (i / steps) * Math.PI * 2;
-    pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
-  }
+    return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) };
+  });
   prims.push({ kind: "fill", points: pts, grey: 0.85 });
-  for (let i = 0; i < steps; i++) {
-    prims.push({ kind: "line", a: pts[i]!, b: pts[(i + 1) % steps]!, pen: "medium" });
+  const [first] = pts;
+  let from: Vec2 | undefined;
+  for (const to of pts) {
+    if (from) prims.push({ kind: "line", a: from, b: to, pen: "medium" });
+    from = to;
   }
+  if (from && first) prims.push({ kind: "line", a: from, b: first, pen: "medium" });
   // Crosshair inside crossing ellipse
   prims.push({ kind: "line", a: { x: cx - rx * 0.6, y: cy - ry * 0.6 }, b: { x: cx + rx * 0.6, y: cy + ry * 0.6 }, pen: "thin" });
   prims.push({ kind: "line", a: { x: cx - rx * 0.6, y: cy + ry * 0.6 }, b: { x: cx + rx * 0.6, y: cy - ry * 0.6 }, pen: "thin" });

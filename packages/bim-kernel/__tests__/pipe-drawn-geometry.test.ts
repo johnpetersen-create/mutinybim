@@ -8,7 +8,7 @@
  * sections and printed views a pipe fitting drew nothing and the straights ran
  * on through it to the corner.
  */
-import { DEFAULT_SETTINGS, isPipeMaterial, isStoredPipeSpec, pipeProducts, drawnWidth, fittingBody, planCommit, segmentRings, type Command, type ModelState, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../src";
+import { DEFAULT_SETTINGS, isPipeMaterial, runSizeSchema, pipeProducts, drawnWidth, fittingBody, planCommit, segmentRings, type Command, type ModelState, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../src";
 import { elementSolid, type Piece } from "../src/drawing/solids";
 
 const FT = 304.8;
@@ -36,8 +36,8 @@ const across = (pts: readonly RunPoint[]) => Math.max(...pts.map((p) => dist(p, 
 describe("pipe draws at the outside diameter of its product standard", () => {
   it.each(pipeProducts().map((s) => [s.name, s] as const))("%s: every size draws at the listed OD", (_name, spec) => {
     for (const row of spec.sizes) {
-      if (!isStoredPipeSpec(spec.spec) || !isPipeMaterial(spec.materialId)) throw new Error(`${spec.id} is not a stored built-in product`);
-      const size: RunSize = { shape: "pipe", nominalMm: row.nominalIn * IN, material: spec.materialId, spec: spec.spec };
+      if (!isPipeMaterial(spec.materialId)) throw new Error(`${spec.id} needs a built-in material`);
+      const size: RunSize = runSizeSchema.parse({ shape: "pipe", nominalMm: row.nominalIn * IN, material: spec.materialId, spec: spec.spec });
       expect(drawnWidth(size)).toBeCloseTo(row.odMm, 6);
     }
   });

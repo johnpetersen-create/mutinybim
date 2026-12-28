@@ -50,3 +50,23 @@ test("IFC links use registry discipline ids and bounded placement changes", asyn
   expect(ifcChange.safeParse({ ...input, fileId: "../other" }).success).toBe(false);
   expect(ifcChange.safeParse({ action: "update", referenceId: id, patch: { adjustment: { x: 0, y: 0, z: 0, rotationDeg: 360 } } }).success).toBe(false);
 });
+
+test("each file request closes its connection, so slow work on a download leaves none waiting", async () => {
+  const id = "44b588a0-d7a0-46a6-9d13-91352c84ee21";
+  const connections: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    connections.push(req.headers.connection);
+    res.end("drawing");
+  });
+  await new Promise<void>(accept => server.listen(0, "127.0.0.1", accept));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing port");
+    const files = modelFiles("http://127.0.0.1:" + address.port, "design", "fixture");
+    expect(await (await files.download(id)).text()).toBe("drawing");
+    expect(connections).toEqual(["close"]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

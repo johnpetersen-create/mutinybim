@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isReadonlyArray } from "../is-readonly-array";
-import { measure, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { samePlanBoundary } from "./outline-union";
 import { areaRingsProblem } from "./area-holes";
-import { ringEdges, xAt, type Edge } from "./area-pieces";
+import { ringEdges, signedPolygonArea, xAt, type Edge } from "./area-pieces";
 import type { AreaPlacement } from "./geometric";
 
 type Footprint = Pick<AreaPlacement, "outline" | "holes">;
@@ -61,11 +62,12 @@ function localMm(value: number, origin: number): number {
 // the two model coordinates can be metres apart from the sweep origin
 // while their difference at a cut is less than a micrometre.
 function gridLine(e: Edge) {
-  const coordinates = [e.x0, e.y0, e.x1, e.y1];
-  const scaled = coordinates.map(v => Math.round(v * 1000));
-  if (!scaled.every((v, i) => Number.isSafeInteger(v) && v / 1000 === coordinates[i])) return null;
-  const x = BigInt(scaled[0]!), y = BigInt(scaled[1]!);
-  const dx = BigInt(scaled[2]!) - x, dy = BigInt(scaled[3]!) - y;
+  const x0 = Math.round(e.x0 * 1000), y0 = Math.round(e.y0 * 1000);
+  const x1 = Math.round(e.x1 * 1000), y1 = Math.round(e.y1 * 1000);
+  if (!Number.isSafeInteger(x0) || !Number.isSafeInteger(y0) || !Number.isSafeInteger(x1) || !Number.isSafeInteger(y1)) return null;
+  if (x0 / 1000 !== e.x0 || y0 / 1000 !== e.y0 || x1 / 1000 !== e.x1 || y1 / 1000 !== e.y1) return null;
+  const x = BigInt(x0), y = BigInt(y0);
+  const dx = BigInt(x1) - x, dy = BigInt(y1) - y;
   return { dx, dy, intercept: x * dy - y * dx };
 }
 
@@ -171,10 +173,9 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   }
 
   const lines = new Set(edges.flatMap(e => [e.y0, e.y1]));
-  for (let i = 0; i < edges.length; i++) {
-    const a = edges[i]!;
-    for (let j = 0; j < i; j++) {
-      const b = edges[j]!;
+  const earlier: Edge[] = [];
+  for (const a of edges) {
+    for (const b of earlier) {
       if (a.ring === b.ring) continue;
       const low = Math.max(a.y0, b.y0), high = Math.min(a.y1, b.y1);
       if (low >= high) continue;
@@ -182,6 +183,7 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
       if (d0 * d1 < 0) lines.add(low + (high - low) * (d0 / (d0 - d1)));
       if (lines.size > 2048) return tooComplex;
     }
+    earlier.push(a);
   }
 
   const ys = [...lines].sort((a, b) => a - b);
@@ -190,7 +192,8 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   let covered = 0;
   const inside = new Set<number>();
   for (let i = 1; i < ys.length; i++) {
-    const low = ys[i - 1]!, high = ys[i]!;
+    const low = ys[i - 1], high = ys[i];
+    if (low === undefined || high === undefined) throw new Error("This area check is missing a sweep line.");
     const current = new Map<number, Gap>();
     const active = edges.filter(e => e.y0 <= low && high <= e.y1);
     for (const e of active) e.mid = (xAt(e, low) + xAt(e, high)) / 2;
@@ -288,4 +291,51 @@ export function planAreaCoverage(target: Footprint, exclusions: readonly Footpri
   const expected = covered + uncovered;
   if (!Number.isFinite(expected) || expected <= 0) return "Supply a target with positive area after exclusions.";
   return { expectedArea: area(expected), coveredArea: area(covered), uncoveredArea: area(uncovered), regions };
+}
+
+// Identical floors contribute once. Match the exact perimeter and each
+// void, including reversed or shifted starting corners. No tolerance here:
+// even a narrow strip or a filled shaft can add real coverage.
+function sameFootprint(a: Footprint, b: Footprint): boolean {
+  if ((a.holes?.length ?? 0) !== (b.holes?.length ?? 0) || !samePlanBoundary(a.outline, b.outline, 0)) return false;
+  return !a.holes || a.holes.every((ring, i) => samePlanBoundary(ring, b.holes?.[i] ?? [], 0));
+}
+
+/**
+ * Union of plan footprints. Count only the area each footprint adds to the
+ * preceding ones. Restrict the coverage sweep to locally overlapping boxes
+ * so its complexity limits do not apply to the total number of footprints.
+ */
+export function planUnionAreaMm2(shapes: readonly Footprint[]): number | string {
+  const boxes = shapes.map(shape => {
+    let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+    for (const { x, y } of shape.outline) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y);
+    }
+    return { shape, left, bottom, right, top };
+  }).sort((a, b) => a.left - b.left);
+  let active: typeof boxes = [];
+  let total = 0;
+  for (const box of boxes) {
+    active = active.filter(other => other.right > box.left);
+    const nearby = active.filter(other => other.top > box.bottom && other.bottom < box.top);
+    if (nearby.some(other => other.left === box.left && other.right === box.right &&
+        other.top === box.top && other.bottom === box.bottom && sameFootprint(other.shape, box.shape))) continue;
+    if (nearby.length) {
+      const added = planAreaCoverage(box.shape, [], nearby.map(other => other.shape));
+      if (typeof added === "string") return added;
+      total += measureIn(added.uncoveredArea, "mm2");
+    } else {
+      const { outline, holes } = box.shape;
+      const problem = areaRingsProblem(outline, holes);
+      if (problem) return problem;
+      total += Math.abs(signedPolygonArea(outline));
+      for (const hole of holes ?? []) total -= Math.abs(signedPolygonArea(hole));
+    }
+    active.push(box);
+  }
+  return total;
 }

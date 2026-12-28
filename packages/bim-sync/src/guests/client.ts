@@ -174,7 +174,8 @@ export class GuestClient {
     return this.servesMeetings() && this.say({ type: "meeting", act });
   }
 
-  private say(message: GuestClientMessage): boolean {
+  /** The server decides what of a meeting a guest may do. Its list isn't loaded here: it would bring every command along. */
+  private say(message: GuestClientMessage | { readonly type: "meeting"; readonly act: MeetingAct }): boolean {
     return !this.over && this.send(JSON.stringify(message));
   }
 

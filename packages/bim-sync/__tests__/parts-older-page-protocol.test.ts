@@ -14,6 +14,7 @@ import { POINT_READS_DELAY_MS } from "../src/point-reads-idle";
 import { BranchService, InMemoryBranchRegistry, storeHistory } from "../src/branches";
 import { expectAnswer, startHost } from "./support/b8-branch-host";
 import { DurableLog, GroupCommitMemoryStore, InMemoryCommitStore, Sequencer, SyncClient, SyncHub } from "../src";
+import type { StoreHeadSnapshot } from "../src/store";
 
 const avery: Actor = { id: "user-avery", name: "Avery", kind: "human" };
 
@@ -435,7 +436,7 @@ describe("a part type an older page can't read", () => {
     const sequencer = await Sequencer.start(store);
     let epoch = "original";
     const snapshots = Object.assign(store, {
-      headSnapshot: () => {
+      headSnapshot: (): Promise<StoreHeadSnapshot> => {
         const capturedEpoch = epoch;
         return store.head().then((model) => ({ model, epoch: capturedEpoch }));
       },

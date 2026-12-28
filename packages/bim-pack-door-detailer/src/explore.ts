@@ -112,6 +112,7 @@ export function explore<S extends State>(spec: Spec<S>, options: ExploreOptions 
   const stopEarly = options.stopAtFirstViolation === true;
   const vars = spec.variables;
   const nVars = vars.length;
+  const lastName = vars[nVars - 1];
   const root: TrieNode = new Map();
   let emptyIndex: number | undefined;
   const states: S[] = [];
@@ -128,16 +129,19 @@ export function explore<S extends State>(spec: Spec<S>, options: ExploreOptions 
     const out: Step<S>[] = [];
     for (let k: number | null = i; k !== null; ) {
       const p: readonly [number, number] | null = parent[k] ?? null;
-      out.push({ action: p === null ? null : spec.actions[p[1]]!.name, state: states[k]! });
+      const state = states[k];
+      const action = p === null ? null : spec.actions[p[1]];
+      if (state === undefined || action === undefined) throw new Error(`the search kept no state or action for step ${out.length + 1} of a trace`);
+      out.push({ action: action && action.name, state });
       k = p === null ? null : p[0];
     }
     return out.reverse();
   };
 
   /** Checks a newly found state's invariants, in the spec's order. True when the search must stop. */
-  const checkState = (i: number): boolean => {
+  const checkState = (i: number, state: S): boolean => {
     for (const inv of spec.invariants) {
-      if (broken.has(inv.name) || inv.holds(states[i]!)) continue;
+      if (broken.has(inv.name) || inv.holds(state)) continue;
       broken.add(inv.name);
       violations.push({ property: inv.name, kind: "invariant", trace: traceTo(i) });
       if (stopEarly) return true;
@@ -157,7 +161,8 @@ export function explore<S extends State>(spec: Spec<S>, options: ExploreOptions 
     }
     let node: TrieNode = root;
     for (let k = 0; k < nVars - 1; k++) {
-      const vName = vars[k]!;
+      const vName = vars[k];
+      if (vName === undefined) throw new Error(`the model does not name its variable ${k + 1}`);
       const value = s[vName];
       if (value === undefined) throw new Error(`state has no variable ${vName}`);
       let next = node.get(value) as TrieNode | undefined;
@@ -167,7 +172,7 @@ export function explore<S extends State>(spec: Spec<S>, options: ExploreOptions 
       }
       node = next;
     }
-    const lastName = vars[nVars - 1]!;
+    if (lastName === undefined) throw new Error(`the model does not name its variable ${nVars}`);
     const lastValue = s[lastName];
     if (lastValue === undefined) throw new Error(`state has no variable ${lastName}`);
     const known = node.get(lastValue) as number | undefined;
@@ -187,7 +192,7 @@ export function explore<S extends State>(spec: Spec<S>, options: ExploreOptions 
     if (res >= 0) continue;
     const i = ~res;
     initial.push(i);
-    if (checkState(i)) {
+    if (checkState(i, s)) {
       stopped = true;
       break;
     }
@@ -196,30 +201,34 @@ export function explore<S extends State>(spec: Spec<S>, options: ExploreOptions 
   const actions = spec.actions;
   const actionProps = spec.actionProperties;
   search: for (let head = 0; !stopped && head < states.length; head++) {
-    const from = states[head]!;
-    const nextDepth = level[head]! + 1;
+    const from = states[head];
+    const depth = level[head];
+    if (from === undefined || depth === undefined) throw new Error(`the search kept no state ${head}`);
+    const nextDepth = depth + 1;
     let successors = 0;
     for (let a = 0; a < actions.length; a++) {
-      const nextStates = actions[a]!.next(from);
+      const action = actions[a];
+      if (action === undefined) throw new Error(`the model has no action ${a + 1}`);
+      const nextStates = action.next(from);
       for (let t = 0; t < nextStates.length; t++) {
-        const to = nextStates[t]!;
+        const to = nextStates[t];
+        if (to === undefined) throw new Error(`the action ${action.name} gave no state`);
         generated++;
         successors++;
         const res = add(to, head, a, nextDepth);
         const isNew = res < 0;
         const i = isNew ? ~res : res;
         transitions.push([head, a, i]);
-        if (isNew && checkState(i)) {
+        if (isNew && checkState(i, to)) {
           stopped = true;
           break search;
         }
         // The state index already identifies the full variable tuple, including stuttering steps.
         if (i === head) continue;
-        for (let p = 0; p < actionProps.length; p++) {
-          const prop = actionProps[p]!;
+        for (const prop of actionProps) {
           if (broken.has(prop.name) || prop.holds(from, to)) continue;
           broken.add(prop.name);
-          violations.push({ property: prop.name, kind: "action", trace: [...traceTo(head), { action: actions[a]!.name, state: to }] });
+          violations.push({ property: prop.name, kind: "action", trace: [...traceTo(head), { action: action.name, state: to }] });
           if (stopEarly) {
             stopped = true;
             break search;

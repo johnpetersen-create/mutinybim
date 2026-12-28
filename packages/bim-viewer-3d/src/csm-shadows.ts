@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CSM, type CSMParameters } from "three/examples/jsm/csm/CSM.js";
+import { readRoomLight } from "./room-shader";
 
 /**
  * Cascaded Shadow Maps (CSM) controller for directional sunlight in realistic
@@ -69,6 +70,9 @@ const DEFAULT_SHADOW_NORMAL_BIAS = 0.025;
  * (some metres of walking for the nearest one), not on every frame of a walk.
  */
 const HOLD_MARGIN = 0.12;
+/** The nearest cascade's map is at least this many texels a side: it draws what thin steel throws on itself, a few steps from the eye. */
+const NEAREST_MAP_SIZE = 2048;
+const NEAREST_RADIUS = 2.5;
 
 interface HeldCascade {
   readonly position: THREE.Vector3;
@@ -147,7 +151,11 @@ export class SunCsmController {
   private disposed = false;
 
   constructor(options?: SunCsmControllerOptions) {
-    this.csmFactory = options?.csmFactory ?? ((params) => new CSM(params));
+    this.csmFactory = options?.csmFactory ?? ((params) => {
+      const csm = new CSM(params);
+      readRoomLight();
+      return csm;
+    });
   }
 
   private computeLightDirection(sunDirection: THREE.Vector3): THREE.Vector3 {
@@ -287,6 +295,10 @@ export class SunCsmController {
           lightMargin: Math.max(50, Math.min(200, maxFarM)),
         });
         csm.fade = true;
+        const nearest = csm.lights[0]?.shadow;
+        nearest?.mapSize?.setScalar(Math.max(shadowMapSize, NEAREST_MAP_SIZE));
+        // A little wider, so a thin flange's shadow has a soft edge and no teeth.
+        if (nearest) nearest.radius = NEAREST_RADIUS;
         this.fitCascades(csm);
         this.configureLights(csm, opts.sunColorHex, opts.sunIntensity);
 
@@ -357,6 +369,15 @@ export class SunCsmController {
     this.patchedMaterials.add(material);
     try {
       this.csm.setupMaterial(material);
+      // The rig sets its hook on the material, over the one of the material's class. That one still runs.
+      const own = (Object.getPrototypeOf(material) as THREE.Material).onBeforeCompile;
+      if (own !== THREE.Material.prototype.onBeforeCompile) {
+        const cascades = material.onBeforeCompile;
+        material.onBeforeCompile = (shader, renderer) => {
+          own.call(material, shader, renderer);
+          cascades.call(material, shader, renderer);
+        };
+      }
       material.needsUpdate = true;
     } catch {
       // Ignore unsupported material types in non-WebGL or mock environments.
@@ -395,6 +416,11 @@ export class SunCsmController {
   /** Something that casts a shadow moved, came or went: draw every cascade again on the next frame. */
   invalidate(): void {
     this.held.fill(null);
+  }
+
+  /** Something moved: draw the nearest `count` cascades again on the next frame, and leave the others as they are. */
+  refresh(count: number): void {
+    this.held.fill(null, 0, count);
   }
 
   private fitCascades(csm: CSM): void {
@@ -442,9 +468,7 @@ export class SunCsmController {
    * `CSM_CASCADES + 1` shadow-casting directional lights.
    */
   private suppressReplacedLights(): void {
-    const lights = this.replacedLights;
-    for (let i = 0; i < lights.length; i++) {
-      const light = lights[i]!;
+    for (const light of this.replacedLights) {
       if (light.castShadow) light.castShadow = false;
       if (light.intensity !== 0) light.intensity = 0;
     }

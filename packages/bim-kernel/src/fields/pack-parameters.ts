@@ -7,7 +7,7 @@ import type { ClassId, FieldDef, FieldReader, ParameterIfc, Registry, RegistryBu
 import type { Kind, UnitCode } from "../registry/units";
 import type { BimElement, ModelState, ParamValue } from "../types";
 import { partCategoryClass } from "../elements/recognise";
-import { parameterUnitForKind, paramValue, type PartTypeDefinition } from "../parts";
+import { PARAM_TEXT_DEFAULT_MAX, parameterUnitForKind, paramValue, type PartTypeDefinition } from "../parts";
 
 /**
  * Parameters a pack declares (KERNEL-FOUNDATION §3.2): one set of parameter
@@ -233,4 +233,28 @@ export function withPackParameters(base: Registry, set: PackSet = activePackSet(
   }
   byBase.set(base, out);
   return out;
+}
+
+/** The same declared value bounds apply in previews and writes. The write
+ * command also resolves class membership, edit access and peer support. */
+export function fieldValueProblem(field: Pick<FieldDef, "valueType" | "unit" | "label" | "choices" | "maxLength">, value: unknown): string | null {
+  switch (field.valueType) {
+    case "quantity":
+      return typeof value === "number" && Number.isFinite(value) ? null : `${field.label} is a number${field.unit ? ` in ${field.unit}` : ""}`;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${field.label} is yes or no`;
+    case "choice":
+      return typeof value === "string" && (field.choices ?? []).includes(value) ? null : `${field.label} is one of ${(field.choices ?? []).join(", ")}`;
+    default: {
+      if (typeof value !== "string") return `${field.label} is text`;
+      const limit = field.maxLength ?? PARAM_TEXT_DEFAULT_MAX;
+      return value.length <= limit ? null : `${field.label} must be at most ${limit} characters`;
+    }
+  }
+}
+
+/** Check a proposed parameter before there is an instance to edit. */
+export function packParameterValueProblem(key: string, value: unknown): string | null {
+  const field = packParameterByKey().get(key);
+  return field ? fieldValueProblem(field, value) : `${key} is not registered in the active packs`;
 }

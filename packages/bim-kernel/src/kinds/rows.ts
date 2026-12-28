@@ -1,5 +1,6 @@
 import { elementKindTable, kernelKindRow, registerKernelKindRows, type ElementKindItem, type ElementKindTable } from "../registry/element-kind-point";
 import type { BimElement, Vec2 } from "../types";
+import { gridCurveMiddle, gridCurveOf } from "../datums/grid-curve";
 import { lineJoinPlanGraphics } from "../joins/plan";
 import { KERNEL_PLAY } from "../play/kernel-kinds";
 
@@ -58,7 +59,7 @@ export const KERNEL_KIND_ROWS: readonly ElementKindItem[] = [
   row("slab", "Slab", "physical", centroidOf),
   row("opening", "Opening", "physical", positionOf),
   row("room", "Room", "physical", centroidOf),
-  row("grid", "Grid line", "physical", midpointOf),
+  row("grid", "Grid line", "physical", (el) => gridCurveMiddle(gridCurveOf(el))),
   row("column", "Column", "physical", positionOf),
   row("beam", "Beam", "physical", midpointOf),
   row("riser_segment", "Riser segment", "physical", positionOf),

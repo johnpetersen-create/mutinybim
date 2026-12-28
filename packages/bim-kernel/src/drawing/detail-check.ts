@@ -5,8 +5,10 @@ import { viewCrop } from "../crop";
 import { detailItemBounds } from "../annotation/detailing";
 import { boxToPaper, noteCornersInModel, noteDrawing, textBlockCorners, type TextBlock } from "../annotation/text-note";
 import { dimensionPoints } from "../annotation/annotations";
+import { noteIn2dView, noteReferenceProblems } from "../annotation/anchor-resolution";
 import type { ModelState, Vec2, ViewElement } from "../types";
 import { buildViewScene } from "./views";
+import { collectLeaderRoutes } from "../annotation/leader-routing";
 
 /**
  * Pure drafting-view quality audit and tight content bounds.
@@ -47,6 +49,12 @@ export interface DetailCheckReport {
   readonly lineCrossings: readonly DetailLineCrossing[];
   readonly clippedItems: readonly string[];
   readonly orphanedDimensions: readonly string[];
+  /** Notes with a leader whose reference no longer resolves (deleted target, or one this view can't place). Present only when there are some; they also keep `clean` false and stop the sheet from printing or issuing. */
+  readonly unresolvedNoteLeaders?: readonly string[];
+  /** Notes with an automatically routed leader that no path could keep off other text, leaders or dimensions (5B-3). Present only when there are some; they keep `clean` false but never stop a sheet printing or issuing. */
+  readonly unresolvedLeaderRoutes?: readonly string[];
+  /** Notes with a routed leader that is clear of collisions but closer than the routing clearance to something, or crosses linework next to its tip. Present only when there are some; `clean` is not affected. */
+  readonly compromisedLeaderRoutes?: readonly string[];
   readonly boundsMm: Box2 | null;
 }
 
@@ -211,7 +219,12 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
     };
   }
   const items = (documentIndex(model).itemsByOwner.get(view.id) ?? []).filter((it) => !it.deleted);
-  const { scene, frame } = buildViewScene(model, view.id);
+  const { value: built, routes } = collectLeaderRoutes(() => buildViewScene(model, view.id));
+  const { scene, frame } = built;
+  // A routed leader draws along its chosen path, not the straight line `noteDrawing` gives: its lines are leader lines too.
+  const routedNotes = new Set(routes.map((r) => r.itemId));
+  const unresolvedLeaderRoutes = [...new Set(routes.filter((r) => r.status === "unresolved").map((r) => r.itemId))].sort();
+  const compromisedLeaderRoutes = [...new Set(routes.filter((r) => r.status === "compromised").map((r) => r.itemId))].sort();
   const crop = viewCrop(view);
   const boundsMm = detailContentBounds(model, view.id);
 
@@ -225,13 +238,15 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
 
   const clippedItems: string[] = [];
   const orphanedDimensions: string[] = [];
+  const unresolvedNoteLeaders: string[] = [];
   let noteCount = 0;
   let dimensionCount = 0;
 
   for (const item of items) {
     if (item.shape === "text") {
       noteCount += 1;
-      const drawn = noteDrawing(item, toPaper, undefined, unitSystemOf(model));
+      if (noteReferenceProblems(model, view, item).length > 0) unresolvedNoteLeaders.push(item.id);
+      const drawn = noteDrawing(noteIn2dView(model, view, item), toPaper, undefined, unitSystemOf(model));
       if (drawn) {
         for (const [s, e] of drawn.leader) {
           leaderKeys.add(segKey(s, e));
@@ -274,11 +289,10 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
   }
 
   const textOverlaps: DetailTextOverlap[] = [];
-  for (let i = 0; i < labelBoxes.length; i++) {
+  for (const [i, a] of labelBoxes.entries()) {
     for (let j = i + 1; j < labelBoxes.length; j++) {
-      const a = labelBoxes[i]!;
-      const b = labelBoxes[j]!;
-      if (a.id === b.id) continue;
+      const b = labelBoxes[j];
+      if (!b || a.id === b.id) continue;
       const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
       const oy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
       if (ox > 0.15 && oy > 0.15) {
@@ -288,7 +302,7 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
   }
 
   const nonLeaderLines = scene.primitives.filter(
-    (p): p is Extract<typeof p, { kind: "line" }> => p.kind === "line" && !leaderKeys.has(segKey(p.a, p.b)),
+    (p): p is Extract<typeof p, { kind: "line" }> => p.kind === "line" && !leaderKeys.has(segKey(p.a, p.b)) && !(p.noteId !== undefined && routedNotes.has(p.noteId)),
   );
   const crossingMap = new Map<string, { text: string; count: number }>();
   for (const lb of labelBoxes) {
@@ -319,7 +333,7 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
   return {
     viewId: view.id,
     scale: frame.scale,
-    clean: textOverlaps.length === 0 && lineCrossings.length === 0 && clippedItems.length === 0 && orphanedDimensions.length === 0,
+    clean: textOverlaps.length === 0 && lineCrossings.length === 0 && clippedItems.length === 0 && orphanedDimensions.length === 0 && unresolvedNoteLeaders.length === 0 && unresolvedLeaderRoutes.length === 0,
     itemCount: items.length,
     noteCount,
     dimensionCount,
@@ -327,6 +341,9 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
     lineCrossings,
     clippedItems,
     orphanedDimensions,
+    ...(unresolvedNoteLeaders.length > 0 ? { unresolvedNoteLeaders } : {}),
+    ...(unresolvedLeaderRoutes.length > 0 ? { unresolvedLeaderRoutes } : {}),
+    ...(compromisedLeaderRoutes.length > 0 ? { compromisedLeaderRoutes } : {}),
     boundsMm,
   };
 }

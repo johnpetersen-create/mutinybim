@@ -11,7 +11,7 @@ import { MeshCache } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { sha384Digest } from "../../bim-kernel/src/authorship/sha384";
 import { partMaterialMeshes } from "../../bim-kernel/src/part-model/engine";
-import { budgetsForTier } from "../src/device-profile";
+import { budgetsForTier, updateDeviceGpuProfile } from "../src/device-profile";
 import { DrawMeshes } from "../src/draw-meshes";
 import { partTypeMeshes } from "../src/native-geometry";
 import { paintedGeometry } from "../src/paint-geometry";
@@ -125,7 +125,9 @@ describe("a painted part", () => {
   it("is worn with it, by the same path as any avatar", () => {
     const def: PartTypeDefinition = { ...painted(), behaviors: [{ kind: "avatar" }] };
     const material = new THREE.MeshStandardMaterial();
-    const wardrobe = new Wardrobe({ definition: () => def, types: () => [], meshes: (d) => partTypeMeshes(d, "m"), material: () => material, textures: (mesh) => mesh.finish?.textures });
+    const wardrobe = new Wardrobe({ definition: () => def, types: () => [], meshes: (d) => partTypeMeshes(d, "m"), skins: () => [], material: () => material, textures: (mesh) => mesh.finish?.textures });
+    wardrobe.claim(def);
+    wardrobe.step(() => true);
     const figure = wardrobe.figure(def);
     const worn: THREE.Mesh[] = [];
     figure?.root.traverse((o) => { if (o instanceof THREE.Mesh) worn.push(o); });
@@ -144,6 +146,7 @@ describe("paintings as textures", () => {
     const context = new Proxy({}, {
       get: (_target, name) => {
         if (name === "getImageData") return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) });
+        if (name === "createImageData") return (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
         return (...args: unknown[]) => { asked.push(`${String(name)}(${args.filter((a) => typeof a === "number").join()})`); };
       },
       set: () => true,
@@ -186,6 +189,62 @@ describe("paintings as textures", () => {
     const limit = budgetsForTier("workstation").viewer3dPaintPixelsMax;
     for (let i = 0; i < 200; i++) build(paintings, { ...flag, color: `#0000${i.toString(16).padStart(2, "0")}`, textures: { paint: { color: { ...square, width: 2048, height: 2048 } } } });
     expect(paintings.pixels).toBeLessThan(limit * 1.2);
+  });
+
+  it.each([["constrained", 4096], ["standard", 8192]] as const)("holds four different figures whole on a %s machine, and two of the same as one", async (tier, maxTextureSize) => {
+    const heap = Object.getOwnPropertyDescriptor(performance, "memory");
+    Object.defineProperty(performance, "memory", { configurable: true, value: { jsHeapSizeLimit: 3 * 1024 ** 3 } });
+    try {
+      expect(updateDeviceGpuProfile({ maxTextureSize }).tier).toBe(tier);
+      const paintings = new PaintTextures(undefined, jest.fn(), jest.fn());
+      const surface = (who: string, sides: readonly (readonly [number, number])[], cutout?: number) => {
+        const [color, normal, shine] = sides.map(([width, height]): Painting => ({ width, height, marks: [{ kind: "picture", picture: { fileId: who, contentHash: `${who}${width}` }, x: 0, y: 0, width, height }] }));
+        if (!color) throw new Error("A surface needs a color.");
+        return build(paintings, { ...flag, color: "#ffffff", textures: { paint: { color, ...(normal ? { normal } : {}), ...(shine ? { shine } : {}) }, fit: "wrap", ...(cutout ? { cutout } : {}) } });
+      };
+      const person = (who: string, hair: boolean, helmet: boolean) => [
+        surface(`${who}-body`, [[2048, 2048], [2048, 2048], [512, 512]]), surface(`${who}-head`, [[2048, 2048], [1024, 1024], [512, 512]]),
+        ...(hair ? [surface(`${who}-hair`, [[1024, 1024]], 0.5)] : []), ...(helmet ? [surface(`${who}-helmet`, [[1024, 512], [512, 256], [512, 256]])] : []),
+      ];
+      const crowd = [person("a", true, false), person("b", true, false), person("c", false, false), person("d", false, true)];
+      const { viewer3dPaintPixelsMax } = budgetsForTier(tier);
+      expect(paintings.pixels).toBeLessThanOrEqual(viewer3dPaintPixelsMax);
+      // Whoever came last is drawn as finely as whoever came first.
+      const side = tier === "standard" ? 2048 : 1024;
+      const drawn = (m?: THREE.MeshStandardMaterial) => [m?.map, m?.normalMap].map((t) => { const image: unknown = t?.image; return image && typeof image === "object" && "width" in image ? image.width : null; });
+      for (const one of crowd) expect(drawn(one[1])).toEqual([side, tier === "standard" ? 1024 : 512]);
+      const before = paintings.pixels;
+      person("a", true, false);
+      expect(paintings.pixels).toBe(before);
+      // Nothing is drawn after the test.
+      paintings.dispose();
+      await settle();
+    } finally {
+      if (heap) Object.defineProperty(performance, "memory", heap);
+      else Reflect.deleteProperty(performance, "memory");
+      updateDeviceGpuProfile({});
+    }
+  });
+
+  it("wears the pictures another program exports: bumps, one for what shines, and an outline to be cut to", () => {
+    const paintings = new PaintTextures(undefined, jest.fn(), jest.fn());
+    const paint = { color: square, normal: square, shine: square };
+    const worn = build(paintings, { ...flag, roughness: 0.6, metalness: 0.9, textures: { paint, fit: "wrap", normalScale: 0.5, cutout: 0.35 } });
+    expect(worn.normalMap?.colorSpace).toBe(THREE.NoColorSpace);
+    expect(worn.normalScale.toArray()).toEqual([0.5, 0.5]);
+    // One texture for both, read in different channels, each times the material's own.
+    expect(worn.roughnessMap).toBe(worn.metalnessMap);
+    expect([worn.roughness, worn.metalness]).toEqual([0.6, 0.9]);
+    expect([worn.alphaTest, worn.alphaToCoverage, worn.transparent, worn.alphaMap === null]).toEqual([0.35, true, false, false]);
+    // An edge that covers part of a pixel leaves the picture as solid as it was.
+    expect([worn.blending, worn.blendSrc, worn.blendDst, worn.blendSrcAlpha, worn.blendDstAlpha]).toEqual([THREE.CustomBlending, THREE.OneFactor, THREE.ZeroFactor, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor]);
+    // The outline brings its own smaller sizes, so thin strands stay from afar.
+    expect([worn.alphaMap?.mipmaps?.length, worn.map?.mipmaps?.length]).toEqual([7, 0]);
+    // A surface with its own picture coordinates may use the picture over again.
+    for (const map of [worn.map, worn.normalMap, worn.roughnessMap, worn.alphaMap]) expect([map?.wrapS, map?.channel, map?.repeat.x]).toEqual([THREE.RepeatWrapping, 1, 1]);
+    expect(paintings.pixels).toBe(4 * 64 * 64);
+    worn.dispose();
+    expect(paintings.pixels).toBe(0);
   });
 
   const bytes = new Uint8Array(32);

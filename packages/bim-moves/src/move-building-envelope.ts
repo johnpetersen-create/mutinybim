@@ -148,7 +148,7 @@ export function movePassageLining(m: ModelState, e: Extract<BimElement, {kind:"o
   if (floorMm === undefined || hole?.role !== "open" || e.classId && !registry.getClass(e.classId)) return null;
   // Without a class body only a plain hole is known to be empty. A cased one has a lining this build can't draw, and
   // one classed as something else (a louvre, equipment) says that something is in it.
-  if (!classSolidsFace(e, m.elements, registry)) return e.openingType === "opening" && !elementClass(m.elements, e) ? [] : null;
+  if (!classSolidsFace(e, m.elements, registry)) return e.openingType === "opening" && [null, "arch.plain_opening"].includes(elementClass(m.elements, e)) ? [] : null;
   const blocks = classSolidsOf(e, { elements: m.elements, floorMm }, registry)?.map(p => p.shape.form === "prism" ? p.shape : null);
   return blocks?.every(b => b !== null) ? outerPrisms(blocks) : null;
 }

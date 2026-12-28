@@ -1,0 +1,157 @@
+/** @jest-environment node */
+/** Every word a drawing prints is in capitals. The model, and the scene checks read, keep the words as they were typed. */
+import { withDrawingCapitals, DOCUMENTS_PRINT_CAPITALS_FEATURE, organizationOf, buildSheetDiffScenes, buildSheetSceneFor, drawingCaps, estimateTextWidthMm, fitTextToWidth, layoutNote, markupToPrimitives, layoutMarkupLabels, noteContentFingerprint, pieceWords, printSceneHash, sceneToSvg, sheetProof, textWidth, wrapTextToWidth, type DrawingItem, type Primitive, type SheetScene } from "../src";
+import { element, twoLevels } from "./a13a-fixtures";
+
+/** The words of each text in an SVG. */
+const words = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => (m[1] ?? "").replace(/\u00a0/g, " ").trim()).filter(Boolean);
+const sceneOf = (text: string, extra: Partial<Extract<Primitive, { kind: "text" }>> = {}): SheetScene => ({
+  printCapitals: true, paper: { x: 400, y: 300 }, revision: 0, tags: [], dimensions: [], details: [], schedule: [],
+  primitives: [{ kind: "text", at: { x: 100, y: 100 }, text, size: 2.5, anchor: "start", ...extra }],
+});
+
+function sheet() {
+  const m = twoLevels("capitals");
+  m.ok({ type: "create_element", kind: "grid", elementId: "g1", label: "a.1", levelId: "L1", placement: { kind: "line", start: { x: 0, y: -3000 }, end: { x: 0, y: 9000 } } });
+  m.ok({ type: "create_view", viewId: "v", name: "Mechanical plan", viewType: "floor_plan", crop: { min: { x: -3000, y: -4000 }, max: { x: 9000, y: 10_000 } }, props: { level: "Level 1", scale: 50 } });
+  m.ok({ type: "create_text_note", itemId: "in-view", ownerId: "v", at: { x: 1000, y: 4000 }, width: 60, paragraphs: [{ runs: [{ text: "Coordinate with the " }, { text: "architect", bold: true }] }] });
+  m.ok({ type: "create_sheet", sheetId: "s", number: "m-101", name: "First floor plan" });
+  m.ok({ type: "place_viewport", viewportId: "vp", sheetId: "s", viewId: "v", center: { x: 300, y: 250 }, scale: 50 });
+  m.ok({ type: "create_text_note", itemId: "on-sheet", ownerId: "s", at: { x: 60, y: 500 }, width: 80, paragraphs: [{ runs: [{ text: "Seal all supply joints" }], list: { kind: "numbered", level: 1 } }] });
+  return m;
+}
+
+describe("capitals on drawings", () => {
+  it("preserves existing projects, isolates measured scenes and refuses unsupported peers", () => {
+    const m = sheet();
+    const read = () => buildSheetSceneFor(m.head, "s", { projectName: "Riverside clinic" });
+    const initial = read();
+    const original = sceneToSvg(initial);
+    expect(words(original).join(" ")).toContain("Seal all supply joints");
+    const command = { type: "set_print_capitals", capitals: true };
+    expect(m.refused(command, (feature) => feature !== DOCUMENTS_PRINT_CAPITALS_FEATURE)).toContain("server");
+    m.ok(command);
+    m.ok({ type: "set_print_black_only", blackOnly: true });
+    expect(organizationOf(m.head).printCapitals).toBe(true);
+    const caps = read();
+    expect(words(sceneToSvg(caps)).join(" ")).toContain("SEAL ALL SUPPLY JOINTS");
+    expect(printSceneHash(caps)).not.toBe(printSceneHash(initial));
+    const widths = (s: SheetScene) => s.textBlocks?.flatMap((b) => b.layout.lines.map((l) => l.right));
+    expect(widths(caps)).not.toEqual(widths(initial));
+    m.ok({ ...command, capitals: false });
+    expect(organizationOf(m.head).printBlackOnly).toBe(true);
+    expect(sceneToSvg(read())).toBe(original);
+    expect(sceneToSvg(initial)).toBe(original);
+  });
+
+  it("restores the caller's lettering after a failed nested layout", () => {
+    const width = () => textWidth("regular", "iiii", 3);
+    const before = width();
+    withDrawingCapitals(true, () => {
+      const upper = width();
+      expect(upper).toBeGreaterThan(before);
+      expect(() => withDrawingCapitals(false, () => { throw new Error("abort"); })).toThrow("abort");
+      expect(width()).toBe(upper);
+    });
+    expect(width()).toBe(before);
+  });
+
+  it("prints the title block, view titles, grids, notes and list letters in capitals", () => {
+    const m = sheet();
+    m.ok({ type: "set_print_capitals", capitals: true });
+    const scene = buildSheetSceneFor(m.head, "s", { projectName: "Riverside clinic" });
+    const printed = words(sceneToSvg(scene));
+    expect(printed.filter((w) => /\p{Ll}/u.test(w))).toEqual([]);
+    const all = printed.join(" ");
+    for (const w of ["FIRST FLOOR PLAN", "RIVERSIDE CLINIC", "MECHANICAL PLAN", "A.1", "COORDINATE WITH THE", "ARCHITECT", "SEAL ALL SUPPLY JOINTS", "A."]) expect(all).toContain(w);
+    // The stored words don't change, and neither do the ones the checks compare with the model.
+    expect(JSON.stringify(element(m.head, "on-sheet"))).toContain("Seal all supply joints");
+    expect(JSON.stringify(scene.textBlocks)).toContain("Seal all");
+    expect(sheetProof(m.head, "s", { projectName: "Riverside clinic" }).findings.filter((f) => f.kind === "collision")).toEqual([]);
+  });
+
+  it("prints review labels in capitals", () => {
+    const mark = { id: "r", kind: "drawing_item", shape: "markup", ownerId: "s", version: 1, authoredRev: {}, points: [{ x: 50, y: 50 }, { x: 70, y: 60 }], markup: { tool: "marker", status: "open", widthMm: 1.8, color: "#dc2626", note: "Verify demand" } } as unknown as DrawingItem;
+    const [label] = layoutMarkupLabels([mark], { x: 400, y: 300 });
+    const svg = sceneToSvg({ ...sceneOf(""), primitives: markupToPrimitives(mark, { label }) });
+    expect(words(svg)).toEqual(["VERIFY DEMAND"]);
+  });
+
+  it("keeps Greek symbols and the micro sign, whose capitals say something else", () => {
+    expect(drawingCaps("10 µm, 3 μm, η 0.9, Δp 5 kPa, 4 Ω, é")).toBe("10 µm, 3 μm, η 0.9, ΔP 5 kPa, 4 Ω, É");
+  });
+
+  it("keeps the case of a unit symbol where it is part of the quantity, and capitals everywhere else", () => {
+    // Pairs that capitals would make one.
+    for (const [small, large] of [["Trip 30 mA", "Trip 30 MA"], ["5 mW", "5 MW"], ["2 mV", "2 MV"], ["10 mΩ", "10 MΩ"], ["1 mPa", "1 MPa"], ["3 mHz", "3 MHz"], ["4 mL", "4 ML"]] as const) {
+      expect(drawingCaps(small)).not.toBe(drawingCaps(large));
+      expect(printSceneHash(sceneOf(small))).not.toBe(printSceneHash(sceneOf(large)));
+      expect(words(sceneToSvg(sceneOf(small)))).not.toEqual(words(sceneToSvg(sceneOf(large))));
+    }
+    const printed: Readonly<Record<string, string>> = {
+      "Trip 30 mA": "TRIP 30 mA", "Trip 30 MA": "TRIP 30 MA", "Load 2 kvar": "LOAD 2 kvar", "Load (kVA)": "LOAD (kVA)", "22kAIC rated": "22kAIC RATED", "75 dBA max": "75 dBA MAX", "480 V, 60 Hz": "480 V, 60 Hz",
+      "U 0.3 W/(m²·K) max": "U 0.3 W/(m²·K) MAX", "12 kN·m moment": "12 kN·m MOMENT", "40 N·m torque": "40 N·m TORQUE", "35 µg/m³ limit": "35 µg/m³ LIMIT", "pH 7": "pH 7",
+      // Words, names and marks, and units with no capital in them.
+      "We verify all": "WE VERIFY ALL", "McAdams Hall": "MCADAMS HALL", "Paint per Hazen": "PAINT PER HAZEN", "Mark Wa-1": "MARK WA-1", "25 mm, 3 ft, 5 lb": "25 MM, 3 FT, 5 LB", "Main panel mAin": "MAIN PANEL MAIN", "var. sizes": "VAR. SIZES", "See A/c unit": "SEE A/C UNIT",
+    };
+    for (const [typed, shown] of Object.entries(printed)) {
+      expect(drawingCaps(typed)).toBe(shown);
+      expect(drawingCaps(shown)).toBe(shown);
+    }
+  });
+
+  it.each(["Trip", "Straße"])("keeps the case of a split unit after %s on revision overlays", (label) => {
+    const paragraphs = (unit: string) => [{ runs: [{ text: `${label} 30 m`, bold: true }, { text: `${unit} max` }] }];
+    const m = twoLevels();
+    m.ok({ type: "create_sheet", sheetId: "s", number: "E-101", name: "Power" });
+    m.ok({ type: "create_text_note", itemId: "n", ownerId: "s", at: { x: 100, y: 100 }, width: 80, paragraphs: paragraphs("A") });
+    m.ok({ type: "set_print_capitals", capitals: true });
+    const before = m.head;
+    const typed = (element(before, "n") as DrawingItem).note?.paragraphs ?? [];
+    expect(typed).toEqual(paragraphs("A"));
+    m.ok({ type: "edit_text_note", itemId: "n", expectedContent: noteContentFingerprint(element(before, "n") as DrawingItem), paragraphs: paragraphs("W") });
+    const overlay = buildSheetDiffScenes(before, m.head, "s").overlayScene;
+    if (!overlay) throw new Error("no overlay");
+    const drawn = words(sceneToSvg(overlay)).join("|");
+    expect(drawn).toContain(`${label.toUpperCase()} 30 m|A|W|MAX`);
+  });
+
+  it("keeps a unit whole where a style change or a narrow box splits it, and measures the letters it prints", () => withDrawingCapitals(true, () => {
+    const text = (l: ReturnType<typeof layoutNote>) => l.lines.map((line) => line.pieces.map(pieceWords).join(""));
+    const split = layoutNote([{ runs: [{ text: "Trip 30 m", bold: true }, { text: "A" }] }], { width: 80, height: null });
+    expect(text(split)).toEqual(["TRIP 30 mA"]);
+    expect(split.lines[0]?.pieces.map((p) => p.text)).toEqual(["Trip 30 m", "A"]);
+    expect(text(layoutNote([{ runs: [{ text: "30mA" }] }], { width: 6, height: null })).join("")).toBe("30mA");
+    const svgOf = (scene: SheetScene) => words(sceneToSvg(scene)).join("");
+    const block = { itemId: "n", origin: { x: 0, y: 0 }, rotation: 0, layout: split };
+    expect(svgOf({ ...sceneOf(""), primitives: [], textBlocks: [block] })).toBe("TRIP 30 mA");
+    // kPa is narrower than KPA, on its own and in a line.
+    const width = (t: string) => textWidth("regular", t, 3);
+    expect(width("30 KPA") - width("30 kPa")).toBeCloseTo(width("KPA") - width("kPa"), 9);
+    expect(width("kPa")).toBeLessThan(width("KPA"));
+    expect(split.lines[0]?.right).toBeCloseTo(split.lines[0]!.pieces.reduce((sum, p) => sum + p.width, 0), 9);
+  }));
+
+  it("measures the capitals it prints, so wrapped and fitted text stays inside its box", () => withDrawingCapitals(true, () => {
+    const text = "Provide volume dampers at all branch takeoffs";
+    const caps = text.toUpperCase();
+    expect(textWidth("regular", text, 3)).toBeCloseTo(textWidth("regular", caps, 3), 9);
+    expect(textWidth("regular", "ß", 3)).toBeCloseTo(textWidth("regular", "SS", 3), 9);
+    expect(estimateTextWidthMm(text, 2.5)).toBeCloseTo(estimateTextWidthMm(caps, 2.5), 9);
+    expect(wrapTextToWidth(text, 40, 2.5).map(drawingCaps)).toEqual(wrapTextToWidth(caps, 40, 2.5));
+    expect(drawingCaps(fitTextToWidth(text, 2.5, 40))).toBe(fitTextToWidth(caps, 2.5, 40));
+    const lines = (t: string) => layoutNote([{ runs: [{ text: t }] }], { width: 40, height: null }).lines.map((l) => ({ words: drawingCaps(l.pieces.map((p) => p.text).join("")), right: Math.round(l.right * 1e6) }));
+    expect(lines(text)).toEqual(lines(caps));
+  }));
+
+  it("covers the whole label with its opaque background", () => {
+    const svg = sceneToSvg(sceneOf("Warm water main", { mask: true }));
+    const mask = Number(/<rect [^>]*width="([\d.]+)"[^>]*fill="#fff" stroke="none"/.exec(svg)?.[1]);
+    expect(mask).toBeGreaterThan(textWidth("regular", "WARM WATER MAIN", 2.5 / 0.72));
+  });
+
+  it("gives the print hash of what prints, so case alone is no revision", () => {
+    expect(printSceneHash(sceneOf("Supply air"))).toBe(printSceneHash(sceneOf("SUPPLY AIR")));
+    expect(printSceneHash(sceneOf("Supply air"))).not.toBe(printSceneHash(sceneOf("RETURN AIR")));
+  });
+});

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { unitSystemOf } from '@permitzip/bim-kernel'
 import { Progress } from '../../ui/progress'
+import { useModelLamps } from '../lighting/use-model-lamps'
 import type { MeetInput } from '../meet/use-meet'
 import { GuestSession, type GuestLine, type GuestState } from './guest-session'
 import { clockTime, useEndsSoon } from './link-end'
@@ -39,15 +40,16 @@ export default function GuestWalk({ line, relay, voiceWorker, onOut }: Props) {
 
 function Inside({ session, relay, voiceWorker }: Pick<Props, 'relay' | 'voiceWorker'> & { readonly session: GuestSession }) {
   const state = useSyncExternalStore(session.subscribe, session.snapshot)
-  const { viewer, model, view, ready, me, online } = state
+  const { viewer, model, view, views, ready, me, online } = state
   const nothing = useCallback(() => undefined, [])
   const walk = useWalk({
-    viewer, me, view, ready, showModel: nothing,
+    viewer, me, view, views, ready, showModel: nothing,
     session: session.walks, branch: null, online, denied: false,
     ...(relay ? { relay, relayInside: true } : {}),
     ...(voiceWorker ? { voiceWorker } : {}),
     joinOnly: true, joinOnOpen: true, onJoined: nothing,
   })
+  useModelLamps(viewer, model)
   // On their feet even when no meeting is on.
   useEffect(() => { if (ready) viewer?.enterWalk() }, [ready, viewer])
   return (

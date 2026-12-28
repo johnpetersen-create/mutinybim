@@ -1,0 +1,178 @@
+/**
+ * @jest-environment node
+ *
+ * #2293 in the kit: `routes.proposeSpools` divides pipe into spools,
+ * `routes.makeSpools` stores them without moving a segment out of another
+ * spool, `routes.spoolTakeoff` reads the cut list, and
+ * `documents.spoolSheets` draws one live sheet per spool. Unknown option
+ * keys, a partial or area-only read and bad input are refused in words.
+ */
+import { DEFAULT_SETTINGS, executeCommand, resolveField, sizeLabel, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { storedScheduleFields } from "@permitzip/bim-kernel/schedules";
+import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import { defineScript, documents, kitDeclarations, routes, runScript, searchReference, sliceModel, units, type ScriptOutput, type SpoolProposal, type SpoolTakeoff } from "../src";
+
+function applyOutput(start: ModelState, output: ScriptOutput): ModelState {
+  if (output.kind !== "edits") return start;
+  let current = start;
+  withUpgradePolicy(() => true, () => {
+    for (const batch of output.batches) for (const cmd of batch.commands) {
+      const res = executeCommand(current, cmd);
+      if (!res.ok) throw new Error(`${cmd.type}: ${res.error.message}`);
+      current = res.model;
+    }
+  });
+  return current;
+}
+
+const FEATURES = Object.values(PROTOCOL_FEATURES);
+
+function baseModel(): ModelState {
+  const level = { id: "L1", version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement;
+  return { modelId: "spools-kit", revision: 1 as Revision, elements: { L1: level }, connections: [], settings: DEFAULT_SETTINGS };
+}
+
+type Ctx = Parameters<Parameters<typeof defineScript>[0]["run"]>[0];
+
+const ft = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+const SYSTEM = { id: "chws", kind: "chilled_water_supply" as const, name: "CHWS" };
+
+/** A 4 in. header 20 ft east then 10 ft north, with a 2 in. branch off a tee 10 ft along, 5 ft south. */
+function route(ctx: Ctx): string[] {
+  const header = routes.along(ctx, { level: "L1", domain: "pipe", height: units.mm(2500), system: SYSTEM, id: "h", size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(20, 0), ft(20, 10)] });
+  const branch = routes.branch(ctx, { level: "L1", domain: "pipe", system: SYSTEM, id: "b", trunk: header.segment(1), size: routes.pipe(units.in(2), "steel"), points: [ft(10, 0), ft(10, -5)] });
+  return [header.segment(1), header.segment(2), branch.segment(1)];
+}
+
+async function run(body: (ctx: Ctx) => void, reads: Parameters<typeof defineScript>[0]["reads"] = { all: true }) {
+  const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => body(ctx) });
+  return runScript(script, { slice: sliceModel(baseModel(), reads, [], FEATURES), values: {}, scriptHash: "sha256:spools-kit" });
+}
+
+describe("prefab spools in the kit (#2293)", () => {
+  it("proposes, stores, reads and draws spools: one live sheet per spool and a schedule", async () => {
+    let proposal: SpoolProposal | undefined;
+    let takeoff: SpoolTakeoff | undefined;
+    let sheets: ReturnType<typeof documents.spoolSheets> | undefined;
+    const out = await run((ctx) => {
+      const ids = route(ctx);
+      proposal = routes.proposeSpools(ctx, ids, { maxLength: units.ft(32) });
+      expect(routes.makeSpools(ctx, proposal.spools)).toEqual(["SP-101", "SP-102"]);
+      expect(routes.spoolNumbers(ctx)).toEqual(["SP-101", "SP-102"]);
+      expect(routes.spoolNumbers(ctx, { system: "nope" })).toEqual([]);
+      takeoff = routes.spoolTakeoff(ctx, "SP-102");
+      sheets = documents.spoolSheets(ctx, { spools: ["SP-102", "SP-101"], firstSheet: "M-601", scheduleSheet: "M-600" });
+      expect(documents.spoolSheets(ctx, { spools: [], firstSheet: "M-701" })).toEqual({ sheets: {}, scheduleSheetId: null });
+    });
+    const model: ModelState | undefined = applyOutput(baseModel(), out);
+    expect(proposal!.spools.map((s) => [s.number, s.segmentIds])).toEqual([["SP-101", ["b-s1"]], ["SP-102", ["h-s1", "h-s2"]]]);
+    expect(takeoff!.pieces.map((p) => p.segmentId)).toEqual(["h-s1", "h-s1", "h-s2"]);
+    expect([takeoff!.joints.shop, takeoff!.joints.field, takeoff!.joints.open]).toEqual([4, 1, 2]);
+    const sheetOf = (id: string) => model!.elements[id];
+    expect(sheetOf(sheets!.sheets["SP-102"]!)).toMatchObject({ kind: "sheet", number: "M-601", title: "SPOOL SP-102" });
+    expect(sheetOf(sheets!.sheets["SP-101"]!)).toMatchObject({ kind: "sheet", number: "M-602" });
+    expect(sheetOf(sheets!.scheduleSheetId!)).toMatchObject({ kind: "sheet", number: "M-600" });
+    // The blocks store the field, never the text.
+    const blocks = Object.values(model!.elements).filter((e) => e.kind === "drawing_item" && Reflect.get(e, "shape") === "field_block");
+    expect(JSON.stringify(blocks)).toContain("{spool_sheet.SP_102}");
+    expect(JSON.stringify(blocks)).toContain("{spool_schedule}");
+    expect(resolveField(model!.elements, SYSTEM.id, "spool_sheet.SP_102").text).toContain("SPOOL SP-102 · CHWS · 3 pieces");
+  });
+
+  it.each(["metric", "imperial"] as const)("uses %s sizes on the sheet and takeoff, preserving long sheet numbers", async (unitSystem) => {
+    const base = baseModel();
+    const model = { ...base, settings: { ...DEFAULT_SETTINGS, unitSystem } };
+    const reads = { all: true } as const;
+    const expected = sizeLabel({ shape: "pipe", nominalMm: 101.6, material: "steel" }, unitSystem);
+    const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => {
+      const ids = route(ctx);
+      routes.makeSpools(ctx, routes.proposeSpools(ctx, ids).spools);
+      const list = routes.spoolTakeoff(ctx, "SP-102");
+      expect(list.pieces.map((p) => p.size)).toEqual([expected, expected, expected]);
+      expect(list.fittings.find((f) => f.id === "h-f1")?.size).toBe(expected);
+      documents.spoolSheets(ctx, { spools: ["SP-102", "SP-101"], firstSheet: "M-9007199254740992" });
+    } });
+    const out = await runScript(script, { slice: sliceModel(model, reads, [], FEATURES), values: {}, scriptHash: "sha256:spools-kit" });
+    const result = applyOutput(model, out);
+    const numbers = Object.values(result.elements).flatMap((el) => el.kind === "sheet" ? [el.number] : []);
+    expect(numbers.sort()).toEqual(["M-9007199254740992", "M-9007199254740993"]);
+    const text = resolveField(result.elements, SYSTEM.id, "spool_sheet.SP_102", { unitSystem }).text;
+    expect(text).toContain(expected + " · cut");
+    expect(text.split("\n").some((line) => line.includes("h-f1") && line.includes(expected))).toBe(true);
+    expect(storedScheduleFields(result)(["mep.pipe"]).map((f) => f.path)).not.toContain("fab.spool");
+  });
+
+  it("refuses sparse proposals and sparse segment lists before writing numbers", async () => {
+    await run((ctx) => {
+      const ids = route(ctx);
+      const rows = [{ number: "SP-1", segmentIds: ids }];
+      rows.length = 2;
+      expect(() => routes.makeSpools(ctx, rows)).toThrow(/each spool needs/);
+      ids.length += 1;
+      expect(() => routes.makeSpools(ctx, [{ number: "SP-1", segmentIds: ids }])).toThrow(/list of ids/);
+      expect(routes.spoolNumbers(ctx)).toEqual([]);
+    });
+  });
+
+  it("refuses to move a segment out of another spool, and writes nothing", async () => {
+    await expect(run((ctx) => {
+      const ids = route(ctx);
+      routes.makeSpools(ctx, [{ number: "SP-1", segmentIds: [ids[0]!] }]);
+      routes.makeSpools(ctx, [{ number: "SP-2", segmentIds: [ids[0]!, ids[1]!] }]);
+    })).rejects.toThrow(/routes\.makeSpools: h-s1 is already in spool SP-1\. Clear it first/);
+  });
+
+  it("clears spools, and refuses a number nothing carries", async () => {
+    await run((ctx) => {
+      const ids = route(ctx);
+      routes.makeSpools(ctx, [{ number: "SP-1", segmentIds: [ids[0]!] }]);
+      expect(routes.clearSpools(ctx, ["SP-1"])).toEqual(["h-s1"]);
+      expect(routes.spoolNumbers(ctx)).toEqual([]);
+      expect(() => routes.clearSpools(ctx, ["SP-1"])).toThrow(/no segment carries spool number SP-1/);
+    });
+  });
+
+  it("refuses unknown option keys, a bad cut rule, a bad first sheet and a spool no segment carries", async () => {
+    await run((ctx) => {
+      const ids = route(ctx);
+      expect(() => routes.proposeSpools(ctx, ids, { maxLenght: units.ft(30) } as never)).toThrow(/maxLenght/);
+      expect(() => routes.proposeSpools(ctx, ids, { maxLength: units.ft(0) })).toThrow(/more than 0/);
+      expect(() => routes.proposeSpools(ctx, ids, { startNumber: "SP" })).toThrow(/routes\.proposeSpools: .*end in digits/);
+      expect(() => routes.spoolTakeoff(ctx, "SP-1", { cutRule: "inside" as never })).toThrow(/"takeout" or "centre"/);
+      expect(() => documents.spoolSheets(ctx, { spools: ["SP-9"], firstSheet: "M-601" })).toThrow(/no segment carries spool number SP-9/);
+      routes.makeSpools(ctx, [{ number: "SP-9", segmentIds: [ids[2]!] }]);
+      expect(() => documents.spoolSheets(ctx, { spools: ["SP-9"], firstSheet: "SPOOLS" })).toThrow(/firstSheet must end in digits/);
+      expect(() => documents.spoolSheets(ctx, { spools: ["SP-9", "SP-9"], firstSheet: "M-601" })).toThrow(/listed twice/);
+      // An empty segment list proposes nothing.
+      expect(routes.proposeSpools(ctx, [])).toEqual({ spools: [], skippedNumbers: [], problems: [] });
+    });
+  });
+
+  it("refuses to read spools without every pipe segment, fitting and system", async () => {
+    await expect(run((ctx) => {
+      routes.spoolTakeoff(ctx, "SP-1");
+    }, { kinds: ["run_segment"] })).rejects.toThrow(/add "run_fitting", "mep_system" to reads\.kinds/);
+  });
+
+  it("is in the reference and the declarations", () => {
+    const decl = kitDeclarations();
+    expect(decl).toContain("proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options?: ProposeSpoolsOptions): SpoolProposal");
+    expect(decl).toContain("spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolSheets");
+    expect(decl).toContain("export interface SpoolTakeoff");
+    const hits = searchReference("spool sheet cut length").map((h) => h.name);
+    expect(hits).toEqual(expect.arrayContaining(["documents.spoolSheets", "routes.spoolTakeoff"]));
+  });
+});
+
+it("prints the same centreline lengths on the schedule and its shop sheets", async () => {
+  const out = await run((ctx) => {
+    const ids = route(ctx);
+    routes.makeSpools(ctx, [{ number: "A", segmentIds: ids }]);
+    documents.spoolSheets(ctx, { spools: ["A"], firstSheet: "M-621", scheduleSheet: "M-620", cutRule: "centre" });
+  });
+  const { elements } = applyOutput(baseModel(), out);
+  expect(JSON.stringify(elements)).toContain("{spool_schedule.centre}");
+  const text = resolveField(elements, SYSTEM.id, "spool_schedule.centre").text;
+  expect(text).toContain("35'");
+  expect(text).not.toEqual(resolveField(elements, SYSTEM.id, "spool_schedule").text);
+});

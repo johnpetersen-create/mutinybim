@@ -1,4 +1,6 @@
 import {
+  PART_EDITOR_COPY_VERSION,
+  PART_EDITOR_VERSION,
   allPlanes,
   isSolidProgramModel,
 
@@ -60,7 +62,7 @@ export function blankDraft(groupName = 'New part', category: PartCategory = 'mec
     geometry: [],
     symbol: [],
     tagFields: ['mark'],
-    source: { kind: 'builtin', libraryVersion: 'part-editor' },
+    source: { kind: 'builtin', libraryVersion: PART_EDITOR_VERSION },
     model: {
       ...EMPTY_MODEL(id),
       planDisplay: 'model',
@@ -80,9 +82,8 @@ export function blankDraft(groupName = 'New part', category: PartCategory = 'mec
 // A script owns its type IDs. Only edit an independent project copy, never a
 // script output in place. Keep the actual schema 2 program for preview and
 // persistence, including profile IDs, holes, materials and detail settings.
-const PROGRAM_COPY = 'part-editor-solid-copy'
 function ownsProgram(def: PartTypeDefinition) {
-  return def.source.kind === 'builtin' && [PROGRAM_COPY,'part-editor'].includes(def.source.libraryVersion)
+  return def.source.kind === 'builtin' && [PART_EDITOR_COPY_VERSION, PART_EDITOR_VERSION].includes(def.source.libraryVersion)
 }
 
 export function canSketchScript(def: PartTypeDefinition): boolean {
@@ -96,7 +97,7 @@ export function scriptSketchCopy(def: PartTypeDefinition): PartTypeDefinition {
   const types = def.model.types.length ? def.model.types : [{ name: def.typeName, values: { ...def.typeValues } }]
   return {
     ...def, familyName: partGroupName(def).slice(0, 147) + ' · Copy',
-    source: { kind: 'builtin', libraryVersion: PROGRAM_COPY },
+    source: { kind: 'builtin', libraryVersion: PART_EDITOR_COPY_VERSION },
     model: { ...def.model, id: newElementId('part'), types },
   }
 }

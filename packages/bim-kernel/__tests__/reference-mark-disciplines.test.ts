@@ -6,7 +6,7 @@
  * children, as in the same list's other uses (member labels, framing above the cut).
  */
 import {
-  buildViewScene, DEFAULT_SETTINGS, planReferenceViews, sheetDependsOn,
+  buildViewScene, DEFAULT_SETTINGS, planReferenceViews, referencingSheet, sheetDependsOn,
   type ModelState, type Revision, type ViewElement,
 } from "../src";
 import { disciplineListCovers } from "../src/disciplines/registry";
@@ -110,4 +110,56 @@ it("one test answers what a list takes in", () => {
   expect(disciplineListCovers(["mechanical", "fire_protection"], "fire_alarm")).toBe(true);
   expect(disciplineListCovers(["fire_alarm"], "fire_protection")).toBe(false);
   expect(disciplineListCovers([], "civil")).toBe(false);
+});
+
+describe("the sheet a section's title points back to", () => {
+  /** Six plans on sheets A-1 to A-6. Only the last one's crop reaches the section "far"; the other sections cross them all. */
+  const placed = (sections: number): ModelState => run([
+    LEVEL,
+    { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 4000 },
+    ...Array.from({ length: sections }, (_, i) => cut(`near-${i}`, "section", 1 + i / 10, { level: "Level 1" })),
+    cut("far", "section", 40, { level: "Level 1" }),
+    ...[1, 2, 3, 4, 5, 6].flatMap((n): Raw[] => [
+      { type: "create_view", viewId: `plan-${n}`, name: `Plan ${n}`, viewType: "floor_plan", crop: { min: at(0, 0), max: at(20, n === 6 ? 50 : 20) }, props: { level: "Level 1" } },
+      { type: "create_sheet", sheetId: `s${n}`, number: `A-${n}`, name: `Plan ${n}` },
+      { type: "place_viewport", viewportId: `vp-${n}`, sheetId: `s${n}`, viewId: `plan-${n}`, center: { x: 300, y: 300 } },
+    ]),
+  ]);
+  /** The answer for "far", and how often it read a level. A Showcase sheet once read the levels again for every plan and section pair. */
+  const ask = (sections: number, markerOnly = false) => {
+    const saved = placed(sections);
+    const cut = saved.elements["far"] as ViewElement;
+    const model = markerOnly ? { ...saved, elements: { ...saved.elements, far: { ...cut, props: { ...cut.props, level: undefined, markerLevelId: "L1" } } } } : saved;
+    let levelReads = 0;
+    const elements = new Proxy({ ...model.elements }, {
+      get: (record, id, self) => {
+        if (id === "L1") levelReads += 1;
+        return Reflect.get(record, id, self) as unknown;
+      },
+    });
+    const counted = { ...model, elements };
+    const far = model.elements["far"] as ViewElement;
+    referencingSheet(counted, far); // builds the shared indexes
+    levelReads = 0;
+    const found = referencingSheet(counted, far);
+    return { sheet: found?.sheetNumber, levelReads };
+  };
+
+  it("is found without reading the levels again for each plan and section", () => {
+    const few = ask(2);
+    expect(few.sheet).toBe("A-6");
+    expect(few.levelReads).toBe(0); // the first ask read the levels; modelLevels keeps them for the revision
+    expect(ask(20)).toEqual(few);
+    expect(ask(20, true)).toEqual({ ...few, levelReads: few.levelReads + 1 }); // One id lookup across six plans.
+    expect(few.levelReads).toBeLessThan(6); // fewer than one per plan
+  });
+
+  it("follows the section's own level, and is empty when no plan shows it", () => {
+    const model = placed(2);
+    const far = model.elements["far"] as ViewElement;
+    const moved: ViewElement = { ...far, props: { ...far.props, level: "Level 2" } };
+    expect(referencingSheet({ ...model, elements: { ...model.elements, far: moved } }, moved)).toBeNull();
+    expect(referencingSheet(model, model.elements["plan-6"] as ViewElement)).toBeNull();
+    expect(referencingSheet(model, model.elements["near-0"] as ViewElement)?.sheetNumber).toBe("A-1");
+  });
 });

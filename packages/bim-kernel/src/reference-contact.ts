@@ -5,7 +5,10 @@ import type { Aabb3, KeepPlane, Point3 } from "./view3d";
 
 export const MAX_REFERENCE_TRIANGLES = 1024;
 const AXES = ["x", "y", "z"] as const;
-const valid = (p: Point3) => AXES.every(axis => Number.isFinite(p?.[axis]) && Math.abs(p[axis]) <= 2_000_000);
+const valid = (p: Point3 | undefined): p is Point3 => AXES.every(axis => {
+  const at = p?.[axis];
+  return at !== undefined && Number.isFinite(at) && Math.abs(at) <= 2_000_000;
+});
 
 export interface ReferenceContact {
   readonly triangleIndex: number;
@@ -21,8 +24,9 @@ function twiceArea(a: Point3, b: Point3, c: Point3): number {
 
 /** An individual measured face must have a finite non-zero area. */
 export function isReferenceTriangle(tri: readonly Point3[]): boolean {
-  return isReadonlyArray(tri) && tri.length === 3 && valid(tri[0]!) && valid(tri[1]!) && valid(tri[2]!) &&
-    twiceArea(tri[0]!, tri[1]!, tri[2]!) > 0;
+  if (!isReadonlyArray(tri) || tri.length !== 3) return false;
+  const [a, b, c] = tri;
+  return valid(a) && valid(b) && valid(c) && twiceArea(a, b, c) > 0;
 }
 
 /** Contacts with supplied triangles only. No back faces, volume, thickness or allowance. */

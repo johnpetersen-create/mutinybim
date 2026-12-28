@@ -144,7 +144,9 @@ const SHAPE_WORDS: Readonly<Record<string, string>> = {
 };
 
 function unsupportedReason(item: DrawingItem): string | null {
+  if (item.styleRef !== undefined) return "it names a graphic style, and a style id means nothing in another project. Take the style reference off it first";
   if (item.lineStyle?.endDot !== undefined) return "it has an end dot that a reusable detail does not store";
+  if (item.lineStyle?.colour !== undefined) return "it has a line colour that a reusable detail does not store";
   switch (item.shape) {
     case "line": case "polyline": case "rect": case "arc": case "circle": case "spline": case "region": case "batt":
       return null;

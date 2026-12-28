@@ -58,3 +58,15 @@ export function Field({ className, ...props }: React.ComponentProps<"div">) {
 export function FieldHint({ className, ...props }: React.ComponentProps<"p">) {
   return <p data-slot="field-hint" className={cn("text-xs text-(--mutiny-muted)", className)} {...props} />;
 }
+
+/** One radio choice drawn as a chip. Give the chips of one question the same `name`, inside a `fieldset` with a `legend`. */
+export function ChoiceChip({ className, children, ...props }: Omit<React.ComponentProps<"input">, "type">) {
+  return (
+    <label data-slot="choice-chip" className={cn("relative inline-flex max-w-full", className)}>
+      <input type="radio" className="peer sr-only" {...props} />
+      <span className="inline-flex h-8 min-w-0 cursor-pointer items-center rounded-(--mutiny-radius) px-3 text-sm transition-colors hover:bg-(--mutiny-subtle) peer-checked:bg-(--mutiny-accent) peer-checked:hover:bg-(--mutiny-accent) peer-checked:text-(--mutiny-accent-foreground) peer-focus-visible:ring-2 peer-focus-visible:ring-(--mutiny-focus-ring) peer-focus-visible:ring-offset-1">
+        <span className="truncate">{children}</span>
+      </span>
+    </label>
+  );
+}

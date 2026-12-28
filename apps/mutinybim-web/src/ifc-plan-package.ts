@@ -16,7 +16,9 @@ async function bundle() {
       builder.onResolve({ filter: /^web-ifc$/ }, () => ({ path: webIfc, external: true }));
     } }],
   });
-  return result.outputFiles[0]!.contents;
+  const [worker] = result.outputFiles;
+  if (!worker) throw new Error("The IFC plan worker build made no file.");
+  return worker.contents;
 }
 
 // The image builds this once as root. A source checkout uses the same build,

@@ -75,7 +75,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 
 | Tool | Script equivalent | Status | Note |
 | --- | --- | --- | --- |
-| `bim_list_view_annotations` | `bim_query_elements` (drawing items of a view) | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_list_view_annotations` | [`view-annotations`](../packages/bim-script/examples/view-annotations.ts) filters `ctx.model.ofKind("drawing_item")` by exact `ownerId` | covered | Stored IDs and shapes only. For resolved print text, paper bounds and overlaps, retain the legacy reader. |
 | `bim_add_dimension` | `documents.dimension`; ctx.edit: `add_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_auto_dimension` | `documents.autoDimension(ctx, { view, elements, mode })` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_add_tag` | `documents.tag`; ctx.edit: `add_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
@@ -115,7 +115,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_drag_run` | ctx.edit: `drag_run` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_system_design` | ctx.edit: `set_system_design` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_duct_insulation` | ctx.edit: `set_run_insulation` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_set_slope` | `routes.along` with `slope` (drains and vents); `routes.slope` grades pipe already drawn (`set_slope`) | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_set_slope` | `routes.along` with `slope` (drains, vents and site drains); `routes.slope` grades pipe already drawn (`set_slope`) | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_place_pipe_accessory` | ctx.edit: `place_run_accessory` | covered | script covers it → retirement candidate (maintainer's call) |
 
 ## electrical

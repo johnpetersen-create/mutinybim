@@ -8,12 +8,12 @@
  * script run inside the box (skipped elsewhere).
  */
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { KIT_ENTRIES, SLICE_FORMAT, type ModelSlice, type ScriptRunResult } from "@permitzip/bim-script";
-import { buildScriptRunner } from "@permitzip/bim-script-runner";
+import { buildScriptRunner, type HeldMemory } from "@permitzip/bim-script-runner";
 import { limitArgs, probeProblem, sandboxArgs, ScriptSandbox } from "../src/script-sandbox";
 
 const EMPTY: ModelSlice = { format: SLICE_FORMAT, version: 1, modelId: "none", revision: 0, reads: {}, selection: [], elements: {}, connections: [], settings: DEFAULT_SETTINGS, features: [] };
@@ -74,6 +74,51 @@ describe("script-sandbox", () => {
     finish.get("a2")?.();
     finish.get("b1")?.();
     await Promise.all([a2, b1]);
+  });
+
+  it("holds memory for each run, gives it back however the run ends, and refuses in words when there is none", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-box-"));
+    try {
+      let held = 0, runs = 0;
+      const request = { source: "", scriptHash: "sha256:box", values: {}, slice: EMPTY };
+      const box = (holdMemory: () => Promise<HeldMemory>, shellPath = "/bin/false") => {
+        const made = new ScriptSandbox({ runnerDir: dir, workDir: path.join(dir, "requests"), shellPath, holdMemory });
+        made.availability = () => Promise.resolve({ ok: true });
+        return made;
+      };
+      const hold = (stop?: AbortSignal) => () => {
+        held += 1;
+        runs += 1;
+        return Promise.resolve({ release: () => { held -= 1; }, ...(stop ? { stop } : {}) });
+      };
+      expect(await box(hold()).run("sam", request)).toMatchObject({ ok: false, code: "runner_error" });
+      expect([runs, held]).toEqual([1, 0]);
+
+      // Node throws at once for this path, as it does when there is no memory for a new process.
+      expect(await box(hold(), "no\0shell").run("sam", request)).toMatchObject({ ok: false, message: expect.stringContaining("null bytes") });
+      expect([runs, held]).toEqual([2, 0]);
+
+      // Others need the memory more: the script is refused in words, and its memory counts until the box is gone.
+      const asleep = path.join(dir, "asleep");
+      await writeFile(asleep, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+      const stop = new AbortController();
+      const watched: string[] = [];
+      const measured = async () => ({ ...await hold(stop.signal)(), watch: (pid: number | undefined) => {
+        watched.push(typeof pid);
+        return () => { watched.push(held === 0 ? "too late" : "ended"); };
+      } });
+      const stopped = box(measured, asleep).run("sam", request);
+      setTimeout(() => stop.abort(new Error("The server is short of memory.")), 100);
+      expect(await stopped).toMatchObject({ ok: false, code: "runner_error", message: "The server is short of memory." });
+      while (held > 0) await new Promise((next) => setTimeout(next, 5));
+      expect([runs, held]).toEqual([3, 0]);
+      // The host is told which process to measure, until it has ended.
+      expect(watched).toEqual(["number", "ended"]);
+      expect(await box(() => Promise.reject(new Error("The server is short of memory."))).run("sam", request))
+        .toMatchObject({ ok: false, code: "runner_error", message: "The server is short of memory." });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   const linuxBox = process.platform === "linux" && existsSync("/usr/bin/bwrap") && existsSync("/usr/bin/prlimit") && process.execPath.startsWith("/usr/");

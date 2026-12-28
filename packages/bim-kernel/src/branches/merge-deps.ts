@@ -6,20 +6,26 @@
  * Dependencies are read from the kernel's generic shapes only, never a
  * trade's fields: an element's host (`hostId`, `host.segmentId`,
  * `host.elementId`), a service link's source, members and the runs that
- * realise it, a placed point's anchor, and connections through the caller's
- * topology index (`connectionsOf`). A removal is ordered by what the
+ * realise it, a placed point's anchor, the project materials it is made of,
+ * and connections through the caller's topology index (`connectionsOf`). A removal is ordered by what the
  * receiving side still stands on (`targetOf`). Cost: the changed set, what it
  * names and its connections; never a model scan.
  */
+import { catalogRecordUses } from "../catalog/record-uses";
+import { sameCanonicalJson } from "../canonical";
 import { serviceNeighbours } from "../connections/links";
+import { projectAssetRecordRefs } from "../materials/record-refs";
 import { networkOf } from "../network";
+import { addonSetupId, setupIdsNeeded, turnsOnSetup } from "../organization/setup";
+import { meshFileIdsOf } from "../part-model/mesh-file";
 import { linksOf } from "../routing/geometry";
 import { routingNeighbours } from "../routing/validate";
 import { isLiveElement } from "../store";
 import { storedSliderParentRef } from "../straight-slider";
 import type { BimElement, Connection, ElementId, ModelState } from "../types";
 import { asElementId } from "../types";
-import { MODEL_SETTINGS_DISCIPLINE, type LandingGroup, type LandingPlan, type MergeConflict, type MergePart, type PartVerdict, type PartWait } from "./merge-types";
+import type { Viewport } from "../documents";
+import { MODEL_SETTINGS_DISCIPLINE, MODEL_SETTINGS_MERGE_ID, type LandingGroup, type LandingPlan, type MergeConflict, type MergePart, type PartVerdict, type PartWait } from "./merge-types";
 
 export interface DependencyContext {
   /** Connections of an element on the branch head (the topology index). */
@@ -29,6 +35,16 @@ export interface DependencyContext {
    * Absent: only what the branch's records need is ordered, not what a removal would strand.
    */
   targetOf?(id: ElementId): BimElement | null;
+  /**
+   * Changed elements a conflict holds back, with their branch records. They
+   * land nothing here: they are read only so that a moved wall and the parts
+   * mounted on it still wait for each other.
+   */
+  readonly conflicted?: ReadonlyMap<ElementId, BimElement | null>;
+  /** Legacy add-on pins on the receiving side, before incoming setup edits. */
+  readonly targetSettings?: Pick<ModelState["settings"], "packs"> | undefined;
+  /** Add-ons the merge's model settings turn on, by the id their switch would have (`addonsPinnedBy`). */
+  readonly addonsInSettings?: readonly string[];
   /** A pack's own references, beyond the generic ones. */
   extraRefsOf?(el: BimElement): readonly ElementId[];
 }
@@ -72,18 +88,30 @@ function hostRefs(el: BimElement): ElementId[] {
   return out;
 }
 
+/** The elements a tag, a dimension or a part not placed yet can't be saved without: what it tags or measures, and the level and space it is planned for. */
+function namedElements(el: BimElement): ElementId[] {
+  const [from, keys]: readonly [unknown, readonly string[]] =
+    el.kind === "tag" ? [el, ["targetId"]]
+    : el.kind === "dimension" ? [el, ["aId", "bId"]]
+    : el.kind === "part" ? [el.planned, ["levelHint", "spaceHint"]]
+    : [null, []];
+  return keys.flatMap((key) => idAt(from, key) ?? []);
+}
+
 /**
- * What a record stands on: its host, type, system and level, the guide its
- * saved slider travels on, and the level its placement, anchor or partition
- * names. Paper references (a markup's sheet, a tag's view) are left out: the
+ * What a record stands on: its host, type, system and level, what it tags,
+ * measures or is planned for, the guide its saved slider travels on, the
+ * level its placement, anchor or partition names, the project materials and layer sets it names, and the stored files a type is drawn from. Paper references (a markup's sheet, a tag's view) are left out: the
  * kernel keeps such a record and reports it as orphaned (#1180), so a merge
  * does the same.
  */
 export function mergeReferencedIds(el: BimElement): ElementId[] {
   const out = new Set(hostRefs(el));
+  if (el.kind === "view" && el.props?.markerLevelId) out.add(asElementId(el.props.markerLevelId));
   if (el.kind === "part" && el.supportedRunId) out.add(el.supportedRunId);
   const guide = el.kind === "part" ? idAt(storedSliderParentRef(el), "partId") : null;
   if (guide) out.add(guide);
+  for (const id of namedElements(el)) out.add(id);
   for (const key of ["levelId", "typeId", "systemId"]) {
     const id = idAt(el, key);
     if (id) out.add(id);
@@ -104,6 +132,8 @@ export function mergeReferencedIds(el: BimElement): ElementId[] {
   if (anchored) out.add(anchored);
   // A partition names its level by id (or, on older records, by name: a name never matches a removed id).
   if (el.partition?.level) out.add(asElementId(el.partition.level));
+  for (const id of projectAssetRecordRefs(el)) out.add(id);
+  if (el.kind === "part_type") for (const id of meshFileIdsOf(el.definition)) out.add(id);
   out.delete(el.id);
   return [...out];
 }
@@ -175,6 +205,31 @@ function changedPorts(before: BimElement, after: BimElement, bind: (other: Eleme
   }
 }
 
+/**
+ * Each part mounted on a wall on the receiving side whose wall the branch
+ * moved, when the branch changed the mount too. Landing the wall alone carries
+ * that part from its old station and pulls on the runs joined to it, though
+ * the branch kept it exactly where it was, removed it or took it off the wall.
+ * `stays`: the branch still has the part on the wall, so it needs the wall's new line as well.
+ */
+function* mountsOnMovedWalls(
+  records: ReadonlyMap<ElementId, BimElement | null>,
+  conflicted: ReadonlyMap<ElementId, BimElement | null> | undefined,
+  targetOf: (id: ElementId) => BimElement | null,
+): Generator<{ readonly part: ElementId; readonly wall: ElementId; readonly stays: boolean }> {
+  for (const [id, record] of [...records, ...(conflicted ?? [])]) {
+    const before = liveOrNull(targetOf(id));
+    if (before?.kind !== "part" || before.host?.kind !== "wall_face") continue;
+    const after = liveOrNull(record);
+    const stays = after?.kind === "part" && after.host?.kind === "wall_face" && after.host.elementId === before.host.elementId;
+    if (stays && sameCanonicalJson([before.host, before.position], [after.host, after.position])) continue;
+    const wall = asElementId(before.host.elementId);
+    const was = liveOrNull(targetOf(wall)), now = liveOrNull(records.get(wall) ?? conflicted?.get(wall));
+    if (was?.kind !== "wall" || now?.kind !== "wall") continue;
+    if (!sameCanonicalJson([was.start, was.end, was.thickness], [now.start, now.end, now.thickness])) yield { part: id, wall, stays };
+  }
+}
+
 const liveOrNull = (el: BimElement | null | undefined): BimElement | null => (el && isLiveElement(el) ? el : null);
 
 /**
@@ -188,21 +243,38 @@ const liveOrNull = (el: BimElement | null | undefined): BimElement | null => (el
  * and no longer does on the branch: landing the removal first would strand
  * that record. A joint stored on both ends that the branch made or cut binds
  * both ends. A joint both sides already have binds nothing new, so either
- * end can still land alone.
+ * end can still land alone. A wall and a part mounted on it bind both ways
+ * when the branch moved both, also when a conflict holds one of them back. A
+ * moved wall waits for a part the branch removed or took off it.
  */
 export function mergeDependencies(records: ReadonlyMap<ElementId, BimElement | null>, ctx: DependencyContext): Map<ElementId, ElementId[]> {
   const deps = new Map<ElementId, Set<ElementId>>();
+  const pinned = new Set(ctx.targetSettings?.packs?.map((p) => addonSetupId(p.id)));
   const add = (from: ElementId, to: ElementId) => {
     if (from === to || !records.has(to)) return;
     const on = deps.get(from);
     if (on) on.add(to);
     else deps.set(from, new Set([to]));
   };
+  // An edit to a material both sides have holds nothing back: only a missing one is refused.
+  const inPlace = (ref: ElementId) => liveOrNull(records.get(ref))?.kind === "service_catalog" && liveOrNull(ctx.targetOf?.(ref)) !== null;
   for (const [id, written] of records) {
     const record = liveOrNull(written);
     // Require the same physical supports that a removal would otherwise strand.
     const needs = new Set(record ? [...recordRefs(record), ...mergeReferencedIds(record), ...(ctx.extraRefsOf?.(record) ?? [])] : []);
-    for (const ref of needs) add(id, ref);
+    for (const ref of needs) if (!inPlace(ref)) add(id, ref);
+    // A discipline or an add-on the same merge turns on goes first: the receiving side refuses what it doesn't know yet.
+    for (const name of record ? setupIdsNeeded(record) : []) {
+      const setup = asElementId(name);
+      const activated = turnsOnSetup(records.get(setup));
+      const newlyPinned = ctx.addonsInSettings?.includes(name);
+      if (!activated && !newlyPinned) continue;
+      // A live switch takes precedence over an older settings pin, even when off.
+      const target = liveOrNull(ctx.targetOf?.(setup));
+      if (target ? turnsOnSetup(target) : pinned.has(name)) continue;
+      if (newlyPinned) deps.set(id, (deps.get(id) ?? new Set()).add(MODEL_SETTINGS_MERGE_ID));
+      if (activated) add(id, setup);
+    }
     for (const c of ctx.connectionsOf(id)) {
       const other = c.a.elementId === id ? c.b.elementId : c.a.elementId;
       add(id, other);
@@ -226,7 +298,78 @@ export function mergeDependencies(records: ReadonlyMap<ElementId, BimElement | n
     for (const other of now) if (!was.has(other)) bind(other);
     if (target && record && was.size && now.size) changedPorts(target, record, bind);
   }
+  if (ctx.targetOf) {
+    const wait = (from: ElementId, on: ElementId) => deps.set(from, (deps.get(from) ?? new Set()).add(on));
+    for (const { part, wall, stays } of mountsOnMovedWalls(records, ctx.conflicted, ctx.targetOf)) {
+      wait(wall, part);
+      if (stays) wait(part, wall);
+    }
+    placementDependencies(records, ctx.targetOf, add);
+    catalogDependencies(records, ctx.targetOf, add);
+  }
   return new Map([...deps].map(([id, on]) => [id, [...on]]));
+}
+
+/** Follow the catalog row's own name matching in both directions. A use needs its new
+ * record first. A removal needs the changes that release the old name first. */
+function catalogDependencies(records: ReadonlyMap<ElementId, BimElement | null>, targetOf: (id: ElementId) => BimElement | null | undefined, add: (from: ElementId, to: ElementId) => void): void {
+  const added: BimElement[] = [];
+  const removed: BimElement[] = [];
+  for (const [id, written] of records) {
+    const next = liveOrNull(written);
+    if (next && next.kind !== "service_catalog") continue;
+    const target = liveOrNull(targetOf(id));
+    if (next && !target) added.push(next);
+    if (!next && target?.kind === "service_catalog") removed.push(target);
+  }
+  if (!added.length && !removed.length) return;
+  const before: Record<string, BimElement> = {};
+  const after: Record<string, BimElement> = {};
+  for (const [id, written] of records) {
+    const target = removed.length ? liveOrNull(targetOf(id)) : null;
+    if (target) before[id] = target;
+    const next = added.length ? liveOrNull(written) : null;
+    if (next) after[id] = next;
+  }
+  for (const record of added) for (const user of catalogRecordUses(record, after)) add(user, record.id);
+  for (const record of removed) for (const user of catalogRecordUses(record, before)) add(record.id, user);
+}
+
+/**
+ * A newly placed view waits for the changes that free its spot: the same view
+ * leaving a sheet, or another placement on its sheet leaving or moving. A view
+ * placed again under a new id lands together with the removal of the old one.
+ */
+function placementDependencies(
+  records: ReadonlyMap<ElementId, BimElement | null>,
+  targetOf: (id: ElementId) => BimElement | null,
+  add: (from: ElementId, to: ElementId) => void,
+): void {
+  const freedByView = new Map<ElementId, ElementId[]>();
+  const freedBySheet = new Map<ElementId, ElementId[]>();
+  const added: Viewport[] = [];
+  const push = (map: Map<ElementId, ElementId[]>, key: ElementId, id: ElementId) => {
+    const list = map.get(key);
+    if (list) list.push(id);
+    else map.set(key, [id]);
+  };
+  for (const [id, written] of records) {
+    const record = liveOrNull(written);
+    const target = liveOrNull(targetOf(id));
+    if (target?.kind === "viewport") {
+      if (!record) push(freedByView, target.viewId, id);
+      push(freedBySheet, target.sheetId, id);
+    } else if (record?.kind === "viewport") {
+      added.push(record);
+    }
+  }
+  for (const viewport of added) {
+    for (const old of freedByView.get(viewport.viewId) ?? []) {
+      add(viewport.id, old);
+      add(old, viewport.id);
+    }
+    for (const old of freedBySheet.get(viewport.sheetId) ?? []) add(viewport.id, old);
+  }
 }
 
 /**
@@ -245,93 +388,82 @@ export function groupLandingParts(
   parts: readonly MergePart[],
   deps: ReadonlyMap<ElementId, readonly ElementId[]>,
 ): LandingGroup[] {
-  const n = parts.length;
-  if (n === 0) return [];
+  /** One part in the search: where it sits in `parts`, the parts it waits for, and Tarjan's marks. */
+  interface Node {
+    readonly at: number;
+    readonly part: MergePart;
+    needs: readonly Node[];
+    /** -1 until visited. */
+    index: number;
+    lowlink: number;
+    onStack: boolean;
+  }
+  const inOrder = (a: Node, b: Node) => a.at - b.at;
+  const nodes = parts.map((part, at): Node => ({ at, part, needs: [], index: -1, lowlink: 0, onStack: false }));
 
-  const partOf = new Map<ElementId, number>();
-  parts.forEach((p, i) => p.elementIds.forEach((id) => partOf.set(id, i)));
+  const nodeOf = new Map<ElementId, Node>();
+  for (const node of nodes) for (const id of node.part.elementIds) nodeOf.set(id, node);
 
-  const adj: number[][] = Array.from({ length: n }, () => []);
-  for (let i = 0; i < n; i++) {
-    const targets = new Set<number>();
-    for (const id of parts[i]!.elementIds) {
+  for (const node of nodes) {
+    const targets = new Set<Node>();
+    for (const id of node.part.elementIds) {
       for (const on of deps.get(id) ?? []) {
-        const j = partOf.get(on);
-        if (j !== undefined && j !== i) targets.add(j);
+        const needed = nodeOf.get(on);
+        if (needed && needed !== node) targets.add(needed);
       }
     }
-    adj[i] = [...targets].sort((a, b) => a - b);
+    node.needs = [...targets].sort(inOrder);
   }
 
   let nextIndex = 0;
-  const index = new Int32Array(n).fill(-1);
-  const lowlink = new Int32Array(n).fill(0);
-  const onStack = new Uint8Array(n);
-  const stack: number[] = [];
-  const sccs: number[][] = [];
+  const stack: Node[] = [];
+  const sccs: Node[][] = [];
+  const visit = (node: Node): { readonly node: Node; edge: number } => {
+    node.index = nextIndex;
+    node.lowlink = nextIndex;
+    nextIndex += 1;
+    stack.push(node);
+    node.onStack = true;
+    return { node, edge: 0 };
+  };
 
   // Iterative Tarjan SCC so deep dependency chains never overflow the call stack.
-  for (let start = 0; start < n; start++) {
-    if (index[start] !== -1) continue;
-    const frames: { v: number; edge: number }[] = [{ v: start, edge: 0 }];
-    index[start] = nextIndex;
-    lowlink[start] = nextIndex;
-    nextIndex += 1;
-    stack.push(start);
-    onStack[start] = 1;
+  for (const start of nodes) {
+    if (start.index !== -1) continue;
+    const frames = [visit(start)];
 
-    while (frames.length > 0) {
-      const frame = frames[frames.length - 1]!;
-      const neighbors = adj[frame.v]!;
-      if (frame.edge < neighbors.length) {
-        const w = neighbors[frame.edge]!;
+    for (let frame = frames.at(-1); frame; frame = frames.at(-1)) {
+      const { node } = frame;
+      const needed = node.needs[frame.edge];
+      if (needed) {
         frame.edge += 1;
-        if (index[w] === -1) {
-          index[w] = nextIndex;
-          lowlink[w] = nextIndex;
-          nextIndex += 1;
-          stack.push(w);
-          onStack[w] = 1;
-          frames.push({ v: w, edge: 0 });
-        } else if (onStack[w] === 1) {
-          if (index[w]! < lowlink[frame.v]!) lowlink[frame.v] = index[w]!;
-        }
-      } else {
-        frames.pop();
-        if (frames.length > 0) {
-          const parent = frames[frames.length - 1]!.v;
-          if (lowlink[frame.v]! < lowlink[parent]!) lowlink[parent] = lowlink[frame.v]!;
-        }
-        if (lowlink[frame.v] === index[frame.v]) {
-          const comp: number[] = [];
-          while (true) {
-            const w = stack.pop()!;
-            onStack[w] = 0;
-            comp.push(w);
-            if (w === frame.v) break;
-          }
-          comp.sort((a, b) => a - b);
-          sccs.push(comp);
-        }
+        if (needed.index === -1) frames.push(visit(needed));
+        else if (needed.onStack && needed.index < node.lowlink) node.lowlink = needed.index;
+        continue;
       }
+      frames.pop();
+      const parent = frames.at(-1)?.node;
+      if (parent && node.lowlink < parent.lowlink) parent.lowlink = node.lowlink;
+      if (node.lowlink !== node.index) continue;
+      // Everything stacked since this part waits on it in a loop: together they are one group.
+      const comp = stack.splice(stack.lastIndexOf(node));
+      for (const member of comp) member.onStack = false;
+      sccs.push(comp.sort(inOrder));
     }
   }
 
-  const isStandaloneSettings = (comp: readonly number[]): boolean => {
-    if (comp.length !== 1) return false;
-    const idx = comp[0]!;
-    return parts[idx]?.discipline === MODEL_SETTINGS_DISCIPLINE && (adj[idx]?.length ?? 0) === 0;
-  };
+  const isStandaloneSettings = ([only, ...others]: readonly Node[]): boolean =>
+    others.length === 0 && only?.part.discipline === MODEL_SETTINGS_DISCIPLINE && only.needs.length === 0;
 
-  const settingsFirst: number[][] = [];
-  const rest: number[][] = [];
+  const settingsFirst: Node[][] = [];
+  const rest: Node[][] = [];
   for (const comp of sccs) {
     if (isStandaloneSettings(comp)) settingsFirst.push(comp);
     else rest.push(comp);
   }
 
   return [...settingsFirst, ...rest].map((comp): LandingGroup => {
-    const groupParts = comp.map((idx) => parts[idx]!);
+    const groupParts = comp.map((node) => node.part);
     const seenIds = new Set<ElementId>();
     const elementIds: ElementId[] = [];
     const seenDisc = new Set<string>();

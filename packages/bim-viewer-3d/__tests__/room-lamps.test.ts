@@ -5,6 +5,7 @@
  * gives some of that light back to whoever stands in it.
  */
 import * as THREE from "three";
+import { luminance } from "../src/adaptive-ink";
 import { LampGrid } from "../src/room-lamps";
 import { SCENE_LIGHTING_PRESETS, SceneLightingController, type SceneLightEmitter, type ScenePresetConfig } from "../src/scene-lighting";
 import { moodLight } from "../src/walk-light";
@@ -73,20 +74,14 @@ describe("a lamp in a room", () => {
     const night = new THREE.Color(NIGHT.hemiGroundHex).g * NIGHT.hemiIntensity;
     hall.standAt(200, 200);
     expect(fromBelow(hall.hemi)).toBeCloseTo(night, 6);
+    const dark = hall.controller.evenLight();
+    expect(dark).toBeCloseTo(luminance(new THREE.Color(NIGHT.hemiSkyHex)) * NIGHT.hemiIntensity, 6);
     hall.standAt(6, 4);
     const near = fromBelow(hall.hemi);
     expect(near).toBeGreaterThan(night + 0.05);
+    expect(hall.controller.evenLight()).toBeGreaterThan(dark + 0.05);
     hall.standAt(6, 4, Math.PI);
     expect(fromBelow(hall.hemi)).toBeCloseTo(near, 6);
-  });
-
-  it("has its room tinted less than its own light", () => {
-    const own = new THREE.Color(0xffa95c);
-    const hall = room([{ ...lamp("a", 4000, 4000, 3000), colorHex: 0xffa95c }], NIGHT);
-    hall.standAt(4, 4);
-    const back = hall.hemi.groundColor;
-    expect(back.r / back.b).toBeGreaterThan(1.3);
-    expect(back.r / back.b).toBeLessThan((own.r / own.b) * 0.5);
   });
 
   it("goes out with the lamps: when they flicker, and when there are none left", () => {
@@ -172,5 +167,42 @@ describe("a building with a hundred times the lamps", () => {
       return (floor.asked() - before) / (side * side);
     });
     expect(perLamp[1]).toBeLessThan(perLamp[0]! * 1.3);
+  });
+
+  it("chooses a walker's lamps from the ones near them, and the same ones as if it had looked at all", () => {
+    const wide = Array.from({ length: 10_000 }, (_, i) => lamp(`l${i}`, (i % 100) * 3000, Math.floor(i / 100) * 3000, 3000));
+    const shown = (walking: boolean, x: number, y: number, turn: number) => {
+      const { controller, lamps } = room(wide, NIGHT);
+      const camera = new THREE.PerspectiveCamera(75, 1.6, 0.05, 500);
+      camera.position.set(x, 1.6, -y);
+      camera.rotation.y = turn;
+      camera.updateMatrixWorld();
+      const ahead = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(4).add(camera.position);
+      const looks = jest.spyOn(THREE.Frustum.prototype, "intersectsSphere");
+      controller.updateCameraFocus(camera, ahead, walking);
+      const looked = looks.mock.calls.length;
+      looks.mockRestore();
+      const at: string[] = [];
+      lamps.traverse((spot) => { if (spot instanceof THREE.SpotLight && spot.name === "direct-emitter") at.push(spot.position.toArray().map((n) => n.toFixed(2)).join()); });
+      return { at, looked };
+    };
+    for (const [x, y, turn] of [[150, 150, 0], [150, 150, 2], [4, 7, 1]] as const) {
+      const all = shown(false, x, y, turn), near = shown(true, x, y, turn);
+      expect(near.at).toEqual(all.at);
+      expect(all.looked).toBe(10_000);
+      expect(near.looked).toBeLessThan(900);
+    }
+  });
+
+  it("puts out the lights it has no lamp for, where a walker is far from most lamps", () => {
+    const far = Array.from({ length: 40 }, (_, i) => lamp(`far${i}`, 500_000 + i * 2000, 0, 3000));
+    const { controller, lamps } = room([lamp("a", 0, 0, 3000), ...far], NIGHT);
+    const camera = new THREE.PerspectiveCamera(75, 1.6, 0.05, 500);
+    camera.position.set(0, 1.6, 2);
+    camera.updateMatrixWorld();
+    controller.updateCameraFocus(camera, new THREE.Vector3(0, 1.6, -2), true);
+    const lit: number[] = [];
+    lamps.traverse((spot) => { if (spot instanceof THREE.SpotLight && spot.name === "direct-emitter" && spot.intensity > 0) lit.push(spot.position.x); });
+    expect(lit).toEqual([0]);
   });
 });

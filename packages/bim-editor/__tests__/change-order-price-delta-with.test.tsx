@@ -23,9 +23,10 @@ const summary = (id: string, owner: string, name: string) => ({
   id, name, basis: 'estimate', currency: 'USD', effectiveDate: '2026-10-01', notes: null,
   owner: { organizationId: owner, name }, mine: true, sharedOnProjects: [], updatedAt: '2026-10-01',
 })
-const rate = (code: string, minor: number) => ({ system: 'firm:cost_codes', code, stageId: null, typeKey: null, measure: 'qto.length', unit: 'ft', unitRateMinor: minor, description: null })
+const rate = (code: string, minor: number, work?: 'demolition') => ({ ...(work ? { work } : {}), system: 'firm:cost_codes', code, stageId: null, typeKey: null, measure: 'qto.length', unit: 'ft', unitRateMinor: minor, description: null })
 const BOOKS: Record<string, { book: any; rates: any[] }> = {
   gc: { book: summary('gc', 'org-gc', 'GC Acme'), rates: [rate('TEST-0100', 4_250)] },
+  reno: { book: summary('reno', 'org-gc', 'GC Reno'), rates: [rate('TEST-0100', 4_250), rate('TEST-0100', 1_000, 'demolition'), rate('TEST-0200', 9_000)] },
   empty: { book: summary('empty', 'org-gc', 'GC Empty'), rates: [] },
 }
 const testPort = {
@@ -72,6 +73,31 @@ describe('PriceDeltaWith headline', () => {
     render(<PriceDeltaWith projectId="p" deltas={[d('TEST-0100', 20), d('NO-RATE', 5)]} />)
     await pick('gc')
     expect(headline()).toMatch(/^\$850\.00 with GC Acme \(your company\)\. 1 line has no price and isn’t included\./)
+  })
+
+  it('says why a change costs nothing when the book prices it by a measure that did not change', async () => {
+    const taller = { ...d('TEST-0100', 10), measure: 'qto.area_net', unit: 'm2', label: '+108 ft² of TEST-0100', alsoMeasured: ['qto.length'] }
+    render(<PriceDeltaWith projectId="p" deltas={[taller]} />)
+    await pick('gc')
+    expect(headline()).toMatch(/^Nothing GC Acme \(your company\) charges for changed\./)
+    expect(headline()).not.toMatch(/\$/)
+    expect(screen.getByText('+108 ft² of TEST-0100: This book prices it by length, which didn’t change')).toBeTruthy()
+  })
+
+  it('prices demolition at the demolition rate, and names it when the book has only a new-work rate', async () => {
+    const demolish = (code: string) => ({ ...d(code, 20), work: 'demolition' as const, label: `+20 ft of ${code} to demolish` })
+    render(<PriceDeltaWith projectId="p" deltas={[demolish('TEST-0100'), demolish('TEST-0200')]} />)
+    await pick('reno')
+    expect(headline()).toMatch(/^\$200\.00 with GC Reno \(your company\)\. 1 line has no price/)
+    expect(screen.getByText('+20 ft of TEST-0200 to demolish: No demolition price in this book')).toBeTruthy()
+  })
+
+  it('shows no amount when only something existing changed', async () => {
+    render(<PriceDeltaWith projectId="p" deltas={[{ ...d('TEST-0100', 5), work: 'existing', label: '+5 ft of existing TEST-0100' }]} />)
+    await pick('reno')
+    expect(headline()).toMatch(/^This change adds no new work or demolition to price\./)
+    expect(headline()).not.toMatch(/\$/)
+    expect(screen.getByText('+5 ft of existing TEST-0100: Existing, stays: not part of the work')).toBeTruthy()
   })
 
   it('counts every unpriced line', async () => {

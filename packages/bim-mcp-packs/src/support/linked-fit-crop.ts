@@ -1,10 +1,10 @@
-import { levelContentExtent, normalizeLevelName, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { normalizeLevelName, planContentExtent, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 import { isSiteSlabName, type LinkedKind, type LinkedModelIndex } from "@permitzip/bim-lint";
 
 /**
  * "Fit crop to content" for a plan, counting the linked models the plan
  * draws (bug log #6: a level with only the architect's model fit to nothing
- * and printed blank). The kernel's fit sees only our elements; this widens
+ * and printed blank). The kernel's fit (`planContentExtent`) sees only our elements; this widens
  * it by the linked elements on the plan's level, found the way the drawing
  * finds them (the storey of that name, ignoring case, else the one at that
  * height), so the crop covers what prints.
@@ -51,13 +51,13 @@ export function linkedLevelExtent(linked: readonly LinkedModelIndex[], level: st
  * its level together. A string when there is nothing on the level at all, so
  * the caller says so instead of saving an empty drawing.
  */
-export function planFitCrop(model: Pick<ModelState, "elements" | "connections">, view: Pick<ViewElement, "props" | "name">, linked: readonly LinkedModelIndex[]): Rect | string {
+export function planFitCrop(model: ModelState, view: Pick<ViewElement, "viewType" | "props" | "name">, linked: readonly LinkedModelIndex[]): Rect | string {
   const level = view.props?.level;
   const elevation = view.props?.levelElevationMm;
-  const ours = levelContentExtent(model, level, MARGIN_MM, elevation);
+  const ours = planContentExtent(model, view, MARGIN_MM);
   const theirs = linkedLevelExtent(linked, level, elevation);
   if (!ours && !theirs) {
-    return `Nothing to fit ${view.name} to: ${level ?? "its level"} has none of our elements${linked.length > 0 ? " and no linked-model elements" : " and the project has no linked models"}. Set the crop with crop_min_ft / crop_max_ft instead.`;
+    return `Nothing to fit ${view.name} to: ${level ?? "its level"} has none of our elements or grid lines${linked.length > 0 ? " and no linked-model elements" : " and the project has no linked models"}. Set the crop with crop_min_ft / crop_max_ft instead.`;
   }
   if (!ours) return theirs as Rect;
   if (!theirs) return ours;

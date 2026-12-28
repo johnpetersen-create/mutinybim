@@ -160,3 +160,19 @@ export function plannedPartGroups(elements: Elements, disciplines?: readonly Dis
     .map((g) => ({ ...g, rows: g.rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id)) }))
     .sort((a, b) => rank(a.discipline) - rank(b.discipline) || a.categoryLabel.localeCompare(b.categoryLabel));
 }
+
+/** The planned parts that name one of these spaces as the room they will go in. */
+export function plannedForSpaces(elements: Elements, spaceIds: ReadonlySet<string>): PartInstance[] {
+  return plannedParts(elements).filter((part) => part.planned?.spaceHint !== undefined && spaceIds.has(part.planned.spaceHint));
+}
+
+/** A planned part named for another room, or for none. Its level, its note and the rest stay. */
+export function withPlannedSpace(part: PartInstance, spaceId?: ElementId): PartInstance {
+  const { spaceHint: _old, ...rest } = part.planned ?? {};
+  return { ...part, planned: spaceId === undefined ? rest : { ...rest, spaceHint: spaceId } };
+}
+
+/** The summary line for planned parts whose room was deleted. */
+export function plannedRoomGone(count: number): string {
+  return count === 1 ? "1 planned part no longer names a room" : `${count} planned parts no longer name a room`;
+}

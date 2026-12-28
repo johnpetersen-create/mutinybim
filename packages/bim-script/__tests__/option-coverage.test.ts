@@ -1,0 +1,79 @@
+/**
+ * @jest-environment node
+ *
+ * The kit promises that a misspelt option stops the script. Each helper has to
+ * keep that promise itself, and it is easy to forget, so this calls every
+ * namespace function that takes an options object with one option nobody reads.
+ * A helper that says nothing about it fails here, unless it is on the list of
+ * those that didn't when this was written. That list only gets shorter.
+ */
+import * as kit from "../src";
+import { UNCHECKED_OPTIONS } from "./support/unchecked-options";
+
+/** The parameter names the kit uses for an options object. */
+const OPTIONS_PARAM = /^(?:spec|input|opts|options|filter|changes?|patch|settings)$/;
+const UNREAD = "optionNobodyReads";
+
+/** Enough of a context to get past the ctx guard. A helper that checks its options first needs no more. */
+const ctx = { edit: () => undefined, id: () => "x", report: () => undefined };
+
+async function refusesUnreadOption(call: kit.CtxFirstKitCall, at: number): Promise<boolean> {
+  const namespace = (kit as unknown as Record<string, Record<string, (...args: unknown[]) => unknown>>)[call.namespace];
+  const before = call.params.slice(0, at).map((_, i) => (i === 0 ? ctx : "x"));
+  try {
+    await namespace?.[call.member]?.(...before, { [UNREAD]: 1 });
+  } catch (err) {
+    return err instanceof Error && err.message.includes(UNREAD);
+  }
+  return false;
+}
+
+/** Helpers that take an options object → whether every one of those objects is checked. */
+async function probe(): Promise<ReadonlyMap<string, boolean>> {
+  const out = new Map<string, boolean>();
+  for (const [name, call] of kit.ctxFirstKitCalls())
+    for (const [at, param] of call.params.entries())
+      if (OPTIONS_PARAM.test(param)) out.set(name, (await refusesUnreadOption(call, at)) && out.get(name) !== false);
+  return out;
+}
+
+describe("every kit helper refuses an option it doesn't read", () => {
+  let checked: ReadonlyMap<string, boolean>;
+  const listed = new Set(Object.entries(UNCHECKED_OPTIONS).flatMap(([ns, members]) => members.trim().split(/\s+/).map((m) => `${ns}.${m}`)));
+  beforeAll(async () => { checked = await probe(); });
+
+  it("looks at the helpers it means to", () => {
+    expect(checked.size).toBeGreaterThan(400);
+    expect(checked.get("building.wall")).toBe(true);
+    expect(checked.get("equipment.place")).toBe(true);
+  });
+
+  /** To fix a name here, make `assertKnownOptions(spec, KEYS, "name")` the helper's first line (see kit-building.ts). */
+  it("no helper outside the list drops an option without a word", () => {
+    expect([...checked].filter(([name, ok]) => !ok && !listed.has(name)).map(([name]) => name)).toEqual([]);
+  });
+
+  it("a helper that checks its options now, or is gone, comes off the list", () => {
+    expect([...listed].filter((name) => checked.get(name) !== false)).toEqual([]);
+  });
+});
+
+it("checks nested Civil inputs and sheet options before reading or writing the model", () => {
+  const script = ctx as unknown as kit.ScriptContext;
+  const at = { x: kit.units.mm(15), y: kit.units.mm(25) };
+  const block = { title: "Site yield", textSzie: kit.units.mm(4) };
+  const controls = { maxFar: { fromParcel: true as const }, maxCovergePct: { value: 50, source: "test" } };
+  const rain = { durationMin: 60, depth: 2, depht: 1 };
+  expect(() => kit.civil.placeYieldStudy(script, "sheet", at, "parcel", { display: "metric" }, block)).toThrow(/"textSzie".*"textSize"/);
+  expect(() => kit.civil.yieldStudy(script, "parcel", { display: "metric", controls })).toThrow(/"maxCovergePct".*"maxCoveragePct"/);
+  expect(() => kit.civil.designStorm(script, { durationMin: 60, stepMin: 5, depths: [rain] })).toThrow(/"depht".*"depth"/);
+});
+
+it("checks casework options before reading the whole model", () => {
+  const options = { elementIds: ["base"], gapUpTo: kit.units.mm(50) };
+  expect(() => kit.cost.caseworkRuns(ctx as unknown as kit.ScriptContext, options)).toThrow(/"gapUpTo".*"gapsUpTo"/);
+  for (const invalid of ["", "base", null, [" "], [42]]) {
+    const elementIds = invalid as unknown as string[];
+    expect(() => kit.cost.caseworkRuns(ctx as unknown as kit.ScriptContext, { elementIds })).toThrow(/elementIds must be a list/);
+  }
+});

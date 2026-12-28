@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { boxConvex, p3, penetration } from "../src/geometry/convex";
+import { boxConvex, loftConvex, measurePair, p3, penetration, pointsInBand, type Convex } from "../src/geometry/convex";
 
 test("a thin plate projecting into a partition must move to the nearest separating face", () => {
   const wall = boxConvex({ min: p3(0, 0, 0), max: p3(3000, 100, 3000) });
@@ -44,4 +44,57 @@ test.each([1, -1])("a nearly parallel edge still supplies a separating axis (%i)
   const b = { points: [p3(0, 0, 3), p3(sign, tilt, 3)], normals: [], edges: [p3(sign, tilt, 0)] };
   expect(penetration(a, b)).toBeCloseTo(-3, 12);
   expect(penetration(b, a)).toBeCloseTo(-3, 12);
+});
+
+describe("two bodies in many pieces", () => {
+  /** Barrels leaning a little differently, so no two share a face or an edge direction. */
+  const barrels = (x: number, turn: number): Convex[] => Array.from({ length: 6 }, (_, k) => {
+    const ring = (z: number, lean: number) => Array.from({ length: 24 }, (_, i) => {
+      const a = turn + (i * Math.PI) / 12;
+      return p3(x + lean + 40 * Math.cos(a), 45 * k + 40 * Math.sin(a), z);
+    });
+    return loftConvex(ring(0, 0), ring(300, 5 + k));
+  });
+
+  it.each(["intersection", "separation"] as const)("answers with the deepest overlap of any two, in %s", (mode) => {
+    const [a, b] = [barrels(0, 0), barrels(31, 0.05)];
+    const deepest = Math.max(...a.flatMap((p) => b.map((q) => penetration(p, q, mode))));
+    expect(deepest).toBeGreaterThan(10);
+    expect(measurePair(a, b, 100, mode)).toEqual({ kind: "overlap", depthMm: deepest });
+    expect(measurePair([...a].reverse(), b, 100, mode)).toEqual({ kind: "overlap", depthMm: deepest });
+  });
+
+  it("leaves a pair as soon as it can't be the deepest", () => {
+    const [a, b] = [barrels(0, 0), barrels(31, 0.05)];
+    const lengths = jest.spyOn(Math, "hypot");
+    const calls = (work: () => unknown) => { lengths.mockClear(); work(); return lengths.mock.calls.length; };
+    try {
+      const every = calls(() => a.forEach((p) => b.forEach((q) => penetration(p, q))));
+      expect(calls(() => measurePair(a, b, 100))).toBeLessThan(every / 3);
+    } finally {
+      lengths.mockRestore();
+    }
+  });
+});
+
+test.each([
+  ["corner", { points: [undefined] }, /missing vertex/],
+  ["face direction", { normals: [undefined] }, /missing face or edge direction/],
+  ["edge direction", { edges: [undefined] }, /missing face or edge direction/],
+])("a damaged solid with a missing %s stops the check and says why, on either side", (_what, damage, why) => {
+  const sound = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
+  const other = boxConvex({ min: p3(8, 3, 4), max: p3(18, 13, 14) });
+  // Assign past the types: a build step gone wrong would leave the same gap.
+  const damaged: Convex = Object.assign({ ...other }, damage);
+  expect(penetration(sound, other)).toBe(2);
+  expect(() => penetration(sound, damaged)).toThrow(why);
+  expect(() => penetration(damaged, sound)).toThrow(why);
+});
+
+test("cutting a solid with a gap in its corners stops instead of leaving the cut points out", () => {
+  const box = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
+  expect(pointsInBand(box, (p) => p.z - 5, 2, 0).length).toBeGreaterThanOrEqual(8);
+  const points = [...box.points];
+  delete points[1];
+  expect(() => pointsInBand({ ...box, points }, (p) => p.z - 5, 2, 0)).toThrow(/missing vertex/);
 });

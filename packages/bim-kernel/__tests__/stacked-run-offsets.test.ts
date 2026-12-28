@@ -8,7 +8,10 @@
 import {
   DEFAULT_SETTINGS,
   buildViewScene,
+  paperMapping,
+  paperToModel,
   planCommit,
+  tagElbowLeader,
   withUpgradePolicy,
   type Command,
   type ModelState,
@@ -152,6 +155,98 @@ describe("2D schematic stacked-run offsets and combined callouts (#1060)", () =>
     }
   });
 
+  it.each([false, true])("places each leader and its elbow grip on the displayed run (wall %s)", (withWall) => {
+    let m = addStackedCwHw(baseModel(), { withWall });
+    m = addPlanView(m, "plan", "floor_plan", { offsetStackedRuns: true, stackedRunSpacingMm: 3 });
+    for (const [id, x, y] of [["cw", 6, 14], ["hw", 14, 6]] as const) {
+      m = commit(m, {
+        type: "add_drawing_item",
+        itemId: id + "-tag",
+        ownerId: "plan",
+        shape: "tag",
+        points: [{ x: 10 * FT, y: y * FT }],
+        tag: {
+          template: "pipe_size", elementId: id + "-s1", leader: true, leaderOverride: true,
+          elbow: { x: x * FT, y: y * FT },
+          ...(id === "cw" ? { anchorT: 0.25 } : { anchorPoint: { x: x * FT, y: 10 * FT } }),
+        },
+      });
+    }
+    const check = (stacked: boolean) => {
+      const plan = m.elements.plan;
+      if (plan?.kind !== "view") throw new Error("Missing plan");
+      const { scene, frame } = buildViewScene(m, "plan");
+      const lines = linesOf(scene.primitives);
+      const pipes = lines.filter(l => l.pen === "medium" && Math.abs(l.b.x - l.a.x) > 90 && Math.abs(l.b.x - l.a.x) < 110)
+        .sort((a, b) => a.a.y - b.a.y);
+      expect(pipes).toHaveLength(2);
+      expect(pipes[1]!.a.y - pipes[0]!.a.y).toBeCloseTo(stacked ? 3 : 0, 2);
+      const legs = lines.filter(l => l.pen === "thin" && Math.abs(l.b.y - l.a.y) > 10).sort((a, b) => a.b.x - b.b.x);
+      expect(legs).toHaveLength(2);
+      for (const [i, id] of ["cw-tag", "hw-tag"].entries()) {
+        const item = m.elements[id];
+        if (item?.kind !== "drawing_item") throw new Error("Missing tag");
+        const pipe = pipes[i]!;
+        expect(legs[i]!.b.y).toBeCloseTo(pipe.a.y, 1);
+        expect(legs[i]!.b.x).toBeCloseTo(pipe.a.x + (pipe.b.x - pipe.a.x) * (i ? 0.75 : 0.25), 1);
+        const grip = tagElbowLeader(m, plan, item);
+        const tip = paperMapping(plan).toPaper(paperToModel(frame, legs[i]!.b));
+        expect(grip?.points.at(-1)?.y).toBeCloseTo(tip.y, 1);
+      }
+    };
+    check(true);
+    m = commit(m, { type: "set_view_properties", viewId: "plan", props: { offsetStackedRuns: false } });
+    check(false);
+  });
+
+  it("keeps the leader on a transition where the stacked pipe changes to double line", () => {
+    let m = addStackedCwHw(baseModel());
+    m = commit(m, {
+      type: "route_run", idPrefix: "wide", levelId: "lvl-1", domain: "pipe", size: copper(3), elevationMm: 520,
+      system: { id: "sys-cw", kind: "domestic_cold_water", name: "CW-1" },
+      from: { kind: "run_end", elementId: "cw-s1", port: "end" },
+      points: [{ x: 21 * FT, y: 10 * FT }],
+    });
+    const fitting = Object.values(m.elements).find(e => e.kind === "run_fitting" && e.fittingType === "transition");
+    if (!fitting) throw new Error("Missing transition");
+    m = addPlanView(m, "plan", "floor_plan", {
+      stackedRunSpacingMm: 3, categoryOverrides: { pipe: { singleLineBelowMm: 65 } },
+    });
+    m = commit(m, {
+      type: "add_drawing_item", itemId: "tag", ownerId: "plan", shape: "tag",
+      points: [{ x: 12 * FT, y: 10 * FT }],
+      tag: { template: "pipe_size_insulation", elementId: fitting.id, leader: true, leaderOverride: true },
+    });
+    expect(longHorizontalMediumYs(m, "plan")).toHaveLength(2);
+    // The fitting leader lands on the symbol rim. Compare it in model
+    // coordinates so the paper frame can change when stacking is toggled.
+    const tip = (model: ModelState) => {
+      const { scene, frame } = buildViewScene(model, "plan");
+      const leaders = linesOf(scene.primitives).filter(l => l.pen === "thin" && Math.abs(l.a.x - l.b.x) > 10);
+      expect(leaders).toHaveLength(1);
+      return paperToModel(frame, leaders[0]!.b);
+    };
+    const stacked = tip(m);
+    const plain = tip(commit(m, { type: "set_view_properties", viewId: "plan", props: { offsetStackedRuns: false } }));
+    expect(stacked.x).toBeCloseTo(plain.x, 4);
+    expect(stacked.y).toBeCloseTo(plain.y, 4);
+    expect(stacked.y).toBeCloseTo(10 * FT, 4);
+  });
+
+  it("uses the displayed midpoint with no explicit anchor and a tag beyond the run end", () => {
+    let m = addPlanView(addStackedCwHw(baseModel()), "plan", "floor_plan", { stackedRunSpacingMm: 3 });
+    m = commit(m, {
+      type: "add_drawing_item", itemId: "tag", ownerId: "plan", shape: "tag",
+      points: [{ x: 20 * FT, y: 14 * FT }],
+      tag: { template: "pipe_size", elementId: "cw-s1", leader: true },
+    });
+    const { scene, frame } = buildViewScene(m, "plan");
+    const leg = linesOf(scene.primitives).find(l => l.pen === "thin" && Math.abs(l.b.y - l.a.y) > 10);
+    if (!leg) throw new Error("Missing leader");
+    expect(leg.b.y).toBeCloseTo(longHorizontalMediumYs(m, "plan")[0]!, 1);
+    expect(paperToModel(frame, leg.b).x).toBeCloseTo(10 * FT, 0);
+  });
+
   it("fans wall-cavity stacked runs cleanly clear of enclosing wall cut lines", () => {
     let m = addStackedCwHw(baseModel(), { withWall: true });
     m = addPlanView(m, "v-wall-on", "floor_plan", { offsetStackedRuns: true, stackedRunSpacingMm: 2.0 });
@@ -280,6 +375,23 @@ describe("2D schematic stacked-run offsets and combined callouts (#1060)", () =>
     const minDistToOffsetMain = Math.min(...cwHorizYs.map((y) => Math.abs(topY - y)));
     // Schematic tee trim is <= 2 mm on paper; must not leave an unbridged 2.5+ mm gap!
     expect(minDistToOffsetMain).toBeLessThan(2.0);
+  });
+
+  it.each([13.75, 14.25])("keeps the entire painted stack and both rows within a 45° plan cropped at %f ft", (top) => {
+    const m = commit(addStackedCwHw(baseModel()), { type: "set_true_north", angleDeg: 45 });
+    const crop = { min: { x: -2 * FT, y: 2 * FT }, max: { x: 22 * FT, y: top * FT } };
+    const plan = commit(m, {
+      type: "create_view", viewId: "turned", name: "Turned", viewType: "floor_plan", crop,
+      props: { level: "Level 1", scale: 48, detailLevel: "medium", orientation: "true_north", offsetStackedRuns: true, stackedRunCallout: true },
+    });
+    const { scene, frame } = buildViewScene(plan, "turned");
+    expect(textsOf(scene.primitives).filter((t) => t.text.includes("@"))).toHaveLength(2);
+    const corners = scene.primitives.flatMap((p) => p.kind === "fill" && p.grey === 1 ? p.points : []);
+    expect(corners).toHaveLength(4);
+    for (const corner of corners) {
+      const { x, y } = paperToModel(frame, corner);
+      expect(Math.min(x - crop.min.x, y - crop.min.y, crop.max.x - x, crop.max.y - y)).toBeGreaterThanOrEqual(0.8 * frame.scale - 1e-6);
+    }
   });
 
   it("emits combined multi-line stacked-run callouts in display units (imperial & metric) and inherits via view templates", () => {

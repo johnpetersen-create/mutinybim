@@ -1,10 +1,10 @@
 'use client'
 
+import type { z } from 'zod'
 import type { SheetRevision } from '@permitzip/bim-kernel'
-import type { ReissueCheck } from '@permitzip/bim-sheets'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
-import type { IssueCheckResult, IssueSetResult, PrintSetResult, SetHistory } from '../../contracts/bim/drawing-set-results'
+import { historyInStatusSchema, issuedSetSchema, printedSetSchema, setHistorySchema, setStatusSchema, type IssuedSetAnswer, type PrintedSetAnswer, type SetHistoryAnswer, type SetStatus } from './drawing-set-answers'
 
 /**
  * The browser's side of Print set and Issue set: the Building Model asks the
@@ -12,14 +12,9 @@ import type { IssueCheckResult, IssueSetResult, PrintSetResult, SetHistory } fro
  * tools.
  */
 
-export interface SetStatus {
-  readonly check: IssueCheckResult
-  readonly history: SetHistory
-  /** Round 10 C10: approvals on these sheets checked against an older rule (absent from an older server). */
-  readonly codeCheck?: ReissueCheck
-}
+export type { SetStatus } from './drawing-set-answers'
 
-async function answer<T>(res: EditorDataAnswer, doing: string): Promise<T> {
+async function answer<T>(res: EditorDataAnswer, schema: z.ZodType<T>, doing: string): Promise<T> {
   const body: unknown = await res.json().catch((err: unknown) => {
     console.error(`[drawing-set-client] ${doing}: the answer wasn't readable`, err)
     return null
@@ -28,8 +23,11 @@ async function answer<T>(res: EditorDataAnswer, doing: string): Promise<T> {
     const said = body && typeof body === 'object' ? ((body as { error?: unknown; detail?: unknown }).detail ?? (body as { error?: unknown }).error) : null
     throw new Error(typeof said === 'string' && said ? said : `${doing} failed (HTTP ${res.status}). Try again.`)
   }
-  if (body === null) throw new Error(`${doing}: the server's answer couldn't be read. Try again.`)
-  return body as T
+  const read = schema.safeParse(body)
+  if (read.success) return read.data
+  console.error(`[drawing-set-client] ${doing}: unexpected answer`, read.error.issues.slice(0, 3))
+  // The set may already be printed or issued, so don't just say "try again".
+  throw new Error(`${doing}: the server's answer couldn't be read. Reload the page and check the set before you try again.`)
 }
 
 type DrawingSetsPort = EditorDataHost['drawingSets']
@@ -39,19 +37,19 @@ function portOf(port: DrawingSetsPort): NonNullable<DrawingSetsPort> {
   return port
 }
 
-export async function fetchIssueHistoryFrom(port: DrawingSetsPort, projectId: string, modelId: string): Promise<SetHistory> {
+export async function fetchIssueHistoryFrom(port: DrawingSetsPort, projectId: string, modelId: string): Promise<SetHistoryAnswer> {
   const host = portOf(port)
-  if (!host.history) return (await fetchSetStatusFrom(host, projectId, modelId)).history
-  return answer<SetHistory>(await host.history({ projectId, modelId }), 'Reading issued sets')
+  if (!host.history) return (await answer(await host.status({ projectId, modelId }), historyInStatusSchema, 'Checking the set')).history
+  return answer(await host.history({ projectId, modelId }), setHistorySchema, 'Reading issued sets')
 }
 
 export async function fetchSetStatusFrom(port: DrawingSetsPort, projectId: string, modelId: string, sheets?: readonly string[]): Promise<SetStatus> {
-  return answer<SetStatus>(await portOf(port).status({ projectId, modelId, ...(sheets ? { sheets } : {}) }), 'Checking the set')
+  return answer(await portOf(port).status({ projectId, modelId, ...(sheets ? { sheets } : {}) }), setStatusSchema, 'Checking the set')
 }
 
-export async function printSetFrom(port: DrawingSetsPort, projectId: string, modelId: string, input: { sheets?: readonly string[]; title?: string }): Promise<PrintSetResult> {
+export async function printSetFrom(port: DrawingSetsPort, projectId: string, modelId: string, input: { sheets?: readonly string[]; title?: string }): Promise<PrintedSetAnswer> {
   const res = await portOf(port).print({ projectId, modelId, input })
-  return answer<PrintSetResult>(res, 'Printing the set')
+  return answer(res, printedSetSchema, 'Printing the set')
 }
 
 export async function issueSetFrom(
@@ -59,7 +57,7 @@ export async function issueSetFrom(
   projectId: string,
   modelId: string,
   input: { name: string; expectedRevision: number; sheets?: readonly string[]; addRevision?: SheetRevision; acceptChangesSincePrint?: boolean },
-): Promise<IssueSetResult> {
+): Promise<IssuedSetAnswer> {
   const res = await portOf(port).issue({ projectId, modelId, input })
-  return answer<IssueSetResult>(res, 'Issuing the set')
+  return answer(res, issuedSetSchema, 'Issuing the set')
 }

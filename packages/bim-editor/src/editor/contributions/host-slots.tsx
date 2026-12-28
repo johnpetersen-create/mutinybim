@@ -15,6 +15,7 @@ import {
 import { componentContributions, isAddonActive, isStaleChunkLoadState, loadState, retryContribution, type LoadState } from './registry'
 import { WORKFLOW_HOST } from './slots'
 import type { AddonAvailability, AddonId, AddonInput, ComponentContribution, WorkflowData, WorkflowServices, WorkflowShared, WorkflowView } from './types'
+import { objectIdentity } from '../object-identity'
 import type { ModelStore } from '../model-store'
 import { ModelFromStore } from '../state/model-from-store'
 
@@ -38,17 +39,6 @@ export { isStaleChunkError }
 
 // ---- Outlet
 
-const ids = new WeakMap<object, number>()
-let nextId = 1
-function idOf(value: object): number {
-  let id = ids.get(value)
-  if (id === undefined) {
-    id = nextId++
-    ids.set(value, id)
-  }
-  return id
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const proto: unknown = Object.getPrototypeOf(value)
@@ -59,7 +49,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function signatureOf(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) => {
     if (typeof v === 'function') return undefined
-    if (typeof v === 'object' && v !== null && !Array.isArray(v) && !isPlainObject(v)) return `#${idOf(v)}`
+    if (typeof v === 'object' && v !== null && !Array.isArray(v) && !isPlainObject(v)) return `#${objectIdentity(v)}`
     return v
   })
 }

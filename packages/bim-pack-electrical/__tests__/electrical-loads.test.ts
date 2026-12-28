@@ -8,8 +8,8 @@
  * proposals from the old free-text circuit / fed-from values. The NEC
  * demand and capacity figures are in packages/bim-calc/__tests__.
  */
-import { accumulateBelow, sumMonoid, type Command } from "@permitzip/bim-kernel";
-import { CONNECTED_LOAD_ONLY, demandLoads, ElectricalLoadEngine, proposeLinksFromText, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
+import { accumulateBelow, resolveField, sumMonoid, type Command } from "@permitzip/bim-kernel";
+import { CONNECTED_LOAD_ONLY, demandLoads, ELECTRICAL_SCRIPT_READS, electricalConnections, ElectricalLoadEngine, proposeLinksFromText, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
 import { Building, referenceBuilding, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function report(engine: ElectricalLoadEngine, b: Building, id: string): ElectricalNodeReport {
@@ -75,6 +75,23 @@ describe("electrical loads: the reference building, connected", () => {
     expect(r.rules.placeholder).toBe(true);
     expect(r.demand.notes.join(" ")).toMatch(/not a code calculation/);
   });
+});
+
+it.each([false, true])("keeps an entered zero distinct from an unknown load (connected: %s)", (connected) => {
+  const b = new Building();
+  b.place("lp", "panel208");
+  b.place("zero", "receptacle", { voltage: 120, load_va: 0 });
+  b.place("unknown", "receptacle", { voltage: 120 });
+  if (connected) b.ok({ type: "create_service_link", linkId: "ckt", sourceId: "lp", members: [{ elementId: "zero" }, { elementId: "unknown" }] });
+  const read = ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.device_load")!;
+  expect(read.run(b.head, { partId: "zero" })).toEqual({ kind: "power_apparent", value: 0 });
+  expect(read.run(b.head, { partId: "unknown" })).toBeNull();
+  for (const field of ["load", "load_va", "load_kva"]) {
+    expect(resolveField(b.head.elements, "zero", field).value).toBe(0);
+    expect(resolveField(b.head.elements, "unknown", field).value).toBeNull();
+  }
+  expect(electricalConnections(b.head.elements, "zero")[0]?.loadVa).toBe(0);
+  expect(electricalConnections(b.head.elements, "unknown")[0]?.loadVa).toBeNull();
 });
 
 describe("electrical loads: aggregation rules", () => {

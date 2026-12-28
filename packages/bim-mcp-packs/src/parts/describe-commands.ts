@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { isReadonlyArray } from "@permitzip/bim-kernel";
 
 /**
  * Command families behind one read. A tool whose argument is a family of
@@ -70,11 +71,11 @@ function variantsOf(family: AnyFamily): Map<string, JsonObject> {
   const out = new Map<string, JsonObject>();
   if (!family.discriminator) return out;
   const root = jsonSchemaOf(family.schema);
-  const branches = [...(Array.isArray(root.oneOf) ? root.oneOf : []), ...(Array.isArray(root.anyOf) ? root.anyOf : [])];
+  const branches = [...(isReadonlyArray(root.oneOf) ? root.oneOf : []), ...(isReadonlyArray(root.anyOf) ? root.anyOf : [])];
   for (const branch of branches) {
     if (!isRecord(branch) || !isRecord(branch.properties)) continue;
     const tag = branch.properties[family.discriminator];
-    const value = isRecord(tag) ? (tag.const ?? (Array.isArray(tag.enum) ? tag.enum[0] : undefined)) : undefined;
+    const value = isRecord(tag) ? (tag.const ?? (isReadonlyArray(tag.enum) ? tag.enum[0] : undefined)) : undefined;
     if (typeof value === "string") out.set(value, branch);
   }
   return out;

@@ -42,6 +42,7 @@ function* indexSteps(head: ModelState): Steps<LintEngine> {
     engine = new LintEngine([...rules.filter(rule => rule.id === "duplicate-footprint" ||
       (rule.previewOnPlacement && rule.scope === "element" && rule.kinds?.includes("part"))), DUPLICATE_PIPE_RULE]);
     yield* engine.buildSteps(head);
+    yield* engine.readyToMoveSteps();
   }
   indexes.set(head.elements, { engine, base: head.elements, rules });
   return engine;

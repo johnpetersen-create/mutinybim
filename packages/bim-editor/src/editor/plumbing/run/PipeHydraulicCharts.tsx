@@ -172,8 +172,9 @@ export function PipeHydraulicCharts({
           <svg viewBox={`0 0 ${hunterSvg.W} ${hunterSvg.H}`} className="w-full h-auto rounded border border-border/50 bg-background">
             <line x1={hunterSvg.padL} y1={hunterSvg.padT} x2={hunterSvg.padL} y2={hunterSvg.H - hunterSvg.padB} stroke="currentColor" strokeOpacity={0.25} strokeWidth={0.8} />
             <line x1={hunterSvg.padL} y1={hunterSvg.H - hunterSvg.padB} x2={hunterSvg.W - hunterSvg.padR} y2={hunterSvg.H - hunterSvg.padB} stroke="currentColor" strokeOpacity={0.25} strokeWidth={0.8} />
-            {hunterSvg.curves.map((c) => (
-              <g key={c.id}>
+            {hunterSvg.curves.map((c) => {
+              const end = c.pts.at(-1)
+              return <g key={c.id}>
                 <polyline
                   points={poly(c.pts)}
                   fill="none"
@@ -181,10 +182,10 @@ export function PipeHydraulicCharts({
                   strokeOpacity={c.active ? 0.95 : 0.22}
                   strokeWidth={c.active ? 1.8 : 0.8}
                 />
-                {c.pts.length > 0 && (
+                {end && (
                   <text
-                    x={c.pts[c.pts.length - 1]!.x - 2}
-                    y={c.pts[c.pts.length - 1]!.y - 2}
+                    x={end.x - 2}
+                    y={end.y - 2}
                     fontSize={7}
                     textAnchor="end"
                     fill={c.active ? 'var(--mutiny-selection, #2563eb)' : 'currentColor'}
@@ -194,7 +195,7 @@ export function PipeHydraulicCharts({
                   </text>
                 )}
               </g>
-            ))}
+            })}
             <line x1={hunterSvg.dot.x} y1={hunterSvg.dot.y} x2={hunterSvg.dot.x} y2={hunterSvg.H - hunterSvg.padB} stroke="var(--mutiny-selection, #2563eb)" strokeDasharray="2 1.5" strokeWidth={0.7} strokeOpacity={0.65} />
             <line x1={hunterSvg.padL} y1={hunterSvg.dot.y} x2={hunterSvg.dot.x} y2={hunterSvg.dot.y} stroke="var(--mutiny-selection, #2563eb)" strokeDasharray="2 1.5" strokeWidth={0.7} strokeOpacity={0.65} />
             <circle cx={hunterSvg.dot.x} cy={hunterSvg.dot.y} r={3.2} fill="var(--mutiny-selection, #2563eb)" stroke="#fff" strokeWidth={1} />
@@ -227,8 +228,9 @@ export function PipeHydraulicCharts({
                 strokeDasharray="3 2"
               />
             )}
-            {frictionSvg.sizeCurves.map((c) => (
-              <g key={c.sz}>
+            {frictionSvg.sizeCurves.map((c) => {
+              const end = c.pts.at(-1)
+              return <g key={c.sz}>
                 <polyline
                   points={poly(c.pts)}
                   fill="none"
@@ -236,10 +238,10 @@ export function PipeHydraulicCharts({
                   strokeOpacity={c.current ? 0.95 : 0.28}
                   strokeWidth={c.current ? 1.8 : 0.85}
                 />
-                {c.pts.length > 0 && (
+                {end && (
                   <text
-                    x={Math.min(frictionSvg.W - frictionSvg.padR - 2, c.pts[c.pts.length - 1]!.x)}
-                    y={Math.max(frictionSvg.padT + 7, c.pts[c.pts.length - 1]!.y - 2)}
+                    x={Math.min(frictionSvg.W - frictionSvg.padR - 2, end.x)}
+                    y={Math.max(frictionSvg.padT + 7, end.y - 2)}
                     fontSize={7}
                     textAnchor="end"
                     fill={c.current ? (segment.overVelocity ? '#dc2626' : 'var(--mutiny-selection, #2563eb)') : 'currentColor'}
@@ -249,7 +251,7 @@ export function PipeHydraulicCharts({
                   </text>
                 )}
               </g>
-            ))}
+            })}
             <circle
               cx={frictionSvg.dot.x}
               cy={frictionSvg.dot.y}

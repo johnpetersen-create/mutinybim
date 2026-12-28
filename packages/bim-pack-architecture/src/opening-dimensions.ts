@@ -8,6 +8,18 @@ export const LEAF_GAP_MM = 3;
 /** Both the solid tracks and their dashed plan centre lines stand just outside the door. */
 export const SECTIONAL_TRACK_WIDTH_MM = 50;
 
+/** Generic planning dimensions shared by the fixed tracks and the optional
+ * motion study. The roller runs through the centre of the vertical track. */
+const trackDepthMm = 75;
+const rollerInsetMm = trackDepthMm / 2;
+export const SECTIONAL_TRACK = Object.freeze({
+  depthMm: trackDepthMm,
+  rollerInsetMm,
+  panelGapMm: 8,
+  /** Distance from the inside wall face to the last roller after the turn. */
+  minimumReturnMm: (heightMm: number, radiusMm: number) => rollerInsetMm + radiusMm + heightMm,
+});
+
 export function sectionalBackroomMm(el: BimElement, elements: Readonly<Record<string, BimElement>>): number {
   const depth = elementTypeValue(elements, el, "architecture.keep_out_backroom_mm");
   return typeof depth === "number" && Number.isFinite(depth) && depth > 0 ? depth : 2200;

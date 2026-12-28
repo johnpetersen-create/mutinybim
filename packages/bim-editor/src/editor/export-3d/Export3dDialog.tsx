@@ -17,6 +17,7 @@ import {
   type MeshArtifactManifest,
   type MeshExclusion,
   type MeshIdSample,
+  type UsdzScaleDenominator,
 } from '@permitzip/bim-kernel/formats'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
@@ -28,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Spinner } from '../../ui/spinner'
 import { initPartGeometry } from '../../contracts/bim/part-geometry'
 
-type Export3dFormat = 'glb' | 'obj' | 'stl' | 'dwg' | 'dxf'
+type Export3dFormat = 'glb' | 'obj' | 'stl' | 'usdz' | 'dwg' | 'dxf'
 type Export3dDetail = 'fine' | 'medium' | 'coarse'
 type Export3dUnit = 'm' | 'mm' | 'in' | 'ft'
 type Export3dUpAxis = 'y' | 'z'
@@ -150,6 +151,7 @@ function ArtifactReview({ row, manifest, scopeName, references, sectionRef }: Pi
       <div><dt className="inline font-medium">Saved model ID </dt><dd className="inline break-all">{row.modelId}</dd></div>
       <div><dt className="inline font-medium">Coordinates </dt><dd className="inline">{manifest.unit}, {manifest.upAxis.toUpperCase()}-up, right handed · {SOURCE_FRAMES[manifest.sourceFrame]}. {originLabel}
         {row.target === 'stl' ? ' STL does not store a unit label.' : ''}</dd></div>
+      {manifest.scaleDenominator !== undefined && <div><dt className="inline font-medium">Physical scale </dt><dd className="inline">{manifest.scaleDenominator === 1 ? 'Full size (1:1)' : `1:${manifest.scaleDenominator}`}</dd></div>}
       <div><dt className="inline font-medium">Geometry detail </dt><dd className="inline">{manifest.detail}</dd></div>
     </dl>
     <div>
@@ -175,8 +177,8 @@ function ArtifactReview({ row, manifest, scopeName, references, sectionRef }: Pi
     </div>
     {row.warnings.length > 0 && <div>
       <strong>Writer notes ({row.warnings.length.toLocaleString()})</strong>
-      <ul>{row.warnings.slice(0, 3).map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}</ul>
-      {row.warnings.length > 3 && <p className="text-muted-foreground">Showing the first 3 notes.</p>}
+      <ul>{(row.target === 'usdz' ? row.warnings : row.warnings.slice(0, 3)).map((text, i) => <li key={i} className="break-words text-muted-foreground">{text}</li>)}</ul>
+      {row.target !== 'usdz' && row.warnings.length > 3 && <p className="text-muted-foreground">Showing the first 3 notes.</p>}
     </div>}
     <p className="break-all text-xs text-muted-foreground">File digest {row.digest}</p>
   </section>
@@ -226,12 +228,13 @@ export function Export3dDialog({
   const [detail, setDetail] = useState<Export3dDetail>('fine')
   const [unit, setUnit] = useState<Export3dUnit>('in')
   const [upAxis, setUpAxis] = useState<Export3dUpAxis>('y')
+  const [usdzScale, setUsdzScale] = useState<UsdzScaleDenominator>(1)
   const [cadVersion, setCadVersion] = useState<CadVersion>('AC1018')
   const [cadMode, setCadMode] = useState<CadMode>('3d')
   const [centerAtOrigin, setCenterAtOrigin] = useState<boolean>(hasSelection && selectedIds.length === 1)
   const [result, setResult] = useState<ExportReview | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
-  const inputKey = JSON.stringify([model.modelId, model.revision, projectName, selectedIds, scopeChoice, format, detail, unit, upAxis, cadVersion, cadMode, centerAtOrigin, references])
+  const inputKey = JSON.stringify([model.modelId, model.revision, projectName, selectedIds, scopeChoice, format, detail, unit, upAxis, usdzScale, cadVersion, cadMode, centerAtOrigin, references])
   const context: ExportContext = { model, key: inputKey }
   const latest = useRef(context)
   latest.current = context
@@ -296,11 +299,12 @@ export function Export3dDialog({
       if (scopeChoice === 'selected') {
         scope = { kind: 'elements', ids: selectedIds.map((id) => asElementId(id)) }
         scopeName = `Selected elements (${scope.ids.length.toLocaleString()})`
-        if (selectedIds.length === 1) {
-          const el = model.elements[selectedIds[0]!]
+        const [onlyId] = selectedIds
+        if (selectedIds.length === 1 && onlyId !== undefined) {
+          const el = model.elements[onlyId]
           if (el && el.kind === 'part' && el.mark.trim()) stem = safeStem(el.mark)
           else if (el && el.kind === 'part_type' && el.definition.typeName.trim()) stem = safeStem(el.definition.typeName)
-          else stem = safeStem(selectedIds[0]!)
+          else stem = safeStem(onlyId)
         } else {
           stem = `${stem}-${selectedIds.length}-selected`
         }
@@ -340,8 +344,9 @@ export function Export3dDialog({
         fileName,
         options: {
           detail,
-          centerAtOrigin,
-          ...(format !== 'glb' ? { unit } : {}),
+          centerAtOrigin: format === 'usdz' ? true : centerAtOrigin,
+          ...(format !== 'glb' && format !== 'usdz' ? { unit } : {}),
+          ...(format === 'usdz' ? { scaleDenominator: usdzScale } : {}),
           ...(format === 'obj' ? { upAxis } : {}),
           ...(isCadFormat(format) ? { version: cadVersion, mode: cadMode } : {}),
         },
@@ -417,6 +422,7 @@ export function Export3dDialog({
                 <SelectItem value="glb">GLB — glTF 2.0 Binary (SketchUp, Blender, Rhino, PBR materials)</SelectItem>
                 <SelectItem value="obj">OBJ — Wavefront OBJ (SketchUp, Rhino, custom units)</SelectItem>
                 <SelectItem value="stl">STL — Binary STL (3D printing, mesh CAD)</SelectItem>
+                <SelectItem value="usdz">USDZ — Static model for AR Quick Look</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -500,7 +506,20 @@ export function Export3dDialog({
               </Select>
             </div>
 
-            {format === 'glb' ? (
+            {format === 'usdz' ? (
+              <div className="grid gap-2">
+                <Label htmlFor="export-3d-usdz-scale">Physical scale (metres, Y-up)</Label>
+                <Select value={String(usdzScale)} onValueChange={(value) => { resetReview(); setUsdzScale(Number(value) as UsdzScaleDenominator) }}>
+                  <SelectTrigger id="export-3d-usdz-scale" data-testid="export-3d-usdz-scale">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Full size (1:1)</SelectItem>
+                    {([10, 20, 30, 50] as const).map((scale) => <SelectItem key={scale} value={String(scale)}>1:{scale}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : format === 'glb' ? (
               <div className="grid gap-2">
                 <Label>Scale &amp; Axis</Label>
                 <div className="flex h-9 items-center rounded-md border border-input px-3 text-xs text-muted-foreground">
@@ -540,7 +559,9 @@ export function Export3dDialog({
             </div>
           )}
 
-          <div className="flex items-start gap-2.5 pt-1">
+          {format === 'usdz' ? <p className="text-xs text-muted-foreground">
+            USDZ is centered and grounded automatically. Download to view on a compatible phone. Not for measuring or setting out; phone tracking drifts. A shared file cannot be recalled.
+          </p> : <div className="flex items-start gap-2.5 pt-1">
             <Checkbox
               id="export-3d-center"
               checked={centerAtOrigin}
@@ -554,7 +575,7 @@ export function Export3dDialog({
                 Recommended when importing a single piece of equipment into SketchUp or another model. Turn off to preserve building coordinates.
               </p>
             </div>
-          </div>
+          </div>}
 
           {(scopeProblem || downloadError || current?.state === 'failed' || (current?.state === 'review' && current.blob === null)) && (
             <Alert variant="destructive">

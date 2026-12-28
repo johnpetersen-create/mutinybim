@@ -4,16 +4,14 @@
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
-import { openAsBlob } from "node:fs";
-import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, openAsBlob } from "node:fs";
+import { access, link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { register } from "tsx/esm/api";
-
-register();
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const { runMutiny } = await import(new URL("../src/entry.ts", import.meta.url).href);
+const argv = process.argv.slice(2);
+const { runMutiny } = await loadCli();
 // The add-on tool families are on the `mutiny mcp` server but off unless --packs names them, as in mutinybim-mcp.
 const packs = process.argv[2] === "mcp" ? await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null) : null;
 const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
@@ -31,6 +29,18 @@ const io = {
   packsFor,
   readBlob: openAsBlob,
   readFile: async (file) => new Uint8Array(await readFile(file)),
+  // `mutiny doctor`: a permission hint for the file's folder, asked without writing; never a promise that a save works.
+  folderAccess: async (file) => {
+    try {
+      await access(path.dirname(path.resolve(file)), constants.W_OK);
+      // On Windows a passed access check says nothing about the folder's access list.
+      return process.platform === "win32" ? "unknown" : "permitted";
+    } catch (error) {
+      if (error?.code === "EROFS") return "read_only";
+      if (error?.code === "EACCES" || error?.code === "EPERM") return "denied";
+      return "unknown";
+    }
+  },
   readFileIfExists: async (file) => {
     try {
       return new Uint8Array(await readFile(file));
@@ -100,14 +110,46 @@ const io = {
   },
 };
 
-process.exitCode = await runMutiny(process.argv.slice(2), io);
-// The tool server and the script runner leave handles open; the command is done.
-// Wait for both pipes to flush before exiting, including a large JSON answer.
-await Promise.all([process.stdout, process.stderr].map((stream) =>
-  new Promise((resolve, reject) => stream.write("", (err) => err ? reject(err) : resolve())),
-));
-// tsx saves its compiled files in the background. Exiting mid-save leaves empty ones that it
-// neither reads nor replaces for a day, so every command would compile everything again.
-const saveBy = Date.now() + 5_000;
-while (process.getActiveResourcesInfo().includes("FSReqPromise") && Date.now() < saveBy) await new Promise((resolve) => setImmediate(resolve));
-process.exit(process.exitCode);
+process.exitCode = await runMutiny(argv, io);
+await finish();
+
+/**
+ * The TypeScript loader and the CLI. When they don't load, `mutiny doctor` says so in its own format instead of a
+ * stack trace; every other command fails as before.
+ */
+async function loadCli() {
+  const doctor = argv[0] === "doctor";
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (doctor && (major < 22 || (major === 22 && minor < 13))) return startupFailed("This MutinyBIM needs Node.js 22.13 or later. Install it, then run mutiny doctor again.");
+  try {
+    const { register } = await import("tsx/esm/api");
+    register();
+    return await import(new URL("../src/entry.ts", import.meta.url).href);
+  } catch (error) {
+    if (!doctor) throw error;
+    return startupFailed("The local CLI or its TypeScript loader (tsx) did not load. Reinstall MutinyBIM's packages with npm install, then run mutiny doctor again.");
+  }
+}
+
+async function startupFailed(message) {
+  const checks = [
+    { id: "cli", status: "failed", message },
+    { id: "model", status: "skipped", message: "The CLI could not start, so no file was read." },
+  ];
+  process.stdout.write(`${argv.includes("--json") ? JSON.stringify({ checks }, null, 2) : checks.map((c) => `${c.status}: ${c.message}`).join("\n")}\n`);
+  process.exitCode = 1;
+  await finish();
+}
+
+async function finish() {
+  // The tool server and the script runner leave handles open; the command is done.
+  // Wait for both pipes to flush before exiting, including a large JSON answer.
+  await Promise.all([process.stdout, process.stderr].map((stream) =>
+    new Promise((resolve, reject) => stream.write("", (err) => err ? reject(err) : resolve())),
+  ));
+  // tsx saves its compiled files in the background. Exiting mid-save leaves empty ones that it
+  // neither reads nor replaces for a day, so every command would compile everything again.
+  const saveBy = Date.now() + 5_000;
+  while (process.getActiveResourcesInfo().includes("FSReqPromise") && Date.now() < saveBy) await new Promise((resolve) => setImmediate(resolve));
+  process.exit(process.exitCode);
+}

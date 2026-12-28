@@ -57,20 +57,20 @@ export function readInlinePicture(uri: string, maxChars: number = SHEET_IMAGE_MA
   if (/^data:image\/svg\+xml/i.test(uri)) {
     return { problem: "SVG pictures can't go on a sheet yet: a printed PDF embeds PNG and JPEG only. Export the logo as a PNG (about 300 dpi at its printed size) and place that." };
   }
-  const m = DATA_URI_RE.exec(uri);
-  if (!m) {
+  const [, type, base64] = DATA_URI_RE.exec(uri) ?? [];
+  if (type === undefined || base64 === undefined) {
     if (/^https?:\/\//i.test(uri) || uri.startsWith("/")) {
       return { problem: "A picture kept in the model is a data: URI (data:image/png;base64,…); a link would print only where that address can be reached. Read the file's bytes and pass them as a data URI." };
     }
     return { problem: "Give the picture as a data:image/png;base64,… or data:image/jpeg;base64,… URI." };
   }
-  const declared = m[1]!.toLowerCase();
+  const declared = type.toLowerCase();
   if (declared !== "image/png" && declared !== "image/jpeg" && declared !== "image/jpg") {
     return { problem: `A sheet prints PNG and JPEG pictures; this one is ${declared}. Convert it to PNG.` };
   }
   let bytes: Uint8Array;
   try {
-    bytes = decodeBase64(m[2]!);
+    bytes = decodeBase64(base64);
   } catch {
     return { problem: "The picture's base64 data is damaged; encode the file again." };
   }

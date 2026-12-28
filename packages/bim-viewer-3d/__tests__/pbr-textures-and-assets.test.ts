@@ -9,7 +9,6 @@ import {
   clearPbrTextureCache,
   heightFieldToNormalCanvas,
   heightFieldToNormalRgba,
-  loadExternalPbrMaps,
   proceduralPbrMaps,
 } from "../src/pbr-textures";
 import {
@@ -166,7 +165,6 @@ describe("heightFieldToNormalRgba", () => {
     const flat = new Uint8Array(16).fill(100);
     expect(heightFieldToNormalCanvas(flat, 4, 1)).toBeNull();
     expect(proceduralPbrMaps("brick", "#8f5446", "architecture.brick_red")).toBeNull();
-    expect(loadExternalPbrMaps({ albedo: "https://example.com/tex.png", tileWidthMm: 1000 })).toEqual({});
     expect(() => clearPbrTextureCache()).not.toThrow();
   });
 });
@@ -269,6 +267,78 @@ describe("buildProceduralGlb, glbToDataUri, and VisualAssetManager", () => {
       rotationDeg: [0, 90, 0],
     });
     expect(parsed.success).toBe(true);
+  });
+
+  it("keeps every file that is drawn, and drops the oldest that isn't", async () => {
+    const manager = new VisualAssetManager(2);
+    const root = new THREE.Group();
+    const uris = [1, 2, 3, 4].map((n) => glbToDataUri(buildProceduralGlb(makeSampleMeshes().map((m) => ({ ...m, name: `${m.name}-${n}` })))));
+    const mount = (uri: string) => new Promise<THREE.Group>((resolve) => { const holder: THREE.Group = manager.mount(root, uri.slice(-9), { format: "glb", uri }, { position: [0, 0, 0], yawRad: 0 }, () => queueMicrotask(() => resolve(holder))); });
+    const disposed: number[] = [];
+    const watch = (holder: THREE.Group, n: number) => holder.traverse((o) => { if (o instanceof THREE.Mesh) (o.geometry as THREE.BufferGeometry).addEventListener("dispose", () => disposed.push(n)); });
+    for (const [i, uri] of uris.slice(0, 3).entries()) watch(await mount(uri), i + 1);
+    // Three are drawn and two fit: none goes while it is drawn.
+    expect(disposed).toEqual([]);
+    root.clear();
+    await mount(uris[3] ?? "");
+    expect([...new Set(disposed)].sort()).toEqual([1, 2]);
+    manager.dispose();
+  });
+
+  it("trims unused files after a redraw made entirely of cache hits and keeps reattached meshes", async () => {
+    const manager = new VisualAssetManager(2);
+    const root = new THREE.Group();
+    const uris = [1, 2, 3, 4].map((n) => glbToDataUri(buildProceduralGlb(makeSampleMeshes().map((m) => ({ ...m, name: String(n) })))));
+    const mount = (uri: string) => new Promise<THREE.Group>((resolve) => {
+      const holder = manager.mount(root, "part", { format: "glb", uri }, { position: [0, 0, 0], yawRad: 0 }, () => queueMicrotask(() => resolve(holder)));
+    });
+    const disposed = new Set<number>();
+    const holders: THREE.Group[] = [];
+    for (const [i, uri] of uris.entries()) {
+      const holder = await mount(uri);
+      holder.traverse((o) => {
+        if (o instanceof THREE.Mesh) (o.geometry as THREE.BufferGeometry).addEventListener("dispose", () => disposed.add(i));
+      });
+      holders.push(holder);
+    }
+    root.clear();
+    root.add(holders[0]!);
+    await mount(uris[1]!);
+    expect(disposed).toEqual(new Set([2, 3]));
+
+    // A later reattachment needs a fresh prototype when the old one was already disposed.
+    const removed = holders[2]!;
+    const oldFrame = removed.children[0];
+    root.add(removed);
+    await manager.file({ format: "glb", uri: uris[2]! });
+    expect(removed.children).toHaveLength(1);
+    expect(removed.children[0]).not.toBe(oldFrame);
+    manager.dispose();
+  });
+
+  it("forgets a holder when it is taken off, so redrawing the same file doesn't pile up, and remembers it when put back", async () => {
+    const manager = new VisualAssetManager(8);
+    const root = new THREE.Group();
+    const uri = glbToDataUri(buildProceduralGlb(makeSampleMeshes()));
+    const mount = () => new Promise<THREE.Group>((resolve) => { const holder: THREE.Group = manager.mount(root, "same", { format: "glb", uri }, { position: [0, 0, 0], yawRad: 0 }, () => queueMicrotask(() => resolve(holder))); });
+    const standing = () => (manager as unknown as { holders: Map<string, Set<THREE.Group>> }).holders.get(uri)?.size ?? 0;
+    await mount();
+    // Cached now: each redraw mounts synchronously, well under capacity, and the old group is cleared away.
+    for (let i = 0; i < 50; i++) {
+      root.clear();
+      manager.mount(root, "same", { format: "glb", uri }, { position: [0, 0, 0], yawRad: 0 });
+    }
+    expect(standing()).toBe(1);
+    root.clear();
+    expect(standing()).toBe(0);
+
+    // A group put back is drawn again, so its file is kept again.
+    const holder = manager.mount(root, "same", { format: "glb", uri }, { position: [0, 0, 0], yawRad: 0 });
+    root.remove(holder);
+    expect(standing()).toBe(0);
+    root.add(holder);
+    expect(standing()).toBe(1);
+    manager.dispose();
   });
 
   it("mounts a procedural GLB via VisualAssetManager, stamps picking metadata and shadows, and disposes cleanly", async () => {

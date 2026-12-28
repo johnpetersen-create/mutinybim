@@ -3,11 +3,12 @@ import type { PackSet } from "../packs/set";
 import { isOnAt, startOf, type PlayablePart } from "../part-model/play";
 import { Listed } from "../elements/reads";
 import { changesBetween, recordsOfKinds } from "../store";
+import { answersHere, SENT_EFFECTS } from "../play/answer-record";
 import { asElementId, type BimElement, type ModelState } from "../types";
 import { settableUse } from "../use/settings";
 import { UsableIndex, type Usable } from "../use/usable";
 import { endsOf, FirstRead, targetIds, type Reading } from "./first-read";
-import { EFFECT_SOURCE_POINT, EffectGraph, runningNode, type EffectEdit, type EffectHandle, type EffectRead, type EffectSourceRow } from "./graph";
+import { EFFECT_SOURCE_POINT, EffectGraph, runningNode, sentNode, type EffectEdit, type EffectHandle, type EffectRead, type EffectSourceRow } from "./graph";
 import { ofGroup, ofRecord, same, sameHandle, sameRead, SourceReads } from "./source-reads";
 
 /**
@@ -40,12 +41,19 @@ function leftAlone(el: BimElement | undefined, elements: Elements): boolean {
   return type?.kind === "part_type" && type.definition.interactions?.length === 0;
 }
 
-/** A plain use for a handle its element has no use for. */
-function handleUse({ node, name, note }: EffectHandle, startsOff: boolean): Usable {
+/** Where a handle is on its element. */
+const placeOf = ({ positions }: EffectHandle): string => `way:${positions?.[0] ?? "main"}`;
+
+/**
+ * A plain use for a handle its element has no use for. Everyone in a walk, a
+ * game and a script call it by its place ("way:3"): the node's id can hold what
+ * somebody named a record, and a guest has another one.
+ */
+function handleUse(id: string, { node, name, note }: EffectHandle, startsOff: boolean): Usable {
   const on = { name: "On", action: "Turn on", values: { [node]: true } };
   const off = { name: "Off", action: "Turn off", values: { [node]: false } };
   return {
-    id: node, name: note ? `${name}, ${note}` : name, trigger: "use", seconds: 0, states: startsOff ? [off, on] : [on, off],
+    id, name: note ? `${name}, ${note}` : name, trigger: "use", seconds: 0, states: startsOff ? [off, on] : [on, off],
     turns: { off: "Off" }, aim: { missMm: MISS_MM }, mover: STILL_MOVER, works: { node, startsOff },
   };
 }
@@ -60,7 +68,17 @@ interface Linked {
 }
 
 const FOLLOWS = "use.follows|";
+const DRAWN = "drawn.off|";
 const fromAddOn = (piece: string) => !piece.startsWith(FOLLOWS);
+
+/** Something stated anew, for whoever passes it on to people who don't have the whole model (play/answers.ts). */
+export interface StatedAnew {
+  readonly piece: string;
+  /** Null: nothing any more. */
+  readonly read: EffectRead | null;
+  /** What the elements themselves say, whoever has all of these. Absent: an add-on said it. */
+  readonly by?: readonly string[];
+}
 
 /** An edit that isn't read to its end. */
 interface Edit {
@@ -106,6 +124,13 @@ export class EffectIndex implements Reading {
   private touched = new Set<string>();
   /** Elements whose uses differ since `takeLinked`. */
   private relinked = new Set<string>();
+  /** Pieces stated since `takeStated`, when somebody asks for them. */
+  private readonly anew: Set<string> | null;
+
+  /** `tells`: whether what it reads is passed on (`takeStated`). */
+  constructor(tells = false) {
+    this.anew = tells ? new Set() : null;
+  }
 
   /** Read all there is to read. What it did to the graph; null when nothing changed there. */
   read(elements: Elements, uses: UsableIndex): EffectEdit | null {
@@ -117,7 +142,8 @@ export class EffectIndex implements Reading {
 
   /** The model as it is now. Call it with its add-ons in force, after `uses` has read the same. `step` does the work. */
   change(elements: Elements, uses: UsableIndex): void {
-    const rows = activePackSet().items(EFFECT_SOURCE_POINT);
+    // Somebody else's copy of a building brings the answers its server worked out.
+    const rows = answersHere(elements) ? [SENT_EFFECTS] : activePackSet().items(EFFECT_SOURCE_POINT);
     const again = uses.takeAsked();
     const before = this.elements;
     this.asked = 0;
@@ -176,6 +202,27 @@ export class EffectIndex implements Reading {
     const { relinked } = this;
     if (relinked.size > 0) this.relinked = new Set();
     return relinked;
+  }
+
+  /** How many answers of add-ons there are to ask for again. */
+  get waiting(): number {
+    return this.sources.reduce((sum, source) => sum + source.waiting, 0);
+  }
+
+  /** What is stated anew since this was last called. */
+  takeStated(): StatedAnew[] {
+    const told = [...(this.anew ?? [])].map((piece): StatedAnew => {
+      if (piece.startsWith(DRAWN)) {
+        const id = piece.slice(DRAWN.length), off = this.graph.drawnOffAt(id);
+        return { piece, read: off.length > 0 ? { off } : null, by: [id] };
+      }
+      const read = this.graph.stated(piece) ?? null;
+      if (fromAddOn(piece)) return { piece, read };
+      const id = piece.slice(FOLLOWS.length), target = this.targets.get(id);
+      return { piece, read, by: [id, ...(target === undefined ? [] : targetIds(target))] };
+    });
+    this.anew?.clear();
+    return told;
   }
 
   private next(): boolean {
@@ -270,6 +317,7 @@ export class EffectIndex implements Reading {
       this.touched.add(elementId);
     }
     this.graph.state(piece, read);
+    this.anew?.add(piece);
     for (const { node, elementId } of read?.handles ?? []) {
       this.handledAt.add(node, elementId);
       this.touched.add(elementId);
@@ -321,7 +369,7 @@ export class EffectIndex implements Reading {
       if (!held) return;
       this.linked.delete(id);
       uses.link(id, null);
-      this.graph.draw(id, []);
+      this.draw(id, []);
       this.relinked.add(id);
       return;
     }
@@ -338,13 +386,21 @@ export class EffectIndex implements Reading {
       if (!same(before, entry.uses)) this.relinked.add(id);
     }
     const part = playable(el, elements, entry.uses);
-    this.graph.draw(id, entry.uses.flatMap((use) => (use.works && !isOnAt(part, use, startOf(part, use)) ? [use.works.node] : [])));
+    this.draw(id, entry.uses.flatMap((use) => (use.works && !isOnAt(part, use, startOf(part, use)) ? [use.works.node] : [])));
+  }
+
+  private draw(id: string, off: readonly string[]): void {
+    if (this.graph.draw(id, off)) this.anew?.add(`${DRAWN}${id}`);
   }
 }
 
 /** `held` is what this element had before: one that comes out the same stays the very same, so whoever threw it finds it as they left it. */
 function withHandles(own: readonly Usable[], handles: readonly EffectHandle[], startsOff: ReadonlySet<string>, held: Linked | undefined): readonly Usable[] {
   const uses = [...own];
+  const places = new Map<string, number>();
+  for (const handle of handles) places.set(placeOf(handle), (places.get(placeOf(handle)) ?? 0) + 1);
+  /** Two in one place are told apart by what they work. */
+  const idOf = (handle: EffectHandle) => (places.get(placeOf(handle)) === 1 ? placeOf(handle) : `${placeOf(handle)}:${sentNode(handle.node).slice(-8)}`);
   for (const handle of handles) {
     const off = startsOff.has(handle.node);
     // One use works one handle. A second handle for the same use gets a plain one of its own.
@@ -352,7 +408,7 @@ function withHandles(own: readonly Usable[], handles: readonly EffectHandle[], s
     const use = own[at];
     // Followed, though its type says nothing about off: its first state is.
     const first = handle.use !== undefined && !use?.turns ? use?.states?.[0]?.name : undefined;
-    const made = use ? { ...use, ...(first !== undefined ? { turns: { off: first } } : {}), works: { node: handle.node, startsOff: off } } : handleUse(handle, off);
+    const made = use ? { ...use, ...(first !== undefined ? { turns: { off: first } } : {}), works: { node: handle.node, startsOff: off } } : handleUse(idOf(handle), handle, off);
     const before = held?.uses.find((u, i) => u.id === made.id && u.works?.node === handle.node && u.works.startsOff === off && u.name === made.name && held.own[i] === use);
     if (use) uses[at] = before ?? made;
     else uses.push(before ?? made);
@@ -390,9 +446,14 @@ function readFollow(id: string, target: string, elements: Elements, index: Usabl
     return use && (use.states ?? use.level) ? byUse(use) : by(runningNode(from));
   }
   const position = /^\d+$/.test(which) ? Number(which) : undefined;
-  const handle = all.find((h) => (position !== undefined && h.positions?.includes(position)) || h.use === which || h.node === which);
+  const handle = all.find((h) => (position !== undefined && h.positions?.includes(position)) || h.use === which);
   if (handle) return by(handle.node);
   const use = own.find((u) => u.id === which || (position !== undefined && u.turns?.position === position));
+  // Followers can be read before the handles are joined. Use the same ids as the walk, even for two handles in one place.
+  if (!use && all.length > 0 && !leftAlone(elements[asElementId(from)], elements)) {
+    const linked = withHandles(own, all, new Set(), undefined).find((u) => u.id === which);
+    if (linked?.works) return by(linked.works.node);
+  }
   return use ? byUse(use) : { unstated: [`${called(id)} follows "${which}" on ${called(from)}, which has nothing by that name or number.`] };
 }
 

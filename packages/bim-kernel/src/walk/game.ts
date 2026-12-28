@@ -1,6 +1,7 @@
 import { WALK_STATE_MAX_BYTES, WALK_STATE_MAX_ENTRIES, walkStateSize } from "./round";
 import { z } from "zod";
 import { isRegistryIdShape } from "../ids";
+import { walkCarriesSchema, walkCarryLoadShape, type WalkCarries, type WalkCarryLoad } from "./carry";
 import { walkHearingSchema, type WalkHearing } from "./hearing";
 import { walkLabelSchema, walkPointSchema, walkRadiusSchema } from "./place";
 import {
@@ -34,6 +35,10 @@ export const WALK_GAME_MAX_ROLES = 64;
 export const WALK_ROLE_MAX_PEOPLE = 32;
 export const WALK_GAME_MAX_OBJECTIVES = 64;
 export const WALK_GAME_MAX_RULES = 128;
+/** Room for what is in the way and why it couldn't be read. */
+export const WALK_STOP_SAY_MAX_CHARS = 400;
+/** How many things in the way a stop names. `elementsMore` counts the others. */
+export const WALK_STOP_MAX_ELEMENTS = 16;
 export const WALK_GAME_MAX_BINDINGS = 128;
 /** The whole game as JSON. Bounds the fields a newer release added, which are kept unread. */
 export const WALK_GAME_MAX_CHARS = 200_000;
@@ -121,6 +126,35 @@ export type WalkActivity =
   | { readonly kind: "drop"; readonly place?: string }
   | WalkDo;
 
+/**
+ * An NPC that goes after people. Whenever it sees one it leaves what it was
+ * doing and goes straight at them, on or off its aisles. When it loses them
+ * it goes to where it last saw them, looks about, and goes back to what it
+ * was doing. What counts as caught is a rule's to say (`near`).
+ */
+export interface WalkChase {
+  /** Whom. Absent: every role people can play. */
+  readonly roles?: readonly string[];
+  /** How far it sees. Default `DEFAULT_WALK_SEES_MM`. */
+  readonly seesMm?: number;
+  /** How near it comes. Default `DEFAULT_WALK_CHASE_NEAR_MM`. */
+  readonly nearMm?: number;
+  /** Its pace while it is after someone. Default: the role's own. */
+  readonly speedMmPerSec?: number;
+  /** How long it looks about before it gives up. Default `DEFAULT_WALK_LOOK_SECONDS`. */
+  readonly lookSeconds?: number;
+  /** Places it never goes into. It goes round them by the aisles, and leaves whoever is in one alone. */
+  readonly avoids?: readonly string[];
+  /** It goes after someone only while these hold of them. */
+  readonly if?: readonly WalkIf[];
+}
+
+/** Somewhere nobody outside it can see the people in it, while everything in `if` holds. */
+export interface WalkHide {
+  readonly place: string;
+  readonly if?: readonly WalkIf[];
+}
+
 export interface WalkRole {
   readonly id: string;
   readonly name: string;
@@ -134,10 +168,14 @@ export interface WalkRole {
   /** How many people can play it at once. They share its objectives. Default 1. */
   readonly many?: number;
   readonly does?: readonly WalkActivity[];
+  /** Whom it goes after while an NPC plays it. */
+  readonly chases?: WalkChase;
+  /** Not in the game until a rule moves it in (`move`). Only for a role that is always an NPC. */
+  readonly away?: boolean;
 }
 
-/** Something people pick up and carry. */
-export interface WalkItem {
+/** Something people pick up and carry. What it weighs and how many hands it takes count only in a game that says how much people carry. */
+export interface WalkItem extends WalkCarryLoad {
   readonly part: string;
   readonly name: string;
   /** Where it is reached from. Default: where it stands. */
@@ -193,6 +231,47 @@ export interface WalkLock {
   readonly say?: string;
 }
 
+/**
+ * Something the design keeps people from doing, measured before anyone
+ * plays. Whoever tries it finds it, reads `say`, and can't do it. The end of
+ * a play lists every one, with what is in the way.
+ */
+export interface WalkStop {
+  readonly id: string;
+  readonly part: string;
+  /**
+   * What about the part can't be used. Absent: it can't be picked up, or
+   * stood where it should. Something light enough to carry stays where it is
+   * when `objectives` names one that brings it. When it names none, people
+   * can carry it off, and find out where they stand it.
+   */
+  readonly interaction?: string;
+  /** One sentence, with the measurements in it. */
+  readonly say: string;
+  /** What is in the way, by element id. */
+  readonly elementIds?: readonly string[];
+  /** How many more are in the way than `elementIds` names. */
+  readonly elementsMore?: number;
+  readonly needsMm?: number;
+  readonly hasMm?: number;
+  /**
+   * Objectives that can't be done because of it, once someone has found it.
+   * Those after them can't either. Another open objective that uses the same
+   * thing, and that no stop names, still can: they open it from the other
+   * side. Absent or empty: it stops everyone.
+   */
+  readonly objectives?: readonly string[];
+  /** False: nobody could measure it, and `say` says why. It stops no one, and counts neither as passed nor as failed. */
+  readonly checked?: boolean;
+}
+
+/** One of several ways to win: the game is won when everything on one of them is done. */
+export interface WalkWay {
+  readonly id: string;
+  readonly label: string;
+  readonly objectives: readonly string[];
+}
+
 /** When any of `when` happens and all of `if` hold, do each of `do` in order. */
 export interface WalkRule {
   readonly id: string;
@@ -223,10 +302,16 @@ export interface WalkGame {
   /** A role nobody takes is played by an NPC. */
   readonly roles: readonly WalkRole[];
   readonly items?: readonly WalkItem[];
-  /** When all are done the game is won. */
+  /** How much one person carries at once. Absent: one item, whatever it is. */
+  readonly carries?: WalkCarries;
+  /** When all are done the game is won, or all of one of `ways`. */
   readonly objectives?: readonly WalkGameObjective[];
+  /** The game is lost when each way has something on it that `stops` keep from being done, and nothing else is left to try. */
+  readonly ways?: readonly WalkWay[];
+  readonly stops?: readonly WalkStop[];
   readonly penalties?: readonly WalkGamePenalty[];
   readonly locks?: readonly WalkLock[];
+  readonly hides?: readonly WalkHide[];
   readonly rules?: readonly WalkRule[];
 }
 
@@ -318,11 +403,29 @@ const walkGameShape: z.ZodType<WalkGame> = z.looseObject({
     npc: z.boolean().optional(),
     many: z.number().int().min(1).max(WALK_ROLE_MAX_PEOPLE).optional(),
     does: z.array(activitySchema).max(16).readonly().optional(),
+    chases: z.looseObject({
+      roles: z.array(name).min(1).max(WALK_GAME_MAX_ROLES).readonly().optional(),
+      seesMm: z.number().finite().min(500).max(50_000).optional(),
+      nearMm: z.number().finite().min(200).max(20_000).optional(),
+      speedMmPerSec: z.number().finite().min(100).max(8000).optional(),
+      lookSeconds: z.number().finite().min(0).max(600).optional(),
+      avoids: z.array(name).max(16).readonly().optional(),
+      if: conditions.optional(),
+    }).optional(),
+    away: z.boolean().optional(),
   })).min(1).max(WALK_GAME_MAX_ROLES).readonly(),
-  items: z.array(z.looseObject({ part: name, name: walkLabelSchema, at: name.optional(), team: z.boolean().optional() })).max(32).readonly().optional(),
+  items: z.array(z.looseObject({ part: name, name: walkLabelSchema, at: name.optional(), team: z.boolean().optional(), ...walkCarryLoadShape })).max(32).readonly().optional(),
+  carries: walkCarriesSchema.optional(),
   objectives: z.array(walkGameObjectiveSchema).max(WALK_GAME_MAX_OBJECTIVES).readonly().optional(),
   penalties: z.array(z.looseObject({ id: name, label: walkLabelSchema, points, role: name.optional(), when: whens, if: conditions.optional() })).max(32).readonly().optional(),
   locks: z.array(z.looseObject({ part: name, interaction: walkUseSchema.optional(), if: conditions, say: z.string().trim().min(1).max(200).optional() })).max(32).readonly().optional(),
+  ways: z.array(z.looseObject({ id: name, label: walkLabelSchema, objectives: z.array(name).min(1).max(WALK_GAME_MAX_OBJECTIVES).readonly() })).max(8).readonly().optional(),
+  stops: z.array(z.looseObject({
+    id: name, part: name, interaction: walkUseSchema.optional(), say: z.string().trim().min(1).max(WALK_STOP_SAY_MAX_CHARS),
+    elementIds: z.array(elementId).max(WALK_STOP_MAX_ELEMENTS).readonly().optional(), elementsMore: z.number().int().min(1).optional(), needsMm: z.number().finite().min(0).max(1e6).optional(), hasMm: z.number().finite().min(0).max(1e6).optional(),
+    objectives: z.array(name).max(WALK_GAME_MAX_OBJECTIVES).readonly().optional(), checked: z.boolean().optional(),
+  })).max(64).readonly().optional(),
+  hides: z.array(z.looseObject({ place: name, if: conditions.optional() })).max(32).readonly().optional(),
   rules: z.array(z.looseObject({
     id: name, when: whens, if: conditions.optional(), do: z.array(walkDoSchema).min(1).max(8).readonly(),
     afterSeconds: z.number().finite().min(0.1).max(WALK_GAME_MAX_SECONDS).optional(),
@@ -364,13 +467,30 @@ interface HoldsWords {
 
 /** Every word a game uses, and where it stands. */
 function* wordsOf(game: WalkGame): Generator<{ readonly use: WalkWordUse; readonly word: WalkWhen | WalkIf | WalkDo; readonly path: Path }> {
-  const lists: Readonly<Record<string, readonly HoldsWords[]>> = { objectives: (game.objectives ?? []).map((o) => (isKnownObjective(o) && o.kind === "event" ? { when: o.when, if: o.if } : {})), penalties: game.penalties ?? [], locks: game.locks ?? [], rules: game.rules ?? [] };
+  const lists: Readonly<Record<string, readonly HoldsWords[]>> = { objectives: (game.objectives ?? []).map((o) => (isKnownObjective(o) && o.kind === "event" ? { when: o.when, if: o.if } : {})), penalties: game.penalties ?? [], locks: game.locks ?? [], hides: game.hides ?? [], rules: game.rules ?? [] };
   for (const [list, holders] of Object.entries(lists)) {
     for (const [i, holder] of holders.entries()) {
       for (const use of ["when", "if", "do"] as const) for (const [n, word] of (holder[use] ?? []).entries()) yield { use, word, path: [list, i, use, n] };
     }
   }
-  for (const [i, r] of game.roles.entries()) for (const [n, b] of (r.does ?? []).entries()) if (!isWalkMove(b)) yield { use: "do", word: b, path: ["roles", i, "does", n] };
+  for (const [i, r] of game.roles.entries()) {
+    for (const [n, b] of (r.does ?? []).entries()) if (!isWalkMove(b)) yield { use: "do", word: b, path: ["roles", i, "does", n] };
+    for (const [n, word] of (r.chases?.if ?? []).entries()) yield { use: "if", word, path: ["roles", i, "chases", "if", n] };
+  }
+}
+
+/** Whether a game can startle whoever plays it, so a host offers a gentle setting: it asks for one, changes the light, or puts someone right in front of them. */
+export function walkGameStartles(game: WalkGame): boolean {
+  for (const { use, word } of wordsOf(game)) if ((use === "if" && word.kind === "gentle") || (use === "do" && (word.kind === "look" || (word.kind === "move" && "before" in word && word.before !== undefined)))) return true;
+  return false;
+}
+
+/** Whether doing this only changes what people see and hear, so it can be for some of them: words, sounds, light, and an NPC that comes from nowhere and is after nobody. */
+export function walkOnlyShows(act: WalkDo, game: WalkGame): boolean {
+  if (!isKnownWord("do", act)) return true;
+  if (act.kind === "say" || act.kind === "sound" || act.kind === "look") return true;
+  const role = act.kind === "move" ? game.roles.find((r) => r.id === act.role) : undefined;
+  return role?.away === true && role.chases === undefined;
 }
 
 /** What a saved game gets wrong, in words, each with where it is: names it uses and never lists, and things listed twice. */
@@ -418,6 +538,12 @@ export function walkGameProblems(game: WalkGame): readonly WalkGameProblem[] {
   const items = new Set((game.items ?? []).map((i) => i.part));
   game.roles.forEach((r, i) => {
     uses("place", r.start, ["roles", i, "start"]);
+    r.chases?.roles?.forEach((who, n) => {
+      uses("role", who, ["roles", i, "chases", "roles", n]);
+      if (who === r.id) out.push({ path: ["roles", i, "chases", "roles", n], message: `"${who}" can't chase itself` });
+    });
+    r.chases?.avoids?.forEach((place, n) => uses("place", place, ["roles", i, "chases", "avoids", n]));
+    if (r.away && r.npc !== true) out.push({ path: ["roles", i, "away"], message: "only a role with npc: true can start away: a person has to be somewhere" });
     if (r.npc && r.many !== undefined) out.push({ path: ["roles", i, "many"], message: `"${r.id}" is always an NPC, so nobody can play it. Leave out npc or many` });
     (r.does ?? []).forEach((b, n) => {
       if (!isWalkMove(b)) return;
@@ -448,6 +574,14 @@ export function walkGameProblems(game: WalkGame): readonly WalkGameProblem[] {
   });
   (game.penalties ?? []).forEach((p, i) => uses("role", p.role, ["penalties", i, "role"]));
   (game.locks ?? []).forEach((l, i) => uses("part", l.part, ["locks", i, "part"]));
+  twice("ways", "id", (game.ways ?? []).map((w) => w.id));
+  twice("stops", "id", (game.stops ?? []).map((s) => s.id));
+  (game.ways ?? []).forEach((w, i) => w.objectives.forEach((o, n) => uses("objective", o, ["ways", i, "objectives", n])));
+  (game.stops ?? []).forEach((s, i) => {
+    uses("part", s.part, ["stops", i, "part"]);
+    (s.objectives ?? []).forEach((o, n) => uses("objective", o, ["stops", i, "objectives", n]));
+  });
+  (game.hides ?? []).forEach((h, i) => uses("place", h.place, ["hides", i, "place"]));
 
   for (const { use, word, path } of wordsOf(game)) {
     if (!isKnownWord(use, word)) continue;
@@ -460,9 +594,25 @@ export function walkGameProblems(game: WalkGame): readonly WalkGameProblem[] {
       if (word.atLeast === undefined && word.atMost === undefined) out.push({ path, message: "say atLeast, atMost or both" });
       else if ((word.atLeast ?? -Infinity) > (word.atMost ?? Infinity)) out.push({ path, message: "atLeast is above atMost" });
     }
+    if (word.kind === "near") {
+      uses("role", word.other, [...path, "other"]);
+      if (word.role === word.other && (game.roles.find((r) => r.id === word.other)?.many ?? 1) === 1) out.push({ path: [...path, "other"], message: `"${word.other}" is always near itself` });
+    }
+    if (word.kind === "move") {
+      uses("role", word.before, [...path, "before"]);
+      if ((word.place === undefined) === (word.before === undefined)) out.push({ path, message: "say place or before" });
+    }
+    if (word.kind === "away" && known.role.has(word.role) && game.roles.find((r) => r.id === word.role)?.npc !== true) out.push({ path: [...path, "role"], message: `"${word.role}" can be played by a person, who can't be taken away. Give the role npc: true` });
+    if (word.kind === "gentle" && path[0] !== "rules") out.push({ path, message: "only a rule can ask this: everyone plays the same round, and each person chooses for themselves" });
     if (word.kind === "count" && (word.by === undefined) === (word.to === undefined)) out.push({ path, message: "say by or to" });
     if (word.kind === "timer" && word.every && word.seconds < WALK_TIMER_MIN_SECONDS) out.push({ path: [...path, "seconds"], message: "a timer that repeats waits at least 1 second" });
   }
+  (game.rules ?? []).forEach((rule, i) => {
+    if (!(rule.if ?? []).some((cond) => cond.kind === "gentle")) return;
+    rule.do.forEach((act, n) => {
+      if (!walkOnlyShows(act, game)) out.push({ path: ["rules", i, "do", n], message: `a rule that asks "gentle" can only say, sound, look, or move an NPC that starts away and chases nobody: everyone plays the same round, so one person's choice can't change it. Put this in a rule of its own` });
+    });
+  });
   // Everyone in a round holds all of it, so it has to be small enough to send.
   const size = walkStateSize(game);
   if (size.bytes > WALK_STATE_MAX_BYTES || size.entries > WALK_STATE_MAX_ENTRIES) {

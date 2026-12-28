@@ -364,6 +364,8 @@ describe("typicals", () => {
     expect(assemblies.map((a) => (a.args[7]?.kind === "string" ? a.args[7].value : "")).sort()).toEqual(["001", "002", "003"]);
     expect(ofType(file, "IFCELEMENTASSEMBLYTYPE")).toHaveLength(1);
     expect(r.report.counts.assemblies).toBe(3);
+    expect(r.report.byEntity.IfcElementAssembly).toBe(assemblies.length);
+    expect(r.report.counts.elements).toBe(exportIfc(opts()).report.counts.elements + 1);
     const wall = ofType(file, "IFCWALL").find((w) => r.report.globalIds["wall-unit"] === (w.args[0]?.kind === "string" ? w.args[0].value : ""));
     const original = assemblies.find((a) => a.args[7]?.kind === "string" && a.args[7].value === "001");
     const agg = ofType(file, "IFCRELAGGREGATES").find((x) => x.args[4]?.kind === "ref" && x.args[4].id === original?.id);

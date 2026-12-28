@@ -439,7 +439,8 @@ export function checkCircuitVenting(model: Pick<ModelState, "elements">, rulesOv
       }
     }
 
-    if (branchSegs.length === 0) continue;
+    const [anchor] = branchSegs;
+    if (!anchor) continue;
     const fixtures = [...fixtureParts.values()];
     // Also discover any vent segments tapping a fixture's vent connector or starting directly on this horizontal branch.
     const ventEnds = ventEndsOf(els);
@@ -451,7 +452,7 @@ export function checkCircuitVenting(model: Pick<ModelState, "elements">, rulesOv
       const seg = ventEnds.segs[at] as RunSegment;
       if (!ventSegs.has(seg.id)) ventSegs.set(seg.id, seg);
     }
-    const sys = systemOf(els, branchSegs[0]!.systemId);
+    const sys = systemOf(els, anchor.systemId);
     const taggedCircuit =
       (sys ? /\bcircuit[- ]?vent/i.test(sys.name) : false) ||
       fixtures.some((p) => partVentMethod(els, p) === "circuit") ||
@@ -465,7 +466,6 @@ export function checkCircuitVenting(model: Pick<ModelState, "elements">, rulesOv
     const isCircuitBranch = taggedCircuit || (unventedFixtures.length >= 3 && ventSegs.size >= 1);
     if (!isCircuitBranch) continue;
 
-    const anchor = branchSegs[0]!;
     const branchMaxIn = Math.max(...branchSegs.map((s) => nominalInOf(s.size)));
     const fixtureCount = taggedCircuit ? Math.max(fixtures.length, unventedFixtures.length) : unventedFixtures.length;
 
@@ -979,20 +979,22 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
     // Collect contiguous vertical stack segments
     const { ids: localStack, segs: stackSegs } = verticalDrainStack(els, seed.id);
     for (const s of stackSegs) visitedStack.add(s.id);
-    if (stackSegs.length === 0) continue;
+    const [anchor] = stackSegs;
+    if (!anchor) continue;
     if (isFixtureTail(els, localStack, stackSegs)) continue;
 
     // Only fixtures whose flow passes through the stack (their branches join it above its foot) count toward its
     // fixture units and levels.
     const upstream = fixturesDrainingIntoStack(els, localStack, stackSegs);
     const stackVentSegs = stackVentsOf(els, localStack, stackSegs);
-    const sys = systemOf(els, stackSegs[0]!.systemId);
+    const sys = systemOf(els, anchor.systemId);
     let explicitStackVent = Boolean(sys && STACK_VENT_NAME_RE.test(sys.name)) ||
       [...stackVentSegs.values()].some((vs) => STACK_VENT_NAME_RE.test(systemOf(els, vs.systemId)?.name ?? "") || STACK_VENT_NAME_RE.test(segmentLabelOf(vs)));
     // One such fixture makes the vertical drain that fixture's own drain, however many segments lie between them
     // (#1147), unless the stack is marked stack-vented: its system, its vent continuation, or the fixture says so.
-    if (upstream.size === 1 && !explicitStackVent) {
-      const only = els[[...upstream.keys()][0]!];
+    const [onlyId] = upstream.keys();
+    if (upstream.size === 1 && onlyId !== undefined && !explicitStackVent) {
+      const only = els[onlyId];
       if (only?.kind !== "part" || partVentMethod(els, only) !== "stack") continue;
     }
 
@@ -1012,7 +1014,6 @@ export function checkStackVenting(model: Pick<ModelState, "elements">, rulesOver
     // Evidence of stack venting: an explicit mark, two or more fixtures with no other vent, or one such fixture on a stack that goes on up as a vent.
     if (!explicitStackVent && fixtures.length < 2 && !(fixtures.length === 1 && stackVentSegs.size > 0)) continue;
 
-    const anchor = stackSegs[0]!;
     const stackMaxIn = Math.max(...stackSegs.map((s) => nominalInOf(s.size)));
     const distinctLevels = new Set<string>(fixtures.map((f) => f.levelId));
 

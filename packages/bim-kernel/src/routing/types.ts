@@ -24,7 +24,8 @@ export interface RunPoint {
   readonly z: number;
 }
 
-export const RUN_DOMAINS = ["duct", "pipe", "conduit", "profile"] as const;
+export const AIR_RUN_DOMAIN = "duct";
+export const RUN_DOMAINS = [AIR_RUN_DOMAIN, "pipe", "conduit", "profile"] as const;
 export type RunDomain = (typeof RUN_DOMAINS)[number];
 export const ROUTING_PROFILE_FEATURE = "routing:profile_paths";
 
@@ -256,6 +257,8 @@ export interface RunFitting extends RunElementBase {
   /** Authored: the library family (`FITTING_FAMILIES`) and its parameters. Absent on runs routed before families: the system's default applies. */
   readonly family?: string;
   readonly params?: Readonly<Record<string, number | string>>;
+  /** Measured distance from the trunk face to the straight branch for a tap without a named family. */
+  readonly tapDepthMm?: number;
   /** Authored: an engineer's own loss coefficient, which wins over every source. */
   readonly coefficientOverride?: CoefficientOverride;
   /** Authored, duct and pipe: set with the segments it joins (routing and insulation edits write both). */

@@ -1,4 +1,4 @@
-import { walkKeyAction, WALKING_HINT } from '../src/editor/walk-keys'
+import { arrowsBelongTo, nudgeKeyAction, walkKeyAction, WALKING_HINT } from '../src/editor/walk-keys'
 
 function press(code: string, key = '', modifiers: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean }> = {}) {
   return { code, key, metaKey: false, ctrlKey: false, altKey: false, ...modifiers }
@@ -48,5 +48,36 @@ describe('the walk keys on the Building Model surface', () => {
     expect(WALKING_HINT).toContain('E and Q')
     expect(WALKING_HINT).toContain('right-button + scroll')
     expect(WALKING_HINT).toContain('Esc stops')
+  })
+})
+
+describe('the arrow keys in the 3D view', () => {
+  const key = (code: string, repeat = false) => ({ code, repeat })
+  const now = { walking: false, selected: false, nudging: false }
+
+  it('nudge what is selected, and mean nothing without a walk or a selection', () => {
+    expect(nudgeKeyAction(key('ArrowLeft'), now)).toBeNull()
+    expect(nudgeKeyAction(key('ArrowLeft'), { ...now, selected: true })).toBe('nudge')
+    expect(nudgeKeyAction(key('ArrowLeft', true), { ...now, selected: true, nudging: true })).toBe('nudge')
+    expect(nudgeKeyAction(key('PageUp'), now)).toBeNull()
+    // A panel goes on scrolling while the key is held.
+    expect(nudgeKeyAction(key('PageDown', true), now)).toBeNull()
+    expect(nudgeKeyAction(key('PageUp'), { ...now, selected: true })).toBe('nudge')
+  })
+
+  it('never move what is selected during a walk, nor when still held after it', () => {
+    for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
+      expect(nudgeKeyAction(key(code), { walking: true, selected: true, nudging: false })).toBe('look')
+      expect(nudgeKeyAction(key(code, true), { ...now, selected: true })).toBe('hold')
+    }
+    expect(nudgeKeyAction(key('PageUp'), { walking: true, selected: true, nudging: false })).toBe('hold')
+  })
+
+  it('stay with a list, slider or dialog that has the focus', () => {
+    document.body.innerHTML = '<div role="listbox"><i id="in"></i></div><button id="out"></button>'
+    expect(arrowsBelongTo(document.getElementById('in'))).toBe(true)
+    expect(arrowsBelongTo(document.getElementById('out'))).toBe(false)
+    expect(arrowsBelongTo(document.body)).toBe(false)
+    document.body.innerHTML = ''
   })
 })

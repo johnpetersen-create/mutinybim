@@ -28,7 +28,7 @@ describe("reference finds the wall top short of the structure above", () => {
 
   it("lists the rule with both limits as parameters", () => {
     const [rule] = listCheckRules({ elements: {} }, { ids: ["wall-top-structure-gap"] });
-    expect(rule).toMatchObject({ severity: "warning", pack: "coordination", rulesets: ["default", "coordination", "issue"] });
+    expect(rule).toMatchObject({ severity: "warning", pack: "coordination", rulesets: ["default", "coordination", "issue", "constructability"] });
     expect(rule?.parameters.map((p) => [p.name, p.default, p.unit])).toEqual([["min_gap_in", 0.5, "in"], ["max_gap_in", 24, "in"]]);
   });
 });

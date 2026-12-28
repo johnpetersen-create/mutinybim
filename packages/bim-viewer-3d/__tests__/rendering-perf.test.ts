@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 import * as THREE from "three";
 import {
+  asElementId,
   BUILTIN_LIBRARY_VERSION,
   DEFAULT_SETTINGS,
   MATERIAL_EXTERIOR_ID_KEY,
@@ -193,6 +194,28 @@ describe("Realistic rendering & Game Walk performance / GPU safety gates", () =>
       mat?.dispose();
       HTMLCanvasElement.prototype.getContext = origGetContext;
     }
+  });
+
+  it.each(["room", "space"] as const)("refreshes both wall finishes when a %s moves across it or is removed", kind => {
+    withPackSet(PackSet.create([PERF_MATERIAL_PACK]), () => {
+      const base = buildMultiFaceCampusModel(1, 1);
+      const { "room-0": room, ...other } = base.elements;
+      if (room?.kind !== "room") throw new Error("expected campus room");
+      const surface = (shift: number) => {
+        const outline = room.outline.map(p => ({ ...p, y: p.y + shift }));
+        const footprint: BimElement = kind === "room" ? { ...room, outline } : {
+          id: room.id, kind: "space", version: 1, authoredRev: {}, number: "1", name: "Test",
+          levelId: asElementId("L1"), bounds: { kind: "outline", outline }, origin: { kind: "drawn" },
+        };
+        return { ...base, elements: { ...other, [room.id]: footprint } };
+      };
+      const faces = (m: ModelState) => modelSolids(m).filter(s => s.group === "wall")
+        .sort((a, b) => a.center[2] - b.center[2]).map(s => s.materialId);
+      const initial = faces(surface(0));
+      expect(initial).toEqual(["perf.plaster", "perf.cedar"]);
+      expect(faces(surface(-9000))).toEqual(["perf.cedar", "perf.plaster"]);
+      expect(faces({ ...base, elements: other })).toEqual(initial);
+    });
   });
 
   it("extracts multi-face walls in O(N + W) linear time (no O(W * N) room/space scan blowup)", () => {

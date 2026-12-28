@@ -94,6 +94,14 @@ describe("outside-building: free facade parts bearing on a wall's outside face",
     expect(findingsOf(off, "eb-3").filter((f) => f.startsWith("outside-building"))).toEqual([expect.stringMatching(/^outside-building: EB-3 is outside the modeled footprint/)]);
   });
 
+  it("a diffuser, a ceiling light or a box that goes above a ceiling, against the face, landed outside: a facade carries none of them", () => {
+    for (const made of [{ category: "air_terminal" }, { category: "lighting_fixture", hosting: "ceiling" }, { hosting: "ceiling_space" }] as const) {
+      const m = building();
+      onSouth(m, "sd-1", { ...freeType("Diffuser", [[[0, 300, 50], [600, 600, 100]]]), ...made }, LENGTH / 2, 0, 2600);
+      expect(findingsOf(m, "sd-1").filter((f) => f.startsWith("outside-building"))).toHaveLength(1);
+    }
+  });
+
   it("25 mm off the face, past the 1/2 in. tolerance, it bears on nothing: outside the building, and too close to the wall", () => {
     const m = building();
     onSouth(m, "eb-7", BRACKET_ROW, LENGTH / 2, 25, 2600);

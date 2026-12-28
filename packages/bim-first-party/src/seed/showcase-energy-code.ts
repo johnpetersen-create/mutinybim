@@ -3,6 +3,7 @@ import type { Command, ModelState, ParamValue, PartTypeDefinition } from "@permi
 import type { EnergyCodeCheckDetail, EnergyCodeTable } from "@permitzip/bim-pack-mechanical";
 import { ENERGY_CODE_INPUT_DEFS, ENERGY_CODE_PARAMS as P } from "@permitzip/bim-pack-thermal";
 import { builtinCalcRegistry, type ProvisionSetInput } from "@permitzip/bim-calc";
+import { SEQUENCE_UNIT } from "./showcase-sequence";
 
 /**
  * M-313: rooftop units checked against the project's energy code of record
@@ -121,33 +122,65 @@ export function localChangesTable(model: ModelState): EnergyCodeTable {
   };
 }
 
+const capitalRow = (c: { readonly requirement: string; readonly provided: string }): string => (c.requirement === "required" ? { yes: "Provided", no: "NOT PROVIDED" }[c.provided] ?? "NOT CONFIRMED" : capital(c.requirement));
+
+/**
+ * RTU-81's economizer high limits against the code of record: as it stands,
+ * with the dry bulb limit on its damper and the enthalpy limit in its sequence
+ * of operation, and on a copy whose own data states another enthalpy limit.
+ */
+export function sequenceLimitsTable(model: ModelState): EnergyCodeTable {
+  const unit = model.elements[SEQUENCE_UNIT];
+  if (unit?.kind !== "part") throw new Error("Showcase M-313: RTU-81 is missing");
+  const differing: ModelState = { ...model, elements: { ...model.elements, [unit.id]: { ...unit, values: { ...unit.values, [P.economizerHighLimitBtuLb]: 26 } } } };
+  const row = (of: string, m: ModelState): Record<string, string> => {
+    const c = showcaseEnergyCode(m, { units: [unit.id] }).units[0]?.checks.find((x) => x.id === "economizer_high_limit");
+    if (!c) throw new Error("Showcase M-313: the code has no high-limit rule");
+    return { of, status: capitalRow(c), why: c.provided === "yes" ? c.input : c.reason.slice(c.reason.indexOf("Its sequence")) };
+  };
+  return {
+    name: "RTU-81 economizer high limits, unit data and sequence",
+    columns: [
+      { key: "of", label: "UNIT", widthMm: 62 },
+      { key: "status", label: "HIGH-LIMIT SHUTOFF", widthMm: 48 },
+      { key: "why", label: "VALUES READ, OR WHAT IS NEEDED", widthMm: 170 },
+    ],
+    rows: [row(`${unit.mark}, as modeled`, model), row(`${unit.mark}, if its own data said 26 Btu/lb`, differing)],
+    footerNotes: ["The dry bulb limit is on the unit's damper and the enthalpy limit in its sequence of operation (BA-201). The second row is a copy, not saved. Values are made up."],
+  };
+}
+
+const tableCommands = (key: string, t: EnergyCodeTable, center: { readonly x: number; readonly y: number }): readonly Command[] => [
+  {
+    type: "create_view", viewId: `view-m313-${key}`, name: t.name, viewType: "schedule",
+    props: {
+      discipline: "mechanical",
+      scheduleV2: {
+        name: t.name.toUpperCase(),
+        source: { kind: "static", columns: t.columns.map((c) => ({ ...c })), rows: t.rows.map((r) => ({ ...r })) },
+        columns: t.columns.map((c) => ({ id: c.key, kind: "field", path: c.key, heading: c.label, widthMm: c.widthMm })),
+        filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+        presentation: { kind: "list" },
+        display: { textSizeMm: 2.3, emptyText: "—" },
+        footerNotes: [...t.footerNotes],
+      },
+    },
+  } as Command,
+  { type: "place_viewport", viewportId: `vp-m313-${key}`, sheetId: ENERGY_CODE_SHEET, viewId: `view-m313-${key}`, center },
+];
+
+/** M-313's last table. Run after RTU-81 has its sequence of operation. */
+export const showcaseSequenceLimits = (model: ModelState): readonly Command[] => tableCommands("sequence-limits", sequenceLimitsTable(model), { x: 632, y: 290 });
+
 /** The sheet: the calc's three tables, what an amended code changes, and a note. Run after `showcaseEnergyCodeEdits`. */
 export function showcaseEnergyCodeSheet(model: ModelState): readonly Command[] {
   const detail = showcaseEnergyCode(model);
-  const table = (key: string, t: EnergyCodeTable, center: { readonly x: number; readonly y: number }): readonly Command[] => [
-    {
-      type: "create_view", viewId: `view-m313-${key}`, name: t.name, viewType: "schedule",
-      props: {
-        discipline: "mechanical",
-        scheduleV2: {
-          name: t.name.toUpperCase(),
-          source: { kind: "static", columns: t.columns.map((c) => ({ ...c })), rows: t.rows.map((r) => ({ ...r })) },
-          columns: t.columns.map((c) => ({ id: c.key, kind: "field", path: c.key, heading: c.label, widthMm: c.widthMm })),
-          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
-          presentation: { kind: "list" },
-          display: { textSizeMm: 2.3, emptyText: "—" },
-          footerNotes: [...t.footerNotes],
-        },
-      },
-    } as Command,
-    { type: "place_viewport", viewportId: `vp-m313-${key}`, sheetId: ENERGY_CODE_SHEET, viewId: `view-m313-${key}`, center },
-  ];
   return [
     { type: "create_sheet", sheetId: ENERGY_CODE_SHEET, number: "M-313", name: "HVAC ENERGY CODE CHECK", discipline: "mechanical", group: "Mechanical", sortOrder: 423 },
-    ...table("requirements", detail.tables.requirements, { x: 216, y: 92 }),
-    ...table("open", detail.tables.openItems, { x: 246, y: 299.5 }),
-    ...table("local", localChangesTable(model), { x: 632, y: 200 }),
-    ...table("comcheck", detail.tables.comcheck, { x: 329, y: 471 }),
+    ...tableCommands("requirements", detail.tables.requirements, { x: 216, y: 92 }),
+    ...tableCommands("open", detail.tables.openItems, { x: 246, y: 299.5 }),
+    ...tableCommands("local", localChangesTable(model), { x: 632, y: 200 }),
+    ...tableCommands("comcheck", detail.tables.comcheck, { x: 329, y: 471 }),
     {
       type: "create_text_note", itemId: "note-m313", ownerId: ENERGY_CODE_SHEET, at: { x: 480, y: 34 }, width: 300, textSize: 3,
       paragraphs: [

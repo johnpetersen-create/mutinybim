@@ -10,7 +10,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asRevision, DEFAULT_SETTINGS, executeCommand, OPENING_ACCESSORY_PARAM, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
-import { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, EXTERIOR_DOOR_LANDING_RULE } from "@permitzip/bim-pack-architecture";
+import { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, DOOR_LANDING_SIDE_RULE, EXTERIOR_DOOR_LANDING_RULE } from "@permitzip/bim-pack-architecture";
 
 type Box = readonly [center: readonly [number, number, number], size: readonly [number, number, number]];
 
@@ -67,10 +67,10 @@ function doorway({ deg = 0, exterior = false, side = 1 as 1 | -1 } = {}) {
 }
 
 const config = { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" as const };
-function check(model: ModelState): Finding[] {
+function check(model: ModelState, settings = config): Finding[] {
   const engine = new LintEngine();
   engine.build(model);
-  return engine.check({ config, onlyRules: DOOR_CLEARANCE_RULES });
+  return engine.check({ config: settings, onlyRules: DOOR_CLEARANCE_RULES });
 }
 const on = (found: readonly Finding[], id: string) => found.filter((f) => f.elementIds.includes(id));
 
@@ -84,6 +84,23 @@ describe("a door's own hardware drawn as a part", () => {
     const d = doorway(spec);
     const m = run(d.model, [d.mounted("frame-and-levers", [...FRAME, ...LEVERS]), d.mounted("all", HARDWARE)]);
     expect(check(m)).toEqual([]);
+  });
+
+  it("may include the closed leaf, which is let through only between the wall's faces", () => {
+    const d = doorway({ exterior: true });
+    const withLeaf = (y: number) => [...FRAME, ...LEVERS, [[0, y, 1070], [900, 44, 2120]] as Box];
+    expect(check(run(d.model, [d.mounted("p", withLeaf(HALF - 22))]))).toEqual([]);
+    expect(on(check(run(d.model, [d.mounted("p", withLeaf(HALF - 12))])), "p")).toHaveLength(1);
+  });
+
+  it("may include a sweep on the leaf, up to 1/2 in. thick and proud, on the side away from the swing", () => {
+    const sweep = (side: 1 | -1, thick: number): Box => [[0, side * (HALF + thick / 2), 36], [900, thick, 44]];
+    for (const [thick, count] of [[6, 0], [12.7, 0], [14, 1], [20, 1]] as const) {
+      const d = doorway({ exterior: true });
+      expect([thick, on(check(run(d.model, [d.mounted("p", [...FRAME, sweep(-1, thick)])])), "p").length]).toEqual([thick, count]);
+      // The same strip loose in front of the door is never let through as the door's.
+      expect([thick, on(check(run(d.model, [d.loose("p", [sweep(-1, thick)])])), "p").length]).toEqual([thick, 1]);
+    }
   });
 
   it("is reported until the model says it is the door's, and the fix says how", () => {
@@ -127,7 +144,60 @@ describe("a door's own hardware drawn as a part", () => {
     const d = doorway();
     const found = check(run(d.model, [d.loose("frame", FRAME)]));
     expect(found).toHaveLength(1);
-    expect(found[0]!.message).toContain("is in its landings on both sides below the head");
+    // Its jambs start where the door's width ends, so they aren't in the landing either.
+    expect(found[0]).toMatchObject({ rule: DOOR_LANDING_SIDE_RULE, severity: "info", message: expect.stringContaining("stands at the edge of the door's width, beside its landing") });
+  });
+});
+
+describe("a part inside the wall's thickness at a door", () => {
+  // An anchor plate and rods left where a jamb was before the door moved: inside the wall, 180 mm into the doorway.
+  const anchor: readonly Box[] = [[[-277, 0, 5], [76, 120, 10]], [[-277, 35, 25], [16, 16, 50]], [[-277, -35, 25], [16, 16, 50]]];
+  const leaf: Box = [[0, 0, 1070], [900, 44, 2120]];
+
+  it.each([700, 1100])("flags a loose bar at %i mm, including above the hardware limit", (height) => {
+    const d = doorway({ exterior: true });
+    const bar: Box = [[0, 0, height], [800, 20, 100]];
+    expect(check(run(d.model, [d.loose("bar", [bar])]))).toEqual([expect.objectContaining({ rule: EXTERIOR_DOOR_LANDING_RULE })]);
+    if (height === 1100) expect(check(run(d.model, [d.mounted("bar", [bar])]))).toEqual([]);
+  });
+
+  it.each([1, -1] as const)("checks a thin plate straddling the wall face away from the swing (%i)", (side) => {
+    const d = doorway({ exterior: true, side });
+    const plate: Box = [[0, -side * HALF, 400], [800, 8, 100]];
+    expect(check(run(d.model, [d.loose("plate", [plate])]))).toEqual([expect.objectContaining({ rule: EXTERIOR_DOOR_LANDING_RULE })]);
+  });
+
+  it.each([1, -1])("keeps a quarter-inch side strip and ignores a touch at its outer edge (%i)", (side) => {
+    const d = doorway({ exterior: true });
+    const settings = { ...config, rule_overrides: { [DOOR_LANDING_SIDE_RULE]: { params: { width_allowance_in: 0.25 } } } };
+    const plate = (gap: number): Box => [[side * (DOOR.width / 2 + gap + 10), -HALF - 300, 400], [20, 50, 100]];
+    const found = check(run(d.model, [d.loose("in", [plate(0)]), d.loose("out", [plate(0.25 * IN)])]), settings);
+    expect(on(found, "in")).toEqual([expect.objectContaining({ rule: DOOR_LANDING_SIDE_RULE, severity: "info" })]);
+    expect(on(found, "out")).toEqual([]);
+  });
+
+  it("is an error at an exterior door when it stands in the doorway", () => {
+    for (const side of [1, -1] as const) {
+      const d = doorway({ exterior: true, side });
+      const found = on(check(run(d.model, [d.loose("p", anchor)])), "p");
+      expect(found).toEqual([expect.objectContaining({ rule: EXTERIOR_DOOR_LANDING_RULE, severity: "error", message: expect.stringContaining("is in its doorway below the head") })]);
+    }
+  });
+
+  it("is not reported at the jamb, beside the doorway or under the floor", () => {
+    const moved = (dx: number, dz = 0) => anchor.map(([c, s]): Box => [[c[0] + dx, c[1], c[2] + dz], s]);
+    const d = doorway({ exterior: true });
+    for (const boxes of [moved(-190), moved(-300), moved(0, -60)]) expect(check(run(d.model, [d.loose("p", boxes)]))).toEqual([]);
+  });
+
+  it("may be the door's own frame, or a leaf placed on the wall at the door", () => {
+    const slim = FRAME.map(([c, s]): Box => [c, [s[0], WALL - 10, s[2]]]);
+    const d = doorway({ exterior: true });
+    expect(check(run(d.model, [d.loose("p", slim)]))).toEqual([]);
+    expect(check(run(d.model, [d.mounted("p", [...slim, leaf], { declared: false })]))).toEqual([]);
+    const found = check(run(d.model, [d.loose("p", [...slim, leaf])]));
+    expect(found).toHaveLength(1);
+    expect(found[0]!.fix?.hint).toMatch(/turn on opening_accessory/);
   });
 });
 

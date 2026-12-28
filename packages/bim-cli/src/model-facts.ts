@@ -22,6 +22,7 @@ export function levelsOf(model: ModelState) {
 
 export function sheetsOf(model: ModelState) {
   return elementValues(model.elements)
-    .flatMap((el) => (el.kind === "sheet" && !el.deleted ? [{ id: el.id, number: el.number, title: el.title }] : []))
-    .sort(compareSheetNumbers);
+    .flatMap((el) => (el.kind === "sheet" && !el.deleted ? [el] : []))
+    .sort(compareSheetNumbers)
+    .map(({ id, number, title }) => ({ id, number, title }));
 }

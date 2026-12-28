@@ -80,10 +80,10 @@ describe("effects", () => {
     const [panel, door, light] = [byMark(model, "LP-1"), byMark(model, "D-1"), byMark(model, "L-3")];
     await run(model, (ctx) => {
       expect(use.list(ctx, panel).map((u) => [u.use, u.name, u.states, u.turns])).toEqual([
-        ["electrical:way:wired-lights", "Circuit 1, Room lights", ["On", "Off"], "LP-1-1"], ["electrical:way:wired-door", "Circuit 3, Power door", ["On", "Off"], "LP-1-3"],
+        ["way:1", "Circuit 1, Room lights", ["On", "Off"], "LP-1-1"], ["way:3", "Circuit 3, Power door", ["On", "Off"], "LP-1-3"],
       ]);
       expect(use.list(ctx, door)).toMatchObject([{ use: "slide", needsSupply: true }]);
-      const off = { element: panel, use: "electrical:way:wired-door", to: "Off" };
+      const off = { element: panel, use: "way:3", to: "Off" };
       expect(use.play(ctx, [off, { element: door }])).toMatchObject({ events: [{ element: panel, state: "Off" }], stopped: [{ step: 2, element: door, use: "slide", why: "No power: LP-1-3" }] });
       expect(effects.simulate(ctx, []).changed).toEqual([]);
       expect(use.play(ctx, [{ element: door }]).stopped).toEqual([]);
@@ -112,8 +112,8 @@ describe("effects", () => {
 });
 
 describe("a game on what is wired", () => {
-  const LIGHTS = "electrical:way:wired-lights";
-  const DOOR = "electrical:way:wired-door";
+  const LIGHTS = "way:1";
+  const DOOR = "way:3";
   const parsed = (rules: WalkGame["rules"], parts: Record<string, string>, more: object = {}) => walkGameSchema.parse({
     version: 1, title: "Wired", roles: [{ id: "me", name: "Me", start: "start" }],
     bindings: { parts, places: { start: { x: 0, y: 0 } } }, counters: [{ id: "n", name: "Heard" }], rules, ...more,

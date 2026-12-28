@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { resolveNecEdition, type ProjectCodeAdoption, type ProjectElectricalAdoption } from "@permitzip/bim-calc";
 import { readActiveCodeAdoptions, type ModelState } from "@permitzip/bim-kernel";
 import type { BimToolPack } from "@permitzip/bim-mcp";
@@ -111,7 +111,7 @@ function localModelCodeAdoptions(caller: ResolveBimCaller, base: ProjectCodeAdop
 
 function withLocalModelCodeScope(server: McpServer, caller: ResolveBimCaller): McpServer {
   return new Proxy(server, {
-    get(target, prop, receiver) {
+    get(target, prop, receiver): unknown {
       if (prop !== "registerTool") return Reflect.get(target, prop, receiver);
       return (name: string, config: unknown, handler: (...callArgs: unknown[]) => unknown) => {
         const wrapped = async (...callArgs: unknown[]) => {
@@ -191,8 +191,9 @@ export function localToolPacksHost(local: { readonly caller: ResolveBimCaller; r
 /** The tool names a registration makes, without serving anything. */
 function namesOf(register: (server: McpServer) => void): string[] {
   const names: string[] = [];
-  const recorder = { registerTool: (name: string) => (names.push(name), recorder) };
-  register(recorder as unknown as McpServer);
+  register(new Proxy(new McpServer({ name: "tool-names", version: "0.0.0" }), {
+    get: (target, key, receiver: unknown): unknown => (key === "registerTool" ? (name: string) => (names.push(name), receiver) : Reflect.get(target, key, receiver)),
+  }));
   return names;
 }
 

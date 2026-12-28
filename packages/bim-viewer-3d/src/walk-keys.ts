@@ -31,6 +31,21 @@ export function walkKeyOf(code: string): WalkKey | null {
   return WALK_KEYS.get(code) ?? null;
 }
 
+/** A focused control that has its own use for the arrow keys, or a dialog over the view. */
+export function arrowsBelongTo(target: EventTarget | null): boolean {
+  return typeof Element !== "undefined" && target instanceof Element && target.closest('[role="slider"], [role="separator"], [role="listbox"], [role="combobox"], [role="tree"], [role="grid"], [role="menu"], [role="menubar"], [role="tablist"], [role="radiogroup"], [role="dialog"], [role="alertdialog"]') !== null;
+}
+
+export type LookKey = "left" | "right" | "up" | "down";
+const LOOK_KEYS: ReadonlyMap<string, LookKey> = new Map([
+  ["ArrowLeft", "left"], ["ArrowRight", "right"], ["ArrowUp", "up"], ["ArrowDown", "down"],
+]);
+
+/** Which way a pressed arrow key turns the eyes in a walk; null for any other key. */
+export function lookKeyOf(code: string): LookKey | null {
+  return LOOK_KEYS.get(code) ?? null;
+}
+
 /**
  * Whether a key pressed here is being typed as text, so a walk leaves it
  * alone. A focused button takes no letters, so those still walk.
@@ -43,7 +58,7 @@ export function isTyping(target: EventTarget | null): boolean {
 }
 
 // The guest, meeting and editor HUDs describe the same physical controls.
-// Arrow keys are always available alongside the primary movement keys.
+// The letters move and the arrow keys look, on foot, in flight and at the wheel.
 export const GAME_WALK_ACTIONS = {
   jump: "Space",
   sprint: ["ShiftLeft", "ShiftRight"] as readonly [string, string],
@@ -54,20 +69,22 @@ function keyLabel(code: string): string {
   return code.replace(/^Key/, "").replace(/^(Shift|Control|Alt)(Left|Right)$/, "$1");
 }
 
-const move =
-  [primary.forward, primary.left, primary.back, primary.right].map(keyLabel).join("") + " / Arrows";
+const move = [primary.forward, primary.left, primary.back, primary.right].map(keyLabel).join("");
+const look = "Arrows";
 const jump = keyLabel(GAME_WALK_ACTIONS.jump);
 const sprint = keyLabel(GAME_WALK_ACTIONS.sprint[0]);
 const crouch = keyLabel(GAME_WALK_ACTIONS.crouch);
 const descend = keyLabel(primary.down);
-const glide = `${jump} to rise · ${descend} to descend · Double-tap ${jump} to land`;
+const rise = keyLabel(primary.up);
+const glide = `${rise} or ${jump} to rise · ${descend} to descend · Double-tap ${jump} to land`;
 
 export const GAME_WALK_HELP = {
   move,
+  look,
   jump,
   sprint,
   crouch,
-  ground: `${move} to move · ${jump} to jump · Double-tap ${jump} to fly`,
+  ground: `${move} to move · ${look} to look · ${jump} to jump · Double-tap ${jump} to fly`,
   /** Flying where sprinting is off. */
   glide,
   flight: `${sprint} to boost · ${glide}`,

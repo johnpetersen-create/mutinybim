@@ -1,5 +1,5 @@
 import {
-  isSolidProgramModel, type PartModel, type PartModel2, type PartModel3, type PartFeature,
+  PART_EDITOR_COPY_VERSION, isSolidProgramModel, type PartModel, type PartModel2, type PartModel3, type PartFeature,
   type PartTypeDefinition as Definition, type Sketch,
 } from '@permitzip/bim-kernel'
 
@@ -42,8 +42,8 @@ function loopsOf(sketch: Sketch) {
     const b = e.kind === 'line' ? e.b : e.end
     const chain = {ends:new Set([a,b]),edges:[e.id]}
     for (let i=chains.length-1; i>=0; i--) {
-      const c = chains[i]!
-      if (!c.ends.has(a) && !c.ends.has(b)) continue
+      const c = chains[i]
+      if (!c || !c.ends.has(a) && !c.ends.has(b)) continue
       chains.splice(i,1)
       c.ends.forEach(v => chain.ends.add(v))
       chain.edges.unshift(...c.edges)
@@ -73,10 +73,10 @@ export function writeSketchControls(program: Program, next: PartModel): Program 
     const before = oldSketches.get(s.id)
     if (!before || before.entities === s.entities) continue
     const own = profiles.filter(p => p.sketch === s.id)
-    if (own.length !== 1) continue
+    const [p] = own
+    if (!p || own.length !== 1) continue
     const existing = new Set(before.entities.map(e => e.id))
     const added = loopsOf(s).filter(l => l.edges.every(id => !existing.has(id)))
-    const p = own[0]!
     if (added.length) profiles[profiles.indexOf(p)] = {...p,holes:[...(p.holes ?? []),...added]}
   }
   let seq = 1
@@ -85,7 +85,8 @@ export function writeSketchControls(program: Program, next: PartModel): Program 
     const {sketch,...body} = f
     const match = profiles.find(p => p.id === prior && p.sketch === sketch) ?? profiles.find(p => p.sketch === sketch)
     if (match) return {...body,profile:match.id}
-    const drawing = sketches.find(s => s.id === sketch)!
+    const drawing = sketches.find(s => s.id === sketch)
+    if (!drawing) throw new Error(`${f.name} needs a sketch that is no longer in this part.`)
     const [outer,...holes] = loopsOf(drawing)
     while (ids.has('profile'+seq)) seq++
     const id = 'profile'+seq++
@@ -112,5 +113,5 @@ export function programDefinition(def:Definition): ProgramDefinition {
   if (!m) throw new Error('Open this part in the sketch editor first.')
   if (isSolidProgramModel(m)) return {...def,model:m}
   const empty:PartModel2 = {...m,schema:2,profiles:[],features:[],sketches:[],symbols:[]}
-  return {...def, source:{kind:'builtin',libraryVersion:'part-editor-solid-copy'}, model:writeSketchControls(empty,m)}
+  return {...def, source:{kind:'builtin',libraryVersion:PART_EDITOR_COPY_VERSION}, model:writeSketchControls(empty,m)}
 }

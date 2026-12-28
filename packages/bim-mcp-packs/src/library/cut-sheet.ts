@@ -80,7 +80,7 @@ function readableFacts(f: CutSheetFacts) {
       line: o.source.line,
     })),
     pipes: f.pipes.map((p) => ({ role: p.role, size_in: inch(p.diameterMm), page: p.source.page, line: p.source.line })),
-    electrical: Object.fromEntries(Object.entries(f.electrical).map(([k, v]) => [k, n(v)])),
+    electrical: Object.fromEntries(Object.entries({ ...f.electrical }).map(([k, v]) => [k, n(v)])),
     cooling_tons: n(f.coolingTons),
     airflow_cfm: n(f.airflowCfm),
     heating_btuh: n(f.heatingBtuh),

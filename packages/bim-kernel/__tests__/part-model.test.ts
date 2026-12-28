@@ -439,7 +439,7 @@ describe("project library and placement", () => {
     const cutFirst = (m: AnyPartModel): AnyPartModel => {
       if (isSolidProgramModel(m)) {
         const third = m.features[2];
-        if (!third || !("operation" in third)) throw new Error("the example's third feature must be a body");
+        if (!third || !("operation" in third) || third.kind === "skin") throw new Error("the example's third feature must be a body");
         return { ...m, features: [{ ...third, operation: "cut" }, ...m.features.slice(0, 2)] };
       }
       const third = m.features[2];

@@ -291,7 +291,7 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
         const opened = await openFile(fileOf(key.value));
         if (!opened) return nonFileRead("get", rawKey);
         // SAFETY: Node's web ReadableStream and the DOM lib's are the same runtime class; TypeScript sees two declarations.
-        const body = Readable.toWeb(opened.handle.createReadStream()) as unknown as ReadableStream<Uint8Array>;
+        const body = Readable.toWeb(opened.handle.createReadStream()) as ReadableStream<Uint8Array>;
         const stored: StoredObject = { info: infoOf(key.value, opened.info), body };
         return ok(stored);
       } catch (error) {

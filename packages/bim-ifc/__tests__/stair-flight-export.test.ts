@@ -6,6 +6,8 @@ import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { num, ofType, ref, refs, text } from "./a13a-ifc-support";
 import { hostModel } from "./i9-fixtures";
 
+import { representedStairFlights } from "../src/export-score";
+
 const PROJECT = { id: "sample-stair", name: "Sample Stair" };
 const TIME = "2026-01-01T00:00:00Z";
 
@@ -62,6 +64,7 @@ describe("stair form and flight metadata in IFC", () => {
   ] as const)("%s turning %s exports its two placed flights", (form, turn, expectedType, secondStart, secondDirection) => {
     const model = building(form, turn);
     const { file, stair, flights, text: ifc } = exported(model);
+    expect(representedStairFlights(file)).toEqual(new Set(flights.map(f => f.id)));
     expect(text(stair, 8)).toBe(expectedType);
     expect(flights).toHaveLength(2);
     expect(flights.map((f) => [num(f, 8), num(f, 9)])).toEqual([[11, 10], [10, 9]]);
@@ -90,6 +93,19 @@ describe("stair form and flight metadata in IFC", () => {
     if (shape?.form !== "prisms") throw new Error("stair has no blocks");
     expect(product?.geometry.extrusions).toHaveLength(shape.blocks.length);
     expect(product?.geometry.unread).toBeNull();
+  });
+
+  it("only credits a flight when its parent body matches every tread", () => {
+    const { file, stair, flights } = exported(building());
+    const first = flights[0]!;
+    const changed = (row: ReadEntity, index: number, value: ReadEntity["args"][number]) => {
+      const entities = new Map(file.entities);
+      entities.set(row.id, { ...row, args: row.args.map((arg, i) => i === index ? value : arg) });
+      return representedStairFlights({ ...file, entities });
+    };
+    expect(changed(stair, 6, { kind: "null" }).size).toBe(0);
+    expect(changed(first, 11, { kind: "number", value: 300 })).toEqual(new Set([flights[1]!.id]));
+    expect(changed(first, 5, flights[1]!.args[5]!)).not.toContain(first.id);
   });
 
   it("a rotated U stair puts the returning flight at the landing in the parent's axes", () => {

@@ -17,6 +17,7 @@
     "./external-plot": "./src/drawing/external-plot.ts",
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
+    "./work-clock": "./src/work-clock.ts",
     "./geometry": "./src/geometry.ts",
     "./linked-authoring-tool": "./src/linked-authoring-tool.ts",
     "./registry": "./src/registry/index.ts",
@@ -32,6 +33,7 @@
     "./placement": "./src/placement/index.ts",
     "./elements": "./src/elements/index.ts",
     "./formats": "./src/formats.ts",
+    "./mesh-writers": "./src/export/mesh-writers.ts",
     "./findings": "./src/findings/api.ts",
     "./lineages": "./src/lineages/index.ts",
     "./lifecycle": "./src/lifecycle/index.ts",
@@ -41,19 +43,19 @@
     "./intake": "./src/propose/intake.ts",
     "./received-files": "./src/received-files.ts",
     "./rated-routes": "./src/routing/rated-routes.ts",
+    "./stored-zip": "./src/export/stored-zip.ts",
     "./typicals": "./src/organization/typicals-extras.ts",
     "./schedules": "./src/schedules/engine/index.ts",
     "./walk-keys": "./src/walk/keys.ts",
-    "./mesh-outline": "./src/reference-geometry/mesh-outline.ts"
+    "./mesh-outline": "./src/reference-geometry/mesh-outline.ts",
+    "./lookup": "./src/lookup.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
-  "dependencies": {
-    "@noble/hashes": "2.5.1"
-  },
   "peerDependencies": {
     "zod": "^4.0.0",
+    "@permitzip/bim-authorship": "*",
     "@permitzip/bim-geometry": "*",
     "@permitzip/bim-units": "*",
     "@permitzip/bim-formula": "*"

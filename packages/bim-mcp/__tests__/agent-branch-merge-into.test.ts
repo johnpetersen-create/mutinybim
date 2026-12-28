@@ -180,6 +180,27 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect((ns.functions as { name: string }[]).map((f) => f.name)).toEqual(expect.arrayContaining(["branches.mergeInto", "branches.rebase", "branches.rebaseFromMain"]));
   });
 
+  it("checks fromRevision against the source branch even when Main is behind", async () => {
+    const main = await models.head(model_id);
+    const parent = await apply(script('branches.create(ctx, { name: "Issued plans" });'), { branch: "main" });
+    const id = (parent.branch as { id: string }).id;
+    await apply(level("lvl-issued", "Issued level", 5000), { branch: id });
+    const revision = (await models.head(`${model_id}~${id}`))!.revision;
+    expect(revision).toBeGreaterThan(main!.revision);
+
+    const fork = (from: string, fromRevision: number) =>
+      script(`branches.create(ctx, { name: "Plan review", from: "${from}", fromRevision: ${fromRevision} });`);
+    const blocked = await call("bim_run_script", { model_id, branch: id, script: { source: fork("Issued plans", revision + 1) } });
+    expect(blocked).toMatchObject({ status: "has_issues", message: expect.stringContaining("newer than the current revision") });
+    expect(blocked.apply_with).toBeUndefined();
+
+    const child = await apply(fork(id, revision), { branch: "main" });
+    expect(child).toMatchObject({ status: "saved", branch: { base_revision: revision } });
+    const copy = await models.head(`${model_id}~${(child.branch as { id: string }).id}`);
+    expect(copy?.elements["lvl-issued"]).toBeDefined();
+    expect((await models.head(model_id))?.revision).toBe(main!.revision);
+  }, 120_000);
+
   it("forks B from A, previews the merge, asks every time, and lands one revision on A; Main unchanged", async () => {
     const mainBefore = await models.head(model_id);
     const a = await apply(script('branches.create(ctx, { name: "Unified set" });'));
@@ -268,6 +289,25 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     const again = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified set" });') } });
     expect(again).toMatchObject({ status: "has_issues", merge_into: { status: "up_to_date" } });
     expect(again.apply_with).toBeUndefined();
+  }, 240_000);
+
+  it("lands only selected changes and preserves unselected work for the next merge", async () => {
+    const target = await apply(script('branches.create(ctx, { name: "Selective set" });'));
+    const id = (target.branch as { id: string }).id;
+    await apply(script('branches.create(ctx, { name: "Design source", from: "Selective set" });'));
+    await apply(script('branches.checkout(ctx, { target: "Design source" });'));
+    await apply(level("chosen", "Chosen", 3000));
+    await apply(level("deferred", "Deferred", 6000));
+    const preview = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Selective set", includeIds: ["chosen"] });') } });
+    expect(preview).toMatchObject({ status: "previewed", merge_into: { creates: ["chosen"] } });
+    const saved = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
+    expect(saved).toMatchObject({ status: "saved", merge_into: { creates: ["chosen"] } });
+    expect(prompts.at(-1)).toContain('1 selected element ("chosen")');
+    const elements = (await models.head(`${model_id}~${id}`))?.elements;
+    expect(elements?.chosen).toBeDefined();
+    expect(elements?.deferred).toBeUndefined();
+    const next = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Selective set" });') } });
+    expect(next).toMatchObject({ status: "previewed", merge_into: { creates: ["deferred"] } });
   }, 240_000);
 
   it("reports a conflict with ids and fields, then settles it with resolutions", async () => {
@@ -481,6 +521,11 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
 
     // Follow-up merge preview is up_to_date (omitted changes do not return).
     const next = await call("bim_run_script", { model_id, script: { source: script('branches.mergeInto(ctx, { target: "Unified 6" });') } });
-    expect(next).toMatchObject({ status: "has_issues", merge_into: { status: "up_to_date" } });
+    expect(next).toMatchObject({
+      status: "has_issues", merge_into: { status: "up_to_date" },
+      message: expect.stringContaining("The branches can still differ."),
+      nothing_changed: true,
+    });
+    expect(next).not.toHaveProperty("apply_with");
   }, 240_000);
 });

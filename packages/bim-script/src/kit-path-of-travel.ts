@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  isConvexRing,
   isReadonlyArray,
   convexHull2D,
   doorwayObstructions,
@@ -7,6 +8,13 @@ import {
   lengthText,
   openingThroat,
   planObstaclesInBand,
+  organizationOf,
+  phaseCreatedOf,
+  phaseDemolishedOf,
+  phaseOrderProblem,
+  phaseStandingOf,
+  isOrganized,
+  type PhaseStanding,
   spaceOutlines,
   standingPoint,
   unitSystemOf,
@@ -17,6 +25,7 @@ import {
   type PlanObstacle,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { knownOptionKeys, assertKnownOptions } from "./option-keys";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
@@ -81,6 +90,14 @@ export interface PathOfTravelSpec {
   readonly limit?: Measure;
 }
 
+const routeKeys = {
+  level: true, from: true, to: true, width: true, doorWidth: true, height: true, floorClearance: true,
+  keepOut: true, area: true, grid: true, limit: true,
+} as const;
+const ROUTE_KEYS = knownOptionKeys<PathOfTravelSpec>(routeKeys);
+const FIXED_PLACE_KEYS = knownOptionKeys<PathOfTravelPlace>({ at: true, label: true });
+const PHASE_ROUTE_KEYS = knownOptionKeys<PathOfTravelInPhasesSpec>({ ...routeKeys, phaseIds: true });
+
 export interface PathOfTravelNarrowest {
   /** The clear width across the route there, square to it, read outside doorways (a door's own width governs in one). A reading, not a proof. */
   readonly width: Measure;
@@ -94,7 +111,8 @@ export interface PathOfTravelRoute {
   /**
    * reached: a route that fits, measured exactly. no_route: the start is inside something (exact).
    * not_found: the search found none at its grid step, which is not a proof that none exists.
-   * not_checked: the start is outside the area searched, or a piece failed the exact check.
+   * not_checked: the start is outside the area searched, or inside the outline of something in `approximate`,
+   * or a piece failed the exact check.
    */
   readonly status: "reached" | "no_route" | "not_found" | "not_checked";
   /** True only when reached and nothing on the level went unread. */
@@ -114,7 +132,7 @@ export interface PathOfTravelRoute {
   /** The doors passed through, in order (marks, else ids). */
   readonly through?: readonly string[];
   readonly narrowest?: PathOfTravelNarrowest | null;
-  /** With no_route: what the start stands in. */
+  /** With no_route, what the start stands in. With not_checked, the `approximate` body whose outline it is in. */
   readonly inside?: string;
 }
 
@@ -124,8 +142,14 @@ export interface PathOfTravelResult {
   readonly width: Measure;
   readonly doorWidth: Measure;
   readonly grid: Measure;
-  /** Bodies read in the band, and how many of those are an outer hull (a sloped or meshed body, or a piece with no height of its own). */
+  /** Bodies read in the band, and how many of those are in `approximate`. */
   readonly bodies: { readonly read: number; readonly outer: number };
+  /**
+   * Bodies and keep-out zones read larger than they are (mark, label or id): a sloped or open body as its hull, one with no
+   * height of its own as filling the band, a zone with an inside corner as its hull. A route past them is clear, but a
+   * shorter one can exist, and so can a route where none was found. Everything else is read as its own shape.
+   */
+  readonly approximate: readonly string[];
   /** Elements on the level that should have a body this read could not take. While any is listed, no route is called clear. */
   readonly unread: readonly string[];
   /** Places no route can end at: the body does not fit there (a door narrower than doorWidth). */
@@ -165,7 +189,8 @@ function levelIdOf(model: ModelState, ref: string): string {
   if (live(direct) && direct.kind === "level") return ref;
   const want = ref.trim().toLowerCase();
   const named = Object.values(model.elements).filter((e): e is Extract<BimElement, { kind: "level" }> => live(e) && e.kind === "level" && e.name.trim().toLowerCase() === want);
-  if (named.length === 1) return named[0]!.id;
+  const [level] = named;
+  if (level && named.length === 1) return level.id;
   if (named.length > 1) throw new ScriptRunError(`${named.length} levels are named "${ref}". Give the level's id.`);
   throw new ScriptRunError(`No level "${ref}" in the model. Give a level id or name.`);
 }
@@ -179,7 +204,8 @@ function spaceOn(model: ModelState, levelId: string, ref: string): SpaceEl {
   }
   const want = ref.trim().toLowerCase();
   const hits = Object.values(model.elements).filter((e): e is SpaceEl => live(e) && e.kind === "space" && e.levelId === levelId && typeof e.number === "string" && e.number.trim().toLowerCase() === want);
-  if (hits.length === 1) return hits[0]!;
+  const [space] = hits;
+  if (space && hits.length === 1) return space;
   if (hits.length > 1) throw new ScriptRunError(`${hits.length} spaces on this level are numbered "${ref}". Give the space's id.`);
   throw new ScriptRunError(`No space "${ref}" on this level. Give a space's id or number, or from: { at }.`);
 }
@@ -200,7 +226,12 @@ function nameOf(model: ModelState, id: string): string {
  */
 export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOfTravelResult {
   if (!spec || typeof spec !== "object") throw new ScriptRunError("building.pathOfTravel needs { level, from, to, width }.");
-  return onCompleteWorking(ctx, "building.pathOfTravel", (model) => {
+  assertKnownOptions(spec, ROUTE_KEYS, "building.pathOfTravel");
+  return onCompleteWorking(ctx, "building.pathOfTravel", (model) => pathOfTravelInModel(model,spec),
+    "building.pathOfTravel reads everything standing on the level, so a route never looks clear past something unread. Set reads: { all: true } and run the script again.");
+}
+
+function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseStanding?: PhaseStanding, fixedEndpoints = false): PathOfTravelResult {
     const levelId = levelIdOf(model, spec.level);
     const widthMm = lengthMm(spec.width, "width");
     if (!(widthMm > 0)) throw new ScriptRunError("width must be above zero.");
@@ -213,16 +244,18 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
     if (!isReadonlyArray(spec.to) || spec.to.length === 0) throw new ScriptRunError("to needs at least one door (id or mark) or { at, label? }.");
     if (spec.from.length > 500) throw new ScriptRunError("from takes at most 500 points.");
 
-    const read = planObstaclesInBand(model, levelId, { bottomMm: bottom, topMm: top });
+    const read = planObstaclesInBand(model, levelId, { bottomMm: bottom, topMm: top }, phaseStanding);
     const labels = new Map<string, string>();
     const keepOut: PlanObstacle[] = (spec.keepOut ?? []).map((k, i) => {
       if (!k || typeof k.label !== "string" || k.label.trim() === "") throw new ScriptRunError(`keepOut ${i + 1} needs a label.`);
       if (!isReadonlyArray(k.outline) || k.outline.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline of at least 3 points.`);
       const id = `keep-out:${i + 1}`;
       labels.set(id, k.label);
-      return { id, grade: "exact" as const, outline: convexHull2D(k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`))) };
+      const outline = k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`));
+      return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: convexHull2D(outline) };
     });
-    const label = (id: string | null) => (id === null ? null : labels.get(id) ?? nameOf(model, id));
+    const labelOf = (id: string) => labels.get(id) ?? nameOf(model, id);
+    const label = (id: string | null) => (id === null ? null : labelOf(id));
 
     const usedFrom = new Set<string>();
     const standing = [...read.obstacles, ...keepOut];
@@ -271,17 +304,26 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
     });
 
     const nothingUnread = read.unread.length === 0;
+    const larger = [...new Set([...read.obstacles, ...keepOut].filter((o) => o.grade === "outer").map((o) => o.id))];
+    const approximate = [...new Set(larger.map((id) => label(id) ?? id))].sort();
+    const mayShorten = approximate.length ? " Some bodies were read larger than they are, so a shorter route can exist; see approximate." : "";
+    const mayExist = approximate.length ? " Some bodies were read larger than they are, so one can exist; see approximate." : "";
     const routes = res.routes.map((r: KernelRoute): PathOfTravelRoute => {
       if (r.status !== "reached") {
         return {
-          from: r.origin, status: r.status, clear: false, message: r.message,
-          ...(r.status === "no_route" ? { inside: label(r.inside)! } : {}),
+          from: r.origin, status: r.status, clear: false, message: r.status === "not_found" ? r.message + mayExist : r.message,
+          ...("inside" in r && r.inside !== undefined ? { inside: label(r.inside) ?? r.inside } : {}),
         };
       }
       const within = limitMm !== undefined ? r.lengthMm <= limitMm : undefined;
+      const first = r.route[0], last = r.route[r.route.length - 1];
+      const origin = origins[0]?.at, target = targets[0]?.at;
+      const at = (a: Vec2 | undefined, b: Vec2 | undefined) =>
+        !!a && !!b && Math.hypot(a.x-b.x,a.y-b.y) <= 1e-9;
+      const endpointsHeld = !fixedEndpoints || (at(first,origin) && at(last,target));
       return {
-        from: r.origin, status: "reached", clear: nothingUnread,
-        message: nothingUnread ? `Reached ${r.target}: ${lengthText(r.lengthMm, unitSystem)}.` : `Reached ${r.target}, but ${read.unread.length} element(s) on the level were not read; see unread.`,
+        from: r.origin, status: "reached", clear: nothingUnread && endpointsHeld,
+        message: !endpointsHeld ? "The route moved an endpoint; the requested fixed points were not proved." : nothingUnread ? `Reached ${r.target}: ${lengthText(r.lengthMm, unitSystem)}.${mayShorten}` : `Reached ${r.target}, but ${read.unread.length} element(s) on the level were not read; see unread.`,
         to: r.target,
         length: len(r.lengthMm),
         ...(within !== undefined ? { withinLimit: within } : {}),
@@ -301,10 +343,11 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
       width: len(widthMm),
       doorWidth: len(doorMm),
       grid: len(res.cellMm),
-      bodies: { read: read.obstacles.length, outer: read.obstacles.filter((o) => o.grade === "outer").length },
+      bodies: { read: new Set(read.obstacles.map((o) => o.id)).size, outer: new Set(read.obstacles.filter((o) => o.grade === "outer").map((o) => o.id)).size },
+      approximate,
       unread: read.unread,
       blockedTargets: res.targetsBlocked,
-      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => label(id)!) })),
+      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => labelOf(id)) })),
       routes,
       summary: {
         reached: reached.length,
@@ -315,5 +358,72 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
         overLimit: routes.filter((r) => r.withinLimit === false).length,
       },
     };
-  }, "building.pathOfTravel reads everything standing on the level, so a route never looks clear past something unread. Set reads: { all: true } and run the script again.");
+}
+
+export interface PathOfTravelInPhasesSpec extends Omit<PathOfTravelSpec, "from" | "to"> {
+  /** Stable plan points, never automatically moved to another spot or space. */
+  readonly from: PathOfTravelPlace;
+  readonly to: PathOfTravelPlace;
+  /** Explicit distinct native phase ids; checked in the saved phase order, at most 16. */
+  readonly phaseIds: readonly string[];
+}
+
+export interface PathOfTravelPhaseCheck {
+  readonly phaseId: string;
+  readonly verdict: "clear" | "blocked" | "not_proven";
+  readonly reason: string;
+  readonly result?: PathOfTravelResult;
+}
+
+export interface PathOfTravelInPhasesResult {
+  /** After each phase's demolition, with its temporary work still standing. Not continuous intra-phase evidence. */
+  readonly checkpoint: "after_demolition_with_temporary_work";
+  readonly allClear: boolean;
+  readonly firstNonClear: PathOfTravelPhaseCheck | null;
+  readonly phases: readonly PathOfTravelPhaseCheck[];
+}
+
+/** Same fixed points and width at each selected construction checkpoint.
+ * Checks only plan body clearance on one level; no terrain, grade or accessibility verdict.
+ */
+export function pathOfTravelInPhases(ctx: ScriptContext, spec: PathOfTravelInPhasesSpec): PathOfTravelInPhasesResult {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError("Give one to sixteen explicit phase ids.");
+  assertKnownOptions(spec, PHASE_ROUTE_KEYS, "building.pathOfTravelInPhases");
+  return onCompleteWorking(ctx, "building.pathOfTravelInPhases", (model) => {
+    if (!spec || !isReadonlyArray(spec.phaseIds) || !spec.phaseIds.length || spec.phaseIds.length > 16)
+      throw new ScriptRunError("Give one to sixteen explicit phase ids.");
+    const org = organizationOf(model);
+    const ids = [...new Set(spec.phaseIds)];
+    if (ids.length !== spec.phaseIds.length || ids.some(id => typeof id !== "string" || !org.phaseIndex.has(id)))
+      throw new ScriptRunError("Give distinct live phase ids.");
+    ids.sort((a,b) => (org.phaseIndex.get(a) ?? 0)-(org.phaseIndex.get(b) ?? 0));
+    planOf(spec.from?.at, "from");
+    planOf(spec.to?.at, "to");
+    assertKnownOptions(spec.from, FIXED_PLACE_KEYS, "building.pathOfTravelInPhases from");
+    assertKnownOptions(spec.to, FIXED_PLACE_KEYS, "building.pathOfTravelInPhases to");
+    const fixed = ({ at, label }: PathOfTravelPlace): PathOfTravelPlace => label === undefined ? { at } : { at, label };
+    const endpoints = { from: [fixed(spec.from)], to: [fixed(spec.to)] };
+    // Missing or contradictory stored phase references must not fall back to a default phase.
+    const invalid = Object.values(model.elements).filter(el => live(el) && isOrganized(el) &&
+      ((el.phaseCreated !== undefined && !org.phaseIndex.has(el.phaseCreated)) ||
+        (el.phaseDemolished != null && !org.phaseIndex.has(el.phaseDemolished)) ||
+        phaseOrderProblem(org, phaseCreatedOf(org, el), phaseDemolishedOf(org, el)) !== null)).map(el => el.id);
+    const phases = ids.map((phaseId): PathOfTravelPhaseCheck => {
+      if (invalid.length) return {phaseId,verdict:"not_proven",reason:"Invalid phase references: "+invalid.join(", ")};
+      try {
+        const standing = phaseStandingOf(model,{phaseId},true);
+        const result = pathOfTravelInModel(model, { ...spec, ...endpoints }, standing, true);
+        const route = result.routes[0];
+        if (result.unread.length) return {phaseId,verdict:"not_proven",reason:"Unread bodies: "+result.unread.join(", "),result};
+        if (route?.clear && route.withinLimit !== false) return {phaseId,verdict:"clear",reason:route.message,result};
+        if (route?.withinLimit === false) return {phaseId,verdict:"not_proven",reason:"The route found exceeds the requested length limit; a shorter route was not proved.",result};
+        if (route?.status === "no_route") return {phaseId,verdict:"blocked",reason:route.message,result};
+        return {phaseId,verdict:"not_proven",reason:route?.message ?? "No checked route",result};
+      } catch (error) {
+        return {phaseId,verdict:"not_proven",reason:error instanceof Error ? error.message : "Could not read phase geometry"};
+      }
+    });
+    const firstNonClear = phases.find(p=>p.verdict !== "clear") ?? null;
+    return {checkpoint:"after_demolition_with_temporary_work",allClear:firstNonClear === null,firstNonClear,phases};
+  });
 }

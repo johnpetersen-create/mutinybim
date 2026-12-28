@@ -88,6 +88,8 @@ export interface GasRegulator {
 }
 
 export interface GasZone {
+  /** Meter or regulator name without a pressure, for tables with a separate pressure value. */
+  readonly supplyLabel: string;
   readonly id: string;
   readonly label: string;
   readonly regulatorId: ElementId | null;
@@ -258,6 +260,8 @@ interface Attach {
   readonly sourceFt: number;
 }
 
+const zoneLabel = (zone: ZoneDraft): string => `${zone.label}, ${pressureLabel(zone.inletInWc)}`;
+
 interface ZoneDraft {
   id: string;
   label: string;
@@ -297,7 +301,7 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
   const regulators = new Map<ElementId, { settings: NonNullable<ReturnType<typeof regulatorSettings>>; upstreamZoneId: string; upstreamPiece: string | null; zoneId: string }>();
   const appliances: Array<Omit<GasAppliance, "regulatorId">> = [];
   const sourceInlet = design.inletPressureInWc ?? PIPE_DESIGN_DEFAULTS.inletPressureInWc;
-  const sourceZone: ZoneDraft = { id: "zone-source", label: `From ${labelOf(elements, root)}, ${pressureLabel(sourceInlet)}`, regulatorId: null, inletInWc: sourceInlet, allowableDropInWc: design.allowableDropInWc ?? PIPE_DESIGN_DEFAULTS.allowableDropInWc, segments: [], applianceIds: [], regulatorIds: [] };
+  const sourceZone: ZoneDraft = { id: "zone-source", label: `From ${labelOf(elements, root)}`, regulatorId: null, inletInWc: sourceInlet, allowableDropInWc: design.allowableDropInWc ?? PIPE_DESIGN_DEFAULTS.allowableDropInWc, segments: [], applianceIds: [], regulatorIds: [] };
   zones.set(sourceZone.id, sourceZone);
   const attach = new Map<RunGraphNode, Attach>([[root, { zone: sourceZone.id, piece: null, pathFt: 0, sourceFt: 0 }]]);
 
@@ -311,12 +315,12 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
   const virtualRoot = (zoneId: string): string => {
     const z = zoneOf(zoneId);
     const id = `${zoneId}:start`;
-    if (!z.segments.some((s) => s.id === id)) z.segments.push({ id, elementId: null, parent: null, lengthFt: 0, loadMbh: 0, label: `start of ${z.label}`, material: null, nominalIn: null, pathFt: 0, sourceFt: zoneStartFt.get(zoneId) ?? 0 });
+    if (!z.segments.some((s) => s.id === id)) z.segments.push({ id, elementId: null, parent: null, lengthFt: 0, loadMbh: 0, label: `start of ${zoneLabel(z)}`, material: null, nominalIn: null, pathFt: 0, sourceFt: zoneStartFt.get(zoneId) ?? 0 });
     return id;
   };
   const startZone = (reg: NonNullable<ReturnType<typeof regulatorSettings>>, from: Attach): Attach => {
     const id = `zone-${reg.elementId}`;
-    zones.set(id, { id, label: `${reg.label}, ${pressureLabel(reg.outletInWc)}`, regulatorId: reg.elementId, inletInWc: reg.outletInWc, allowableDropInWc: reg.zoneDropInWc, segments: [], applianceIds: [], regulatorIds: [] });
+    zones.set(id, { id, label: reg.label, regulatorId: reg.elementId, inletInWc: reg.outletInWc, allowableDropInWc: reg.zoneDropInWc, segments: [], applianceIds: [], regulatorIds: [] });
     zoneOf(from.zone).regulatorIds.push(reg.elementId);
     regulators.set(reg.elementId, { settings: reg, upstreamZoneId: from.zone, upstreamPiece: from.piece ?? virtualRoot(from.zone), zoneId: id });
     zoneStartFt.set(id, from.sourceFt);
@@ -440,7 +444,7 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
     const only = z.regulatorIds.length === 0 && z.applianceIds.length === 1 ? appliances.find((a) => a.elementId === z.applianceIds[0]) : undefined;
     const name = only ? `${ROLE_WORD[reg.settings.role]} for ${only.mark ?? only.label}` : `${ROLE_WORD[reg.settings.role]} ${++unnamed}`;
     regulators.set(id, { ...reg, settings: { ...reg.settings, label: name } });
-    z.label = `${name}, ${pressureLabel(reg.settings.outletInWc)}`;
+    z.label = name;
   }
 
   // Each regulator's downstream input is a load on the zone above, at the pipe it ends.
@@ -491,10 +495,11 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
     const byMaterial = new Map<PipeMaterial, number>();
     for (const s of live) if (s.material) byMaterial.set(s.material, (byMaterial.get(s.material) ?? 0) + s.lengthFt);
     const material = [...byMaterial.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-    if (byMaterial.size > 1) issues.push({ code: "mixed_material", severity: "warning", elementId: z.regulatorId, zoneId: z.id, message: `${z.label} mixes ${[...byMaterial.keys()].join(" and ")} pipe; it is sized on the ${material} table. Size the other material's pipe from its own table` });
+    if (byMaterial.size > 1) issues.push({ code: "mixed_material", severity: "warning", elementId: z.regulatorId, zoneId: z.id, message: `${zoneLabel(z)} mixes ${[...byMaterial.keys()].join(" and ")} pipe; it is sized on the ${material} table. Size the other material's pipe from its own table` });
     out.push({
       id: z.id,
-      label: z.label,
+      supplyLabel: z.label,
+      label: zoneLabel(z),
       regulatorId: z.regulatorId,
       inletInWc: z.inletInWc,
       allowableDropInWc: z.allowableDropInWc,

@@ -8,7 +8,7 @@
  */
 import { asElementId, DEFAULT_SETTINGS, type BimElement, type ModelState, type Space, type SpaceUseRef } from "@permitzip/bim-kernel";
 import { toSI } from "@permitzip/bim-units";
-import { resolveSpaceInternalLoads, SPACE_GAIN_PARAM, SPACE_THERMAL_PARAM } from "../src";
+import { extractThermalEnvelopeAndAssumptions, libraryUseLoads, resolveSpaceInternalLoads, SPACE_GAIN_PARAM, SPACE_THERMAL_PARAM } from "../src";
 
 const L1 = asElementId("L1");
 const AREA_M2 = toSI(1000, "ft2");
@@ -66,6 +66,26 @@ describe("defaults for a use from another library", () => {
     expect(broken.gains.people.heatW.source).toBe("default");
   });
 
+  it("uses the linked defaults even when the library id for the row is another built-in id", () => {
+    const kitchen = table("prep", "Prep room", { useId: "storage", builtinUseId: "kitchen_cooking" });
+    const linked = loadsOf(kitchen);
+    expect(linked.use).toMatchObject({ builtinUseId: "kitchen_cooking", matchedBy: "link" });
+    // 1,000 ft² × 0.99 W/ft² (ASHRAE 90.1-2019 Table 9.6.1) and 3 W/ft² (COMNET food preparation).
+    expect(linked).toMatchObject({ lightingW: 990, equipmentW: 3000, citations: builtin("kitchen_cooking").citations });
+    const pinned = { ...kitchen, parameterRates: [{ key: "mechanical.lighting_power_density", per: "area", value: 4 }] };
+    const own = loadsOf(pinned);
+    expect(own.lpdWPerM2).toBe(4);
+    expect(own.citations?.lighting).toBeUndefined();
+    expect(own.equipmentW).toBe(3000);
+  });
+
+  it("does not fall back to an unrelated built-in id when the stated link is broken", () => {
+    const broken = loadsOf(table("prep", "Prep room", { useId: "storage", builtinUseId: "missing" }));
+    expect(broken.use).toMatchObject({ problem: expect.stringContaining('"missing"') });
+    expect(broken.sources).toMatchObject({ lighting: "ashrae_default", equipment: "ashrae_default" });
+    expect(builtin("storage")).toMatchObject({ lightingW: 430, equipmentW: 200 });
+  });
+
   it("values stated on the room and rates pinned with the use still win", () => {
     const stated = loadsOf(table("gym", "Office spaces", { occupantsPerM2: 0.2 }), { [SPACE_THERMAL_PARAM.lightingWPerM2]: 5, [SPACE_THERMAL_PARAM.plugLoadWPerM2]: 3, [SPACE_GAIN_PARAM.peopleHeatW]: 150 });
     expect(stated).toMatchObject({ lpdWPerM2: 5, plugLoadWPerM2: 3, sources: { lighting: "authored", equipment: "authored", occupants: "space_use" } });
@@ -81,4 +101,42 @@ describe("defaults for a use from another library", () => {
   it("a built-in use is matched by its own id", () => {
     expect(builtin("office_space").use).toEqual({ name: "office_space", builtinUseId: "office_space", builtinName: "Office space", matchedBy: "id" });
   });
+});
+
+it("reads the same library uses, gains and sources as the full envelope schedule on a mixed floor", () => {
+  const core = { version: 1, authoredRev: {} };
+  function room(n: number, overrides: Partial<Space>): Space {
+    const x = n * 5000;
+    return {
+      ...core, kind: "space", id: asElementId(`R${n}`), number: String(n), name: "Room", levelId: L1, ceilingHeightMm: 3000,
+      origin: { kind: "drawn" }, use: table("work", "Office spaces"),
+      bounds: { kind: "outline", outline: [{ x, y: 0 }, { x: x + 4000, y: 0 }, { x: x + 4000, y: 5000 }, { x, y: 5000 }] },
+      ...overrides,
+    };
+  }
+  const records: BimElement[] = [
+    { ...core, id: L1, kind: "level", name: "Level 1", elevationMm: 0 },
+    room(1, { number: "10", values: { [SPACE_GAIN_PARAM.peopleHeatW]: 145, [SPACE_THERMAL_PARAM.lightingWPerM2]: 4 } }),
+    room(2, { use: table("custom", "Custom use", { builtinUseId: "kitchen_cooking" }) }),
+    room(3, { use: table("custom", "Custom use", { builtinUseId: "missing" }) }),
+    room(4, { use: table("custom", "Custom use", { useId: "storage" }) }),
+    room(5, { values: { "space.role": "plenum" } }),
+    room(6, { bounds: { kind: "none" } }),
+    room(7, {}),
+    room(8, { parentId: asElementId("R7") }),
+    { ...core, id: asElementId("LP"), kind: "load_point", connectionType: "", values: { va: 1000 }, anchor: { kind: "space", id: asElementId("R2") } },
+  ];
+  const model: ModelState = { modelId: "floor", revision: 0 as ModelState["revision"], elements: Object.fromEntries(records.map((el) => [el.id, el])), connections: [], settings: DEFAULT_SETTINGS };
+  const rows = libraryUseLoads(model);
+  // The 1,000 VA equipment load contributes 850 W over 20 m².
+  expect(rows).toMatchObject([
+    { spaceNumber: "2", use: { matchedBy: "link" }, equipmentSource: "load_point", epdWPerFt2: 3.95 },
+    { spaceNumber: "3", use: { problem: expect.stringContaining("missing") } },
+    { spaceNumber: "8", use: { matchedBy: "name" } },
+    { spaceNumber: "10", wattsPerPerson: 145, lightingSource: "authored" },
+  ]);
+  const full = extractThermalEnvelopeAndAssumptions(model).spaceAssumptions;
+  expect(rows).toEqual(full.filter((s) => s.use && !("matchedBy" in s.use && s.use.matchedBy === "id"))
+    .map(({ spaceId, spaceNumber, use, gains, lpdWPerFt2, lightingSource, epdWPerFt2, equipmentSource }) =>
+      ({ spaceId, spaceNumber, use, wattsPerPerson: gains.people.heatW.value, lpdWPerFt2, lightingSource, epdWPerFt2, equipmentSource })));
 });

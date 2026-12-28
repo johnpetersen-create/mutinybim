@@ -101,7 +101,11 @@ function merged(old: unknown, value: unknown, key: string): unknown {
   if (isObject(old) && isObject(value)) {
     return { ...old, ...Object.fromEntries(Object.entries(value).map(([k, v]) => [k, merged(old[k], v, k)])) };
   }
-  return Array.isArray(old) && Array.isArray(value) ? [...old, ...value] : value;
+  if (Array.isArray(old) && Array.isArray(value)) {
+    const before: unknown[] = old, added: unknown[] = value;
+    return [...before, ...added];
+  }
+  return value;
 }
 
 const FINISH: Readonly<Record<string, FinishReason>> = {

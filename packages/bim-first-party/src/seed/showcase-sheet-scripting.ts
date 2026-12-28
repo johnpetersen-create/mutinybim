@@ -12,7 +12,8 @@ import { titleBlockRowSchema, type Command, type TitleBlockRow } from "@permitzi
  *   then one `set_view_properties` with the edited rows);
  * - `drafting.note` on the sheet (`create_text_note`, `at` its top-left corner);
  * - a custom title block strip, which `documents.inspectSheet` reports by its
- *   own name rather than the built-in ANSI B the sheet also stores.
+ *   own name rather than the built-in ANSI B the sheet also stores, and which
+ *   `documents.titleBlocksInUse` offers to the next sheet.
  */
 export const SHOWCASE_SHEET_SCRIPTING_SHEET_ID = "sheet-g061-sheet-scripting";
 
@@ -168,6 +169,7 @@ export function showcaseSheetScripting(): readonly Command[] {
         { runs: [{ text: "Design criteria rows edited with documents.editStaticTable." }] },
         { runs: [{ text: "This note: drafting.note on the sheet, at its top-left corner (238, 150)." }] },
         { runs: [{ text: "Try the sheet-layout-edits example." }] },
+        { runs: [{ text: "The next sheet can match this set: documents.titleBlocksInUse, example sheet-matching-set." }] },
       ],
     },
   ];

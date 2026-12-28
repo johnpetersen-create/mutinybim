@@ -127,7 +127,7 @@ test("the owner's link lets people without an account into the session they are 
     expect((await send(at + action, {}, owner.cookie, "https://elsewhere.example")).status).toBe(403);
   }
   const link = await copyLink(modelId, owner.cookie);
-  expect(link).toMatchObject({ key: expect.stringMatching(/^[\w-]{43}$/), leftOut: { kinds: {}, fileParts: 0, pictures: 0, sounds: 0 }, linkedModels: 0 });
+  expect(link).toMatchObject({ key: expect.stringMatching(/^[\w-]{43}$/), leftOut: { kinds: {}, fileParts: 0, pictures: 0, sounds: 0, lamps: 0 }, linkedModels: 0 });
   // The same link again, not another one.
   expect((await copyLink(modelId, owner.cookie)).key).toBe(link.key);
   expect(await (await send(at + "status", {}, owner.cookie)).text()).not.toContain(link.key);
@@ -189,6 +189,32 @@ test("the owner's link lets people without an account into the session they are 
   expect((await asGuest(other)).open).toBe(false);
   expect((await send("/api/walk/join", { key: again.key, name: "Late" })).status).toBe(410);
 }, 60_000);
+
+test("copying the saved arrival from a plan then from 3D keeps the key and connected guests", async () => {
+  const owner = await signUp("Taylor");
+  const modelId = (await form("/models", { name: "Walk", start: "blank" }, owner.cookie)).headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1] ?? "";
+  const { main } = await app.models.host(modelId);
+  for (const id of ["guest-start", "another"]) {
+    const command: Command = { type: "create_view", viewId: asElementId(id), name: id, viewType: "three_d", props: { cropView: false } };
+    const baseRevision = (await main.sequencer.head()).revision;
+    expect((await main.sequencer.submit({ actor: { id: owner.id, name: "Taylor", kind: "human" }, idempotencyKey: id, baseRevision, command })).status).toBe("committed");
+  }
+  const link = await copyLink(modelId, owner.cookie);
+  const guest = await asGuest(await join(link.key, "Sam"));
+  try {
+    await guest.until(() => guest.of("play_copy").length > 0);
+    const copy = (startViewId: string) => send(`/api/models/${modelId}/walk/copy`, { startViewId }, owner.cookie);
+    for (const view of ["guest-start", "another", "guest-start"]) {
+      const reply = await copy(view);
+      if (view === "another") expect(reply.status).toBe(409);
+      else expect(await reply.json()).toMatchObject({ active: { key: link.key, guests: 1 } });
+    }
+    expect(guest.closed()).toBeNull();
+    expect(guest.of("play_copy")).toHaveLength(1);
+  } finally {
+    await send(`/api/models/${modelId}/walk/end`, {}, owner.cookie);
+  }
+});
 
 test("what a link leaves out is said as the building is now, not as it was when the link was made", async () => {
   const owner = await signUp("Quinn");
@@ -281,6 +307,70 @@ test("a guest who floods the line before it is read is cut off, deleting the mod
   expect(other.closed()).toEqual({ code: GUEST_CLOSED, reason: GUEST_OUT.ended });
 }, 60_000);
 
+test("copying again with no 3D view open gives the same link, which never opens on more than it did", async () => {
+  const opened: { startViewId: string | null; removed(id: string): void }[] = [];
+  /** The view the model has for guests when the owner has none open. */
+  const arrival = "arrival";
+  const hub = {
+    join: jest.fn(), handle: jest.fn(async () => {}), leave: jest.fn(async () => {}), putOut: jest.fn(), inMeeting: () => true, closeToGuests: jest.fn(),
+    openToGuests: jest.fn(async (guests: (typeof opened)[number]) => { opened.push(guests); return guests.startViewId ?? arrival; }),
+    leftOutForGuests: async () => ({ kinds: {}, fileParts: 0, pictures: 0, sounds: 0, lamps: 0 }), guestsKept: jest.fn(), membersHere: () => true,
+  };
+  const links = new GuestLinks({ modelById: async () => ({ owner_id: "host" }) as never }, { hubFor: async () => hub as never });
+  const copy = async (startViewId?: string) => links.copy({ base: "m", model: "m", owner: "host", hub: hub as never, body: { startViewId } });
+  const keyOf = (made: Awaited<ReturnType<typeof copy>>) => "active" in made ? made.active?.key : undefined;
+  try {
+    const key = keyOf(await copy("narrow"));
+    expect(key).toBeTruthy();
+    // From a plan or a sheet.
+    expect(keyOf(await copy())).toBe(key);
+    expect(await copy("another")).toMatchObject({ status: 409 });
+    const joined = await links.join({ key: key ?? "", name: "Sam" });
+    if (!("session" in joined) || !joined.session) throw new Error("not let in");
+    await (await links.admit(joined.session))?.arrive({ id: "sam", send: () => {} }, () => {});
+    // Taking someone out ends the key. The next one is for the same view.
+    opened[0]?.removed("sam");
+    const next = keyOf(await copy());
+    expect(next).toBeTruthy();
+    expect(next).not.toBe(key);
+    expect(opened.map(({ startViewId }) => startViewId)).toEqual(["narrow", "narrow"]);
+    // Copied from a plan first: it opens in the model's own view for guests, and is the same link from there.
+    links.finish("m", "host");
+    const [fromPlan, atOnce] = await Promise.all([copy(), copy("arrival")]);
+    expect(keyOf(fromPlan)).toBeTruthy();
+    expect(keyOf(atOnce)).toBe(keyOf(fromPlan));
+    const early = await links.join({ key: keyOf(fromPlan) ?? "", name: "Sam" });
+    expect(keyOf(await copy("arrival"))).toBe(keyOf(fromPlan));
+    expect(await copy("narrow")).toMatchObject({ status: 409 });
+    expect("session" in early && early.session && await links.admit(early.session)).toMatchObject({ name: "Sam" });
+    expect(opened).toHaveLength(3);
+  } finally {
+    links.close();
+  }
+});
+
+test("a pending copy ends with its link when the model changes hands", async () => {
+  let owner = "first";
+  const hub = {
+    join: jest.fn(), handle: jest.fn(async () => {}), leave: jest.fn(async () => {}), putOut: jest.fn(), inMeeting: () => true, closeToGuests: jest.fn(),
+    openToGuests: async () => "arrival", leftOutForGuests: async () => ({ kinds: {}, fileParts: 0, pictures: 0, sounds: 0, lamps: 0 }),
+    guestsKept: jest.fn(), membersHere: () => true,
+  };
+  const links = new GuestLinks({ modelById: async () => ({ owner_id: owner }) as never }, { hubFor: async () => hub as never });
+  const copy = () => links.copy({ base: "m", model: "m", owner, hub: hub as never, body: { startViewId: "arrival" } });
+  try {
+    const first = copy();
+    const pending = copy();
+    owner = "second";
+    const replacement = copy();
+    expect(await first).toMatchObject({ status: 410 });
+    expect(await pending).toMatchObject({ status: 410 });
+    expect(await replacement).toMatchObject({ active: { key: expect.any(String) } });
+  } finally {
+    links.close();
+  }
+});
+
 test("a link ends when its owner no longer has the model, holds so many people, and gives one person one place", async () => {
   jest.useFakeTimers({ now: 0 });
   try {
@@ -288,7 +378,7 @@ test("a link ends when its owner no longer has the model, holds so many people, 
     const out: string[] = [];
     const hub = {
       join: jest.fn(), handle: jest.fn(async () => {}), leave: jest.fn(async () => {}), putOut: jest.fn((id: string, why: string) => { out.push(`${id} ${why}`); }),
-      inMeeting: () => true, closeToGuests: jest.fn(), openToGuests: jest.fn(async () => {}), leftOutForGuests: async () => ({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0 }), guestsKept: jest.fn(), membersHere: () => here,
+      inMeeting: () => true, closeToGuests: jest.fn(), openToGuests: jest.fn(async () => null), leftOutForGuests: async () => ({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0, lamps: 0 }), guestsKept: jest.fn(), membersHere: () => here,
     };
     let here = true;
     let served: unknown = hub;
@@ -297,9 +387,10 @@ test("a link ends when its owner no longer has the model, holds so many people, 
     const [first, second] = await Promise.all([open(), open()]);
     // Two clicks at once wait for the same building.
     expect(second).toEqual(first);
+    expect(await links.copy({ base: "m", model: "m", owner: "host", hub: hub as never, body: { startViewId: "narrow" } })).toMatchObject({ status: 409, error: expect.stringContaining("different view") });
     expect(hub.openToGuests).toHaveBeenCalledTimes(1);
     if (!("active" in first) || !first.active?.key) throw new Error("no link");
-    expect(first.active.leftOut).toEqual({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0 });
+    expect(first.active.leftOut).toEqual({ kinds: { "pack.thing": 2 }, fileParts: 1, pictures: 3, sounds: 0, lamps: 0 });
     const key = first.active.key;
     const sessions: string[] = [];
     for (let i = 0; i < MAX_GUESTS; i += 1) {

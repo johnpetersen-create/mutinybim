@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { GitMerge, Hand, RefreshCw } from 'lucide-react'
-import { MODEL_SETTINGS_DISCIPLINE, disciplineLabel, type ModelState } from '@permitzip/bim-kernel'
+import { MODEL_SETTINGS_DISCIPLINE, carryingCutShortWords, disciplineLabel, notDeletedWords, type ModelState } from '@permitzip/bim-kernel'
 import type { LandedPart, MergePreview, WaitingPart } from '@permitzip/bim-sync'
 import type { BranchChannel } from '../branches/useBranches'
 import { useProposalComparison } from './useProposalComparison'
@@ -16,6 +16,7 @@ import { Skeleton } from '../../ui/skeleton'
 import { Spinner } from '../../ui/spinner'
 import { Textarea } from '../../ui/textarea'
 import { MergeItems } from './MergeItems'
+import { NotDeletedRecords } from './NotDeletedRecords'
 import { MergeChecksPanel } from './MergeChecksPanel'
 import type { ProposalView } from '../../contracts/bim/merge/model'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -199,11 +200,14 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
   }, [matched, ready, targetId, result?.allLanded])
   const parent = useProposalComparison(branchChannel, comparison)
   const comparing = targetId !== undefined && !parent
+  const notDeleted = ready?.preview.notDeleted ?? []
+  // Never "has it all" while the target still holds what this branch deleted.
+  const nothingWords = notDeleted.length > 0 ? `This branch has nothing that would change ${targetName}.` : `This branch has no changes ${targetName} doesn’t already have.`
   const nothing = ready !== null && ready.preview.parts.length === 0 && ready.preview.conflicts.length === 0
   const blocked = blockedReason ?? (liveMoved ? 'The branch changed. Refresh to review the current version.'
     : comparing && ready && !nothing ? comparison && parent === undefined ? 'Comparing the saved revisions…'
       : 'Could not compare the saved revisions. Refresh merge status before continuing.' : null)
-  const proposeBlocked = blocked ?? (nothing ? `This branch has no changes ${targetName} doesn’t already have.` : proposal && !mine ? `${proposal.proposedByLabel} already proposed this branch.` : null)
+  const proposeBlocked = blocked ?? (nothing ? nothingWords : proposal && !mine ? `${proposal.proposedByLabel} already proposed this branch.` : null)
   // Equal discipline and element counts do not prove that two parts are
   // the same. Match the digest the server uses when applying approvals.
   const byDigest = new Map(proposal?.parts.map(p => [p.deltaDigest, p]))
@@ -251,6 +255,16 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
           </div>
         )}
         {blocked && !result?.allLanded && <p role="status" className="text-sm text-muted-foreground">{blocked}</p>}
+        {ready && !result?.allLanded && notDeleted.length > 0 ? (
+          <Alert data-testid="propose-merge-not-deleted">
+            <AlertTitle>Not removed from {targetName}</AlertTitle>
+            <AlertDescription className="flex flex-col gap-2">
+              <span>{notDeletedWords(notDeleted, `“${ready.preview.branchName}”`, targetName)}</span>
+              <NotDeletedRecords records={notDeleted} testId="propose-merge-not-deleted-list" />
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {ready?.preview.checkCutShort && !result?.allLanded ? <p className="text-sm text-muted-foreground" data-testid="propose-merge-check-cut-short">{carryingCutShortWords(targetName)}</p> : null}
         {result ? (
           <Alert data-testid="propose-merge-result">
             <AlertTitle>{result.allLanded ? `Merged into ${targetName}` : result.landed.length > 0 ? `Some parts merged into ${targetName}` : 'Nothing landed yet'}</AlertTitle>
@@ -289,7 +303,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
           <Empty data-testid="propose-merge-empty">
             <EmptyHeader>
               <EmptyTitle>Nothing to merge</EmptyTitle>
-              <EmptyDescription>This branch has no changes {targetName} doesn’t already have.</EmptyDescription>
+              <EmptyDescription>{nothingWords}</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -345,7 +359,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
                         : `${p.elementIds.length} ${p.elementIds.length === 1 ? 'change' : 'changes'}`}
                     </span>
                     {view ? <Badge variant={view.waiting === null ? 'secondary' : 'outline'}>{view.waiting === null ? 'Approved' : view.waiting}</Badge> : null}
-                    {model && !liveMoved && !isSettings && !comparing && <MergeItems model={model} ids={p.elementIds} parent={parent ?? undefined} />}
+                    {model && !liveMoved && !isSettings && !comparing && <MergeItems model={model} ids={p.elementIds} parent={parent ?? undefined} atBranchHead />}
                     {view?.approvers.filter(a => a.state === 'declined' && a.note).map(a => (
                       <p key={a.responsibilityId ?? 'lead'} className="basis-full text-sm [overflow-wrap:anywhere]">{a.label} requested changes. {a.note}</p>
                     ))}

@@ -52,3 +52,30 @@ it("refuses unavailable ids, ignored template options and incomplete schedule re
   await expect(takeoff({ unexpected: true })).rejects.toThrow(/itemize/);
   await expect(takeoff({ partial: true })).rejects.toThrow(/reads.kinds/);
 });
+
+it("distinguishes exact values from matching print text for grouped and combined columns", async () => {
+  const m = twoLevels("column-pieces");
+  for (const [i, widthMm] of [203, 203.2].entries()) {
+    m.ok({ type: "create_element", elementId: "c" + i, levelId: "L1", kind: "column", classId: "struct.column_steel", placement: { kind: "point", position: { x: i * 4000, y: 0 } }, size: { widthMm, depthMm: 203 } });
+  }
+  const script = defineScript({
+    kind: "layout",
+    reads: { all: true },
+    run(ctx) {
+      for (const grouped of [true, false]) {
+        const id = documents.schedule(ctx, {
+          name: grouped ? "Grouped" : "Combined", classes: ["struct.column_steel"],
+          columns: ["width", "depth"], itemize: false, groups: grouped ? [{ path: "section" }] : [],
+        });
+        for (const units of ["si", "display"] as const) {
+          const { rows } = documents.scheduleRows(ctx, id, { units });
+          expect(rows).toHaveLength(1);
+          expect(rows[0]?.display.width).toBe(`0'-8"`);
+          expect(rows[0]?.cells.width).toBe("<varies>");
+          expect(typeof rows[0]?.cells.depth).toBe("number");
+        }
+      }
+    },
+  });
+  await runScript(script, { slice: sliceModel(m.head, script.manifest.reads), values: {}, scriptHash: "column-pieces" });
+});

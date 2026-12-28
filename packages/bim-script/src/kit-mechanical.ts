@@ -30,10 +30,12 @@ import {
   segmentAxis,
   siteBarometricPressurePa,
   siteOf,
+  storedField,
   sub3,
   unitSystemOf,
   upstreamPath,
   upstreamRunSegments,
+  type BimElement,
   type Command,
   type DiagramHints,
   type DuctMaterial,
@@ -49,7 +51,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import type { ProvisionSet, ProvisionSetInput } from "@permitzip/bim-calc";
+import type { ProvisionSet, ProvisionSetInput, RunResult } from "@permitzip/bim-calc";
 import {
   DEFAULT_COOLING_SUPPLY_DELTA_T_C,
   DEFAULT_HEATING_SUPPLY_DELTA_T_C,
@@ -59,6 +61,7 @@ import {
   SPACE_GAIN_PARAM,
   designHumidity,
   selectionBasisParam,
+  compareNativeDesignDayRuns,
   thermalLoadBag,
   roomLoadIsSaved,
   thermalLoadTargets,
@@ -69,15 +72,18 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues, type EditStep } from "./output";
+import { editElementValues, type EditStep, type ScriptExportRequest } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-parts";
 import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits } from "./working";
-import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { dryerExhaustLength, type DryerExhaustSpec } from "./kit-dryer-exhaust";
+import { runFlowReadIssue, ScriptReadError, sliceHoldsAll } from "./slice";
+import { dwellingVentilation, type DwellingVentilationSpec } from "./kit-dwelling-ventilation";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
+import { ductCutList, exportDuctBlanks, saveDuctCutList, type DuctCutListReport, type DuctCutListSettings, type ExportDuctBlanksSpec, type SavedDuctCutList } from "./kit-duct-blanks";
 import { fabricDuct, fabricDuctOutlets, type FabricDuctOutletsResult, type FabricDuctOutletsSpec, type FabricDuctResult, type FabricDuctSpec } from "./kit-fabric-duct";
 import { indoorAirQuality, saveIndoorAirQualityDesign, type IndoorAirQualityReport, type IndoorAirQualitySpec } from "./kit-indoor-air-quality";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
@@ -578,8 +584,10 @@ export interface UnitSelectionSpec {
   readonly room: {
     readonly dryBulb: Measure;
     readonly relativeHumidityPct: number;
-    /** The highest room humidity the design accepts. Without it, too little moisture removal fails. */
+    /** The limit on room humidity. Without it, too little moisture removal fails. */
     readonly maxRelativeHumidityPct?: number;
+    /** Where that limit comes from, printed beside it: "owner's questionnaire", or "assumed". */
+    readonly maxRelativeHumiditySource?: string;
     /** Humidity that calls for the unit's subcooling or hot gas reheat. Default: `maxRelativeHumidityPct`, else `relativeHumidityPct`. */
     readonly humiditySetpointPct?: number;
     /** Change in the room's own sensible load per °F it warms, Btu/h per °F. It only sizes the temperature drift (default 0). */
@@ -657,6 +665,7 @@ export interface UnitSelectionReport {
     readonly availableTotalBtuh: number | null;
     readonly availableSensibleBtuh: number | null;
     readonly availableLatentBtuh: number | null;
+    /** Why a number is null. With every number there: how far the stage's airflow is outside its table, which is held at its nearest airflow and never verified. */
     readonly reason?: string;
   }[];
   readonly balance: { readonly runtimeFraction: number | null; readonly roomRelativeHumidityPct: number | null; readonly note: string } | null;
@@ -806,7 +815,7 @@ export interface VentilationMultiZoneResult {
   readonly occupantDiversity: { readonly value: number; readonly stored: number; readonly reason: string; readonly used: boolean } | null;
   /** The system for cooling and for heating supply, and which one the result is. Null when no served space stores an Ez. */
   readonly supplyCases: { readonly cooling: VentilationSupplyCase; readonly heating: VentilationSupplyCase; readonly governing: "cooling" | "heating" } | null;
-  /** The unit's outdoor air against the need: "meets", "short", or "unknown" with the reason in `issues`. With cool supply air, and with warm too when the unit states an outdoor airflow for heating: short in either is "short". */
+  /** The unit's outdoor air against the need: "meets", "short", or "unknown" with the reason in `issues`. With cool supply air, and with warm too when the unit states an outdoor airflow for heating: short in either is "short". A split-dependent verdict returns "insufficient_data" and null votCfm. */
   readonly unitComparison: string;
   /** Model mode: the outdoor airflow the unit states for heating (`heating_outdoor_cfm`) against the need with warm supply air. Null when it states none. */
   readonly heatingOutdoorAir: { readonly outdoorAirCfm: number; readonly requiredCfm: number | null; readonly comparison: string; readonly marginCfm: number | null } | null;
@@ -1219,6 +1228,13 @@ export interface BuildingEnvelopeScheduleResult {
   readonly spaceAssumptions: readonly SpaceLoadAssumption[];
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
+  /**
+   * The EnergyPlus compiler's notes on default values, for the rooms this schedule covers: how many surfaces used a
+   * category default construction or could not use their layer set (and why), and how many door and window
+   * instances used the default U-factor or SHGC or were left off adiabatic or ground surfaces. One line per reason,
+   * each with at most five element ids, so the list does not grow with the model. Empty when nothing used a default.
+   */
+  readonly compilerWarnings: readonly string[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly raw: ReturnType<ScriptContext["calc"]>;
 }
@@ -1374,7 +1390,7 @@ export interface CreateMechanicalSchematicViewSpec {
   readonly showInternalSections?: boolean;
   /** Draw logical control and signal interlock links alongside flow paths (default `true`). */
   readonly showControls?: boolean;
-  /** Optional subsystem scope filter (e.g. system id, equipment mark, or subsystem tag; max 40 chars). */
+  /** Subsystem or equipment focus (max 40 chars). On HVAC schematics, `"condensate"` shows logical drain links only. */
   readonly systemScope?: string;
   /** Optional additional diagram hints (`compact`, `maxWidthMm`, `phaseScope`, etc.). */
   readonly hints?: Partial<DiagramHints>;
@@ -1386,6 +1402,12 @@ export interface CreateMechanicalSchematicViewResult {
   readonly kind: MechanicalSchematicViewKind;
 }
 
+/** Whether `el` is of a kind only the Mechanical add-on types. The kit doesn't import that add-on, so it compares names. */
+function isKind(el: BimElement | undefined, kind: "terminal" | "duct_segment"): boolean {
+  const own: string | undefined = el?.kind;
+  return own === kind;
+}
+
 /** Both connecting and retuning a terminal must write the value its connector actually carries. */
 function terminalAirflowEdit(m: ModelState, id: string, portId: string, cfm: number, helper: string, slice: ReturnType<typeof sliceOf>): EditStep {
   if (!Number.isFinite(cfm) || cfm < 0) {
@@ -1393,10 +1415,12 @@ function terminalAirflowEdit(m: ModelState, id: string, portId: string, cfm: num
   }
   const fallback: EditStep = { type: "set_element_values", elementIds: [id], values: { "mechanical.airflow": cfm } };
   const part = m.elements[id];
-  if (part?.kind === "terminal") {
-    const max = elementKindTable().valueOf(part.kind, "mechanical.airflow")?.max;
+  if (isKind(part, "terminal")) {
+    const max = elementKindTable().valueOf("terminal", "mechanical.airflow")?.max;
     if (max !== undefined && cfm > max) throw new ScriptRunError(`${helper}: ${id} accepts up to ${max} CFM. You requested ${cfm} CFM.`);
-    return { type: "set_terminal_cfm", terminalId: id, cfm };
+    // The Mechanical add-on's own command. The kit doesn't import that add-on, so nothing types it here.
+    const step: object = { type: "set_terminal_cfm", terminalId: id, cfm };
+    return step as EditStep;
   }
   if (part?.kind !== "part") return fallback;
   const pt = m.elements[part.typeId];
@@ -1777,8 +1801,9 @@ export const mechanical = {
           for (const id of stretch.segmentIds) appliedIds.add(id);
         } catch (err) {
           if (spec.strict === true || !(err instanceof ScriptRunError)) throw err;
-          if (stretch.segmentIds.length === 1) {
-            skipped.push({ segmentId: stretch.segmentIds[0]!, reason: err.message });
+          const [only] = stretch.segmentIds;
+          if (only !== undefined && stretch.segmentIds.length === 1) {
+            skipped.push({ segmentId: only, reason: err.message });
             continue;
           }
           // Fall back to resizing resizable segments individually while skipping unresizable short stubs.
@@ -1882,8 +1907,9 @@ export const mechanical = {
     const hasBuilding = detailRec?.building !== null && detailRec?.building !== undefined;
 
     let pressure: AirBalanceResult["pressure"];
-    if (spec.system) {
-      const sysId = onWorking(ctx, "mechanical.airBalance:system", (m) => resolveDuctSystem(m, spec.system!).id);
+    const { system } = spec;
+    if (system) {
+      const sysId = onWorking(ctx, "mechanical.airBalance:system", (m) => resolveDuctSystem(m, system).id);
       const espRes = ctx.calc({
         calc: "mech.duct_system_pressure",
         inputs: { system_id: sysId },
@@ -1951,7 +1977,8 @@ export const mechanical = {
         throw new ScriptRunError("Choose an air terminal with a single duct connector, or define one with parts.part and terminalParams first.");
       }
       const atMm = resolveStationMm(seg, spec, "mechanical.mountRegister", unitSystemOf(m));
-      const connector = resolveConnectors(def, spec.values)[0]!;
+      const [connector] = resolveConnectors(def, spec.values);
+      if (!connector) throw new ScriptRunError(`The air terminal ${spec.typeId} has no duct connector to mount by.`);
       const pose = runFacePlacement(seg, atMm, spec.face, connector, def.connectors[0]?.widthAxis);
       if ("refused" in pose) throw new ScriptRunError(pose.refused);
       const place: Command = {
@@ -2145,7 +2172,7 @@ export const mechanical = {
       const seen = new Set<string>();
       return terminals.map(({ elementId, port, cfm }) => {
         const part = m.elements[elementId];
-        if (part?.kind === "terminal") {
+        if (isKind(part, "terminal")) {
           throw new ScriptRunError(`${helper} connects library parts. ${elementId} is a Mechanical terminal; use mechanical.setTerminalAirflow to change its airflow.`);
         }
         const key = partNode(elementId, port);
@@ -2198,7 +2225,8 @@ export const mechanical = {
             throw new ScriptRunError(`${helper}: select an air terminal and its duct connector. Check ${id} and port "${port}".`);
           }
           if (el.links?.[port]) {
-            if (!slice?.complete && TERMINAL_RUN_READS.some((kind) => !slice?.reads.kinds?.includes(kind))) {
+            // On one level or zone, naming more kinds doesn't help: the whole run is checked below.
+            if (!slice?.complete && !slice?.areaOnly && TERMINAL_RUN_READS.some((kind) => !slice?.reads.kinds?.includes(kind))) {
               throw new ScriptReadError(`${helper}: include ${TERMINAL_RUN_READS.join(", ")} in reads.kinds to report upstream airflow.`);
             }
             const role = connectorRoleOf(m.elements, el, port);
@@ -2215,16 +2243,17 @@ export const mechanical = {
             }
             nodes.set(id, node);
           }
-        } else if (el?.kind === "terminal") {
-          if (!slice?.complete) throw new ScriptReadError(`${helper}: use reads: { all: true } on the full model to include the terminal's complete duct tree.`);
-          if (el.service && el.service !== "air") throw new ScriptRunError(`${helper}: ${id} does not carry air.`);
+        } else if (el && isKind(el, "terminal")) {
+          if (!slice?.complete || slice.areaOnly) throw new ScriptReadError(`${helper}: use reads: { all: true } on the full model, without a level or zone, to include the terminal's complete duct tree.`);
+          const service = storedField(el, "service");
+          if (service && service !== "air") throw new ScriptRunError(`${helper}: ${id} does not carry air.`);
           const path = upstreamPath(m, el.id);
           if (!path) throw new ScriptRunError(`${helper}: the duct tree above ${id} contains a cycle, a broken connection or multiple parents. Repair the connections first.`);
           const top = m.elements[path.at(-1) ?? el.id];
           if (top && "hostId" in top && typeof top.hostId === "string" && top.hostId && !m.elements[top.hostId]) {
             throw new ScriptReadError(`${helper}: incomplete duct tree above ${id}. Missing host ${top.hostId}.`);
           }
-          const trunk = path.findLast((up) => m.elements[up]?.kind === "duct_segment");
+          const trunk = path.findLast((up) => isKind(m.elements[up], "duct_segment"));
           if (trunk) nativeTrunks.set(id, trunk);
         } else {
           throw new ScriptRunError(`${helper}: ${id} is not an air terminal in this script's reads.`);
@@ -2234,7 +2263,13 @@ export const mechanical = {
       // Validate every routed path before staging edits so a caught ScriptReadError leaves no partial batch.
       const runs = upstreamRunSegments(m.elements, [...nodes.values()]);
       for (const [id, node] of nodes) {
-        if (!runs.has(node)) throw new ScriptReadError(`${helper}: incomplete duct run at ${id}. Check the linked elements before reporting flow.`);
+        const upstream = runs.get(node);
+        // One level or zone keeps the flows its runs came with, so the answer would be the flow before this change.
+        if (slice?.areaOnly && upstream) requireWholeRuns(ctx, helper, [upstream], "report the airflow of");
+        if (runs.has(node)) continue;
+        // The rest of the run may be on a level the script wasn't given, not broken.
+        const issue = slice?.areaOnly ? runFlowReadIssue(slice, helper, `the duct run at ${id}`, "report the airflow of") : null;
+        throw new ScriptReadError(issue ?? `${helper}: incomplete duct run at ${id}. Check the linked elements before reporting flow.`);
       }
       return { edits: planned, routedTrunks: runs };
     });
@@ -2445,6 +2480,7 @@ export const mechanical = {
       room_db_f: degF(spec.room.dryBulb, "room.dryBulb"),
       room_rh_pct: spec.room.relativeHumidityPct,
       ...(spec.room.maxRelativeHumidityPct !== undefined ? { max_room_rh_pct: spec.room.maxRelativeHumidityPct } : {}),
+      ...(spec.room.maxRelativeHumiditySource !== undefined ? { max_room_rh_source: spec.room.maxRelativeHumiditySource } : {}),
       ...(spec.room.uaBtuhPerF !== undefined ? { room_ua_btuh_per_f: spec.room.uaBtuhPerF } : {}),
       outdoor_air_cfm: amount(spec.outdoorAir, "flow_air", "outdoorAir"),
       room_sensible_btuh: amount(spec.roomLoad.sensible, "thermal_power", "roomLoad.sensible"),
@@ -2486,7 +2522,9 @@ export const mechanical = {
    * or a code you name, from its published data (`PartBuilder.hvacRatings`,
    * `coolingCapacityTables`, `energyCodeData`): required, not required or
    * unknown, the section, the input used and whether the product provides it.
-   * There is no default edition: with no code recorded or named it doesn't
+   * An economizer's high limits are read from the unit's data and its sequence
+   * of operation, as the staged run reads them; where the two differ the answer
+   * is unknown and names both. There is no default edition: with no code recorded or named it doesn't
    * run. A missing input is unknown, never a pass. Needs
    * `mech.energy_code_check` in reads.calc. Check the result against the
    * locally adopted, amended code.
@@ -2539,6 +2577,24 @@ export const mechanical = {
     if (problem) throw new ScriptRunError(`mechanical.saveEnergyCode: ${problem}`);
     ctx.edit({ type: "save_catalog_entry", entry: { type: "energy_code", name: code.id, set: code } });
     return code.id;
+  },
+
+  /**
+   * The continuous outdoor airflow ASHRAE 62.2-2022 Section 4.1.1 asks of one
+   * dwelling unit, before any credit. Edits nothing. Needs
+   * `mech.dwelling_ventilation` in reads.calc.
+   */
+  dwellingVentilation(ctx: ScriptContext, spec: DwellingVentilationSpec): RunResult {
+    return dwellingVentilation(ctx, spec);
+  },
+
+  /**
+   * One clothes dryer exhaust duct's developed length against the length the
+   * basis you name allows. Edits nothing. Needs `mech.dryer_exhaust_length` in
+   * reads.calc.
+   */
+  dryerExhaustLength(ctx: ScriptContext, spec: DryerExhaustSpec): RunResult {
+    return dryerExhaustLength(ctx, spec);
   },
 
   /**
@@ -2716,6 +2772,27 @@ export const mechanical = {
   /** Keeps an indoor air quality design in the project under a name, to run again with `{ saved: name }`. Gives back the name. */
   saveIndoorAirQualityDesign(ctx: ScriptContext, name: string, design: IndoorAirQualitySpec): string {
     return saveIndoorAirQualityDesign(ctx, name, design);
+  },
+
+  /**
+   * Rectangular duct laid flat for the sheet metal shop: straight duct split
+   * into joints, and flat-sided transitions, each with its mark, quantity,
+   * gauge, blank size, area and weight. The gauge, joint length, seam and
+   * connector sizes are yours to give; none is assumed. Whatever can't be laid
+   * flat is in `notLaidOut` with the reason.
+   */
+  ductCutList(ctx: ScriptContext, list: DuctCutListSettings | { readonly saved: string }): DuctCutListReport {
+    return ductCutList(ctx, list);
+  },
+
+  /** Keeps a duct cut list's settings in the project under a name, for its export and its live sheet. Refuses a list with nothing to cut. */
+  saveDuctCutList(ctx: ScriptContext, name: string, list: DuctCutListSettings): SavedDuctCutList {
+    return saveDuctCutList(ctx, name, list);
+  },
+
+  /** Queues a saved cut list as a ZIP: a true-size DXF for each mark, the list as CSV and the settings used. */
+  exportDuctBlanks(ctx: ScriptContext, spec: ExportDuctBlanksSpec): ScriptExportRequest {
+    return exportDuctBlanks(ctx, spec);
   },
 
   /** Compare signed hourly loads for one modeled room and an explicit ventilation stream. */
@@ -2922,6 +2999,9 @@ export const mechanical = {
     return itemId;
   },
 
+  /** Compare two retained runs without dispatching a solver or changing the model. */
+  compareNativeDesignDayRuns,
+
   /** Inspect what would be sent from this script's model slice, without running a solver. */
   thermalDesignDayBasis(ctx: ScriptContext): MechanicalDesignDayBasis {
     return ctx.read("mechanical.thermal_design_day_basis");
@@ -2965,6 +3045,7 @@ export const mechanical = {
         spaceAssumptions: [],
         simulationBasis: null,
         totals: null,
+        compilerWarnings: [],
         issues: [{ severity: "error", message: res.reason }],
         raw: res,
       };
@@ -2988,6 +3069,9 @@ export const mechanical = {
       spaceAssumptions: Array.isArray(detailRec?.spaceAssumptions) ? (detailRec.spaceAssumptions as SpaceLoadAssumption[]) : [],
       simulationBasis: asRecord(detailRec?.simulationBasis),
       totals: asRecord(detailRec?.totals),
+      compilerWarnings: Array.isArray(detailRec?.compilerNotes)
+        ? detailRec.compilerNotes.filter((note): note is string => typeof note === "string")
+        : [],
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       raw: res,
     };
@@ -3134,8 +3218,26 @@ export const mechanical = {
       [SPACE_GAIN_PARAM.equipmentVentedPct]: equipment?.ventedPct,
     };
     for (const [key, value] of Object.entries(gains)) if (value !== undefined) values[key] = value;
-    const [problem] = resolveRoomGainInputs(values, undefined).problems;
-    if (problem) throw new ScriptRunError(`mechanical.setSpaceThermalLoads: ${problem.replace(/, so the .*? used\./, ".")}`);
+    // Check each edited split with the shares this call leaves in place. A
+    // previous script step can have changed them since the input snapshot.
+    const retained = [
+      [SPACE_GAIN_PARAM.lightingToReturnPct, SPACE_GAIN_PARAM.lightingRadiantPct, SPACE_GAIN_PARAM.lightingVisiblePct],
+      [SPACE_GAIN_PARAM.equipmentRadiantPct, SPACE_GAIN_PARAM.equipmentLatentPct, SPACE_GAIN_PARAM.equipmentVentedPct],
+    ].filter(group => group.some(key => values[key] !== undefined)).flat().filter(key => values[key] === undefined);
+    const validate = (input: Readonly<Record<string, unknown>>, room = "") => {
+      const [problem] = resolveRoomGainInputs(input, undefined).problems;
+      if (problem) throw new ScriptRunError(`mechanical.setSpaceThermalLoads${room}: ${problem.replace(/, so the .*? used\./, ".")}`);
+    };
+    if (retained.length === 0) validate(values);
+    else onWorking(ctx, "mechanical.setSpaceThermalLoads", model => {
+      for (const id of ids) {
+        const space = model.elements[id];
+        if (space?.kind !== "space") throw new ScriptRunError(`mechanical.setSpaceThermalLoads: cannot check the heat shares for "${id}". Include the space in reads or create it first.`);
+        const combined: Record<string, unknown> = { ...values };
+        for (const key of retained) combined[key] = space.values?.[key];
+        validate(combined, ` for "${id}"`);
+      }
+    });
 
     if (Object.keys(values).length === 0) {
       throw new ScriptRunError(
@@ -3191,10 +3293,10 @@ export const mechanical = {
     // From an air source, each member takes its air through one of its air duct connectors: say which member can't, and pick the one it can when that's unambiguous.
     // A control signal from one (a unit's own controller) carries no air, so any device can be on it.
     const signal = isControlDesign(spec.design) && isAirSource(ctx, sourceId);
-    const members = signal ? listed : airLinkMembers(ctx, sourceId, listed);
+    const sourcePort = spec.sourcePort?.trim() || undefined;
+    const members = signal ? listed : airLinkMembers(ctx, sourceId, listed, sourcePort);
     const adapter = signal ? "controls" : "mechanical";
 
-    const sourcePort = spec.sourcePort?.trim() || undefined;
     const role = spec.role?.trim() || undefined;
     const description = spec.description?.trim().slice(0, 120) || undefined;
     const linkId = spec.id?.trim() || ctx.id("mlink");

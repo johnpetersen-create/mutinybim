@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { APPROVAL_ANSWER_MS } from "../src/approvals";
 import { runConnectedScript } from "../src/examples";
 
 const target = { model_id: "house", project_id: "site" };
@@ -79,4 +80,49 @@ it("keeps the last receipt and stops polling when a save reply is truncated", as
   await jest.advanceTimersByTimeAsync(500);
   expect(await result).toMatchObject({ ok: false, applied: { status: "pending", apply_id: pending.apply_id } });
   expect(call).toHaveBeenCalledTimes(4);
+});
+
+describe("while a person decides", () => {
+  const asking = { ...pending, waiting_for: "approval" };
+  /** Pending until `ms` after the apply was first sent, then saved. */
+  function savesAfter(ms: number, waiting: Record<string, unknown>) {
+    const connected = connection();
+    let first: number | undefined;
+    connected.call.mockImplementation(async () => {
+      first ??= performance.now();
+      return reply(performance.now() - first < ms ? waiting : saved);
+    });
+    return connected;
+  }
+
+  it("outlasts the approval question it shows, and leaves the save its own three minutes", async () => {
+    const { run } = savesAfter(APPROVAL_ANSWER_MS + 170_000, asking);
+    const result = run();
+    await jest.advanceTimersByTimeAsync(APPROVAL_ANSWER_MS + 180_000);
+    expect(await result).toMatchObject({ ok: true, applied: saved });
+  });
+
+  it("counts only the observed approval wait when a quick yes is followed by a stalled save", async () => {
+    const { call, run } = connection();
+    call.mockImplementation(async () => reply(performance.now() < 40_000 ? asking : { ...pending, waiting_for: "saving" }));
+    const result = run();
+    await jest.advanceTimersByTimeAsync(40_250);
+    expect(call.mock.calls.at(-1)?.[2]?.timeout).toBe(179_750);
+    await jest.advanceTimersByTimeAsync(179_750);
+    expect(await result).toMatchObject({ ok: false, applied: { status: "pending", apply_id: pending.apply_id } });
+  });
+
+  it("still stops in the end", async () => {
+    const { run } = savesAfter(Infinity, asking);
+    const result = run();
+    await jest.advanceTimersByTimeAsync(APPROVAL_ANSWER_MS + 180_000);
+    expect(await result).toMatchObject({ ok: false, applied: { status: "pending", apply_id: pending.apply_id } });
+  });
+
+  it("does not wait longer for an approvals page, which stays open without it", async () => {
+    const { run } = savesAfter(Infinity, { ...asking, approval_url: "https://mutiny.example/approvals/1" });
+    const result = run();
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(await result).toMatchObject({ ok: false, applied: { status: "pending", apply_id: pending.apply_id } });
+  });
 });

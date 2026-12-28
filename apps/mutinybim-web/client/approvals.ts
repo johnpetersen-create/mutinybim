@@ -4,23 +4,19 @@
  * back. The editor page shows it above the model, so nobody has to go and
  * look on the Approvals page.
  */
+import type { EditorApprovalsPort, EditorWaitingApproval } from "@permitzip/bim-editor-host";
 import { z } from "zod";
 
-export interface WaitingApproval {
-  readonly id: string;
+export interface WaitingApproval extends EditorWaitingApproval {
   readonly assistant: string;
   /** Empty when the change is to the person's script library, not a model. */
   readonly modelId: string;
   readonly modelName: string;
-  readonly title: string;
-  readonly href: string;
   /** Approved only on its review page, after seeing the before and after. */
   readonly hasPlan?: boolean | undefined;
-  /** Why it can't be approved any more, in the app's words. */
-  readonly outdated?: string | undefined;
 }
 
-const waitingAnswer: z.ZodType<{ readonly waiting: readonly WaitingApproval[] }> = z.looseObject({
+const waitingAnswer: z.ZodType<{ readonly waiting: readonly Omit<WaitingApproval, "here">[] }> = z.looseObject({
   waiting: z.array(z.looseObject({
     id: z.string(), assistant: z.string(), modelId: z.string(), modelName: z.string(), title: z.string(), href: z.string(),
     hasPlan: z.boolean().optional(), outdated: z.string().optional(),
@@ -54,7 +50,7 @@ export async function fetchWaitingApprovals(signal?: AbortSignal): Promise<reado
     console.error("[mutinybim-web] the list of approval requests couldn't be read", read.error.issues.slice(0, 3));
     throw new ApprovalsError("Checking for approval requests failed (this page can't read the server's answer). Open Approvals to see what is waiting.");
   }
-  return read.data.waiting;
+  return read.data.waiting.map((item) => ({ ...item, here: !item.hasPlan && !item.outdated }));
 }
 
 /** Sends the person's answer; the words say what happened (applied, declined, or why not). */
@@ -72,5 +68,71 @@ export async function answerApproval(id: string, answer: ApprovalAnswer): Promis
   }
   const state = isRecord(body) && typeof body.state === "string" ? body.state : "";
   const outcome = isRecord(body) && typeof body.outcome === "string" ? body.outcome : "";
-  return { ok: state !== "failed" && state !== "expired", words: outcome || (answer === "approve" ? "Approved." : "Declined. Nothing changed.") };
+  const approved = state === "approved" || state === "landed";
+  if (answer === "approve" ? approved : state === "declined") return { ok: true, words: outcome || (approved ? "Approved." : "Declined. Nothing changed.") };
+  // The first answer counts. They may have given another one in a second tab.
+  const already = answer === "approve" ? state === "declined" : approved || state === "failed";
+  return { ok: false, words: `${already ? "You already answered this. " : ""}${outcome || "Open Approvals to see how it ended."}` };
+}
+
+export interface ApprovalDesk {
+  readonly waiting: readonly WaitingApproval[];
+  readonly problem: string | null;
+  /** The one being answered now. */
+  readonly busy: string | null;
+  readonly signedOut: boolean;
+}
+
+/** One list of what waits for this person, for everything on the page that shows or answers it. */
+export class Approvals implements EditorApprovalsPort {
+  private state: ApprovalDesk = { waiting: [], problem: null, busy: null, signedOut: false };
+  private readonly listeners = new Set<() => void>();
+  /** The last look started. An older one that comes back later is dropped. */
+  private look = 0;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  snapshot = (): ApprovalDesk => this.state;
+
+  waiting = (): readonly WaitingApproval[] => this.state.waiting;
+
+  refresh = (): void => void this.check();
+
+  async answer(id: string, answer: ApprovalAnswer): Promise<{ readonly ok: boolean; readonly words: string }> {
+    this.set({ busy: id });
+    try {
+      return await answerApproval(id, answer);
+    } catch (err) {
+      if (err instanceof ApprovalsError && err.signedOut) this.set({ signedOut: true });
+      console.error("[mutinybim-web] answering an approval request failed", err);
+      return { ok: false, words: err instanceof ApprovalsError ? err.message : "Your answer wasn't sent. Check your connection, then answer it on Approvals." };
+    } finally {
+      this.set({ busy: null });
+      this.refresh();
+    }
+  }
+
+  private async check(): Promise<void> {
+    if (this.state.signedOut || document.visibilityState !== "visible") return;
+    const look = ++this.look;
+    try {
+      const waiting = await fetchWaitingApprovals();
+      if (look !== this.look) return;
+      const same = JSON.stringify(waiting) === JSON.stringify(this.state.waiting);
+      if (!same || this.state.problem) this.set({ waiting: same ? this.state.waiting : waiting, problem: null });
+    } catch (err) {
+      if (err instanceof ApprovalsError && err.signedOut) return this.set({ signedOut: true });
+      if (look !== this.look) return;
+      console.error("[mutinybim-web] checking for approval requests failed", err);
+      this.set({ problem: err instanceof ApprovalsError ? err.message : "Checking for approval requests failed. Open Approvals to see what is waiting." });
+    }
+  }
+
+  private set(change: Partial<ApprovalDesk>): void {
+    this.state = { ...this.state, ...change };
+    for (const listener of this.listeners) listener();
+  }
 }

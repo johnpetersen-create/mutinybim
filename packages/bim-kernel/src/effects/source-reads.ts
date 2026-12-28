@@ -10,9 +10,9 @@ const sameNode = (a: EffectNode, b: EffectNode | undefined) => a.id === b?.id &&
 const sameUse = (a: EffectUse, b: EffectUse | undefined) => a.elementId === b?.elementId && a.node === b.node && a.as === b.as && a.without === b.without;
 export const sameHandle = (a: EffectHandle, b: EffectHandle | undefined) => a.elementId === b?.elementId && a.node === b.node && a.name === b.name && a.note === b.note && a.use === b.use && same(a.positions ?? [], b.positions ?? []);
 export const sameRead = (a: EffectRead, b: EffectRead) => same(a.nodes ?? [], b.nodes ?? [], sameNode) && same(a.uses ?? [], b.uses ?? [], sameUse)
-  && same(a.handles ?? [], b.handles ?? [], sameHandle) && same(a.unstated ?? [], b.unstated ?? []) && same(a.groups ?? [], b.groups ?? []);
+  && same(a.handles ?? [], b.handles ?? [], sameHandle) && same(a.off ?? [], b.off ?? []) && same(a.unstated ?? [], b.unstated ?? []) && same(a.groups ?? [], b.groups ?? []);
 
-const isEmpty = ({ nodes, uses, handles, unstated, groups }: EffectRead) => ![nodes, uses, handles, unstated, groups].some((list) => list?.length);
+const isEmpty = ({ nodes, uses, handles, off, unstated, groups }: EffectRead) => ![nodes, uses, handles, off, unstated, groups].some((list) => list?.length);
 
 const NO_GROUPS: readonly string[] = [];
 
@@ -69,6 +69,11 @@ export class SourceReads {
   next(): string | undefined {
     for (const list of [this.records, this.grouped]) for (const answer of list) return answer;
     return undefined;
+  }
+
+  /** How many answers there are to ask again. */
+  get waiting(): number {
+    return this.records.size + this.grouped.size;
   }
 
   groups(): Iterable<string> {

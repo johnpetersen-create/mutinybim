@@ -96,6 +96,7 @@ export function SelectionPanel({
   saveMessage,
   onDelete,
   onEditDefinition,
+  onDrawOn,
   onRouteLike,
   onOpenView,
   onPartPositionPreview,
@@ -116,6 +117,8 @@ export function SelectionPanel({
   onDelete: (id: string) => void
   editTypeRequest: number
   onEditDefinition: (definition: PartTypeDefinition) => void
+  /** Open the window to draw on a placed part. */
+  onDrawOn?: (partId: string) => void
   onRouteLike: (el: RunSegment | RunFitting) => void
   /** Jump straight to a detail view linked to the selected element. */
   onOpenView?: (viewId: string) => void
@@ -259,6 +262,7 @@ export function SelectionPanel({
                 submit={(c, label) => session.submitCommand(c, label)}
                 editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
                 notify={notifyMaterial}
+                onDraw={onDrawOn && (() => onDrawOn(el.id))}
               />
               <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />
               <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />

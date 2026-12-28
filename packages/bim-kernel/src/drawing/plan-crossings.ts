@@ -85,17 +85,19 @@ export function breakCrossingSegments(
     junctions.some((j) => Math.abs(j[0] - x) <= juncTol && Math.abs(j[1] - y) <= juncTol);
 
   for (let i = 0; i < segments.length; i++) {
-    const si = segments[i]!;
-    const li = lengths[i]!;
-    if (li < minPiece) continue;
+    const si = segments[i];
+    const li = lengths[i];
+    if (!si || li === undefined || li < minPiece) continue;
+    const zi = si.elevationMm;
     for (let j = i + 1; j < segments.length; j++) {
-      const sj = segments[j]!;
-      const lj = lengths[j]!;
-      if (lj < minPiece) continue;
+      const sj = segments[j];
+      const lj = lengths[j];
+      if (!sj || lj === undefined || lj < minPiece) continue;
+      const zj = sj.elevationMm;
 
       const sameGroup = si.groupId !== undefined && si.groupId === sj.groupId;
-      const hasBothElev = si.elevationMm !== undefined && sj.elevationMm !== undefined;
-      const elevDelta = hasBothElev ? Math.abs(si.elevationMm! - sj.elevationMm!) : 0;
+      const hasBothElev = zi !== undefined && zj !== undefined;
+      const elevDelta = hasBothElev ? Math.abs(zi - zj) : 0;
 
       if (sameGroup && !breakSameGroup && !(hasBothElev && elevDelta >= sameGroupElevDelta)) {
         continue;
@@ -126,7 +128,7 @@ export function breakCrossingSegments(
 
       let breakI: boolean;
       if (hasBothElev && elevDelta >= 10) {
-        breakI = si.elevationMm! < sj.elevationMm!;
+        breakI = zi < zj;
       } else {
         const pi = si.priority ?? 0;
         const pj = sj.priority ?? 0;
@@ -169,16 +171,15 @@ export function breakCrossingSegments(
 
       // Keep the break only if at least one visible sub-piece survives on the lower segment.
       if (sLow - halfGap <= minPiece && lLow - (sLow + halfGap) <= minPiece) continue;
-      cuts[lowIdx]!.push([sLow - halfGap, sLow + halfGap]);
+      cuts[lowIdx]?.push([sLow - halfGap, sLow + halfGap]);
     }
   }
 
   const out: BrokenSegment[] = [];
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    const len = lengths[i]!;
-    const raw = cuts[i]!;
-    if (raw.length === 0 || len < 1e-6) {
+  for (const [i, seg] of segments.entries()) {
+    const len = lengths[i];
+    const raw = cuts[i];
+    if (!raw || raw.length === 0 || len === undefined || len < 1e-6) {
       out.push({ sourceIndex: i, a: seg.a, b: seg.b });
       continue;
     }
@@ -216,6 +217,7 @@ export interface PlanLinePrimitiveLike {
   readonly pen?: string;
   readonly dash?: readonly number[];
   readonly color?: string;
+  readonly authoredInk?: boolean;
   readonly tone?: string;
   /** Optional routed-run connectivity group id (e.g. system id) so solid or dashed single-line runs break cleanly even in monochrome ink. */
   readonly runGroup?: string;
@@ -238,16 +240,16 @@ function linePenPriority(pen: string | undefined, dashed: boolean): number {
 /** Detect interior T-junctions where a same-group segment endpoint lands on another segment so tees never split. */
 function collectImplicitTeeJunctions(candidates: ReadonlyArray<{ readonly seg: CrossingSegment }>, tol: number): Array<readonly [number, number]> {
   const out: Array<readonly [number, number]> = [];
-  for (let i = 0; i < candidates.length; i++) {
-    const si = candidates[i]!.seg;
+  for (const candidate of candidates) {
+    const si = candidate.seg;
     if (si.groupId === undefined) continue;
     const dx = si.b[0] - si.a[0];
     const dy = si.b[1] - si.a[1];
     const len2 = dx * dx + dy * dy;
     if (len2 < 1e-6) continue;
-    for (let j = 0; j < candidates.length; j++) {
-      if (i === j) continue;
-      const sj = candidates[j]!.seg;
+    for (const other of candidates) {
+      if (other === candidate) continue;
+      const sj = other.seg;
       if (sj.groupId !== si.groupId) continue;
       if (si.elevationMm !== undefined && sj.elevationMm !== undefined && Math.abs(si.elevationMm - sj.elevationMm) >= 25) continue;
       for (const ep of [sj.a, sj.b] as const) {
@@ -283,7 +285,8 @@ export function breakPlanLineCrossings<T extends PlanLinePrimitiveLike>(
     if (!p || p.kind !== "line" || !p.a || !p.b) continue;
     // Never break halftone/screened backgrounds, black background outlines, borders, or gridlines.
     if (p.tone === "halftone" || p.tone === "screened") continue;
-    if (p.runGroup === undefined && !p.color) continue;
+    // Choosing a colour for a drafting line must never cut a gap in it or in a crossing run.
+    if (p.runGroup === undefined && (!p.color || p.authoredInk)) continue;
     const len = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y);
     if (len < 0.4) continue;
     candidates.push({
@@ -326,15 +329,16 @@ export function breakPlanLineCrossings<T extends PlanLinePrimitiveLike>(
   }
 
   const replacements = new Map<number, T[]>();
-  for (let ci = 0; ci < candidates.length; ci++) {
+  for (const [ci, cand] of candidates.entries()) {
     const pieces = bySource.get(ci) ?? [];
-    const cand = candidates[ci]!;
+    const [only] = pieces;
     const unchanged =
       pieces.length === 1 &&
-      Math.abs(pieces[0]!.a[0] - cand.seg.a[0]) < 1e-4 &&
-      Math.abs(pieces[0]!.a[1] - cand.seg.a[1]) < 1e-4 &&
-      Math.abs(pieces[0]!.b[0] - cand.seg.b[0]) < 1e-4 &&
-      Math.abs(pieces[0]!.b[1] - cand.seg.b[1]) < 1e-4;
+      only !== undefined &&
+      Math.abs(only.a[0] - cand.seg.a[0]) < 1e-4 &&
+      Math.abs(only.a[1] - cand.seg.a[1]) < 1e-4 &&
+      Math.abs(only.b[0] - cand.seg.b[0]) < 1e-4 &&
+      Math.abs(only.b[1] - cand.seg.b[1]) < 1e-4;
     if (unchanged) continue;
     replacements.set(
       cand.index,
@@ -348,10 +352,11 @@ export function breakPlanLineCrossings<T extends PlanLinePrimitiveLike>(
   if (replacements.size === 0) return [...primitives];
 
   const out: T[] = [];
-  for (let i = 0; i < primitives.length; i++) {
-    const rep = replacements.get(i);
+  let index = 0;
+  for (const p of primitives) {
+    const rep = replacements.get(index++);
     if (rep) out.push(...rep);
-    else out.push(primitives[i]!);
+    else out.push(p);
   }
   return out;
 }

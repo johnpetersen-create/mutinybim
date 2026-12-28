@@ -10,7 +10,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, classSolidsOf, commandSchema, executeCommand, planCommit, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Changeset, type Command, type ModelState, type PlanGraphic, type Revision } from "@permitzip/bim-kernel";
 import { activeClassRegistry } from "@permitzip/bim-kernel/registry";
 import { installedFirstPartyPacks, PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
-import { footingPlanFootprint } from "@permitzip/bim-pack-structural";
+import { footingPlanFootprint, foundationPlanKey } from "@permitzip/bim-pack-structural";
 import { building, defineScript, runScript, sliceModel, units } from "../src";
 
 withPackSet(PackSet.create([...installedFirstPartyPacks()]), () => installFirstPartyAddOns());
@@ -57,7 +57,7 @@ function plan(m: ModelState, id: string) {
   const ft = (q: Pt) => ({ x: q.x / FT, y: q.y / FT });
   const outlines = g.flatMap((x) => (x.form === "polyline" && x.closed ? [x.points.map(ft)] : []));
   const lines = g.flatMap((x) => (x.form === "line" ? [[ft(x.a), ft(x.b)] as const] : []));
-  const tags = g.filter((x) => x.form === "tag_place");
+  const tags = (foundationPlanKey(comp(m, id), ctx) ?? []).filter((x) => x.form === "tag_place");
   return { g, outlines, lines, tags };
 }
 const xs = (o: readonly Pt[]) => o.map((q) => q.x);
@@ -100,7 +100,7 @@ describe("plan of a strip footing butted to a pad", () => {
     expect(polyArea(after.outlines[0]!)).toBeCloseTo(topPrismArea(m, "STRIP"), 3);
     // The pad is drawn as before, and the strip keeps its label.
     expect(plan(m, "PAD").outlines[0]).toEqual(plan(m0, "PAD").outlines[0]);
-    expect(after.tags).toHaveLength(1);
+    expect(after.tags).toHaveLength(2);
   });
 
   it("follows a move and a resize of the pad with no edit to the strip", async () => {
@@ -189,7 +189,7 @@ describe("plan of a strip footing butted to a pad", () => {
     expect(outer.length + inner.length).toBe(ring.lines.length);
     expect(outer.reduce((a, s) => a + len(s), 0)).toBeCloseTo(40, 3);
     expect(inner.reduce((a, s) => a + len(s), 0)).toBeCloseTo(24, 3);
-    expect(ring.tags).toHaveLength(1);
+    expect(ring.tags).toHaveLength(2);
     const fp = footingPlanFootprint(m.elements, comp(m, "RING"))!;
     expect(fp.outlines).toEqual([]);
   });

@@ -27,7 +27,7 @@ function partConnectors(elements: Elements, part: PartInstance) {
  * A source that is not an air source (a chiller, a controller) makes a logical
  * link, which the kernel takes as given: nothing is checked here.
  */
-export function airLinkMembers(ctx: ScriptContext, sourceId: string, members: readonly LinkMember[]): readonly LinkMember[] {
+export function airLinkMembers(ctx: ScriptContext, sourceId: string, members: readonly LinkMember[], sourcePort?: string): readonly LinkMember[] {
   return (
     onWorkingIfAny(ctx, (model) => {
       const elements = model.elements;
@@ -35,6 +35,8 @@ export function airLinkMembers(ctx: ScriptContext, sourceId: string, members: re
       if (source?.kind !== "part") return members;
       const found = sourceTradeOf(elements, source);
       if (!found || found.adapter.trade !== "mechanical") return members;
+      // A named outlet can serve a separate network. The command checks its own member ports.
+      if (sourcePort && found.adapter.sourcePort?.(elements, source, sourcePort)) return members;
       const sourceName = source.mark || source.id;
       return members.map((m, idx): LinkMember => {
         const part = elements[m.elementId];

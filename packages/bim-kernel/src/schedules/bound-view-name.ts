@@ -13,9 +13,7 @@ import { elementsOfKind } from "../store";
 import { fieldText } from "../fields/resolver";
 import { formScheduleRow, isBoundFormKind } from "./forms/evaluate";
 import type { FormScheduleDefinition } from "./forms/types";
-
-/** `rename_view` refuses a longer name, so a follow that cannot fit is skipped. */
-const VIEW_NAME_MAX = 120;
+import { availableViewName } from "../drawing/view-name";
 
 export interface BoundScheduleViewRename {
   readonly viewId: ElementId;
@@ -53,7 +51,7 @@ export function boundScheduleViewRenames(elements: Readonly<Record<string, BimEl
     if (!base) continue;
     const previous = view.name.trim().toLowerCase();
     taken.delete(previous);
-    const name = uniqueAgainst(base, taken);
+    const name = availableViewName(base, taken);
     if (!name) {
       taken.add(previous);
       continue;
@@ -75,19 +73,4 @@ function bindingOf(view: ViewElement): { readonly kind: string; readonly element
 function formOf(view: ViewElement): FormScheduleDefinition | undefined {
   const presentation = view.props?.scheduleV2?.presentation;
   return presentation?.kind === "form" ? presentation.form : undefined;
-}
-
-function uniqueAgainst(base: string, taken: Set<string>): string | null {
-  const fits = (candidate: string): string | null => {
-    const trimmed = candidate.trim();
-    return trimmed.length > 0 && trimmed.length <= VIEW_NAME_MAX ? trimmed : null;
-  };
-  const first = fits(base);
-  if (!first) return null;
-  if (!taken.has(first.toLowerCase())) return first;
-  for (let n = 2; n < 100; n++) {
-    const next = fits(`${base} ${n}`);
-    if (next && !taken.has(next.toLowerCase())) return next;
-  }
-  return null;
 }

@@ -6,11 +6,11 @@
  * wye followed the drain's fall and its lateral kept its slope; the other is
  * the control, untouched.
  */
-import { collectRiserElements, tagLines, validateModel, type ElementId, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, collectRiserElements, evaluateDiagram, tagLines, validateModel, type ElementId, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
   MOVED_STACK_AS_DRAWN, MOVED_STACK_BY_MM, MOVED_STACK_DRAIN, MOVED_STACK_LEGS, MOVED_STACK_LEGS_BY_MM, MOVED_STACK_LEGS_EAST_FT, MOVED_STACK_LEGS_NORTH_FT, MOVED_STACK_LEGS_WYE_FT,
-  MOVED_STACK_MOVED, MOVED_STACK_SHEET, MOVED_STACK_SYSTEM, MOVED_STACK_VIEW, MOVED_STACK_VIEWPORT,
+  MOVED_STACK_ISO_CEILING_VIEW, MOVED_STACK_ISO_VIEW, MOVED_STACK_MOVED, MOVED_STACK_SHEET, MOVED_STACK_SYSTEM, MOVED_STACK_VIEW, MOVED_STACK_VIEWPORT,
 } from "../src/seed/showcase-moved-stack";
 
 const FT = 304.8;
@@ -148,6 +148,24 @@ describe("Showcase P-104: a stack moved with its lateral on a sloped drain (#111
     expect(Math.hypot(along.x, along.y, along.z)).toBeCloseTo(2 * FT, 2);
     expect(along.y).toBeCloseTo(0, 3);
     expect(along.z / along.x).toBeCloseTo(slope(east), 5);
+  });
+
+  it("draws the three stacks alone in two isometrics, each floor marked on each stack that passes it", () => {
+    const floors = (id: string) => {
+      const view = m.elements[id];
+      if (view?.kind !== "view") throw new Error(`${id} is not a view`);
+      const drawn = evaluateDiagram(m.elements, view, "imperial");
+      const systems = new Set(drawn?.boxes.flatMap((b) => { const el = b.pipe ? m.elements[b.elementId] : undefined; return el?.kind === "run_segment" ? [el.systemId] : []; }));
+      expect([...systems]).toEqual([MOVED_STACK_SYSTEM]);
+      const words = drawn?.items.flatMap((i) => (i.shape === "text" ? (i.note?.paragraphs ?? []).map((p) => p.runs.map((r) => r.text).join("")) : [])) ?? [];
+      return words.filter((w) => /\(\d+'-/.test(w)).map((w) => w.replace(/ \(.*/, ""));
+    };
+    const count = (names: readonly string[], name: string) => names.filter((n) => n === name).length;
+    const plain = floors(MOVED_STACK_ISO_VIEW);
+    // Stacks A and B vent above the roof; every stack passes both floors.
+    expect([count(plain, "LEVEL 1"), count(plain, "LEVEL 2"), count(plain, "ROOF"), count(plain, "L1 CEILING")]).toEqual([3, 3, 2, 0]);
+    expect(count(floors(MOVED_STACK_ISO_CEILING_VIEW), "L1 CEILING")).toBeGreaterThan(0);
+    expect(() => buildSheetSceneFor(m, MOVED_STACK_SHEET, { projectName: "Showcase" })).not.toThrow();
   });
 
   it("leaves no finding on its own pieces", () => {

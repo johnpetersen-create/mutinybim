@@ -26,7 +26,7 @@ import {
 import { CIVIL_CLASS, CIVIL_PACK_ID, CIVIL_PARAM } from "./ids";
 import { manningNFor } from "./manning";
 import { solveStormNetwork, type StormNetworkResult, type StormOptions } from "./network";
-import { readGradingSurfaces } from "./surfaces";
+import { finishedGradingSurfaces } from "./surfaces";
 
 /**
  * FHWA HEC-22 (4th Edition) Storm Drain Hydraulics:
@@ -575,6 +575,8 @@ export interface StormHydraulicsResult {
   readonly network: StormNetworkResult;
   readonly returnPeriodYr: number;
   readonly useIdf: boolean;
+  /** Rainfall table the intensities came from. Null when one constant intensity was used. */
+  readonly idfCurves: readonly Table2DColumn[] | null;
   readonly units: UnitSystem;
   readonly minFreeboardFt: number;
   readonly minVelocityFps: number;
@@ -650,7 +652,7 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
   }
 
   // Optional proposed grading surfaces for ground/surface elevation lookup.
-  const proposedSurfaces = readGradingSurfaces(elements).surfaces.filter((s) => s.role === "proposed");
+  const proposedSurfaces = finishedGradingSurfaces(elements).filter((s) => s.role === "proposed");
   const surfaceElevFtOf = (structId: string): number | null => {
     const s = structById.get(structId);
     if (!s) return null;
@@ -1017,6 +1019,7 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
     network: net,
     returnPeriodYr,
     useIdf,
+    idfCurves: useIdf ? idfCurves : null,
     units,
     minFreeboardFt,
     minVelocityFps,
@@ -1032,6 +1035,11 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
 // Profile view HGL / EGL overlay series
 // ---------------------------------------------------------------------------
 
+type StructureStations = ReadonlyMap<string, number> | Readonly<Record<string, number>>;
+
+// A station record holds only numbers. Maps from other realms have a callable get.
+const isStationMap = (stations: StructureStations): stations is ReadonlyMap<string, number> => typeof stations.get === "function";
+
 export interface StormProfileSeriesOptions {
   /** Return period label override (defaults to `hydraulics.returnPeriodYr`). */
   readonly returnPeriodYr?: number;
@@ -1046,11 +1054,12 @@ export interface StormProfileSeriesOptions {
  */
 export function stormProfileHydraulicSeries(
   hydraulics: StormHydraulicsResult,
-  structureStationsMm: ReadonlyMap<string, number> | Readonly<Record<string, number>>,
+  structureStationsMm: StructureStations,
   options: StormProfileSeriesOptions = {},
 ): readonly ProfileSeries[] {
-  const stationOf = (id: string): number | undefined =>
-    structureStationsMm instanceof Map ? structureStationsMm.get(id) : (structureStationsMm as Readonly<Record<string, number>>)[id];
+  const stationOf = isStationMap(structureStationsMm)
+    ? (id: string) => structureStationsMm.get(id)
+    : (id: string) => Object.hasOwn(structureStationsMm, id) ? structureStationsMm[id] : undefined;
 
   const rp = options.returnPeriodYr ?? hydraulics.returnPeriodYr;
 

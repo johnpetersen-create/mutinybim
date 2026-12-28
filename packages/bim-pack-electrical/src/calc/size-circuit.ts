@@ -26,12 +26,13 @@ const SYSTEM: Readonly<Record<CircuitSystem, { readonly phases: 1 | 3; readonly 
 };
 
 export const CIRCUIT_SYSTEM_SPEC = SYSTEM;
+const MAX_CIRCUIT_VOLTAGE = 1000;
 
 export const sizeCircuitInput = z
   .object({
     circuit: z.enum(["branch", "feeder"]).describe("A branch circuit (210.19 / 210.20) or a feeder (215.2 / 215.3)."),
     system: z.enum(CIRCUIT_SYSTEMS).describe("1ph_2w: one hot and a neutral (120 V, 277 V). 1ph_2pole: two hots, no neutral (208 V, 240 V, 480 V single-phase). 1ph_3w: two hots and a neutral (120/240 V, 120/208 V, 277/480 V single-phase 3-wire). 3ph_3w / 3ph_4w: three-phase without / with a neutral."),
-    voltage_v: z.number().positive().max(1000).describe("Nominal voltage the drop is a percent of: line to neutral for 1ph_2w (120, 277), line to line otherwise (208, 240, 480)."),
+    voltage_v: z.number().positive().max(MAX_CIRCUIT_VOLTAGE).describe("Nominal voltage the drop is a percent of: line to neutral for 1ph_2w (120, 277), line to line otherwise (208, 240, 480)."),
     continuous_load_a: z.number().min(0).max(6000).default(0).describe("Load expected to run 3 hours or more, amps (counted at 125%)."),
     noncontinuous_load_a: z.number().min(0).max(6000).default(0).describe("The rest of the load, amps."),
     length_ft: z.number().positive().max(10000).optional().describe("One-way length of the run, feet. Without it, voltage drop is not checked."),
@@ -84,6 +85,10 @@ export function sizeCircuit(nec: NecEdition, criteria: DesignCriteria, input: Si
   const steps: CalcStep[] = [];
   const issues: CalcIssue[] = [];
   const values: CalcValue[] = [];
+  // Direct model callers bypass the command schema. Keep its voltage limits.
+  if (!sizeCircuitInput.shape.voltage_v.safeParse(input.voltage_v).success) {
+    return refuse(`Circuit sizing requires a positive voltage up to ${MAX_CIRCUIT_VOLTAGE} V. Check the design separately for this ${input.voltage_v} V circuit.`, steps, values);
+  }
   const isBranch = input.circuit === "branch";
   const conductorClause = isBranch ? "branch_conductor" : "feeder_conductor";
   const ocpdClause = isBranch ? "branch_ocpd" : "feeder_ocpd";

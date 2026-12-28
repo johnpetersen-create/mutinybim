@@ -13,7 +13,7 @@ ENV NODE_ENV=production \
     MUTINYBIM_WEB_HOST=0.0.0.0 \
     MUTINYBIM_WEB_PORT=3100 \
     MUTINYBIM_WEB_DATA=/data \
-    NODE_OPTIONS=--max-old-space-size=3072 \
+    NODE_OPTIONS=--max-old-space-size=4608 \
     TSX_TSCONFIG_PATH=apps/mutinybim-web/tsconfig.runtime.json
 
 COPY package.json package-lock.json ./

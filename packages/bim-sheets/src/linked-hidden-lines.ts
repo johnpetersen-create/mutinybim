@@ -53,15 +53,13 @@ export class LinkedHiddenLines {
     let minV = Infinity;
     let maxU = -Infinity;
     let maxV = -Infinity;
-    let sum = 0;
     for (const q of poly) {
       minU = Math.min(minU, q.u);
       maxU = Math.max(maxU, q.u);
       minV = Math.min(minV, q.v);
       maxV = Math.max(maxV, q.v);
-      sum += q.near;
     }
-    this.faces.push({ owner: String(owner), piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: 1, meanNear: sum / poly.length });
+    this.faces.push({ owner: String(owner), piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: 1 });
   }
 
   addEdge(edge: PendingEdge): void {

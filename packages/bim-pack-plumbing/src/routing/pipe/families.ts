@@ -57,8 +57,10 @@ function jointParam(joints: readonly string[]): FittingParamSpec {
   return { key: "joint", label: "Joint", kind: "choice", options: joints, default: joints[0] ?? "threaded" };
 }
 
+const valveState: FittingParamSpec = { key: "valve_state", label: "Study valve position", kind: "choice",
+  options: ["unknown", "open", "closed"], default: "unknown" };
 const takeoutParam: NumberParam = { key: "takeout_mm", label: "Take-out (0: generic proportion)", kind: "number", unit: "mm", default: 0, min: 0, max: 1500 };
-const rOverDParam = (d: number): NumberParam => ({ key: "r_over_d", label: "Centreline radius / outside diameter", kind: "number", unit: "ratio", default: d, min: 0.5, max: 6 });
+const rOverDParam = (d: number, max: number): NumberParam => ({ key: "r_over_d", label: "Centreline radius / outside diameter", kind: "number", unit: "ratio", default: d, min: 0.5, max });
 
 interface Spec {
   readonly id: string;
@@ -73,9 +75,12 @@ interface Spec {
 }
 
 function family(s: Spec): FittingFamily {
-  const params: FittingParamSpec[] = [jointParam(s.info.joints)];
-  if (s.info.form === "bend" && s.info.rOverD !== undefined) params.push(rOverDParam(s.info.rOverD));
-  params.push(...(s.extra ?? []), takeoutParam);
+  const continuous = s.info.continuousBend;
+  const params: FittingParamSpec[] = continuous ? [] : [jointParam(s.info.joints)];
+  // A continuous bend has one geometric input. Its radius fixes both tangent points.
+  if (s.info.form === "bend" && s.info.rOverD !== undefined) params.push(rOverDParam(s.info.rOverD, continuous ? 100 : 6));
+  params.push(...(s.extra ?? []));
+  if (!continuous) params.push(takeoutParam);
   const isBranch = s.types.some((t) => t === "tee" || t === "wye");
   return {
     id: s.id,
@@ -100,6 +105,21 @@ const dwv = (form: PipeForm, more: Partial<PipeFamilyInfo> = {}): PipeFamilyInfo
 const gas = (form: PipeForm, more: Partial<PipeFamilyInfo> = {}): PipeFamilyInfo => ({ services: ["gas"], materials: GAS_STEEL, joints: ["threaded"], form, ...more });
 const csst = (form: PipeForm, more: Partial<PipeFamilyInfo> = {}): PipeFamilyInfo => ({ services: ["gas"], materials: ["csst"], joints: ["csst_mechanical"], form, ...more });
 const peGas = (form: PipeForm, more: Partial<PipeFamilyInfo> = {}): PipeFamilyInfo => ({ services: ["gas"], materials: ["pe"], joints: ["fusion"], form, ...more });
+
+// The 8 OD starting value is an example (Sioux Chief PowerPEX installation manual, "Bend Radius").
+// Limits here bound the drawing control only. The product, temperature and coil direction govern installation.
+function pexFieldBend(angle: "45" | "90"): FittingFamily {
+  return family({
+    id: "pipe.water.pex_bend_" + angle,
+    name: "PEX field bend, " + angle + "°",
+    trade: "Continuous PEX tubing",
+    types: ["elbow"],
+    angles: angle,
+    loss: "coefficient_required",
+    info: water("bend", { materials: ["pex"], joints: [], continuousBend: true, rOverD: 8 }),
+    description: "Bend the tubing continuously without a separate elbow. Check radius and straight lengths against the tubing instructions. Supply a verified loss coefficient for pressure checks.",
+  });
+}
 
 const nippleParam: NumberParam = { key: "nipple_mm", label: "Drip leg nipple length", kind: "number", unit: "mm", default: 76.2, min: 50, max: 600 };
 
@@ -356,6 +376,18 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
     description:
       "Joins cast iron pipe to PVC or ABS of the same nominal size with a gasketed, shielded band. Pick it by name where the material changes; check the coupling's listing and the pipe standards for the two materials before you rely on it. Plastic-to-plastic changes (PVC to ABS) need a solvent-cement transition, which is not in this library.",
   }),
+  // Explicit choices only. Ordinary water turns keep the jointed elbow defaults.
+  pexFieldBend("45"),
+  pexFieldBend("90"),
+  // Explicit hydraulic study choices. Keep the original valve rows and defaults frozen.
+  family({ id: "pipe.valve.study_ball", name: "Ball valve, water study", trade: "Ball valve (full port)",
+    types: ["accessory"], loss: "pipe_k", extra: [valveState],
+    info: water("inline", { accessory: "valve", layingOverOd: 2.6, lOverD: { body: 3 } }),
+    description: "Full-port isolation valve with an authored study position." }),
+  family({ id: "pipe.valve.study_gate", name: "Gate valve, water study", trade: "Gate valve",
+    types: ["accessory"], loss: "pipe_k", extra: [valveState],
+    info: water("inline", { accessory: "valve", layingOverOd: 2.6, lOverD: { body: 8 } }),
+    description: "Gate isolation valve with an authored study position." }),
 ];
 
 // ------------------------------------------------------------------ slot defaults

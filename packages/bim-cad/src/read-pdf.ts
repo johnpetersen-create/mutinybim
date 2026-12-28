@@ -70,9 +70,16 @@ export interface PdfOperatorListLike {
 }
 
 export interface PdfTextItemLike {
+  /** Set on a marked-content item, which has no text. */
+  readonly type?: string;
   readonly str?: string;
   readonly transform?: readonly number[];
   readonly height?: number;
+}
+
+/** A plain or typed array. Its entries are still unchecked. */
+function isArrayLike(value: unknown): value is ArrayLike<unknown> {
+  return typeof value === "object" && value !== null && "length" in value && typeof value.length === "number";
 }
 
 function rgbHex(r: number, g: number, b: number): string {
@@ -234,7 +241,7 @@ export function extractPdfVectorsFromOps(
   };
 
   for (let i = 0; i < opList.fnArray.length; i++) {
-    const fn = opList.fnArray[i]!;
+    const fn = opList.fnArray[i];
     const args = opList.argsArray[i];
     if (fn === OPS.save) {
       stack.push({ ctm, strokeColor });
@@ -262,9 +269,9 @@ export function extractPdfVectorsFromOps(
         walkPath(args[0] as number[], args[1] as number[], layerIdx);
       } else if (typeof args[0] === "number" && Array.isArray(args[1]) && args[1].length > 0) {
         // pdfjs-dist v6 DrawOPS flat path buffer: 0=moveTo(x,y), 1=lineTo(x,y), 2=curveTo(x1,y1,x2,y2,x3,y3), 3=quadraticCurveTo(x1,y1,x2,y2), 4=closePath
-        const flat = args[1][0];
-        if (flat && typeof flat.length === "number") {
-          const arr = Array.from(flat as ArrayLike<number>);
+        const flat: unknown = args[1][0];
+        if (isArrayLike(flat)) {
+          const arr = Array.from(flat);
           let k = 0;
           while (k < arr.length) {
             const sub = arr[k++];
@@ -414,7 +421,7 @@ interface PdfJsLike {
 
 async function loadPdfJs(): Promise<PdfJsLike> {
   if (typeof window !== "undefined") {
-    return (await import("pdfjs-dist")) as unknown as PdfJsLike;
+    return await import("pdfjs-dist");
   }
   const g = globalThis as Record<string, unknown>;
   if (!g.pdfjsWorker) {
@@ -425,7 +432,7 @@ async function loadPdfJs(): Promise<PdfJsLike> {
       // Fall through if worker import is already configured
     }
   }
-  return (await import("pdfjs-dist/legacy/build/pdf.mjs")) as unknown as PdfJsLike;
+  return await import("pdfjs-dist/legacy/build/pdf.mjs");
 }
 
 /**

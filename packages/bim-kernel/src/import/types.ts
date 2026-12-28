@@ -1,5 +1,7 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
+import type { Alignment3dSpec } from "../math/alignment-3d";
 import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } from "../types";
+import type { SweptDiskPath } from "../math/swept-disk";
 import type { PartExportClass } from "../parts";
 import type { LateralJustification, VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -33,6 +35,8 @@ export interface ImportExtrusion {
   readonly origin?: ImportPoint;
   /** Set when the profile is a rectangle: its two side lengths (first along the profile's own x). */
   readonly rectangle?: { readonly x: number; readonly y: number };
+  /** A transformed rectangle lost its right angles. Keep its polygon and skip approximate rectangle inference. */
+  readonly skewedRectangle?: true;
   /** Both boundaries of this swept section were read without approximating any curves. */
   readonly polygonalVoid?: true;
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
@@ -95,13 +99,38 @@ export const FOOT_CUTS = "cut along its foot";
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
 
+/**
+ * `ImportGeometry.unread` for a shape read as an exact triangulated mesh (`meshes`). Building rules that require
+ * parametric extrusions continue to decline it, while mesh-capable infrastructure/bridge rules consume `meshes`.
+ */
+export const MESH_GEOMETRY = "a mesh";
+
+/** One triangulated mesh read from IfcTriangulatedFaceSet, IfcTriangulatedIrregularNetwork, IfcPolygonalFaceSet, or IfcFacetedBrep (world mm). */
+export interface ImportIndexedMesh {
+  /** Flat world-millimetre vertex coordinates `[x0, y0, z0, ...]`. */
+  readonly positionsMm: ArrayLike<number>;
+  /** Triangle index triples `[i0, i1, i2, ...]` (0-based into `positionsMm`). */
+  readonly indices: ArrayLike<number>;
+  /** True when the source IFC representation is a closed solid shell. */
+  readonly closed?: boolean;
+}
+
+/** One circular-section 3D swept path in world millimetres, including its bore if present. */
+export type ImportSweptDisk = SweptDiskPath;
+
 /** The option an import choice carries when its product came to its class because no class is homed on it (`ObjectClassIfc.takesUnclassed`). */
 export const UNCLASSED_OPTION = "unclassed";
 
 /** What the reader understood of a product's shape. */
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
-  /** World box of everything it read (extrusions, boxes, mapped shapes). Null: no shape it could read. */
+  /** Circular-section 3D swept paths (IfcSweptDiskSolid / IfcSweptDiskSolidPolygonal), in world millimetres. */
+  readonly sweptDisks?: readonly ImportSweptDisk[];
+  /** Triangulated meshes read from IfcTriangulatedFaceSet / IfcTriangulatedIrregularNetwork / IfcPolygonalFaceSet / IfcFacetedBrep (world mm). */
+  readonly meshes?: readonly ImportIndexedMesh[];
+  /** Explicit product Axis curve in the host frame, never inferred from tessellation. */
+  readonly axis?: readonly ImportPoint[];
+  /** World box of everything it read (extrusions, swept disks, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
   readonly unread: string | null;
@@ -226,6 +255,8 @@ export interface ImportPort {
   readonly flowIsRate?: boolean;
   /** Public connector inputs mapped by the reader, keyed exactly as in the connector schema. */
   readonly values?: Readonly<Record<string, ParamValue>>;
+  /** The connector ID and service explicitly named by a native part export, not inferred from its display name. */
+  readonly statedConnector?: { readonly id: string; readonly systemKind: string };
 }
 
 /** A port's opening: a rectangle (its width and height) or a circle (its diameter), mm. */
@@ -299,6 +330,8 @@ export interface ImportProduct {
   /** Present only when a generic part can be written back under its original entity and classifications. */
   readonly partExportClass?: PartExportClass;
   readonly predefinedType: string | null;
+  /** The assigned type is ambiguous or contradicts the occurrence's explicit classification. */
+  readonly ambiguousPredefinedType?: true;
   readonly objectType: string | null;
   readonly name: string | null;
   readonly longName: string | null;
@@ -314,6 +347,8 @@ export interface ImportProduct {
   readonly typeFamily?: string;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /** Non-spatial parent element that aggregates this product via IfcRelAggregates (e.g. an assembly or host structural element). */
+  readonly aggregateParentId?: string;
   /**
    * The opening it fills, as the file draws it: its body's corners in world coordinates (mm). Set only when it fills
    * exactly one opening, the file places that opening, and the reader could read its body. A door or window can be
@@ -336,9 +371,33 @@ export interface ImportProduct {
    * so these say how its body differs from the file's.
    */
   readonly features?: readonly ImportFeature[];
+  /** Unplaced features described by their owner's representation and native parameters.
+   * Null marks ambiguous ownership or an unsupported feature on an opted-in host. */
+  readonly hostedFeatures?: readonly {
+    readonly sourceId: string;
+    readonly entity: "IfcVoidingFeature" | "IfcSurfaceFeature";
+    readonly objectType: string | null;
+    readonly predefinedType: string | null;
+    readonly parameters: Readonly<Record<string, ParamValue>>;
+  }[] | null;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
+  /** Conflicting system properties cannot be resolved from neighboring products. */
+  readonly conflictingSystemLabels?: boolean;
+  /** The system its properties name when it is in no system group and the file doesn't say that system's kind. Not a product in no system. */
+  readonly unresolvedSystemName?: string;
   readonly geometry: ImportGeometry;
+  /** Semantic 3D alignment definition read from IFC 4.3 `IfcAlignment` (horizontal, vertical, cant). */
+  readonly alignment?: Alignment3dSpec;
+  /** Source GlobalId of the unique positioning alignment, when stated by IfcRelPositions. */
+  readonly positioningAlignmentId?: string;
+  /** Station and offsets in mm, only when the linear placement references
+   * the axis representation of that unique positioning alignment. */
+  readonly positioningStation?: {
+    readonly distanceAlongMm: number;
+    readonly offsetLateralMm: number;
+    readonly offsetVerticalMm: number;
+  };
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**
@@ -348,6 +407,12 @@ export interface ImportProduct {
   readonly lineFace?: VerticalJustification;
   /** Authored rotation about the line of a rectangle. Null means an invalid declaration. Verify against the body. */
   readonly lineRoll?: { readonly degrees: number; readonly lateral: LateralJustification } | null;
+  /** The depth a beam's file states as square to it, mm: its body's plumb ends are deeper on a slope. Null means an invalid declaration. Verify against the body. */
+  readonly squareDepthMm?: number | null;
+  /** The file says a door's or window's own origin is its place across its wall (`opening.fill_offset_mm`), and not just the wall's middle. */
+  readonly standsAcross?: boolean;
+  /** The file says a door's or window's own origin is the middle of its stated width, which its body can reach unevenly past. */
+  readonly originAtCentre?: boolean;
   /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
   readonly catalogueProfile?: boolean;
   /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */
@@ -359,6 +424,8 @@ export interface ImportProduct {
    * that names its class). Absent: the file doesn't say.
    */
   readonly statedClassId?: string;
+  /** Scoped native part exchange facts, separate from the IFC entity's standard name and type. */
+  readonly statedPart?: { readonly classId: string; readonly category: string; readonly connectorCount: number };
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /**
@@ -384,8 +451,8 @@ export interface ImportProduct {
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
   readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
-  /** Other measured properties with settled units, in canonical SI, separate from raw values. */
-  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure>>>>;
+  /** Measured properties in canonical SI, separate from raw values. Null marks a stated measure whose unit or kind could not be resolved. */
+  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure | null>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
@@ -406,7 +473,29 @@ export interface ImportProduct {
     readonly material?: string;
     readonly materialId?: string;
     readonly spec?: string;
+    /**
+     * The file's own words for the material, when the reader took `material` from them (a word another tool uses for
+     * one of this model's materials) rather than from the file naming that material: for the report. Absent: the file
+     * names it.
+     */
+    readonly materialWords?: string;
+    /**
+     * `nominalMm` was read from a size label another tool writes, not from a nominal diameter the file states: it is
+     * kept only when it is a size listed for the material that fits the body as drawn (`importedPipeSize`).
+     */
+    readonly nominalFromLabel?: boolean;
+    /** Incompatible label sizes must not silently fall back to the outside diameter. */
+    readonly conflictingNominalLabels?: boolean;
+    /** The same nominal diameter property supplied two different measured lengths. */
+    readonly conflictingNominalDiameters?: boolean;
+    /** A shared outside diameter cannot distinguish conflicting material names. */
+    readonly conflictingMaterialLabels?: boolean;
   };
+  /**
+   * The length the file states for a straight run piece, mm, apart from its shape (a base quantity, or another
+   * tool's own length property): it settles which way a piece drawn as a box runs. Absent: the file doesn't say.
+   */
+  readonly runLength?: number;
   readonly ports: readonly ImportPort[];
   /**
    * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs, a
@@ -477,6 +566,8 @@ export interface ImportStorey {
   readonly name: string;
   /** Floor elevation in the host frame, mm. */
   readonly elevationMm: number;
+  /** Set when synthesized from an IFC 4.3 infrastructure facility container (e.g. `IFCBRIDGEPART`, `IFCRAILWAYPART`). */
+  readonly facilityKind?: string;
   /**
    * The height the file states for the floor (`Elevation`), mm, and how far above it (below: negative) the file's own
    * placement puts the floor, before the linked model is moved. Absent: the file states none that can be read.
@@ -529,6 +620,11 @@ export interface ImportGroup {
   readonly link?: ImportGroupLink;
   /** What the file says the group is in this model's own words (a MutinyBIM export writes them). Absent: it doesn't say. */
   readonly stated?: ImportGroupStated;
+  /**
+   * Set when the file has no object for this group and the reader made it from what its members say of it (the system
+   * name each piece carries in its own property sets): those words, for the import report. Absent: the file has it.
+   */
+  readonly madeFrom?: string;
 }
 
 /** A group's kind as the file names it in this model's own words, each null when the file doesn't say. */
@@ -628,6 +724,49 @@ export interface ImportClassLine {
   readonly linked: readonly { readonly reason: string; readonly count: number }[];
 }
 
+export interface ImportPipeSizeGroup {
+  /** A selection key for this catalog revision and size, never an element id. */
+  readonly id: string;
+  readonly product: string;
+  readonly nominalMm: number;
+  readonly outsideMm: number;
+  readonly minDrawnMm: number;
+  readonly maxDrawnMm: number;
+  readonly count: number;
+  /** Products planned for conversion. A proposal can still be rejected at landing. */
+  readonly planned: number;
+  readonly reviewed: boolean;
+  readonly examples: readonly string[];
+}
+
+/** One product a person can choose for the pipes of one unknown material. */
+export interface ImportPipeMaterialProduct {
+  /** A selection key for this material and product, never an element id. */
+  readonly id: string;
+  readonly productId: string;
+  readonly product: string;
+  /** Pipes of this material this product fits: drawn at the outside diameter of a size it lists. */
+  readonly count: number;
+  /** Pipes planned for conversion as this product. A proposal can still be rejected at landing. */
+  readonly planned: number;
+  readonly chosen: boolean;
+}
+
+/** Pipes whose material this model doesn't know, by the name the file gives it, and every product that fits any of them. */
+export interface ImportPipeMaterialGroup {
+  /** `pipeMaterialWordKey` of the name: what makes two pipes one material. Empty for pipes that name none. */
+  readonly key: string;
+  /** Every way the file writes the name that shares the key ("Plastic", "PLASTIC"), bounded; none for pipes that name no material. */
+  readonly wordings: readonly string[];
+  /** Wordings past the bound. */
+  readonly moreWordings: number;
+  /** Every pipe of this material that needs a choice, whether a product fits it or not. */
+  readonly count: number;
+  readonly examples: readonly string[];
+  /** Never cut short: every product the choice has. */
+  readonly products: readonly ImportPipeMaterialProduct[];
+}
+
 export interface IfcImportReport {
   readonly source: { readonly id: string; readonly label: string; readonly disciplines: readonly string[] };
   readonly converted: number;
@@ -641,6 +780,16 @@ export interface IfcImportReport {
   readonly summary: string;
   /** A bounded receipt for a finished proposal. Older reports do not have one. */
   readonly objectEvidence?: ImportObjectEvidence;
+  /** Schematic bodies eligible for an explicit second proposal. Bounded independently of file size. */
+  readonly pipeSizeReview?: { readonly total: number; readonly groups: readonly ImportPipeSizeGroup[] };
+  /**
+   * Materials this model doesn't know, each with the products a person can choose for its pipes. Bounded by material,
+   * independently of file size; `leftOut` names those that couldn't be offered, and their pipes stay linked.
+   */
+  readonly pipeMaterialReview?: {
+    readonly materials: readonly ImportPipeMaterialGroup[];
+    readonly leftOut?: { readonly total: number; readonly names: readonly string[] };
+  };
   /** Source-declared slope criteria. A planned criterion is not a landed record or engineering approval. */
   readonly pipeSlopeReview?: {
     readonly total: number;
@@ -660,6 +809,8 @@ export interface IfcImportPlan {
   readonly records: readonly BimElement[];
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
+  /** One destination per counted source, in report.classes order. Kept only for branch landing. */
+  readonly convertedByClass?: readonly (readonly ElementId[])[];
   /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;

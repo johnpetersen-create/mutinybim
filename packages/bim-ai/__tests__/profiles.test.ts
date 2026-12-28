@@ -218,6 +218,18 @@ describe("shaping details", () => {
     expect(out.required).toEqual(["sheet", "cells"]);
   });
 
+  it("splits a multi-type field and joins required lists from allOf for Gemini", () => {
+    const gemini = findProfile("gemini-openai", "gemini-3-pro");
+    expect(sanitizeSchema({
+      type: "object", required: ["a", "b"],
+      properties: { a: { type: ["string", "number", "null"] } },
+      allOf: [{ type: "object", required: ["b"], properties: { b: { type: "string" } } }, { properties: { c: { type: "string" } }, required: "c" }],
+    }, gemini)).toEqual({
+      type: "object", required: ["b", "a"],
+      properties: { a: { nullable: true, anyOf: [{ type: "string" }, { type: "number" }] }, b: { type: "string" }, c: { type: "string" } },
+    });
+  });
+
   it("keeps plain JSON Schema for OpenAI-compatible models, with $refs inlined", () => {
     const out = sanitizeSchema(TOOLS[2]?.inputSchema, findProfile("vllm", "qwen-9"));
     const props = out.properties as Record<string, Record<string, unknown>>;

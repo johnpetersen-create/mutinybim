@@ -181,7 +181,7 @@ export function buildGridModel(input: GridModelInput): GridModel {
 
   const colIndexById = new Map(cols.map((c, i) => [c.id, i] as const));
   /** Parent column index → sub-table column: `under` first, then the remaining columns in order. */
-  const childAt: (RowSetColumn | undefined)[] = new Array(cols.length);
+  const childAt = new Array<RowSetColumn | undefined>(cols.length);
   if (expandColumn?.childColumns) {
     const rest: RowSetColumn[] = [];
     for (const cc of expandColumn.childColumns) {

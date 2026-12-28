@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { HighlightLook, InkGround, TEXT_INK } from "./adaptive-ink";
 
 /**
@@ -60,6 +61,9 @@ export class ViewerPalette {
   readonly groupSelected = new HighlightLook(3, 3.5);
   readonly hover = new HighlightLook(2, 9.1);
   readonly provisional = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.1, transparent: true, opacity: 0.85 });
+  /** A size being tried on something that stands: glass where it would grow, and edges that show inside it where it would shrink. */
+  readonly tried = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false });
+  readonly triedEdge = new LineMaterial({ linewidth: 3, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
   readonly edge = this.inkGround.adapt(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.28 }), TEXT_INK);
   /** Plan symbols and tags. Always drawn, whatever the visual style does with edges. */
   readonly planLine = this.adaptInk(new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
@@ -101,6 +105,8 @@ export class ViewerPalette {
     this.redlineAfterFill.color.setStyle(next.redlineAfter ?? "#16a34a");
     this.hover.setColor(hover);
     this.provisional.color.copy(color(next.provisional, d.provisional, "provisional"));
+    this.tried.color.copy(this.provisional.color);
+    this.triedEdge.color.copy(this.provisional.color);
     this.edge.color.copy(color(next.edges, d.edges, "edges"));
     this.planLine.color.copy(this.edge.color);
     this.axes[0].copy(color(next.axisX, d.axisX, "axisX"));
@@ -124,6 +130,8 @@ export class ViewerPalette {
     this.groupSelected.dispose();
     this.hover.dispose();
     this.provisional.dispose();
+    this.tried.dispose();
+    this.triedEdge.dispose();
     this.edge.dispose();
     this.selectedEdge.dispose();
     this.xray.dispose();

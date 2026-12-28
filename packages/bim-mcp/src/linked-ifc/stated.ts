@@ -56,6 +56,8 @@ const query = (attributes: string[], ...relations: string[]): Partial<ItemsDataC
 });
 
 const NAMES = query(["Name"]);
+const SLABS = query(["PredefinedType"], "IsDefinedBy", "Decomposes");
+const PARTS = query([], "IsDecomposedBy");
 const OCCURRENCE = query(["Name", "LongName"], "IsDefinedBy", "ContainedInStructure", "Decomposes", "FillsVoids", "VoidsElements");
 const TYPE_SETS = query(["Name"], "HasPropertySets");
 const SET_VALUES = query(["Name", "NominalValue"], "HasProperties");
@@ -93,6 +95,12 @@ function inChunks(ids: readonly number[], each: (chunk: number[]) => void): void
   for (let i = 0; i < ids.length; i += CHUNK) each(ids.slice(i, i + CHUNK));
 }
 
+function addTo(lists: Map<number, number[]>, key: number, value: number): void {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
+}
+
 /**
  * A thermal transmittance is read only when the project says what unit it is
  * in and that unit is SI: one declared derived unit for it, over kilograms,
@@ -118,6 +126,46 @@ export function statesSiThermalUnit(read: ReadItems, assignments: readonly numbe
     }
   }
   return declared === 1;
+}
+
+/** What a slab says it is besides its class. */
+export interface SlabFacts {
+  /** Its PredefinedType, else its type's. */
+  readonly predefinedType?: string;
+  /** The element it is a part of (IfcRelAggregates). */
+  readonly whole?: StatedItem;
+}
+
+const SLAB = /^IFCSLAB(?:STANDARDCASE|ELEMENTEDCASE)?$/;
+
+function predefinedTypeOf(item: ItemData | undefined): string | undefined {
+  const value = textOf(item, "PredefinedType")?.toUpperCase();
+  return value === "NOTDEFINED" ? undefined : value;
+}
+
+/** Each slab's type and whole. Read for every slab, past `STATED_DETAIL_LIMIT`: they decide which slabs are roofs. */
+export function readSlabs(read: ReadItems, items: readonly StatedItem[]): Map<number, SlabFacts> {
+  const facts = new Map<number, SlabFacts>();
+  inChunks(items.filter((item) => SLAB.test(item.ifcClass)).map((item) => item.id), (chunk) => {
+    const rows = read(chunk, SLABS);
+    chunk.forEach((slabId, i) => {
+      const item = rows[i];
+      const predefinedType = predefinedTypeOf(item) ?? predefinedTypeOf(related(item, "IsDefinedBy").find((d) => classOf(d) === "IFCSLABTYPE"));
+      const whole = related(item, "Decomposes")[0], id = whole && idOf(whole);
+      facts.set(slabId, { ...(predefinedType ? { predefinedType } : {}), ...(whole && id !== undefined ? { whole: { id, ifcClass: classOf(whole) } } : {}) });
+    });
+  });
+  return facts;
+}
+
+/** The class of every part each element is made of (IfcRelAggregates), whether or not the part has a shape. */
+export function readPartClasses(read: ReadItems, ids: readonly number[]): Map<number, string[]> {
+  const parts = new Map<number, string[]>();
+  inChunks(ids, (chunk) => {
+    const items = read(chunk, PARTS);
+    chunk.forEach((id, i) => parts.set(id, related(items[i], "IsDecomposedBy").map(classOf)));
+  });
+  return parts;
 }
 
 interface SetValues {
@@ -176,8 +224,8 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
 
   inChunks(items.filter((item) => !isDetailed.has(item.id)).map((item) => item.id), (chunk) => {
     read(chunk, NAMES).forEach((item, i) => {
-      const name = textOf(item, "Name");
-      if (name) facts.set(chunk[i]!, { name });
+      const id = chunk[i], name = textOf(item, "Name");
+      if (id !== undefined && name) facts.set(id, { name });
     });
   });
   if (!detailed.length) return facts;
@@ -187,7 +235,8 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
   const setNames = new Map<number, string>();
   inChunks(detailed.map((item) => item.id), (chunk) => {
     read(chunk, OCCURRENCE).forEach((item, i) => {
-      const id = chunk[i]!;
+      const id = chunk[i];
+      if (id === undefined) return;
       const found: StatedFacts = {};
       const name = textOf(item, "Name"), longName = textOf(item, "LongName");
       if (classes.get(id) === "IFCSPACE") {
@@ -201,7 +250,7 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
         if (cls === "IFCPROPERTYSET") {
           if (!definitionName || !WANTED_SET(definitionName)) continue;
           setNames.set(definitionId, definitionName);
-          (ownSets.get(id) ?? ownSets.set(id, []).get(id)!).push(definitionId);
+          addTo(ownSets, id, definitionId);
         } else if (cls.endsWith("TYPE") || cls.endsWith("STYLE")) {
           typeOf.set(id, definitionId);
           if (definitionName) found.typeName = definitionName;
@@ -211,8 +260,8 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
       const storey = textOf(container, "Name");
       if (storey) found.storey = storey;
       const wall = related(item, "VoidsElements")[0];
-      const wallId = typeof attribute(wall, "_guid")?.value === "string" ? String(attribute(wall, "_guid")!.value) : undefined;
-      if (wallId && wallId.length <= NAME_MAX) found.hostGlobalId = wallId;
+      const wallId: unknown = attribute(wall, "_guid")?.value;
+      if (typeof wallId === "string" && wallId && wallId.length <= NAME_MAX) found.hostGlobalId = wallId;
       const opening = related(item, "FillsVoids")[0];
       const openingId = opening && idOf(opening);
       if (openingId !== undefined) fills.set(id, openingId);
@@ -223,11 +272,13 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
   const typeSets = new Map<number, number[]>();
   inChunks([...new Set(typeOf.values())], (chunk) => {
     read(chunk, TYPE_SETS).forEach((type, i) => {
+      const typeId = chunk[i];
+      if (typeId === undefined) return;
       for (const set of related(type, "HasPropertySets")) {
         const setId = idOf(set), name = textOf(set, "Name");
         if (setId === undefined || !name || !WANTED_SET(name) || classOf(set) !== "IFCPROPERTYSET") continue;
         setNames.set(setId, name);
-        (typeSets.get(chunk[i]!) ?? typeSets.set(chunk[i]!, []).get(chunk[i]!)!).push(setId);
+        addTo(typeSets, typeId, setId);
       }
     });
   });
@@ -235,20 +286,23 @@ export function readStated(read: ReadItems, items: readonly StatedItem[], unitAs
   const sets = new Map<number, SetValues>();
   inChunks([...setNames.keys()], (chunk) => {
     read(chunk, SET_VALUES).forEach((set, i) => {
+      const setId = chunk[i], setName = setId === undefined ? undefined : setNames.get(setId);
+      if (setId === undefined || setName === undefined) return;
       const values = new Map<string, ItemAttribute>();
       for (const property of related(set, "HasProperties")) {
         const name = textOf(property, "Name"), nominal = attribute(property, "NominalValue");
         if (name && nominal && !values.has(name)) values.set(name, nominal);
       }
-      sets.set(chunk[i]!, { name: setNames.get(chunk[i]!)!, values });
+      sets.set(setId, { name: setName, values });
     });
   });
 
   const hosts = new Map<number, string>();
   inChunks([...new Set(fills.values())], (chunk) => {
     read(chunk, VOIDED).forEach((opening, i) => {
+      const openingId = chunk[i];
       const guid: unknown = attribute(related(opening, "VoidsElements")[0], "_guid")?.value;
-      if (typeof guid === "string" && guid && guid.length <= NAME_MAX) hosts.set(chunk[i]!, guid);
+      if (openingId !== undefined && typeof guid === "string" && guid && guid.length <= NAME_MAX) hosts.set(openingId, guid);
     });
   });
 

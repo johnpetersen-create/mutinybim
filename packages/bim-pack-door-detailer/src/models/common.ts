@@ -73,11 +73,13 @@ export function panelTypeOK(s: PanelState, c: PanelTimers): boolean {
 }
 
 /** The modules' ASSUME: three positive whole-number timers and the named switches Boolean (TLC refuses anything else). */
-export function checkConstants(opening: string, c: PanelTimers & Readonly<Record<string, unknown>>, switches: readonly string[]): void {
-  for (const k of ["StrikeTime", "EntryWindow", "ExitUnlock"] as const) {
-    if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`${opening} ASSUME fails: ${k} must be a whole number of ticks above 0`);
+export function checkConstants(opening: string, c: object, switches: readonly string[], timers: readonly string[] = ["StrikeTime", "EntryWindow", "ExitUnlock"]): void {
+  const given = (name: string): unknown => Reflect.get(c, name);
+  for (const k of timers) {
+    const ticks = given(k);
+    if (typeof ticks !== "number" || !Number.isInteger(ticks) || ticks < 1) throw new Error(`${opening} ASSUME fails: ${k} must be a whole number of ticks above 0`);
   }
-  for (const k of switches) if (typeof c[k] !== "boolean") throw new Error(`${opening} ASSUME fails: ${k} must be Boolean`);
+  for (const k of switches) if (typeof given(k) !== "boolean") throw new Error(`${opening} ASSUME fails: ${k} must be Boolean`);
 }
 
 /** Which invariants and action properties to check, by name; each opening defaults to its design.cfg's. */

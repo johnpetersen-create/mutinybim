@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type BimElement, type Command, type PartTypeDefinition, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { clipConvexHalfPlane, type BimElement, type Command, type PartTypeDefinition, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import type { IfcRelationRow } from "@permitzip/bim-pack/runtime";
 import { STRUCTURAL_MATERIAL } from "./materials";
-import { WOOD_TRUSS_CLASS, woodTrussDataSchema, woodTrussShape, type WoodTrussData, type WoodTrussMember, type WoodTrussShape } from "./wood-truss";
+import { CFS_TRUSS_CLASS, WOOD_TRUSS_CLASS, woodTrussDataSchema, woodTrussShape, type WoodTrussData, type WoodTrussMember, type WoodTrussShape } from "./wood-truss";
 
 /**
  * A wood truss as a part type: one type per truss mark, one placed part per truss. Every reader already knows a part, so
@@ -16,6 +16,10 @@ import { WOOD_TRUSS_CLASS, woodTrussDataSchema, woodTrussShape, type WoodTrussDa
  */
 
 export const WOOD_TRUSS_DATA_PARAM = "truss_data";
+/** The same record for a steel truss, under a name of its own so a class can tell the two apart. */
+export const CFS_TRUSS_DATA_PARAM = "steel_truss_data";
+export const trussDataText = (definition: PartTypeDefinition): Value | undefined => definition.typeValues[WOOD_TRUSS_DATA_PARAM] ?? definition.typeValues[CFS_TRUSS_DATA_PARAM];
+export const trussClassOf = (data: Pick<WoodTrussData, "material">): string => (data.material === "steel" ? CFS_TRUSS_CLASS : WOOD_TRUSS_CLASS);
 
 type ParamDef = PartTypeDefinition["typeParams"][number];
 type Value = PartTypeDefinition["typeValues"][string];
@@ -39,16 +43,40 @@ interface Piece {
   /** Across the truss, from its middle: front (toward −y) to back. */
   readonly y0: number;
   readonly y1: number;
+  /** Which member of which ply it belongs to: a steel member is its web and two flanges. */
+  readonly member?: string;
+}
+
+/**
+ * A steel member as a C lying on its web: the web flat in the elevation at the front of its ply, and a flange along each
+ * long edge reaching back from it. Lips are not drawn. Which way each really faces is the supplier's.
+ */
+function channel(outline: readonly Vec2[], steel: { readonly flangeMm: number; readonly thicknessMm: number }, front: number): Pick<Piece, "outline" | "y0" | "y1">[] {
+  const long = outline.reduce<{ l: number; d: Vec2 }>((best, p, i) => {
+    const q = outline[(i + 1) % outline.length] ?? p;
+    const l = Math.hypot(q.x - p.x, q.y - p.y);
+    return l > best.l ? { l, d: { x: (q.x - p.x) / l, y: (q.y - p.y) / l } } : best;
+  }, { l: 0, d: { x: 1, y: 0 } });
+  const n = { x: -long.d.y, y: long.d.x };
+  const across = outline.map((p) => p.x * n.x + p.y * n.y);
+  const [lo, hi] = [Math.min(...across), Math.max(...across)];
+  const t = steel.thicknessMm;
+  const edges = [(p: Vec2) => lo + t - (p.x * n.x + p.y * n.y), (p: Vec2) => p.x * n.x + p.y * n.y - (hi - t)].map((side) => clipConvexHalfPlane(outline, side));
+  return [
+    { outline, y0: front, y1: front + t },
+    ...edges.filter((s) => s.length > 2).map((s) => ({ outline: s, y0: front + t, y1: front + steel.flangeMm })),
+  ];
 }
 
 function trussPieces(data: WoodTrussData, shape: WoodTrussShape): Piece[] {
   const half = (data.plies * data.plyThicknessMm) / 2;
-  const members = Array.from({ length: data.plies }, (_, ply) => shape.members.map((m): Piece => ({
-    kind: "member",
-    name: [data.mark, m.id, m.size, m.grade, data.plies > 1 ? `ply ${ply + 1}` : null].filter(Boolean).join(" "),
-    role: m.role, outline: m.outline,
-    y0: -half + ply * data.plyThicknessMm, y1: -half + (ply + 1) * data.plyThicknessMm,
-  }))).flat();
+  const steelOf = new Map([...data.chords, ...data.webs].flatMap((m) => (m.steel ? [[m.id, m.steel] as const] : [])));
+  const members = Array.from({ length: data.plies }, (_, ply) => shape.members.flatMap((m): Piece[] => {
+    const front = -half + ply * data.plyThicknessMm;
+    const own = { kind: "member" as const, member: `${ply}:${m.id}`, role: m.role, name: [data.mark, m.id, m.size, m.grade, data.plies > 1 ? `ply ${ply + 1}` : null].filter(Boolean).join(" ") };
+    const steel = steelOf.get(m.id);
+    return steel ? channel(m.outline, steel, front).map((p) => ({ ...own, ...p })) : [{ ...own, outline: m.outline, y0: front, y1: front + data.plyThicknessMm }];
+  })).flat();
   const plates = shape.plates.flatMap((outline, i): Piece[] => {
     const p = data.plates[i];
     if (!p) return [];
@@ -60,6 +88,9 @@ function trussPieces(data: WoodTrussData, shape: WoodTrussShape): Piece[] {
   });
   return [...members, ...plates];
 }
+
+/** How many solids the truss is drawn with. A type with another count was redrawn by hand. */
+export const trussSolidCount = (data: WoodTrussData, shape: WoodTrussShape): number => trussPieces(data, shape).length;
 
 /** A type value and its definition, for each figure the drawing gives. */
 function figures(data: WoodTrussData, shape: WoodTrussShape, units: UnitSystem): { readonly def: ParamDef; readonly value: Value }[] {
@@ -137,26 +168,30 @@ export function woodTrussPartType(input: unknown, units: UnitSystem = "imperial"
   const data = read.data;
   const shape = woodTrussShape(data, units);
   if (!shape.ok) return shape;
+  const steel = data.material === "steel";
+  const bare = [...data.chords, ...data.webs].find((m) => (m.steel !== undefined) !== steel);
+  if (bare) return { ok: false, problems: [steel ? `${bare.id} has no steel section. Every member of a steel truss needs one.` : `${bare.id} is a steel section in a wood truss.`] };
   const rows = figures(data, shape, units);
+  const param = steel ? CFS_TRUSS_DATA_PARAM : WOOD_TRUSS_DATA_PARAM;
   return {
     ok: true,
     shape,
     definition: {
-      familyName: "Wood truss",
+      familyName: steel ? "Steel truss" : "Wood truss",
       typeName: data.mark,
       typeMark: data.mark,
       category: "generic",
       hosting: "free",
-      description: `Prefabricated wood truss with metal connector plates: ${configurationWords(data)}.`,
-      typeParams: [...rows.map((r) => r.def), { name: WOOD_TRUSS_DATA_PARAM, label: "Truss data", kind: "text", maxLength: 65_536 }],
-      typeValues: { ...Object.fromEntries(rows.map((r) => [r.def.name, r.value])), [WOOD_TRUSS_DATA_PARAM]: JSON.stringify(data) },
+      description: steel ? `Prefabricated cold-formed steel truss: ${configurationWords(data)}.` : `Prefabricated wood truss with metal connector plates: ${configurationWords(data)}.`,
+      typeParams: [...rows.map((r) => r.def), { name: param, label: "Truss data", kind: "text", maxLength: 65_536 }],
+      typeValues: { ...Object.fromEntries(rows.map((r) => [r.def.name, r.value])), [param]: JSON.stringify(data) },
       instanceParams: [],
       connectors: [],
       // Pushed toward the front (−y), so an outline's own x is along the span and its y is up.
       geometry: trussPieces(data, shape).map((p) => ({
         kind: "oriented_extrusion" as const, axis: [0, -1, 0] as [number, number, number], z: round(-p.y1), height: round(p.y1 - p.y0),
         profile: p.outline.map((q): [number, number] => [round(q.x), round(q.y)]),
-        material: p.kind === "plate" ? STRUCTURAL_MATERIAL.connectorPlate : STRUCTURAL_MATERIAL.framingLumber,
+        material: p.kind === "plate" ? STRUCTURAL_MATERIAL.connectorPlate : steel ? STRUCTURAL_MATERIAL.galvanizedDeck : STRUCTURAL_MATERIAL.framingLumber,
       })),
       symbol: planSymbol(data, shape),
       tagFields: ["type_mark"],
@@ -181,8 +216,8 @@ export function readWoodTruss(definition: PartTypeDefinition): WoodTrussRead {
 }
 
 function readDefinition(definition: PartTypeDefinition): WoodTrussRead {
-  const text = definition.typeValues[WOOD_TRUSS_DATA_PARAM];
-  if (typeof text !== "string") return { ok: false, problem: `${definition.typeName} isn't a wood truss: it has no truss data. Make one with building.woodTruss.` };
+  const text = trussDataText(definition);
+  if (typeof text !== "string") return { ok: false, problem: `${definition.typeName} isn't a wood truss: it has no truss data. Make one with building.woodTruss, or building.steelTruss in steel.` };
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -213,6 +248,8 @@ export interface WoodTrussRunInput {
   readonly toward: "left" | "right";
   /** The seat's height over the level. */
   readonly heightMm: number;
+  /** Default the wood truss's. */
+  readonly classId?: string;
 }
 
 /** The commands that place a run of one truss type, square to its span at one spacing. */
@@ -223,7 +260,7 @@ export function planWoodTrussRun(run: WoodTrussRunInput): Command[] {
     type: "place_part", partId, typeId: run.typeId, levelId: run.levelId, position: at(i), rotationDeg: run.spanDeg, offsetMm: run.heightMm,
   }));
   const classed: Command[] = [];
-  for (let i = 0; i < run.ids.length; i += 500) classed.push({ type: "set_element_class", elementIds: run.ids.slice(i, i + 500), classId: WOOD_TRUSS_CLASS });
+  for (let i = 0; i < run.ids.length; i += 500) classed.push({ type: "set_element_class", elementIds: run.ids.slice(i, i + 500), classId: run.classId ?? WOOD_TRUSS_CLASS });
   return [...placed, ...classed];
 }
 
@@ -235,17 +272,19 @@ export const WOOD_TRUSS_IFC_RELATIONS: IfcRelationRow = {
   relations(el: BimElement, elements) {
     const none = { objects: [], relations: [] };
     const type = el.kind === "part" ? elements[el.typeId] : undefined;
-    if (type?.kind !== "part_type" || type.definition.typeValues[WOOD_TRUSS_DATA_PARAM] === undefined) return none;
+    if (type?.kind !== "part_type" || trussDataText(type.definition) === undefined) return none;
     const read = readWoodTruss(type.definition);
     if (!read.ok) return none;
     const pieces = trussPieces(read.data, read.shape);
     // Someone has since redrawn the type's solids: they are the truss, and nothing says which is which.
     if (pieces.length !== type.definition.geometry.length) return none;
-    const objects = pieces.map((p, i) => ({
+    // A steel member is one object of three solids.
+    const wholes = pieces.flatMap((p, i) => (p.member !== undefined && pieces[i - 1]?.member === p.member ? [] : [{ p, i }]));
+    const objects = wholes.map(({ p, i }) => ({
       key: `truss-piece:${el.id}:${i + 1}`,
       name: p.role ? `${p.name} (${ROLE_WORDS[p.role].toLowerCase()})` : p.name,
       ...(p.kind === "plate" ? { entity: "IfcPlate", predefinedType: "GUSSET_PLATE" } : { entity: "IfcMember", predefinedType: p.role === "web" ? "MEMBER" : "CHORD" }),
-      ownerSolids: [i],
+      ownerSolids: p.member === undefined ? [i] : pieces.flatMap((q, j) => (q.member === p.member ? [j] : [])),
     }));
     return { objects, relations: [{ entity: "IfcRelAggregates", relating: el.id, related: objects.map((o) => ({ synthetic: o.key })) }] };
   },

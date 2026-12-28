@@ -18,6 +18,7 @@
  * Everything is kept in one ObjectStore (@permitzip/bim-object-store): a disk
  * folder by default (`<data>/assistant-files`).
  */
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { parseBranchModelId } from "@permitzip/bim-kernel";
 import type { ObjectStore, StoredObject } from "@permitzip/bim-object-store";
@@ -128,7 +129,7 @@ export interface ModelFileStore {
   /** A file's bytes, to stream to someone already allowed to read them; null when they are no longer stored. Cancel `body` when it isn't sent. */
   open(file: Pick<ModelFile, "storage_key">): Promise<Result<StoredObject | null, ObjectStoreError>>;
   /** What each set's own record says of it (its sheets, the assistant that made it), by file id. A file whose record can't be read is left out. Never throws. */
-  describe(files: readonly Pick<ModelFile, "id" | "kind" | "model_id" | "storage_key">[]): Promise<Map<string, ModelFileDetail>>;
+  describe(files: readonly ModelFile[]): Promise<Map<string, ModelFileDetail>>;
   /** Removes a deleted model's stored sets. Never throws: what couldn't be removed is logged. */
   removeStored(modelId: string, files: readonly Pick<ModelFile, "storage_key">[]): Promise<void>;
   downloadUrl(fileId: string): string;
@@ -196,6 +197,30 @@ function detailOf(parsed: unknown): ModelFileDetail | null {
     sheets.push({ number, title: words(sheet.title, 200), revision });
   }
   return { sheets, madeWith: words(parsed.printedByName, 120) ?? words(parsed.issuedByName, 120) };
+}
+
+/** Only the exact stored main-model manifest may support a reissue claim. */
+const issueManifestSchema = z.object({
+  kind: z.literal("drawing_set"), issueId: z.string().min(1), modelId: z.string().min(1),
+  modelRevision: z.number().int().nonnegative(), pdfFile: z.string().min(1), pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  capturedAt: z.string().refine(value => Number.isFinite(Date.parse(value))),
+  sheets: z.array(z.object({ number: z.string().trim().min(1).max(60) })).min(1).max(SHEETS_SHOWN)
+    .refine(rows => new Set(rows.map(row => row.number)).size === rows.length),
+});
+
+function issueNumbersOf(bytes: Uint8Array, key: string, file: ModelFile, issueId: string): string[] | undefined {
+  let raw: unknown;
+  try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { raw = null; }
+  const parsed = issueManifestSchema.safeParse(raw);
+  if (!parsed.success) {
+    console.warn("[mutinybim-web] Skipping invalid issue manifest", { key, fields: parsed.error.issues.map(issue => issue.path) });
+    return undefined;
+  }
+  const manifest = parsed.data;
+  if (manifest.issueId !== issueId || manifest.modelId !== file.model_id || manifest.modelRevision !== file.revision
+      || manifest.pdfFile !== file.storage_key.slice(file.storage_key.lastIndexOf("/") + 1) || manifest.pdfSha256 !== file.sha256
+      || Date.parse(manifest.capturedAt) !== Date.parse(file.created_at)) return undefined;
+  return manifest.sheets.map(sheet => sheet.number);
 }
 
 /**
@@ -398,7 +423,16 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
               if (detail) break;
             }
           }
-          if (detail) details.set(file.id, detail);
+          if (!detail) return;
+          details.set(file.id, detail);
+          if (file.kind === "issued_set" && stored[3]) {
+            // The issued set's own manifest sits next to its PDF in the same object store.
+            const key = `${file.storage_key.slice(0, file.storage_key.lastIndexOf("/"))}/manifest.json`;
+            const bytes = storedOrNull(await store.getBytes(key));
+            if (!bytes) return;
+            const issueSheetNumbers = issueNumbersOf(bytes, key, file, stored[3]);
+            if (issueSheetNumbers) details.set(file.id, { ...detail, issueSheetNumbers });
+          }
         } catch (err) {
           console.warn("[mutinybim-web] a stored set's record couldn't be read; it is listed without its sheets", { file: file.id, err });
         }

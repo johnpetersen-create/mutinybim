@@ -197,7 +197,7 @@ export function resolveSheetScheduleGrid(
       : view.props?.schedule
         ? {
             kind: 'list',
-            table: scheduleTable(model, view.props.schedule),
+            table: scheduleTable(model, view.props.schedule, { phase: view.props }),
             columnIds: definition.columns.map((c): string | null => c.id),
           }
         : null
@@ -521,8 +521,8 @@ export function SheetScheduleInlineEditor({
         setPendingConfirm(null)
         return false
       }
-      // Enforce #678 confirmation safety for shared type-scope and grouped-row (>1 element) edits.
-      const groupedImpacts = (planned.groupedRows ?? []).filter((g) => g.itemCount > 1)
+      // A grouped row can have just one unlocked item. Still show what stays locked.
+      const groupedImpacts = planned.groupedRows ?? []
       if (planned.typeScope.length > 0 || groupedImpacts.length > 0) {
         setError(null)
         setPendingConfirm({
@@ -839,11 +839,13 @@ export function SheetScheduleInlineEditor({
             {pendingConfirm.typeScope.length > 0 ? (
               <span>
                 This edits the shared type across {pendingTypeInstanceCount} elements
-                {pendingTypeLabels ? ` (${pendingTypeLabels})` : ''}.
+                {pendingTypeLabels ? ` (${pendingTypeLabels})` : ''}. Instance locks do not prevent type changes.
               </span>
             ) : null}
             {pendingConfirm.groupedRows.length > 0 ? (
-              <span>This grouped row updates {pendingGroupedCount} elements.</span>
+              pendingConfirm.groupedRows.some((g) => g.lockedCount)
+                ? <span>{pendingConfirm.groupedRows.map((g) => g.message).join(' ')}</span>
+                : <span>This grouped row updates {pendingGroupedCount} elements.</span>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -857,7 +859,7 @@ export function SheetScheduleInlineEditor({
               }}
               onClick={confirmPending}
             >
-              Apply to all
+              {pendingConfirm.groupedRows.some((g) => g.lockedCount) ? 'Apply changes' : 'Apply to all'}
             </Button>
             <Button
               ref={cancelConfirmRef}

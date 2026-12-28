@@ -2,6 +2,8 @@
 import {
   appendDiagramTitleAndNotes,
   composePartSchematic,
+  connectorRoleOf,
+  declaredConnectorDemand,
   elementsOfKind,
   oneLineItemsExtent,
   oneLineTextHeight,
@@ -285,12 +287,64 @@ interface RoutedHydronicEdge {
   readonly system: MepSystem;
   readonly segments: readonly RunSegment[];
   readonly elementIds: readonly ElementId[];
+  /** Flow in the path's own branch, 0 when unknown. */
   readonly gpm: number;
+  readonly source: PartPort;
+  /** What the source's unit sends into this piping through all its ports, 0 when unknown. */
+  readonly sourceGpm: number;
+  readonly target: PartPort;
+  /** Flow at the target port alone, 0 when unknown. */
+  readonly targetGpm: number;
+}
+
+interface PartPort {
+  readonly node: RunGraphNode;
+  readonly partId: ElementId;
+  readonly connId: string;
+}
+
+function portRole(elements: Elements, port: PartPort) {
+  const part = elements[port.partId];
+  return part?.kind === "part" ? connectorRoleOf(elements, part, port.connId) : "passthrough";
+}
+
+/** The flow a part's own port is scheduled for, 0 when it has none. A valve or pump on the line only has a rating. */
+function scheduledPortGpm(elements: Elements, port: PartPort, systemKind: string): number {
+  const part = elements[port.partId];
+  if (part?.kind !== "part" || portRole(elements, port) === "passthrough") return 0;
+  if (isAirHydronicCoupler(elements, part)) return coilConnectorGpm(elements, part, port.connId, systemKind);
+  return declaredConnectorDemand(elements, part, port.connId) ?? 0;
+}
+
+/**
+ * The flow reaching `target`, read from the pipe that ends at it. A takeoff leaves its main in one piece, and
+ * that piece stores the flow at its upstream end, so what its other branches draw comes off first. 0 or NaN when
+ * the pipes can't say: no pipe belongs to the target alone, another unit joins the main without a pipe of its own,
+ * or several sources feed the main and its takeoffs may add flow instead.
+ */
+function pipedPortGpm(elements: Elements, target: RunGraphNode, parent: ReadonlyMap<RunGraphNode, RunGraphNode | null>, oneSource: boolean): number {
+  const fedFrom = (node: RunGraphNode) => runNeighbours(elements, node).filter((n) => parent.get(n) === node);
+  const drawn = (node: RunGraphNode): number => {
+    if (node.includes("#")) return NaN;
+    const el = elements[node];
+    return el?.kind === "run_segment" ? el.flow : fedFrom(node).reduce((sum, n) => sum + drawn(n), 0);
+  };
+  let below = target;
+  for (let at = parent.get(target); at; below = at, at = parent.get(at)) {
+    const el = elements[at];
+    const others = fedFrom(at).filter((n) => n !== below);
+    if (el?.kind === "run_segment") {
+      if (others.length === 0) return el.flow;
+      return oneSource ? others.reduce((flow, n) => flow - drawn(n), el.flow) : 0;
+    }
+    if (others.length > 0 || (el?.kind === "run_fitting" && el.host)) return 0;
+  }
+  return 0;
 }
 
 /**
  * Walk one hydronic `MepSystem`'s routed pipes to discover every equipment-to-equipment
- * path (with its segments, pipe size, and peak GPM).
+ * path (with its segments, pipe size, and the GPM of its own branch).
  */
 function discoverRoutedHydronicEdges(
   elements: Elements,
@@ -322,7 +376,7 @@ function discoverRoutedHydronicEdges(
   for (const startId of sysRunIds) {
     if (seen.has(startId)) continue;
     // Collect connected component within this hydronic system (stop at part connectors)
-    const compPartNodes: Array<{ readonly node: RunGraphNode; readonly partId: ElementId; readonly connId: string }> = [];
+    const compPartNodes: PartPort[] = [];
     const stack: RunGraphNode[] = [startId];
     seen.add(startId);
     while (stack.length > 0) {
@@ -375,9 +429,11 @@ function discoverRoutedHydronicEdges(
       return { entry, conn, tier, score };
     });
     annotated.sort((a, b) => b.score - a.score || cmp(a.entry.node, b.entry.node));
+    const [best] = annotated;
+    if (!best) continue; // Unreachable: a component with no parts was skipped above.
 
     const isReturn = isHydronicReturnKind(system.systemKind);
-    let sources: Array<{ readonly node: RunGraphNode; readonly partId: ElementId; readonly connId: string }>;
+    let sources: PartPort[];
     let reverseForReturn = false;
 
     if (isReturn) {
@@ -389,7 +445,7 @@ function discoverRoutedHydronicEdges(
         sources = plantNotOut.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
         reverseForReturn = true;
       } else {
-        sources = [annotated[0]!.entry];
+        sources = [best.entry];
       }
     } else {
       const explicitOuts = annotated.filter((a) => a.conn?.flowDirection === "out");
@@ -400,20 +456,28 @@ function discoverRoutedHydronicEdges(
         if (plantNodes.length > 0 && plantNodes.length < annotated.length) {
           sources = plantNodes.map((a) => a.entry).sort((a, b) => cmp(a.node, b.node));
         } else {
-          sources = [annotated[0]!.entry];
+          sources = [best.entry];
         }
       }
     }
 
     const sourceNodeSet = new Set<RunGraphNode>(sources.map((s) => s.node));
     const sourcePartIds = new Set<ElementId>(sources.map((s) => s.partId));
+    // Never fabricate edges between parallel sources on a shared header
+    const targets = compPartNodes.filter((t) => !sourceNodeSet.has(t.node) && !sourcePartIds.has(t.partId));
+    const scheduledOf = (p: PartPort) => scheduledPortGpm(elements, p, system.systemKind);
+    const scheduledSum = (ports: readonly PartPort[]) => r2(ports.reduce((sum, p) => sum + scheduledOf(p), 0));
+    const scheduledTotal = scheduledSum(targets);
+    // The pipes don't say how several outlets on one header split its flow. Their schedules do when they match the units they feed.
+    const sharesKnown = sources.every((s) => scheduledOf(s) > 0) &&
+      targets.every((t) => scheduledOf(t) > 0) && scheduledSum(sources) === scheduledTotal;
 
     for (const bfsRoot of sources) {
       // BFS tree from each source root within this component
       const parent = new Map<RunGraphNode, RunGraphNode | null>([[bfsRoot.node, null]]);
       const queue: RunGraphNode[] = [bfsRoot.node];
-      for (let i = 0; i < queue.length; i++) {
-        const cur = queue[i]!;
+      // The queue grows as it is walked, and for-of reaches what was added.
+      for (const cur of queue) {
         if (cur !== bfsRoot.node && cur.includes("#")) continue;
         for (const nxt of runNeighbours(elements, cur).sort(cmp)) {
           if (parent.has(nxt)) continue;
@@ -423,24 +487,17 @@ function discoverRoutedHydronicEdges(
         }
       }
 
-      for (const target of compPartNodes) {
-        // Never fabricate edges between parallel sources on a shared header
-        if (sourceNodeSet.has(target.node) || sourcePartIds.has(target.partId) || !parent.has(target.node)) {
-          continue;
-        }
+      for (const target of targets) {
+        if (!parent.has(target.node)) continue;
         const chainIds: ElementId[] = [];
         const segments: RunSegment[] = [];
-        let peakFlow = 0;
         let cur: RunGraphNode | null | undefined = target.node;
         while (cur !== null && cur !== undefined) {
           if (!cur.includes("#")) {
             const el = elements[cur];
             if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
               chainIds.push(el.id);
-              if (el.kind === "run_segment") {
-                segments.push(el);
-                if (el.flow > peakFlow) peakFlow = el.flow;
-              }
+              if (el.kind === "run_segment") segments.push(el);
             }
           }
           cur = parent.get(cur);
@@ -448,19 +505,12 @@ function discoverRoutedHydronicEdges(
         chainIds.reverse();
         segments.reverse();
 
-        // If segment flow hasn't been derived yet, inspect target/source connector GPM
-        if (peakFlow <= 0) {
-          const targetPart = elements[target.partId];
-          if (targetPart?.kind === "part") {
-            const targetDef = partDefOf(elements, targetPart);
-            const gpm = isAirHydronicCoupler(elements, targetPart)
-              ? coilConnectorGpm(elements, targetPart, target.connId, system.systemKind)
-              : targetDef
-                ? (resolveConnectors(targetDef, targetPart.values).find((c) => c.id === target.connId)?.flow ?? 0)
-                : 0;
-            if (gpm > peakFlow) peakFlow = gpm;
-          }
-        }
+        const piped = pipedPortGpm(elements, target.node, parent, sources.length === 1);
+        // An unscheduled port, or pipes whose flow isn't derived yet
+        const targetGpm = piped > 0 ? piped : scheduledOf(target);
+        const share = sharesKnown ? scheduledOf(bfsRoot) : 0;
+        const ownOutlets = sources.filter((s) => s.partId === bfsRoot.partId);
+        const sourceGpm = sourcePartIds.size > 1 ? (sharesKnown ? scheduledSum(ownOutlets) : 0) : segments[0]?.flow || scheduledTotal;
 
         const fromEntry = reverseForReturn ? target : bfsRoot;
         const toEntry = reverseForReturn ? bfsRoot : target;
@@ -472,7 +522,13 @@ function discoverRoutedHydronicEdges(
           system,
           segments,
           elementIds: chainIds,
-          gpm: Math.round(peakFlow * 100) / 100,
+          // Where several outlets join to feed one unit, the branches are at the source end. Where they feed several,
+          // the units' totals don't say how much goes from which outlet to which unit, so the path stays blank.
+          gpm: sources.length === 1 ? r2(targetGpm) : targets.length === 1 ? r2(share) : 0,
+          source: bfsRoot,
+          sourceGpm: r2(sourceGpm),
+          target,
+          targetGpm,
         });
       }
     }
@@ -537,10 +593,12 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
     for (const pId of disc.partIds) {
       if (!hidden.has(pId)) partIds.add(pId);
     }
+    const inlets = new Map<RunGraphNode, RoutedHydronicEdge>();
     disc.edges.forEach((re, idx) => {
+      // An inlet behind a hidden valve still counts.
+      inlets.set(re.target.node, re);
       if (hidden.has(re.fromPartId) || hidden.has(re.toPartId)) return;
-      bumpGpm(re.fromPartId, re.gpm);
-      bumpGpm(re.toPartId, re.gpm);
+      bumpGpm(re.source.partId, re.sourceGpm);
       const firstSeg = re.segments[0];
       const lastSeg = re.segments[re.segments.length - 1];
       const sizeStr =
@@ -570,6 +628,16 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
         ...(isReturn ? { dashed: true } : {}),
       });
     });
+
+    // A coil's inlets add up. A pump's or valve's two ports carry the same water.
+    const sums = new Map<string, number>();
+    for (const { target, targetGpm } of inlets.values()) {
+      const role = portRole(elements, target);
+      const key = `${target.partId}#${role === "passthrough" ? target.connId : role}`;
+      const sum = (sums.get(key) ?? 0) + targetGpm;
+      sums.set(key, sum);
+      bumpGpm(target.partId, r2(sum));
+    }
 
     if (disc.orphanRunElementId && !hidden.has(disc.orphanRunElementId) && !logicalServices.has(sys.systemKind)) {
       const el = elements[disc.orphanRunElementId];
@@ -802,6 +870,26 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
 
   const measured = new Map<string, ReturnType<typeof measureNode>>();
   for (const r of roots) measured.set(r.id, measureNode(elements, r, showInternalSections));
+  const measureOf = (node: DiagramNode): ReturnType<typeof measureNode> => {
+    const m = measured.get(node.id);
+    if (!m) throw new Error(`The hydronic schematic did not measure ${node.name}.`);
+    return m;
+  };
+
+  const allEdges = graph.edges ?? [];
+  // Count only supply branches. Returns, bypasses and controls use separate lanes.
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, number>();
+  for (const edge of allEdges) {
+    if ((edge.kind ?? "flow") !== "flow") continue;
+    incoming.set(edge.toNodeId, (incoming.get(edge.toNodeId) ?? 0) + 1);
+    outgoing.set(edge.fromNodeId, (outgoing.get(edge.fromNodeId) ?? 0) + 1);
+  }
+  const sharedSupply = (edge: DiagramLinkEdge) => (edge.kind ?? "flow") === "flow"
+    && (incoming.get(edge.toNodeId) ?? 0) > 1 && (outgoing.get(edge.fromNodeId) ?? 0) > 1;
+  // A shared supply has risers at both ends. Reserve a label width and
+  // breathing room between the two groups of risers.
+  const columnGap = COL_GAP_X + (allEdges.some(sharedSupply) ? 32 : 0);
 
   const mainTiers: readonly HydronicTier[] = (["plant", "distribution", "terminal"] as const).filter((t) => byTier[t].length > 0);
   const colCenterX = new Map<HydronicTier, number>();
@@ -809,11 +897,12 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
   for (const tier of mainTiers) {
     const colW = Math.max(...byTier[tier].map((n) => measured.get(n.id)?.widthMm ?? 30), 28);
     colCenterX.set(tier, r2(cursorX + colW / 2));
-    cursorX += colW + COL_GAP_X;
+    cursorX += colW + columnGap;
   }
 
   const composedById = new Map<string, ComposedPartSchematic>();
   const centerById = new Map<string, Vec2>();
+  const returnBounds = new Map<string, ComposedPartSchematic["bounds"]>();
   let highestTopY = 0;
   let lowestBotY = 0;
 
@@ -822,7 +911,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     const totalH = list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
     let topCursor = totalH / 2;
     list.forEach((node) => {
-      const m = measured.get(node.id)!;
+      const m = measureOf(node);
       const cy = r2(topCursor - m.heightMm / 2);
       topCursor -= m.heightMm + ROW_GAP_Y;
       const center = pt(cx, cy);
@@ -841,7 +930,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     const ctrlY = r2(highestTopY + 34);
     let ctrlX = 0;
     for (const node of byTier.controls) {
-      const m = measured.get(node.id)!;
+      const m = measureOf(node);
       const center = pt(ctrlX + m.widthMm / 2, ctrlY);
       centerById.set(node.id, center);
       ctrlX += m.widthMm + 28;
@@ -854,7 +943,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     for (const node of byTier[tier]) {
       const center = centerById.get(node.id);
       if (!center) continue;
-      const m = measured.get(node.id)!;
+      const m = measureOf(node);
       const startIdx = items.length;
       const composed = m.def
         ? composePartSchematic(m.def, {
@@ -883,14 +972,17 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
       items.push(...composed.items);
       nodes.push({ id: node.id, name: node.name, center, depth: TIER_ORDER[tier], kind: String(node.kind) });
       ranges[node.id] = [startIdx, items.length];
+      if (composed.ports.size) returnBounds.set(node.id, oneLineItemsExtent(items.slice(startIdx)));
     }
   }
 
   // Emit multigraph edges (supply, return, bypass, control) with orthogonal non-colliding lanes
-  const allEdges = graph.edges ?? [];
   const obstacles: ObstacleBox[] = [];
+  const returnObstacles: ObstacleBox[] = [];
   for (const [id, comp] of composedById.entries()) {
     obstacles.push({ id, minX: comp.bounds.min.x, maxX: comp.bounds.max.x, minY: comp.bounds.min.y, maxY: comp.bounds.max.y });
+    const { min, max } = returnBounds.get(id) ?? comp.bounds;
+    returnObstacles.push({ id, minX: min.x, maxX: max.x, minY: min.y, maxY: max.y });
   }
   let supplyLane = 0;
   let returnLane = 0;
@@ -899,21 +991,23 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
   for (const edge of allEdges) {
     const fromComp = composedById.get(edge.fromNodeId);
     const toComp = composedById.get(edge.toNodeId);
-    if (!fromComp || !toComp) continue;
+    const fromCenter = centerById.get(edge.fromNodeId);
+    const toCenter = centerById.get(edge.toNodeId);
+    if (!fromComp || !toComp || !fromCenter || !toCenter) continue;
 
     const kind = edge.kind ?? "flow";
     if ((kind === "control" || kind === "signal") && !showControls) continue;
 
-    const fromCenter = centerById.get(edge.fromNodeId)!;
-    const toCenter = centerById.get(edge.toNodeId)!;
     const leftToRight = toCenter.x >= fromCenter.x;
 
     const startPt = portTip(fromComp, edge.fromPortId, kind === "control" || kind === "signal" ? "top" : leftToRight ? "right" : "left");
     const endPt = portTip(toComp, edge.toPortId, kind === "control" || kind === "signal" ? "top" : leftToRight ? "left" : "right");
     const pieceId = `piece:${edge.id}`;
+    // Neither end of a many-to-many supply path has a branch of its own
+    // for the size label. Give it a separate lane just as on the return.
+    const bothShared = sharedSupply(edge);
     const dashed = edge.dashed ?? (kind === "return" || kind === "bypass" || kind === "control" || kind === "signal");
     const weight = kind === "control" || kind === "signal" ? "thin" : "medium";
-    const ignore = new Set<string>([edge.fromNodeId, edge.toNodeId]);
 
     let polyPoints: Vec2[];
     let labelX: number;
@@ -933,11 +1027,27 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
         { shape: "circle", center: startPt, radiusMm: 0.7, weight: "thin", nodeId: pieceId },
         { shape: "circle", center: endPt, radiusMm: 0.7, weight: "thin", nodeId: pieceId },
       );
-    } else if (kind === "return") {
+    } else if (kind === "return" || bothShared || (kind === "flow" && fromCenter.x === toCenter.x && startPt.x > fromCenter.x && endPt.x < toCenter.x)) {
+      // Opposite side ports in the same column also need an outside lane.
+      // An ordinary supply jog would double back through both cabinets.
       const laneY = r2(lowestBotY - 14 - returnLane * 18);
-      const dropDir: 1 | -1 = startPt.x > endPt.x ? -1 : 1;
-      const dropX = findClearVerticalX(r2(startPt.x + dropDir * (6 + returnLane * 4.5)), startPt.y, laneY, obstacles, ignore, dropDir, 3.5);
-      const riseX = findClearVerticalX(r2(endPt.x - dropDir * (6 + returnLane * 4.5)), endPt.y, laneY, obstacles, ignore, -dropDir as 1 | -1, 3.5);
+      // Supply risers are between columns. Keep their tracks close to each port
+      // or later paths can run through the cabinet opposite the port.
+      const legOffset = bothShared ? 6 + (returnLane % 4) * 1.5 : 6 + returnLane * 4.5;
+      // Follow each side port outward, past its cabinet, port tags and summary,
+      // even when that means heading away from the other end before turning down.
+      const legX = (id: string, portId: string | undefined, tip: Vec2, fallback: 1 | -1): number => {
+        const side = portId ? composedById.get(id)?.ports.get(portId)?.side : undefined;
+        const bounds = returnBounds.get(id);
+        const dir = side === "left" ? -1 : side === "right" ? 1 : fallback;
+        const x = side === "left" ? bounds?.min.x : side === "right" ? bounds?.max.x : tip.x;
+        const preferred = r2((x ?? tip.x) + dir * legOffset);
+        // Only this leg's own port is exempt. The other end may be a wider
+        // box directly below it, with labels reaching beyond that box.
+        return findClearVerticalX(preferred, tip.y, laneY, returnObstacles, new Set([id]), dir, 3.5);
+      };
+      const dropX = legX(edge.fromNodeId, edge.fromPortId, startPt, leftToRight ? 1 : -1);
+      const riseX = legX(edge.toNodeId, edge.toPortId, endPt, leftToRight ? -1 : 1);
       returnLane += 1;
       polyPoints = [startPt, pt(dropX, startPt.y), pt(dropX, laneY), pt(riseX, laneY), pt(riseX, endPt.y), endPt];
       const midX = r2((dropX + riseX) / 2);
@@ -945,15 +1055,13 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
       labelLineY = laneY;
       labelRoomMm = Math.max(28, Math.abs(riseX - dropX) - 16);
       arrowAt = pt(midX, laneY);
-      arrowDir = endPt.x >= startPt.x ? 1 : -1;
+      arrowDir = riseX >= dropX ? 1 : -1;
     } else if (kind === "bypass") {
       const midX = r2((startPt.x + endPt.x) / 2);
       polyPoints = [startPt, pt(midX, startPt.y), pt(midX, endPt.y), endPt];
       labelX = midX + 2;
       labelLineY = (startPt.y + endPt.y) / 2;
     } else {
-      // Supply / primary flow: jog near the source column so each destination coil gets its own
-      // clear horizontal run and never piles its label onto a sibling branch.
       const dx = Math.abs(endPt.x - startPt.x);
       if (Math.abs(startPt.y - endPt.y) < 0.2 && dx > 2) {
         polyPoints = [startPt, endPt];
@@ -966,19 +1074,24 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
         labelRoomMm = Math.max(24, rightX - safeLeftX - 4);
         arrowAt = pt(r2((safeLeftX + rightX) / 2), startPt.y);
       } else {
-        const dir: 1 | -1 = endPt.x >= startPt.x ? 1 : -1;
-        const preferredX = r2(startPt.x + dir * (12 + (supplyLane % 4) * 4.5));
+        // Jog at the shared end so the label and arrow sit on the individual branch.
+        // Keep the pipe points and arrow direction in flow order even for converging supplies.
+        const atSource = (incoming.get(edge.toNodeId) ?? 0) > 1 && outgoing.get(edge.fromNodeId) === 1;
+        const jog = atSource ? endPt : startPt;
+        const branch = atSource ? startPt : endPt;
+        const dir: 1 | -1 = branch.x >= jog.x ? 1 : -1;
+        const preferredX = r2(jog.x + dir * (12 + (supplyLane % 4) * 4.5));
+        const ignore = new Set<string>([edge.fromNodeId, edge.toNodeId]);
         const midX = findClearVerticalX(preferredX, startPt.y, endPt.y, obstacles, ignore, dir, 3.5);
         supplyLane += 1;
         polyPoints = [startPt, pt(midX, startPt.y), pt(midX, endPt.y), endPt];
         // Start label past all vertical supply tracks so no sibling riser strikes through the text.
-        const safeLeftX = dir > 0 ? Math.max(midX + 3, startPt.x + 28) : Math.min(midX, endPt.x) + 3;
-        const segRightX = Math.max(midX, endPt.x);
-        const segLen = Math.max(24, segRightX - safeLeftX - 3);
+        const safeLeftX = dir > 0 ? Math.max(midX + 3, jog.x + 28) : Math.min(midX, branch.x) + 3;
+        const segRightX = Math.max(midX, branch.x);
         labelX = r2(safeLeftX);
-        labelLineY = endPt.y;
-        labelRoomMm = segLen;
-        arrowAt = pt(r2((safeLeftX + segRightX) / 2), endPt.y);
+        labelLineY = branch.y;
+        labelRoomMm = Math.max(24, segRightX - safeLeftX - 3);
+        arrowAt = pt(r2((safeLeftX + segRightX) / 2), branch.y);
       }
       arrowDir = endPt.x >= startPt.x ? 1 : -1;
     }

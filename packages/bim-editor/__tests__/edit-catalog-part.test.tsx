@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { builtinPartTypes, resolveConnectors, resolveGeometry } from '@permitzip/bim-kernel'
+import { PART_GEOMETRY_LIMIT, builtinPartTypes, exampleFloorDrain, resolveConnectors, resolveGeometry } from '@permitzip/bim-kernel'
 import type { CatalogEntry } from '../src/editor/model-session'
 import { EditCatalogPart } from '../src/editor/parts-list/EditCatalogPart'
 
@@ -194,4 +194,22 @@ test('Escape dismisses only the unit picker and keeps the pending size edit', ()
   expect(screen.getByLabelText('Diameter value')).toHaveValue('160')
   expect(close).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
+})
+
+test('a solid can be duplicated until the part holds as many as it can store', () => {
+  const drain = exampleFloorDrain()
+  const withSolids = (count: number): CatalogEntry => ({
+    typeId: `solids-${count}`, categoryLabel: 'Plumbing', inModel: true,
+    definition: { ...drain, geometry: Array.from({ length: count }, (_, i) => ({ kind: 'box' as const, center: [i * 20, 0, 0], size: [10, 10, 10] })) },
+  })
+  const { unmount } = render(<EditCatalogPart entry={withSolids(64)} onSave={() => null} onClose={() => {}} />)
+  click('Shapes')
+  expect(screen.queryByText(/solid slots are in use/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Duplicate solid' })).toBeEnabled()
+  unmount()
+
+  render(<EditCatalogPart entry={withSolids(PART_GEOMETRY_LIMIT)} onSave={() => null} onClose={() => {}} />)
+  click('Shapes')
+  expect(screen.getByText('All 256 solid slots are in use.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Duplicate solid' })).toBeDisabled()
 })

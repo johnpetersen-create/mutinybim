@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement } from "@permitzip/bim-kernel";
-import { economizerLimitText } from "@permitzip/bim-pack-thermal";
+import { economizerLimitText, unitOperatingModel } from "@permitzip/bim-pack-thermal";
 import { isSetting, namesIn, SETTINGS, unitNames, type Setting } from "./aliases";
 import { UNIT_REF, type SequenceGroup } from "./steps";
 import { unitFactsOf, unitPointsOf, type UnitFacts } from "./unit";
@@ -25,12 +25,16 @@ export interface StarterStep {
   readonly uses: readonly string[];
 }
 
+export type StarterSetting = Setting & { readonly name_in_text: string };
+
 export interface StarterSequence {
   readonly unitId: string;
   readonly mark: string;
   readonly steps: readonly StarterStep[];
   /** Adjustable values the steps read that this unit has no point for yet, by the name the text uses. */
-  readonly settings: readonly (Setting & { readonly name_in_text: string })[];
+  readonly settings: readonly StarterSetting[];
+  /** More the unit takes and runs without, such as a second economizer limit. Add one only with a value: its step prints it once it is there. */
+  readonly optional: readonly StarterSetting[];
   /** Element id by name, for the points the unit already has. */
   readonly refs: Readonly<Record<string, string>>;
   /** Names in the text with no point: a device to add, or the step to edit. */
@@ -54,9 +58,9 @@ export const SAYS = {
   trim: "Trim the damper to the flow measured at {oaf.tag}",
   closed: "Close the damper when unoccupied.",
   co2: "Raise outdoor air to {boost.setpoint} when {zco2.tag} reaches {co2sp.setpoint}.",
-  /** The unit states its limit, which its energy model reads too. */
+  /** The limits the unit or its sequence states, which its energy model reads too. */
   freeCooling: "On a cooling call with outdoor air ({oat.tag}) at or below {unit.economizer_limit}, open the outdoor damper toward {unit.supply_air}",
-  /** The unit states none, so the limit is a setpoint someone fills in. */
+  /** The unit's data doesn't say it has an economizer, so the limit is a setpoint of its own. */
   freeCoolingSet: "On a cooling call with outdoor air ({oat.tag}) at or below {ehi.setpoint}, open the outdoor damper toward {unit.supply_air}",
   freeCoolingFirst: "Free cooling takes priority over CO2 control.",
 } as const;
@@ -69,7 +73,9 @@ interface Draft {
   readonly roles?: readonly string[];
 }
 
-function drafts(f: UnitFacts, names: ReadonlySet<string>, exhaust: number): readonly Draft[] {
+const named = (n: keyof typeof SETTINGS): StarterSetting => ({ ...SETTINGS[n], name_in_text: n });
+
+function drafts(f: UnitFacts, names: ReadonlySet<string>, exhaust: number, limitsInModel: boolean): readonly Draft[] {
   const heats = f.heat !== null;
   const cools = f.cooling !== null;
   const both = heats && cools;
@@ -118,7 +124,7 @@ function drafts(f: UnitFacts, names: ReadonlySet<string>, exhaust: number): read
     },
     f.economizer && {
       key: "economizer", title: "Economizer", group: AIR, roles: ["damper", "mixing_box"],
-      text: [`${economizerLimitText(f.economizerLimit) ? SAYS.freeCooling : SAYS.freeCoolingSet} and close the return damper. Allow {edly.setpoint} of free cooling before compressors.`, "Keep supply air above {satlo.setpoint}. Return to minimum above the high limit.", co2 && SAYS.freeCoolingFirst],
+      text: [`${limitsInModel || economizerLimitText(f.economizerLimit) ? SAYS.freeCooling : SAYS.freeCoolingSet} and close the return damper. Allow {edly.setpoint} of free cooling before compressors.`, "Keep supply air above {satlo.setpoint}. Return to minimum above the high limit.", co2 && SAYS.freeCoolingFirst],
     },
     f.reheat !== null && {
       key: "dehumidification", title: f.reheat === "hot_gas" ? "Hot gas reheat" : f.reheat === "electric" ? "Electric reheat" : "Reheat", group: AIR, roles: ["reheat"],
@@ -167,7 +173,9 @@ export function starterSequenceOf(elements: Elements, unitId: string): StarterSe
   if (!facts || facts.sections.length === 0) return null;
   const points = unitPointsOf(elements, unitId);
   const found = unitNames(facts, points);
-  const steps = drafts(facts, new Set(Object.keys(found)), points.exhaust.length).map((d, i): StarterStep => {
+  // A unit that says it has an economizer runs with the limits of its operating model, so its text prints those.
+  const limitsInModel = unitOperatingModel(elements, unitId)?.economizer.present === true;
+  const steps = drafts(facts, new Set(Object.keys(found)), points.exhaust.length, limitsInModel).map((d, i): StarterStep => {
     const text = joined(d.text);
     return {
       key: d.key, title: d.title, group: d.group, order: (i + 1) * 10, text, uses: namesIn(text),
@@ -178,9 +186,13 @@ export function starterSequenceOf(elements: Elements, unitId: string): StarterSe
   });
   const used = [...new Set(steps.flatMap((s) => s.uses))];
   const absent = used.filter((n) => found[n] === undefined);
+  const { dryBulbF, enthalpyBtuLb } = facts.economizerLimit;
+  const open = !limitsInModel ? [] : (["ehi", "ehh"] as const).filter((n) => (n === "ehi" ? dryBulbF : enthalpyBtuLb) === undefined && found[n] === undefined);
   return {
     unitId, mark: facts.mark, steps,
-    settings: absent.filter(isSetting).map((n) => ({ ...SETTINGS[n], name_in_text: n })),
+    settings: [...absent.filter(isSetting), ...(open.length === 2 ? open.slice(0, 1) : [])].map(named),
+    // With neither limit stated the dry bulb is asked for. The other is there to give.
+    optional: (open.length === 2 ? open.slice(1) : open).map(named),
     refs: { [UNIT_REF]: unitId, ...Object.fromEntries(used.flatMap((n) => (found[n] ? [[n, found[n].point.id as string]] : []))) },
     missing: absent.filter((n) => !isSetting(n)),
   };

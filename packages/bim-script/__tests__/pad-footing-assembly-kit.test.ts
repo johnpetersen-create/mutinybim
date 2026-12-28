@@ -16,8 +16,8 @@ const ft = units.ft;
 const reopen = (head: ModelState): ModelState => ({ ...head, elements: elementsFromRows(JSON.parse(JSON.stringify(Object.values(head.elements))) as BimElement[]), connections: JSON.parse(JSON.stringify(head.connections)) as ModelState["connections"] });
 const empty = (): ModelState => ({ modelId: "script-pad", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
 
-async function record(log: Log, body: (ctx: ScriptContext) => void): Promise<{ readonly commands: readonly Command[]; readonly reports: unknown } | { readonly refused: string }> {
-  const script = defineScript({ kind: "layout", reads: { all: true, calc: ["struct.pad_footing_assembly"] }, parameters: {}, run: body });
+async function record(log: Log, body: (ctx: ScriptContext) => void, levelsOnly = false): Promise<{ readonly commands: readonly Command[]; readonly reports: unknown } | { readonly refused: string }> {
+  const script = defineScript({ kind: "layout", reads: { ...(levelsOnly ? { levels: true } : { all: true }), calc: ["struct.pad_footing_assembly"] }, parameters: {}, run: body });
   try {
     const out = await runScript(script, { slice: sliceModel(log.head, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, PLACEMENT_ANCHORS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE]), values: {}, scriptHash: "sha256:pad-test" });
     if (out.kind === "edits") return { commands: out.batches as readonly Command[], reports: (out as { reports?: unknown }).reports };
@@ -123,6 +123,20 @@ describe("structural.padFootingAssembly through the kit", () => {
     expect(after.title).toContain("STALE");
     const statusRows = after.sections?.[0]?.rows ?? [];
     expect(statusRows.some((row) => row[0] === "STALE" && /footing thickness/.test(row[1] ?? ""))).toBe(true);
+  });
+
+  it("can design and place a new pad without listing unrelated types", async () => {
+    const log = new Log(empty());
+    log.ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    const out = await record(log, (ctx) => {
+      const column = building.column(ctx, { id: "c1", level: "L1", at: { x: ft(10), y: ft(20) }, section: "W10X33", height: ft(12), mark: "C1" });
+      structural.applyPadFootingAssembly(ctx, { column, result: structural.padFootingAssembly(ctx, INPUT), mark: "F1", savedAt: "2026-12-21T12:00:00.000Z" });
+    }, true);
+    if ("refused" in out) throw new Error(out.refused);
+    for (const c of out.commands) log.ok(JSON.parse(JSON.stringify(c)) as never);
+    expect(Object.values(log.head.elements).some((e) => e.kind === "component" && e.classId === "struct.footing_pad")).toBe(true);
+    const denied = await record(log, (ctx) => { ctx.model.ofKind("element_type"); }, true);
+    expect(denied).toMatchObject({ refused: expect.stringContaining("element_type") });
   });
 
   it("resizes an existing footing in place: same id, supports and values kept", async () => {

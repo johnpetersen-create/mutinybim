@@ -56,7 +56,7 @@ function ringOf(value: unknown): readonly Vec2[] | null {
  * For quantities and scripts use the strict planRings or measuredPlanRings.
  */
 export function inspectPlanRings(el: BimElement): (PlanRings & { readonly problem?: string }) | null {
-  const r = el as unknown as { readonly outline?: unknown; readonly holes?: unknown; readonly placement?: unknown };
+  const r = el as { readonly outline?: unknown; readonly holes?: unknown; readonly placement?: unknown };
   const p = typeof r.placement === "object" && r.placement !== null && (r.placement as { kind?: unknown }).kind === "area" ? (r.placement as { outline?: unknown; holes?: unknown }) : null;
   const outline = ringOf(r.outline) ?? (p ? ringOf(p.outline) : null);
   if (!outline) return null;

@@ -155,17 +155,12 @@ function connectorsOf(def: PartTypeDefinition, values: PartInstance["values"]): 
   return known;
 }
 
-function partPorts(elements: Elements, part: PartInstance): IntegrityPort[] {
+/** Throws when the part's connectors can't be resolved (a formula reads a parameter it doesn't have). */
+function resolvedPartPorts(elements: Elements, part: PartInstance): IntegrityPort[] {
   if (part.planned !== undefined) return [];
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return [];
-  let connectors: readonly ResolvedConnector[];
-  try {
-    connectors = connectorsOf(type.definition, part.values);
-  } catch (err) {
-    console.error("[bim-kernel/connector-integrity] a part's connectors could not be resolved; its ends are not checked", { partId: part.id, err });
-    return [];
-  }
+  const connectors = connectorsOf(type.definition, part.values);
   const name = partLabelOf(elements, part);
   return connectors.map((c) => {
     const w = worldConnector(part, c);
@@ -186,6 +181,15 @@ function partPorts(elements: Elements, part: PartInstance): IntegrityPort[] {
       words: `${name}'s ${c.label.toLowerCase()}`,
     };
   });
+}
+
+function partPorts(elements: Elements, part: PartInstance): IntegrityPort[] {
+  try {
+    return resolvedPartPorts(elements, part);
+  } catch (err) {
+    console.error("[bim-kernel/connector-integrity] a part's connectors could not be resolved; its ends are not checked", { partId: part.id, err });
+    return [];
+  }
 }
 
 /** Every end of `el` the checks read: a placed part's connectors, a run's two ends, a fitting's openings. Empty for anything else. */
@@ -302,11 +306,13 @@ function linkedPort(elements: Elements, ref: PortRef, set: PackSet | undefined):
 /**
  * Integrity findings that name `el`'s ends. `near(at, radius)` lists ids of
  * elements whose bodies may hold an end within `radius` mm of `at` (absolute
- * coordinates): a spatial index on an edit, a scan in a test.
+ * coordinates): a spatial index on an edit, a scan in a test. Throws when
+ * `el`'s own ends can't be resolved. A neighbour's failure is the
+ * neighbour's to report.
  */
 export function elementIntegrityIssues(elements: Elements, el: BimElement, near: (at: RunPoint, radius: number) => Iterable<string>, set?: PackSet): ConnectorIntegrityIssue[] {
   const out: ConnectorIntegrityIssue[] = [];
-  for (const port of integrityPortsOf(elements, el, set)) {
+  for (const port of el.kind === "part" ? resolvedPartPorts(elements, el) : integrityPortsOf(elements, el, set)) {
     if (port.link) {
       const other = linkedPort(elements, port.link, set);
       if (other && other.link?.elementId === el.id && other.link.port === port.ref.port) out.push(...jointIntegrityIssues(port, other, set));

@@ -18,6 +18,7 @@ const toThread = (fitting: string) => [{ endType: "plumbing_gas.threaded", fitti
 
 export const PIPE_END_TYPES: readonly ConnectorEndTypeItem[] = [
   pipe("threaded", "Threaded (NPT)"),
+  { id: "plumbing_gas.grooved", label: "Grooved coupling", domains: ["pipe"] },
   pipe("bspp", "BSP parallel thread (G)"),
   pipe("flanged", "Flanged"),
   pipe("compression", "Compression"),

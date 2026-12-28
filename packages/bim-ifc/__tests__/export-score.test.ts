@@ -108,7 +108,7 @@ describe("Clean Export P0: scoreIfcExport negative controls", () => {
     const score = scoreIfcExport(syntheticModel([run, clean, ...(withFitting ? [insulatedFitting] : [])]), opts);
 
     expect(score.exportReport.warnings).toContainEqual(expect.stringContaining("thick-liner: its insulation is in the file with its thickness but no shape"));
-    expect(score.exportReport.warnings.some((w) => w.startsWith("Insulation on "))).toBe(withFitting);
+    expect(score.exportReport.warnings.some((w) => w.startsWith(`${insulatedFitting.id}: its fitting insulation is in the file with its thickness but no shape:`))).toBe(withFitting);
     const coverings = score.findings.filter((f) => f.entity === "IfcCovering");
     expect(coverings).toHaveLength(withFitting ? 2 : 1);
     expect(coverings).toContainEqual(expect.objectContaining({ kind: "bodiless_warned", elementId: run.id }));

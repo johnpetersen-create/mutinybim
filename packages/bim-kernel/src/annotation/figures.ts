@@ -103,6 +103,8 @@ export type SheetFigureSpec = z.infer<typeof sheetFigureSchema>;
 
 /** A picture placed on a sheet, in paper mm; the host supplies the bytes (screen: a URL, print: `ImageSource`). */
 export interface SheetImage {
+  /** On a traced sheet, the viewport that owns this picture, if any. */
+  readonly viewportId?: string;
   readonly itemId: string;
   readonly fileId: string;
   readonly name: string;

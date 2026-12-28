@@ -1,5 +1,5 @@
 import * as T from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { staticMeshes } from "@permitzip/bim-viewer-3d/game-runtime";
 import { MUTINY_PALETTE, mutinyDefaultTheme } from "@permitzip/bim-ui";
 import { defaultBanner } from "../banner-schema.ts";
 
@@ -190,10 +190,11 @@ export function pavilion() {
   }
   props.clear();
   for (const [mat, list] of batches) {
-    const mesh = new T.Mesh(mergeGeometries(list), mat);
-    mesh.receiveShadow = true;
-    mesh.castShadow = !mat.transparent;
-    props.add(mesh);
+    for (const mesh of staticMeshes(list, mat)) {
+      mesh.receiveShadow = true;
+      mesh.castShadow = !mat.transparent;
+      props.add(mesh);
+    }
   }
   return group;
 }

@@ -45,6 +45,11 @@ test('P points at what is in view, with the keys shown or hidden, and never plac
   window.removeEventListener('keydown', shortcut)
 })
 
+test('says which key to hold to look inside something', () => {
+  render(<WalkControls onPoint={point} flying={false} />)
+  expect(screen.getByText('Look inside')).toHaveTextContent('Hold 3 Look inside')
+})
+
 test('only the keys the open view allows are shown', () => {
   const { rerender } = render(<WalkControls onPoint={point} flying={false} abilities={{ climb: false, sprint: false }} />)
   expect(screen.getByText('Jump · Double-tap to fly')).toBeInTheDocument()
@@ -69,7 +74,9 @@ test('the editor shows the shared walking keys and switches to the flight hints'
   for (const key of [GAME_WALK_HELP.move, GAME_WALK_HELP.jump, GAME_WALK_HELP.sprint, GAME_WALK_HELP.crouch]) {
     expect(screen.getByText(key)).toBeInTheDocument()
   }
+  expect(screen.getByText(`${GAME_WALK_HELP.look}, pointer or swipe`)).toBeInTheDocument()
   controls.rerender(<WalkControls onPoint={point} flying />)
+  expect(screen.getByText('Use, when offered')).toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent(GAME_WALK_HELP.flight)
   fireEvent.keyDown(document.body, { code: 'KeyH' })
   expect(screen.queryByRole('status')).toBeNull()

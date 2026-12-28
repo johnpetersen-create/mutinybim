@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { SCRIPT_KIT_MODULE, scriptSourceParts } from "@permitzip/bim-library";
 import type { ScriptOutput } from "./output";
 
 /**
@@ -53,15 +54,43 @@ function firstMatchingLine(lines: readonly string[], re: RegExp): number {
   return idx >= 0 ? idx + 1 : 1;
 }
 
+/** Only direct calls through a named kit import count. Keep source offsets for
+ * diagnostics and leave the title/command heuristics on the original text. */
+function aliasedNativeCalls(source: string): string {
+  if (!/\bas\b/.test(source)) return "";
+  const { code, strings } = scriptSourceParts(source);
+  const aliases = new Map<string, string>();
+  for (const match of code.matchAll(/\bimport\s*\{([^{}]*)\}\s*from\s*["']/g)) {
+    if (strings.get(match.index + match[0].length - 1) !== SCRIPT_KIT_MODULE) continue;
+    for (const item of (match[1] ?? "").split(",")) {
+      const binding = /^\s*(documents|cost)\s+as\s+([\w$]+)\s*$/.exec(item);
+      if (binding?.[1] && binding[2]) aliases.set(binding[2], binding[1]);
+    }
+  }
+  if (!aliases.size) return "";
+  const calls: string[] = [];
+  for (const call of code.matchAll(/(?<![.\w$])([a-zA-Z_$][\w$]*)\s*\.\s*([\w$]+)\s*\(/g)) {
+    const namespace = aliases.get(call[1] ?? "");
+    if (!namespace) continue;
+    // Comments are blanked by scriptSourceParts. A dot still qualifies the
+    // name across whitespace, comments or newlines (object. /*...*/ d).
+    let previous = call.index - 1;
+    while (previous >= 0 && /\s/.test(code.charAt(previous))) previous--;
+    if (code[previous] !== ".") calls.push(`${namespace}.${call[2]}(`);
+  }
+  return calls.join("\n");
+}
+
 /** Static source-level native-first advisory warnings (runs nothing). */
 export function nativeFirstSourceWarnings(source: string): NativeFirstWarning[] {
   const out: NativeFirstWarning[] = [];
   const lines = source.split("\n");
   const codeOnly = lines.filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
 
+  const nativeCalls = aliasedNativeCalls(source);
   const hasElecComponent = ELEC_DETAIL_COMPONENT_RE.test(codeOnly);
   const hasDetailSchematic =
-    !NATIVE_DIAGRAM_SOURCE_RE.test(codeOnly) &&
+    !NATIVE_DIAGRAM_SOURCE_RE.test(codeOnly) && !NATIVE_DIAGRAM_SOURCE_RE.test(nativeCalls) &&
     DETAIL_VIEW_SOURCE_RE.test(codeOnly) &&
     SCHEMATIC_KEYWORD_RE.test(codeOnly) &&
     DRAFTING_PRIMITIVE_SOURCE_RE.test(codeOnly);
@@ -80,7 +109,7 @@ export function nativeFirstSourceWarnings(source: string): NativeFirstWarning[] 
 
   // An incidental legend/schedule reference alongside repeated linework is insufficient.
   const hasLabels = /\b(?:drafting\.(?:text|note)|documents\.note)\s*\(|type\s*:\s*["']create_text_note["']|shape\s*:\s*["']text["']/.test(codeOnly);
-  if (hasLabels && !NATIVE_SCHEDULE_SOURCE_RE.test(codeOnly) && TABLE_KEYWORD_RE.test(codeOnly)) {
+  if (hasLabels && !NATIVE_SCHEDULE_SOURCE_RE.test(codeOnly) && !NATIVE_SCHEDULE_SOURCE_RE.test(nativeCalls) && TABLE_KEYWORD_RE.test(codeOnly)) {
     const primitiveMatches = codeOnly.match(
       /\bdrafting\.(?:line|rect|polyline|chain|text|note)\s*\(|\bdocuments\.note\s*\(|type\s*:\s*["'](?:add_drawing_item|create_text_note)["']/g,
     );

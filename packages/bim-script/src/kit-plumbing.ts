@@ -1,6 +1,7 @@
 import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
+  storedField,
   isReadonlyArray,
   add3,
   asElementId,
@@ -17,6 +18,7 @@ import {
   nominalInOf,
   partClearances,
   partConnector,
+  resolveConnectors,
   partFootprint,
   resolveFitting,
   runNeighbours,
@@ -43,25 +45,33 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { compareDrainFall } from "@permitzip/bim-calc";
+import { planEaveDrain, type EaveDrainResult, type EaveDrainSpec } from "@permitzip/bim-pack-architecture";
+export type { EaveDrainResult, EaveDrainSpec } from "@permitzip/bim-pack-architecture";
+import { combustionConnectors, compareDrainFall } from "@permitzip/bim-calc";
+import { gasPressurePair, type GasPressureInput, type GasPressurePair } from "@permitzip/bim-calc";
+export type { GasPressureInput, GasPressurePair } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
-import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./kit-routes";
+import { routes, type MovedRiser, type RouteHandle, type RoutePoint, type SlopeRunOptions } from "./kit-routes";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
+import { previewPipeGrade, type PipeGradePreview } from "./pipe-grade-preview";
+export type { PipeGradeChainEnd, PipeGradeFrame, PipeGradePiece, PipeGradePreview } from "./pipe-grade-preview";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
+import { readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
+export type { FixtureSymbol, FixtureSymbolRead, ReadFixtureSymbolsSpec } from "./underlay-reads";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
  *
- * Keeps `@permitzip/bim-script` strictly free of direct pack imports by issuing
+ * Uses the Architecture add-on for roof facets and gutter geometry. Issues
  * ordinary kernel/pack commands (`set_system_design`, `set_pipe_sizes`,
  * `place_run_accessory`, `save_catalog_entry`, `set_pipe_insulation`,
  * `name_stacks`, `edit_stack`, `delete_stacks`, `set_stack_checks`, `route_run`)
- * and invoking registered plumbing calculations/reads/proposers via `ctx.calc`,
+ * and invokes registered plumbing calculations/reads/proposers via `ctx.calc`,
  * `ctx.read`, and `ctx.propose`.
  */
 
@@ -607,6 +617,202 @@ export type IndirectWasteReview = {
   readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
 });
 
+export interface ExpansionTankSpec {
+  readonly tank: string;
+  /** The most pressure the system may reach at the tank: some way below the relief valve's setting. */
+  readonly maxPressurePsi?: number;
+  /** Water pressure at the tank with the system cold. Leave out to use the cold water system's supply pressure. */
+  readonly fillPressurePsi?: number;
+  /** The air charge the tank was set to, instead of the part's precharge_psi. */
+  readonly prechargePsi?: number;
+  /** Leave out to use the water temperature stated on the cold system. */
+  readonly coldF?: number;
+  /** Stored hot water. Leave out to use the water temperature stated on the hot system. */
+  readonly hotF?: number;
+  /** Heated water in pipe that isn't drawn, US gallons. */
+  readonly addedGal?: number;
+}
+export interface ExpansionTankReview {
+  readonly tank: string; readonly mark: string;
+  readonly tankGal: number | null;
+  readonly prechargePsi: number | null;
+  readonly prechargeFrom: "call" | "part" | "type" | null;
+  readonly heaters: readonly { readonly id: string; readonly mark: string; readonly storageGal: number | null }[];
+  /** Hot and return pipe drawn from those heaters. */
+  readonly pipes: readonly { readonly systemId: string; readonly name: string; readonly gal: number }[];
+  readonly addedGal: number;
+  /** All the water that heats up. Null while a heater's storage is unknown. */
+  readonly heatedGal: number | null;
+  readonly coldF: number | null; readonly hotF: number | null;
+  readonly fillPressurePsi: number | null; readonly maxPressurePsi: number | null;
+  readonly expansionGal: number | null;
+  /** The smallest tank that takes it when charged to the water pressure. */
+  readonly requiredGal: number | null;
+  /** The same with the charge the tank has now. Null when unknown, or when it would take no water. */
+  readonly requiredAsChargedGal: number | null;
+  /** By volume, as charged now. */
+  readonly status: "enough" | "too_small" | "not_known";
+  readonly problems: readonly {
+    readonly problem: "not_connected" | "no_heater" | "cut_off" | "heater_volume_missing" | "input_missing" | "input_wrong" | "too_small" | "charge_missing" | "charge_not_fill" | "other_tanks";
+    readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface ApplianceVentRule {
+  /** The maker's instructions and page. It is printed beside the result. */
+  readonly source: string;
+  /** The longest pipe allowed, with elbows counted. */
+  readonly maxLength?: Measure;
+  /** The nominal pipe size that length is for. */
+  readonly diameter?: Measure;
+  /** What each elbow counts for. Give family for one kind of elbow only, such as a long sweep. */
+  readonly elbows?: readonly { readonly angleDeg: number; readonly counts: Measure; readonly family?: string }[];
+  /** How the exhaust has to rise on its way out, so what condenses runs back: { rise: units.in(0.25), per: units.ft(1) }. */
+  readonly minRise?: { readonly rise: Measure; readonly per: Measure };
+}
+export interface ApplianceVentSpec {
+  readonly appliance: string;
+  readonly rule: ApplianceVentRule;
+  /** For the combustion air pipe, when its limits differ from rule. */
+  readonly airRule?: ApplianceVentRule;
+  /** Only needed when the part's connectors don't say which one it is. */
+  readonly exhaustConnector?: string;
+  readonly airConnector?: string;
+  /** The least distance the maker allows between the two open ends. */
+  readonly minSeparation?: Measure;
+}
+export interface ApplianceVentReview {
+  readonly appliance: string; readonly mark: string;
+  readonly runs: readonly {
+    readonly kind: "exhaust" | "air"; readonly connector: string; readonly source: string;
+    readonly straight: Measure;
+    readonly elbows: readonly { readonly angleDeg: number; readonly family: string | null; readonly count: number; readonly each: Measure | null }[];
+    /** Straight pipe and every elbow's allowance. Null when something on the way couldn't be counted. */
+    readonly equivalentLength: Measure | null;
+    readonly maxLength: Measure | null;
+    readonly diameters: readonly Measure[];
+    readonly endsAt: { readonly x: Measure; readonly y: Measure; readonly z: Measure } | null;
+    /** The part at the end, such as a vent cap. */
+    readonly terminal: string | null;
+    /** The least any level leg rises on its way out, as a ratio. Negative: it falls. Null: no level leg. */
+    readonly leastRise: number | null;
+    readonly status: "within_limit" | "too_long" | "not_known";
+  }[];
+  readonly separation: Measure | null;
+  readonly problems: readonly {
+    readonly problem: "not_connected" | "shared" | "in_line_part" | "fitting_not_counted" | "wrong_size" | "too_long" | "limit_missing" | "elbow_missing" | "falls_away" | "rise_too_small" | "rise_not_drawn" | "too_close";
+    readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface CombustionAirRule {
+  /** The code, its edition and section, or the appliance maker. */
+  readonly source: string;
+  /** Room volume for each amount of gas input, such as { volume: 50 ft3, per: 1 MBH }. */
+  readonly roomVolume?: { readonly volume: Measure; readonly per: Measure };
+  /** Free area of each opening for each amount of gas input, the least any may have, and how many are needed (1 when left out). */
+  readonly opening?: { readonly area: Measure; readonly per: Measure; readonly least?: Measure; readonly count?: number };
+}
+export interface CombustionAirSpec {
+  /** The space the appliances stand in. */
+  readonly space: string;
+  /** Other spaces open to it, whose volume and gas appliances count too. */
+  readonly openTo?: readonly string[];
+  readonly rule: CombustionAirRule;
+  /** Louvers or wall openings that bring in air, each with its free area from its maker. */
+  readonly openings?: readonly { readonly id: string; readonly freeArea: Measure }[];
+  /** Appliances not to count, each with why. */
+  readonly leaveOut?: readonly { readonly id: string; readonly reason: string }[];
+}
+export interface CombustionAirReview {
+  readonly space: string; readonly name: string; readonly source: string;
+  /** own_pipe: its combustion air is piped to it, so it isn't counted. */
+  readonly appliances: readonly { readonly id: string; readonly mark: string; readonly input: Measure | null; readonly air: "room" | "own_pipe" | "left_out"; readonly reason: string | null }[];
+  /** Gas input of the appliances that burn the room's air. Null when one is not stated. */
+  readonly totalInput: Measure | null;
+  readonly roomVolume: Measure | null; readonly neededVolume: Measure | null;
+  readonly openings: readonly { readonly id: string; readonly mark: string; readonly freeArea: Measure; readonly needed: Measure | null; readonly enough: boolean | null }[];
+  readonly byVolume: "enough" | "short" | "not_known" | "not_used";
+  readonly byOpenings: "enough" | "short" | "not_known" | "not_used";
+  /** Enough when either way is enough. */
+  readonly status: "enough" | "short" | "not_known" | "nothing_to_check";
+  readonly problems: readonly {
+    readonly problem: "input_missing" | "height_missing" | "floor_area_unknown" | "room_too_small" | "opening_too_small" | "too_few_openings" | "free_area_too_big" | "air_pipe_open" | "rule_missing";
+    readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface HotWaterLoopSpec {
+  /** The water heater. */
+  readonly heater: string;
+  /** The most pipe allowed between an outlet and moving hot water, by length, by what it holds, or both. */
+  readonly maxLength?: Measure;
+  readonly maxVolume?: Measure;
+  /** Where the limit comes from. Needed with one. */
+  readonly source?: string;
+}
+export interface HotWaterLoopReview {
+  readonly heater: string; readonly mark: string;
+  /** Whether some return pipe gets back to the heater, or to the cold pipe that feeds it. */
+  readonly loop: "complete" | "open" | "none";
+  readonly returnBranches: number;
+  /** Hot pipe the water keeps moving in, and the return. */
+  readonly loopLength: Measure;
+  readonly pumps: readonly string[];
+  /** On the return. A pump with a check valve inside counts when its check_valve value is true. */
+  readonly checkValves: readonly string[];
+  /** Farthest first. */
+  readonly outlets: readonly {
+    readonly id: string; readonly mark: string;
+    /** Pipe from the nearest moving hot water, or from the heater where none moves, and what it holds. */
+    readonly length: Measure; readonly volume: Measure;
+    readonly from: "loop" | "heater"; readonly status: "within" | "too_far" | "no_limit";
+  }[];
+  readonly problems: readonly {
+    readonly problem: "not_connected" | "no_return" | "return_open" | "no_pump" | "no_check_valve" | "too_far";
+    readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface RoofDrainageSpec {
+  readonly roof: string;
+  /** Leave out to take every roof drain that sits on this roof. */
+  readonly drains?: readonly string[];
+  /** Openings in parapets that let water off when the drains clog. They are only counted when named. */
+  readonly scuppers?: readonly string[];
+  /** Leave openings out of the roof's area, for a court or shaft open to the sky. A skylight sheds onto the roof, so they count by default. */
+  readonly excludeOpenings?: boolean;
+  /** Area to add for walls that shed onto the roof, by your own rule (IPC 2021 1106.4 has one). */
+  readonly addedArea?: Measure;
+  /** Instead of the storm system's design rainfall. */
+  readonly rainfallInPerHr?: number;
+}
+export interface RoofDrainageReview {
+  readonly roof: string;
+  readonly roofArea: Measure; readonly openingArea: Measure; readonly addedArea: Measure;
+  /** What the drains have to take: the roof and the added area. */
+  readonly area: Measure;
+  readonly primaryArea: Measure; readonly overflowArea: Measure;
+  readonly drains: readonly {
+    readonly id: string; readonly mark: string; readonly role: "primary" | "overflow" | "not_stated";
+    readonly area: Measure | null; readonly flow: Measure | null; readonly systemId: string | null; readonly rainfallInPerHr: number | null;
+    /** How far the roof under it is above the lowest point of its plane. */
+    readonly aboveLowPoint: Measure | null;
+  }[];
+  /** Depth of water when this overflow starts to run: at the lowest primary drain (zero or less: it runs first), and at the roof's lowest point. */
+  readonly overflows: readonly { readonly id: string; readonly mark: string; readonly kind: "drain" | "scupper"; readonly standsAtDrain: Measure | null; readonly deepest: Measure | null }[];
+  readonly problems: readonly {
+    readonly problem: "no_drain" | "no_overflow" | "not_on_roof" | "area_missing" | "area_from_type" | "area_short" | "area_over" | "overflow_area_short"
+      | "role_not_stated" | "not_piped" | "shared_system" | "inlet_unknown" | "overflow_too_low" | "above_low_point" | "no_rainfall";
+    readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
 export interface ProposeCleanoutsSpec {
   /** Specific drainage segment ids to inspect. Omit for horizontal drains of `system` or the model. An empty list is refused. */
   readonly segments?: readonly string[];
@@ -660,6 +866,13 @@ export interface MoveStackSpec {
 }
 
 const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true });
+const READ_FIXTURE_SYMBOLS_OPTIONS = knownOptionKeys<ReadFixtureSymbolsSpec>({ layers: true });
+const EXPANSION_TANK_OPTIONS = knownOptionKeys<ExpansionTankSpec>({ tank: true, maxPressurePsi: true, fillPressurePsi: true, prechargePsi: true, coldF: true, hotF: true, addedGal: true });
+const APPLIANCE_VENT_OPTIONS = knownOptionKeys<ApplianceVentSpec>({ appliance: true, rule: true, airRule: true, exhaustConnector: true, airConnector: true, minSeparation: true });
+const APPLIANCE_VENT_RULE_OPTIONS = knownOptionKeys<ApplianceVentRule>({ source: true, maxLength: true, diameter: true, elbows: true, minRise: true });
+const COMBUSTION_AIR_OPTIONS = knownOptionKeys<CombustionAirSpec>({ space: true, openTo: true, rule: true, openings: true, leaveOut: true });
+const HOT_WATER_LOOP_OPTIONS = knownOptionKeys<HotWaterLoopSpec>({ heater: true, maxLength: true, maxVolume: true, source: true });
+const ROOF_DRAINAGE_OPTIONS = knownOptionKeys<RoofDrainageSpec>({ roof: true, drains: true, scuppers: true, excludeOpenings: true, addedArea: true, rainfallInPerHr: true });
 
 export type ManageStackSpec =
   | { readonly action: "name" | "create"; readonly stacks: readonly StackEntrySpec[] }
@@ -1146,28 +1359,6 @@ function parseFindingsFromDetail(detail: unknown): Array<{ readonly code?: strin
   return out;
 }
 
-function findMatchingConnectorId(
-  model: ModelState,
-  part: PartInstance,
-  explicit: string | undefined,
-  patterns: readonly RegExp[],
-): string | null {
-  const pt = model.elements[part.typeId];
-  if (pt?.kind !== "part_type") return null;
-  const connectors = pt.definition.connectors;
-  if (explicit) {
-    if (!connectors.some((c) => c.id === explicit)) {
-      throw new ScriptRunError(`Part "${part.mark || part.id}" (${part.typeId}) has no connector "${explicit}". Available: ${connectors.map((c) => c.id).join(", ") || "none"}.`);
-    }
-    return explicit;
-  }
-  for (const re of patterns) {
-    const hit = connectors.find((c) => re.test(c.id) || re.test(c.label));
-    if (hit) return hit.id;
-  }
-  return null;
-}
-
 function equipmentTopPointMm(model: ModelState, part: PartInstance): { x: number; y: number; zAboveLevel: number } {
   const pt = model.elements[part.typeId];
   let heightMm = 1200;
@@ -1378,7 +1569,48 @@ function readFallBasis(basis: FallBasis | undefined, field: string) {
   return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
 }
 
+/** Where a proposed cleanout goes along its pipe: the fields the cleanout proposer adds to a general proposal. */
+function cleanoutStation(ghost: GhostPlacement): { readonly segmentId: string; readonly atMm: number } {
+  const segmentId = storedField(ghost, "segmentId");
+  const atMm = storedField(ghost, "atMm");
+  return { segmentId: typeof segmentId === "string" ? segmentId : ghost.roomId, atMm: typeof atMm === "number" ? atMm : 0 };
+}
+
+const EAVE_DRAIN_OPTIONS = knownOptionKeys<EaveDrainSpec>({
+  id: true, roof: true, facetIndex: true, edgeIndex: true, outlet: true,
+  gutter: true, pipe: true, systemId: true, termination: true,
+});
+const EAVE_GUTTER_OPTIONS = knownOptionKeys<EaveDrainSpec["gutter"]>({ width: true, depth: true, thickness: true });
+const EAVE_PIPE_OPTIONS = knownOptionKeys<EaveDrainSpec["pipe"]>({ nominal: true, material: true });
+// The planner checks whether a connection and an intentional open drop were mixed.
+const EAVE_TERMINATION_OPTIONS = new Set([
+  ...knownOptionKeys<Extract<EaveDrainSpec["termination"], { kind: "connect" }>>({ kind: true, elementId: true, port: true }),
+  ...knownOptionKeys<Extract<EaveDrainSpec["termination"], { kind: "open" }>>({ kind: true, drop: true }),
+]);
+
 export const plumbing = {
+  /** Preview a rectangular gutter and a straight gravity downpipe on one selected roof eave. */
+  drainEave(ctx: ScriptContext, spec: EaveDrainSpec): EaveDrainResult {
+    assertKnownOptions(spec, EAVE_DRAIN_OPTIONS, "plumbing.drainEave");
+    if (spec.gutter) assertKnownOptions(spec.gutter, EAVE_GUTTER_OPTIONS, "plumbing.drainEave gutter");
+    if (spec.pipe) assertKnownOptions(spec.pipe, EAVE_PIPE_OPTIONS, "plumbing.drainEave pipe");
+    if (spec.termination) assertKnownOptions(spec.termination, EAVE_TERMINATION_OPTIONS, "plumbing.drainEave termination");
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "level")) throw new ScriptReadError("Include levels: true in reads for the downpipe's storey crossings.");
+    if (slice && spec.termination?.kind === "connect" && !sliceHoldsAll(slice, "load_point")) {
+      throw new ScriptReadError("Include load_point in reads.kinds to check that the selected storm port is free.");
+    }
+    const { batch, result } = onWorking(ctx, "plumbing.drainEave", model => planEaveDrain(model, spec));
+    ctx.editSteps(batch);
+    ctx.report(result.termination.kind === "intentionally_open" ? "Intentionally open downpipe" : "Connected storm downpipe", result);
+    return result;
+  },
+
+  /** Check only the pressure pair, using the same domain as plumbing.size_gas. */
+  gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair {
+    return gasPressurePair(inlet, drop);
+  },
+
   /**
    * Mark one end of an indirect waste or condensate pipe as open on purpose, so `open-run-end` and
    * `checks.openEnds` stop listing it with the ends left open by accident. The mark says the end is
@@ -1404,6 +1636,64 @@ export const plumbing = {
     return ctx.read<IndirectWasteReview>("plumbing.review_indirect_waste", spec);
   },
 
+  /**
+   * Check one thermal expansion tank against the water behind it: heater storage and drawn hot pipe, how much that grows,
+   * and the tank volume it needs with the air charge the tank has. It also finds a check valve that cuts the tank off.
+   */
+  reviewExpansionTank(ctx: ScriptContext, spec: ExpansionTankSpec): ExpansionTankReview {
+    assertKnownOptions(spec, EXPANSION_TANK_OPTIONS, "plumbing.reviewExpansionTank");
+    return ctx.read<ExpansionTankReview>("plumbing.review_expansion_tank", spec);
+  },
+
+  /**
+   * Measure one gas appliance's exhaust and combustion air pipes, from its connectors to where they stop, against the
+   * maker's limits you give with their source. It builds in no limits and approves nothing.
+   */
+  reviewApplianceVent(ctx: ScriptContext, spec: ApplianceVentSpec): ApplianceVentReview {
+    assertKnownOptions(spec, APPLIANCE_VENT_OPTIONS, "plumbing.reviewApplianceVent");
+    if (spec.rule) assertKnownOptions(spec.rule, APPLIANCE_VENT_RULE_OPTIONS, "plumbing.reviewApplianceVent rule");
+    if (spec.airRule) assertKnownOptions(spec.airRule, APPLIANCE_VENT_RULE_OPTIONS, "plumbing.reviewApplianceVent airRule");
+    return ctx.read<ApplianceVentReview>("plumbing.review_appliance_vent", spec);
+  },
+
+  /**
+   * Whether a room gives its gas appliances enough air to burn, by its volume or by openings. The ratios are yours to
+   * give, with their source. It changes and approves nothing.
+   */
+  reviewCombustionAir(ctx: ScriptContext, spec: CombustionAirSpec): CombustionAirReview {
+    assertKnownOptions(spec, COMBUSTION_AIR_OPTIONS, "plumbing.reviewCombustionAir");
+    return ctx.read<CombustionAirReview>("plumbing.review_combustion_air", spec);
+  },
+
+  /**
+   * Follow one water heater's hot water: whether its return gets back, what is on it, and how much pipe stands between
+   * each outlet and moving hot water. A limit is yours to give, with its source. It changes and approves nothing.
+   */
+  reviewHotWaterLoop(ctx: ScriptContext, spec: HotWaterLoopSpec): HotWaterLoopReview {
+    assertKnownOptions(spec, HOT_WATER_LOOP_OPTIONS, "plumbing.reviewHotWaterLoop");
+    return ctx.read<HotWaterLoopReview>("plumbing.review_hot_water_loop", spec);
+  },
+
+  /**
+   * Compare one roof's drains with the roof: the areas entered on them against its plan area, an overflow on its own
+   * system that opens above the primary drain, and drains above the low point. It sizes and approves nothing.
+   */
+  reviewRoofDrainage(ctx: ScriptContext, spec: RoofDrainageSpec): RoofDrainageReview {
+    assertKnownOptions(spec, ROOF_DRAINAGE_OPTIONS, "plumbing.reviewRoofDrainage");
+    return ctx.read<RoofDrainageReview>("plumbing.review_roof_drainage", spec);
+  },
+
+  /**
+   * Read a calibrated vector plan using the fixture-symbols legend. A ring
+   * around a drain denotes a basin, with a tank divider for a WC. A shower
+   * or floor grate has two diagonals and a central drain. Sinks have one
+   * to three drains, lockers three or more equal leaves without drains.
+   * Check the evidence and notes against the sheet before placing parts.
+   */
+  readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec: ReadFixtureSymbolsSpec = {}): FixtureSymbolRead {
+    assertKnownOptions(spec, READ_FIXTURE_SYMBOLS_OPTIONS, "plumbing.readFixtureSymbols");
+    return onWorking(ctx, "plumbing.readFixtureSymbols", (model) => readFixtureSymbols(model, drawingRef, spec));
+  },
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),
@@ -1706,8 +1996,8 @@ export const plumbing = {
             const resStretch = tryBatch(stretch.items, `s${stretchIdx}`);
             if (resStretch.ok) continue;
             const stretchErrMsg = resStretch.reason;
-            if (stretch.items.length === 1) {
-              const only = stretch.items[0]!;
+            const [only] = stretch.items;
+            if (only && stretch.items.length === 1) {
               skipped.push({ segmentId: only.segmentId, reason: stretchErrMsg });
               issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}`, elementIds: [only.segmentId] });
               continue;
@@ -1959,12 +2249,13 @@ export const plumbing = {
     });
 
     const spots: CleanoutProposalSpot[] = answer.ghosts.map((g) => {
-      const rec = g as unknown as Record<string, unknown>;
+      const { segmentId, atMm } = cleanoutStation(g);
+      const spot = storedField(g, "spot");
       return {
         key: g.key,
-        segmentId: typeof rec.segmentId === "string" ? rec.segmentId : g.roomId,
-        atMm: typeof rec.atMm === "number" ? rec.atMm : 0,
-        spot: typeof rec.spot === "string" ? rec.spot : "spacing",
+        segmentId,
+        atMm,
+        spot: typeof spot === "string" ? spot : "spacing",
         typeId: g.typeId,
         reason: g.reason,
       };
@@ -1977,22 +2268,15 @@ export const plumbing = {
     if (spec.apply === true && answer.ghosts.length > 0) {
       // Apply from far end back per segment so earlier cuts don't shift later station coordinates.
       const ordered = [...answer.ghosts].sort((a, b) => {
-        const ra = a as unknown as Record<string, unknown>;
-        const rb = b as unknown as Record<string, unknown>;
-        const segA = typeof ra.segmentId === "string" ? ra.segmentId : a.roomId;
-        const segB = typeof rb.segmentId === "string" ? rb.segmentId : b.roomId;
-        if (segA !== segB) return segA.localeCompare(segB);
-        const atA = typeof ra.atMm === "number" ? ra.atMm : 0;
-        const atB = typeof rb.atMm === "number" ? rb.atMm : 0;
-        return atB - atA;
+        const at = cleanoutStation(a);
+        const other = cleanoutStation(b);
+        return at.segmentId === other.segmentId ? other.atMm - at.atMm : at.segmentId.localeCompare(other.segmentId);
       });
 
       const prefix = spec.idPrefix ?? ctx.id("co");
       for (const [idx, g] of ordered.entries()) {
-        const rec = g as unknown as Record<string, unknown>;
-        const segId = typeof rec.segmentId === "string" ? rec.segmentId : g.roomId;
-        const atMm = typeof rec.atMm === "number" ? rec.atMm : 0;
-        const partType = rec.partType as PartTypeDefinition | undefined;
+        const { segmentId: segId, atMm } = cleanoutStation(g);
+        const partType = storedField(g, "partType") as PartTypeDefinition | undefined;
         const itemPrefix = `${prefix}-${idx + 1}`;
         // Skip if an existing cleanout (or one placed earlier in this loop) is already within 600 mm clearance.
         const overlapCheck = onWorking(ctx, "plumbing.proposeCleanouts:clearance", (m) => {
@@ -2596,22 +2880,27 @@ export const plumbing = {
       const levelShiftMm = levelElevationMm(m, targetLevelId) - levelElevationMm(m, startLevelId);
       const top = equipmentTopPointMm(m, part);
 
-      const exhaustConnId = findMatchingConnectorId(m, part, spec.exhaust?.connectorId, [
-        /^flue$/i,
-        /combustion[_ -]?exhaust/i,
-        /exhaust/i,
-        /vent/i,
-      ]);
-      const intakeSpec = spec.intake === true ? {} : spec.intake || undefined;
-      const intakeConnId = intakeSpec
-        ? findMatchingConnectorId(m, part, intakeSpec.connectorId, [
-            /combustion[_ -]?air/i,
-            /intake/i,
-            /outdoor[_ -]?air/i,
-          ])
-        : null;
-
       const partTypeEl = m.elements[part.typeId];
+      const connectors = partTypeEl?.kind === "part_type"
+        ? resolveConnectors(partTypeEl.definition, part.values).filter((c) => c.domain === "pipe" || c.domain === "duct")
+        : [];
+      const candidates = combustionConnectors(connectors);
+      const choose = (kind: "air" | "exhaust", explicit?: string): string | null => {
+        if (explicit !== undefined) {
+          if (!connectors.some((c) => c.id === explicit)) {
+            throw new ScriptRunError(`Part "${part.mark || part.id}" (${part.typeId}) has no pipe or duct connector "${explicit}". Available: ${connectors.map((c) => c.id).join(", ") || "none"}.`);
+          }
+          return explicit;
+        }
+        const ids = candidates[kind];
+        if (ids.length > 1) throw new ScriptRunError(`Choose a ${kind} connector on ${part.mark || part.id} with connectorId: ${ids.join(", ")}.`);
+        return ids[0] ?? null;
+      };
+      const exhaustConnId = choose("exhaust", spec.exhaust?.connectorId);
+      const intakeSpec = spec.intake === true ? {} : spec.intake || undefined;
+      const intakeConnId = intakeSpec ? choose("air", intakeSpec.connectorId) : null;
+      if (intakeConnId !== null && intakeConnId === exhaustConnId) throw new ScriptRunError("Exhaust and combustion air require different connectors.");
+
       const exhaustResolved =
         exhaustConnId && partTypeEl?.kind === "part_type" ? partConnector(part, partTypeEl, exhaustConnId) ?? null : null;
       const intakeResolved =
@@ -2834,6 +3123,20 @@ export const plumbing = {
       exhaust,
       ...(intake ? { intake } : {}),
     };
+  },
+
+  /**
+   * The invert at both ends before and after `routes.slope` grades a pipe, without grading it. Takes the same options as
+   * `routes.slope` (pieces in drain order, slope, `toward`, `keep`) and runs the same `set_slope` steps on a copy of the
+   * working model. Reports, for the chain and for each level piece, the centreline and invert elevation at both ends,
+   * the signed fall toward the downstream end, the slope, which end held, and every element id that moves (risers that
+   * stretch, fittings that ride along). The invert is the centreline less half the listed bore, as in the plumbing
+   * diagram; a pipe with no listed bore gets a null invert and a note, never an assumed wall. Refuses, in words, pieces
+   * that don't meet end to end and a fixed end held against another straight pipe. Changes nothing: to grade, call
+   * `routes.slope` with the same options. Needs `reads: { all: true }`.
+   */
+  previewPipeGrade(ctx: ScriptContext, opts: SlopeRunOptions): PipeGradePreview {
+    return previewPipeGrade(ctx, opts);
   },
 
   /** Read one constant-section pipe in an explicitly bound direction. Positive means falling downstream. */

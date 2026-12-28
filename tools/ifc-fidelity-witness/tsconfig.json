@@ -1,4 +1,0 @@
-{
-  "extends": "../../packages/tsconfig.bim.json",
-  "include": ["run.ts", "services.ts", "terrain.ts", "records.ts"]
-}

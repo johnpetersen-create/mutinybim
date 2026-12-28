@@ -147,7 +147,12 @@ const sharePct = (v: number): string => fmtInt(v * 100);
 /** One line for each reason rooms have no design count, with the rooms: nobody is counted, or a general default is. */
 function peopleLines(rooms: readonly SpaceLoadAssumptionRow[]): string[] {
   const byNote = new Map<string, string[]>();
-  for (const { occupantNote, spaceNumber, spaceName } of rooms) if (occupantNote) byNote.set(occupantNote, [...(byNote.get(occupantNote) ?? []), spaceNumber || spaceName]);
+  for (const { occupantNote, spaceNumber, spaceName } of rooms) {
+    if (!occupantNote) continue;
+    const names = byNote.get(occupantNote);
+    if (names) names.push(spaceNumber || spaceName);
+    else byNote.set(occupantNote, [spaceNumber || spaceName]);
+  }
   return [...byNote].map(([note, names]) => `People in ${names.join(", ")}: ${note}`);
 }
 
@@ -321,6 +326,9 @@ export function renderBuildingEnvelopeTable(
   }
   lines.push(
     `EnergyPlus ${simulationBasis.epJsonVersion} Binding: Digest ${simulationBasis.epJsonShortDigest} · ${simulationBasis.counts.zones} Zones · ${simulationBasis.counts.surfaces} Surfaces · ${simulationBasis.counts.fenestrations} Fenestrations · ${simulationBasis.counts.constructions} Constructions · Solar: ${simulationBasis.solarDistribution}`,
+  );
+  lines.push(
+    `EnergyPlus compiler notes: ${report.compilerNotes.length}${report.compilerNotes.length > 0 ? " (default constructions or door and window values used; listed in the envelope schedule's compiler warnings)" : " (no default constructions or door and window values)"}`,
   );
   lines.push(
     `Reference: ${metric ? "U-factors in W/(m²·K), R-eff (RSI) in m²·K/W" : "U-factors in Btu/(h-ft2-F), R-eff in h-ft2-F/Btu"} (includes air films). Prescriptive limits per ASHRAE 90.1-2019 Sec. 5.5 Climate Zone ${simulationBasis.climateZone}.`,

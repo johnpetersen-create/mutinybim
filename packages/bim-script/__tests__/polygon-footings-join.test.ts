@@ -12,7 +12,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, elementsAabb, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, asElementId, classSolidsOf, commandSchema, executeCommand, measureElement, planCommit, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Changeset, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { activeClassRegistry } from "@permitzip/bim-kernel/registry";
 import { installedFirstPartyPacks, PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
-import { STRUCTURAL_FIELD_PROVIDER, structuralLoadPath } from "@permitzip/bim-pack-structural";
+import { planDuplicateFoundationType, planAssignFoundationType, foundationPlanKey, STRUCTURAL_FIELD_PROVIDER, structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { building, defineScript, KIT_ENTRIES, KIT_EXAMPLES, runScript, sliceModel, units } from "../src";
 
 const FT = 304.8;
@@ -115,7 +115,7 @@ describe("polygon footings and join", () => {
       const line = g?.find((x) => x.form === "polyline");
       expect(line).toMatchObject({ closed: true, dash: "hidden" });
       expect(line && "points" in line ? line.points : []).toHaveLength(6);
-      expect(g).toContainEqual(expect.objectContaining({ form: "tag_place", text: expect.stringContaining("FL") }));
+      expect(foundationPlanKey(comp(m, "L"), ctx)).toContainEqual(expect.objectContaining({ form: "tag_place", text: "CF10.0-1.5" }));
     });
 
     it("has schedule fields that describe the polygon", () => {
@@ -229,6 +229,25 @@ describe("polygon footings and join", () => {
       await expect(join(await mk(0, 18), { footings: ["A", "B"], tolerance: units.mm(80) })).rejects.toThrow(/between 0 and 1\.969"/);
     });
 
+    it("preserves authored bars when two touching footings began with the same automatic type", async () => {
+      const initial = await twoFootings();
+      const typeId = comp(initial, "F2").typeId!;
+      const copy = planDuplicateFoundationType(initial.elements, typeId);
+      const copied = applyAll(initial, copy.commands.map((step) => commandSchema.parse(step)));
+      const alternate = Object.keys(copied.elements).find((id) => !initial.elements[id]);
+      if (!alternate) throw new Error("Expected a new foundation type");
+      const record = copied.elements[alternate];
+      expect(record).toMatchObject({ kind: "element_type", values: { "struct.fnd_source": "manual" } });
+      const edited = applyAll(copied, [
+        commandSchema.parse({ type: "set_element_values", elementIds: [alternate], values: { "struct.fnd_bottom_reinf": "#6 @ 8 in" } }),
+        ...planAssignFoundationType(copied.elements, ["F2"], alternate).commands.map((step) => commandSchema.parse(step)),
+      ]);
+      const spec = { footings: ["F1", "F2"] };
+      await expect(join(edited, spec)).rejects.toThrow(/differ: F2 has type/);
+      const kept = await join(edited, { ...spec, onConflict: "keepSurvivor" });
+      expect(kept.result.overridden).toContain(`F2 has type ${alternate}, F1 has ${comp(initial, "F1").typeId}`);
+    });
+
     it("reports class, type and material conflicts and only overrides them when told to", async () => {
       const m0 = await twoFootings();
       const diff = applyAll(m0, [{ type: "set_element_values", elementIds: ["F2"], values: { "material.id": "architecture.concrete_slab" } } as Command]);
@@ -236,6 +255,21 @@ describe("polygon footings and join", () => {
       const kept = await join(diff, { footings: ["F1", "F2"], onConflict: "keepSurvivor" });
       expect(kept.result.overridden).toEqual(["F2 is material architecture.concrete_slab, F1 is material unstated"]);
       expect(comp(kept.model, "F1").values?.["material.id"]).toBeUndefined();
+    });
+
+    it("still refuses a copy of a model-made type that someone has added reinforcement to", async () => {
+      const made = (id: string, extra: object): Command => ({ type: "create_element_type", typeId: id, name: id, classId: "struct.foundation_type", forKinds: ["component"], values: { "struct.fnd_family": "pad", "struct.fnd_mark": id, "struct.fnd_width_mm": 1200, "struct.fnd_depth_mm": 1200, "struct.footing_thickness_mm": 18 * IN, "struct.fnd_source": "model", ...extra } }) as Command;
+      const assign = (ids: string, typeId: string): Command => ({ type: "set_element_type", elementIds: [ids], typeId }) as Command;
+      const m0 = await twoFootings();
+      const same = applyAll(m0, [made("A", {}), made("B", {}), assign("F1", "A"), assign("F2", "B")]);
+      expect((await join(same, { footings: ["F1", "F2"] })).result.id).toBe("F1");
+      const changed = applyAll(m0, [made("A", {}), made("B", { "struct.fnd_bottom_reinf": "#5 AT 12" }), assign("F1", "A"), assign("F2", "B")]);
+      // An implicit type read can carry generated dimensions, never authored reinforcement.
+      const read = sliceModel(changed, { kinds: ["component"] }, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE]);
+      expect(read.elements.A).toBeDefined();
+      expect(read.elements.B).toBeUndefined();
+      await expect(join(changed, { footings: ["F1", "F2"] })).rejects.toThrow(/F2 has type B, F1 has A.*keepSurvivor/);
+      expect((await join(changed, { footings: ["F1", "F2"], onConflict: "keepSurvivor" })).result.overridden).toEqual(["F2 has type B, F1 has A"]);
     });
 
     it("refuses footings that don't touch, meet at a corner only, or would enclose a hole, and says why", async () => {

@@ -1,4 +1,5 @@
 import type { MaterialDef } from "@permitzip/bim-kernel";
+import { PLANT_SCANS } from "./plant-scans";
 
 /**
  * First-party Civil site, paving, landscaping, E&SC, and exterior site-furnishing
@@ -10,6 +11,7 @@ export const CIVIL_MATERIAL = {
   asphaltPaving: "civil.asphalt_paving",
   concreteSidewalk: "civil.concrete_sidewalk",
   turfLawn: "civil.turf_lawn",
+  turfBlades: "civil.turf_blades",
   mulchBed: "civil.mulch_bed",
   foliageDeciduous: "civil.foliage_deciduous",
   foliageEvergreen: "civil.foliage_evergreen",
@@ -32,6 +34,8 @@ export const CIVIL_MATERIAL = {
   foliageDatePalm: "civil.foliage_date_palm",
   foliageGrass: "civil.foliage_ornamental_grass",
   foliageTropical: "civil.foliage_tropical",
+  foliageOlive: "civil.foliage_olive",
+  foliageSnowy: "civil.foliage_evergreen_snow",
   groundcover: "civil.groundcover",
   outdoorSling: "civil.outdoor_sling_fabric",
   outdoorCanvas: "civil.outdoor_canvas",
@@ -84,6 +88,14 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "concrete",
     planCutFill: "#525861",
     planCutHatch: "solid",
+    textures: {
+      albedo: "/mutinybim/finishes/asphalt-color.13136222cc.webp",
+      normal: "/mutinybim/finishes/asphalt-normal.6435396e11.webp",
+      roughness: "/mutinybim/finishes/asphalt-roughness.4880a346ba.webp",
+      tileWidthMm: 2100,
+      tileHeightMm: 2100,
+      scan: true,
+    },
   },
   {
     id: CIVIL_MATERIAL.concreteSidewalk,
@@ -95,6 +107,14 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "concrete",
     planCutFill: "#d6d4ce",
     planCutHatch: "diagonal",
+    textures: {
+      albedo: "/mutinybim/finishes/concrete-color.d783aafe2b.webp",
+      normal: "/mutinybim/finishes/concrete-normal.0f10a9103d.webp",
+      roughness: "/mutinybim/finishes/concrete-roughness.8fdfb2f02e.webp",
+      tileWidthMm: 3000,
+      tileHeightMm: 3000,
+      scan: true,
+    },
   },
   {
     id: CIVIL_MATERIAL.turfLawn,
@@ -106,6 +126,7 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "solid",
     planCutFill: "#8fb87f",
     planCutHatch: "solid",
+    textures: PLANT_SCANS.lawn,
   },
   {
     id: CIVIL_MATERIAL.mulchBed,
@@ -117,6 +138,7 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "solid",
     planCutFill: "#7a5f49",
     planCutHatch: "solid",
+    textures: PLANT_SCANS.mulch,
   },
   {
     id: CIVIL_MATERIAL.foliageDeciduous,
@@ -128,6 +150,7 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "solid",
     planCutFill: "#5a9154",
     planCutHatch: "solid",
+    textures: PLANT_SCANS.shadeTree,
   },
   {
     id: CIVIL_MATERIAL.foliageEvergreen,
@@ -139,6 +162,7 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "solid",
     planCutFill: "#3e7052",
     planCutHatch: "solid",
+    textures: PLANT_SCANS.conifer,
   },
   {
     id: CIVIL_MATERIAL.foliageShrub,
@@ -150,6 +174,7 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "solid",
     planCutFill: "#6fa15e",
     planCutHatch: "solid",
+    textures: PLANT_SCANS.shrub,
   },
   {
     id: CIVIL_MATERIAL.treeBark,
@@ -161,6 +186,7 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
     pattern: "wood",
     planCutFill: "#6b503c",
     planCutHatch: "solid",
+    textures: PLANT_SCANS.bark,
   },
   {
     id: CIVIL_MATERIAL.cmuMasonry,
@@ -274,11 +300,14 @@ export const CIVIL_MATERIALS: readonly MaterialDef[] = [
   { id: CIVIL_MATERIAL.palmTrunkSmooth, name: "Palm Trunk, Smooth Ringed (Grey)", category: "wood", color: "#b3ada1", roughness: 0.84, metalness: 0, pattern: "wood", planCutFill: "#bdb7ab", planCutHatch: "solid" },
   { id: CIVIL_MATERIAL.palmTrunkFibrous, name: "Palm Trunk, Fibrous Leaf Bases", category: "wood", color: "#6f5d47", roughness: 0.95, metalness: 0, pattern: "wood", planCutFill: "#7d6a54", planCutHatch: "solid" },
   { id: CIVIL_MATERIAL.palmCrownshaft, name: "Palm Crownshaft (Glossy Green)", category: "finish", color: "#5e8a3c", roughness: 0.5, metalness: 0, pattern: "foliage", planCutFill: "#7aa35a", planCutHatch: "solid" },
-  { id: CIVIL_MATERIAL.foliagePalm, name: "Palm Fronds", category: "finish", color: "#3b7a3a", roughness: 0.74, metalness: 0, pattern: "foliage", planCutFill: "#5c9a55", planCutHatch: "solid" },
-  { id: CIVIL_MATERIAL.foliageDatePalm, name: "Date Palm Fronds (Blue-Grey)", category: "finish", color: "#6f8f72", roughness: 0.78, metalness: 0, pattern: "foliage", planCutFill: "#8eaa90", planCutHatch: "solid" },
-  { id: CIVIL_MATERIAL.foliageGrass, name: "Ornamental Grass Blades and Plumes", category: "finish", color: "#a3a46b", roughness: 0.86, metalness: 0, pattern: "foliage", planCutFill: "#c2c290", planCutHatch: "solid" },
-  { id: CIVIL_MATERIAL.foliageTropical, name: "Tropical Broadleaf Foliage (Glossy)", category: "finish", color: "#2f6a2e", roughness: 0.55, metalness: 0, pattern: "foliage", planCutFill: "#4f8a4b", planCutHatch: "solid" },
-  { id: CIVIL_MATERIAL.groundcover, name: "Groundcover Planting (Low Spreading)", category: "finish", color: "#46773a", roughness: 0.9, metalness: 0, pattern: "foliage", planCutFill: "#7fae6f", planCutHatch: "solid", surfaceHatch: "diagonal" },
+  { id: CIVIL_MATERIAL.foliagePalm, name: "Palm Fronds", category: "finish", color: "#3b7a3a", roughness: 0.74, metalness: 0, pattern: "foliage", planCutFill: "#5c9a55", planCutHatch: "solid", textures: PLANT_SCANS.palm },
+  { id: CIVIL_MATERIAL.foliageDatePalm, name: "Date Palm Fronds (Blue-Grey)", category: "finish", color: "#6f8f72", roughness: 0.78, metalness: 0, pattern: "foliage", planCutFill: "#8eaa90", planCutHatch: "solid", textures: PLANT_SCANS.palm },
+  { id: CIVIL_MATERIAL.foliageGrass, name: "Ornamental Grass Blades and Plumes", category: "finish", color: "#a3a46b", roughness: 0.86, metalness: 0, pattern: "foliage", planCutFill: "#c2c290", planCutHatch: "solid", textures: PLANT_SCANS.grass },
+  { id: CIVIL_MATERIAL.foliageTropical, name: "Tropical Broadleaf Foliage (Glossy)", category: "finish", color: "#2f6a2e", roughness: 0.55, metalness: 0, pattern: "foliage", planCutFill: "#4f8a4b", planCutHatch: "solid", textures: PLANT_SCANS.tropical },
+  { id: CIVIL_MATERIAL.foliageOlive, name: "Olive Foliage (Grey-Green)", category: "finish", color: "#5f7350", roughness: 0.8, metalness: 0, pattern: "foliage", planCutFill: "#8a9c78", planCutHatch: "solid", textures: PLANT_SCANS.olive },
+  { id: CIVIL_MATERIAL.turfBlades, name: "Lawn Grass Blades", category: "finish", color: "#527f43", roughness: 0.9, metalness: 0, pattern: "foliage", planCutFill: "#7fa86f", planCutHatch: "solid", textures: PLANT_SCANS.turf },
+  { id: CIVIL_MATERIAL.foliageSnowy, name: "Evergreen Foliage Under Snow", category: "finish", color: "#cdd8e3", roughness: 0.9, metalness: 0, pattern: "foliage", planCutFill: "#dfe6ec", planCutHatch: "solid", textures: PLANT_SCANS.snowyConifer },
+  { id: CIVIL_MATERIAL.groundcover, name: "Groundcover Planting (Low Spreading)", category: "finish", color: "#46773a", roughness: 0.9, metalness: 0, pattern: "foliage", planCutFill: "#7fae6f", planCutHatch: "solid", surfaceHatch: "diagonal", textures: PLANT_SCANS.groundcover },
   { id: CIVIL_MATERIAL.outdoorSling, name: "Outdoor Sling Fabric (Sand)", category: "fabric", color: "#d6cbb5", roughness: 0.82, metalness: 0, pattern: "fabric", sheen: 0.2, sheenColor: "#e8e0cf", planCutFill: "#ddd4c2", planCutHatch: "solid" },
   { id: CIVIL_MATERIAL.outdoorCanvas, name: "Outdoor Canvas, Solution-Dyed (Natural)", category: "fabric", color: "#ece5d6", roughness: 0.8, metalness: 0, pattern: "fabric", sheen: 0.15, sheenColor: "#f4efe4", planCutFill: "#efe9dc", planCutHatch: "solid" },
   { id: CIVIL_MATERIAL.teakWood, name: "Teak, Oiled", category: "wood", color: "#9a6a3f", roughness: 0.6, metalness: 0, pattern: "wood", planCutFill: "#a87a52", planCutHatch: "diagonal" },

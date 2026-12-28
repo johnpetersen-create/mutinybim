@@ -24,6 +24,9 @@ export interface QueuedAgentProposal {
   readonly status: 'pending' | 'approved' | 'returned' | 'declined'
   readonly landedRevision?: number
   readonly feedback?: { readonly note: string; readonly elementId?: string; readonly at: string }
+  /** Approved in part: the changes that landed and those dropped in review (#2267). */
+  readonly keptIds?: readonly string[]
+  readonly droppedIds?: readonly string[]
   readonly stepCount: number
   readonly diff: ModelDiffSummary
   readonly beforeElements: Readonly<Record<string, BimElement | null>>

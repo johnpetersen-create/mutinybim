@@ -6,7 +6,7 @@
  * engages it, to a tenth of a millimetre, for a level, a sloped and a plumb
  * member.
  */
-import { boxConvex, engagedInterval, frameBox, framePoint, frameStations, loftConvex, memberFrame, prismConvex, type Convex } from "../src";
+import { boxConvex, engagedInterval, frameBox, framePoint, frameStations, loftConvex, memberFrame, piecesBetween, piecesTouch, prismConvex, type Convex } from "../src";
 
 const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Convex => boxConvex({ min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } });
 
@@ -95,5 +95,23 @@ describe("memberFrame / engagedInterval", () => {
     const top = engagedInterval(plumb, 0, beam.map((b) => b))!;
     expect(Math.round(top[1] - top[0])).toBe(600);
     expect(Math.round(top[1] - plumb.ranges[0][0])).toBe(3000);
+  });
+});
+
+describe("piecesBetween", () => {
+  it("cuts the real section at the two stations, not the box round it", () => {
+    // An angle 3000 long: a 10 mm leg down one side and a 10 mm leg along the bottom.
+    const angle = [box(0, 0, 0, 3000, 10, 100), box(0, 10, 0, 3000, 100, 10)];
+    const frame = memberFrame(angle, { x: 1, y: 0, z: 0 })!;
+    const [lo] = frame.ranges[0];
+    const end = piecesBetween(frame, 0, angle, [lo, lo + 50]);
+    expect(end).toHaveLength(2);
+    const xs = end.flatMap((p) => p.points.map((q) => q.x));
+    expect([Math.min(...xs), Math.max(...xs)].map((x) => Math.round(x * 100) / 100)).toEqual([0, 50]);
+    // Against the leg in the last 50 mm, past them, and in the open corner of the angle.
+    expect(piecesTouch(end, [box(20, -5, 40, 40, 0, 60)], 1)).toBe(true);
+    expect(piecesTouch(end, [box(60, -5, 40, 80, 0, 60)], 1)).toBe(false);
+    expect(piecesTouch(end, [box(20, 40, 40, 40, 60, 60)], 1)).toBe(false);
+    expect(piecesBetween(frame, 0, angle, [lo - 100, lo - 50])).toEqual([]);
   });
 });

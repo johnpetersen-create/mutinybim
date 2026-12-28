@@ -48,10 +48,13 @@ export function catalogTarget(input: {
   const openPlans = new Set(tabs.flatMap(tab => tab.kind === 'view' && plans.has(tab.id) ? [tab.id] : []))
   // Tabs keep their original positions when revisited. Use visit order first,
   // then the newest still-open tab for restored sessions without a visit log.
-  for (const id of recentPlanIds) if (openPlans.has(id)) return target(plans.get(id)!)
+  for (const id of recentPlanIds) {
+    const plan = openPlans.has(id) ? plans.get(id) : undefined
+    if (plan) return target(plan)
+  }
   for (let i = tabs.length - 1; i >= 0; i--) {
-    const tab = tabs[i]!
-    if (tab.kind !== 'view') continue
+    const tab = tabs[i]
+    if (tab?.kind !== 'view') continue
     const plan = plans.get(tab.id)
     if (plan) return target(plan)
   }

@@ -3,7 +3,7 @@
  *
  * Round 14 guard (K14 step 5): the kernel compiles with no add-on in the
  * build. `packages/tsconfig.k14-kernel-alone.json` maps only the kernel and
- * the generic libraries it builds on (units, formulas, geometry) and lists
+ * the generic libraries it builds on (authorship, units, formulas, geometry) and lists
  * only the kernel's entry points, so an add-on's `AddOnElementTypes` never
  * joins the program and kernel code that narrows on an add-on's kind fails
  * to compile there.
@@ -19,7 +19,7 @@ const PACKAGES = path.join(__dirname, "..", "..");
 const SRC = path.join(__dirname, "..", "src");
 const ALONE = path.join(PACKAGES, "tsconfig.k14-kernel-alone.json");
 const FULL = path.join(PACKAGES, "tsconfig.bim.json");
-const KERNEL_AND_LIBRARIES = /^@permitzip\/bim-(kernel|units|formula|geometry)(\/|$)/;
+const KERNEL_AND_LIBRARIES = /^@permitzip\/bim-(kernel|authorship|units|formula|geometry)(\/|$)/;
 
 interface TsConfig {
   readonly extends?: string;

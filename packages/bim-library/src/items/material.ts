@@ -48,9 +48,14 @@ export const materialTextureMapsSchema = z
     tileHeightMm: z.number().finite().positive().optional(),
     rotationDeg: z.number().finite().optional(),
     normalScale: z.number().finite().min(0).max(4).optional(),
+    scan: z.literal(true).optional(),
+    tufts: z.object({ stem: z.string().min(1).max(REGISTRY_ID_MAX_LENGTH).optional() }).strict().optional(),
+    scanColor: hexColor.optional(),
+    topped: z.string().min(1).max(REGISTRY_ID_MAX_LENGTH).optional(),
     paint: materialPaintSchema.optional(),
     fit: z.enum(PAINT_FITS).optional(),
     faces: z.array(z.enum(CLEARANCE_FACES)).min(1).max(6).optional(),
+    cutout: z.number().finite().gt(0).max(1).optional(),
   })
   .strict();
 
@@ -140,6 +145,10 @@ function copyTextureMaps(t: NonNullable<MaterialItem["textures"]>): MaterialText
     ...(t.tileHeightMm !== undefined ? { tileHeightMm: t.tileHeightMm } : {}),
     ...(t.rotationDeg !== undefined ? { rotationDeg: t.rotationDeg } : {}),
     ...(t.normalScale !== undefined ? { normalScale: t.normalScale } : {}),
+    ...(t.scan !== undefined ? { scan: t.scan } : {}),
+    ...(t.tufts !== undefined ? { tufts: t.tufts.stem === undefined ? {} : { stem: t.tufts.stem } } : {}),
+    ...(t.scanColor !== undefined ? { scanColor: t.scanColor } : {}),
+    ...(t.topped !== undefined ? { topped: t.topped } : {}),
     ...(t.paint !== undefined ? { paint: t.paint } : {}),
     ...(t.fit !== undefined ? { fit: t.fit } : {}),
     ...(t.faces !== undefined ? { faces: t.faces } : {}),

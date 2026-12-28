@@ -7,7 +7,8 @@
  *   script as a fresh child process with `childNodeArgs`, an empty
  *   environment and the caps, prints one JSON line (a `ScriptRunResult`).
  * - `script-child.cjs` (loader.ts, child.ts in .bundle and optional .cache): runs one script with
- *   the kit's `runScript` and prints its output.
+ *   the kit's `runScript` and prints its output. With `--discovery` it answers
+ *   one reference lookup instead (lookup-child.ts, also in .bundle).
  *
  * A host that runs other people's scripts puts these files on a sealed
  * machine with a deny-all network (a container or a microVM) and runs only
@@ -16,13 +17,19 @@
  * has no dependencies, so its bundle stays small.
  */
 
-import type { DiscoveryRequest, RefusalRepair } from "@permitzip/bim-script";
+import type { DiscoveryRequest } from "@permitzip/bim-script";
 
 export const SCRIPT_RUNNER_FILE = "script-runner.cjs";
 export const SCRIPT_CHILD_FILE = "script-child.cjs";
 
+/** What the child prints before the lookup catalog when the build asks for it (`--catalog`): an add-on may print while it loads. */
+export const CATALOG_LINE = "lookup-catalog ";
+
 /** The kit's runner contract (`RUNNER_CONTRACT` in @permitzip/bim-script), repeated so the supervisor bundles without the kit. */
 export const SCRIPT_RUNNER_CAPS = { memoryMb: 1024, wallMs: 30_000, outputBytes: 2 * 1024 * 1024 } as const;
+
+/** A lookup's memory cap (`DISCOVERY_CAPS` in @permitzip/bim-script), repeated so the build doesn't load the kit. */
+export const LOOKUP_MEMORY_MB = 128;
 
 export interface ScriptRunnerLimits {
   readonly memoryMb: number;
@@ -79,8 +86,16 @@ export function childEnv(): Record<string, string> {
 /** Lines the child prints on stdout. The host checks the result shape. */
 export type ChildLine =
   | { readonly ready: true; readonly heapLimitMb: number }
-  | { readonly ok: true; readonly output: unknown; readonly manifest: unknown }
-  | { readonly ok: false; readonly message: string; readonly manifest?: unknown; readonly kernel_code?: string; readonly element_ids?: readonly string[]; readonly repair?: RefusalRepair };
+  | { readonly ok: true; readonly output: unknown; readonly manifest?: unknown }
+  | { readonly ok: false; readonly message: string; readonly manifest?: unknown; readonly kernel_code?: unknown; readonly element_ids?: unknown; readonly repair?: unknown };
+
+/** Whether a parsed line is one the child prints. A script's `output` and a refusal's details stay unchecked here: the host checks the result it builds from them. */
+export function isChildLine(line: unknown): line is ChildLine {
+  if (typeof line !== "object" || line === null) return false;
+  if ("ready" in line) return line.ready === true && "heapLimitMb" in line && typeof line.heapLimitMb === "number";
+  if (!("ok" in line)) return false;
+  return line.ok === true ? "output" in line : line.ok === false && "message" in line && typeof line.message === "string";
+}
 
 /** The longest failure message a run result carries (the host's result schema takes 4,000 characters; longer ones were refused whole). */
 export const RUN_MESSAGE_MAX = 3500;

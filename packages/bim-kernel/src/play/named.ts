@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { isRegisteredDiscipline } from "../disciplines/registry";
+import type { Discipline } from "../types";
 
 /**
  * How a guest's copy names what it sends. Nothing is sent because nobody
@@ -15,6 +17,9 @@ export function sentOf<T extends object>(from: T, fields: Decided<T>): T {
   for (const key in fields) if (fields[key] && from[key] !== undefined) out[key] = from[key];
   return out as T;
 }
+
+/** A discipline somebody made up for the project is drawn like any general one. */
+export const playDiscipline = (own: Discipline | undefined): Discipline => (own !== undefined && isRegisteredDiscipline(own) ? own : "general");
 
 /** Only what `schema` names, all the way down. Undefined when it isn't that shape at all. */
 export function namedOnly(schema: unknown, value: unknown): unknown {

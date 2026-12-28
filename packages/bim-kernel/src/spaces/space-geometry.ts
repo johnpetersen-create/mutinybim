@@ -1,3 +1,4 @@
+import { geometryAt } from "../math/geometry-index";
 import { pointInOutline, signedArea } from "../propose/perimeter";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { DrawingUnderlay, Space, UnderlayCalibration } from "./types";
@@ -91,15 +92,16 @@ export function selfIntersects(outline: readonly Vec2[]): boolean {
   if (n <= 32 || outline.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))) return selfIntersectsDirectly(outline);
 
   const edges = outline.map((a, index) => {
-    const b = outline[(index + 1) % n]!;
+    const b = geometryAt(outline, (index + 1) % n);
     return { a, b, index, minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y) };
   });
   edges.sort((a, b) => a.minX - b.minX);
   for (let i = 0; i < n; i++) {
-    const first = edges[i]!;
+    const first = edges[i];
+    if (first === undefined) throw new Error("An outline is missing a corner.");
     for (let j = i + 1; j < n; j++) {
-      const second = edges[j]!;
-      if (second.minX > first.maxX) break;
+      const second = edges[j];
+      if (second === undefined || second.minX > first.maxX) break;
       if (second.minY > first.maxY || first.minY > second.maxY) continue;
       const separation = Math.abs(first.index - second.index);
       if (separation === 1 || separation === n - 1) continue;

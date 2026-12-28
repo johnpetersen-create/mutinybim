@@ -22,6 +22,10 @@ kill_timeout = "30s"
   dockerfile = "Dockerfile"
 
 [env]
+  # The web process's own heap, of the machine's 8 GB. The rest is for its memory outside the heap and for the
+  # processes it starts, which each name a smaller limit of their own. The Dockerfile has the same number.
+  # A Fly secret of this name wins over it.
+  NODE_OPTIONS = "--max-old-space-size=4608"
   MUTINYBIM_WEB_ORIGIN = "https://app.mutinybim.com"
   MUTINYBIM_WEB_HOST = "0.0.0.0"
   MUTINYBIM_WEB_PORT = "3100"

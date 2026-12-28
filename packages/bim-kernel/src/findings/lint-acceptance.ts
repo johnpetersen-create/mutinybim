@@ -1,6 +1,6 @@
 import { readAuthorRef } from "../authorship/author";
 import { UNSIGNED_PROVIDER_ID } from "../authorship/unsigned";
-import { MAIN_LINEAGE, type DispositionRead } from "./disposition";
+import { decisionElementIds, MAIN_LINEAGE, type DispositionRead } from "./disposition";
 import { findingRefId } from "./ref";
 
 /**
@@ -47,6 +47,7 @@ export function dispositionFromLintAcceptance(row: unknown, options: LintAccepta
   const at = text(r.accepted_at ?? r.acceptedAt);
   if (!findingId || !reason || !by || !at) return { ok: false, reason: "an acceptance names its finding, reason, who accepted it and when" };
   if (Number.isNaN(Date.parse(at))) return { ok: false, reason: `the acceptance time "${at}" isn't a date` };
+  const elementIds = decisionElementIds(r.element_ids ?? r.elementIds);
   const author = readAuthorRef({ provider: options.provider ?? UNSIGNED_PROVIDER_ID, subject: by, kind: "person", ...(options.displayName ? { displayName: options.displayName } : {}) });
   if (!author.ok) return { ok: false, reason: `who accepted it can't be read: ${author.reason}` };
   return {
@@ -59,6 +60,7 @@ export function dispositionFromLintAcceptance(row: unknown, options: LintAccepta
       by: author.value,
       at: new Date(at).toISOString(),
       scope: { lineageId: options.lineageId ?? MAIN_LINEAGE },
+      ...(elementIds.length > 0 ? { elementIds } : {}),
     },
   };
 }

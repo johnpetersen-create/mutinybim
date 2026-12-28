@@ -1,5 +1,5 @@
 import { isLiveElement } from "../store";
-import { withModelStatePacks } from "../packs/scope";
+import { withModelInForce, withModelStatePacks } from "../packs/scope";
 import { mountPoint } from "../part-mount";
 import { placedIntakePrimitives } from "../part-placed";
 import { paramValue, partSweep, partToWorld, type Vec3 } from "../parts";
@@ -28,7 +28,7 @@ export function partTravelContact(model: ModelState, part: PartInstance, sweep: 
   const mechanism = def.model;
   if (!mechanism || !isPartModel3(mechanism) || mechanism.joints.length !== 1 || mechanism.bodies.length !== 1 ||
     mechanism.closures.length || mechanism.joints[0]?.parent !== "ground") return unknown("Travel requires one rigid body on one fixed axis.");
-  const driver = mechanism.joints[0]!;
+  const driver = mechanism.joints[0];
   if (driver.kind === "fixed" || !driver.value || typeof driver.value !== "object" ||
       !("param" in driver.value) || driver.value.param !== sweep.param || driver.value.add ||
       !Number.isFinite(driver.value.scale ?? 1) || !def.instanceParams.some(p => p.name === sweep.param && !p.formula)) {
@@ -45,9 +45,10 @@ export function partTravelContact(model: ModelState, part: PartInstance, sweep: 
     const path = partSweep(def, part.values, { ...sweep, from, to: target, steps: 8 });
     if ("refusedAt" in path) return unknown(path.why);
     if (path.uncertified) return unknown(path.uncertified);
-    const start = path.states[0]!;
+    const start = path.states[0];
+    if (!start) return unknown("The travel has no position to check.");
     const joint = start.joints[0];
-    const end = path.states.at(-1)!.joints[0];
+    const end = path.states.at(-1)?.joints[0];
     const bodies = start.bodies.filter(body => body.program.steps.length);
     const body = bodies[0];
     const step = body?.program.steps[0];
@@ -55,8 +56,9 @@ export function partTravelContact(model: ModelState, part: PartInstance, sweep: 
       bodies.length !== 1 || body?.id !== joint.child || body.program.steps.length !== 1 ||
       step?.operation !== "join" || step.transform || step.op.kind !== "extrude" ||
       step.op.loops.length !== 1 || step.op.loops[0]?.length !== 4) return unknown("The moving solid must be a single rectangular extrusion.");
-    const { frame, loops, start: bottom, end: top } = step.op;
-    const prism = [bottom, top].flatMap(h => loops[0]!.map(([u, v]) => apply(body.transform, inFrame(frame, u, v, h))));
+    const { frame, start: bottom, end: top } = step.op;
+    const outline = step.op.loops[0];
+    const prism = [bottom, top].flatMap(h => outline.map(([u, v]) => apply(body.transform, inFrame(frame, u, v, h))));
     const base = partBaseMm(model, part);
     const world = (p: Vec3): Vec3 => {
       const [x, y, z] = mountPoint(part.mount, p);
@@ -100,7 +102,7 @@ function checkInstances(model: ModelState, part: PartInstance, vertices: Vec3[],
     }
     paths.push(next);
   }
-  collectTravelObstacles(model, part, paths);
+  withModelInForce(model.modelId, () => collectTravelObstacles(model, part, paths));
   withModelStatePacks(model, () => nonpartTravelObstacles(model, paths));
   let first: RigidContactResult = { kind: "clear" };
   let safe = 1;

@@ -19,7 +19,7 @@ import {
 import {
   COOLING_SOLAR_HOURS,
   coolingModeTables,
-  coolingTableEstimates,
+  coolingTableCautions,
   roomGainSchedulesByKind,
   DEFAULT_SUPPLY_FAN,
   extractThermalEnvelopeAndAssumptions,
@@ -309,7 +309,12 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
     if (where.length > 0) add(topic, message, where);
   };
   const peopleNotes = new Map<string, string[]>();
-  for (const r of env.spaceAssumptions) if (r.occupantNote) peopleNotes.set(r.occupantNote, [...(peopleNotes.get(r.occupantNote) ?? []), labelOf(r.spaceId)]);
+  for (const r of env.spaceAssumptions) {
+    if (!r.occupantNote) continue;
+    const names = peopleNotes.get(r.occupantNote);
+    if (names) names.push(labelOf(r.spaceId));
+    else peopleNotes.set(r.occupantNote, [labelOf(r.spaceId)]);
+  }
   for (const [note, where] of peopleNotes) add("people", note, where);
   assumed("lighting", (r) => r.lightingSource, "No lighting power is given, so a general office value is assumed.");
   assumed("plug_loads", (r) => r.equipmentSource, "No plug load is given, so a general office value is assumed.");
@@ -340,7 +345,7 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
   for (const { unit } of served) {
     const type = elements[unit.typeId];
     const { tables } = type?.kind === "part_type" ? readCoolingCapacityTables({ def: type.definition, values: unit.values }) : { tables: null };
-    for (const words of tables ? coolingModeTables(tables).flatMap((t) => coolingTableEstimates(t, metric) ?? []) : []) estimated.set(words, [...(estimated.get(words) ?? []), unit.mark || unit.id]);
+    for (const words of tables ? coolingModeTables(tables).flatMap((t) => coolingTableCautions(t, metric)) : []) estimated.set(words, [...(estimated.get(words) ?? []), unit.mark || unit.id]);
   }
   for (const [words, marks] of estimated) add("equipment", `Capacity table, ${words}. Get these values from the maker before you select the unit on them.`, marks);
   const byReason = new Map<string, string[]>();

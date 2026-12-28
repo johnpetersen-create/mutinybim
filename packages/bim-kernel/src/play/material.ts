@@ -1,5 +1,5 @@
 import type { MaterialDef, MaterialTextureMaps } from "../materials/contract";
-import { materialPaintSchema, paintPictures, texturesWithoutPictures } from "../materials/painting";
+import { materialPaintSchema, paintPictures, texturesWithoutPictures, type PictureKept } from "../materials/painting";
 import { sentOf, travels, type Decided } from "./named";
 
 /** The light takes a material for glass by one of these words in its name. */
@@ -18,19 +18,22 @@ const PICTURES = ["albedo", "normal", "roughness", "ao", "metalness", "emissive"
 /** A painting goes as it is drawn, with its words, which people see on the wall. Its picture files are the project's, so they stay behind. */
 const TEXTURES: Decided<MaterialTextureMaps> = {
   albedo: false, normal: false, roughness: false, ao: false, metalness: false, emissive: false, bump: false, tileWidthMm: true, tileHeightMm: true, rotationDeg: true, normalScale: true,
-  paint: true, fit: true, faces: true,
+  scan: true, tufts: true, scanColor: true, topped: true, paint: true, fit: true, faces: true, cutout: true,
 };
 
-function playTextures(from: MaterialTextureMaps): MaterialTextureMaps {
+function playTextures(from: MaterialTextureMaps, kept: PictureKept | undefined): MaterialTextureMaps {
   const pictures = PICTURES.flatMap((key) => (from[key] !== undefined && travels(from[key]) ? [[key, from[key]] as const] : []));
-  return { ...sentOf(texturesWithoutPictures(from), TEXTURES), ...Object.fromEntries(pictures) };
+  return { ...sentOf(texturesWithoutPictures(from, kept), TEXTURES), ...Object.fromEntries(pictures) };
 }
 
-/** A finish as a guest sees it, whether the model, a part or an add-on has it. */
-export function playMaterial(def: MaterialDef): MaterialDef {
+/** What a material is called in a copy that leaves its own name out. */
+export const UNNAMED_MATERIAL = "Material";
+
+/** A finish as a guest sees it, whether the model, a part or an add-on has it. `kept`: the pictures that come with it (`broughtPictures`). */
+export function playMaterial(def: MaterialDef, kept?: PictureKept): MaterialDef {
   // Both daylight and enclosed-interior detection recognize this exact category. All user labels stay private.
   const glazing = def.category === "glazing" ? { category: "glazing" } : {};
-  return { ...sentOf(def, MATERIAL), ...glazing, ...(def.textures ? { textures: playTextures(def.textures) } : {}), name: GLASS.exec(def.name)?.[0] ?? "Material" };
+  return { ...sentOf(def, MATERIAL), ...glazing, ...(def.textures ? { textures: playTextures(def.textures, kept) } : {}), name: GLASS.exec(def.name)?.[0] ?? UNNAMED_MATERIAL };
 }
 
 /** Pictures of a stored finish that a guest does without, read as they are stored: one the reader doesn't take is still one the host may see somewhere. */

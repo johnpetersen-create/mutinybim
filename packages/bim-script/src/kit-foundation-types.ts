@@ -28,13 +28,13 @@ import { onWorking, workingSlice } from "./working";
  */
 export interface FoundationTypeSpec {
   readonly family: FoundationFamily;
-  /** Left out: `F5.0` for a square pad, `CF5.0-2.5` for a strip, the next `PD#` / `P#`; the next free alternate (`F5.0A`) when taken. Never invented when the size it needs is missing. */
+  /** Left out: `F5.0` for a square pad, `CF5.0-2.5` for a strip, the next `PC#` / `PD#` / `P#`; the next free alternate (`F5.0A`) when taken. Never invented when the size it needs is missing. */
   readonly mark?: string;
   /** Pad: length. Continuous: strip width. Pedestal: plan width. Pier: diameter. */
   readonly width?: Measure;
-  /** Pad and pedestal: breadth. */
+  /** Pad, pile cap and pedestal: breadth. */
   readonly depth?: Measure;
-  /** Pad and continuous footings. */
+  /** Pad and continuous footings, and pile caps. */
   readonly thickness?: Measure;
   /** Pedestal and pier. */
   readonly height?: Measure;

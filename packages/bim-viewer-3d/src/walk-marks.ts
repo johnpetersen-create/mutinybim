@@ -134,7 +134,7 @@ const BADGE_PX = 96;
 
 function badge(color: THREE.Color, draw: (ctx: CanvasRenderingContext2D) => void): THREE.Sprite {
   const ctx = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-  if (!ctx) return new THREE.Sprite(new THREE.SpriteMaterial({ color, depthWrite: false, toneMapped: false }));
+  if (!ctx) return new THREE.Sprite(new THREE.SpriteMaterial({ color, depthWrite: false, toneMapped: false, fog: false }));
   ctx.canvas.width = ctx.canvas.height = BADGE_PX;
   ctx.fillStyle = color.getStyle();
   ctx.lineJoin = "round";
@@ -148,7 +148,7 @@ function badge(color: THREE.Color, draw: (ctx: CanvasRenderingContext2D) => void
   ctx.fill();
   const map = new THREE.CanvasTexture(ctx.canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
+  return new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false, fog: false }));
 }
 
 function drawSpot(ctx: CanvasRenderingContext2D): void {

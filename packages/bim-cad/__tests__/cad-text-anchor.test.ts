@@ -1,21 +1,24 @@
 /** @jest-environment node */
 /** Text lands in a DXF or DWG on the point it prints on: starting there, centred there or ending there, turned or not. */
-import { asElementId, asRevision, buildViewScene, DEFAULT_SETTINGS, executeCommand, paperTextWidth, sceneToSvg, withUpgradePolicy, type Command, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
-import { ACadVersion, CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, TextEntity } from "@node-projects/acad-ts";
+import { asElementId, asRevision, buildViewScene, DEFAULT_SETTINGS, executeCommand, sceneToSvg, textWidth, withUpgradePolicy, type Command, type ModelState, type Primitive, type Vec2 } from "@permitzip/bim-kernel";
+import { ACadVersion, CadDocument, Dimension, DwgReader, DwgWriter, DxfReader, DxfWriter, Hatch, HatchBoundaryPath, HatchBoundaryPathPolyline, HatchPattern, MText, TextEntity, XYZ, type Entity } from "@node-projects/acad-ts";
 import { exportDwg, exportDxf, parseCadFile } from "../src";
 import { cadText } from "../src/cad-text";
+import { writeDwgBytes, writeDxfBytes } from "../src/dxf-file";
 
 type TextPrim = Extract<Primitive, { kind: "text" }>;
 const FORMATS = ["dxf", "dwg"] as const;
 type Format = (typeof FORMATS)[number];
 const STAMP = "2026-12-24T12:00:00.000Z";
+/** The width a CAD program draws the text at. `paperTextWidth` is 8% more, to keep labels apart. */
+const arialWidth = (text: string, capMm: number) => textWidth("regular", text, capMm / 0.716);
 const HORIZONTAL = { start: 0, middle: 1, end: 2 } as const;
 
-/** Every text in the file, by its words, as another CAD program would read it. */
+/** Every text in the file, by its words, as another CAD program would read it. A dimension's is in the block that draws it. */
 function textsIn(bytes: Uint8Array, format: Format): Map<string, TextEntity> {
   const doc = format === "dxf" ? DxfReader.readFromStream(bytes) : DwgReader.readFromStream(new Uint8Array(bytes).buffer);
   const out = new Map<string, TextEntity>();
-  for (const e of doc.entities ?? []) if (e instanceof TextEntity) out.set(e.value, e);
+  for (const e of doc.entities ?? []) for (const t of e instanceof Dimension ? (e.block?.entities ?? []) : [e]) if (t instanceof TextEntity) out.set(t.value, t);
   return out;
 }
 /** Where CAD puts a text's anchor: its alignment point, except on plain left text, which has only its insertion point. */
@@ -45,7 +48,7 @@ describe.each(FORMATS)("one text in %s", (format) => {
     // The print turns clockwise with y down, CAD counter-clockwise with y up.
     expect(Math.sin(text.rotation)).toBeCloseTo(-Math.sin((rotate * Math.PI) / 180), 6);
     // Its start and its anchor are the right part of its width apart, measured along the text as CAD turns it.
-    const width = paperTextWidth(prim.text, prim.size) * 50;
+    const width = arialWidth(prim.text, prim.size) * 50;
     const along = { x: Math.cos(text.rotation), y: Math.sin(text.rotation) };
     const by = { x: 5000 - text.insertPoint.x, y: -2000 - text.insertPoint.y };
     expect(by.x * along.x + by.y * along.y).toBeCloseTo({ start: 0, middle: width / 2, end: width }[anchor], 3);
@@ -127,11 +130,75 @@ it.each(FORMATS)("a %s linked back in shows labels set by their middle where the
     expect(drawn).toHaveLength(1);
     const turn = ((p.rotate ?? 0) * Math.PI) / 180;
     const drop = Number(drawn[0]![2]) - p.at.y;
-    const back = paperTextWidth(p.text, p.size) / 2;
+    const back = arialWidth(p.text, p.size) / 2;
     const start = { x: p.at.x - Math.cos(turn) * back - Math.sin(turn) * drop, y: p.at.y - Math.sin(turn) * back + Math.cos(turn) * drop };
     const at = { x: frame.modelCenter.x + (start.x - frame.center.x) * frame.scale, y: frame.modelCenter.y - (start.y - frame.center.y) * frame.scale };
     // The SVG rounds to a hundredth of a millimetre on paper, half a millimetre at 1:50.
     const nearest = Math.min(...linked.filter((t) => t.text === p.text).map((t) => Math.hypot(t.x - at.x, t.y - at.y)));
     expect([p.text, nearest < 1 ? "in place" : `${nearest.toFixed(1)} mm off`]).toEqual([p.text, "in place"]);
   }
+});
+
+const linked = (entity: Entity, format: Format = "dwg") => {
+  const doc = new CadDocument(ACadVersion.AC1018);
+  doc.entities?.add(entity);
+  return parseCadFile(format === "dwg" ? writeDwgBytes(doc) : writeDxfBytes(doc), { fileName: `one.${format}` });
+};
+
+it.each([
+  ["\\LUNDER\\l \\{a\\} b\\\\c\\Pnext\\~word", "UNDER {a} b\\c next word"],
+  ["\\U+E000 %%c25 \\U+00B2", "\ue000 Ø25 ²"],
+])("reads the paragraph %j as %j", (value, words) => {
+  expect(linked(new MText(value)).vectors.texts?.map((t) => t.text)).toEqual([words]);
+});
+
+it.each(FORMATS)("warns before a stacked fraction can become a whole number on a linked %s sheet", (format) => {
+  const doc = new CadDocument(ACadVersion.AC1018);
+  doc.paperSpace?.entities.add(new MText("5{\\H0.7x;\\S1/2;}\" CLEAR"));
+  // An escaped backslash in ordinary text must keep the rest of the label.
+  doc.paperSpace?.entities.add(new MText("SEE C:\\\\Steel; PLAN"));
+  const bytes = format === "dwg" ? writeDwgBytes(doc) : writeDxfBytes(doc);
+  const { vectors, warnings, annotationCoverage } = parseCadFile(bytes, { fileName: "sheet." + format });
+  expect(vectors.texts?.map(t => t.text)).toEqual(["SEE C:\\Steel; PLAN"]);
+  expect(warnings).toContainEqual(expect.stringContaining("Skipped 1 label with stacked text"));
+  expect(annotationCoverage).toContainEqual(expect.objectContaining({ kind: "label", status: "not-read", occurrences: 1 }));
+});
+
+it("warns instead of drawing a straight chord across a curved fill", () => {
+  const hatch = new Hatch();
+  hatch.isSolid = true;
+  hatch.pattern = HatchPattern.solid;
+  const path = new HatchBoundaryPath();
+  const loop = new HatchBoundaryPathPolyline();
+  loop.isClosed = true;
+  loop.vertices.push(new XYZ(5, 10, 1), new XYZ(15, 10, 1));
+  path.edges.push(loop);
+  hatch.paths.push(path);
+  const { vectors, warnings } = linked(hatch);
+  expect(vectors.segments).toHaveLength(0);
+  expect(warnings).toContainEqual(expect.stringContaining("Skipped 1 solid fill outline"));
+});
+
+it.each(FORMATS)("keeps every character of a long note in a %s", (format) => {
+  const words = `SEE S:\\Projects\\Plans ${"FOR THE SET ".repeat(20)}`.trim();
+  // A cut at 200 characters would fall inside the emoji.
+  const long = `${"X".repeat(199)}🛠${"X".repeat(10)}`;
+  const note = new MText(`${words.replaceAll("\\", "\\\\")}\\P${long}`);
+  const texts = linked(note, format).vectors.texts ?? [];
+  expect(texts.map((t) => t.text).slice(-2)).toEqual(["X".repeat(199), `🛠${"X".repeat(10)}`]);
+  expect(texts.slice(0, -2).map((t) => t.text).join(" ")).toBe(words);
+});
+
+it.each([[1, 0, [-10, -60]], [5, 0.5, [20, -30]], [9, 1, [50, 0]]] as const)("puts a long note hung by corner %i where its box is", (attachmentPoint, back, [top, bottom]) => {
+  const lines = ["A".repeat(100), "B".repeat(60), "C".repeat(80), "D".repeat(20)];
+  const texts = linked(Object.assign(new MText(lines.join("\\P")), { height: 10, attachmentPoint })).vectors.texts ?? [];
+  expect(texts.map((t) => t.text)).toEqual(lines);
+  expect([texts[0]?.y, texts[3]?.y]).toEqual([top, bottom]);
+  for (const t of texts) expect(t.x).toBeCloseTo(-arialWidth(t.text, 10) * back, 2);
+});
+
+it("keeps the height of text in a drawing in meters", () => {
+  const text = new TextEntity("NOTE");
+  text.height = 0.03;
+  expect(linked(text).vectors.texts?.[0]?.height).toBe(0.03);
 });

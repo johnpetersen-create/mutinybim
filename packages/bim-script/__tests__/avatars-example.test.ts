@@ -36,7 +36,7 @@ it.each(builtIn.map((entry) => [entry.id, entry] as const))("%s is a sound part 
   expect(partTypeIssues(definition)).toEqual([]);
   const pose = must(partPoser(definition), "poser");
   const motions = avatarOf(definition)?.motions ?? [];
-  expect(motions.map((m) => m.when)).toEqual(["still", "walk", "crouch", "air", ...(id.includes("dragon") ? [] : ["use"])]);
+  expect(motions.map((m) => m.when)).toEqual(["still", "walk", "crouch", "air", "climb", ...(id.includes("dragon") ? [] : ["use"])]);
   for (const { poses } of motions) for (const { values } of poses) {
     const bodies = must(pose(values), "pose").filter((b) => b.id !== GROUND_BODY);
     expect(bodies).toHaveLength(modelOf(definition).bodies.length);
@@ -47,7 +47,7 @@ it("keeps feet on the ground while standing, walking and crouching", () => {
   for (const { id, definition } of builtIn.filter((e) => !e.id.includes("dragon"))) {
     const pose = must(partPoser(definition), "poser");
     for (const { when, poses } of avatarOf(definition)?.motions ?? []) {
-      if (when === "air") continue;
+      if (when === "air" || when === "climb") continue;
       for (const { name, values } of poses) {
         // The lowest ankle, which stands 88 to 110 mm up.
         const ankles = must(pose(values), "pose").filter((b) => b.id.startsWith("foot_")).map(({ id: body, transform }) => {

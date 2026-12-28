@@ -16,7 +16,7 @@ it("checks a user-authored Name rule on the actual issued IFC and matches the ex
   const issued = issueSyntheticIfc(["Entrée & Est", "Other Door"]);
   const receipt = check(issued.bytes);
   expect(receipt).toMatchObject({
-    profile: "ids-1.0-ifc-door-name/v1", status: "fail", pins: pinsOf(issued.bytes, ids), ifcSchema: "IFC4X3_ADD2",
+    profile: "ids-1.0-ifc-door/v2", status: "fail", pins: pinsOf(issued.bytes, ids), ifcSchema: "IFC4X3_ADD2",
     rule: { identifier: "example-door-name", expected: "Entrée & Est" }, checked: 2, passed: 1, failed: 1,
     findings: [{ globalId: issued.report.globalIds["door-1"], reason: "different-name" }],
   });
@@ -141,4 +141,100 @@ it("accepts only complete supported STEP escapes when comparing pinned door name
     expect(check(encode(withEscape(bad)))).toMatchObject({ status: "not-checked", code: "unreadable-ifc" });
   }
   expect(readStep(withEscape("\\X2\\E9\\X0\\"))).toEqual(readStep(text));
+});
+
+describe("a literal text property requirement", () => {
+  const statusIds = readFileSync(join(__dirname, "ids-fixtures", "door-status.ids"));
+  const checkStatus = (ifc: Uint8Array, requirement: Uint8Array = statusIds) => checkPinnedIfcIds(ifc, requirement, pinsOf(ifc, requirement));
+  /** The Status property record attached to one door occurrence in the issued text. */
+  const statusLineOf = (text: string, globalId: string) => {
+    const door = new RegExp(`^#(\\d+)=IFCDOOR\\('${globalId}'`, "m").exec(text)?.[1];
+    const set = new RegExp(`^#\\d+=IFCRELDEFINESBYPROPERTIES\\([^;]*\\(#${door}\\),#(\\d+)\\);`, "m").exec(text)?.[1];
+    const members = new RegExp(`^#${set}=IFCPROPERTYSET\\([^;]*\\(([^)]*)\\)\\);`, "m").exec(text)?.[1]?.split(",") ?? [];
+    const line = members.map((id) => new RegExp(`^${id}=IFCPROPERTYSINGLEVALUE\\('Status',.*;$`, "m").exec(text)?.[0]).find(Boolean);
+    if (!door || !set || !line) throw new Error("expected a Status property on the door occurrence");
+    return { door, set, line };
+  };
+  const withRecords = (text: string, records: string) => text.replace(/ENDSEC;\s*END-ISO-10303-21;\s*$/, `${records}\nENDSEC;\nEND-ISO-10303-21;\n`);
+  /** A door type carrying its own Status, assigned to one door. */
+  const typed = (door: string, status: string) => [
+    `#99901=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('${status}'),$);`,
+    "#99902=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAAAA1',$,'MutinyBIM_Organization',$,(#99901));",
+    "#99903=IFCDOORTYPE('1AAAAAAAAAAAAAAAAAAAA2',$,'Synthetic door type',$,$,(#99902),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);",
+    `#99904=IFCRELDEFINESBYTYPE('1AAAAAAAAAAAAAAAAAAAA3',$,$,$,(#${door}),#99903);`,
+  ].join("\n");
+
+  it("passes when every issued door carries the exact typed value and names each failing door otherwise", () => {
+    const issued = issueSyntheticIfc(["Entrée & Est", "Other Door"]);
+    expect(checkStatus(issued.bytes)).toMatchObject({
+      profile: "ids-1.0-ifc-door/v2", status: "pass", checked: 2, passed: 2, failed: 0, findings: [],
+      rule: { facet: "property", identifier: "example-door-status", propertySet: "MutinyBIM_Organization", baseName: "Status", dataType: "IFCLABEL", expected: "NEW" },
+    });
+    const first = issued.report.globalIds["door-0"]!;
+    const second = issued.report.globalIds["door-1"]!;
+    const { line } = statusLineOf(issued.text, first);
+    const otherLine = statusLineOf(issued.text, second).line;
+    const cases: [string, string][] = [
+      [line.replace("IFCLABEL('NEW')", "IFCLABEL('new')"), "different-value"],
+      [line.replace("IFCLABEL('NEW')", "IFCTEXT('NEW')"), "different-data-type"],
+      [line.replace("IFCLABEL('NEW')", "$"), "missing-property"],
+      [line.replace("('Status'", "('Status note'"), "missing-property"],
+    ];
+    for (const [changed, reason] of cases) {
+      expect(checkStatus(encode(issued.text.replace(line, () => changed)))).toMatchObject({
+        status: "fail", checked: 2, passed: 1, failed: 1, findings: [{ globalId: first, reason }],
+      });
+    }
+    const bothChanged = issued.text.replace(line, () => line.replace("'NEW'", "'EXISTING'")).replace(otherLine, () => otherLine.replace("'NEW'", "'EXISTING'"));
+    expect(checkStatus(encode(bothChanged))).toMatchObject({
+      status: "fail", failed: 2, findings: [{ globalId: first, reason: "different-value" }, { globalId: second, reason: "different-value" }],
+    });
+    expect(checkStatus(issueSyntheticIfc([]).bytes)).toMatchObject({ status: "fail", checked: 0, reason: "no-required-objects" });
+  });
+
+  it("reads a value from the door's type only when the occurrence doesn't have the property", () => {
+    const issued = issueSyntheticIfc(["Entrée & Est"]);
+    const { door, line } = statusLineOf(issued.text, issued.report.globalIds["door-0"]!);
+    const withoutOwn = issued.text.replace(line, () => line.replace("('Status'", "('Status note'"));
+    expect(checkStatus(encode(withRecords(withoutOwn, typed(door, "NEW"))))).toMatchObject({ status: "pass", checked: 1 });
+    expect(checkStatus(encode(withRecords(withoutOwn, typed(door, "EXISTING"))))).toMatchObject({ status: "fail", findings: [{ reason: "different-value" }] });
+    expect(checkStatus(encode(withRecords(issued.text, typed(door, "EXISTING"))))).toMatchObject({ status: "pass", checked: 1 });
+  });
+
+  it("does not pass by inheriting from a type through broken occurrence evidence", () => {
+    const issued = issueSyntheticIfc(["Entrée & Est"]);
+    const { door, line } = statusLineOf(issued.text, issued.report.globalIds["door-0"]!);
+    const missingProperty = issued.text.replace(line, "");
+    const missingSet = withRecords(issued.text, `#99906=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAAAA5',$,$,$,(#${door}),#99905);`);
+    for (const broken of [missingProperty, missingSet]) {
+      expect(checkStatus(encode(withRecords(broken, typed(door, "NEW"))))).toMatchObject({
+        status: "not-checked", code: "unsupported-ifc",
+      });
+    }
+  });
+
+  it("refuses property rules and IFC data it can't read without guessing", () => {
+    const { bytes, text, report } = issueSyntheticIfc(["Entrée & Est"]);
+    const source = statusIds.toString("utf8");
+    for (const outside of [
+      source.replace(' dataType="IFCLABEL"', ""),
+      source.replace('dataType="IFCLABEL"', 'dataType="IFCREAL"'),
+      source.replace('cardinality="required">', 'cardinality="optional">'),
+      source.replace("<property dataType", '<property uri="https://identifier.buildingsmart.org/uri/example" dataType'),
+      source.replace("<value><simpleValue>NEW</simpleValue></value>", ""),
+      source.replace("<value><simpleValue>NEW</simpleValue></value>", '<value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:enumeration value="NEW"/></xs:restriction></value>'),
+      source.replace("</property>", "</property><attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>Entrée</simpleValue></value></attribute>"),
+    ]) expect(checkStatus(bytes, encode(outside))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
+
+    const { door, set, line } = statusLineOf(text, report.globalIds["door-0"]!);
+    const property = /^#(\d+)/.exec(line)?.[1];
+    const twice = withRecords(text, [
+      `#99905=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAAAA4',$,'MutinyBIM_Organization',$,(#${property}));`,
+      `#99906=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAAAA5',$,$,$,(#${door}),#99905);`,
+    ].join("\n"));
+    expect(set).not.toBe("99905");
+    expect(checkStatus(encode(twice))).toMatchObject({ status: "not-checked", code: "unsupported-ifc", reason: expect.stringContaining("two property sets") });
+    const enumerated = line.replace("IFCPROPERTYSINGLEVALUE(", "IFCPROPERTYENUMERATEDVALUE(").replace("IFCLABEL('NEW')", "(IFCLABEL('NEW'))");
+    expect(checkStatus(encode(text.replace(line, () => enumerated)))).toMatchObject({ status: "not-checked", code: "unsupported-ifc", reason: expect.stringContaining("single value") });
+  });
 });

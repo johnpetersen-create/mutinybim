@@ -60,6 +60,8 @@ import {
   spaceOutlines,
   viewAtmosphereSchema,
   visualAssetOf,
+  PART_VISUAL_PARAM,
+  withPartVisual,
   type Command,
   type DemElevationGrid,
   type Discipline,
@@ -111,6 +113,8 @@ import {
   type VisualAssetCatalogKind,
   type VisualAssetDef,
   type VisualAssetFilter,
+  type ProjectLayerSetEntry,
+  type ProjectMaterialEntry,
 } from "@permitzip/bim-kernel";
 import {
   exportGlb,
@@ -118,7 +122,7 @@ import {
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
-import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
+import { firstIssue, glazingMaterialValue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
 import { wornTypeId } from "./kit-parts";
 import { ScriptRunError, type ScriptContext } from "./context";
 import {
@@ -287,6 +291,8 @@ export interface FaceMaterialsSpec {
   readonly top?: string;
   /** Bottom / soffit finish face for horizontal hosts (`values["material.bottom_id"]`). */
   readonly bottom?: string;
+  /** Glass of a window, a glazed door or a storefront (`values["material.glazing_id"]`): a material of category `glazing`. */
+  readonly glazing?: string;
   /** Explicit wall exterior face override (`values["material.exterior_side"]`). */
   readonly exteriorSide?: "left" | "right";
 }
@@ -297,7 +303,11 @@ export interface VisualAssetSpec {
   readonly uri: string;
   /** Asset format (`"glb"` or `"gltf"`); inferred from `uri` when omitted (default `"glb"`). */
   readonly format?: "glb" | "gltf";
-  /** Optional content digest (`sha384:<hex>`, `sha512:<hex>`, or `sha256:<hex>`). */
+  /**
+   * Optional content digest (`sha384:<hex>`, `sha512:<hex>`, or `sha256:<hex>`). With the `sha384` of a .glb you put in the
+   * library yourself, and its library address in `uri`, saving keeps a copy with the model, for everyone who can open it.
+   * Any other digest keeps nothing, and gets nobody a file this model has no record of.
+   */
   readonly digest?: string;
   /** Uniform scale multiplier applied after converting glTF metres to model millimetres (default 1). */
   readonly scale?: number;
@@ -335,12 +345,20 @@ export interface RealisticViewSpec {
   readonly atmosphere?: ViewAtmosphere;
   /** Optional associated level name or id. */
   readonly level?: string;
-  /** Optional discipline tag stored on the view (e.g. `"architecture"`, `"mechanical"`). */
+  /** Optional discipline stored on the view (e.g. `"architecture"`, `"mechanical"`). The others draw see-through, but solid while someone walks. */
   readonly discipline?: string;
 }
 
 /** The body people walk a view with. Speeds are distances per second. What is left out is a standing adult's. */
 export interface WalkerBodySpec {
+  /** True starts the walk seen from behind the walker, false from their eyes. Default: the way that person last chose. They can switch with 2. */
+  readonly startBehind?: boolean;
+  /**
+   * Who people look like when they chose no avatar: ids of part types with an avatar (PartBuilder.avatar), built-in ones, or people the host offers,
+   * such as "people.construction-man". Each person keeps one of them. One nobody here has is passed over. []: the plain person.
+   * Default: the host's own, people in work clothes on MutinyBIM.
+   */
+  readonly wear?: readonly string[];
   /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. Default: tested near the eyes. */
   readonly bands?: readonly Measure[];
   /** The highest riser or threshold it steps over. Default 450 mm. */
@@ -404,7 +422,7 @@ export interface WalkthroughPresetSpec {
   readonly atmosphere?: ViewAtmosphere;
   /** Perspective vertical field of view in degrees (`5–120°`, default `60°`). */
   readonly fovDeg?: number;
-  /** Optional discipline tag stored on the view. */
+  /** Optional discipline stored on the view. The others draw see-through, but solid while someone walks. */
   readonly discipline?: string;
 }
 
@@ -501,6 +519,16 @@ export interface RenderingVisualAssetSummary {
   readonly featured?: boolean;
   readonly license?: string;
   readonly author?: string;
+  /** What kind of piece it is ("Hanger", "Beam"), to filter by. */
+  readonly componentType?: string;
+  /** Where the piece's own zero is. */
+  readonly origin?: string;
+  /** "illustrative": generic sizes, not a product's. */
+  readonly dimensionBasis?: VisualAssetDef["dimensionBasis"];
+  /** The built-in part type to place it with. */
+  readonly partTypeId?: string;
+  /** Set when the mesh is drawn from the part's own sizes, so it follows them. */
+  readonly partVisualId?: string;
 }
 
 /** Full registered `kernel.visual_asset` details returned by `rendering.visualAsset(ctx, id)`. */
@@ -1050,6 +1078,7 @@ const FACE_MATERIALS_OPTIONS = knownOptionKeys<FaceMaterialsSpec>({
   interior: true,
   top: true,
   bottom: true,
+  glazing: true,
   exteriorSide: true,
 });
 
@@ -1081,18 +1110,18 @@ const REALISTIC_VIEW_OPTIONS = knownOptionKeys<RealisticViewSpec>({
 
 const WALK_PROFILE_OPTIONS = knownOptionKeys<WalkerBodySpec>({
   bands: true, maxStep: true, ledge: true, radius: true, crouchEyeHeight: true, walkSpeed: true, sprintSpeed: true,
-  crouchSpeed: true, ladderSpeed: true, jumpSpeed: true, gravity: true, abilities: true,
+  crouchSpeed: true, ladderSpeed: true, jumpSpeed: true, gravity: true, abilities: true, startBehind: true, wear: true,
 });
 
 /** The stored body a script's stands for. */
-function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number): WalkProfile {
+function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number | undefined): WalkProfile {
   const path = "rendering.walkthroughPreset walkProfile";
   assertKnownOptions(spec, WALK_PROFILE_OPTIONS, path);
   const { bands, abilities } = spec;
   if (bands !== undefined && (!Array.isArray(bands) || bands.length < 1 || bands.length > 16)) {
     throw new ScriptRunError("rendering.walkthroughPreset: provide 1 to 16 walkProfile bands.");
   }
-  const length = (key: Exclude<keyof WalkerBodySpec, "bands" | "abilities">) => {
+  const length = (key: Exclude<keyof WalkerBodySpec, "bands" | "abilities" | "startBehind" | "wear">) => {
     const value = spec[key];
     return value === undefined ? undefined : mm(value, `${path} ${key}`);
   };
@@ -1100,7 +1129,7 @@ function walkProfileOf(spec: WalkerBodySpec, eyeHeightMm: number): WalkProfile {
     eyeHeightMm, bandsMm: spec.bands?.map((h) => mm(h, "rendering.walkthroughPreset probe")), maxStepMm: length("maxStep"),
     ledgeMm: length("ledge"), radiusMm: length("radius"), crouchEyeHeightMm: length("crouchEyeHeight"),
     walkMmPerSec: length("walkSpeed"), sprintMmPerSec: length("sprintSpeed"), crouchMmPerSec: length("crouchSpeed"),
-    ladderMmPerSec: length("ladderSpeed"), jumpMmPerSec: length("jumpSpeed"), gravityMmPerSec2: length("gravity"), abilities,
+    ladderMmPerSec: length("ladderSpeed"), jumpMmPerSec: length("jumpSpeed"), gravityMmPerSec2: length("gravity"), abilities, startBehind: spec.startBehind, wear: spec.wear,
   };
   const parsed = walkProfileSchema.safeParse(Object.fromEntries(Object.entries(said).filter(([, value]) => value !== undefined)));
   if (parsed.success) return parsed.data;
@@ -1288,7 +1317,7 @@ function projectIdOf(raw: unknown, what: string, helper: string): string {
 
 
 /** The `save_catalog_entry` record for a project material, checked by the kernel's own writer first for a plain message. */
-function projectMaterialEntry(spec: ProjectMaterialSpec): Record<string, unknown> {
+function projectMaterialEntry(spec: ProjectMaterialSpec): ProjectMaterialEntry {
   const helper = "rendering.defineMaterial";
   if (spec === null || typeof spec !== "object") throw new ScriptRunError(`${helper} takes a spec object: { id, name, color, … }.`);
   assertKnownOptions(spec, PROJECT_MATERIAL_SPEC_OPTIONS, helper);
@@ -1302,7 +1331,8 @@ function projectMaterialEntry(spec: ProjectMaterialSpec): Record<string, unknown
   };
   const parsed = projectMaterialEntrySchema.safeParse(entry);
   if (!parsed.success) throw new ScriptRunError(`${helper} ${id}: ${firstIssue(parsed.error)}.`);
-  return entry;
+  // The entry as built, just checked, so the edit keeps the script's own field order.
+  return entry as ProjectMaterialEntry;
 }
 
 function suggestMaterials(query: string, catalog: readonly MaterialDef[], limit = 5): readonly string[] {
@@ -1631,13 +1661,13 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 
   function defineMaterial(spec: ProjectMaterialSpec): string {
     const entry = projectMaterialEntry(spec);
-    const id = entry.id as string;
+    const id = entry.id;
     // An add-on's material keeps its id: the kernel refuses the same id in any case, say so before the edit.
     const registered = onWorkingIfAny(ctx, () => materialOf(id)) ?? materialOf(id);
     if (registered && !isProjectAssetRef(registered.id) && registered.id.toLowerCase() === id.toLowerCase()) {
       throw new ScriptRunError(`rendering.defineMaterial: ${id} is an add-on's material; pick another id.`);
     }
-    ctx.edit({ type: "save_catalog_entry", entry } as unknown as Command);
+    ctx.edit({ type: "save_catalog_entry", entry } satisfies Command);
     return id;
   }
 
@@ -1661,7 +1691,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
         ...(layer.studSpace !== undefined ? { studSpace: layer.studSpace } : {}),
       };
     });
-    const entry = {
+    const entry: ProjectLayerSetEntry = {
       type: PROJECT_LAYER_SET_ENTRY_TYPE,
       id,
       name: typeof spec.name === "string" ? spec.name.trim() : spec.name,
@@ -1670,7 +1700,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     };
     const parsed = projectLayerSetEntrySchema.safeParse(entry);
     if (!parsed.success) throw new ScriptRunError(`${helper} ${id}: ${firstIssue(parsed.error)}.`);
-    ctx.edit({ type: "save_catalog_entry", entry } as unknown as Command);
+    ctx.edit({ type: "save_catalog_entry", entry } satisfies Command);
     return id;
   }
 
@@ -1759,6 +1789,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (faces.bottom !== undefined) {
       values[MATERIAL_BOTTOM_ID_KEY] = requireMaterial(ctx, faces.bottom, "rendering.setFaceMaterials.bottom").id;
     }
+    if (faces.glazing !== undefined) {
+      Object.assign(values, glazingMaterialValue(ctx, faces.glazing, "rendering.setFaceMaterials.glazing"));
+    }
     if (faces.exteriorSide !== undefined) {
       if (faces.exteriorSide !== "left" && faces.exteriorSide !== "right") {
         throw new ScriptRunError(
@@ -1770,11 +1803,27 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 
     if (Object.keys(values).length === 0) {
       throw new ScriptRunError(
-        "rendering.setFaceMaterials requires at least one of primary, exterior, interior, top, bottom, or exteriorSide.",
+        "rendering.setFaceMaterials requires at least one of primary, exterior, interior, top, bottom, glazing, or exteriorSide.",
       );
     }
 
     editElementValues(ctx, ids, values);
+  }
+
+  /** The saved part type a 3D model goes on, or a plain reason it can't. */
+  function partTypeToDress(cleanId: string, call: string) {
+    return onWorking(ctx, call, (model) => {
+      const el = model.elements[cleanId];
+      if (!el) {
+        const slice = sliceOf(ctx);
+        const hint = slice && !slice.complete ? ' Add "part_type" to reads.kinds or include the id in reads.ids.' : "";
+        throw new ScriptRunError(`Part type "${cleanId}" was not found in the working model.${hint}`);
+      }
+      if (el.kind !== "part_type") {
+        throw new ScriptRunError(`Element "${cleanId}" is a ${el.kind}, not a part_type.`);
+      }
+      return el;
+    });
   }
 
   function attachVisualAsset(partTypeId: string, asset: VisualAssetSpec): void {
@@ -1808,18 +1857,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     }
     const visualAsset: PartVisualAsset = parsed.data;
 
-    const existing = onWorking(ctx, "rendering.attachVisualAsset", (model) => {
-      const el = model.elements[cleanId];
-      if (!el) {
-        const slice = sliceOf(ctx);
-        const hint = slice && !slice.complete ? ' Add "part_type" to reads.kinds or include the id in reads.ids.' : "";
-        throw new ScriptRunError(`Part type "${cleanId}" was not found in the working model.${hint}`);
-      }
-      if (el.kind !== "part_type") {
-        throw new ScriptRunError(`Element "${cleanId}" is a ${el.kind}, not a part_type.`);
-      }
-      return el;
-    });
+    const existing = partTypeToDress(cleanId, "rendering.attachVisualAsset");
 
     const updatedDefinition: PartTypeDefinition = {
       ...existing.definition,
@@ -2016,7 +2054,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 
     const body = spec.walkProfile;
     if (body !== undefined && (!body || typeof body !== "object")) throw new ScriptRunError("rendering.walkthroughPreset walkProfile must be an object.");
-    const profile = body && walkProfileOf(body, eyeHeightMm);
+    // Only choosing the camera leaves each person the eye height of what they wear.
+    const noBody = spec.eyeHeight === undefined && !!body && Object.entries(body).every(([key, value]) => key === "startBehind" || key === "wear" || value === undefined);
+    const profile = body && walkProfileOf(body, noBody ? undefined : eyeHeightMm);
     return savePerspective({
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       name: viewName,
@@ -2101,13 +2141,19 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(def.description !== undefined ? { description: def.description } : {}),
       ...(def.tags !== undefined ? { tags: [...def.tags] } : {}),
       format: def.format ?? "glb",
-      uriKind: def.uri.startsWith("data:") ? "data" : "url",
+      // A mesh drawn on request is always a data URI. Asking for it here would draw every one just to list them.
+      uriKind: def.partVisualId !== undefined || def.uri.startsWith("data:") ? "data" : "url",
       ...(def.boundsMm !== undefined ? { boundsMm: def.boundsMm } : {}),
       ...(def.previewColor !== undefined ? { previewColor: def.previewColor } : {}),
       ...(def.materialIds !== undefined ? { materialIds: [...def.materialIds] } : {}),
       ...(def.featured !== undefined ? { featured: def.featured } : {}),
       ...(def.license !== undefined ? { license: def.license } : {}),
       ...(def.author !== undefined ? { author: def.author } : {}),
+      ...(def.componentType !== undefined ? { componentType: def.componentType } : {}),
+      ...(def.origin !== undefined ? { origin: def.origin } : {}),
+      ...(def.dimensionBasis !== undefined ? { dimensionBasis: def.dimensionBasis } : {}),
+      ...(def.partTypeId !== undefined ? { partTypeId: def.partTypeId } : {}),
+      ...(def.partVisualId !== undefined ? { partVisualId: def.partVisualId } : {}),
     };
   }
 
@@ -2139,6 +2185,19 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const asset = visualAsset(assetId);
     if (!asset) {
       throw new ScriptRunError(`rendering.attachLibraryAsset: unknown visual asset "${assetId}". Call rendering.visualAssets(ctx) to browse available assets.`);
+    }
+    if (asset.partVisualId !== undefined) {
+      if (Object.values(opts ?? {}).some((v) => v !== undefined)) {
+        throw new ScriptRunError(`rendering.attachLibraryAsset: ${asset.name} is drawn from the part's own sizes, so it takes no scale, offset, rotation or shadow options.`);
+      }
+      const cleanId = typeof partTypeId === "string" ? partTypeId.trim() : "";
+      const existing = partTypeToDress(cleanId, "rendering.attachLibraryAsset");
+      const drawn = onWorking(ctx, "rendering.attachLibraryAsset", () => withPartVisual(existing.definition, asset.partVisualId ?? ""));
+      if (!drawn.ok) throw new ScriptRunError(`rendering.attachLibraryAsset: ${drawn.problem}`);
+      // It may wear it already, as a copy of a library piece does.
+      if (existing.definition.visualAsset === undefined && existing.definition.typeValues[PART_VISUAL_PARAM.name] === asset.partVisualId) return;
+      ctx.edit({ type: "save_part_types", types: [{ typeId: cleanId, definition: drawn.definition }] });
+      return;
     }
     attachVisualAsset(partTypeId, {
       uri: asset.uri,
@@ -2552,7 +2611,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const flythrough: Flythrough = parsed.data;
 
     // The view opens on the first shot, so the browser and a sheet show the opening frame.
-    const first = flythrough.shots[0]!;
+    const [first] = flythrough.shots;
+    if (!first) throw new ScriptRunError(`${caller}: the flythrough has no shots.`);
     const dist = Math.hypot(first.targetMm.x - first.eyeMm.x, first.targetMm.y - first.eyeMm.y, first.targetMm.z - first.eyeMm.z);
     const camera: View3dCamera = {
       eye: first.eyeMm,
@@ -2598,10 +2658,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   function flythroughs(): readonly SavedFlythroughInfo[] {
     return onWorking(ctx, "rendering.flythroughs", (model) =>
       elementsOfKind(model.elements, "view")
-        .filter((v) => !v.deleted && v.viewType === "three_d" && v.props?.flythrough)
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((v) => {
-          const f = v.props!.flythrough!;
+        .flatMap((v) => (!v.deleted && v.viewType === "three_d" && v.props?.flythrough ? [{ v, f: v.props.flythrough }] : []))
+        .sort((a, b) => a.v.name.localeCompare(b.v.name))
+        .map(({ v, f }) => {
           return {
             id: v.id,
             name: v.name,
@@ -2721,7 +2780,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
         yMm: p.yMm,
         elevationMm: p.elevationMm,
       })),
-    } as unknown as Command);
+    });
     return { surfaceId, pointCount: sampled.points.length };
   }
 
@@ -2750,7 +2809,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       if (!(b.north > b.south) || !(b.east > b.west)) throw new ScriptRunError(`${caller}: boundsWgs84 needs north > south and east > west.`);
       drape = buildSiteImageryDrapeFromGeoBounds(spec.uri, b, resolveGeoOrigin(spec.origin, caller), credit);
     } else {
-      const b = spec.boundsProjected!;
+      const b = spec.boundsProjected;
+      if (!b) throw new ScriptRunError(`${caller}: give exactly one of boundsWgs84 (north-up lat/lon box) or boundsProjected (grid-north-up box in the site CRS).`);
       if (!(b.maxEasting > b.minEasting) || !(b.maxNorthing > b.minNorthing)) {
         throw new ScriptRunError(`${caller}: boundsProjected needs maxEasting > minEasting and maxNorthing > minNorthing.`);
       }

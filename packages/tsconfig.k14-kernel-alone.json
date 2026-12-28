@@ -92,11 +92,20 @@
       "@permitzip/bim-kernel/rated-routes": [
         "./bim-kernel/src/routing/rated-routes.ts"
       ],
+      "@permitzip/bim-kernel/stored-zip": [
+        "./bim-kernel/src/export/stored-zip.ts"
+      ],
       "@permitzip/bim-kernel/typicals": [
         "./bim-kernel/src/organization/typicals-extras.ts"
       ],
       "@permitzip/bim-kernel/mesh-outline": [
         "./bim-kernel/src/reference-geometry/mesh-outline.ts"
+      ],
+      "@permitzip/bim-kernel/lookup": [
+        "./bim-kernel/src/lookup.ts"
+      ],
+      "@permitzip/bim-authorship": [
+        "./bim-authorship/src/index.ts"
       ],
       "@permitzip/bim-units": [
         "./bim-units/src/index.ts"
@@ -133,6 +142,7 @@
     "./bim-kernel/src/lifecycle/index.ts",
     "./bim-kernel/src/lineages/index.ts",
     "./bim-kernel/src/linked-authoring-tool.ts",
+    "./bim-kernel/src/lookup.ts",
     "./bim-kernel/src/organization/typicals-extras.ts",
     "./bim-kernel/src/packs/index.ts",
     "./bim-kernel/src/placement/index.ts",

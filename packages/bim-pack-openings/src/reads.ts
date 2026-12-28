@@ -77,7 +77,7 @@ interface ReadScope {
 
 /** Why an element that should be in the model isn't: outside the script's reads, or not there at all. */
 const absent = (noun: string, elementId: string, reads: string) =>
-  `${noun[0]!.toUpperCase()}${noun.slice(1)} ${elementId} isn't in what this script reads (${reads}), or there's no ${noun} ${elementId} in the model.`;
+  `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ${elementId} isn't in what this script reads (${reads}), or there's no ${noun} ${elementId} in the model.`;
 
 const hasCatalog = (model: ModelState) => elementsOfKind(model.elements, "service_catalog").length > 0;
 const hasOpening = (model: ModelState) => elementsOfKind(model.elements, "opening").length > 0;

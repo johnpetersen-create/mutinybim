@@ -743,7 +743,11 @@ export function resolveSpaceInternalLoads(
   // (model preserves what was pinned when the use was assigned).
   // A use's own rates come first, then those of the built-in use it stands for.
   const matchedRates = builtinUseId ? thermalSpaceUseRates(builtinUseId) : null;
-  const ownRates = space.use?.useId ? thermalSpaceUseRates(space.use.useId) : null;
+  // A library may reuse a built-in id but explicitly link to another use.
+  // The displaced built-in defaults aren't rates supplied by that library.
+  const useId = space.use?.useId;
+  const displaced = useId !== undefined && useId !== builtinUseId && BUILTIN_BY_USE_ID.has(useId);
+  const ownRates = useId && !displaced ? thermalSpaceUseRates(useId) : null;
   const lpdRates = ownRates?.lpdWPerM2 !== undefined ? ownRates : matchedRates;
   const plugRates = ownRates?.plugLoadWPerM2 !== undefined ? ownRates : matchedRates;
   const pinnedParamRates = pinned?.parameterRates ?? [];

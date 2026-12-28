@@ -14,6 +14,7 @@ import {
   buildSheetSceneFor,
   explainPlanVisibility,
   planCommit,
+  withUpgradePolicy,
   type Command,
   type CommandRequest,
   type ModelState,
@@ -124,6 +125,34 @@ function seedModel(): ModelState {
 }
 
 describe("annotation-crop clipping on cropped plan views", () => {
+  it("hides and restores one placed tag on paper and in the plan report without hiding its sibling or host", () => {
+    let m = seedModel();
+    for (const [itemId, y] of [["tag-a", 3], ["tag-b", 7]] as const) {
+      m = commit(m, {
+        type: "add_drawing_item",
+        itemId,
+        ownerId: "v-plan",
+        shape: "tag",
+        points: [{ x: 2 * FT, y: y * FT }],
+        tag: { elementId: "eq-1", template: "fields", leader: true, styleId: "ts-box" },
+      });
+    }
+    const hide = (hiddenElementIds: string[]) => withUpgradePolicy(() => true, () => commit(m, {
+      type: "set_view_properties", viewId: "v-plan", props: { hiddenElementIds },
+    }));
+    const printed = () => buildSheetSceneFor(m, "s-1", { projectName: "Test" }).primitives
+      .filter(p => p.kind === "text" && p.text === "EQ-1");
+    expect(printed()).toHaveLength(2);
+    m = hide(["tag-a"]);
+    expect(printed()).toHaveLength(1);
+    const report = explainPlanVisibility(m, "v-plan")!;
+    expect(report.tags.find(t => t.itemId === "tag-a")).toMatchObject({ hostDrawn: true, drawn: false });
+    expect(report.tags.find(t => t.itemId === "tag-b")).toMatchObject({ hostDrawn: true, drawn: true });
+    m = hide([]);
+    expect(printed()).toHaveLength(2);
+    expect(explainPlanVisibility(m, "v-plan")!.tags.find(t => t.itemId === "tag-a")?.drawn).toBe(true);
+  });
+
   it("keeps boxed tag borders and leaders unclipped inside annotationCropOffsetMm while clipping model geometry", () => {
     let m = seedModel();
     // At scale 48, 10 mm on paper = 480 mm in model space (inside 15 mm annotation crop margin past x = 10 ft).

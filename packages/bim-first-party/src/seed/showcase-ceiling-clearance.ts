@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command } from "@permitzip/bim-kernel";
+import { measuredRuns, type Command } from "@permitzip/bim-kernel";
 
 /**
  * M-316: ducts under ceilings that slope and step. Four bays side by side, an
@@ -9,7 +9,7 @@ import type { Command } from "@permitzip/bim-kernel";
  * - SA-1 runs level under a ceiling that falls 2 ft. It starts well under it
  *   and goes out through its low end. Reported where it is furthest through.
  * - SA-2 falls 4 ft with a steeper ceiling, 4 in. under it. Clear.
- * - SA-3 runs level like SA-1, through an opening over the low end. Clear.
+ * - SA-3 runs level like SA-1, through an opening marked open to structure. Clear.
  * - SA-4 runs under a flat ceiling with a step in it that is 1 in. over the
  *   duct. Reported at the step.
  *
@@ -33,7 +33,7 @@ export const CEILING_CLEARANCE_SHEET = "sheet-m316-ceilings";
 export const CEILING_CLEARANCE_GROUP = "group-m316-ceilings";
 /** Runs with no equipment, kept off the building's air schematics. */
 export const CEILING_CLEARANCE_SYSTEM = "sys-m316-sa";
-const CEILINGS = ["m316-ceiling-1", "m316-ceiling-2", "m316-ceiling-3", "m316-ceiling-4", "m316-step-4"] as const;
+const CEILINGS = ["m316-ceiling-1", "m316-ceiling-2", "m316-ceiling-3", "m316-ceiling-4", "m316-step-4", "m316-exposed-3"] as const;
 const DUCTS = ["m316-duct-1-s1", "m316-duct-2-s1", "m316-duct-2-s2", "m316-duct-2-s3", "m316-duct-2-f1", "m316-duct-2-f2", "m316-duct-3-s1", "m316-duct-4-s1"] as const;
 export const CEILING_CLEARANCE_IDS: { readonly ceilings: readonly string[]; readonly ducts: readonly string[] } = { ceilings: CEILINGS, ducts: DUCTS };
 /** What the clearance check reports on the strip: the duct, then the ceiling. */
@@ -67,7 +67,9 @@ export function showcaseCeilingClearance(): readonly Command[] {
   return [
     { type: "create_ceiling", ceilings: [sloped(0), {
       ceilingId: CEILINGS[1], levelId: "L1", form: "sloped", heightMm: Math.round(steepCeilingFt * FT), slope: { directionDeg: 180, pitch: steep }, outline: rect(1, ...steepFt),
-    }, sloped(2, [6, 15.5]), flat(CEILINGS[3], 0, 10, 10.5), flat(CEILINGS[4], 10, BAY_FT, TOP_FT + 1 / 12)] },
+    }, sloped(2, [6, 15.5]), flat(CEILINGS[3], 0, 10, 10.5), flat(CEILINGS[4], 10, BAY_FT, TOP_FT + 1 / 12),
+      { ceilingId: CEILINGS[5], levelId: "L1", form: "open_to_structure", heightMm: Math.round(level * FT), outline: rect(2, 6, 15.5, 1.25) },
+    ] },
     duct(0, level),
     duct(1, highFt, { atFt: fallFromFt, toFt: highFt - 4 }),
     duct(2, level),
@@ -103,12 +105,12 @@ export function showcaseCeilingClearance(): readonly Command[] {
       type: "create_text_note", itemId: "note-m316-ceilings", ownerId: sheetId, at: { x: 50, y: 270 }, width: 340, textSize: 3,
       paragraphs: [
         { runs: [{ text: "DUCTS UNDER SLOPED AND STEPPED CEILINGS", bold: true, size: 4.5 }] },
-        line("SA-1   WARNING   LEVEL, UNDER A CEILING THAT FALLS 2 FT. IT STARTS WELL UNDER IT AND GOES OUT THROUGH THE LOW END. THE FINDING NAMES THE WORST PLACE AND HOW FAR."),
-        line("SA-2   CLEAR   FALLS WITH ITS CEILING, 4 IN. UNDER IT."),
-        line("SA-3   CLEAR   LEVEL LIKE SA-1, THROUGH AN OPENING IN THE CEILING."),
-        line("SA-4   WARNING   1 IN. UNDER THE STEP IN A FLAT CEILING."),
+        { runs: measuredRuns`SA-1   WARNING   LEVEL, UNDER A CEILING THAT FALLS ${2 * FT}. IT STARTS WELL UNDER IT AND GOES OUT THROUGH THE LOW END. THE FINDING NAMES THE WORST PLACE AND HOW FAR.` },
+        { runs: measuredRuns`SA-2   CLEAR   FALLS WITH ITS CEILING, ${{ sizeMm: 4 * IN }} UNDER IT.` },
+        line("SA-3   CLEAR   LEVEL LIKE SA-1, THROUGH AN OPENING MARKED OPEN TO STRUCTURE."),
+        { runs: measuredRuns`SA-4   WARNING   ${{ sizeMm: IN }} UNDER THE STEP IN A FLAT CEILING.` },
         line("COORDINATION CHECK", true),
-        line("A duct's top keeps 2 in. under a ceiling unless a design limit says otherwise. It is measured over the duct's whole length and width, wherever the ceiling is over it. Each ceiling is reported once, at the worst place."),
+        { runs: measuredRuns`A duct's top keeps ${{ sizeMm: 2 * IN }} under a ceiling unless a design limit says otherwise. It is measured over the duct's whole length and width, wherever the ceiling is over it. Each ceiling is reported once, at the worst place.` },
         line("SLOPED CEILINGS", true),
         line("A sloped ceiling prints its lowest and highest height above the level, on the ceiling plan and in a tag, so the words are true wherever they sit."),
         line("The BIMScript example duct-under-sloped-ceiling finds a duct like SA-1 and clears it two ways."),

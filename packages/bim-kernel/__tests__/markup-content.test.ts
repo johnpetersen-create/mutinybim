@@ -62,6 +62,22 @@ it("honours rotated title text, excludes clipped text and reuses the clear shelf
   expect(layoutMarkupLabels([mark], paper, { base: sheet([]) })).toEqual([original]);
 });
 
+it("keeps a comment connected in a clear corner when both axes cross printed text", () => {
+  const pin: DrawingItem = {
+    ...mark, points: [{ x: 450, y: 300 }],
+    markup: { ...ink, color: "#d42f48", widthMm: 2.4, markupKind: "comment", note: "Confirm airflow." },
+  };
+  const base = sheet([
+    { kind: "text", at: { x: 450, y: 0 }, size: 4, text: "W".repeat(160), anchor: "start", rotate: 90 },
+    { kind: "text", at: { x: 0, y: 301 }, size: 4, text: "W".repeat(240), anchor: "start" },
+  ]);
+  const [label] = layoutMarkupLabels([pin], paper, { base });
+  expect(label!.coversText).toBeUndefined();
+  expect(label!.at.x > 454 || label!.at.x + label!.width < 450).toBe(true);
+  expect(label!.at.y > 301 || label!.at.y + label!.height < 297).toBe(true);
+  expect(label!.leaders).toMatchObject([{ markupId: "review", from: pin.points[0] }]);
+});
+
 it("identifies the affected strokes when the paper has no free position", () => {
   const full = sheet(Array.from({ length: 105 }, (_, i) => ({
     kind: "text", at: { x: 0, y: 5 + i * 6 }, text: "W".repeat(300), size: 5, anchor: "start",

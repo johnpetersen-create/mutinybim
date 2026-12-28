@@ -35,8 +35,23 @@ describe("live plan: another discipline's member labels", () => {
   });
 
   it("a framing plan, or a mechanical plan that asks, prints it", () => {
-    expect(texts({ discipline: "structure" })).toEqual(["W14×22"]);
-    expect(texts({ discipline: "mechanical", showReferenceDisciplines: ["structure"] })).toEqual(["W14×22"]);
-    expect(texts({})).toEqual(["W14×22"]);
+    // A structural plan states the beam in its own key, worded as the printed sheet words it.
+    expect(texts({ discipline: "structure" })).toEqual(["W14X22"]);
+    expect(texts({ discipline: "mechanical", showReferenceDisciplines: ["structure"] })).toEqual(["W14X22"]);
+    expect(texts({})).toEqual(["W14X22"]);
+  });
+});
+
+describe("live plan: structural keys follow the view's discipline", () => {
+  const m = new Log({ modelId: "live-plan-slab-note", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+  m.ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+  m.ok({ type: "create_element", kind: "slab", elementId: "S1", levelId: "L1", placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 9000, y: 0 }, { x: 9000, y: 9000 }, { x: 0, y: 9000 }] }, size: { thicknessMm: 152 } });
+  const noted = (discipline: string) =>
+    livePlanSymbols(m.head, { levelId: "L1", scale: 96, detail: "medium", levels: null, hasBody: () => true, view: { props: { level: "L1", scale: 96, discipline } } })
+      .texts.some((t) => t.owner === "S1" && t.text.includes("CONC SLAB REINF"));
+
+  it("notes the slab on a structural plan, as the print does, and not on an architectural one", () => {
+    expect(noted("structure")).toBe(true);
+    expect(noted("architecture")).toBe(false);
   });
 });
