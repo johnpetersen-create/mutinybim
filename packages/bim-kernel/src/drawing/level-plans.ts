@@ -5,7 +5,7 @@ import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_PLAN_SCALE } from "../documents";
 import { kindRowOf } from "../kinds/rows";
 import { modelLevels, viewLevelNamesIn } from "../levels";
 import { partitionOf } from "../partition";
-import { elementValues } from "../store";
+import { elementValues, isLiveElement } from "../store";
 import { asElementId, type BimElement, type Level, type ModelState, type ViewElement } from "../types";
 import type { Rect } from "../view-extents";
 import { elementInCrop } from "./element-in-crop";
@@ -47,6 +47,8 @@ export interface FloorPlansAsk {
   readonly elementIds: Iterable<string>;
   /** Levels to answer for even when none of the objects stands on them, by id. */
   readonly levelIds?: Iterable<string>;
+  /** Levels whose plan was made and then deleted, by id, for a model that came without its deleted records. */
+  readonly removedLevelIds?: Iterable<string>;
   /** Work the model only links to, which the plans should take in as well. */
   readonly linked?: Iterable<PlanBox>;
 }
@@ -77,6 +79,7 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
     else onLevel.set(name, new Set([id]));
   }
   const asked = new Set(ask.levelIds);
+  const removed = new Set(ask.removedLevelIds);
   const { views } = documentIndex(model);
   const taken = new Set(views.filter((v) => !v.deleted).map((v) => v.name.trim().toLowerCase()));
   const covered = new Set<string>();
@@ -95,7 +98,7 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
     for (const name of floor) covered.add(name);
     const viewId = planIdOf(level);
     // Made before, whatever became of it: a deleted plan stays deleted.
-    if (levels.some((l) => floor.has(l.name) && model.elements[planIdOf(l)])) continue;
+    if (levels.some((l) => floor.has(l.name) && (removed.has(l.id) || model.elements[planIdOf(l)]))) continue;
     const pass = (reason: string) => void passedOver.push({ level: level.name, reason });
     if (level.name.length > VIEW_LEVEL_MAX_CHARS) {
       pass(`its name is longer than the ${VIEW_LEVEL_MAX_CHARS} characters a view can keep`);
@@ -128,6 +131,12 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
 }
 
 const planIdOf = (level: Level): string => derivedId(`floor-plan-${level.id}`);
+
+/** Whether the plan made for this level was since deleted. */
+export function floorPlanRemoved(model: ModelState, level: Level): boolean {
+  const plan = model.elements[planIdOf(level)];
+  return plan !== undefined && !isLiveElement(plan);
+}
 
 /** A physical thing with a place in plan: not a level, grid or reference plane, a type or a document. */
 function standsInPlan(el: BimElement): boolean {

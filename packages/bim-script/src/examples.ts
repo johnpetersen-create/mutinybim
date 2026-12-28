@@ -1394,6 +1394,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["units", "length", "metric", "parse", "schedule", "grouped numbers"],
   },
   {
+    name: "floor-plans",
+    title: "A floor plan for each floor",
+    builds: "Draws walls on two of three levels and makes a floor plan for each of the two; the empty third gets none, and the report says why. A second call makes nothing. With sample off it reads the open model: on Showcase, where every floor has a plan, it makes none.",
+    topics: ["floor plan", "each floor", "plan per level", "missing floor plans", "ifc import", "G-934"],
+  },
+  {
     name: "plan-picks",
     title: "Crossing walls",
     builds: "Draws two crossing walls in a small plan, then reports the two authored elements the drawing can pick at the crossing.",

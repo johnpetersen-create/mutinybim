@@ -3955,6 +3955,13 @@ export default defineScript({
     topics: ["view", "plan", "floor plan", "view range", "blank plan", "grid lines cut off", "under-slab", "underslab", "below slab", "viewBottom", "viewDepth", "viewDepthMm", "level above", "browser group", "browserGroup", "view folders", "view subfolder", "discipline folders", "nested views", "group views", "sort order", "detail level", "symbolScale", "annotative", "single line", "double line", "line code", "stacked runs", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "wall chase", "chase tag", "schematic offset", "section references", "reference disciplines", "beam sizes on mechanical plan", "overhead framing", "show beams on electrical plan", "structural labels", "member labels", "tags", "callouts", "hide drafting", "run_labels", "pipe_labels", "run_insulation", "part_marks", "space_labels", "room_labels", "explicit_tags", "hide pipe labels", "hide room labels", "hide insulation"],
   },
   {
+    name: "documents.floorPlans",
+    summary: "Makes a floor plan for each floor that has something to draw and no floor plan yet, as the IFC import's \"Make a floor plan for each floor\" does. Each shows every trade at 1/4\" = 1'-0\", named \"Level 1 plan\", and all share one box round the work on every floor plus 3 m, so they line up. `levels` (ids or names) limits it to those floors. `passedOver` says why a floor got none (nothing on it, or nothing a plan draws). `strays` counts single objects over 100 m from the rest, which the box leaves out. A plan it made before is never made again, even after someone renamed or deleted it. Linked models don't count. Needs `reads: { all: true }`. See the floor-plans example.",
+    signature: "floorPlans(ctx: ScriptContext, spec?: { levels?: readonly string[] }): { made: readonly { id: string; name: string; level: string }[]; passedOver: readonly { level: string; reason: string }[]; strays: number }",
+    example: layout(`${WALLS}\n    const plans = documents.floorPlans(ctx);\n    ctx.report("Floor plans", plans);`, "{ all: true }"),
+    topics: ["floor plan", "plan per floor", "plan per level", "plans for every level", "each floor", "missing floor plans", "imported levels", "ifc import"],
+  },
+  {
     name: "documents.planPicks",
     summary: "Lists the authored elements a saved floor or reflected ceiling plan's drawing can pick at a model point, best first, using its crop and visibility. Requires a complete model read. Does not read linked models, live camera state or editor selection locks. See the plan-picks example.",
     signature: "planPicks(ctx: ScriptContext, spec: { view: string; at: PlanPoint; tolerance?: Measure }): readonly { id: string; kind: string }[]",

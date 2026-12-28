@@ -239,7 +239,7 @@ export * from "./commands/site";
 export * from "./drawing/north";
 export * from "./drawing/set-order";
 export { availableViewName, floorPlanName } from "./drawing/view-name";
-export { levelFloorPlans, type FloorPlansAsk, type LevelFloorPlans, type PassedOverFloor } from "./drawing/level-plans";
+export { floorPlanRemoved, levelFloorPlans, type FloorPlansAsk, type LevelFloorPlans, type PassedOverFloor } from "./drawing/level-plans";
 export * from "./view-mapping";
 export * from "./connections";
 export * from "./fields";
