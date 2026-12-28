@@ -30,6 +30,20 @@ export const SLAB_NOT_ONE_MESH = "its shape is a mesh of several solids, or one 
 export const SLAB_OF_LINKED_ROOF = "its shape is a mesh, and it is one of the slabs of a roof, which stays linked with them";
 export const SLAB_NOT_WRITTEN_BACK = "its shape is a mesh, and its kind of slab (its entity, type or PredefinedType as the file gives them) couldn't be written back as it is";
 export const SLAB_NO_GENERIC_CLASS = "its shape is a mesh, and this model has no class for generic models to keep its exact shape";
+export const SLAB_FAR_FROM_ORIGIN = "its shape is a mesh whose points are too far from its own origin to be drawn within 1 mm of where the file puts them";
+
+/** How far a slab's points may move when drawn, mm: past this, it stays linked (`SLAB_FAR_FROM_ORIGIN`). */
+export const SLAB_DRAWN_OFF_MM = 1;
+
+/**
+ * How far the furthest of `positions` (x, y, z in turn, mm, in the part's own frame) moves when drawn: a mesh file keeps
+ * them exactly, but it is drawn and read by the checks in single precision, which rounds a point 17 km out by up to 1 mm.
+ */
+export function slabDrawnOffMm(positions: readonly number[]): number {
+  let worst = 0;
+  for (const v of positions) worst = Math.max(worst, Math.abs(Math.fround(v) - v));
+  return worst;
+}
 
 /** What the slab rule says of any mesh that isn't a flat slab. */
 const JUST_A_MESH = "its shape is a mesh";

@@ -59,7 +59,7 @@ import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { joinedBoxes, solidFromPiece } from "./piece-evidence";
-import { EXACT_SLAB_OPTION, slabMeshProblem, slabNamesMaterial } from "./slab-shape";
+import { EXACT_SLAB_OPTION, SLAB_DRAWN_OFF_MM, SLAB_FAR_FROM_ORIGIN, slabDrawnOffMm, slabMeshProblem, slabNamesMaterial } from "./slab-shape";
 import { unevenLayers } from "./uneven-layers";
 import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
@@ -3274,6 +3274,8 @@ function meshSeat(p: ImportProduct, ctx: ImportRuleContext): MeshSeat | string |
     const axis = i % 3 === 0 ? "x" : i % 3 === 1 ? "y" : "z";
     return u * x[axis] + v * y[axis] + w * z[axis];
   });
+  // A slab is kept exactly or stays linked: one whose points the drawing would move stays linked.
+  if (ctx.options[EXACT_SLAB_OPTION] === true && slabDrawnOffMm(positions) > SLAB_DRAWN_OFF_MM) return SLAB_FAR_FROM_ORIGIN;
   const indices = Array.from({ length: positions.length / 3 }, (_, i) => i);
   const checked = checkMesh(positions, indices);
   if (typeof checked === "string") return checked === MESH_SEVERAL_PIECES ? `its shape is ${checked}` : `its shape is a mesh that isn't one closed solid: ${checked}`;

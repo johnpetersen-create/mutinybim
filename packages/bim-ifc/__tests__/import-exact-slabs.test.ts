@@ -147,6 +147,25 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
     expect(meshCorners(got)).toEqual(placed([...HIP_BOTTOM, ...HIP_TOP].map(([x, y, z]): V => [x * c - y * n, x * n + y * c, z]), at));
   });
 
+  it("its points written 16 km from its own origin, close to where drawing would move them, every corner is still where the file has it", () => {
+    // Drawn in single precision, a point this far out moves at most half a millimetre.
+    const out = ([x, y, z]: V): V => [x + 16_000_000, y - 16_000_000, z];
+    const t = start();
+    slab(t, [brep(t, plate(HIP_BOTTOM.map(out), HIP_TOP.map(out)))]);
+    const got = read(text(t));
+    expect(got.linked).toEqual([]);
+    expect(meshCorners(got)).toEqual(placed([...HIP_BOTTOM, ...HIP_TOP].map(out)));
+  });
+
+  it("40 km from the model's origin by its placement alone, its points near its own, every corner is still where the file has it", () => {
+    const at: V = [40_000_001.9, -40_000_003.1, 2500];
+    const t = start();
+    slab(t, [brep(t, hipPlate())], ".ROOF.", at);
+    const got = read(text(t));
+    expect(got.linked).toEqual([]);
+    expect(meshCorners(got)).toEqual(placed([...HIP_BOTTOM, ...HIP_TOP], at));
+  });
+
   it("a straight extrusion square to its slope is that prism, with no mesh file, with or without somewhere to keep one", () => {
     const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
     for (const meshFiles of [true, false]) {
@@ -320,6 +339,11 @@ describe("importIfc: a slab that isn't one exact closed solid stays linked, and 
   it("nowhere to keep a mesh file: says so, and a shape that is no solid still says that", () => {
     expect(reasonOf((t) => [brep(t, hipPlate())], { meshFiles: false })).toBe("it isn't a flat slab, and this import has nowhere to keep its exact shape as a mesh file");
     expect(reasonOf((t) => [brep(t, hipPlate().slice(1))], { meshFiles: false })).toContain("it isn't closed");
+  });
+
+  it("its points written 40 km from its own origin, where drawing would move them by up to 2 mm", () => {
+    const out = ([x, y, z]: V): V => [x + 40_000_000, y - 40_000_000, z];
+    expect(reasonOf((t) => [brep(t, plate(HIP_BOTTOM.map(out), HIP_TOP.map(out)))])).toBe("its shape is a mesh whose points are too far from its own origin to be drawn within 1 mm of where the file puts them");
   });
 
   it("an open shell", () => {
