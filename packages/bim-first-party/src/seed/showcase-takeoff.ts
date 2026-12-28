@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { takeoffScheduleDefinition } from "@permitzip/bim-kernel";
+import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
 import { CSV_FILL_GROUP } from "./showcase-csv-fill";
@@ -45,6 +45,7 @@ import { EXCLUDE_AVATARS } from "./showcase-avatars";
 import { EXCLUDE_DRIVABLE_PARTS } from "./showcase-drivable-parts";
 import { BIG_MOVERS_GROUP } from "./showcase-big-movers";
 import { MOVES_GROUP } from "./showcase-moves";
+import { VEHICLE_STEER_SHOWCASE } from "./showcase-vehicle-steer";
 import { CARRY_GROUP } from "./showcase-carry";
 import { SERVICE_GROUP } from "./showcase-service";
 import { LADDER_GROUP } from "./showcase-ladder";
@@ -147,70 +148,69 @@ export const EXCLUDE_FRAMING_STUDIES = {
 } as const;
 
 /** The same isolated examples stay out of CAD, wall inventory and both quantity schedules.
- * One list leaves the schedule's remaining filter slots available to the designer. */
-export const EXCLUDE_SHOWCASE_STUDIES = {
-  path: "group_id",
-  op: "not_in",
-  value: [
-    WALL_DEVICE_TRIAL_GROUP,
-    PONDING_GROUP,
-    CSV_FILL_GROUP,
-    DEFAULT_CROP_GROUP,
-    FURNITURE_PLANS_GROUP,
-    CEILING_PLAN_HEADERS_GROUP,
-    CEILING_CLEARANCE_GROUP,
-    CEILING_CROSSINGS_GROUP,
-    EQUIPMENT_AIR_GROUP,
-    HUNG_PANELS_GROUP,
-    POWERED_ROOM_GROUP,
-    SEAM_REVIEW_GROUP,
-    PLUG_CHECK_GROUP,
-    ...EXCLUDE_PAD_STUDIES.map((filter) => filter.value),
-    STEM_WALLS_GROUP,
-    DOOR_CLEARANCE_GROUP,
-    EXCLUDE_RISER_DATUM.value,
-    EXCLUDE_FOOTING_BODIES.value,
-    ...EXCLUDE_FRAMING_STUDIES.value,
-    EXCLUDE_FOUNDATION_ANCHORS.value,
-    RING_GRID_GROUP,
-    FOOTING_STEP_GROUP,
-    EXCLUDE_ANCHORAGE.value,
-    EXCLUDE_GENERIC_IMPORT_STUDY.value,
-    IFC_IMPORT_CHECKS_SHOWCASE_GROUP,
-    EXCLUDE_RENOVATION_PHASES.value,
-    EXCLUDE_STOREFRONT.value,
-    PLAN_READ_GROUP,
-    WALL_TYPE_THICKNESS_GROUP,
-    RATING_SWAP_GROUP,
-    EXCLUDE_PLAYABLE_PARTS.value,
-    EXCLUDE_AVATARS.value,
-    GIVEN_STAIR_GROUP,
-    EXCLUDE_WALK_GAME.value,
-    EXCLUDE_TAG_AUDIT.value,
-    EXCLUDE_CHASE_GAME.value,
-    EXCLUDE_FINDING_GAME.value,
-    EXCLUDE_DRIVABLE_PARTS.value,
-    DOOR_HARDWARE_GROUP,
-    BIG_MOVERS_GROUP,
-    MOVES_GROUP,
-    YARD_GROUP,
-    CARRY_GROUP,
-    DIGGER_GROUP,
-    SERVICE_GROUP,
-    LADDER_GROUP,
-    SERVICE_CALL_GROUP,
-    SHOWCASE_INSIDE.group,
-    HOLLOW_METAL_GROUP,
-    HOLLOW_METAL_HOLE_GROUP,
-    GATE_COMPARE_GROUP,
-  ],
-} as const;
+ * Keep the membership list separate from bounded schedule filters. */
+export const SHOWCASE_STUDY_GROUPS = [
+  WALL_DEVICE_TRIAL_GROUP,
+  PONDING_GROUP,
+  CSV_FILL_GROUP,
+  DEFAULT_CROP_GROUP,
+  FURNITURE_PLANS_GROUP,
+  CEILING_PLAN_HEADERS_GROUP,
+  CEILING_CLEARANCE_GROUP,
+  CEILING_CROSSINGS_GROUP,
+  EQUIPMENT_AIR_GROUP,
+  HUNG_PANELS_GROUP,
+  POWERED_ROOM_GROUP,
+  SEAM_REVIEW_GROUP,
+  PLUG_CHECK_GROUP,
+  ...EXCLUDE_PAD_STUDIES.map((filter) => filter.value),
+  STEM_WALLS_GROUP,
+  DOOR_CLEARANCE_GROUP,
+  EXCLUDE_RISER_DATUM.value,
+  EXCLUDE_FOOTING_BODIES.value,
+  ...EXCLUDE_FRAMING_STUDIES.value,
+  EXCLUDE_FOUNDATION_ANCHORS.value,
+  RING_GRID_GROUP,
+  FOOTING_STEP_GROUP,
+  EXCLUDE_ANCHORAGE.value,
+  EXCLUDE_GENERIC_IMPORT_STUDY.value,
+  IFC_IMPORT_CHECKS_SHOWCASE_GROUP,
+  EXCLUDE_RENOVATION_PHASES.value,
+  EXCLUDE_STOREFRONT.value,
+  PLAN_READ_GROUP,
+  WALL_TYPE_THICKNESS_GROUP,
+  RATING_SWAP_GROUP,
+  EXCLUDE_PLAYABLE_PARTS.value,
+  EXCLUDE_AVATARS.value,
+  GIVEN_STAIR_GROUP,
+  EXCLUDE_WALK_GAME.value,
+  EXCLUDE_TAG_AUDIT.value,
+  EXCLUDE_CHASE_GAME.value,
+  EXCLUDE_FINDING_GAME.value,
+  EXCLUDE_DRIVABLE_PARTS.value,
+  DOOR_HARDWARE_GROUP,
+  BIG_MOVERS_GROUP,
+  MOVES_GROUP,
+  VEHICLE_STEER_SHOWCASE.groupId,
+  YARD_GROUP,
+  CARRY_GROUP,
+  DIGGER_GROUP,
+  SERVICE_GROUP,
+  LADDER_GROUP,
+  SERVICE_CALL_GROUP,
+  SHOWCASE_INSIDE.group,
+  HOLLOW_METAL_GROUP,
+  HOLLOW_METAL_HOLE_GROUP,
+  GATE_COMPARE_GROUP,
+] as const;
+export const EXCLUDE_SHOWCASE_STUDIES = scheduleExclusions("group_id", SHOWCASE_STUDY_GROUPS);
+const studyGroups = new Set<string>(SHOWCASE_STUDY_GROUPS);
 
 export function isShowcaseStudyGroup(groupId: string | undefined): boolean {
-  return EXCLUDE_SHOWCASE_STUDIES.value.some((id) => id === groupId);
+  return groupId !== undefined && studyGroups.has(groupId);
 }
 
 export function showcaseTakeoffSchedule(name?: string) {
   const schedule = takeoffScheduleDefinition(name);
-  return { ...schedule, filters: [...schedule.filters, EXCLUDE_SHOWCASE_STUDIES] };
+  return { ...schedule, filters: [...schedule.filters, ...EXCLUDE_SHOWCASE_STUDIES] };
 }

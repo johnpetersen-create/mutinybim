@@ -1,7 +1,7 @@
 import { elementsOfKind, paramValue, type BimElement, type ElementId, type PartInstance, type SpaceLocator } from "@permitzip/bim-kernel";
 import { lookupTable, type LookupTable } from "@permitzip/bim-kernel/policy";
 import { qty, type Quantity } from "@permitzip/bim-units";
-import { HOODED_WORDS, UNHOODED_WORDS } from "./hood-labels";
+import { hoodLabel, HOODED_WORDS, UNHOODED_WORDS } from "./hood-labels";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -91,7 +91,7 @@ const yes = (cell: number | string | null): boolean | null => {
   if (cell === 1) return true;
   if (cell === 0) return false;
   if (typeof cell !== "string") return null;
-  const t = cell.trim().toLowerCase();
+  const t = hoodLabel(cell);
   if (HOODED_WORDS.has(t) || ["yes", "y", "true"].includes(t)) return true;
   if (UNHOODED_WORDS.has(t) || ["no", "n", "false"].includes(t)) return false;
   return null;

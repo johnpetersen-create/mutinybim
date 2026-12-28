@@ -92,6 +92,7 @@ export { ADDON_UI } from "./ui";
 export * from "./agent-copy";
 // Round 12: circuit planning (what Add to circuit, Edit circuit, Feed and the "+" grip send), moved out of the host screens.
 export * from "./circuiting/plan";
+export * from "./circuiting/branch-wire";
 export * from "./circuiting/drop";
 export * from "./circuiting/link-load";
 export * from "./circuiting/connect";

@@ -250,6 +250,8 @@ export interface RunDrawOptions {
   readonly endDisplayOffset?: Vec2;
   /** Optional normalized [t0, t1] break intervals along a single-line segment where a higher run crosses over it. */
   readonly crossingGaps?: readonly (readonly [number, number])[];
+  /** A floor plan can defer a double-line rise until its visible top is known. */
+  readonly riseSymbol?: (symbol: RiseDropSymbolOptions, legId?: string) => void;
   /** Optional true vector circle callback for rise/drop transitions so circles never look faceted. */
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
   /** Optional shared obstacle index so run labels avoid colliding with marks and symbols. */
@@ -990,7 +992,8 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       const isRect = seg.size.shape === "rect";
       const wa = isRect ? segmentWidthAxis(model.elements, seg) : undefined;
       const pen = singleLine ? (seg.domain === "duct" ? (weight ?? "medium") : singlePen) : (weight ?? "medium");
-      drawRiseDropSymbol({
+      const draw = !singleLine && vertKind === "elbow_up" && opts?.riseSymbol ? opts.riseSymbol : drawRiseDropSymbol;
+      draw({
         kind: vertKind,
         center: a,
         axis: wa ? perp(wa) : { x: 1, y: 0 },
@@ -1460,7 +1463,7 @@ export function fittingPlanStyle(model: ModelState, f: RunFitting, detail: Detai
   return single ? "single" : "double";
 }
 
-export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale" | "showInsulation">): void {
+export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "riseSymbol" | "displayOffset" | "symbolScale" | "showInsulation">): void {
   if (opts?.showInsulation !== false) drawInsulationPlan(model, f, line);
   const detail = opts?.detail ?? (vanes ? "fine" : "medium");
   const threshold = opts?.singleLineBelowMm ?? null;
@@ -1496,7 +1499,7 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
     const isRect = fSize?.shape === "rect";
     const physR = fSize ? Math.max((isRect ? fSize.width : drawnWidth(fSize)) / 2, 0.8 * scaleMmPerPaperMm) : SCHEMATIC_NODE_RADIUS_MM * scaleMmPerPaperMm;
     const { weight } = systemLine(model, f.systemId);
-    drawRiseDropSymbol({
+    const symbol: RiseDropSymbolOptions = {
       kind: rd.kind,
       center: plan(f.position),
       axis: rd.axis,
@@ -1508,7 +1511,11 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
       pen: weight ?? "medium",
       line,
       circle: opts?.circle,
-    });
+    };
+    if (opts?.riseSymbol && (rd.kind === "elbow_up" || rd.kind === "tee_up")) {
+      const leg = f.ports.find(pt => isPlumb(pt.direction) && pt.direction.z > 0);
+      opts.riseSymbol(symbol, leg?.link?.elementId);
+    } else drawRiseDropSymbol(symbol);
     return;
   }
   if (!singleLine && drawsLibraryBody(f) && drawBody(model, f, line, vanes)) return;

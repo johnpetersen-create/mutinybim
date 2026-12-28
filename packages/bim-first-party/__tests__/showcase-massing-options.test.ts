@@ -108,5 +108,5 @@ describe("Showcase C-121: massing options in the zoning envelope", () => {
 
 
 it("keeps all three alternatives out of both campus quantity schedules", () => {
-  for (const group of MASSING_OPTIONS) expect(EXCLUDE_SHOWCASE_STUDIES.value).toContain(group);
+  for (const group of MASSING_OPTIONS) expect(EXCLUDE_SHOWCASE_STUDIES.flatMap(filter => filter.value)).toContain(group);
 });

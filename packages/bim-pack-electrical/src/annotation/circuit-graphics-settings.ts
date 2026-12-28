@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { VIEW_HASH_MARKS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_TYP_LABELS_FEATURE, peerReads, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { VIEW_HASH_MARKS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_LINK_SWEEP_FEATURE, VIEW_TYP_LABELS_FEATURE, peerReads, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * A plan's circuit settings (moved from the kernel's `documents.ts` in round
@@ -68,6 +68,8 @@ export interface CircuitGraphicsProps {
   readonly showSwitchedFixturePower?: boolean;
   /** The arrow and `<panel>-<circuit>` tag at the nearest switch on switched lighting branches or nearest device otherwise. Defaults to showCircuits for older plans. */
   readonly homeRuns?: boolean;
+  /** Curve automatic home runs and center the circuit label above the arrow. Explicitly positioned arrows keep their geometry. */
+  readonly curvedHomeRuns?: boolean;
   /** Dashed switch legs and control wiring from switches/dimmers/sensors to controlled fixtures & receptacles. Absent: on. */
   readonly switchLegs?: boolean;
   /** Lowercase switch-leg designations ("a", "b") beside switches and controlled fixtures. Absent: on. */
@@ -116,6 +118,7 @@ export const circuitGraphicsSchema = z
     showCircuits: z.boolean().optional(),
     showSwitchedFixturePower: z.boolean().optional(),
     homeRuns: z.boolean().optional(),
+    curvedHomeRuns: z.boolean().optional(),
     switchLegs: z.boolean().optional(),
     switchLegLabels: z.boolean().optional(),
     allCopies: z.boolean().optional(),
@@ -165,6 +168,7 @@ export function circuitGraphicsRefusal(hints: object, viewType: ViewElement["vie
   if (viewType !== "floor_plan" && viewType !== "ceiling_plan") return "Circuit lines and home runs draw on plans. Set them on a floor or ceiling plan.";
   const p: CircuitGraphicsProps = hints;
   // Mixed versions: an older peer's strict view schema would refuse these switches, so they are saved only when every peer reads them.
+  if (p.curvedHomeRuns !== undefined && !peerReads(VIEW_LINK_SWEEP_FEATURE)) return `Curved home runs can't be saved yet: ${OLDER_SERVER}`;
   if (p.showSwitchedFixturePower !== undefined && !peerReads(VIEW_LINK_LOAD_LINES_FEATURE)) return `Power lines to switched lights can't be saved yet: ${OLDER_SERVER}`;
   if (p.hashMarks !== undefined && !peerReads(VIEW_HASH_MARKS_FEATURE)) return `Wire hash marks can't be saved yet: ${OLDER_SERVER}`;
   if (p.typLabelsOnce !== undefined && !peerReads(VIEW_TYP_LABELS_FEATURE)) return `"Label repeated typicals once" can't be saved yet: ${OLDER_SERVER}`;

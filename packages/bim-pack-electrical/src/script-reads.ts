@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { branchWireForVoltageDrop } from "./circuiting/branch-wire";
+import { electricalLinkDesign } from "./catalog/feeder-types";
 import { deviceSupplyLink, SUPPLY_FROM_HOST_KEY } from "./connections/host-supply";
 import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
 import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, linkServing, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
@@ -11,7 +13,7 @@ import { loadClasses } from "./catalog/load-classes";
 import { NEC_DEMAND_METHODS, demandChoiceProblem, electricalRulesForProfile, necElectricalRules, necRulesFor, profileElectricalRules, type NecDemandMethod } from "./calc/aggregation-rules";
 import { proposeFeederType } from "./calc/feeder-type";
 import { electricalCheck, nodesBelow } from "./connections/check";
-import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
+import { ElectricalLoadEngine, hasIncompleteLoad, missingLoadText, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
 import { deviceLoad, distributionEquipment } from "./connections/panel";
 import { connectedLoadFacts } from "./planned-row-facts";
 import { planRebalance } from "./connections/rebalance";
@@ -343,7 +345,9 @@ function inventoryRead(model: ModelState, input: unknown) {
     return { linkId: load.linkId, ...evidence };
   });
   const complete = !hasIncompleteLoad(report) && links.every((row) => row.connected_load_complete);
-  return { nodeId: report.nodeId, recordedVa: report.connectedVa, complete, links };
+  // Include upstream gaps as well. A complete local inventory does not prove spare capacity on its supply.
+  const missing = report.capacity.missing ?? [];
+  return { nodeId: report.nodeId, recordedVa: report.connectedVa, complete, links, missing };
 }
 
 function loadsRead(model: ModelState, input: unknown, scope?: PackReadScope) {
@@ -378,8 +382,9 @@ function panelLoads(model: ModelState, panelId: string, parsed: { readonly data:
   if (!report) return { refused: `${parsed.data.panel} has no load report.` };
   // Retain the recorded breakdown for diagnosis, but never present it as a usable total.
   // Shared upstream capacity can be unknown even when this panel's own demand is complete.
+  const gaps = missingLoadText(report.capacity.missing);
   const partial = hasIncompleteLoad(report)
-    ? `Recorded loads only. ${report.name} has incomplete loads. Check its circuits and downstream feeders before sizing.`
+    ? `Recorded loads only. ${report.name} has incomplete loads. Check its circuits and downstream feeders before sizing.${gaps ? ` ${gaps}.` : ""}`
     : null;
   const outsideNec = own?.used ? modelCodeOutsideNec(model) : null;
   const codeNote = outsideNec
@@ -674,6 +679,25 @@ function luminaireSourceRead(model: ModelState, input: unknown) {
   return reviewSelectedLuminaireSources(model, fixtureIds);
 }
 
+const BRANCH_WIRE_INPUT = z.object({
+  linkId: z.string().min(1), phaseSize: z.string().min(1), necEdition: edition,
+}).strict();
+
+function branchWireRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  const parsed = BRANCH_WIRE_INPUT.safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  const { linkId, phaseSize, necEdition: year } = parsed.data;
+  if (!year && scope && (!scope.holdsAll("determination") || !scope.holdsAll("view"))) {
+    return { refused: "Include determinations and views in reads or specify necEdition for the branch wire." };
+  }
+  const link = model.elements[linkId];
+  if (link?.kind !== "service_link") return { refused: "Include the branch circuit in the script reads." };
+  const existing = electricalLinkDesign(link);
+  const result = branchWireForVoltageDrop(model, link, phaseSize, existing?.conductors?.material ?? "cu",
+    existing?.ratingA ?? null, year ? necEdition(year) : undefined);
+  return result.conductors ? { linkId, ...result } : result;
+}
+
 function disconnectRead(model: ModelState, input: unknown) {
   const parsed = disconnectPlanInput.safeParse(input);
   return parsed.success ? planDisconnect(model, parsed.data) : issuesIn(parsed.error);
@@ -724,6 +748,7 @@ function deviceLoadRead(model: ModelState, input: unknown, scope?: PackReadScope
 
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.device_load", label: "Apparent power on the first device connector", run: deviceLoadRead },
+  { id: "electrical.branch_wire", label: "Manual branch wire and proportional equipment ground for voltage drop", run: branchWireRead },
   { id: "electrical.disconnect_plan", label: "Plan inserting or removing an inline disconnect", run: disconnectRead },
   { id: "electrical.disconnect_starter", label: "Local disconnect type for the supply voltage and switch rating", run: disconnectStarterRead },
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters, internal areas and bend radii", run: conduitProductsRead },

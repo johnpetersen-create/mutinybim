@@ -1,4 +1,7 @@
 {
+  "packages/bim-pack-plumbing/__tests__/water-straight-drop.test.ts": [
+    "water-straight-drop"
+  ],
   "packages/bim-first-party/__tests__/wood-engineering-model.test.ts": [
     "struct.wood_engineering_review"
   ],

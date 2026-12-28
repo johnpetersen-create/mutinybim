@@ -33,7 +33,7 @@ import { openingOutline, type PlanObstacle, type PlanOpening } from "./plan-obst
 export interface PathOfTravelPoint {
   readonly id: string;
   readonly at: Vec2;
-  /** How far this point may move to the nearest place the body fits, mm, in place of `snapMm`. A door's own point takes 0: reached at the door, or not at all. */
+  /** How far this point may move to the nearest place the body fits, mm, in place of `snapMm`. Use 0 to require the exact point, as a door does: reached at that point, or not at all. */
   readonly snapMm?: number;
 }
 
@@ -94,6 +94,8 @@ export type PathOfTravel =
     readonly route: readonly Vec2[];
     /** How far the route's start is from the origin: above 0 when the body did not fit at the origin itself. */
     readonly startMovedMm: number;
+    /** How far the route ends from the selected requested target, 0 when reached at that point itself. */
+    readonly targetMovedMm: number;
     readonly lengthMm: number;
     /** Least distance to an outline, measured out to half the route width plus 300 mm. */
     readonly minClearanceMm: number;
@@ -570,7 +572,9 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
       length += Math.hypot(b.x - a.x, b.y - a.y);
     }
     const startMovedMm = Math.hypot(start.x - o.at.x, start.y - o.at.y);
-    return { origin: o.id, status: "reached", target: target.id, route, startMovedMm, lengthMm: length,
+    const end = route[route.length - 1] ?? start;
+    const targetMovedMm = Math.hypot(end.x - target.at.x, end.y - target.at.y);
+    return { origin: o.id, status: "reached", target: target.id, route, startMovedMm, targetMovedMm, lengthMm: length,
       minClearanceMm: Math.min(minClear, far), minClearanceIsLowerBound: minClear > far, through, narrowest: readWidths(route) };
   });
   return { cellMm: cell, cells: N, routes, targetsBlocked };

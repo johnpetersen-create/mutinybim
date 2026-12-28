@@ -15,6 +15,7 @@ export { ifcEntityName, isInstantiableEntity, ownAttributes, predefinedTypes } f
 export { serializeStep, stepReal, stepString, StepGraph, type StepEntity, type StepHeader, type StepValue } from "./step";
 export { measureOf, type IfcMeasure } from "./units";
 export { GeometryReader, IfcReadCancelled, boundsOf, hostFrame, importIfc, lengthScale, readIfcSource, schemaEntity, type Frame, type IfcImportInput, type IfcReadOptions } from "./import";
+export { IfcBaseRefusal, StepPatchError, exportIfcOntoBase, type BaseObject, type BasePlacement, type IfcBaseExportInput, type IfcBaseExportReport, type IfcBaseExportResult } from "./base-export";
 export { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, type IfcTargetOutput } from "./formats";
 export { IFC_SEQUENCE_TYPE, type IfcLinkLeftOut, type IfcUndatedTask, type IfcWorkScheduleReport } from "./work-schedule";
 export { BCF_EXPORT_TARGET, BCF_EXTENSIONS_FILE, BCF_VERSION_FILE, writeBcf, type BcfTargetOutput, type BcfWriteInput, type BcfWriteResult, type BcfWrittenTopic } from "./bcf";

@@ -6028,6 +6028,30 @@ export default defineScript({
 });
 ```
 
+## Review an open water drop for a shorter route
+
+Finds an open hot or cold water branch with one elbow below its own main. Read-only check on the middle main on P-116.
+
+Run it: `npm run example -- water-straight-drop --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/water-straight-drop.ts`](../../packages/bim-script/examples/water-straight-drop.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Review open hot and cold branches that turn back under their own main.
+// On the Showcase see the middle main on P-116. A clear route still needs
+// inlet, tee spacing and support checks. This report moves nothing.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    const hits = checks.clashes(ctx, { onlyRules: ["water-straight-drop"], minSeverity: "info" });
+    ctx.report("Review for a straight water drop", hits.map(f => ({ ids: f.elementIds, message: f.message })));
+  },
+});
+```
+
 ## Plumbing venting check
 
 Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.
@@ -13819,6 +13843,41 @@ export default defineScript({
 });
 ```
 
+## Check declared vehicle steering and replay the proof
+
+Compare a differential-drive spin with a remote post and a diagonal post that strikes the corner during the turn. Reports Clear and Blocked, independently replayed against each declaration. G-479 shows the declared start rectangles and recorded answers. No model or sheet is read; changes nothing.
+
+Run it: `npm run example -- check-vehicle-steer`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-vehicle-steer.ts`](../../packages/bim-script/examples/check-vehicle-steer.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Declared rectangles, not objects or routes read from a model. */
+import { units, checks, defineScript, type VehicleSteerInput } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Replay a declared vehicle turn beside two posts." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const spin = {
+      kind: "differential", start: { x: units.mm(0), y: units.mm(0), yaw: 0 }, body: [units.mm(-400), units.mm(400), units.mm(-100), units.mm(100)],
+      wheelRadius: units.mm(300), track: units.mm(600), maxTurningDiameter: units.mm(900),
+      program: [{ duration: Math.PI / 2, left: -1, right: 1 }], obstacles: [],
+    } satisfies VehicleSteerInput;
+    for (const obstacle of [
+      { id: "remote-post", rect: [units.mm(900), units.mm(950), units.mm(900), units.mm(950)] },
+      { id: "diagonal-post", rect: [units.mm(245), units.mm(255), units.mm(245), units.mm(255)] },
+    ] as const) {
+      const input = { ...spin, obstacles: [obstacle] };
+      const { witness } = await checks.vehicleSteer(input);
+      const { check } = await checks.vehicleSteer(input, { witness });
+      ctx.report(obstacle.id, check.ok ? { verdict: check.verdict, turning: check.turning, clearRange: check.clearRange } : { rejected: check.reason });
+    }
+  },
+});
+```
+
 ## Check a spring return and its crank pin
 
 On G-454, compare two proposed spring-return mechanisms for a lever. Reports the difference between a closed slot and one too short to hold its pin. Changes nothing.
@@ -13846,6 +13905,40 @@ export default defineScript({
       const { check } = await checks.heldTrack(slot, { witness });
       ctx.report("Slot half-length " + slotHalfLengthMm + " mm", check.ok ? check.verdict : check.reason);
     }
+  },
+});
+```
+
+## Check dock leveller support transfer
+
+Replay the three declared cases on G-478. Compare both seats, a lower lip seat limit and an incomplete cam range. Equipment ratings are separate.
+
+Run it: `npm run example -- check-dock-leveller`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-dock-leveller.ts`](../../packages/bim-script/examples/check-dock-leveller.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Separate synthetic support-transfer study shown as recorded reports on G-478.
+ * It does not derive equipment ratings or capacity from the visual dock asset. */
+import { checks, defineScript, type DockLevellerFixture } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare declared dock leveller support transfers." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const fixture: DockLevellerFixture = {
+      liftDeg: 12, springNmRad: [1100, 1130], pivotMu: [.1, .2], lipWeightN: [400, 404],
+      camThroughDeg: 16, anchorChartEnd: 2, footLimitN: 700, deckSeatLimitN: 910,
+      lipSeatLimitN: 230, camLimitN: 550, depth: 6,
+    };
+    const good = await checks.dockLeveller(fixture);
+    const replay = await checks.dockLeveller(fixture, { receipt: good.receipt });
+    const short = await checks.dockLeveller({ ...fixture, lipSeatLimitN: 155 });
+    const unknown = await checks.dockLeveller({ ...fixture, camThroughDeg: 8 });
+    ctx.report("Both seats", { verdict: replay.verdict, reason: replay.reason });
+    ctx.report("Lip limit", { verdict: short.verdict, reason: short.reason });
+    ctx.report("Cam ends", { verdict: unknown.verdict, reason: unknown.reason });
   },
 });
 ```
@@ -27511,6 +27604,36 @@ export default defineScript({
 });
 ```
 
+## Upsize a branch wire and equipment ground for voltage drop
+
+Keeps a 20 A breaker, selects #10 copper and reports the #10 equipment grounding conductor calculated under NEC 2020 250.122(B).
+
+Run it: `npm run example -- branch-wire`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-wire.ts`](../../packages/bim-script/examples/branch-wire.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Show a larger branch conductor and matching equipment ground for voltage drop." },
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Annex", elevation: units.ft(0) });
+    const at = (x: number) => ({ x: units.ft(x), y: units.ft(0) });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2), mark: "LP" });
+    const outlet = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: at(100) });
+    const linkId = ctx.id("branch");
+    ctx.edit({ type: "create_service_link", linkId, sourceId: panel.id, positions: [1], members: [{ elementId: outlet.id, connector: "power" }], electrical: { ratingA: 20 } });
+    // A design choice for the example. Check the actual voltage drop separately.
+    const result = electrical.setBranchWire(ctx, { linkId, phaseSize: "10", necEdition: "2020" });
+    ctx.report("20 A branch with #10 copper and #10 equipment ground", result);
+    ctx.label("Upsize branch wire and equipment ground for voltage drop");
+  },
+});
+```
+
 ## Check wires and devices against a box's volume
 
 Checks three electrical boxes under NEC 2023 314.16: a receptacle and a switch that each count by their own wire size, a junction box that is over its limit, and one that can't be verified because its clamps and terminal blocks weren't stated. Volumes and wires are example inputs. Makes no edits.
@@ -27801,10 +27924,11 @@ export default defineScript({
   kind: "layout",
   reads: { kinds: ["view"] },
   parameters: {
+    curvedHomeRuns: { type: "boolean", label: "Curved home runs", default: true },
     showCircuits: { type: "boolean", label: "Branch power lines", default: true },
     showSwitchedFixturePower: { type: "boolean", label: "Power lines to switched lights", default: true },
   },
-  run(ctx, { showCircuits, showSwitchedFixturePower }) {
+  run(ctx, { curvedHomeRuns, showCircuits, showSwitchedFixturePower }) {
     const plan = "view-elec-ctrl";
     if (!ctx.model.find(plan)) {
       ctx.report("No edits", "Open Showcase to try the lighting controls on E-102.");
@@ -27815,7 +27939,7 @@ export default defineScript({
       : showSwitchedFixturePower ? "Show power lines to switched lights" : "Show only switch legs at switched lights";
     ctx.note({ publicNote: label });
     documents.setCircuitGraphics(ctx, plan, {
-      showCircuits, homeRuns: true, switchLegs: true, showSwitchedFixturePower,
+      showCircuits, homeRuns: true, curvedHomeRuns, switchLegs: true, showSwitchedFixturePower,
     });
     ctx.label(label);
   },
@@ -31953,6 +32077,45 @@ export default defineScript({
       qa: { ok: qa.ok, items: qa.itemCount, notes: qa.noteCount, dims: qa.dimCount, issues: qa.issues },
     });
     ctx.label("Precast DT-to-IT ledge bearing detail on S-505");
+  },
+});
+```
+
+## Detention volume closure
+
+Runs a synthetic bounded detention basin and an undersized storage table through the actual Civil calculation. Reports the signed residual and a clear refusal instead of inventing overflow. Changes nothing.
+
+Run it: `npm run example -- civil-detention-closure`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-detention-closure.ts`](../../packages/bim-script/examples/civil-detention-closure.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Compare two synthetic detention routing inputs through the registered calculation.
+// No modeled water, construction, or site design changes.
+import { civil, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.detention_routing"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Detention volume closure and unsupported storage range");
+    const common = { area: 2.5, rainfallIn: 4.5, curveNumber: 86, tcMin: 15 };
+    const bounded = civil.detentionRouting(ctx, {
+      ...common,
+      basin: { kind: "pond", stages: [{ stage_ft: 90, area_ft2: 4000 }, { stage_ft: 92, area_ft2: 6500 }, { stage_ft: 94, area_ft2: 9500 }, { stage_ft: 96, area_ft2: 13000 }] },
+      outlets: [{ kind: "orifice_circular", invert_ft: 90, diameter_ft: 0.75 }, { kind: "weir_rectangular", crest_ft: 94.5, length_ft: 6 }],
+    });
+    const unsupported = civil.detentionRouting(ctx, {
+      ...common,
+      basin: { kind: "pond", stages: [{ stage_ft: 0, area_ft2: 1 }, { stage_ft: 1, area_ft2: 1 }] },
+      outlets: [{ kind: "weir_rectangular", crest_ft: 2, length_ft: 1 }],
+    });
+    ctx.report("Modeled storage range", bounded.ok
+      ? { ok: true, values: bounded.run.values, steps: bounded.run.steps }
+      : { ok: false, reason: bounded.reason });
+    ctx.report("Insufficient modeled storage", unsupported.ok
+      ? { ok: true, values: unsupported.run.values }
+      : { ok: false, reason: unsupported.reason });
   },
 });
 ```
@@ -53298,6 +53461,40 @@ export default defineScript({
       seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
       narrowest: text(r.narrowest?.width), between: r.narrowest?.between.join(" | "), through: r.through?.join(", "),
     })));
+  },
+});
+```
+
+## Check whether a reached route reaches its requested point
+
+Builds a wall and reports a relocated plan target, an exact target, a fixed-phase checkpoint refusal, a fixed door and an obstructed door. The displacement is measured to the actual selected destination. A layout check, not a code determination.
+
+Run it: `npm run example -- path-of-travel-endpoints`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/path-of-travel-endpoints.ts`](../../packages/bim-script/examples/path-of-travel-endpoints.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check whether a reached route actually reaches its requested point." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const level = building.level(ctx, { name: "Endpoint example", elevation: mm(0) });
+    const walls = building.walls(ctx, { level, points: [at(3150, -2000), at(3150, 2000)], thickness: mm(300), height: mm(3000) });
+    const base = { level, width: mm(800), grid: mm(50), area: { min: at(-1000, -2000), max: at(4000, 2000) } };
+    const from = { at: at(0, 0), label: "Start" };
+    const near = { at: at(2950, 0), label: "Near wall" };
+    const exact = { at: at(2450, 0), label: "Exact point" };
+    ctx.report("Vicinity route", building.pathOfTravel(ctx, { ...base, from: [from], to: [{ at: at(3150, 0), label: "Inside wall" }, near] }).routes[0]);
+    ctx.report("Exact route", building.pathOfTravel(ctx, { ...base, from: [from], to: [exact] }).routes[0]);
+    ctx.report("Fixed phase checkpoint", building.pathOfTravelInPhases(ctx, { ...base, from, to: near, phaseIds: ["phase-new"] }).phases[0]);
+    building.door(ctx, { wall: walls.element(1), along: mm(2000), width: mm(914), height: mm(2134), mark: "D1" });
+    ctx.report("Fixed door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"] }).routes[0]);
+    ctx.report("Blocked door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"], keepOut: [{ label: "Obstruction", outline: [at(3075, -100), at(3225, -100), at(3225, 100), at(3075, 100)] }] }).routes[0]);
   },
 });
 ```

@@ -1,3 +1,4 @@
+import { withoutOldCopies } from "../levels";
 import { GLOBAL_LEVEL, partitionOf } from "../partition";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, ModelState, Partition } from "../types";
@@ -48,7 +49,7 @@ export function portInfoIn(elements: Elements, ref: PortRef, frameLevelId: strin
  * set `modelLevels` reads.
  */
 export function levelsByHeight(model: Pick<ModelState, "elements" | "connections">): Level[] {
-  const levels = recordsOfKinds(model.elements, ["level"]).filter((el): el is Level => el.kind === "level" && partitionOf(el).level === GLOBAL_LEVEL);
+  const levels = withoutOldCopies(recordsOfKinds(model.elements, ["level"]).filter((el): el is Level => el.kind === "level" && partitionOf(el).level === GLOBAL_LEVEL));
   return levels.sort((a, b) => a.elevationMm - b.elevationMm || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
