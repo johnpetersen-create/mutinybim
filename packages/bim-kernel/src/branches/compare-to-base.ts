@@ -57,7 +57,7 @@ export interface CompareToBaseResult {
 const GROUPS: Readonly<Record<Exclude<CompareToBaseCategory, "other">, readonly string[]>> = {
   geometry: [
     "start", "end", "outline", "points", "path", "vertices", "position", "at", "thickness", "thicknessMm", "height", "heightMm", "width", "widthMm",
-    "depth", "depthMm", "length", "lengthMm", "radius", "size", "bounds", "bodyProfile", "profile", "rotationDeg", "rotation", "slope", "form",
+    "depth", "depthMm", "length", "lengthMm", "radius", "size", "bounds", "bodyProfile", "cuts", "profile", "rotationDeg", "rotation", "slope", "form",
     "areaSqM", "ceilingHeightMm", "slabToSlabMm", "clearances", "mount", "offsetMm", "baseOffsetMm", "topOffsetMm", "elevationMm", "flex",
     "insulation", "fittingType", "params", "portOffset", "basePoint", "basePointShared", "surveyPoint", "crs", "trueNorthDeg", "workingAngleDeg", "swing", "hand",
   ],

@@ -4,6 +4,7 @@ import { unitSystemOf } from "./display-units";
 import { KernelError, TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { draftElements } from "./store";
+import { checkHostedMotion } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
 import { translatedFlatLine } from "./placement/line-face";
 import { isKernelElementKind } from "./registry/element-kinds";
@@ -791,6 +792,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
         const touched = new Set([wall.id]);
         // The walls joined to it follow, so its corners and tees stay closed.
         if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, working, touched, authored, new Map([[wall.id as string, d]]));
+        checkHostedMotion(reader, working, touched);
         return finish(reader, working, touched, authored, () =>
           authored.map((a) => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })),
         );

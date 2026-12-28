@@ -87,6 +87,7 @@ import { EXCLUDE_GENERIC_IMPORT_STUDY } from "./showcase-generic-import-category
 import { BUILDING_STARTER_GROUP } from "./showcase-building-starter";
 import { PLAN_READ_GROUP } from "./showcase-plan-read";
 import { DOOR_CLEARANCE_GROUP } from "./showcase-door-clearance";
+import { GATE_COMPARE_GROUP } from "./showcase-gate-compare";
 
 export const SEAM_REVIEW_GROUP = "group-a103-seam";
 export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
@@ -197,6 +198,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     SHOWCASE_INSIDE.group,
     HOLLOW_METAL_GROUP,
     HOLLOW_METAL_HOLE_GROUP,
+    GATE_COMPARE_GROUP,
   ],
 } as const;
 

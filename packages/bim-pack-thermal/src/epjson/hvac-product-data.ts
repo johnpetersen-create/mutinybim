@@ -251,6 +251,18 @@ function heatingFromMedium(medium: string): HvacHeatingType | undefined {
   return undefined;
 }
 
+/** Heating medium of a single modeled section, before a whole unit chooses its primary source. */
+export function heatingSectionType(sec: PartSection): Sourced<HvacHeatingType> | undefined {
+  const roleText = `${sec.role} ${sec.name}`.toLowerCase();
+  if (!/heat|furnace|burner|strip/.test(roleText)) return undefined;
+  const medium = heatingFromMedium(textOf(sec.params?.medium) || textOf(sec.params?.heating_type));
+  const label = /\bsection\b/i.test(sec.name || "") ? sec.name : `${sec.name || sec.role} section`;
+  if (medium) return { value: medium, from: `${label} medium` };
+  const named = heatingFromWords(roleText);
+  if (named) return { value: named, from: label };
+  return undefined;
+}
+
 /**
  * The heating type the product data states, or undefined. Never inferred
  * from a placement mark: "PTAC-1" says nothing about the heat.
@@ -259,13 +271,8 @@ export function readHeatingType(input: HvacProductDataInput): Sourced<HvacHeatin
   const typed = textOf(paramValue(input.def, input.values, HVAC_RATING_PARAMS.heatingType) ?? input.values[HVAC_RATING_PARAMS.heatingType]);
   if ((HVAC_HEATING_TYPES as readonly string[]).includes(typed)) return { value: typed as HvacHeatingType, from: "heating_type parameter" };
   for (const sec of input.sections) {
-    const roleText = `${sec.role} ${sec.name}`.toLowerCase();
-    if (!/heat|furnace|burner|strip/.test(roleText)) continue;
-    const medium = heatingFromMedium(textOf(sec.params?.medium) || textOf(sec.params?.heating_type));
-    const label = /\bsection\b/i.test(sec.name || "") ? sec.name : `${sec.name || sec.role} section`;
-    if (medium) return { value: medium, from: `${label} medium` };
-    const named = heatingFromWords(roleText);
-    if (named) return { value: named, from: label };
+    const section = heatingSectionType(sec);
+    if (section) return section;
   }
   for (const c of input.def.connectors) {
     const sys = String(c.systemKind ?? "").toLowerCase();

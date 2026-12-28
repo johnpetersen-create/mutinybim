@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { typingInField } from '../input/typing-in-field'
+import { finishShortcut, listenForChords } from '../input/shortcut-chords'
 
 /** How long after R the second key still counts (ms), as for Create similar's C then S. */
 export const ROOM_CHORD_MS = 1200
@@ -12,6 +12,8 @@ export type RoomChord = 'room_from_walls' | 'find_from_walls'
 /** Tracks R then W / R then F. `press` returns the chord a key completes; any other key in between breaks it. */
 export class RoomChordTracker {
   private armedAt: number | null = null
+
+  reset(): void { this.armedAt = null }
 
   press(key: string, now: number): RoomChord | null {
     const k = key.toLowerCase()
@@ -38,16 +40,13 @@ export function useRoomChords(opts: { readonly active: boolean; readonly run: (c
     latest.current = opts
   })
   useEffect(() => {
-    const chords = new RoomChordTracker()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typingInField(e.target) || !latest.current.active) return
-      const done = chords.press(e.key, e.timeStamp)
+    const chord = new RoomChordTracker()
+    return listenForChords(e => {
+      if (!latest.current.active) return chord.reset()
+      const done = chord.press(e.key, e.timeStamp)
       if (!done) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
+      finishShortcut(e)
       latest.current.run(done)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    }, () => chord.reset())
   }, [])
 }

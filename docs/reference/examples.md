@@ -3138,6 +3138,53 @@ export default defineScript({
 });
 ```
 
+## EnergyPlus annual comfort chart
+
+Charts the percentage of the year each room spends above a temperature. A full-year thermal.runEnergyPlus with writeback refreshes the saved results. A design day leaves them alone.
+
+Run it: `npm run example -- annual-comfort-chart`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/annual-comfort-chart.ts`](../../packages/bim-script/examples/annual-comfort-chart.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Share of a year above 76°F in two rooms. Run on a blank model or in Showcase.
+ * After placing the chart, request a full year with thermal.runEnergyPlus in a
+ * separate script and set writeback to true. The graph reads the saved results.
+ */
+import { building, charts, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Placed an annual room temperature chart." },
+  run(ctx) {
+    const spaces = ctx.model.ofKind("space").slice(0, 2);
+    const level = spaces[0]?.levelId ?? ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const rooms = spaces.length
+      ? spaces.map(s => ({ id: s.id, label: s.number + " " + s.name }))
+      : ["Studio", "Office"].map((label, i) => ({
+          label,
+          id: building.space(ctx, { level, number: String(101 + i), name: label,
+            outline: [[0, 0], [20, 0], [20, 20], [0, 20]].map(([x = 0, y = 0]) => ({ x: units.ft(i * 22 + x), y: units.ft(y) })),
+          }),
+        }));
+    const view = charts.create(ctx, {
+      name: "Time above 76°F",
+      // Illustrative percentages only. Supply measured or prior results for a real sheet.
+      data: { source: "thermal.annual_comfort", params: {
+        rooms: rooms.map((r, i) => ({ ...r, initialPercent: i === 0 ? 12 : 7 })), limitF: 76,
+      } },
+      layers: [{ mark: "bar", fields: { x: "room", y: "time" }, values: true }],
+      y: { label: "Year", unit: "%", min: 0, max: 100 },
+    });
+    const sheet = documents.sheet(ctx, { number: "AN-901", name: "Annual temperatures" });
+    documents.place(ctx, sheet, view, { x: units.mm(200), y: units.mm(160) });
+    ctx.report("Annual comfort", charts.values(ctx, view));
+  },
+});
+```
+
 ## Charts that follow the model
 
 Four rooms on two levels, a room schedule, a stacked bar chart of room area by level that reads the schedule (charts.create with charts.schedule), and a cooling load line with a capacity reference typed with charts.table, which prints TYPED VALUES. Places all three on G-101 and reads the drawn values back with charts.values.
@@ -5336,6 +5383,57 @@ export default defineScript({
       { levelId: "mezz", role: "mezzanine", slabIds: ["mezz-slab"], roomIds: [] },
       { levelId: "setback", role: "setback", slabIds: ["setback-slab"], roomIds: [] },
     ] }));
+  },
+});
+```
+
+## Check room coverage on slabs of any outline
+
+Reads unclaimed and overlapping room area on three sample slabs: an L-shaped slab less its stair opening (62 m² net, 4 m² unclaimed, 8 m² claimed twice, the notch room off the slab), a slab with a diagonal edge (92 m², 16 m² unclaimed, 2 m² claimed twice) and a slab sloped 3 in 4 (50 m² in plan, 62.5 m² on its face). With showcase on it reads the saved Level 2 slab, its openings and the four Level 2 spaces on G-468, without editing.
+
+Run it: `npm run example -- floor-room-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/floor-room-coverage.ts`](../../packages/bim-script/examples/floor-room-coverage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Which part of a slab no room claims, and where rooms overlap, on slabs that are not boxes:
+// an L-shaped slab with a stair opening, a slab with a diagonal edge and a sloped slab.
+// Set showcase to true to read the saved Level 2 slab, its openings and the four Level 2 spaces on G-468 without editing.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ring = (points: readonly (readonly [number, number])[]) => points.map(([x, y]) => ({ x: units.mm(x), y: units.mm(y) }));
+const rect = (x0: number, x1: number, y0: number, y1: number) => ring([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", label: "Read the Showcase Level 2 slab without edits", default: false } },
+  run(ctx, { showcase }) {
+    ctx.label("Check room coverage on slabs of any outline");
+    if (showcase) {
+      ctx.report("Level 2 slab, its openings and four spaces", building.floorRoomCoverage(ctx, "slab-l2-main", ["sp-201", "sp-202", "sp-203", "sp-204"]));
+      return;
+    }
+    ctx.note({ publicNote: "Build three sample slabs and their rooms, then read each slab's room coverage." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const t = units.mm(200);
+    // 64 m² L-shaped slab less a 2 m² stair opening. The notch room sits off the slab.
+    const lSlab = building.floor(ctx, { level, thickness: t, points: ring([[0, 0], [10000, 0], [10000, 4000], [6000, 4000], [6000, 8000], [0, 8000]]),
+      holes: [rect(1000, 3000, 5000, 6000)] });
+    const office = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000, 0, 8000) });
+    const studio = building.room(ctx, { level, name: "Studio", number: "102", outline: rect(4000, 9000, 0, 4000) });
+    const notch = building.room(ctx, { level, name: "Terrace", number: "103", outline: rect(7000, 9000, 5000, 7000) });
+    ctx.report("L-shaped slab with a stair opening", building.floorRoomCoverage(ctx, lSlab, [office, studio, notch]));
+
+    // 92 m² slab with one diagonal edge. The bay is cut by it; the corner room is a triangle.
+    const diagonal = building.floor(ctx, { level, thickness: t, points: ring([[20000, 0], [30000, 0], [30000, 6000], [26000, 10000], [20000, 10000]]) });
+    const corner = building.room(ctx, { level, name: "Corner", number: "104", outline: ring([[20000, 0], [30000, 0], [20000, 10000]]) });
+    const bay = building.room(ctx, { level, name: "Bay", number: "105", outline: rect(24000, 30000, 4000, 10000) });
+    ctx.report("Slab with a diagonal edge", building.floorRoomCoverage(ctx, diagonal, [corner, bay]));
+
+    // 50 m² in plan, rising 3 in 4: every area is 1.25 times larger on the slab face.
+    const ramp = building.floor(ctx, { level, thickness: t, points: rect(40000, 50000, 0, 5000), slope: { directionDeg: 0, pitch: 0.75 } });
+    const landing = building.room(ctx, { level, name: "Ramp room", number: "106", outline: rect(40000, 46000, 0, 5000) });
+    ctx.report("Sloped slab", building.floorRoomCoverage(ctx, ramp, [landing]));
   },
 });
 ```
@@ -13639,6 +13737,88 @@ export default defineScript({
 });
 ```
 
+## Replay a changing-articulation yard vehicle beside two posts
+
+G-473 depicts the declared chassis rectangles and alternate posts. Independently checks a clear route and an interior rear-body strike even though both parked ends clear. Reports the actual checked prefix and contact, with separate steady turning requirement. Changes nothing.
+
+Run it: `npm run example -- check-articulated-yard --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/check-articulated-yard.ts`](../../packages/bim-script/examples/check-articulated-yard.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** G-473: caller-declared rectangles, not inferred model clearance. */
+import { checks, defineScript, type ArticulatedYardInput } from "@permitzip/bim-script";
+
+const chassis = {
+  frontMm: 600, rearMm: 900, front: [140, 950, -150, 150], rear: [-1160, -160, -155, 155],
+  limitMrad: 600, maxDiameterMm: 6000, budget: 256,
+  legs: [
+    { ms: 1500, mrad: [0, 600, 600], mmPerSec: [350, 900, 750] },
+    { ms: 2000, mrad: [600, 600, 600], mmPerSec: [750, 800, 650] },
+    { ms: 1500, mrad: [600, 50, -350], mmPerSec: [650, 450, 0] },
+    { ms: 1000, mrad: [-350, -200, 0], mmPerSec: [0, -600, -450] },
+  ], posts: [],
+} satisfies ArticulatedYardInput;
+export const ARTICULATED_YARD_CASES = [
+  { label: "Left: remote bollard", input: { ...chassis, posts: [{ id: "remote", rect: [-820, -780, 580, 620] }] } },
+  { label: "Right: rear sweep bollard", input: { ...chassis, posts: [{ id: "strike", rect: [-700, -660, -220, -180] }] } },
+] as const satisfies readonly { label: string; input: ArticulatedYardInput }[];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Replay changing articulation in the declared yard." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    for (const { label, input } of ARTICULATED_YARD_CASES) {
+      const { witness } = await checks.articulatedYard(input);
+      const { check } = await checks.articulatedYard(input, { witness });
+      ctx.report(label, check);
+    }
+  },
+});
+```
+
+## Steer an articulated loader where it stands
+
+Replays the four declarations drawn on G-474. An open yard and a post just past the bumper are clear. A post in the turn is hit. A block that touches the body's side is not proven. Checks declared outlines only and changes nothing.
+
+Run it: `npm run example -- check-steer-slew`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-steer-slew.ts`](../../packages/bim-script/examples/check-steer-slew.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The declared outlines on G-474: a loader that folds at its hinge with its front axle still. No actual vehicle or site is measured. */
+import { checks, defineScript, type SteerSlewInput } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check a loader that steers where it stands." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const loader: SteerSlewInput = {
+      axleSpanMm: 500, frontBody: [0, 1600, -50, 50], rearBody: [-850, 0, -50, 50],
+      hingeLimitRad: 0.61, legs: [{ toRad: Math.PI / 6, durationS: 2 }, { toRad: 0, durationS: 2 }], obstacles: [],
+    };
+    const cases: readonly (readonly [string, SteerSlewInput])[] = [
+      ["Open yard", loader],
+      ["Post in the turn", { ...loader, obstacles: [{ id: "post", rect: [954.316, 974.316, 254.754, 274.754] }] }],
+      // The block's side lies exactly on the body's side.
+      ["Block against the side", { ...loader, legs: [{ toRad: 0, durationS: 2 }], obstacles: [{ id: "block", rect: [980, 1010, 50, 70] }] }],
+      // 1.25 mm clear at the closest corner.
+      ["Plate past the bumper", {
+        axleSpanMm: 500, frontBody: [0, 1000, -50, 50], rearBody: [-500, 0, -10, 10],
+        hingeLimitRad: 0.2, legs: [{ toRad: 0.1, durationS: 1 }], obstacles: [{ id: "plate", rect: [503.12695378575745, 504, -100, 100] }],
+      }],
+    ];
+    for (const [name, input] of cases) {
+      const { witness } = await checks.steerSlew(input);
+      const { check } = await checks.steerSlew(input, { witness });
+      ctx.report(name, check.ok ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
 ## Check a spring return and its crank pin
 
 On G-454, compare two proposed spring-return mechanisms for a lever. Reports the difference between a closed slot and one too short to hold its pin. Changes nothing.
@@ -13771,6 +13951,41 @@ export default defineScript({
       const { witness } = await checks.loadedHandover(input);
       const { check } = await checks.loadedHandover(input, { witness });
       ctx.report("Forks engage at " + start + " s", check.accepted ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+## Check how far a trailer folds when it backs up
+
+Replays the three declarations charted on G-477. Pulling forward stays within the limit. Backing up 12 m passes it, and pulling forward again doesn't undo that. Starting exactly at the limit is not proven. Checks the hitch angle only, not what the trailer sweeps, and changes nothing.
+
+Run it: `npm run example -- check-trailer-hitch`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-trailer-hitch.ts`](../../packages/bim-script/examples/check-trailer-hitch.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The declared paths on G-477: how far a centered trailer folds at its hitch. The angle only, not what the trailer sweeps. */
+import { checks, defineScript, type TrailerHitchInput } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check how far a trailer folds at its hitch." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const forward: TrailerHitchInput = {
+      trailerAxleDistanceM: 8, initialAngleRad: [0.1, 0.1], limitRad: 0.3,
+      segments: [{ signedLengthM: 10, curvaturePerM: 0 }],
+    };
+    const cases: readonly (readonly [string, TrailerHitchInput])[] = [
+      ["Pull forward", forward],
+      ["Back up, then pull forward", { ...forward, segments: [{ signedLengthM: -12, curvaturePerM: 0 }, { signedLengthM: 12, curvaturePerM: 0 }] }],
+      ["Start at the limit", { ...forward, initialAngleRad: [0.3, 0.3] }],
+    ];
+    for (const [name, input] of cases) {
+      const { witness } = await checks.trailerHitch(input);
+      const { check } = await checks.trailerHitch(input, { witness });
+      ctx.report(name, check.status === "accepted" ? check.verdict : check.reason);
     }
   },
 });
@@ -18760,6 +18975,124 @@ export default defineScript({
 });
 ```
 
+## Where the latest changes landed, beside clashes and open questions
+
+Reads what changed between the saved versions named Issue 1 and Issue 2 with cost.versionDelta and passes it to checks.riskReport as changes: each changed element counted once in its room, else its level, beside the open clashes and questions there. Draws a plan for each affected level using current room outlines. If the saved versions cannot be read, explains why and draws a separate three-room sample with its own revision. Counts side by side, no score.
+
+Run it: `npm run example -- design-risk-changes`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/design-risk-changes.ts`](../../packages/bim-script/examples/design-risk-changes.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Where the latest changes landed, beside the design risk (#2282, with the
+ * version change of #2274).
+ *
+ * Save a version named "Issue 1" in the Versions panel, make the revision,
+ * then save "Issue 2". This script reads what changed between them with
+ * `cost.versionDelta` and passes it to `checks.riskReport` as `changes`: each
+ * changed element is counted once in the room it stands in, else on its
+ * level, beside the open clashes and questions there. No score: a room that
+ * took changes and holds findings is the reader's first look.
+ *
+ * Saved comparisons draw one plan per affected level, using current room
+ * geometry. Only the no-versions example builds sample rooms and findings.
+ * Check the reported version names before using any results.
+ *
+ * Run locally with `npm run example -- design-risk-changes`.
+ */
+import { building, checks, cost, defineScript, documents, drafting, routes, units, type RiskBucket, type RiskReportSpec } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const X0 = 1000;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(y) });
+const square = (x: number, y: number) => [at(x, y), at(x + 20, y), at(x + 20, y + 20), at(x, y + 20)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["room", "space", "question", "run_segment", "run_fitting", "mep_system"], versionDelta: { from: "Issue 1", to: "Issue 2" } },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Show where the latest changes landed, beside clashes and open questions");
+    ctx.note({ publicNote: "Counted the latest changes by room beside the open clashes and questions there, and boxed the rooms that changed on a plan." });
+    let changes: RiskReportSpec["changes"];
+    let sampleLevel: string | undefined;
+    try {
+      changes = cost.versionDelta(ctx, { from: "Issue 1", to: "Issue 2" });
+    } catch (err) {
+      ctx.report("Saved versions", { read: false, reason: err instanceof Error ? err.message : String(err) });
+      const level = building.level(ctx, { id: "risk-changes-level", name: "Risk changes level", elevation: ft(420) });
+      const rooms = {
+        plant: building.room(ctx, { level, number: "C-1", name: "Plant", outline: square(0, 0) }),
+        store: building.room(ctx, { level, number: "C-2", name: "Store", outline: square(20, 0) }),
+        office: building.room(ctx, { level, number: "C-3", name: "Office", outline: square(40, 0) }),
+      };
+      const size = routes.rect(units.in(20), units.in(12));
+      const cross = (tag: string, x: number, y: number) => {
+        const supply = routes.along(ctx, { level, domain: "duct", size, system: { id: `risk-changes-supply-${tag}`, kind: "supply_air", name: `Supply ${tag}` }, height: ft(9), points: [at(x - 4, y), at(x + 4, y)] });
+        const ret = routes.along(ctx, { level, domain: "duct", size, system: { id: `risk-changes-return-${tag}`, kind: "return_air", name: `Return ${tag}` }, height: ft(9), points: [at(x, y - 4), at(x, y + 4)] });
+        return [supply.segment(1), ret.segment(1)];
+      };
+      const [plantDuct] = cross("a", 6, 6);
+      const revision = [...cross("b", 14, 14), ...cross("c", 30, 32), rooms.office];
+      documents.addQuestion(ctx, { text: "Can the supply duct drop 6 in. in the plant room?", askOf: "Mechanical", elementIds: plantDuct ? [plantDuct] : [] });
+      // A question's pin is plain millimetres.
+      documents.addQuestion(ctx, { text: "Is the store ceiling at 9 ft?", askOf: "Architect", point: { levelId: level, position: { x: (X0 + 30) * 304.8, y: 10 * 304.8 } } });
+      sampleLevel = level;
+      changes = { label: "This sample's revision", elementIds: revision };
+    }
+    const risk = checks.riskReport(ctx, { ...(sampleLevel ? { levels: [sampleLevel] } : {}), clashes: { types: ["hard"] }, changes });
+    ctx.report("Findings and changes by room", {
+      changes: risk.changes,
+      omittedBuckets: risk.omittedBuckets,
+      buckets: risk.buckets.map((b) => ({ where: b.roomNumber ? `${b.roomNumber} ${b.roomName}` : `${b.levelName} (no room)`, findings: b.total, changed: b.changed ?? 0, changedIds: b.changedIds ?? [] })),
+    });
+
+    // Keep the sample sheet separate. Live comparisons use the current level and
+    // footprint of each changed room, including spaces made of several rooms.
+    const boxed: string[] = [];
+    const locations = risk.changeLocations ?? [];
+    const groups = new Map<string, (typeof locations)[number][]>();
+    const unboxed: string[] = [];
+    for (const bucket of locations) {
+      if (!bucket.changedBoundsMm) {
+        unboxed.push(bucket.key);
+        continue;
+      }
+      const group = groups.get(bucket.levelId) ?? [];
+      group.push(bucket);
+      groups.set(bucket.levelId, group);
+    }
+    for (const [level, group] of groups) {
+      const bounds = group.flatMap(b => b.changedBoundsMm ? [b.changedBoundsMm] : []);
+      const from = { x: mm(Math.min(...bounds.map(b => b.minX)) - 1200), y: mm(Math.min(...bounds.map(b => b.minY)) - 1200) };
+      const to = { x: mm(Math.max(...bounds.map(b => b.maxX)) + 1200), y: mm(Math.max(...bounds.map(b => b.maxY)) + 1200) };
+      const crop = sampleLevel ? { from: at(-4, -4), to: at(64, 40) } : { from, to };
+      const plan = documents.planView(ctx, { level, name: `${group[0]?.levelName ?? level} - where changes landed`, scale: 96, crop });
+      for (const bucket of group) {
+        const box = bucket.changedBoundsMm;
+        if (!box) continue;
+        drafting.rect(ctx, { view: plan, corner: { x: mm(box.minX), y: mm(box.minY) }, opposite: { x: mm(box.maxX), y: mm(box.maxY) }, pattern: "dashed", weight: "heavy" });
+        boxed.push(bucket.roomNumber || bucket.roomId || bucket.key);
+      }
+      if (!sampleLevel) {
+        ctx.report("Changes plan", { plan, level, rooms: group.map(b => b.roomId) });
+        continue;
+      }
+      const sheet = documents.sheet(ctx, { number: "G-998", name: "DESIGN RISK AND WHERE CHANGES LANDED (SAMPLE)", discipline: "general" });
+      documents.place(ctx, sheet, plan, { x: mm(200), y: mm(130) });
+      const row = (b: RiskBucket) => `${b.roomNumber ? `${b.roomNumber} ${b.roomName}` : `${b.levelName} (no room)`}: ${b.total} findings, ${b.changed ?? 0} changed`;
+      drafting.note(ctx, {
+        view: sheet, at: { x: mm(30), y: mm(220) }, width: mm(300),
+        text: [`FINDINGS AND CHANGES BY ROOM (${(risk.changes?.label ?? "").toUpperCase()}), MOST FINDINGS FIRST`, ...risk.buckets.map(row), "Heavy dashed box: a room that took a change. Counts side by side, not a score."].join("\n"),
+      });
+    }
+    if (unboxed.length) ctx.report("Changed locations without a room outline", unboxed);
+    ctx.report("Rooms boxed as changed", boxed);
+    if (risk.omittedBuckets) ctx.report("Additional locations outside the report limit", risk.omittedBuckets);
+  },
+});
+```
+
 ## Trace a clash to its RFI and the determination answering it
 
 A supply duct through a steel beam between two columns, an RFI on both linked to the clash, and a determination answering it. Reads the clash's standing, the RFI it links to and the determination with checks.findingLedger, then everything the RFI reached with documents.decisionReach.
@@ -18832,6 +19165,54 @@ export default defineScript({
     })));
     const reach = documents.decisionReach(ctx, { questionId: "TRACE-RFI-1" });
     ctx.report("What the RFI reached", { elements: reach.elements, findings: reach.findings.map((f) => f.findingId), determinations: reach.determinations.map((d) => d.label), sheets: reach.sheets.map((s) => s.sheetNumber) });
+  },
+});
+```
+
+## Compare the design record with the as-built, gate to gate
+
+Reads two existing gates without freezing a stage or changing the project. Compares the design record and as-built on Showcase G-963, or the first and last gates in another model. Reports the quantity changes and the live block definition.
+
+Run it: `npm run example -- gate-compare`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/gate-compare.ts`](../../packages/bim-script/examples/gate-compare.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare two existing frozen gates without editing the project (#2261).
+ *
+ * On Showcase, G-963 compares the site office as drawn and as built.
+ * Elsewhere this report compares the first and last frozen gates. It needs
+ * at least two. No stage is frozen or advanced, no sheet is added and the
+ * lineage on each gate is a recorded label. It does not create a project copy.
+ *
+ * Run it with npm run example -- gate-compare or on Showcase.
+ */
+import { cost, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Compare two frozen gates");
+    const gates = cost.gates(ctx);
+    ctx.report("Gates", gates.map((g) => ({ id: g.id, label: g.label, stage: g.stageId, copy: g.lineageId, frozenAt: g.frozenAt, frozenBy: g.frozenBy, intact: g.intact })));
+    const design = gates.find((g) => g.id === "gate-g963-design-record");
+    const built = gates.find((g) => g.id === "gate-g963-as-built");
+    const from = design && built ? design : gates[0];
+    const to = design && built ? built : gates[gates.length - 1];
+    if (!from || !to || from.id === to.id) {
+      ctx.report("Gate comparison", "Open a project with two frozen gates or use Showcase sheet G-963.");
+      return;
+    }
+    const ids = { from: from.id, to: to.id };
+    const cmp = cost.compareGates(ctx, ids);
+    ctx.report("Gate comparison", {
+      from: cmp.from.label, to: cmp.to.label, sameCopy: cmp.sameLineage,
+      lines: cmp.lines.map((l) => ({ group: l.label, measure: l.measure, before: l.before, after: l.after, change: l.delta, unit: l.unit })),
+    });
+    // A live block stores just the IDs. Report its definition without placing it.
+    ctx.report("Live block", cost.gateComparisonBlock(ids));
   },
 });
 ```
@@ -20232,6 +20613,40 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied observations only", blocked);
+  },
+});
+```
+
+## Move a beam with a mounted sensor
+
+A sensor follows a straight beam in plan. Moving the sensor alone leaves the beam fixed.
+
+Run it: `npm run example -- beam-sensor`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/beam-sensor.ts`](../../packages/bim-script/examples/beam-sensor.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Move a sample beam and a sensor independently. See the monitoring target on Showcase S-202. */
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "part", "part_type", "element_type"] },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const beam = building.beam(ctx, { level, from: at(80000, 0), to: at(81000, 0), width: mm(100), depth: mm(200) });
+    const sensor = parts.part("Motion sensor", { type: "Beam mount", category: "electrical_device" });
+    sensor.box({ length: mm(50), width: mm(50), height: mm(30) });
+    const probe = equipment.place(ctx, {
+      level, type: "sample.beam-sensor", definition: sensor.build(), at: at(80100, 0), height: mm(0),
+      onBeam: { beam, station: mm(100), followXY: true },
+    });
+    building.moveMembers(ctx, beam, at(0, 50));
+    building.moveMembers(ctx, probe.id, at(0, 10));
+    ctx.report("Beam and sensor", { beam, sensor: probe.id });
+    ctx.note({ publicNote: "Translate the sample beam 50 mm, then adjust the sensor alone by 10 mm." });
   },
 });
 ```
@@ -22418,6 +22833,107 @@ export default defineScript({
     documents.placeCalcBlock(ctx, sheet, "architecture.furniture_list", { x: mm(182), y: mm(20) }, {
       title: "FURNITURE CHECK", options: { spaceIds: space, expected: expected.map((l) => `${l.mark} = ${l.quantity} = ${l.product}`).join("; ") },
     });
+  },
+});
+```
+
+## Check a submittal log against the design: what has a submittal, what doesn't, what is still open
+
+Two fan coils, a pump and an exhaust fan, and a submittal with two revisions. The read finds the exhaust fan with no submittal, a resent fan coil pending again, a sent-back fan coil the resubmittal dropped, and an item naming a deleted type.
+
+Run it: `npm run example -- submittal-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/submittal-coverage.ts`](../../packages/bim-script/examples/submittal-coverage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check a submittal log against the design: which products have a
+ * submittal, which don't, and which items are still open.
+ *
+ * The script places two fan coil units, a pump and an exhaust fan, each of
+ * its own type. A contractor's first submittal (revision 1) offers both fan
+ * coils and the pump. The reviewer approves fan coil 1 and the pump as noted,
+ * and sends fan coil 2 back. Revision 2 supersedes it but resends only fan
+ * coil 1, so fan coil 2 is dropped. Revision 2 also offers a duct heater
+ * whose type is then deleted, so that item names nothing in the model.
+ *
+ * documents.submittalCoverage reads it from a stated scope (the three
+ * equipment types and one requirement key): the exhaust fan has no submittal,
+ * fan coil 1 is pending again on revision 2 (it never inherits the earlier
+ * approval), the pump keeps its approval because nobody resent it, and fan
+ * coil 2 shows up as dropped. It reads only and never sets a review state.
+ * Sheet M-154 shows the same read for the data hall's mechanical equipment.
+ *
+ * Products, revisions and reviews are illustrative only.
+ *
+ * Run: npm run example -- submittal-coverage
+ */
+import { building, defineScript, documents, equipment, parts, units, type SubmittalCoverage } from "@permitzip/bim-script";
+
+// Clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: units.mm(760_000 + x), y: units.mm(640_000 + y) });
+const brief = (c: SubmittalCoverage) => ({
+  totals: c.totals,
+  notSubmitted: c.notSubmitted.map((e) => e.label),
+  notInDesign: c.notInDesign.map((n) => n.words),
+  notReviewed: c.notReviewed.map((n) => `${n.label} (revision ${n.revision})`),
+  droppedOnResubmittal: c.droppedOnResubmittal.map((d) => `${d.label}: ${d.lastState} on revision ${d.fromRevision}, missing from revision ${d.toRevision}`),
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: which equipment has a submittal, which doesn't, and which items are open or dropped on a resubmittal." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const box = (name: string, type: string) => {
+      const p = parts.part(name, { category: "mechanical_equipment", type });
+      p.box({ length: units.mm(900), width: units.mm(600), height: units.mm(500) });
+      return p.build();
+    };
+    const fcuType = ctx.id("example-fan-coil");
+    const pumpType = ctx.id("example-pump");
+    const fanType = ctx.id("example-exhaust-fan");
+    const heaterType = ctx.id("example-duct-heater");
+    ctx.edit({ type: "save_part_types", types: [
+      { typeId: fcuType, definition: box("Fan coil unit", "Horizontal, illustrative") },
+      { typeId: pumpType, definition: box("Circulating pump", "Inline, illustrative") },
+      { typeId: fanType, definition: box("Exhaust fan", "Roof, illustrative") },
+      { typeId: heaterType, definition: box("Duct heater", "Electric, illustrative") },
+    ] });
+    const fcu1 = equipment.place(ctx, { level, type: fcuType, at: at(0, 0), mark: "FCU-1" });
+    const fcu2 = equipment.place(ctx, { level, type: fcuType, at: at(3000, 0), mark: "FCU-2" });
+    equipment.place(ctx, { level, type: pumpType, at: at(6000, 0), mark: "P-1" });
+    equipment.place(ctx, { level, type: fanType, at: at(9000, 0), mark: "EF-1" });
+
+    // Revision 1: both fan coils and the pump.
+    const rev1 = documents.addSubmittal(ctx, {
+      id: ctx.id("sub-23-01-r1"), title: "SUB 23-01 Fan coils and pump", revision: "1", typeIds: [fcuType, pumpType], requirementRefs: ["CSI 23 82 19"],
+      items: [
+        { id: "fcu-1", label: "Fan coil FCU-1", offeredFor: { elementIds: [fcu1.id] } },
+        { id: "fcu-2", label: "Fan coil FCU-2", offeredFor: { elementIds: [fcu2.id] } },
+        { id: "pump", label: "Pump P-1", offeredFor: { typeIds: [pumpType] } },
+      ],
+    });
+    ctx.edit({ type: "review_submittal", submittalId: rev1, itemId: "fcu-1", state: "approved" });
+    ctx.edit({ type: "review_submittal", submittalId: rev1, itemId: "fcu-2", state: "revise_and_resubmit", notes: "Coil rows don't match the schedule." });
+    ctx.edit({ type: "review_submittal", submittalId: rev1, itemId: "pump", state: "approved_as_noted" });
+
+    // Revision 2 resends fan coil 1 only, and adds a duct heater.
+    const rev2 = documents.addSubmittal(ctx, {
+      id: ctx.id("sub-23-01-r2"), title: "SUB 23-01 Fan coils and pump", revision: "2", typeIds: [fcuType], requirementRefs: ["CSI 23 82 19"],
+      items: [
+        { id: "fcu-1", label: "Fan coil FCU-1, new coil", offeredFor: { elementIds: [fcu1.id] } },
+        { id: "heater", label: "Duct heater DH-1", offeredFor: { typeIds: [heaterType] } },
+      ],
+    });
+    documents.linkRecords(ctx, rev2, { target: { kind: "submittal", id: rev1 }, relation: "supersedes", note: "Revision 2 of SUB 23-01" });
+    // The duct heater leaves the design; the submittal item still names it.
+    ctx.edit({ type: "delete_elements", ids: [heaterType], policy: "disconnect" });
+
+    const coverage = documents.submittalCoverage(ctx, { scope: { typeIds: [fcuType, pumpType, fanType], requirementRefs: ["CSI 23 82 19"] } });
+    ctx.report("Submittal coverage", brief(coverage));
+    ctx.report("Rows", coverage.entries.map((e) => ({ item: e.label, covered: e.covered, approved: e.approved, states: e.submittals.map((n) => `${n.state} (rev ${n.revision})`) })));
   },
 });
 ```
@@ -24718,6 +25234,127 @@ export default defineScript({
             touches: o.interfaces.filter((g) => g.state !== "unchanged").map((g) => `${g.label}: ${g.state}`), reviewRoles: o.reviewRoles }
         : { id: o.id, title: o.title, notCompared: o.reason }),
     });
+  },
+});
+```
+
+## Draw one saved design option on a draft review sheet
+
+Draws a live Level 1 plan, south elevation, 3D view and reviewed-room schedule on a draft sheet. Set reads.stageAt.at to the saved version name or id. The note records the source at creation and names the save only when the branch still matches it. All sheets follow later edits. After saving again, update the version and choose a new sheet number. Issues, approves and merges nothing.
+
+Run it: `npm run example -- option-review-sheet`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/option-review-sheet.ts`](../../packages/bim-script/examples/option-review-sheet.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * One saved design option on a draft review sheet (#2353): a plan, the south
+ * elevation, a 3D view and an areas schedule of the option, with a draft note
+ * that ties the sheet to the option's saved version.
+ *
+ * Run it on the option's own branch, right after you save the option in the
+ * Versions panel. Put that saved version's exact name or id in reads.stageAt.at
+ * and the reviewed Level 1 room ids in reads.stageAt.ids. For the next save,
+ * update that one version value and choose a new sheet number. The views on
+ * every sheet stay live. The note records only the source at creation.
+ * `branches.current` says which branch and revision the script reads.
+ * `schedule.stageAt` resolves that version through the same Versions panel read,
+ * on this branch only: a version saved on Main or another branch is refused.
+ * The note ties the sheet to the save only when the branch is still at the
+ * saved revision, so what the sheet draws is what was saved. Otherwise, on
+ * Main, or on a host without saved versions, the sheet is still drawn and
+ * the note says, in words, why it is not tied. Nothing is issued, approved,
+ * merged or published. Branches edited by someone else between two saves
+ * are not checked yet.
+ *
+ * `compare-to-base` lists what each option changed against its base. Showcase
+ * G-979 shows this sheet for the model as it stands.
+ *
+ * Run it: npm run example -- option-review-sheet --showcase
+ */
+import { branches, defineScript, documents, drafting, schedule, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const paper = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  // The host reads these literal values before the script runs.
+  reads: {
+    all: true,
+    stageAt: { ids: ["sp-101", "sp-102", "sp-103", "sp-104"], at: ["West layout for review"] },
+  },
+  notes: { publicNote: "Drew live views on a draft review sheet and recorded the source revision at creation." },
+  parameters: {
+    number: { type: "text", label: "Sheet number", default: "G-983", maxLength: 20 },
+  },
+  run(ctx, { number }) {
+    const review = this.reads?.stageAt;
+    const version = review?.at[0];
+    if (!review || version === undefined) throw new Error("Set the saved version and room ids in reads.stageAt.");
+    const branch = branches.current(ctx);
+    const revision = branch?.revision ?? ctx.model.revision;
+    let tie: { readonly tied: true; readonly name: string; readonly versionId: string } | { readonly tied: false; readonly why: string };
+    if (!branch) {
+      tie = { tied: false, why: "This run reads Main, not an option branch." };
+    } else {
+      try {
+        const saved = schedule.stageAt(ctx, { at: version });
+        if (!saved.versionId) {
+          tie = { tied: false, why: `Revision ${saved.revision} has no saved version. Save the option and redraw.` };
+        } else if (saved.revision !== revision) {
+          tie = { tied: false, why: `The branch is at revision ${revision}, but "${version}" was saved at revision ${saved.revision}. Save the option again and redraw.` };
+        } else {
+          tie = { tied: true, name: saved.name ?? saved.versionId, versionId: saved.versionId };
+        }
+      } catch (err) {
+        tie = { tied: false, why: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    const level = ctx.model.levels().find(({ id, name }) => id === "L1" || name === "Level 1");
+    if (!level) {
+      ctx.report("Option sheet not drawn", "This model has no Level 1. Change the reviewed level and the room ids in the script.");
+      return;
+    }
+    const label = branch ? branch.name : "Main";
+    const prefix = `${number} r${revision}`;
+    // The rooms are what is reviewed: their labels stay; tags, part marks and run labels are left off.
+    const plan = documents.planView(ctx, {
+      level: level.id, discipline: "architecture", name: `${prefix} ${level.name}`, scale: 48, crop: { from: at(-6, -5), to: at(62, 34) },
+      hideDeviceMarks: true, showClearanceLabels: false, hideDrafting: ["callouts", "part_marks", "run_labels", "explicit_tags"],
+    });
+    const south = documents.elevationView(ctx, { discipline: "architecture", name: `${prefix} South`, referencingView: plan, markOnSourceOnly: true, from: at(-6, -8), to: at(62, -8), depth: ft(45), scale: 96, crop: { from: at(0, -1), to: at(68, 31) } });
+    // A section drawing can project into a parallel elevation with its own fixed dimensions.
+    // Leave those drawings on their source views. The review elevation shows the live model.
+    const drawings = documents.underlays(ctx).filter((u) => u.hostKind === "view_plane").map((u) => u.id);
+    if (drawings.length) documents.setView(ctx, south, { hideElements: drawings });
+    const rooms = ctx.model.ofKind("space").filter(({ id, levelId }) => levelId === level.id && review.ids.includes(id));
+    // Fitted to the reviewed rooms; a model without them shows all of itself.
+    const model = documents.view3d(ctx, { name: `${prefix} 3D`, lookFrom: "south_east", projection: "orthographic", ...(rooms.length ? { fitElements: rooms.map(({ id }) => id) } : {}), showCropBox: false });
+    documents.setView(ctx, model, { discipline: "architecture", visualStyle: "hidden_line" });
+    // Only the reviewed rooms, by their numbers in this model. With none here, every room on the reviewed level.
+    const numbers = rooms.flatMap(({ number }) => (number ? [number] : []));
+    const areas = documents.schedule(ctx, {
+      name: `${prefix} Areas`, classes: ["gen.space"], levels: [level.name], columns: ["number", "name", "level", "area"], sort: ["number"], totals: true,
+      ...(numbers.length ? { filters: [{ path: "number", op: "in" as const, value: numbers }] } : {}),
+    });
+
+    const sheet = documents.sheet(ctx, { number, name: "DESIGN OPTION REVIEW (DRAFT)" });
+    documents.place(ctx, sheet, plan, paper(240, 160));
+    documents.place(ctx, sheet, south, paper(240, 455));
+    documents.place(ctx, sheet, model, paper(640, 150), 96);
+    documents.place(ctx, sheet, areas, paper(640, 300));
+    drafting.note(ctx, {
+      view: sheet, at: paper(470, 390), width: mm(300),
+      text: tie.tied
+        ? `DRAFT FOR OPTION REVIEW. Not issued or approved.\nLIVE VIEWS change with the branch. The revision below records only the source at creation.\nDrawn from ${label} at revision ${revision}, saved as "${tie.name}" (${tie.versionId}). Redraw on a new sheet after the next save.`
+        : `DRAFT, NOT TIED TO A SAVED OPTION. Not issued or approved.\n${tie.why}\nLIVE VIEWS change with the model. Drawn from ${label} at revision ${revision}. Do not pass it on as an option review.`,
+    });
+
+    ctx.report("Option sheet", { sheet: number, branch: label, revision, ...(tie.tied ? { savedVersion: tie.versionId, savedName: tie.name } : { notTied: tie.why }) });
+    ctx.report("Areas", documents.scheduleRows(ctx, areas).rows.map(({ display }) => display));
+    ctx.label(tie.tied ? `Option ${label} on draft review sheet ${number}, tied to its saved version` : `Draft review sheet ${number}, not tied to a saved option`);
   },
 });
 ```
@@ -31192,7 +31829,7 @@ export default defineScript({
     // This does not change the saved line or assign an engineering design limit.
     if (ctx.model.find("fl-c107-b")) {
       const vehicle = {
-        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, wheelbaseFt: 18,
+        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, trackWidthFt: 6.5, wheelbaseFt: 18,
         frontOverhangFt: 5, rearOverhangFt: 5, maxSteerAngleDeg: 33,
       };
       const result = civil.sweptPath(ctx, { vehicle, featureLineId: "fl-c107-b", terrain: ramp });
@@ -31200,10 +31837,29 @@ export default defineScript({
       const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
       // Identify the supplied vehicle here. The public CalcRun exposes values and issues.
       ctx.report("C-107 route B · custom yard truck", {
-        vehicleId: vehicle.id, vehicleSource: "custom", surfaceId: ramp.surfaceId,
+        vehicleId: vehicle.id, vehicleSource: "custom", trackWidthFt: vehicle.trackWidthFt, surfaceId: ramp.surfaceId,
         maxGradePct: ramp.maxGradePct, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
+      });
+    }
+
+    // Keep identical body and route; only wheel centres differ at the shoulder.
+    if (ctx.model.find("fl-c108-cross")) {
+      const vehicle = {
+        id: "cross-truck", name: "Synthetic SU-30 geometry", widthFt: 8, wheelbaseFt: 20,
+        frontOverhangFt: 4, rearOverhangFt: 6, maxSteerAngleDeg: 31.5,
+      };
+      const terrain = { surfaceId: "gs-c108-cross", maxCrossSlopePct: 3 };
+      const compare = (spec: typeof vehicle & { trackWidthFt?: number }) => {
+        const result = civil.sweptPath(ctx, { vehicle: spec, featureLineId: "fl-c108-cross", terrain });
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+        return { status: value("status"), firstConflictMm: value("terrain_first_conflict_mm") };
+      };
+      ctx.report("C-108 shoulder · measured wheel spacing", {
+        assumed: compare(vehicle),
+        measured: compare({ ...vehicle, trackWidthFt: 1800 / 304.8 }),
       });
     }
 
@@ -31978,6 +32634,102 @@ export default defineScript({
       throw new Error("The synthetic site checks no longer match their expressly authored criteria: " + JSON.stringify(receipt.rows));
     }
     ctx.report("Pinned synthetic site review", receipt);
+  },
+});
+```
+
+## Ground along a pipe, drawn as a profile
+
+Imports a sloped TIN with a 2 m strip missing and lays an 8" sanitary pipe under it. Reads ground, crown and invert at 1 m stations with civil.utilityGroundProfile, then draws a profile view whose ground line breaks at the gap and whose data band prints NO GROUND there.
+
+Run it: `npm run example -- utility-ground-profile`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/utility-ground-profile.ts`](../../packages/bim-script/examples/utility-ground-profile.ts).
+
+```ts
+/**
+ * Ground above a sanitary pipe, read from the terrain: a sloped TIN with a 2 m strip
+ * missing, one 8" PVC pipe under it, and the ground, crown and invert at 1 m stations.
+ * The stations then draw a profile view: the ground line breaks where the surface has
+ * no face, and the data band prints "NO GROUND" there. All geometry is synthetic.
+ *
+ * Run: npm run example -- utility-ground-profile
+ */
+import { building, civil, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const m = units.m;
+// LandXML points are northing, easting, elevation. Two patches, east 0-4 m and 6-10 m: no faces in between.
+const TIN = `<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces>
+  <Surface name="Sample Ground"><Definition surfType="TIN"><Pnts>
+    <P id="1">0 0 5.0</P><P id="2">2 0 5.0</P><P id="3">2 4 5.4</P><P id="4">0 4 5.4</P>
+    <P id="5">0 6 5.6</P><P id="6">2 6 5.6</P><P id="7">2 10 6.0</P><P id="8">0 10 6.0</P>
+  </Pnts><Faces><F>1 2 3</F><F>1 3 4</F><F>5 6 7</F><F>5 7 8</F></Faces></Definition></Surface>
+</Surfaces></LandXML>`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Ground along a sanitary pipe");
+    ctx.note({ publicNote: "Build a sample terrain with a gap and a sanitary pipe under it, then draw the pipe's profile from ground sampled at stations." });
+    const level = building.level(ctx, { name: "Profile datum", elevation: m(0) });
+    civil.importLandXml(ctx, { landXml: TIN, level, roles: { "Sample Ground": "existing" } });
+    const run = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"),
+      system: { id: "sample-sanitary", kind: "sanitary", name: "Sample sanitary" },
+      height: m(3.5), slope: { rise: m(0.02), per: m(1) }, flow: "with_points",
+      points: [{ x: m(0.5), y: m(1) }, { x: m(9.5), y: m(1) }],
+    });
+    const pipeId = run.segment(1);
+
+    const read = civil.utilityGroundProfile(ctx, { surface: "gs-sample-ground", segments: [pipeId], spacing: m(1) });
+    const pipe = read.segments[0];
+    if (pipe?.state !== "read") throw new Error(`The pipe was not read: ${pipe?.state === "not_read" ? pipe.message : "missing"}`);
+
+    // One ground series per stretch with ground: a gap starts a new piece, so the line never bridges it.
+    const pieces: { station: number; elevation: number }[][] = [];
+    let current: { station: number; elevation: number }[] = [];
+    for (const s of pipe.samples) {
+      if (s.breakBefore || s.groundMm === null) {
+        if (current.length > 1) pieces.push(current);
+        current = [];
+      }
+      if (s.groundMm !== null) current.push({ station: s.stationMm, elevation: s.groundMm });
+    }
+    if (current.length > 1) pieces.push(current);
+    const first = pipe.samples[0];
+    const last = pipe.samples[pipe.samples.length - 1];
+    if (!first || !last) throw new Error("No stations.");
+
+    const view = documents.profileView(ctx, {
+      name: "Sample sanitary under the ground",
+      horizontalScale: 50, verticalScale: 10,
+      startStation: units.mm(0), endStation: units.mm(pipe.lengthMm),
+      minElevation: m(3), maxElevation: m(6.5),
+      stationMajorStep: m(1), elevationMajorStep: m(0.5), stationStyle: "metric",
+      series: pieces.map((points, i) => ({
+        id: `ground-${i + 1}`, label: "GROUND (SAMPLED)",
+        points: points.map((p) => ({ station: units.mm(p.station), elevation: units.mm(p.elevation) })),
+      })),
+      runs: [{
+        id: "sample-sanitary-run", label: "NPS 8 PVC",
+        startStation: units.mm(first.stationMm), startInvert: units.mm(first.invertMm),
+        endStation: units.mm(last.stationMm), endInvert: units.mm(last.invertMm),
+        diameter: units.mm(pipe.outerDiameterMm), slopeLabel: "2.00%",
+      }],
+      bands: [{
+        label: "GROUND",
+        values: pipe.samples.map((s) => ({ station: units.mm(s.stationMm), ...(s.groundMm === null ? { text: "NO GROUND" } : { elevation: units.mm(s.groundMm) }) })),
+      }],
+    });
+
+    ctx.report("Ground along the pipe", {
+      view,
+      pipe: pipeId,
+      invertBasis: pipe.invertBasis,
+      coverage: pipe.coverage,
+      groundPieces: pieces.length,
+      note: read.note,
+    });
   },
 });
 ```
@@ -38703,6 +39455,51 @@ export default defineScript({
     const view = documents.formSchedule(ctx, { kind: "fp_minimum_demand", element: system.id });
     const sheet = documents.sheet(ctx, { number: "FP-901", name: "Outlet minimum sample", discipline: "fire_protection" });
     documents.place(ctx, sheet, view, { x: units.mm(400), y: units.mm(290) });
+  },
+});
+```
+
+## Connected wet sprinkler tree
+
+Connects two rated sprinklers through a hosted tee and reports synthetic flow, entry pressure and the governing outlet with plumbing.wetTree. See Showcase FP-602. Tee losses omitted.
+
+Run it: `npm run example -- fp-wet-tree`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fp-wet-tree.ts`](../../packages/bim-script/examples/fp-wet-tree.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Build a connected synthetic wet tree and read its current working snapshot. */
+import { building, defineScript, parts, plumbing, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name:"Level 1", elevation:units.mm(0) });
+    const system = {id:"ex-fp-tree",name:"Synthetic wet tree",kind:"fire_protection_wet"} as const;
+    const pipe = {type:"route_run",levelId,domain:"pipe",system,elevationMm:2500,
+      size:{shape:"pipe",nominalMm:25.4,material:"black_steel",spec:"sch40"}} as const;
+    const x = 301000, y = 269000;
+    ctx.edit({...pipe,idPrefix:"wet-main",points:[{x,y},{x:x+5000,y}]});
+    ctx.edit({...pipe,idPrefix:"wet-arm",points:[{x:x+3000,y},{x:x+3000,y:y+2000}],
+      from:{kind:"run_branch",segmentId:"wet-main-s1"}});
+    ctx.edit({type:"set_system_design",systemId:system.id,design:{pipe:{hazenC:120,frictionMethod:"hazen_williams"}}});
+    for (const arm of [false,true]) {
+      const id = arm ? "wet-B" : "wet-A";
+      const head = parts.part("Synthetic sprinkler",{category:"pipe_accessory",type:id});
+      head.cylinder({diameter:units.mm(40),height:units.mm(50)});
+      head.connectorAt({id:"inlet",label:"Inlet",domain:"pipe",systemKind:system.kind,shape:"round",diameter:units.in(1),
+        at:[units.mm(0),units.mm(0),units.mm(50)],facing:arm ? [0,-1,0] : [-1,0,0],flowDirection:"in",role:"load"});
+      const partType = parts.fpDeviceType(head.build(),"sprinkler",
+        units.of("k_factor",5.6,"gpm/psi^0.5"),units.of("pressure",arm ? 10 : 7,"psi"));
+      ctx.edit({type:"place_part",partId:id,typeId:id+"-type",mark:id,partType,levelId,
+        position:arm ? {x:x+3000,y:y+2000} : {x:x+5000,y},offsetMm:2450,discipline:"fire_protection"});
+      ctx.edit({type:"connect_runs",a:{elementId:arm ? "wet-arm-s1" : "wet-main-s1",port:"end"},b:{elementId:id,port:"inlet"}});
+    }
+    const result = plumbing.wetTree(ctx,system.id);
+    ctx.report("Wet tree", {totalGpm:result.totalGpm,entryPsi:result.entryPsi,
+      governing:result.audit.criticalPaths.map(h=>h.headId),receipt:result.receipt});
+    ctx.note({publicNote:"Synthetic working snapshot. Tee losses omitted. No supply or compliance assessment."});
   },
 });
 ```
@@ -45727,6 +46524,43 @@ export default defineScript({
 });
 ```
 
+## Move a wall next to a door
+
+Move the print room's west wall 150 mm. The south wall follows at the corner, and door D106 on A-101 stays where it is.
+
+Run it: `npm run example -- move-wall-beside-door --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/move-wall-beside-door.ts`](../../packages/bim-script/examples/move-wall-beside-door.ts).
+
+```ts
+/** On disposable Showcase, move the print room's west wall and compare door D106 on A-101 before and after. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const wall = ctx.model.find("w-l1-print-w");
+    const door = ctx.model.find("d-106");
+    if (wall?.kind !== "wall" || door?.kind !== "opening") {
+      ctx.report("Move", "Open Showcase with the print room and its door D106.");
+      return;
+    }
+    ctx.note({ publicNote: "Widen the print room to the west and confirm its door stays in place." });
+    // The south wall's start follows the corner, so the door is measured from there again.
+    building.moveWall(ctx, wall.id, { x: units.mm(-150), y: units.mm(0) });
+    const next = ctx.model.find(door.id);
+    if (next?.kind !== "opening" || next.position.x !== door.position.x || next.position.y !== door.position.y) {
+      throw Error("D106 did not stay in place in the print room's south wall.");
+    }
+    ctx.report("D106 on A-101", {
+      fromCornerMm: [door.offset, next.offset],
+      positionsMm: [door.position, next.position],
+    });
+    ctx.label("Widen the print room 150 mm while keeping D106 in place");
+  },
+});
+```
+
 ## Wall sleeve and floor openings
 
 Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.
@@ -47090,8 +47924,9 @@ Run it: `npm run example -- ifc-kept --showcase`, or paste it to an assistant co
  * `ifc.keptSets` lists them; `ifc.keptValue` reads one by set and name.
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
- * and the sizes in its property sets too. On an empty model
- * the wall isn't there, so the script reports that and stops. Makes no edits.
+ * and the sizes in its property sets too. Renaming its level, or
+ * changing its group, phase or construction stage, is no edit of it.
+ * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 

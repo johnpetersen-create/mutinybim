@@ -26,7 +26,7 @@ import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { HUNG_PANELS_IDS } from "../src/seed/showcase-hung-panels";
-import { activeClassRegistry, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord, discoverBuildingGeometry, readSurfacePonding } from "@permitzip/bim-pack-civil";
@@ -988,6 +988,45 @@ describe("createShowcaseDemoModel", () => {
     expect(validateModel(slice, "visible-slice")).toEqual([]);
   });
 
+  it("resizes the selected plan symbol without changing its solid, shared definition or other placements", () => {
+    const part = model.elements["showcase-hinge-stop"];
+    const plan = model.elements["view-hinge-stop"];
+    if (part?.kind !== "part" || plan?.kind !== "view") throw new Error("Missing plan fixture");
+    const type = model.elements[part.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing part definition");
+    const def = type.definition;
+    const axes = planSymbolResize(model, plan, part, 12);
+    expect(axes).toMatchObject({ width: { name: "symbol_width", mm: 600 }, depth: { name: "symbol_depth", mm: 300 } });
+    const plot = (state: typeof model) => sceneToSvg(buildViewScene(state, plan.id).scene);
+    const before = plot(model);
+    expect(before).toContain("HD-1 Stop");
+    const siblings = ["other-a", "other-b", "other-c", "other-d"].map(id => ({ ...part, id: asElementId(id), mark: id }));
+    const elements = { ...model.elements };
+    for (const sibling of siblings) elements[sibling.id] = sibling;
+    const changed = withUpgradePolicy(() => true, () => executeCommand({ ...model, elements }, {
+      type: "set_parameters", scope: "instance", id: part.id, values: { symbol_width: 400, symbol_depth: 200 },
+    }));
+    if (!changed.ok) throw new Error(changed.error.message);
+    const updated = changed.model.elements[part.id];
+    if (updated?.kind !== "part") throw new Error("Missing edited part");
+    expect(resolveSymbol(def, updated.values)[0]).toMatchObject({ size: { x: 400, y: 200 } });
+    expect(resolveGeometry(def, updated.values)).toEqual(resolveGeometry(def, part.values));
+    expect(plot(changed.model)).not.toBe(plot({ ...model, elements }));
+    expect(updated.position).toEqual(part.position);
+    expect(changed.model.elements[type.id]).toEqual(type);
+    for (const sibling of siblings) expect(changed.model.elements[sibling.id]).toEqual(sibling);
+
+    const eligible = (definition: typeof def) =>
+      planSymbolResize({ ...model, elements: { ...model.elements, [type.id]: { ...type, definition } } }, plan, part, 12);
+    expect(eligible({ ...def, instanceParams: [] })).toBeNull();
+    expect(eligible({ ...def, instanceParams: def.instanceParams.map(p => ({ ...p, formula: "200" })) })).toBeNull();
+    expect(eligible({ ...def, geometry: [{ kind: "box", center: [0, 0, 0], size: [{ param: "symbol_width" }, 300, 600] }] })).toBeNull();
+    expect(eligible({
+      ...def, instanceParams: [...def.instanceParams, { name: "body", label: "Body", kind: "length", formula: "symbol_depth * 2" }],
+      geometry: [{ kind: "box", center: [0, 0, 0], size: [200, { param: "body" }, 600] }],
+    })).toBeNull();
+  });
+
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
     expect(model.modelId).toBe("showcase-test");
     expect(validateModel(model)).toEqual([]);
@@ -1671,6 +1710,7 @@ describe("createShowcaseDemoModel", () => {
       "C-133",
       "C-301",
       "C-302",
+      "C-303",
       "E-001",
       "E-101",
       "E-102",
@@ -1691,6 +1731,7 @@ describe("createShowcaseDemoModel", () => {
       "E-208",
       "E-209",
       "FP-601",
+      "FP-602",
       "G-011",
       "G-012",
       "G-019",
@@ -1741,7 +1782,11 @@ describe("createShowcaseDemoModel", () => {
       "G-465",
       "G-466",
       "G-467",
+      "G-468",
       "G-469",
+      "G-473",
+      "G-474",
+      "G-477",
       "G-700",
       "G-704",
       "G-705",
@@ -1793,15 +1838,18 @@ describe("createShowcaseDemoModel", () => {
       "G-942",
       "G-945",
       "G-946",
+      "G-947",
       "G-950",
       "G-955",
       "G-957",
       "G-962",
+      "G-963",
       "G-965",
       "G-970",
       "G-975",
       "G-977",
       "G-978",
+      "G-979",
       "G-980",
       "G-982",
       "G-985",
@@ -1813,6 +1861,7 @@ describe("createShowcaseDemoModel", () => {
       "M-101",
       "M-152",
       "M-153",
+      "M-154",
       "M-201",
       "M-202",
       "M-203",
@@ -2040,6 +2089,11 @@ describe("createShowcaseDemoModel", () => {
         const labels = scene.primitives.flatMap(p => p.kind === "text" ? [p.text] : []);
         expect(labels).toEqual(expect.arrayContaining(["FP601-1", "14.82", "Unrated", "N/A"]));
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+      } else if (sh.number === "FP-602") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["FP602-A", "14.82", "FP602-B", "17.71", "35.418 gpm at 14.356 psi", "Tee losses omitted", "No supply or compliance assessment"])
+          expect(plan).toContain(label);
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "G-059") {
         const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const mark of ["LOAD-01", "D-01", "B-01", "G-01"]) expect(plan).toContain(mark);
@@ -2249,6 +2303,10 @@ describe("createShowcaseDemoModel", () => {
         // One opening from its inputs to the flat steel. showcase-hollow-metal.test.ts holds the drawings to the numbers.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["THROAT 128", "BLANK 295.75", "CUT LIST, ONE HM-1 FRAME", "Hinge jamb", "10 mm deeper"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-474") {
+        // bim-script's steer-slew-check test replays these answers.
+        const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CLEAR", "BLOCKED", "NOT PROVEN", "The whole way", "21.3° on turn 1", "PLATE PAST THE BUMPER"]) expect(svg).toContain(text);
       } else if (sh.number === "G-463") {
         const walk = model.elements["view-g463-winter-walk"];
         expect(walk).toMatchObject({ kind: "view", props: { atmosphere: { fog: { visibilityMm: 270_000, sky: true } } } });
@@ -2259,6 +2317,11 @@ describe("createShowcaseDemoModel", () => {
         // A grouped schedule row with one locked marker. showcase-grouped-row-locks.test.ts edits the row and undoes it.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["GROUPED ROW EDIT WITH A LOCKED ITEM", "ZONE MARKERS (ONE ROW)", "ZONE MARKERS (EACH ITEM)", "ZM-2"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-473") {
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["DECLARED PLANAR START POSES", "Left: remote bollard", "check-articulated-yard"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g473-articulated-yard")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-467") {
         // A supplier's CSV pasted into a schedule. showcase-csv-fill.test.ts checks what each line wrote.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
@@ -2268,6 +2331,10 @@ describe("createShowcaseDemoModel", () => {
         // Built in and Demolished in reviewed on the Group assignment review walls and Level 1; phase-field-review.test.ts covers each status.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
         for (const text of ["BULK PHASE REVIEW", "1 OF 4 WOULD CHANGE", "ALREADY SET", "LOCKED", "PHASE ORDER", "NO PHASE", "Not applied."]) expect(svg).toContain(text);
+      } else if (sh.number === "G-477") {
+        // bim-script's trailer-hitch-check test replays these answers.
+        const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["WITHIN", "OUTSIDE", "NOT PROVEN", "25.34°", "DECLARED LIMIT 0.3 RAD"]) expect(svg).toContain(text);
       } else if (sh.number === "G-461") {
         // What each wall gives whoever looks into it. bim-script's look-inside test asks the same walls.
         const svg = sceneToSvg(scene);
@@ -2749,6 +2816,10 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["2A, two bedrooms", "52.7", "Not calculated", "Not supported"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-m408-basis")).toBe(true);
+      } else if (sh.number === "M-154") {
+        // One note: the coverage read for the data hall's mechanical equipment (showcase-submittal-coverage-m154.test.ts).
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("1 not submitted");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-m154-submittal-coverage")).toBe(true);
       } else if (sh.number === "E-153") {
         // One live schedule: the bill of materials, with two long-lead rows (showcase-bill-of-materials.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
@@ -2858,9 +2929,17 @@ describe("createShowcaseDemoModel", () => {
         // A small plan of two round ducts, a beam and a supply duct, and two live readings (showcase-round-clearance.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(40);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-468") {
+        // The Level 2 slab plan and the coverage read as a note (showcase-floor-coverage.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(40);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-962") {
         // A small plan of one duct and beam and three live log blocks (showcase-finding-trace.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-963") {
+        // A small site office plan and the live gate comparison block (showcase-gate-compare.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(40);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "C-112") {
         const svg = sceneToSvg(scene);
@@ -2913,6 +2992,13 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("not surveyed");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "C-303") {
+        // One profile drawn from sampled ground stations, the gap marked, and a note (showcase-pipe-ground.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(150);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["NO GROUND", "GROUND (SAMPLED)", "INVERT"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-pipe-ground")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-119") {
         // One elevation of four vents, each labeled where it ends, and what the check says (showcase-vent-open-ends.test.ts).
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
@@ -2930,6 +3016,12 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(60);
         for (const text of ["FIRE EVIDENCE BY ASSEMBLY", "W-R1", "unverified"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g942-engineering-handoffs")).toBe(true);
+      } else if (sh.number === "G-947") {
+        // One small plan of G-940's rooms, each boxed where Issue 2 changed it and labeled with both counts (risk-report-showcase.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["3 FINDINGS", "2 CHANGED", "NO FINDINGS", "1 CHANGED"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g947-risk-changes")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);

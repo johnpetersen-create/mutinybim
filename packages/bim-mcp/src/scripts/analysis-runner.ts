@@ -7,6 +7,8 @@ import {
   thermalLoadBasisOf,
   StagedUnitRefusal,
   stagedUnitCommands,
+  annualChartCommands,
+  comfortCommands,
   unitAirStatesCommands,
   ventilationCommands,
   resolveAnnualStarterWeather,
@@ -200,7 +202,9 @@ function readHvacOptions(obj: Readonly<Record<string, unknown>> | undefined): Hv
     typeof rec.scheduleLibrary === "object" && rec.scheduleLibrary !== null && !Array.isArray(rec.scheduleLibrary)
       ? (rec.scheduleLibrary as HvacTopologyOptions["scheduleLibrary"])
       : undefined;
+  const doasControls = rec.doasControls as HvacTopologyOptions["doasControls"];
   const resolved: HvacTopologyOptions = {
+    ...(doasControls !== undefined ? { doasControls } : {}),
     ...(mode !== undefined ? { mode } : {}),
     ...(curveLibrary !== undefined ? { curveLibrary } : {}),
     ...(scheduleLibrary !== undefined ? { scheduleLibrary } : {}),
@@ -435,7 +439,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
       let writebackCommands: Command[] = [];
       let saveProblem: string | undefined;
       try {
-        writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt }), ...ventilationCommands(model, solved, { ranAt }), ...stagedUnitCommands(model, solved, { ranAt })];
+        writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt }), ...ventilationCommands(model, solved, { ranAt }), ...stagedUnitCommands(model, solved, { ranAt }), ...comfortCommands(model, solved, { ranAt }), ...annualChartCommands(model, solved, { ranAt })];
       } catch (error) {
         if (!(error instanceof StagedUnitRefusal)) throw error;
         saveProblem = error.problems.join(" ");
@@ -507,6 +511,8 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(solved.stagedUnits ? { stagedUnits: { ...solved.stagedUnits, units: solved.stagedUnits.units.map(({ hours: _hours, ...unit }) => unit) } } : {}),
         // What each room held against bare air, and where each number is from.
         ...(solved.roomCapacitance ? { roomCapacitance: solved.roomCapacitance } : {}),
+        ...(solved.annualCharts ? { annualChartViews: solved.annualCharts.map(c => c.viewId) } : {}),
+        ...(solved.annualComfort ? { annualComfort: solved.annualComfort } : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
         ...(saveProblem ? { writebackError: saveProblem } : {}),

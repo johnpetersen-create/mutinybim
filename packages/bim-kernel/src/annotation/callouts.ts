@@ -642,6 +642,7 @@ function planReferenceTest(model: Pick<ModelState, "elements">, rawPlanView: Vie
     if (v.deleted || (v.viewType !== "section" && v.viewType !== "elevation")) return false;
     const cut = v.props?.section;
     if (!cut) return false;
+    if (cut.markOnSourceOnly && cut.referencingViewId !== planView.id) return false;
     if (!sameViewFloor(floorOf(planView), floorOf(v))) return false;
     // Discipline reference filtering: a vertical view can scope which plan disciplines show its callout,
     // and a plan can scope which vertical view disciplines it displays.

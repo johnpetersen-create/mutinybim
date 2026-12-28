@@ -27,7 +27,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   civil: `
     buildGradingSurface detentionRouting earthwork escTakeoff exportLandXml featureLine gradingDiagnostics hec22Hgl importLandXml
     importLandXmlPipeNetworks inletCapacity landscapeCompliance placeInletChart sanitaryHydraulics setZoningRequirements
-    siteCompliance siteConstraints siteStatistics siteZone spotElevation stormHydraulics stormNetwork sweptPath
+    siteCompliance siteConstraints siteStatistics siteZone spotElevation stormHydraulics stormNetwork
     terrainWallContact timeOfConcentration`,
   controls: `
     addPoints link pointsList setPoint starterPoints`,

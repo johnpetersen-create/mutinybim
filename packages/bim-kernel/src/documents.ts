@@ -291,6 +291,8 @@ export interface SectionCut {
   readonly splitGap?: boolean;
   /** Optional explicit source plan view id this section/elevation references back to (overrides automatic sheet lookup). */
   readonly referencingViewId?: string;
+  /** Show the mark only on its named source plan. Other visibility rules still apply. */
+  readonly markOnSourceOnly?: boolean;
   /** Optional discipline ids of plans on which this section/elevation mark should appear, a parent covering its children (absent, empty or `"all"`: all matching-level plans). */
   readonly showInDisciplines?: readonly string[];
 }

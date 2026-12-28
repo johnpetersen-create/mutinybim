@@ -1,7 +1,9 @@
 import { isNotChecked, type Finding } from "@permitzip/bim-lint";
 import {
   elementsOfKind,
+  isLiveElement,
   levelOf,
+  planBoxOf,
   planUnionAreaMm2,
   pointInOutline,
   questionsWithStatus,
@@ -27,6 +29,11 @@ import {
  *    element it names that is on a level;
  * 3. else the level it names;
  * 4. else it is unlocated.
+ *
+ * With `changes` (the elements that changed between two saved versions, or
+ * any list), each changed element is put in a bucket the same way, by the
+ * room or space it stands in, else its level, beside the findings there. A
+ * bucket may hold changes and no findings.
  */
 
 export const RISK_BUCKETS = ["room", "level"] as const;
@@ -46,6 +53,8 @@ export interface RiskBucket {
   /** The room or space, in room buckets. A level bucket in a room report holds what is on the level but in no room. */
   readonly roomId?: string;
   readonly roomName?: string;
+  /** Current plan bounds of a changed room or space, in model millimetres. */
+  readonly changedBoundsMm?: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly roomNumber?: string;
   /** Floor area in the report's units (sf or m²): the room's outline, or the union of the selected rooms and spaces on the level. Null when there is none to measure. */
   readonly area: number | null;
@@ -61,6 +70,51 @@ export interface RiskBucket {
   readonly elementCount: number;
   /** The findings' ids (at most 20; `total` counts them all). */
   readonly findingIds: readonly string[];
+  /** With `changes`: how many of the changed elements stand here. A bucket may hold changes and no findings. */
+  readonly changed?: number;
+  /** With `changes`: the changed elements here (at most 20; `changed` counts them all). */
+  readonly changedIds?: readonly string[];
+}
+
+/**
+ * Elements that changed (between two saved versions, or any list), to see
+ * where they landed beside the findings. Each is located like a finding's
+ * element: the room or space it is in, else its level.
+ */
+export interface RiskChangeInput {
+  /** What changed, in words: "Issue 1 to Issue 2". */
+  readonly label: string;
+  readonly elementIds: readonly string[];
+  /** Number of edited records. Editing one type may change quantities on many instances. */
+  readonly changedCount?: number;
+  /**
+   * The model read is the whole model (default true). When false, an id not in it is `notRead`
+   * (a kind the script didn't read, or removed since), never `removed`.
+   */
+  readonly completeRead?: boolean;
+}
+
+/** Where the changed elements landed (`RiskReport.changes`). */
+export interface RiskChanges {
+  readonly label: string;
+  /** Distinct contributors to measured quantities, or the supplied element IDs. */
+  readonly given: number;
+  /** Total edited records supplied by the caller, independent of the contributor count. */
+  readonly changedCount?: number;
+  /** Put in a bucket. */
+  readonly located: number;
+  /** In the model, but in no room and on no level (a sheet, a view). */
+  readonly unlocated: number;
+  /** Not in the model now: removed since, or never in it. Only told on a complete read. */
+  readonly removed: number;
+  /** Not in what the script read: a kind it didn't read, or removed since. Read the whole model (`reads.all`) to tell them apart. */
+  readonly notRead: number;
+  /** Left out by the `levels` or `rooms` filter. */
+  readonly outside: number;
+  /** At most 20 each. */
+  readonly unlocatedIds: readonly string[];
+  readonly removedIds: readonly string[];
+  readonly notReadIds: readonly string[];
 }
 
 export interface RiskReport {
@@ -73,6 +127,8 @@ export interface RiskReport {
   readonly totals: Readonly<Record<string, number>>;
   /** Most findings first; ties by level then room name. A sort, not a score. */
   readonly buckets: readonly RiskBucket[];
+  /** All locations with changes, including those below the ranked summary cutoff. Level-only changes have no room box. */
+  readonly changeLocations?: readonly Pick<RiskBucket, "key" | "levelId" | "levelName" | "roomId" | "roomNumber" | "changedBoundsMm">[];
   readonly omittedBuckets: number;
   /** Findings with no point, no located element and no level. */
   readonly unlocated: { readonly total: number; readonly counts: Readonly<Record<string, number>>; readonly findingIds: readonly string[] };
@@ -84,6 +140,8 @@ export interface RiskReport {
   readonly repeated: number;
   /** Lint findings that say a rule could not check something: not problems, so not counted. */
   readonly notChecked: number;
+  /** With `changes`: where the changed elements landed. Each bucket then has `changed` and `changedIds`. */
+  readonly changes?: RiskChanges;
 }
 
 export interface RiskFindingInput {
@@ -100,6 +158,8 @@ export interface RiskReportOptions {
   readonly units?: UnitSystem;
   /** At most this many buckets (default 20, at most 200). */
   readonly maxBuckets?: number;
+  /** Elements that changed: each bucket counts the ones that stand in it, beside its findings. */
+  readonly changes?: RiskChangeInput;
 }
 
 const MAX_IDS = 20;
@@ -192,7 +252,7 @@ export function evaluateRiskReport(
     let onLevel: Level | null = null;
     for (const id of ids) {
       const el = elements[id];
-      if (!el) continue;
+      if (!isLiveElement(el)) continue;
       const room = el.kind === "room" || el.kind === "space" ? el : roomOf(elements, el);
       const level = el.kind === "level" ? el : levelOf(elements, el);
       if (room && level) {
@@ -244,8 +304,19 @@ export function evaluateRiskReport(
   const locatedBy: Record<RiskLocatedBy, number> = { point: 0, element: 0, level: 0 };
   let outside = 0;
 
-  interface Acc { key: string; level: Level; room?: RoomLike; counts: Record<string, number>; categories: Record<string, number>; total: number; elements: Set<string>; findingIds: string[] }
+  interface Acc { key: string; level: Level; room?: RoomLike; counts: Record<string, number>; categories: Record<string, number>; total: number; elements: Set<string>; findingIds: string[]; changed: string[] }
   const accs = new Map<string, Acc>();
+  const isOutside = (level: Level, room: RoomLike | undefined) => (levelFilter !== null && !levelFilter.has(level.id)) || (roomFilter !== null && !(room && roomFilter.has(room.id)));
+  const accOf = (level: Level, room: RoomLike | undefined): Acc => {
+    const inRoom = bucketKind === "room" && room;
+    const key = inRoom ? `room:${room.id}` : `level:${level.id}`;
+    let acc = accs.get(key);
+    if (!acc) {
+      acc = { key, level, ...(inRoom ? { room } : {}), counts: zero(), categories: {}, total: 0, elements: new Set(), findingIds: [], changed: [] };
+      accs.set(key, acc);
+    }
+    return acc;
+  };
   for (const item of items) {
     const { level, room, by } = item.where;
     if (!level) {
@@ -256,21 +327,51 @@ export function evaluateRiskReport(
       if (unlocated.findingIds.length < MAX_IDS) unlocated.findingIds.push(item.id);
       continue;
     }
-    if ((levelFilter && !levelFilter.has(level.id)) || (roomFilter && !(room && roomFilter.has(room.id)))) { outside++; continue; }
+    if (isOutside(level, room)) { outside++; continue; }
     totals[item.source] = (totals[item.source] ?? 0) + 1;
     if (by) locatedBy[by]++;
-    const inRoom = bucketKind === "room" && room;
-    const key = inRoom ? `room:${room.id}` : `level:${level.id}`;
-    let acc = accs.get(key);
-    if (!acc) {
-      acc = { key, level, ...(inRoom ? { room } : {}), counts: zero(), categories: {}, total: 0, elements: new Set(), findingIds: [] };
-      accs.set(key, acc);
-    }
+    const acc = accOf(level, room);
     acc.counts[item.source] = (acc.counts[item.source] ?? 0) + 1;
     acc.categories[item.category] = (acc.categories[item.category] ?? 0) + 1;
     acc.total++;
     for (const id of item.elementIds) acc.elements.add(id);
     if (acc.findingIds.length < MAX_IDS) acc.findingIds.push(item.id);
+  }
+
+  // Changed elements, located like a finding's element: its room, else its level.
+  let changes: RiskChanges | undefined;
+  if (options.changes) {
+    const c = { located: 0, unlocated: 0, removed: 0, notRead: 0, outside: 0, unlocatedIds: [] as string[], removedIds: [] as string[], notReadIds: [] as string[] };
+    const complete = options.changes.completeRead !== false;
+    const ids = [...new Set(options.changes.elementIds)];
+    for (const id of ids) {
+      if (!Object.hasOwn(elements, id) || !isLiveElement(elements[id])) {
+        if (complete) {
+          c.removed++;
+          if (c.removedIds.length < MAX_IDS) c.removedIds.push(id);
+        } else {
+          c.notRead++;
+          if (c.notReadIds.length < MAX_IDS) c.notReadIds.push(id);
+        }
+        continue;
+      }
+      const where = byElements([id]);
+      if (!where?.level) {
+        if (levelFilter || roomFilter) { c.outside++; continue; }
+        c.unlocated++;
+        if (c.unlocatedIds.length < MAX_IDS) c.unlocatedIds.push(id);
+        continue;
+      }
+      if (isOutside(where.level, where.room)) { c.outside++; continue; }
+      c.located++;
+      accOf(where.level, where.room).changed.push(id);
+    }
+    const counted = options.changes.changedCount;
+    changes = {
+      label: options.changes.label, given: ids.length,
+      ...(counted !== undefined ? { changedCount: counted } : {}),
+      ...c,
+    };
   }
 
   // Filter the denominator independently of the findings. Selected rooms
@@ -297,23 +398,35 @@ export function evaluateRiskReport(
   };
   const all: RiskBucket[] = [...accs.values()].map((acc) => {
     const area = areaOf(acc);
+    const bounds = acc.changed.length && acc.room ? planBoxOf(acc.room.footprints.flatMap(f => f.outline)) : undefined;
     const density = area && area > 0
       ? Object.fromEntries([...Object.entries(acc.counts), ["total", acc.total] as const].map(([s, n]) => [s, round2((n * densityBase) / area)]))
       : null;
     const ids = [...acc.elements].sort();
     return {
+      ...(bounds && bounds.maxX > bounds.minX && bounds.maxY > bounds.minY && Object.values(bounds).every(Number.isFinite)
+        ? { changedBoundsMm: bounds } : {}),
       key: acc.key, levelId: acc.level.id, levelName: acc.level.name,
       ...(acc.room ? { roomId: acc.room.id, roomName: acc.room.name, roomNumber: acc.room.number } : {}),
       area: area === null ? null : round2(area), counts: acc.counts, categories: acc.categories, total: acc.total, density,
       elementIds: ids.slice(0, MAX_IDS), elementCount: ids.length, findingIds: acc.findingIds,
+      ...(changes ? { changed: acc.changed.length, changedIds: [...acc.changed].sort().slice(0, MAX_IDS) } : {}),
     };
   });
-  all.sort((a, b) => b.total - a.total || a.levelName.localeCompare(b.levelName) || (a.roomName ?? "").localeCompare(b.roomName ?? "") || a.key.localeCompare(b.key));
+  all.sort((a, b) => b.total - a.total || (b.changed ?? 0) - (a.changed ?? 0) || a.levelName.localeCompare(b.levelName) || (a.roomName ?? "").localeCompare(b.roomName ?? "") || a.key.localeCompare(b.key));
   const cap = Math.max(1, Math.min(MAX_BUCKETS, Math.floor(options.maxBuckets ?? DEFAULT_BUCKETS)));
   return {
     bucket: bucketKind, units, areaUnit: units === "metric" ? "m²" : "sf", densityPer: units === "metric" ? "100 m²" : "1,000 sf",
     sources, totals, buckets: all.slice(0, cap), omittedBuckets: Math.max(0, all.length - cap),
     unlocated, locatedBy, outside, repeated, notChecked,
+    ...(changes ? {
+      changes,
+      changeLocations: all.flatMap(b => (b.changed ?? 0) > 0 ? [{
+        key: b.key, levelId: b.levelId, levelName: b.levelName,
+        ...(b.roomId ? { roomId: b.roomId, roomNumber: b.roomNumber } : {}),
+        ...(b.changedBoundsMm ? { changedBoundsMm: b.changedBoundsMm } : {}),
+      }] : []),
+    } : {}),
   };
 }
 

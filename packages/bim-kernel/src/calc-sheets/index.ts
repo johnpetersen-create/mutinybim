@@ -10,3 +10,4 @@ export * from "./install-progress";
 export * from "./bid-packages";
 export * from "./stage-membership";
 export * from "./install-sequence";
+export * from "./gate-comparison";

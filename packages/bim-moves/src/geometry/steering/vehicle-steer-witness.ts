@@ -83,7 +83,8 @@ function trigPoint(x: number): V2 {
   }
 }
 function trig(t: Iv): V2 {
-  if (!(abs(t[0]) <= TRIG_LIMIT && abs(t[1]) <= TRIG_LIMIT && t[1] - t[0] <= 7)) return [UNIT, UNIT];
+  // The steering wire format uses the full range from six radians onward.
+  if (!(abs(t[0]) <= TRIG_LIMIT && abs(t[1]) <= TRIG_LIMIT && t[1] - t[0] < 6)) return [UNIT, UNIT];
   const [sl, cl] = trigPoint(t[0]), [sh, ch] = trigPoint(t[1]);
   const s = [max(-1, min(sl[0], sh[0])), min(1, max(sl[1], sh[1]))] as [number, number];
   const c = [max(-1, min(cl[0], ch[0])), min(1, max(cl[1], ch[1]))] as [number, number];
@@ -105,6 +106,9 @@ function rotate(p: V2, heading: Iv): V2 {
   return [sub(mul(p[0], c), mul(p[1], s)), add(mul(p[0], s), mul(p[1], c))];
 }
 const pointI = (p: Pt): V2 => [pt(p[0]), pt(p[1])];
+
+/** Internal independent arithmetic for continuous hinge-transition replay. */
+export const steerReplayMath = Object.freeze({ pt, add, sub, mul, div, neg, trig, rotate, apart, ZERO });
 
 
 type Rect = readonly [number, number, number, number];

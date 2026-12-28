@@ -12,6 +12,7 @@ import { INSTALL_PROGRESS_SHEET } from "./install-progress";
 import { BID_PACKAGES_SHEET } from "./bid-packages";
 import { STAGE_MEMBERSHIP_SHEET } from "./stage-membership";
 import { INSTALL_SEQUENCE_SHEET } from "./install-sequence";
+import { GATE_COMPARISON_SHEET } from "./gate-comparison";
 
 /**
  * Calculation sheet templates (contract 1.10.0, `kernel.calc_sheet` v1).
@@ -98,6 +99,7 @@ const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
   [BID_PACKAGES_SHEET.id, BID_PACKAGES_SHEET],
   [INSTALL_SEQUENCE_SHEET.id, INSTALL_SEQUENCE_SHEET],
   [STAGE_MEMBERSHIP_SHEET.id, STAGE_MEMBERSHIP_SHEET],
+  [GATE_COMPARISON_SHEET.id, GATE_COMPARISON_SHEET],
 ]);
 
 export function calcSheetTemplate(id: string): CalcSheetTemplateRow | null {

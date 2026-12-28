@@ -126,7 +126,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Calculations | 24 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
-| Chart data sources | 2 |
+| Chart data sources | 4 |
 | Clearance purposes | 1 |
 | Code provision sets | 1 |
 | Commands | 10 |
@@ -185,6 +185,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 | Disciplines | 3 |
 | Form schedules | 1 |
 | Linked model categories in plans | 1 |
+| Pack reads | 2 |
 | Service inline codes | 2 |
 | Services | 2 |
 
@@ -294,7 +295,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 4 |
 | Network adapters | 1 |
-| Pack reads | 23 |
+| Pack reads | 24 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 1 |

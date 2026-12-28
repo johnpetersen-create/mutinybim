@@ -28,6 +28,7 @@
     "@permitzip/bim-pack-architecture": "*",
     "@permitzip/bim-pack-structural": "*",
     "@permitzip/bim-pack-civil": "*",
-    "@permitzip/bim-pack-development": "*"
+    "@permitzip/bim-pack-development": "*",
+    "zod": "^4.0.0"
   }
 }

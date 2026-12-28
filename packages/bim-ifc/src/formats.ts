@@ -1,8 +1,8 @@
 import { typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
+import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, exportIfcSelection, ifcSelectionIdentityClash, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
 import type { IfcWorkScheduleReport } from "./work-schedule";
-import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, exportIfcSelection, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
 import { BCF_EXPORT_TARGET } from "./bcf";
 
@@ -70,7 +70,18 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
   extension: ".ifc",
   mediaType: "application/x-step",
   scopes: ["model", "elements"],
-  checkSelection(input) { selectedRecords(input); },
+  checkSelection(input) {
+    const records = selectedRecords(input);
+    // Generated GlobalIds come from the project, so a clash with an imported ID can be seen only once the host says
+    // which project it writes under. The writer still refuses one this missed (#2786).
+    if (!records || !input.project) return;
+    // The writer never reads a clock; no ID depends on the stamp.
+    const clash = ifcSelectionIdentityClash({ model: input.model, project: { id: input.project.id, name: "" }, timeStamp: "1970-01-01T00:00:00Z" }, records);
+    if (!clash) return;
+    throw new ExportTargetError(clash.holderId
+      ? `IFC can't write "${clash.elementId}": the GlobalId it would get, ${clash.globalId}, already belongs to "${clash.holderId}". Nothing was written.`
+      : `IFC can't write "${clash.elementId}": the whole IFC export could not assign it a GlobalId. Check the whole export report. Nothing was written.`);
+  },
   write: (input) => {
     const records = selectedRecords(input);
     const opts = {

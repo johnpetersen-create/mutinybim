@@ -233,8 +233,8 @@ export interface ImportProvenance {
    */
   readonly ifcSets?: readonly IfcKeptSetEntry[];
   /**
-   * A fingerprint of the element as it landed, taken without its provenance. The kept quantity sets describe that
-   * shape: once the element no longer matches it, they are no longer written to IFC (`keptSetsCurrent`).
+   * A fingerprint of the element as it landed, taken without its provenance, group, phases and construction stage. The kept quantity sets describe that
+   * shape: once the element no longer matches it, they are no longer written to IFC (`keptQuantitiesHold`).
    */
   readonly ifcSetsOf?: string;
   /** What the person chose at import where the file was unclear; absent when nothing was. */
@@ -412,7 +412,28 @@ export interface Wall extends ModelElementBase, ElementCore {
    * without a surface binding flattens `bodyProfile` back to `height`.
    */
   readonly bodyProfile?: readonly WallBodyPoint[];
+  /** Cuts part way through the wall. Absent: none. Read them with `wallCutsOf` (`hosting/wall-cuts.ts`), which never trusts them to fit. */
+  readonly cuts?: readonly WallCut[];
 }
+
+/** A box cut into one face of a wall, for a cabinet or a thinner wall set into it. */
+export interface WallRecess {
+  readonly id: string;
+  readonly kind: "recess";
+  /** Looking from the wall's start to its end. */
+  readonly face: "left" | "right";
+  /** Along the wall from its start, mm. */
+  readonly fromMm: number;
+  readonly toMm: number;
+  /** Above the wall's foot at the middle of the recess, as a door's sill is, mm. */
+  readonly bottomMm: number;
+  readonly topMm: number;
+  /** In from that face, mm. */
+  readonly depthMm: number;
+}
+
+/** A cut, by `kind`. A kind this version doesn't know is kept as it is and reported, never drawn. */
+export type WallCut = WallRecess | { readonly id: string; readonly kind: string & {} };
 
 /** One station of a wall's body profile, mm: distance from its start, its base and top above its level. */
 export interface WallBodyPoint {

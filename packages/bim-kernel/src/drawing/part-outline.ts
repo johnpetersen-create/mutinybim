@@ -1,4 +1,4 @@
-import { localBounds, partToWorld, type ResolvedSymbol } from "../parts";
+import { localBounds, paramValue, paramsOfDims, partToWorld, referencedParams, type Dim, type ResolvedSymbol } from "../parts";
 import { placedGeometry, placedSymbol } from "../part-placed";
 import { elementLook, elementSymbolId } from "../categories/element";
 import { resolveViewElement } from "../documents";
@@ -212,6 +212,10 @@ export function growBox(box: { minX: number; minY: number; maxX: number; maxY: n
   if (p.y > box.maxY) box.maxY = p.y;
 }
 
+function symbolAtDetail(symbol: Pick<ResolvedSymbol, "detailLevels">, detail: DetailLevel): boolean {
+  return !symbol.detailLevels || symbol.detailLevels.includes(detail);
+}
+
 /** Shared class, detail and instance lines for drawing and symbol checks. */
 function planLines(model: Pick<ModelState, "elements">, part: PartInstance, type: PartTypeElement, detail: DetailLevel) {
   const classSymbolId = elementSymbolId(model.elements, part);
@@ -227,7 +231,7 @@ function planLines(model: Pick<ModelState, "elements">, part: PartInstance, type
         : levelSymbol
       : null;
   const rawSymbols = placedSymbol(symbolSource ? { ...type, definition: { ...type.definition, symbol: symbolSource } } : type, part);
-  const filteredSymbols = rawSymbols.filter((s) => !s.detailLevels || s.detailLevels.includes(detail));
+  const filteredSymbols = rawSymbols.filter((s) => symbolAtDetail(s, detail));
   const typeDisplay = solidProgram && !classSymbol && levelSymbol === null && directSymbol.length === 0 ? "model" : type.definition.model?.planDisplay;
   return { filteredSymbols, typeDisplay };
 }
@@ -254,6 +258,57 @@ export function hasPartPlanSymbol(model: ModelState, part: PartInstance): boolea
   const type = model.elements[part.typeId];
   return part.planned === undefined && type?.kind === "part_type" &&
     DETAIL_LEVELS.some(detail => planLines(model, part, type, detail).filteredSymbols.some(drawsPlanMark));
+}
+
+/** A length that belongs only to this placement's plan rectangle, in model mm. */
+export interface SymbolSizeAxis {
+  readonly name: string;
+  readonly mm: number;
+  readonly min: number;
+  readonly max: number;
+}
+
+/** Only offer independent symbol edits. Never infer an editable dimension from
+ * a parameter label or the projected bounds of the physical body. */
+export function planSymbolResize(model: ModelState, view: ViewElement, part: PartInstance, scale: number) {
+  const type = model.elements[part.typeId];
+  if (type?.kind !== "part_type" || part.planned || part.mount) return null;
+  if (view.deleted || (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") || !Number.isFinite(scale) || scale <= 0) return null;
+  const def = type.definition;
+  const [rect] = def.symbol;
+  if (def.symbol.length !== 1 || rect?.kind !== "rect" || rect.units === "paper" || rect.when || rect.upright) return null;
+  if (rect.center[0] !== 0 || rect.center[1] !== 0) return null;
+  const axis = (d: Dim): SymbolSizeAxis | null => {
+    if (typeof d === "number" || !("param" in d) || (d.scale ?? 1) !== 1 || (d.add ?? 0) !== 0) return null;
+    const p = def.instanceParams.find(candidate => candidate.name === d.param);
+    if (p?.kind !== "length" || p.formula !== undefined) return null;
+    const mm = paramValue(def, part.values, p.name);
+    if (typeof mm !== "number" || !Number.isFinite(mm) || mm <= 0) return null;
+    const min = Math.max(0.01, p.min ?? 0);
+    const max = p.max ?? Infinity;
+    if (min >= max || mm < min || mm > max) return null;
+    return { name: p.name, mm, min, max };
+  };
+  const width = axis(rect.size[0]);
+  const depth = axis(rect.size[1]);
+  if (!width || !depth || width.name === depth.name) return null;
+  // Exclude the plan rectangle and follow formula dependencies of the remaining
+  // dimensions, including connectors, clearances, sketches and primitive solids.
+  const roots = referencedParams({ ...def, symbol: [] });
+  const physical = paramsOfDims(def, Array.from(roots, param => ({ param })));
+  if (physical.has(width.name) || physical.has(depth.name)) return null;
+
+  const plan = view === model.elements[view.id] ? resolveViewElement(model.elements, view) : view;
+  const look = elementLook(model, plan, part);
+  const detail = look.detailLevel ?? plan.props?.detailLevel ?? "medium";
+  // A model's registry symbol may supply a different rectangle at this detail.
+  if (!symbolAtDetail(rect, detail)) return null;
+  const symbolScale = plan.props?.symbolScale ?? 1;
+  const classId = elementSymbolId(model.elements, part);
+  if (classId !== null && symbolById(classId)) return null;
+  const drawn = resolvePartPlan(model, part, look.planSymbol, detail, scale, symbolScale);
+  if (drawn?.symbols.length !== 1 || drawn.symbols[0]?.kind !== "rect") return null;
+  return { width, depth, minSpan: (rect.minPaperMm ?? 0) * scale * symbolScale };
 }
 
 export function resolvePartPlan(

@@ -8,6 +8,7 @@ import type { CommandError } from "../command-core";
 import { elementClass } from "../categories/element";
 import { documentIndex } from "../commands/views";
 import { peerReads } from "../elements/feature";
+import { cutWallReason } from "../hosting/wall-cuts";
 import { resolveBoundBody, withBoundBody } from "../placement/surface-bind";
 import { localBounds, resolveGeometry } from "../parts";
 import { networkOf } from "../network";
@@ -127,6 +128,9 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
     return fail("unsupported_geometry", "Copy one placed native wall-face part at its type defaults, on the exact source wall. Hosted alterations, instance values and phased or grouped parts are not copied.", [source.id]);
   }
   if (scoped(oldWall) || scoped(newWall)) return fail("unsupported_geometry", "Choose native walls without a phase, group or linked copy.", [oldWall.id, newWall.id]);
+  // The part could sit over a recess on one storey and not on the next.
+  const recessed = [oldWall, newWall].filter((wall) => cutWallReason(model.elements, wall));
+  if (recessed.length > 0) return fail("unsupported_geometry", `This copy can't check walls with a recess or another cut (${recessed.map((wall) => wall.id).join(", ")}). Choose walls without one, or place the part on the other wall yourself.`, recessed.map((wall) => wall.id));
   const oldLine = fixedWall(model, oldWall), newLine = fixedWall(model, newWall);
   if (!oldLine || !newLine || oldLine.levelId !== source.levelId || newLine.levelId === source.levelId ||
     own(model, newLine.levelId)?.kind !== "level" || own(model, oldLine.levelId)?.kind !== "level") {

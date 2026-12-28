@@ -1,7 +1,7 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalJson } from "../canonical";
 import { elementTypeValue } from "../elements/types";
-import { OPENING_SHAPE_KEY, openingSillMm } from "../hosting/rows";
+import { OPENING_SHAPE_KEY, openingCutOf, openingSillMm } from "../hosting/rows";
 import { elementsOfKind } from "../store";
 import { landingRecord } from "./extension-origins";
 import type { BimElement, ElementId, IfcKeptProperty, IfcKeptScalar, IfcKeptSet, IfcKeptSetEntry, IfcKeptSetRef, IfcKeptValue, ImportProvenance, ModelElementBase } from "../types";
@@ -142,14 +142,18 @@ function recordOf(elements: Readonly<Record<string, BimElement>> | readonly BimE
 }
 
 /**
- * What of an opening shapes the hole it cuts in its host: its kind of opening, its place along the host, its size,
- * its sill (its own, else its type's, else the default) and its shape. Not its mark, fire rating or other values:
- * those don't change the host's net area or volume. Its place in plan (`position`) follows the offset.
+ * The opening's kind, offset, size, effective sill, shape and extra cut around a leaf or frame determine
+ * the hole in its host. Its mark and fire rating leave the host's net area and volume unchanged.
+ * Its place in plan (`position`) follows the offset.
  */
 function openingCut(o: BimElement, elements: Readonly<Record<string, BimElement>>): unknown {
   if (o.kind !== "opening") return ownFields(o);
   const shape: unknown = elementTypeValue(elements, o, OPENING_SHAPE_KEY);
-  return { id: o.id, openingType: o.openingType, offset: o.offset, width: o.width, height: o.height, sill: openingSillMm(o, elements), shape: shape ?? null };
+  const hole = { id: o.id, openingType: o.openingType, offset: o.offset, width: o.width, height: o.height, sill: openingSillMm(o, elements), shape: shape ?? null };
+  // Always bind all four effective margins, even zero. A legacy stamp with no
+  // cut could mean either zero or an unrecorded allowance. Clearing an allowance
+  // must never revive those quantities. The stored source sets remain available.
+  return { ...hole, cut: openingCutOf(o, elements) };
 }
 
 /** What shapes the holes `elements` holds in `hostId`, in id order (`openingCut`). */
@@ -169,6 +173,30 @@ export function keptSetsFingerprint(el: BimElement, cuts: readonly unknown[] = [
   const fields = ownFields(el);
   if (cuts.length > 0) fields["(hosts)"] = cuts;
   return hash64(canonicalJson(fields));
+}
+
+/**
+ * The element without the group, phases and construction stage it is assigned to. They say nothing of its shape, so
+ * every stamp leaves them out: that of an import (`withKeptSets`), also when its rule gave the element one, and that
+ * of a level rename.
+ */
+export function withoutGroupPhasesAndStage(el: BimElement): BimElement {
+  const staged: BimElement & { readonly constructionStageId?: string } = el;
+  if (staged.groupId === undefined && staged.phaseCreated === undefined && staged.phaseDemolished === undefined && staged.constructionStageId === undefined) return el;
+  const { groupId: _group, phaseCreated: _created, phaseDemolished: _demolished, constructionStageId: _stage, ...rest } = staged;
+  return rest as BimElement;
+}
+
+/**
+ * Whether the element's kept quantity sets, and the sizes among its kept properties, still describe it: it is as it
+ * landed, with the same openings in it, whatever group, phase or construction stage it is in now. Ask this before
+ * showing or writing a kept quantity. To know whether it was given another group, phase or stage too, ask
+ * `keptSetsCurrent`.
+ */
+export function keptQuantitiesHold(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
+  // A stamp from before stamps left those out can hold what an import rule gave the element. It fits only while they are
+  // as they were, or once a level rename has renewed it.
+  return keptSetsCurrent(withoutGroupPhasesAndStage(el), elements) || keptSetsCurrent(el, elements);
 }
 
 /** The kept-set list an element stores, shared sets by reference. */
@@ -207,8 +235,11 @@ export function keptSetsOf(el: BimElement | undefined, elements?: Readonly<Recor
 }
 
 /**
- * Whether the element still is what it was when it landed, with the same openings in it, so its kept quantity sets
- * (and the sizes among its kept properties) still describe it. `elements` is the model the element is in.
+ * Whether the element's own fields, and the openings cut in it, are what its stamp says. `elements` is the model the
+ * element is in. The strict check, for telling an element nobody changed: its group, phases and construction stage
+ * count, also ones it was given on landing or by its import rule. It doesn't see its lock, how settled its values are
+ * (`valueBasis`), its provenance, a rename of its level, what in an opening doesn't shape the hole (its phase, its mark),
+ * or a change that was put back. To know whether its kept quantities still describe it, ask `keptQuantitiesHold`.
  */
 export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
   if (!("provenance" in el)) return false;
@@ -219,13 +250,14 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
 /**
  * The record with the file's sets kept on it (shared ones by reference), stamped with its fingerprint and that of
  * the openings it hosts among `records` (the import's own records). The fingerprint is of the record as it lands,
- * without what a plan keeps on a fitting for a retry. When conversion itself changed the source
- * shape, retain the source data for inspection without certifying it describes the converted geometry.
+ * without what a plan keeps on a fitting for a retry, or a group, phase or construction stage its rule gave it. When
+ * conversion itself changed the source shape, retain the source data for inspection without certifying it describes
+ * the converted geometry.
  */
 export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = [], sourceShapeChanged = false): T {
   if (!sets || sets.length === 0 || !("provenance" in el) || !el.provenance) return el;
   const { ifcSetsOf: _previous, ...provenance } = el.provenance;
-  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(landingRecord(el), hostedCuts(records, el.id)) };
+  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), hostedCuts(records, el.id)) };
   return { ...el, provenance: { ...provenance, ifcSets: sets, ...stamp } };
 }
 

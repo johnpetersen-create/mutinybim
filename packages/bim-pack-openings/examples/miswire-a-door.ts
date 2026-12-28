@@ -91,7 +91,7 @@ export const MISTAKES: readonly Mistake[] = [
   { what: "The set is ordered left hand for a right-hand door", rule: "openings.hardware_handing_mismatch", change: [saveSet({ handed: "LH" })] },
   { what: "Flush bolts (pair hardware) go on a single leaf", rule: "openings.pair_hardware_on_single_leaf", change: [saveSet({ pairHardware: "flush_bolts" })] },
   { what: "The door becomes a pair, and its set has no pair hardware", rule: "openings.pair_hardware_missing", change: [setDoor({ "architecture.door_operation": "DOUBLE_DOOR_SINGLE_SWING" })] },
-  { what: 'The rating is typed "45-minute", which doesn\'t read as a time', rule: "openings.door_rating_unreadable", change: [setDoor({ "arch.fire_rating": "45-minute" })] },
+  { what: 'The rating is typed "45 mn", which doesn\'t read as a time', rule: "openings.door_rating_unreadable", change: [setDoor({ "arch.fire_rating": "45 mn" })] },
   { what: "The wall becomes 3-hour, and the rating table has no row for it", rule: "openings.rating_not_checked", change: [setWall({ "arch.fire_resistance": 3 })] },
   { what: "People leave the other way, so the door now swings against egress", rule: "openings.exit_swing_direction", change: [setDoor({ "openings.egress_direction": "OUTWARD" })] },
   { what: "The room grows to 150 people, too many for a single 900 mm leaf", rule: "openings.exit_clear_width", change: [setDoor({ "openings.occupant_load": 150 })] },

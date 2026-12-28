@@ -83,11 +83,17 @@ import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
 export type { AssemblyFireEvidenceInput, AssemblyFireEvidenceReport, AssemblyFireEvidenceSpec } from "./kit-fire-evidence";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
+import { steerSlew, type SteerSlewCheck } from "./kit-steer-slew";
+export type { SteerSlewCheck };
+export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
-import { heldTrack, loadedHandover, scissorLift, momentBalance, drivenMotion, move, uses } from "./kit-move";
-export type { DeclaredGraphCheck, HeldTrackCheck, LoadedHandoverCheck } from "./kit-move";
-export type { MomentBalanceInput, ScissorLiftInput, ScissorLiftSectionRect, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture } from "@permitzip/bim-moves";
+import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, uses, scissorLift, momentBalance } from "./kit-move";
+export type { ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
+export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput } from "@permitzip/bim-moves";
+import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
+export type { TrailerHitchCheck };
+export type { TrailerHitchInput } from "@permitzip/bim-moves";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, unreadLinksWords, type ModelSlice } from "./slice";
 import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
@@ -103,10 +109,11 @@ import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { GroupedLintOptionsError, evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "@permitzip/bim-lint";
 import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
 export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
-import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
+import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskChangeInput, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
+import type { VersionDelta } from "./kit-cost";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingPage, LintFindingPageCursor, LintFindingPageRequest, LintFindingRow, LintFindingSample, LintRuleCheck } from "@permitzip/bim-lint";
 export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
-export type { RiskBucket, RiskBucketKind, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
+export type { RiskBucket, RiskBucketKind, RiskChangeInput, RiskChanges, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
 export { CONSTRUCTABILITY_CATEGORIES, CONSTRUCTABILITY_CATEGORY_WORDS } from "@permitzip/bim-lint";
 export type { ConstructabilityCategory, ConstructabilityFinding, ConstructabilityLevelRow, ConstructabilityNotChecked, ConstructabilityReview, ConstructabilityRuleRow } from "@permitzip/bim-lint";
 
@@ -1568,11 +1575,17 @@ function contactPointMm(p: Point3Spec) {
 export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
-export interface RiskReportSpec extends RiskReportOptions {
+export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
   /** Default `["clashes", "questions:open"]`. `"clashes"` is the coordination check; `"ruleset:documents"` (or `default`, `coordination`, `issue`) one lint rule set. */
   readonly sources?: readonly RiskSource[];
   /** Passed to each clash or rule-set source (default scope "all"): `level`, `ids`, `types`, `minSeverity`, `onlyRules`... */
   readonly clashes?: Omit<ClashCheckSpec, "ruleset" | "maxFindings">;
+  /**
+   * Where recent changes landed: what `cost.versionDelta` returns (the measured elements that changed between
+   * two saved versions), or `{ label, elementIds }`. Each bucket then counts the changed elements in it, beside
+   * its findings; `changes` says how many were located, unlocated or removed since.
+   */
+  readonly changes?: VersionDelta | Omit<RiskChangeInput, "completeRead">;
 }
 
 const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]>>({
@@ -1580,7 +1593,52 @@ const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]
   idPrefix: true, includeLinked: true, tolerance: true, softClearance: true, structureClearance: true,
   skipRules: true, onlyRules: true, ruleParams: true,
 });
-const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true });
+const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true, changes: true });
+const RISK_CHANGE_OPTIONS = knownOptionKeys<Omit<RiskChangeInput, "completeRead">>({ label: true, elementIds: true, changedCount: true });
+
+/** `RiskReportSpec.changes` as the report takes it: a version read's measured elements, or the list given. */
+function riskChangesOf(changes: unknown): RiskChangeInput {
+  const helper = "checks.riskReport";
+  if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
+    throw new ScriptBuildError(`${helper}: changes is what cost.versionDelta returns, or { label, elementIds }.`);
+  }
+  const lines = (changes as { lines?: unknown }).lines;
+  if (lines !== undefined) {
+    const delta = changes as VersionDelta;
+    if (!Array.isArray(lines)) throw new ScriptBuildError(`${helper}: changes.lines must be the lines cost.versionDelta returns.`);
+    const named = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+    const count = (v: number) => Number.isSafeInteger(v) && v >= 0;
+    const invalid = () => new ScriptBuildError(`${helper}: supply the full result of cost.versionDelta, including both versions, the edit count and measured contributors.`);
+    if (!named(delta.fromVersion) || !named(delta.toVersion) || typeof delta.fromName !== "string" || typeof delta.toName !== "string"
+      || !count(delta.fromRevision) || !count(delta.toRevision) || !count(delta.changedCount) || !named(delta.digest)) throw invalid();
+    const ids = new Set<string>();
+    for (const line of delta.lines) {
+      if (!line || !named(line.measure) || !Number.isFinite(line.delta)) throw invalid();
+      const contributors: unknown = line.contributors;
+      if (contributors === undefined) continue;
+      if (!Array.isArray(contributors)) throw invalid();
+      for (const entry of contributors as readonly unknown[]) {
+        if (!entry || typeof entry !== "object" || !("elementId" in entry)) throw invalid();
+        const id = entry.elementId;
+        if (!named(id)) throw invalid();
+        ids.add(id);
+      }
+    }
+    const from = delta.fromName.trim() || delta.fromVersion;
+    const to = delta.toName.trim() || delta.toVersion;
+    return { label: `${from} to ${to}`, elementIds: [...ids], changedCount: delta.changedCount };
+  }
+  assertKnownOptions(changes, RISK_CHANGE_OPTIONS, `${helper} changes`);
+  const { label, elementIds, changedCount } = changes as RiskChangeInput;
+  if (typeof label !== "string" || !label.trim()) throw new ScriptBuildError(`${helper}: changes.label says what changed, such as "Issue 1 to Issue 2".`);
+  if (!Array.isArray(elementIds) || elementIds.some((id: unknown) => typeof id !== "string" || !id.trim())) {
+    throw new ScriptBuildError(`${helper}: changes.elementIds must be a list of element ids.`);
+  }
+  if (changedCount !== undefined && (typeof changedCount !== "number" || !Number.isInteger(changedCount) || changedCount < 0)) {
+    throw new ScriptBuildError(`${helper}: changes.changedCount is a whole number, 0 or more.`);
+  }
+  return { label: label.trim(), elementIds, ...(changedCount !== undefined ? { changedCount } : {}) };
+}
 
 /** `checks.constructability`: which levels and categories to count, and how many findings to list. */
 export interface ConstructabilitySpec {
@@ -1634,11 +1692,14 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
 export const checks = {
   /** Fire evidence for a handoff, one row per assembly. Read-only; never a pass. */
   assemblyFireEvidence,
+  steerSlew,
   heldTrack,
+  articulatedYard,
   loadedHandover,
   scissorLift,
   momentBalance,
   drivenMotion,
+  trailerHitch,
   move,
   /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
   openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
@@ -2051,7 +2112,9 @@ export const checks = {
    * questions) put once in the room or space it is in, else its level, with counts by source and
    * category, density per 1,000 sf (or per 100 m²) and the elements named. No score: buckets are
    * sorted by count and ranking is the reader's call. A finding with no point, element or level is
-   * `unlocated`. Reads levels, rooms (or spaces), questions and what the clash check reads.
+   * `unlocated`. Reads levels, rooms (or spaces), questions and what the clash check reads. Pass
+   * `changes` (what `cost.versionDelta` returns, or `{ label, elementIds }`) to see where recent changes
+   * landed: each bucket counts the changed elements in it beside its findings.
    */
   riskReport(ctx: ScriptContext, spec: RiskReportSpec = {}): RiskReport {
     assertKnownOptions(spec, RISK_OPTIONS, "checks.riskReport");
@@ -2078,6 +2141,9 @@ export const checks = {
     if (spec.bucket !== undefined && !RISK_BUCKETS.includes(spec.bucket)) throw new ScriptBuildError(`checks.riskReport: bucket is "room" or "level"; "${String(spec.bucket)}" was given.`);
     if (spec.units !== undefined && spec.units !== "imperial" && spec.units !== "metric") throw new ScriptBuildError(`checks.riskReport: units is "imperial" or "metric"; "${String(spec.units)}" was given.`);
     if (spec.maxBuckets !== undefined && (typeof spec.maxBuckets !== "number" || !Number.isInteger(spec.maxBuckets) || spec.maxBuckets < 1)) throw new ScriptBuildError("checks.riskReport: maxBuckets is a whole number, 1 or more.");
+    const slice = sliceOf(ctx);
+    // On a partial read an id the script didn't load is not proof it was removed.
+    const changes = spec.changes !== undefined ? { ...riskChangesOf(spec.changes), completeRead: !slice || sliceHoldsAll(slice) } : undefined;
     const inputs: RiskFindingInput[] = [];
     for (const source of sources) {
       if (source === "questions:open") continue;
@@ -2090,6 +2156,7 @@ export const checks = {
       ...(spec.rooms !== undefined ? { rooms: spec.rooms } : {}),
       ...(spec.units !== undefined ? { units: spec.units } : {}),
       ...(spec.maxBuckets !== undefined ? { maxBuckets: spec.maxBuckets } : {}),
+      ...(changes ? { changes } : {}),
     };
     return onWorking(ctx, "checks.riskReport", (model) =>
       evaluateRiskReport(model, inputs, sources.has("questions:open") ? openQuestionsOf(model) : null, options));

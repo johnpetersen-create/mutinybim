@@ -156,6 +156,19 @@ describe("design options on the Showcase", () => {
     expect(result.rankedBy.cost).toEqual(["baseline", "rated"]);
   });
 
+  it("does not rank an option whose monthly summary includes negative site consumption", () => {
+    const energy = {
+      annualReportsByScenarioId: {
+        baseline: parseAnnualEnergyResults({ totalSiteKwh: 1200 }, 100),
+        "heat-pump-b": parseAnnualEnergyResults({ monthlyKwh: [-100, ...Array(11).fill(100)] }, 100),
+      },
+    };
+    const report = compareScenarios(showcase, [heatPump], energy);
+    expect(report.scenarios[0]?.annualEnergyCostSavingsUsd).toBeNull();
+    expect(report.rankedByAnnualCost).toEqual(["baseline"]);
+    expect(compareDesignOptions(showcase, { options: [heatPump], metrics: ["energy"], energy }).rankedBy.energy).toEqual(["baseline"]);
+  });
+
   it("cannot replace missing monthly steam with a table of electricity alone", () => {
     const months = "January February March April May June July August September October November December".split(" ");
     const meterCsv = [

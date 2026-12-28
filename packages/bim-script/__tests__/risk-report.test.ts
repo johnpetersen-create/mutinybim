@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import designRiskChanges from "../examples/design-risk-changes";
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { openQuestionsOf } from "../src/risk-report";
 import type { Finding } from "@permitzip/bim-lint";
@@ -16,7 +17,7 @@ const READS = { levels: true, kinds: ["room", "space", "question", "run_segment"
  * to a point. A second crossing on L1 is in no room, and one on L2 too (L2
  * has no rooms). One question is answered and does not count.
  */
-async function seed(): Promise<{ model: ModelState; supply: string }> {
+async function seed(extraRooms = 0): Promise<{ model: ModelState; supply: string }> {
   const empty: ModelState = { modelId: "risk", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   let supply = "";
   const script = defineScript({
@@ -32,6 +33,13 @@ async function seed(): Promise<{ model: ModelState; supply: string }> {
       const l2 = building.level(ctx, { id: "L2", name: "L2", elevation: ft(15) });
       building.room(ctx, { id: "room-101", level: l1, number: "101", name: "Mech", outline: [at(0, 0), at(20, 0), at(20, 20), at(0, 20)] });
       building.room(ctx, { id: "room-102", level: l1, number: "102", name: "Office", outline: [at(20, 0), at(40, 0), at(40, 20), at(20, 20)] });
+      for (let i = 0; i < extraRooms; i++) {
+        const x = 100 + i * 25;
+        building.room(ctx, { id: "busy-" + i, level: l2, number: String(210 + i), name: "Waiting",
+          outline: [at(x, 0), at(x + 20, 0), at(x + 20, 20), at(x, 20)] });
+        documents.addQuestion(ctx, { id: "busy-q-" + i, text: "Finish?", askOf: "Architect",
+          point: { levelId: l2, position: pin(x + 5, 5) } });
+      }
       const size = routes.rect(units.in(20), units.in(12));
       const cross = (level: string, tag: string, cx: number, cy: number) => {
         const a = routes.along(ctx, { level, domain: "duct", size, system: { id: `supply-${tag}`, kind: "supply_air" }, height: ft(9), points: [at(cx - 8, cy), at(cx + 8, cy)] });
@@ -42,7 +50,7 @@ async function seed(): Promise<{ model: ModelState; supply: string }> {
       cross(l1, "b", 10, 32);
       cross(l2, "c", 30, 10);
       documents.addQuestion(ctx, { id: "q-duct", text: "Can the supply duct drop 6 in. here?", askOf: "Mechanical", elementIds: [supply] });
-      documents.addQuestion(ctx, { id: "q-wall", text: "Is this partition full height?", askOf: "Architect", point: { levelId: l1, position: pin(30, 10) } });
+      if (!extraRooms) documents.addQuestion(ctx, { id: "q-wall", text: "Is this partition full height?", askOf: "Architect", point: { levelId: l1, position: pin(30, 10) } });
       documents.addQuestion(ctx, { id: "q-done", text: "Ceiling height in 101?", askOf: "Architect", point: { levelId: l1, position: pin(5, 5) } });
       ctx.edit({ type: "answer_question", questionId: "q-done", answer: "9 ft." });
     },
@@ -173,4 +181,126 @@ it("uses a clash at the origin, keeps spatial anchors and counts the plan union 
   expect(level.buckets).toMatchObject([{ key: "level:L", area: 1000, total: 4, density: { total: 4 } }]);
   const absent = finding("missing", { at: { level: "Lobby", x_ft: 0, y_ft: 0, z_ft: 0 }, elementIds: ["east"] });
   expect(evaluateRiskReport(built, [{ source: "ruleset:documents", findings: [absent] }], null).buckets[0]?.roomId).toBe("east");
+});
+
+describe("where recent changes landed (#2282, join with the version change of #2274)", () => {
+  const onLevel = (levelId: string) => Object.values(model.elements).filter((el) => el.kind === "run_segment" && "levelId" in el && el.levelId === levelId).map((el) => el.id).sort();
+
+  it("counts each changed element once in the room it stands in, else its level, beside the findings", async () => {
+    const l2 = onLevel("L2");
+    expect(l2.length).toBeGreaterThan(0);
+    const r = await report(model, { clashes: HARD, changes: { label: "Issue 1 to Issue 2", elementIds: [supply, supply, "room-102", ...l2, "gone-1"] } });
+    const by = Object.fromEntries(r.buckets.map((b) => [b.key, b]));
+    expect(by["room:room-101"]).toMatchObject({ total: 2, changed: 1, changedIds: [supply] });
+    // The room itself changed: it lands in its own bucket, beside its one question.
+    expect(by["room:room-102"]).toMatchObject({ total: 1, changed: 1, changedIds: ["room-102"] });
+    expect(by["level:L2"]).toMatchObject({ total: 1, changed: l2.length, changedIds: l2 });
+    expect(by["level:L1"]).toMatchObject({ total: 1, changed: 0, changedIds: [] });
+    // This script reads some kinds only, so an id it didn't load may be one of another kind: not read, not removed.
+    expect(r.changes).toEqual({ label: "Issue 1 to Issue 2", given: 3 + l2.length, located: 2 + l2.length, unlocated: 0, removed: 0, notRead: 1, outside: 0, unlocatedIds: [], removedIds: [], notReadIds: ["gone-1"] });
+    // The findings are counted as before.
+    expect(r.totals).toEqual({ clashes: 3, "questions:open": 2 });
+  });
+
+  it("says an element is removed only when the read is the whole model, and an element on no level is unlocated", () => {
+    const sheet = { id: "sheet-x", kind: "sheet", number: "X-1", name: "X" } as unknown as ModelState["elements"][string];
+    const withSheet: ModelState = { ...model, elements: { ...model.elements, "sheet-x": sheet } };
+    const r = evaluateRiskReport(withSheet, [], null, { changes: { label: "c", elementIds: [supply, "gone-1", "sheet-x"] } });
+    expect(r.changes).toMatchObject({ located: 1, removed: 1, removedIds: ["gone-1"], notRead: 0, unlocated: 1, unlocatedIds: ["sheet-x"] });
+    expect(r.buckets).toMatchObject([{ key: "room:room-101", total: 0, changed: 1 }]);
+    const partial = evaluateRiskReport(withSheet, [], null, { changes: { label: "c", elementIds: ["gone-1"], completeRead: false } });
+    expect(partial.changes).toMatchObject({ removed: 0, notRead: 1, notReadIds: ["gone-1"] });
+  });
+
+  it("keeps removed elements out of the current rooms and cannot infer removal outside the loaded area", async () => {
+    const current = model.elements[supply];
+    if (!current) throw new Error("Missing supply");
+    const deleted = { ...current, deleted: true };
+    const changes = { label: "Demo", elementIds: [supply] };
+    const reduced = { ...model, elements: { ...model.elements, [supply]: deleted } };
+    expect(evaluateRiskReport(reduced, [], null, { changes }).changes).toMatchObject({ removed: 1, located: 0 });
+    const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+      ctx.report("Area", checks.riskReport(ctx, { changes: { label: "Demo", elementIds: ["outside"] } }));
+    } });
+    const slice = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES, {}, { areaOnly: true });
+    const result = await runScript(script, { slice, values: {}, scriptHash: "sample" });
+    expect(result).toMatchObject({ kind: "edits", report: [{ value: { changes: { removed: 0, notRead: 1 } } }] });
+  });
+
+  it("lists a bucket that took changes but holds no findings, after those that hold findings", async () => {
+    const r = await report(model, { sources: ["questions:open"], changes: { label: "Moved ducts", elementIds: onLevel("L2") } });
+    expect(r.buckets.map((b) => [b.key, b.total, b.changed])).toEqual([
+      ["room:room-101", 1, 0],
+      ["room:room-102", 1, 0],
+      ["level:L2", 0, onLevel("L2").length],
+    ]);
+    expect(r.buckets[2]).toMatchObject({ counts: { "questions:open": 0 }, density: null, findingIds: [] });
+  });
+
+  it("takes what cost.versionDelta returns: the measured elements behind its lines, and how many changed in all", async () => {
+    const line = (ids: readonly string[]) => ({ measure: "length", group: "duct", delta: 1, unit: "ft", label: "+1 ft of duct", contributors: ids.map((elementId) => ({ elementId, before: 0, after: 1, existsBefore: false, existsAfter: true, changedHostedIds: [] })) });
+    const delta = { fromVersion: "v1", toVersion: "v2", fromName: "Issue 1", toName: "Issue 2", fromRevision: 3, toRevision: 9, changedCount: 12, lines: [line([supply]), line([supply, "gone-2"])], digest: "sha256:0" };
+    const one = await report(model, { clashes: HARD, changes: { ...delta, changedCount: 1 } as never });
+    expect(one.changes).toMatchObject({ given: 2, changedCount: 1 });
+    await expect(report(model, { changes: { lines: [] } as never })).rejects.toThrow(/full result of cost.versionDelta/);
+    await expect(report(model, { changes: { ...delta, lines: [null] } as never })).rejects.toThrow(/full result of cost.versionDelta/);
+    const r = await report(model, { clashes: HARD, changes: delta as never });
+    expect(r.changes).toMatchObject({ label: "Issue 1 to Issue 2", given: 2, changedCount: 12, located: 1, notRead: 1, notReadIds: ["gone-2"] });
+    expect(r.buckets.find((b) => b.key === "room:room-101")).toMatchObject({ changed: 1 });
+  });
+
+  it("keeps only the levels asked for, counting the other changes as outside", async () => {
+    const r = await report(model, { clashes: HARD, levels: ["L1"], changes: { label: "c", elementIds: [supply, ...onLevel("L2")] } });
+    expect(r.changes).toMatchObject({ located: 1, outside: onLevel("L2").length });
+    expect(r.buckets.some((b) => b.key === "level:L2")).toBe(false);
+  });
+
+  it("leaves the report as it was without changes, and refuses changes it can't read, in words", async () => {
+    const r = await report(model, { clashes: HARD });
+    expect(r.changes).toBeUndefined();
+    expect(r.buckets.every((b) => b.changed === undefined && b.changedIds === undefined)).toBe(true);
+    await expect(report(model, { changes: ["a"] as never })).rejects.toThrow(/changes is what cost.versionDelta returns, or \{ label, elementIds \}/);
+    await expect(report(model, { changes: { label: "", elementIds: [] } })).rejects.toThrow(/changes.label says what changed/);
+    await expect(report(model, { changes: { label: "c", elementIds: [7] as never } })).rejects.toThrow(/changes.elementIds must be a list/);
+    await expect(report(model, { changes: { label: "c", elementIds: [], changedCount: -1 } })).rejects.toThrow(/changedCount is a whole number/);
+    await expect(report(model, { changes: { label: "c", elementIds: [], ids: [] } as never })).rejects.toThrow(/ids/);
+    await expect(report(model, { changes: { lines: "x" } as never })).rejects.toThrow(/changes.lines must be the lines/);
+  });
+});
+
+it.each([0, 20])("draws the changed room without adding sample findings, even with %i busier rooms upstairs", async (count) => {
+  const { model } = await seed(count);
+  const slice = sliceModel(model, designRiskChanges.manifest.reads, [], SERVER_FEATURES);
+  const output = await runScript(designRiskChanges, {
+    slice: { ...slice, versionDelta: {
+      modelId: model.modelId,
+      from: { versionId: "i1", revision: 2, name: "Issue 1" },
+      to: { versionId: "i2", revision: 3, name: "Issue 2" },
+      changedCount: 1, elements: { modified: 1, added: 0, removed: 0, byKind: [{ kind: "room", modified: 1, added: 0, removed: 0 }] },
+      lines: [{ measure: "area", group: "room", delta: 10, unit: "sf", label: "Room area",
+        contributors: [{ elementId: "room-102", before: 390, after: 400, existsBefore: true, existsAfter: true, changedHostedIds: [] }] }],
+      digest: "sha256:case",
+    } },
+    values: {}, scriptHash: "sample",
+  });
+  if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  if (count) {
+    const summary = output.report?.find(r => r.label === "Findings and changes by room")?.value;
+    expect(summary).toMatchObject({ buckets: Array.from({ length: 20 }, () => ({ changed: 0 })) });
+  }
+  expect(output.report?.find(r => r.label === "Rooms boxed as changed")?.value).toEqual(["102"]);
+  expect(output.report?.find(r => r.label === "Changes plan")?.value).toMatchObject({ level: "L1", rooms: ["room-102"] });
+  let after: ModelState | undefined;
+  const checked = checkScriptOutput(model, output, { features: SERVER_FEATURES, pictures: false, onAfterEdits(next) { after = next; } });
+  if (!checked.ok || !after) throw new Error(JSON.stringify(checked));
+  const created = Object.values(after.elements).filter(e => !model.elements[e.id]);
+  expect(created.some(e => e.kind === "view" && e.props?.level === "L1")).toBe(true);
+  expect(created.filter(e => e.kind === "drawing_item")).toHaveLength(4);
+  expect(created.filter(e => ["question", "run_segment", "room", "level"].includes(e.kind))).toEqual([]);
+});
+
+it("draws the self-contained comparison when no versions were supplied", async () => {
+  const output = await execute({ modelId: "sample-only", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, designRiskChanges);
+  if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  expect(output.report?.find(r => r.label === "Rooms boxed as changed")?.value).toEqual(["C-1", "C-3"]);
 });

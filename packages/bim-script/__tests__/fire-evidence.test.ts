@@ -107,6 +107,19 @@ describe("checks.assemblyFireEvidence", () => {
     ] });
   });
 
+  it("never reports an ambiguous 90 as 5,400 minutes, and keeps explicit durations", async () => {
+    const head = await fixture();
+    const wall = head.elements["wall-1"];
+    if (wall?.kind !== "wall") throw new Error("Missing wall");
+    for (const [text, minutes] of [["90", null], ["90 min", 90], ["5-hour", 300], ["2", 120]] as const) {
+      const member = { ...wall, values: { "arch.fire_resistance": 0, "arch.fire_rating": text } };
+      const model = { ...head, elements: { ...head.elements, [wall.id]: member } };
+      const report = await reportOf(model, { rows: [{ id: "W", role: "wall", participants: [wall.id] }] });
+      const modelValue = minutes === null ? null : { duration: { value: minutes }, source: "instance" };
+      expect(report).toMatchObject({ rows: [{ participants: [{ modelValue }] }] });
+    }
+  });
+
   it("cannot cite a removed participant or a removed drawing even when its old digest matches", async () => {
     const head = await fixture();
     const elements = { ...head.elements };
