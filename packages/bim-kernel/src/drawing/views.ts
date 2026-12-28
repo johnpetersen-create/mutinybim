@@ -716,7 +716,7 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
   return {
     elements: others.length > 0 ? [...own, ...others] : own,
     shows: (el) =>
-      !leftOutOfDisciplineView(view, el) && elementLook(model, view, el).visible && !(reached.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) && shownAs(el).visible,
+      !leftOutOfDisciplineView(view, el, model.elements) && elementLook(model, view, el).visible && !(reached.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) && shownAs(el).visible,
   };
 }
 
@@ -889,6 +889,8 @@ interface PendingLine {
   readonly tone: Tone;
   readonly dash?: readonly number[];
   readonly owner: string;
+  /** A load point draws at the host's depth, but its strokes belong to the marker. */
+  readonly markerId?: string;
   readonly category: ViewCategory | null;
   readonly runMeta?: RunLineMeta;
   /** The record's own ink (`PlanGraphic.colour`). */
@@ -905,18 +907,36 @@ function circleAt(c: Vec2, r: number, line: (a: Vec2, b: Vec2, pen: Pen) => void
   }
 }
 
-/** A load point on a run element's open end: a small circle at the end and its designator beside it (the "nub"). */
-function drawLoadPoints(model: ModelState, hostId: string, line: (a: Vec2, b: Vec2, pen: Pen) => void, text: (at: Vec2, text: string, size: number) => void, scaleMm: number): void {
+/**
+ * A load point on a run element's open end: a small circle at the end and its designator beside it (the "nub").
+ * The view hides one like any other element: by id (`hiddenElementIds`) or by its class, Load points
+ * (`categoryOverrides["mep.load_point"]`, the view's or its template's) (#1119).
+ */
+function drawLoadPoints(
+  model: ModelState, view: ViewElement, hostId: string, p: Painter, pending: PendingLine[],
+  shownAs: ReturnType<typeof organizationDisplay>, hostTone: Tone, scaleMm: number,
+): void {
   for (const lp of loadPointsOnHost(model.elements, hostId)) {
+    const look = elementLook(model, view, lp);
+    const shown = shownAs(lp);
+    if (!look.visible || !shown.visible) continue;
     const at = loadPointPosition(model.elements, lp);
     if (!at) continue;
     const c = { x: at.point.x, y: at.point.y };
     const r = 1.2 * scaleMm;
-    circleAt(c, r, line, "medium");
+    const tone = hostTone === "screened" ? hostTone : shown.halftone ? "halftone" : lookTone(look, hostTone);
+    const dash = shown.dashed ? PHASE_DASH : patternDash(look);
+    const ink = look.colour ? { color: look.colour } : {};
+    const category = elementViewCategory(model.elements, lp);
+    // Keep the host for hidden-line clipping, so its own pipe cannot obscure the circle.
+    circleAt(c, r, (a, b, pen) => {
+      pending.push({ a, b, pen, tone, dash, owner: hostId, markerId: lp.id, category, ...ink });
+    }, look.lineWeights.projection ?? "medium");
     const name = lp.mark || lp.connectionType;
     if (name) {
+      drawing(p, { elementId: lp.id });
       const d = Math.hypot(at.direction.x, at.direction.y) > 0.1 ? unit({ x: at.direction.x, y: at.direction.y }) : { x: 1, y: 0 };
-      text(add(c, scale(d, r + (1 + 0.6 * name.length) * scaleMm)), name, 2);
+      textIn(p, add(c, scale(d, r + (1 + 0.6 * name.length) * scaleMm)), name, 2, "middle", tone, ink);
     }
   }
 }
@@ -963,7 +983,7 @@ function seedPartLabelObstacles(
   const { page } = takenPartBoxes;
   const seedSpace = (el: Extract<BimElement, { kind: "space" }>) => {
     seededSpaces.add(el.id);
-    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el) || hidden(model, view, el) || !shownAs(el).visible) return;
+    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el, model.elements) || hidden(model, view, el) || !shownAs(el).visible) return;
     const c = spaceLabelAnchorInView(model, view, el);
     if (!c || !inside(p, c)) return;
     // One box per printed line: the name and the number stack.
@@ -974,7 +994,7 @@ function seedPartLabelObstacles(
     }
   };
   for (const el of candidates) {
-    if (!near(el) || leftOutOfDisciplineView(view, el)) continue;
+    if (!near(el) || leftOutOfDisciplineView(view, el, model.elements)) continue;
     if (el.kind === "grid") {
       if (!elementLook(model, view, el).visible || !shownAs(el).visible) continue;
       const arc = gridArcOf(el);
@@ -1423,7 +1443,7 @@ function drawPlan(
   const planKeys: { readonly el: BimElement; readonly key: readonly PlanGraphic[] }[] = [];
   for (const el of candidates) {
     drawing(p, { elementId: el.id });
-    if (leftOutOfDisciplineView(view, el)) continue;
+    if (leftOutOfDisciplineView(view, el, model.elements)) continue;
     const look = elementLook(model, view, el);
     if (!look.visible) continue;
     // Runs and parts passed the range test before label layout.
@@ -1722,7 +1742,6 @@ function drawPlan(
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
-        drawLoadPoints(model, el.id, line, (at, text, size) => textIn(p, at, text, size, "middle", tone), frame.scale);
         break;
       }
       case "run_fitting": {
@@ -1741,7 +1760,6 @@ function drawPlan(
           showInsulation: !runInsulationHidden(view),
           symbolScale: symScale,
         });
-        drawLoadPoints(model, el.id, line, (at, text, size) => textIn(p, at, text, size, "middle", tone), frame.scale);
         break;
       }
       case "part":
@@ -1759,6 +1777,9 @@ function drawPlan(
         // what does: runs below it lost their outlines. A shaded plan still paints its faces.
         if (body && !fillsFaces(display.style)) bodies.pop();
         break;
+    }
+    if (el.kind === "run_segment" || el.kind === "run_fitting") {
+      drawLoadPoints(model, view, el.id, p, pending, shownAs, tone, frame.scale);
     }
   }
   drawing(p);
@@ -1805,7 +1826,7 @@ function drawPlan(
   };
   if (!hidesEdges(style) && !fillsFaces(style)) {
     for (const l of pending) {
-      drawing(p, { elementId: l.owner });
+      drawing(p, { elementId: l.markerId ?? l.owner });
       lineIn(p, l.a, l.b, l.pen, l.tone, l.dash, l.runMeta, l.color);
     }
     for (const t of pendingInline) emitInline(t);
@@ -1951,7 +1972,7 @@ function drawPlan(
     if (l.runMeta) singleLineRunOwners.add(l.owner);
   }
   for (const l of pending) {
-    drawing(p, { elementId: l.owner });
+    drawing(p, { elementId: l.markerId ?? l.owner });
     if (!hidesEdges(style)) {
       lineIn(p, l.a, l.b, l.pen, l.tone, l.dash, l.runMeta, l.color);
       continue;
@@ -5003,7 +5024,7 @@ function ruleFrom(reads: SheetReads): SheetRule {
       !reads.allDisciplines &&
       drawnPlanViews.length > 0 &&
       (el.kind === "run_segment" || el.kind === "run_fitting") &&
-      drawnPlanViews.every((v) => leftOutOfDisciplineView(v, el))
+      drawnPlanViews.every((v) => leftOutOfDisciplineView(v, el, elements))
     ) {
       return false;
     }
@@ -5921,7 +5942,7 @@ function planLineObstacles(
       else for (const piece of clipSegmentToPolygon(...segment, p.clipPoly)) onPage(...piece);
     };
     for (const el of candidates) {
-      if (el.kind !== "run_segment" || !near(el) || leftOutOfDisciplineView(view, el) || !shownAs(el).visible) continue;
+      if (el.kind !== "run_segment" || !near(el) || leftOutOfDisciplineView(view, el, model.elements) || !shownAs(el).visible) continue;
       const look = elementLook(model, view, el);
       const detail = look.detailLevel ?? display.detail;
       if (!look.visible || !isSingleLineRun(el.domain, el.size, detail, look.singleLineBelowMm)) continue;
@@ -5968,7 +5989,7 @@ function computeViewRunLayout(
     reached,
     ownFloorOf: (el) => ownFloor(model, el, floor),
     candidates,
-    isIncluded: (el) => !leftOutOfDisciplineView(view, el) && shownAs(el).visible,
+    isIncluded: (el) => !leftOutOfDisciplineView(view, el, model.elements) && shownAs(el).visible,
     lookOf: (el) => elementLook(model, view, el),
   });
 }
@@ -6158,7 +6179,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   if (runsLabeled || (showCodes && markParts.length > 0)) {
     const labels = planRunLabels(p, taken);
     for (const el of candidates) {
-      if (el.kind !== "run_segment" || leftOutOfDisciplineView(view, el)) continue;
+      if (el.kind !== "run_segment" || leftOutOfDisciplineView(view, el, model.elements)) continue;
       const withSize = runsLabeled && !taggedHere.has(el.id) && !callouts.runIds.has(el.id);
       const look = elementLook(model, view, el);
       if (!look.visible || !shownAs(el).visible) continue;
@@ -6243,7 +6264,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
     }
   }
   for (const el of candidates) {
-    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el)) continue;
+    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el, model.elements)) continue;
     const look = elementLook(model, view, el);
     if (!look.visible || !shownAs(el).visible) continue;
     if (el.kind === "room") {

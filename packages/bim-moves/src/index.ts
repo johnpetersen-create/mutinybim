@@ -5,6 +5,7 @@ export { checkTurnMove, type TurnBracket, type TurnMove, type TurnMoveAnswer } f
 export {
   checkVehicleMove, checkVehiclePair, type DeclaredObstacle, type DriveSegment, type SteeredVehicle, type VehicleContact, type VehicleMove, type VehicleMoveAnswer, type VehiclePiece,
 } from "./move-vehicle";
+export { checkTimedVehiclePair, type TimedVehicle, type TimedVehicleDeclaration, type TimedVehicleAnswer, type TimedVehicleLeg } from "./timed-vehicle-pair";
 export { openDrive, type DriveCheck, type DriveStop } from "./move-drive";
 export type { DriveForks, ForkScene, ForksUnder, LoadShift } from "./move-load";
 export { checkUseMove, openUses, type UseCheck, type UseMove, type UseMoveAnswer, type UseObstacle, type UsePerson } from "./use-room";

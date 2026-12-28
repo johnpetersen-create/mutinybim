@@ -14,7 +14,7 @@ import { levelOf } from "./levels";
 import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
-import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec } from "./kit-roads";
+import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
 import { markSafetyZone, safetyZoneSeries, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
 /**
@@ -1715,6 +1715,24 @@ export const civil = {
   },
 
   /**
+   * Joins a side road to a through road with a radius at each corner. The curb and sidewalk open and turn the corner, the
+   * side road stops at its mouth, and the mouth is paved. Follows both roads when they move. Returns the junction's id.
+   */
+  junction(ctx: ScriptContext, spec: JunctionSpec): string {
+    return joinRoads(ctx, spec);
+  },
+
+  /** Where a junction's roads meet, its corners, its areas and volumes, and what is wrong with it. Edits nothing. */
+  junctionReport(ctx: ScriptContext, junction: string): RoadJunctionReport {
+    return ctx.read<RoadJunctionReport>("civil.junction_report", { junctionId: junction });
+  },
+
+  /** Every road as stretches between junctions and ends, and the roads that meet with no junction. Edits nothing. */
+  roadNetwork(ctx: ScriptContext): RoadNetwork {
+    return ctx.read<RoadNetwork>("civil.road_network", {});
+  },
+
+  /**
    * Site yield study: the most gross floor area, net area, units and stalls the parcel's zoning envelope allows,
    * with every step and its source. The buildable footprint is the setback zone drawn inside the parcel. Storeys fit
    * under the height cap, each as large as the footprint or the coverage cap, whichever is smaller, then FAR caps the
@@ -2286,7 +2304,8 @@ export const civil = {
    * Fills one bed (a landscape bed zone, or a slab such as `groundcover`) with one plant, or a `mix` by weight, at a set spacing, on a
    * square or triangular pattern, clear of the bed's edge, its holes and any `exclusions`. By default it only
    * returns the places; `create: true` places them with `plant` and adds them to the plant schedule. Running it
-   * again places nothing twice: a place with a plant closer than one spacing is reported as taken.
+   * again places nothing twice: a place with a plant closer than one spacing minus twice the scatter distance (zero by default) is reported as taken. `scatter` moves
+   * each plant off the grid by a seed, the same way every time.
    */
   plantingLayout(ctx: ScriptContext, spec: CivilPlantingLayoutSpec): CivilPlantingLayout {
     return plantingLayout(ctx, spec, {

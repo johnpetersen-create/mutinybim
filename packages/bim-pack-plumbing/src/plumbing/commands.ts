@@ -131,7 +131,13 @@ function refuseNumberTaken(model: ModelState, num: string, self: ElementId, made
   const inBatch = made.get(k);
   if (inBatch && inBatch !== self) refuse("already_exists", `Two stacks in this request are both number ${num}. Number them apart`, [self, inBatch]);
   const other = namedVerticalRuns(model.elements).find((r) => r.number.trim().toLowerCase() === k && r.id !== self);
-  if (other) refuse("already_exists", `Stack ${num} already exists. Give this one another number, or renumber stack ${num} first`, [self, other.id]);
+  if (!other) return;
+  // A stack whose pipe was deleted or redrawn drops out of the stack list but keeps its number: say so, and how to free it (#1121).
+  if (!chainAt(model.elements, other.pipeId, stackFilter)) {
+    const why = model.elements[other.pipeId] ? "is no longer vertical sanitary, vent, storm, or condensate pipe" : "was deleted or redrawn";
+    refuse("already_exists", `Stack ${other.number} already exists, but its pipe ${other.pipeId} ${why}. Point it at one of the stack's pipes (edit_stack ${other.id} with pipeId; in a script, plumbing.manageStack action "edit"), or remove its name (delete_stacks) first`, [self, other.id]);
+  }
+  refuse("already_exists", `Stack ${num} already exists. Give this one another number, or renumber stack ${num} first`, [self, other.id]);
 }
 
 function refuseRunNamed(model: ModelState, members: ReadonlySet<string>, self: ElementId, runsInBatch: ReadonlyMap<ElementId, ReadonlySet<string>>): void {

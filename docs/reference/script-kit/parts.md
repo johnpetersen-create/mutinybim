@@ -28,7 +28,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.grip`](#partsgrip): How a walker's hand will take hold of a part when they use it: the body it moves with, and the grip's kind, point, directions and thickness in the part's own frame (mm).
 - [`parts.previewParameterDefinitions`](#partspreviewparameterdefinitions): Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key.
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
-- [`parts.starterTypes`](#partsstartertypes): Search the starter library before authoring a custom type.
+- [`parts.starterTypes`](#partsstartertypes): Check the reference legend, schedule and plan before selecting a symbol.
 - [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
 - [`parts.connectorAt`](#partsconnectorat): Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size` (and, for a rectangular opening, the unit `widthAxis` its width lies along as placed), `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level).
 - [`parts.connectorFit`](#partsconnectorfit): Checks that one named connector on a placed part lands on another connector or a run end and faces the right way: `result` pass, fail or unknown, `offBy`, `turnedDeg`, and where both are.
@@ -1158,7 +1158,7 @@ export default defineScript({
 
 ## parts.starterTypes
 
-Search the starter library before authoring a custom type. A family, type, category or id substring keeps its original results. Otherwise all words must match, in any order, including hosting and text type values. Try "wall switches", "lighting control" or "ceiling sensors". Place a matching native switch or dimmer by id with equipment.place and onWall. Keep its plan symbol and connector, then use equipment.controlZone for switching.
+Check the reference legend, schedule and plan before selecting a symbol. Search the starter library before authoring a custom type. A family, type, category or id substring keeps its original results. Otherwise all words must match, in any order, including hosting and text type values. Try "wall switches", "lighting control" or "ceiling sensors". Place a matching native switch or dimmer by id with equipment.place and onWall. Keep its plan symbol and connector, then use equipment.controlZone for switching.
 
 ```ts
 starterTypes(ctx: ScriptContext, words?: string): readonly StarterType[]
@@ -1195,7 +1195,7 @@ Upgrades stale built-in part types already pinned in an existing model to the la
 refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: "symbols" | "full" }): readonly { typeId: string; familyName: string; typeName: string }[]
 ```
 
-Topics: refresh symbols, upgrade part types, built-in symbols, annotative symbols, stale symbols, refreshBuiltins
+Topics: refresh symbols, upgrade part types, built-in symbols, annotative symbols, stale symbols, refreshBuiltins, disconnect symbol, boxed DS
 
 <details><summary>Example script</summary>
 

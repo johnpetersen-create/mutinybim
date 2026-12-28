@@ -91,7 +91,7 @@ export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
 export type { VehicleSteerInput } from "./kit-move";
-import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
+import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
 export type { ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
 export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
@@ -1575,7 +1575,7 @@ function contactPointMm(p: Point3Spec) {
   return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
 }
 
-export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
+export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec, TimedVehicleSpec, TimedVehiclePairSpec, TimedVehiclePairCheck } from "./kit-move";
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
 export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
@@ -1702,6 +1702,7 @@ export const checks = {
   loadedHandover,
   scissorLift,
   momentBalance,
+  timedVehiclePair,
   drivenMotion,
   trailerHitch,
   move,

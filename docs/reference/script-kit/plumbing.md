@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.reviewRoofDrainage`](#plumbingreviewroofdrainage): Compare one roof's drains with the roof itself.
 - [`plumbing.proposeCleanouts`](#plumbingproposecleanouts): Proposes the cleanouts the project's code asks for on sanitary and grease waste drains, and inserts them in line when `apply: true`.
 - [`plumbing.moveStack`](#plumbingmovestack): Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name.
-- [`plumbing.manageStack`](#plumbingmanagestack): Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensate `CD`): name/create stacks (`name_stacks`), edit or reassign stack tags/rooms/pipes (`edit_stack`; the rooms code `serves` takes up to 60 characters, such as `K/L/B1/B2/MBR/PWD/LAUND`, and `null` goes back to the rooms its branches reach), remove stack names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`), or list stacks (`bim_plumbing_catalog`).
+- [`plumbing.manageStack`](#plumbingmanagestack): Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensate `CD`): name/create stacks (`name_stacks`), edit or reassign stack tags/rooms/pipes (`edit_stack`; the rooms code `serves` takes up to 60 characters, such as `K/L/B1/B2/MBR/PWD/LAUND`, and `null` goes back to the rooms its branches reach), remove stack names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`), or list stacks (`bim_plumbing_catalog`). `list` also returns `lost`: named stacks whose pipe was deleted or redrawn, each with its `stack_id`, `number` and `pipe_id`.
 - [`plumbing.setInsulationSchedule`](#plumbingsetinsulationschedule): Saves the project pipe insulation schedule (`plumbing_settings` catalog entry) with typed nominal size bands and wrap thicknesses, and optionally applies `set_pipe_insulation` to routed pipe systems.
 - [`plumbing.gasPressurePair`](#plumbinggaspressurepair): Check a gauge inlet and allowable pressure drop before running plumbing.size_gas.
 - [`plumbing.gasReport`](#plumbinggasreport): Runs `plumbing.gas_system` (IFGC 402.4 zone-by-zone sizing) on a fuel gas system and returns total MBH, pressure zones, pipe size proposals, and findings.
@@ -848,13 +848,13 @@ export default defineScript({
 
 ## plumbing.manageStack
 
-Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensate `CD`): name/create stacks (`name_stacks`), edit or reassign stack tags/rooms/pipes (`edit_stack`; the rooms code `serves` takes up to 60 characters, such as `K/L/B1/B2/MBR/PWD/LAUND`, and `null` goes back to the rooms its branches reach), remove stack names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`), or list stacks (`bim_plumbing_catalog`).
+Typed wrapper for vertical plumbing stacks (sanitary, vent, storm, and condensate `CD`): name/create stacks (`name_stacks`), edit or reassign stack tags/rooms/pipes (`edit_stack`; the rooms code `serves` takes up to 60 characters, such as `K/L/B1/B2/MBR/PWD/LAUND`, and `null` goes back to the rooms its branches reach), remove stack names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`), or list stacks (`bim_plumbing_catalog`). `list` also returns `lost`: named stacks whose pipe was deleted or redrawn, each with its `stack_id`, `number` and `pipe_id`. A lost stack keeps its number until `edit` gives it a `pipeId` on the stack again or `delete` removes the name.
 
 ```ts
 manageStack(ctx: ScriptContext, spec: ManageStackSpec): ManageStackResult
 ```
 
-Topics: plumbing, stack, vertical stack, riser, name stack, edit stack, soil stack, vent stack, storm stack, sanitary stack, CD stack, condensate, condensate stack
+Topics: plumbing, stack, vertical stack, riser, name stack, edit stack, soil stack, vent stack, storm stack, sanitary stack, CD stack, condensate, condensate stack, lost stack, stack pipe deleted, stack number already exists
 
 <details><summary>Example script</summary>
 

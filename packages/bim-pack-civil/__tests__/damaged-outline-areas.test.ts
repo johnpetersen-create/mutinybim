@@ -74,7 +74,7 @@ describe("a site with one damaged outline", () => {
     const sound = build(slab("a", A), slab("b", B));
     expect(stats(sound)).not.toHaveProperty("unmeasured");
     expect(warnings(sound).filter((w) => w.includes("leave out"))).toEqual([]);
-    expect(warnings(damage(sound, "b"))).toContainEqual(expect.stringContaining('The areas leave out slab "b", because a corner has no coordinates.'));
+    expect(warnings(damage(sound, "b"))).toContainEqual(expect.stringContaining('The areas may leave out slab "b", because its outline is damaged. The totals may be short.'));
   });
 
   it("counts the rooms on the ground when the only slab there is damaged", () => {

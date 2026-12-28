@@ -1669,6 +1669,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1141",
       "A-1143",
       "A-1158",
+      "A-1160",
       "A-1165",
       "A-1170",
       "A-1260",
@@ -1720,6 +1721,7 @@ describe("createShowcaseDemoModel", () => {
       "C-129",
       "C-131",
       "C-133",
+      "C-135",
       "C-301",
       "C-302",
       "C-303",
@@ -1797,6 +1799,7 @@ describe("createShowcaseDemoModel", () => {
       "G-467",
       "G-468",
       "G-469",
+      "G-471",
       "G-473",
       "G-474",
       "G-477",
@@ -1974,6 +1977,7 @@ describe("createShowcaseDemoModel", () => {
       "S-101",
       "S-102",
       "S-103",
+      "S-110",
       "S-151",
       "S-201",
       "S-202",
@@ -2337,6 +2341,11 @@ describe("createShowcaseDemoModel", () => {
         // A grouped schedule row with one locked marker. showcase-grouped-row-locks.test.ts edits the row and undoes it.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["GROUPED ROW EDIT WITH A LOCKED ITEM", "ZONE MARKERS (ONE ROW)", "ZONE MARKERS (EACH ITEM)", "ZM-2"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-471") {
+        // The script replay reads the two saved starts on this actual sheet.
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CHECK THE TWO SAVED STARTS", "CLOCK-A", "CLOCK-B", "check-timed-vehicle-pair"]) expect(printed).toContain(text);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-473") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["DECLARED PLANAR START POSES", "Left: remote bollard", "check-articulated-yard"]) expect(printed).toContain(text);
@@ -2624,6 +2633,10 @@ describe("createShowcaseDemoModel", () => {
         // Six pieces of furniture and the live list, with a note.
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("The list has 4 of C-1");
+      } else if (sh.number === "A-1160") {
+        // One room, three marked points and the live count, with a note.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("south of the room");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-941") {
         expect(scene.primitives.length).toBeGreaterThan(30);
@@ -3408,7 +3421,11 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain("STA 0+00.00 ft  /  GRADE EXCEEDED");
         expect(plain).toContain("SU-30  /  2% grade + gap  /  TERRAIN NOT EVALUATED");
         expect(plain).toContain("STA 0+00.00 ft  /  OFF SURFACE");
-        expect(plain.match(/TERRAIN NOT EVALUATED/g)).toHaveLength(1);
+        expect(plain).toContain("SU-30  /  Low first  /  TERRAIN CONFLICT");
+        expect(plain).toContain("SU-30  /  High first  /  TERRAIN CONFLICT");
+        expect(plain).toContain("SU-30  /  Exact step  /  TERRAIN NOT EVALUATED");
+        expect(plain).toContain("SU-30  /  Equal heights  /  TERRAIN PASS");
+        expect(plain.match(/TERRAIN NOT EVALUATED/g)).toHaveLength(2);
       }
       if (sh.number === "C-109") {
         const plain = svg.replace(/\u00a0/g, " ");
@@ -3499,6 +3516,9 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("FHWA HEC-22 INLET CAPACITY CURVE");
         expect(plainSvg).toContain("STORMWATER DETENTION ROUTING");
         expect(plainSvg).toContain("VOLUME RESIDUAL");
+        expect(plainSvg).toContain("NEAR-DRY CHAMBER TEST");
+        expect(plainSvg).toContain("PEAK STORAGE 10.653");
+        expect(plainSvg).toContain("PEAK FLOW 0.000132");
         expect(plainSvg).toContain("TEST BASIN: REFUSED AT");
         expect(plainSvg).toContain("CAPACITY EXCEEDED");
         // The 10-year storm holds the rainfall table's 5-minute, 1-, 2- and 24-hour depths, and the pond gets the last.
@@ -3512,6 +3532,8 @@ describe("createShowcaseDemoModel", () => {
         // The live schedule points to both read-only examples for load details.
         expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-outage");
         expect(svg.replace(/\u00a0/g, " ")).toContain("standby-sources");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-supply-path");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Seed MDP to RTU-1: modeled path (3 steps).");
         expect(svg).toMatch(/\d+(?:\.\d+)?\s*kVA/i);
       }
       if (sh.number === "M-501") {
@@ -4078,6 +4100,7 @@ describe("createShowcaseDemoModel", () => {
       "vt-plumb-dwv",
       "vt-plumb-gas",
       "vt-plumb-water",
+      "vt-struct-framing-3d",
     ]);
     const mechPlan = model.elements["view-mech-l1"];
     expect(mechPlan?.kind).toBe("view");

@@ -71,14 +71,31 @@ export function organizationStanding(model: ModelState, view: Pick<ViewElement, 
  * `DisciplineDef.underlay`). Another discipline's equipment stays, halftone,
  * because the plan's own work connects to it. An element with no partition,
  * or of a discipline this model's set doesn't register, is never left out.
+ * A view that sets the run's category to halftone (`categoryOverrides`) has
+ * asked to see it, so it stays; that needs `elements`, to classify the run.
  */
-export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: BimElement): boolean {
+export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: BimElement, elements?: ModelState["elements"]): boolean {
   if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
   const discipline = view.props?.discipline;
   const own = el.partition?.discipline;
   if (!discipline || !own || disciplineCovers(discipline, own)) return false;
   const def = disciplineDef(own);
-  return def !== null && def.underlay !== true;
+  if (def === null || def.underlay === true) return false;
+  return !elements || !screenedRun(elements, view, el);
+}
+
+function screenedRun(elements: ModelState["elements"], view: Pick<ViewElement, "props">, el: BimElement): boolean {
+  if (!view.props?.categoryOverrides) return false;
+  const look = elementLook({ elements }, view, el);
+  return look.visible && look.halftone === true;
+}
+
+/** A cross-discipline run opted into this plan. Its crop, phase and range still apply. */
+export function planRequestsRun(elements: ModelState["elements"], view: ViewElement, el: BimElement): boolean {
+  if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
+  if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return false;
+  const props = view.props?.viewTemplateId ? resolveViewProps(elements, view).props : view.props;
+  return screenedRun(elements, { props }, el);
 }
 
 /**
@@ -112,7 +129,7 @@ export function visibleViewLevelElements(model: ModelState, rawView: Pick<ViewEl
     if (seen.has(el.id)) continue;
     seen.add(el.id);
     if ("deleted" in el && el.deleted) continue;
-    if (isPlan && leftOutOfDisciplineView(view, el)) continue;
+    if (isPlan && leftOutOfDisciplineView(view, el, model.elements)) continue;
     if (!drawnAs(el).visible) continue;
     if (reached?.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) continue;
     out.push(el);

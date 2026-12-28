@@ -262,7 +262,7 @@ export interface ReferenceDisplay {
   readonly transparencyPct?: number;
   /** Draw beneath the view's own work, greyed: screened linework on paper, faint in 3D. Absent: off. */
   readonly underlay?: boolean;
-  /** Per IFC category ("IFCWALL", "IFCDOOR"…). Absent categories follow the model. */
+  /** Per IFC category ("IFCWALL", "IFCDOOR"…). It covers the classes that name the same thing (`ifc-display-class.ts`); one of those set on its own is an exception. Absent categories follow the model. */
   readonly categories?: Readonly<Record<string, ReferenceCategoryDisplay>>;
   /** Drawings: the pen for what the cut passes through (walls). Absent: wide. */
   readonly cutPen?: LineWeight;

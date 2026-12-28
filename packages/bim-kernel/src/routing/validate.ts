@@ -4,10 +4,10 @@ import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
 import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, linkAt, partConnector, segmentAxis, segmentLength3 } from "./geometry";
-import { segmentWidthAxis, straightPiece, transitionSeat } from "./fittings/geometry";
+import { hostedBranchFitTarget, straightPiece, transitionSeat } from "./fittings/geometry";
 import { shortestStraightMm } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { sizeWidth, sizeHeight, branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { sizeWidth, sizeHeight, branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
 import { arbitraryPipeHeadings, joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
@@ -405,8 +405,8 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
       const rules = systemRules(system.systemKind);
       for (const p of el.ports) {
         const on = double && p.id === OPPOSITE_BRANCH_PORT ? oppositeHostedOn(host, el.host) : el.host;
-        const riserTarget = on.dir ? riserBranchFitTarget(host.size, on.dir, segmentWidthAxis(elements, host)) : null;
-        const fitProblem = branchFitMessage(p.size, riserTarget?.trunk ?? host.size, riserTarget?.face ?? on.face, rules.branchMayEqualTrunk, "its", on.t);
+        const { trunk, face } = hostedBranchFitTarget(elements, host, on);
+        const fitProblem = branchFitMessage(p.size, trunk, face, rules.branchMayEqualTrunk, "its", on.t);
         if (fitProblem) {
           issues.push({
             code: "profile_incompatible",

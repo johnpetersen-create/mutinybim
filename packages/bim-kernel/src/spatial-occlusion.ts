@@ -554,7 +554,7 @@ type Elements = ModelState["elements"];
 
 const SPATIAL_OCCLUSION_CACHE = new WeakMap<Elements, SpatialOcclusionIndex>();
 
-function affectsSpatialOcclusion(el: BimElement | undefined): boolean {
+export function affectsSpatialOcclusion(el: BimElement | undefined): boolean {
   if (!el) return false;
   const k = el.kind as string;
   return (

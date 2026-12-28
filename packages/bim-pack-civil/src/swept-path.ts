@@ -3,6 +3,7 @@ import {
   sweptPlanRings,
   storedField,
   elementsOfKind,
+  isLiveElement,
   fineLengthText,
   unitSystemOf,
   type UnitSystem,
@@ -21,6 +22,7 @@ import {
   type SweptPathLimits, type SweptPathTerrainConflict,
 } from "./swept-path-terrain";
 import { decodeFeatureLineRecord, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
+import { isWholeOutline } from "./building-floors";
 import { CIVIL_PACK_ID } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
 import { planBounds, solidsUnderVehicle, SWEPT_PATH_FLUSH_MM, SWEPT_PATH_OVERHEAD_MM, type ModelSolid, type SolidsModel, type SweptSolidCounts, type VehicleRect } from "./swept-path-solids";
@@ -273,6 +275,7 @@ export interface SweptPathResult {
   readonly conflicts: readonly SweptPathObstacleConflict[];
   /** Null when no model obstacles were checked. */
   readonly checked: SweptPathChecked | null;
+  /** False too when a shape that may be in the way could not be read. */
   readonly pass: boolean;
 }
 
@@ -632,7 +635,9 @@ export function solveVehicleSweptPath(
       for (const rect of checkRects) {
         if (polygonsOverlap(rect, fp.outline)) {
           seenObstacles.add(fp.elementId);
-          reported.push(fp.outline);
+          // Sound corners still establish a conflict. A partial footprint
+          // cannot establish that an independent obstacle is inside it.
+          if (fp.areaSqFt > 0) reported.push(fp.outline);
           conflicts.push({
             obstacleId: fp.elementId,
             obstacleName: fp.name,
@@ -706,6 +711,7 @@ export function solveVehicleSweptPath(
       pathId: options.pathId,
       skip: (id) => ignore.has(id) || footprints.has(id),
       reported,
+      damaged: [...elementsOfKind(options.model.elements, "slab")].filter((s) => isLiveElement(s) && !isWholeOutline(s.outline) && !ignore.has(s.id) && !seenObstacles.has(s.id)),
       solidsNear: options.solidsNear,
     });
     for (const hit of solids.hits) {
@@ -744,7 +750,7 @@ export function solveVehicleSweptPath(
     rightTireTrackMm: rightTire,
     conflicts,
     checked,
-    pass: conflicts.length === 0 && !steerSaturated,
+    pass: conflicts.length === 0 && !steerSaturated && !checked?.solids.unread,
   };
 }
 
@@ -757,6 +763,11 @@ function solidName(model: SolidsModel, el: BimElement): string {
 
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
+/** The ids of what could not be read: the first few, long ones cut short, then how many more. */
+function unreadText({ unread, unreadIds = [] }: SweptSolidCounts, first: number): string {
+  return `${unreadIds.slice(0, first).map((id) => (id.length > 40 ? `${id.slice(0, 39)}…` : id)).join(", ")}${unread > first ? ` and ${unread - first} more` : ""}`;
+}
+
 /** What the path was compared with, by kind and count. A kind with none is named as none, never as clear. */
 export function sweptPathCheckedText(checked: SweptPathChecked, units: UnitSystem): string {
   const { solids } = checked;
@@ -765,7 +776,7 @@ export function sweptPathCheckedText(checked: SweptPathChecked, units: UnitSyste
     `Within ${siteDistanceText(COUNTED_WITHIN_MM / MM_PER_FT, units)} of the path: ${many(checked.curbLines, "curb line")}, ${many(checked.plantingBeds, "planting bed")}, ${many(checked.parkingBays, "parking bay")}, ${many(checked.buildingFootprints, "building footprint")}.`,
     `Solids on the path: ${solids.raised} more than ${fineLengthText(SWEPT_PATH_FLUSH_MM, units)} above the pavement, ${solids.flushOrBelow} flush or below it.`,
     ...(solids.overhead ? [`Not checked: ${solids.overhead} overhead, ${siteDistanceText(SWEPT_PATH_OVERHEAD_MM / MM_PER_FT, units)} or more up. Compare them with the vehicle's height.`] : []),
-    ...(solids.unread ? [`Not checked: ${solids.unread} whose shape could not be read.`] : []),
+    ...(solids.unread ? [`Not checked: ${solids.unread} whose shape could not be read${solids.unreadIds?.length ? ` (${unreadText(solids, 5)})` : ""}. Redraw ${solids.unread === 1 ? "it" : "them"} and check again.`] : []),
     ...(solids.heightsFrom.length ? [`Heights are from ${solids.heightsFrom.map((h) => from[h]).join(" and ")}.`] : []),
   ].join(" ");
 }
@@ -894,7 +905,10 @@ const wheelSpacingText = (v: { readonly widthFt: number; readonly trackWidthFt?:
 
 function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string {
   if (c.kind === "ambiguous_surface") {
-    return `Overlapping ground faces disagree at ${civilStationText(c.stationMm, units)} (${c.body}). Check the elevations on ${c.surfaceId}.`;
+    return `Ground faces meet or overlap with disagreeing elevations at ${civilStationText(c.stationMm, units)} (${c.body}). Check the elevations on ${c.surfaceId}.`;
+  }
+  if (c.kind === "sampled_support_budget") {
+    return `Sampled ground support at ${civilStationText(c.stationMm, units)} (${c.body}) has too many candidate faces on ${c.surfaceId}; not evaluated.`;
   }
   const margin = c.marginMm === null ? "not evaluated" : `margin ${fineLengthText(c.marginMm, units)}`;
   return `${c.kind} at ${civilStationText(c.stationMm, units)} (${c.body}), ${margin} on ${c.surfaceId}.`;
@@ -929,7 +943,7 @@ export const sweptPathInput = z
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.5.0",
+  version: "1.5.1",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
@@ -1051,12 +1065,14 @@ export const SWEPT_PATH_CALC = defineCalc({
       detail: `${terrain.surfaceId}: ${terrain.stations.filter(s => s.evaluated).length}/${terrain.stations.length} stations evaluated. Only supplied limits checked.`,
       cite: [TERRAIN_CRITERIA],
     });
+    // Nothing found isn't a pass while something that may be in the way could not be read.
+    const isConflict = res.conflicts.length > 0 || res.steerSaturated || terrain?.status === "CONFLICT";
     const values: CalcValue[] = [
       { key: "path_length_ft", label: "Swept path length", value: res.totalLengthFt, unit: "ft", cite: [vehicleCite] },
       { key: "min_turning_radius_ft", label: "Minimum achieved turning radius", value: res.hasTurn ? res.minTurningRadiusFt : 0, unit: "ft", cite: [vehicleCite] },
       { key: "max_steer_angle_deg", label: "Maximum steering angle used", value: res.maxSteerAngleUsedDeg, unit: "deg", cite: [vehicleCite] },
       { key: "conflict_count", label: "Obstacle conflicts", value: res.conflicts.length, unit: "ea", cite: [vehicleCite] },
-      { key: "status", label: "Swept-path clearance status", value: res.pass ? terrain?.status ?? "PASS" : "CONFLICT",
+      { key: "status", label: "Swept-path clearance status", value: isConflict ? "CONFLICT" : checked?.solids.unread ? "NOT_EVALUATED" : terrain?.status ?? "PASS",
         unit: null, cite: terrain ? [vehicleCite, TERRAIN_CRITERIA] : [vehicleCite] },
     ];
 
@@ -1154,6 +1170,24 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
       });
       if (res.pass) return;
       const firstConflict = res.conflicts[0];
+      const solids = res.checked?.solids;
+      // Said beside a conflict too, so accepting the conflict doesn't hide it.
+      if (solids?.unread) {
+        const ids = solids.unreadIds ?? [];
+        ctx.emit({
+          rule: "civil.swept_path_conflict",
+          severity: "warning",
+          // A list of hundreds would be too long to show, so the finding's id covers the rest.
+          elementIds: [el.id, ...ids.slice(0, 20)],
+          ...(ids.length > 20 ? { group: { lead: [el.id], ids } } : {}),
+          subject: "unread",
+          at: { level: ctx.levelNameOf(el), x_ft: round(middle.x / MM_PER_FT, 1), y_ft: round(middle.y / MM_PER_FT, 1), z_ft: 0 },
+          message: `Vehicle path not cleared: could not read the shape of ${unreadText(solids, 2)}.`,
+          fix: { tool: "bim_run_script", hint: "Redraw what is named here, then check the path again." },
+        });
+      }
+      // Nothing else is wrong then. A route that couldn't be compared at all still gets the error below.
+      if (solids && !firstConflict && !res.steerSaturated) return;
       const atPt = firstConflict?.contactPointMm ?? middle;
       const detailMsg = firstConflict
         ? firstConflict.message
@@ -1170,7 +1204,7 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
   },
   {
     id: "civil.swept_path_terrain",
-    version: 2,
+    version: 3,
     pack: CIVIL_PACK_ID,
     severity: "error",
     title: "Vehicle exceeds a terrain limit or lacks ground coverage",

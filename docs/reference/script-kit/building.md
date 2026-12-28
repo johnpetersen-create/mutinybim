@@ -99,6 +99,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.furnitureList`](#buildingfurniturelist): Counts the furniture and casework placed in the model by mark, name, size and product, with their ids and rooms, and says what doesn't add up. problems names pieces with no mark or product, pieces in no room, one mark on different pieces, two marks on the same piece, and two pieces on one spot.
 - [`building.compartment`](#buildingcompartment): Names a fire compartment (a fire area, or a smoke one) and puts the rooms you list in it.
 - [`building.compartmentReport`](#buildingcompartmentreport): Reads each compartment (building.compartment, or a fire area drawn as an outline) as the model stands: its rooms, every wall round it with its length, fire rating, where the rating comes from, what is beyond it, and how far its top stops below the floor above, and each door, window and hole in those walls with its own rating.
+- [`building.sunHours`](#buildingsunhours): Counts the hours of direct sun a place gets on one day: a point on a level, or a slab, room or outlined zone sampled on a grid.
 - [`building.roomConstraints`](#buildingroomconstraints): One read of what a layout in a room has to work round, as typed geometry, for an assistant writing a layout script: the room's outline (`outline`, the largest ring, and every ring), its doors (leaf swings as the plan draws them, each with the quarter disc it sweeps and whether it swings into the room; a `clearPath` the door's width, `approach` deep into the room from the wall face, default 48 in.), its windows (sill and head above the floor), every body standing on its floor between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor (walls, columns, furniture, casework, parts, runs) with the piece outlines that overlap the room, and `keepOut` zones (door swings into the room, door clear paths, placed parts' service and working clearances), each with the ids `standing` in it now.
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial` and `glazingMaterial`; returns its id.
 - [`building.setMullions`](#buildingsetmullions): Set how storefronts are framed, by wall id or wall type id; a wall's own setting beats its type's. `spacing` is the widest a bay may be (the bays between openings stay even), or give `positions`: each mullion's centre from the wall's start.
@@ -4282,6 +4283,73 @@ export default defineScript({
 
     const sheet = documents.sheet(ctx, { number: params.sheet, name: "FIRE COMPARTMENTS", discipline: "architecture" });
     documents.placeCalcBlock(ctx, sheet, "architecture.compartments", { x: mm(20), y: mm(20) }, { title: "SAMPLE COMPARTMENTS", options: { ids: ids.join(", "), wallHours: params.wallHours, openingHours: params.doorHours, skipOutside: true } });
+  },
+});
+```
+
+</details>
+
+## building.sunHours
+
+Counts the hours of direct sun a place gets on one day: a point on a level, or a slab, room or outlined zone sampled on a grid. The sun comes from the site's own location, time zone and true north, and it refuses when the site has no location (set it with building.setSiteLocation). Walls, columns, slabs, ceilings and roofs in the model cast shade, and sun through a window counts and is also given on its own. Each place gets its hours, the least and most over an area, and the times it is in the sun. from and to narrow the count, such as 09:00 to 15:00. Clock times are standard time, with no daylight saving. The sun's place is within about half a degree. notCounted says what casts no shade here: trees, ground, neighbours, linked models, furniture and stairs, and a pitched roof is taken as flat. It is a clear day's geometry. For light inside a room under a sky use building.daylight, and for heat use the thermal tools. It is no test against a planning or solar access rule: compare the hours with the rule you have. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", at, { options: { date: "2027-12-21", over: slabId } }). Set reads: { all: true }.
+
+```ts
+sunHours(ctx: ScriptContext, spec: SunHoursSpec): SunHoursResult
+```
+
+Topics: sun hours, direct sun, shadow study, shade, solar access, solar study, terrace, courtyard, overshadowing, sun path, A-1160
+
+Search phrases: how many hours of sun does the terrace get, is this spot in shadow at noon, shadow study, which side of the building is shaded
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Hours of direct sun on a terrace, in summer and winter.
+ *
+ * Builds a 10 m by 5 m terrace and counts the direct sun on it, and at a bench,
+ * on 21 June and 21 December. Then it adds a 3 m wall along the south edge and
+ * counts December again: the low winter sun leaves the bench in shadow all day.
+ * Sheet A-1161 shows the plan beside a live block of the winter count.
+ *
+ * A clear day's geometry: not daylight in a room, not heat, and not a test
+ * against a rule. A blank model gets a sample site first.
+ *
+ * Run: npm run example -- sun-hours
+ */
+import { building, defineScript, documents, units, type SunHoursResult } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 700_000, Y = 360_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const brief = (r: SunHoursResult) => ({ possible: Math.round(r.possibleHours * 10) / 10, places: r.places.map((p) => `${p.name}: ${p.hours.toFixed(1)} h`) });
+
+export default defineScript({
+  kind: "layout",
+  // Anything in the model can cast a shadow.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Count the direct sun on a terrace in summer and winter, before and after a wall goes up." });
+    if (!building.siteLocation(ctx).location) building.setSiteLocation(ctx, { location: { latitudeDeg: 37.5407, longitudeDeg: -77.436, timeZoneOffsetHours: -5, label: "Sample site" } });
+    const level = building.level(ctx, { name: "Sun sample", elevation: units.m(200) });
+    const terrace = building.floor(ctx, { level, points: [at(0, 0), at(10_000, 0), at(10_000, 5000), at(0, 5000)], thickness: mm(150) });
+    const places = [{ name: "Terrace", over: terrace }, { name: "Bench", at: at(5000, 1500), level, height: mm(450) }];
+    const winter = { date: "2027-12-21", places, grid: mm(500) };
+
+    ctx.report("June, open", brief(building.sunHours(ctx, { ...winter, date: "2027-06-21" })));
+    ctx.report("December, open", brief(building.sunHours(ctx, winter)));
+    building.wall(ctx, { level, from: at(-3000, -75), to: at(13_000, -75), thickness: mm(150), height: mm(3000) });
+    ctx.report("December, with a 3 m wall to the south", brief(building.sunHours(ctx, winter)));
+
+    const plan = documents.planView(ctx, { level, name: "Sun sample terrace", scale: 100, discipline: "architecture", crop: { from: at(-3500, -1500), to: at(13_500, 6000) } });
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "TERRACE SUN", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: mm(112), y: mm(70) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", { x: mm(212), y: mm(20) }, {
+      title: "TERRACE, 21 DECEMBER", options: { date: "2027-12-21", over: `Terrace = ${terrace}`, gridMm: 500, points: `Bench = ${X + 5000}, ${Y + 1500}, 450`, levelId: level },
+    });
   },
 });
 ```

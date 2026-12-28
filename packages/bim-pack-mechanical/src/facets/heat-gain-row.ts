@@ -52,17 +52,19 @@ export function spaceHeatGainNeed(elements: Elements, spaceId: ElementId, source
   if (heat.kind === "needs_table") {
     return { spaceId, service: HEAT_GAIN_SERVICE, serviceLabel: label, state: "needs_table", line: KITCHEN_HEAT_ADD_TABLE, missing: [], partIds: heat.appliances.map((a) => a.partId) };
   }
-  const total = qty("thermal_power", to(heat.sensible, "Btu/h") + to(heat.latent, "Btu/h"), "Btu/h");
+  // An unmatched appliance contributes no measurement. Preserve real zeroes
+  // and identify a subtotal whenever only some of the equipment matched.
+  const total = heat.lines.length ? qty("thermal_power", to(heat.sensible, "Btu/h") + to(heat.latent, "Btu/h"), "Btu/h") : undefined;
   const cited = heat.table.citation.length > 0 ? `; ${heat.table.citation}` : "";
   return {
     spaceId,
     service: HEAT_GAIN_SERVICE,
     serviceLabel: label,
     state: "heat",
-    total,
-    sensible: heat.sensible,
-    latent: heat.latent,
-    line: `Kitchen heat ${btuh(total)} Btu/h (${heat.table.scope} table)`,
+    ...(total !== undefined ? { total, sensible: heat.sensible, latent: heat.latent } : {}),
+    line: total !== undefined
+      ? `Kitchen heat${heat.missing.length ? " subtotal" : ""} ${btuh(total)} Btu/h (${heat.table.scope} table)`
+      : `Kitchen heat unavailable (no matching rows in the ${heat.table.scope} table)`,
     detail: `${heat.message}${cited}`,
     missing: heat.missing.map((m) => m.message),
     partIds: [...heat.lines.map((l) => l.partId), ...heat.missing.map((m) => m.partId)],

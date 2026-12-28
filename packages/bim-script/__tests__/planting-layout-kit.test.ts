@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS, type ModelState, type PartInstance, type Revision } f
 import { PackSet, bindModelPacks, withPackSet } from "@permitzip/bim-pack";
 import { CIVIL_PACK, evaluateLandscaping } from "@permitzip/bim-pack-civil";
 import { serverProtocol } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, civil, defineScript, runScript, sliceModel, units, type CivilPlantingLayout, type CivilPlantingLayoutSpec, type ScriptContext } from "../src";
+import { building, checkScriptOutput, checkScriptSource, kitExample, civil, defineScript, runScript, sliceModel, units, type CivilPlantingLayout, type CivilPlantingLayoutSpec, type ScriptContext } from "../src";
 
 const ft = units.ft;
 const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -95,6 +95,21 @@ describe("civil.plantingLayout", () => {
       });
     }
     await apply(planted, (ctx) => expect(civil.plantingLayout(ctx, { ...spec, create: true })).toMatchObject({ outOfPlace: [], created: [], taken: 12 }));
+  });
+
+  it("scatters by a seed, places nothing twice and refills only what was deleted", async () => {
+    const scattered = { ...spec, scatter: { distance: ft(1), seed: 11 }, create: true } satisfies CivilPlantingLayoutSpec;
+    let first = 0;
+    const planted = await apply(null, (ctx) => { zoneBed(ctx); first = civil.plantingLayout(ctx, scattered).created.length; });
+    expect(grass(planted)).toHaveLength(first);
+    await apply(planted, (ctx) => {
+      expect(() => civil.plantingLayout(ctx, { ...scattered, scatter: null as unknown as typeof scattered.scatter })).toThrow(/scatter/);
+      expect(civil.plantingLayout(ctx, scattered)).toMatchObject({ created: [], outOfPlace: [], taken: first });
+      const id = grass(planted)[0]!.id;
+      ctx.edit({ type: "delete_elements", ids: [id], policy: "refuse" });
+      expect(civil.plantingLayout(ctx, scattered).created).toEqual([id]);
+    });
+    await apply(planted, (ctx) => expect(() => civil.plantingLayout(ctx, { ...scattered, scatter: { distance: ft(1), seed: 12 } })).toThrow(/out of place/));
   });
 
   it("refuses a zone that isn't a landscape bed", async () => {
@@ -203,4 +218,11 @@ describe("civil.plantingLayout", () => {
   ])("refuses a mix it can't plant: %#", async (over, message) => {
     await expect(apply(null, (ctx) => { zoneBed(ctx); civil.plantingLayout(ctx, mixed({ create: true, ...over } as Partial<CivilPlantingLayoutSpec>)); })).rejects.toThrow(message);
   });
+});
+
+it("checks the published planting mix with an explicit scatter specification", () => {
+  const example = kitExample("planting-mix");
+  if (!example) throw new Error("Missing planting mix example");
+  expect(example.source).toContain("layout: CivilPlantingLayoutSpec");
+  expect(checkScriptSource(example.source)).toEqual([]);
 });

@@ -198,12 +198,14 @@ import { LoadingLine } from './LoadingLine'
 import { DEFAULT_ROUTE, routeFittings, routeSize, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
 import { choicesWithDefaults } from './route-defaults'
 import { useRoofOff } from './use-roof-off'
+import { useVisualStyle } from './use-visual-style'
 import { useRouteDefaultsFrom } from './use-route-defaults'
 import { routeInsulationChoice } from './route-design'
 import { axisLockHint, type AxisLock } from './route-axis'
 import { MM_PER_FT, describeElement, feetInches, newElementId } from './placement'
 import { routeChoicesForPartConnector, routeChoicesLike } from './route-like'
 import { isVerticalDirection, verticalStubElevationMm } from './plus-tee'
+import { templateHolds, templateKeepsCategory } from './views-sheets/template-lock'
 import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin-commands'
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
@@ -1304,25 +1306,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
   }, [viewer])
 
-  // Live 3D visual style: open view's style (if any), or the user's quick-toggle on the free 3D model tab.
-  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic' | null>(null)
-  const chosenStyle = openView && !showDrawing ? openView.props?.visualStyle : freeVisualStyle
-  const liveStyle = chosenStyle ?? 'shaded_edges'
-  useEffect(() => {
-    viewer?.setVisualStyle(liveStyle)
-  }, [viewer, liveStyle])
-  // A walk looks real unless somebody chose this view's style.
-  useEffect(() => {
-    viewer?.setWalkVisualStyle(chosenStyle ? null : 'realistic')
-  }, [viewer, chosenStyle])
-  const drawnRealistic = (gameWalking ? viewer?.getVisualStyle() : liveStyle) === 'realistic'
-  const toggleRealistic = () => {
-    const next = drawnRealistic ? 'shaded_edges' : 'realistic'
-    if (!openView || showDrawing) setFreeVisualStyle(next)
-    else if (canEdit) submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
-    // Now, and not only when the page's own style changes: a walk may be drawn in one the page never set.
-    viewer?.setVisualStyle(next)
-  }
+  // Live 3D visual style: the open view's (its template's, when that sets one), or the quick toggle on the free 3D model tab.
+  const visualStyle = useVisualStyle({ viewer, view: showDrawing ? null : openView, elements: documentsModel?.elements ?? null, walking: gameWalking })
+  const toggleRealistic = () => visualStyle.toggle(canEdit ? submitWithUndo : null, (message) => toast.info(message))
 
   // Nothing the editor had half done stays over a walk.
   useEffect(() => {
@@ -4821,6 +4807,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const hideBlocked = authoredIds.length === 0 ? 'Select a model element to hide it.' : openView && !canEdit ? blockedReason : null
               const viewLike = openView ?? { props: freeCategoryProps }
               const catInfo = primaryEl && selectionModel ? resolve3dCategoryTarget(selectionModel, viewLike, primaryEl) : null
+              const categoryHeld = openView && documentsModel && selectionModel && primaryEl && catInfo ? templateKeepsCategory(documentsModel.elements, openView, selectionModel, primaryEl, catInfo.patch) : null
               const hideElementRun = () => {
                 if (authoredIds.length === 0) return
                 const existing = viewLike.props?.hiddenElementIds ?? []
@@ -4864,7 +4851,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 },
                 hideCategory: {
                   label: catInfo ? `Hide category (${catInfo.label}) in this view` : 'Hide category in this view',
-                  blocked: hideBlocked ?? (!catInfo ? 'Select a model element to hide its category.' : null),
+                  blocked: hideBlocked ?? (!catInfo ? 'Select a model element to hide its category.' : categoryHeld),
                   run: hideCategoryRun,
                 },
               }
@@ -4903,7 +4890,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             <SectionCutOverlay
               key={verticalViewTool ?? 'marks'}
               viewer={viewer}
-              elevationMm={openFloorMm + (openView.props?.cutHeightMm ?? 1219.2)}
+              elevationMm={openFloorMm + ((documentsModel ? resolveViewProps(documentsModel.elements, openView).props : openView.props)?.cutHeightMm ?? 1219.2)}
               drawing={drawingSection}
               kind={verticalViewTool ?? 'section'}
               sections={sectionsOnPlan}
@@ -5959,7 +5946,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 viewer={viewer}
                 lightingPreset={viewLight.value.preset}
                 onLightingPresetChange={viewLight.setPreset}
-                realistic={drawnRealistic}
+                realistic={visualStyle.realistic}
                 onToggleRealistic={toggleRealistic}
                 is3d={!showDrawing && !planOpen}
                 hide3dRenderControls={!showDrawing && !planOpen}
@@ -5991,7 +5978,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     site={site}
                     align="end"
                     className="bg-background/95 shadow-xs"
-                    realistic={drawnRealistic}
+                    realistic={visualStyle.realistic}
                     onToggleRealistic={toggleRealistic}
                     renderQuality={renderQuality}
                     onRenderQualityChange={handleRenderQualityChange}
@@ -6002,6 +5989,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onSaveToView={
                       openView?.viewType === 'three_d'
                         ? () => {
+                            const held = documentsModel && templateHolds(documentsModel.elements, openView, 'atmosphere')
+                            if (held) {
+                              toast.error(held)
+                              return
+                            }
                             const nextAtmosphere = viewAtmosphereFromControls(viewLight.value)
                             submitWithUndo(
                               {

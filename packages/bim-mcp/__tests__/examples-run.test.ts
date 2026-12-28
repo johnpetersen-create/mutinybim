@@ -824,6 +824,12 @@ describe("examples: every showcase script runs through the core tools", () => {
         assumed: { status: "CONFLICT", firstConflictMm: 0 },
         measured: { status: "PASS", firstConflictMm: null },
       } },
+      { label: "C-108 sampled seam · same face geometry in reversed order", value: {
+        lowFirst: { status: "CONFLICT", firstConflictMm: 0, findings: [expect.stringContaining("cross_slope_exceeded")] },
+        highFirst: { status: "CONFLICT", firstConflictMm: 0, findings: [expect.stringContaining("cross_slope_exceeded")] },
+        exactStep: { status: "NOT_EVALUATED", firstConflictMm: 0, findings: [expect.stringContaining("disagreeing elevations")] },
+        equalHeight: { status: "PASS", firstConflictMm: null, findings: [] },
+      } },
       { label: "C-108 trench · 5 ft request", value: {
         planOnly: { status: "PASS", firstConflictMm: null },
         defaultTerrain: { status: "CONFLICT", firstConflictMm: 3600 },
