@@ -1,5 +1,5 @@
 import { bodyJoint, coexist } from "./body-pairs";
-import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState, partGeometryEpoch } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
@@ -122,8 +122,28 @@ export function findingOnLevel(f: Finding, model: ModelState, level: string): bo
 }
 
 export class LintEngine {
-  private state: IndexState | null = null;
+  private held: IndexState | null = null;
+  /** The parts' shapes the index last read (`partGeometryEpoch`). */
+  private heldGeometry: string | null = null;
   private current: ModelState | null = null;
+
+  /**
+   * The index, with the parts whose shapes changed since it last read them (the geometry engine or a mesh file arrived)
+   * read again first (`readNewShapes`). An edit does that itself; this covers a check with no edit in between.
+   */
+  private get state(): IndexState | null {
+    const { held, current } = this;
+    if (held && current && this.heldGeometry !== partGeometryEpoch()) {
+      this.heldGeometry = partGeometryEpoch();
+      withDefaultModelStatePacks(current, () => held.readNewShapes());
+    }
+    return held;
+  }
+
+  private set state(next: IndexState | null) {
+    this.held = next;
+    this.heldGeometry = partGeometryEpoch();
+  }
   /** The add-ons in force when it was indexed. */
   private packs: unknown = null;
   private linkedModels: readonly LinkedModelIndex[] = [];
@@ -198,11 +218,15 @@ export class LintEngine {
    * two. Parts it doesn't touch keep the bodies read there. The index and its findings are the same as without it.
    */
   *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = [], before?: { readonly engine: LintEngine; readonly changedIds: ReadonlySet<string> }): Steps<void> {
+    const geometry = partGeometryEpoch();
     const state = new IndexState(model.elements);
-    const read = before?.engine.state ? { state: before.engine.state, changedIds: before.changedIds } : undefined;
+    // What the other engine holds as it is: reading its `state` could build it again first.
+    const read = before?.engine.held ? { state: before.engine.held, changedIds: before.changedIds } : undefined;
     yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked, read)));
     this.current = model;
     this.state = state;
+    // Shapes that arrived while it was being built are read on the next use.
+    this.heldGeometry = geometry;
     this.packs = packsOf(model);
     this.linkedModels = linked;
   }
@@ -704,7 +728,9 @@ export class LintEngine {
     const out: Surface[] = [];
     for (const slot of state.surfaceGrid.query({ min: p3(x, y, z0), max: p3(x, y, z1) })) {
       const s = state.surfaceAt(slot, includeLinked);
-      if (s && pointInPolygon(x, y, s.outline)) out.push(state.surfaceAtPoint(s, x, y));
+      if (!s || !pointInPolygon(x, y, s.outline)) continue;
+      const here = state.surfaceAtPoint(s, x, y);
+      if (here) out.push(here);
     }
     return out;
   }

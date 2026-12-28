@@ -6,7 +6,7 @@ export { PartGeometryUnavailableError, PartModelError, partBodyMeshes, partBodyP
 export { partShapeSources } from "./mesh-provider";
 export { type ConvexCell, type CutBlock } from "./convex-cells";
 export { DEFAULT_SWEEP_STEPS, MAX_TURN_PER_STEP_DEG, sweepStates, sweepSteps, sweepValue, sweepWitnessPrisms, sweptBounds, type SweepRefusal, type SweepState, type SweptBounds } from "./motion";
-export { ImportedBodyStore, addImportedBodyFallback, fileShapesLoaded, importedBodiesChanged, importedBodiesEpoch, importedBody, importedBodyGeometryKey, setImportedBodySource, type ImportedBodySource } from "./bodies";
+export { ImportedBodyStore, addImportedBodyFallback, fileShapesLoaded, importedBodiesChanged, importedBodiesEpoch, onPartGeometryChange, importedBody, importedBodyGeometryKey, setImportedBodySource, type ImportedBodySource } from "./bodies";
 export { MAX_RESOLVED_STEPS, modelDims2, resolvePartModel2 } from "./resolve-2";
 export { SKIN_INFLUENCES, SKIN_UV_UNIT_MM, type ResolvedSkin, type SkinMesh, type SkinSurface } from "./skin";
 export { mechanismDims, modelDims3, resolvePartModel3 } from "./resolve-3";
