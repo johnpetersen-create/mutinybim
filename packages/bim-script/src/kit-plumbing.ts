@@ -1,6 +1,7 @@
 import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
+  storedField,
   isReadonlyArray,
   add3,
   asElementId,
@@ -43,25 +44,33 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { planEaveDrain, type EaveDrainResult, type EaveDrainSpec } from "@permitzip/bim-pack-architecture";
+export type { EaveDrainResult, EaveDrainSpec } from "@permitzip/bim-pack-architecture";
 import { compareDrainFall } from "@permitzip/bim-calc";
+import { gasPressurePair, type GasPressureInput, type GasPressurePair } from "@permitzip/bim-calc";
+export type { GasPressureInput, GasPressurePair } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
-import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./kit-routes";
+import { routes, type MovedRiser, type RouteHandle, type RoutePoint, type SlopeRunOptions } from "./kit-routes";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
+import { previewPipeGrade, type PipeGradePreview } from "./pipe-grade-preview";
+export type { PipeGradeChainEnd, PipeGradeFrame, PipeGradePiece, PipeGradePreview } from "./pipe-grade-preview";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
+import { readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
+export type { FixtureSymbol, FixtureSymbolRead, ReadFixtureSymbolsSpec } from "./underlay-reads";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
  *
- * Keeps `@permitzip/bim-script` strictly free of direct pack imports by issuing
+ * Uses the Architecture add-on for roof facets and gutter geometry. Issues
  * ordinary kernel/pack commands (`set_system_design`, `set_pipe_sizes`,
  * `place_run_accessory`, `save_catalog_entry`, `set_pipe_insulation`,
  * `name_stacks`, `edit_stack`, `delete_stacks`, `set_stack_checks`, `route_run`)
- * and invoking registered plumbing calculations/reads/proposers via `ctx.calc`,
+ * and invokes registered plumbing calculations/reads/proposers via `ctx.calc`,
  * `ctx.read`, and `ctx.propose`.
  */
 
@@ -608,7 +617,7 @@ export type IndirectWasteReview = {
 });
 
 export interface ProposeCleanoutsSpec {
-  /** Specific drainage segment ids to inspect (defaults to horizontal drain segments of `system` or the model). */
+  /** Specific drainage segment ids to inspect. Omit for horizontal drains of `system` or the model. An empty list is refused. */
   readonly segments?: readonly string[];
   /** Optional drainage system id or name (used when `segments` is omitted). */
   readonly system?: string;
@@ -660,6 +669,7 @@ export interface MoveStackSpec {
 }
 
 const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true });
+const READ_FIXTURE_SYMBOLS_OPTIONS = knownOptionKeys<ReadFixtureSymbolsSpec>({ layers: true });
 
 export type ManageStackSpec =
   | { readonly action: "name" | "create"; readonly stacks: readonly StackEntrySpec[] }
@@ -1378,7 +1388,48 @@ function readFallBasis(basis: FallBasis | undefined, field: string) {
   return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
 }
 
+/** Where a proposed cleanout goes along its pipe: the fields the cleanout proposer adds to a general proposal. */
+function cleanoutStation(ghost: GhostPlacement): { readonly segmentId: string; readonly atMm: number } {
+  const segmentId = storedField(ghost, "segmentId");
+  const atMm = storedField(ghost, "atMm");
+  return { segmentId: typeof segmentId === "string" ? segmentId : ghost.roomId, atMm: typeof atMm === "number" ? atMm : 0 };
+}
+
+const EAVE_DRAIN_OPTIONS = knownOptionKeys<EaveDrainSpec>({
+  id: true, roof: true, facetIndex: true, edgeIndex: true, outlet: true,
+  gutter: true, pipe: true, systemId: true, termination: true,
+});
+const EAVE_GUTTER_OPTIONS = knownOptionKeys<EaveDrainSpec["gutter"]>({ width: true, depth: true, thickness: true });
+const EAVE_PIPE_OPTIONS = knownOptionKeys<EaveDrainSpec["pipe"]>({ nominal: true, material: true });
+// The planner checks whether a connection and an intentional open drop were mixed.
+const EAVE_TERMINATION_OPTIONS = new Set([
+  ...knownOptionKeys<Extract<EaveDrainSpec["termination"], { kind: "connect" }>>({ kind: true, elementId: true, port: true }),
+  ...knownOptionKeys<Extract<EaveDrainSpec["termination"], { kind: "open" }>>({ kind: true, drop: true }),
+]);
+
 export const plumbing = {
+  /** Preview a rectangular gutter and a straight gravity downpipe on one selected roof eave. */
+  drainEave(ctx: ScriptContext, spec: EaveDrainSpec): EaveDrainResult {
+    assertKnownOptions(spec, EAVE_DRAIN_OPTIONS, "plumbing.drainEave");
+    if (spec.gutter) assertKnownOptions(spec.gutter, EAVE_GUTTER_OPTIONS, "plumbing.drainEave gutter");
+    if (spec.pipe) assertKnownOptions(spec.pipe, EAVE_PIPE_OPTIONS, "plumbing.drainEave pipe");
+    if (spec.termination) assertKnownOptions(spec.termination, EAVE_TERMINATION_OPTIONS, "plumbing.drainEave termination");
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "level")) throw new ScriptReadError("Include levels: true in reads for the downpipe's storey crossings.");
+    if (slice && spec.termination?.kind === "connect" && !sliceHoldsAll(slice, "load_point")) {
+      throw new ScriptReadError("Include load_point in reads.kinds to check that the selected storm port is free.");
+    }
+    const { batch, result } = onWorking(ctx, "plumbing.drainEave", model => planEaveDrain(model, spec));
+    ctx.editSteps(batch);
+    ctx.report(result.termination.kind === "intentionally_open" ? "Intentionally open downpipe" : "Connected storm downpipe", result);
+    return result;
+  },
+
+  /** Check only the pressure pair, using the same domain as plumbing.size_gas. */
+  gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair {
+    return gasPressurePair(inlet, drop);
+  },
+
   /**
    * Mark one end of an indirect waste or condensate pipe as open on purpose, so `open-run-end` and
    * `checks.openEnds` stop listing it with the ends left open by accident. The mark says the end is
@@ -1404,6 +1455,17 @@ export const plumbing = {
     return ctx.read<IndirectWasteReview>("plumbing.review_indirect_waste", spec);
   },
 
+  /**
+   * Read a calibrated vector plan using the fixture-symbols legend. A ring
+   * around a drain denotes a basin, with a tank divider for a WC. A shower
+   * or floor grate has two diagonals and a central drain. Sinks have one
+   * to three drains, lockers three or more equal leaves without drains.
+   * Check the evidence and notes against the sheet before placing parts.
+   */
+  readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec: ReadFixtureSymbolsSpec = {}): FixtureSymbolRead {
+    assertKnownOptions(spec, READ_FIXTURE_SYMBOLS_OPTIONS, "plumbing.readFixtureSymbols");
+    return onWorking(ctx, "plumbing.readFixtureSymbols", (model) => readFixtureSymbols(model, drawingRef, spec));
+  },
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),
@@ -1542,6 +1604,8 @@ export const plumbing = {
   ): PlumbingSizeSystemResult {
     const spec: PlumbingSizeSystemSpec = typeof specOrSystem === "string" ? { system: specOrSystem, ...(opts ?? {}) } : specOrSystem;
     const sys = onWorking(ctx, "plumbing.sizeSystem", (m) => resolvePipeSystem(m, spec.system));
+    // The calc itself refuses a read that leaves out kinds; this also catches a run on one level or zone.
+    if (sliceOf(ctx)?.areaOnly) requireWholeRuns(ctx, "plumbing.sizeSystem", onWorking(ctx, "plumbing.sizeSystem", (m) => elementsOfKind(m.elements, "run_segment").filter((s) => s.systemId === sys.id).map((s) => s.id)));
     const isGas = sys.systemKind === "natural_gas" || serviceOf(sys.systemKind) === "gas";
     const calcId = isGas ? ("plumbing.gas_system" as const) : ("plumbing.size_system" as const);
 
@@ -1704,8 +1768,8 @@ export const plumbing = {
             const resStretch = tryBatch(stretch.items, `s${stretchIdx}`);
             if (resStretch.ok) continue;
             const stretchErrMsg = resStretch.reason;
-            if (stretch.items.length === 1) {
-              const only = stretch.items[0]!;
+            const [only] = stretch.items;
+            if (only && stretch.items.length === 1) {
               skipped.push({ segmentId: only.segmentId, reason: stretchErrMsg });
               issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}`, elementIds: [only.segmentId] });
               continue;
@@ -1918,7 +1982,13 @@ export const plumbing = {
     projectCodeSettings(ctx, "plumbing.proposeCleanouts");
     const { segmentIds, units } = onWorking(ctx, "plumbing.proposeCleanouts", (m) => {
       const units = unitSystemOf(m);
-      if (spec.segments && spec.segments.length > 0) return { segmentIds: [...spec.segments], units };
+      if (spec.segments !== undefined) {
+        const ids = spec.segments;
+        if (!Array.isArray(ids) || ids.length === 0) {
+          throw new ScriptRunError("plumbing.proposeCleanouts needs segments to be a non-empty list. Omit segments to check the named system or all eligible drains.");
+        }
+        return { segmentIds: [...spec.segments], units };
+      }
       const sysId = spec.system ? resolvePipeSystem(m, spec.system).id : null;
       const horizontalDrains = elementsOfKind(m.elements, "run_segment")
         .filter((s) => {
@@ -1951,12 +2021,13 @@ export const plumbing = {
     });
 
     const spots: CleanoutProposalSpot[] = answer.ghosts.map((g) => {
-      const rec = g as unknown as Record<string, unknown>;
+      const { segmentId, atMm } = cleanoutStation(g);
+      const spot = storedField(g, "spot");
       return {
         key: g.key,
-        segmentId: typeof rec.segmentId === "string" ? rec.segmentId : g.roomId,
-        atMm: typeof rec.atMm === "number" ? rec.atMm : 0,
-        spot: typeof rec.spot === "string" ? rec.spot : "spacing",
+        segmentId,
+        atMm,
+        spot: typeof spot === "string" ? spot : "spacing",
         typeId: g.typeId,
         reason: g.reason,
       };
@@ -1969,22 +2040,15 @@ export const plumbing = {
     if (spec.apply === true && answer.ghosts.length > 0) {
       // Apply from far end back per segment so earlier cuts don't shift later station coordinates.
       const ordered = [...answer.ghosts].sort((a, b) => {
-        const ra = a as unknown as Record<string, unknown>;
-        const rb = b as unknown as Record<string, unknown>;
-        const segA = typeof ra.segmentId === "string" ? ra.segmentId : a.roomId;
-        const segB = typeof rb.segmentId === "string" ? rb.segmentId : b.roomId;
-        if (segA !== segB) return segA.localeCompare(segB);
-        const atA = typeof ra.atMm === "number" ? ra.atMm : 0;
-        const atB = typeof rb.atMm === "number" ? rb.atMm : 0;
-        return atB - atA;
+        const at = cleanoutStation(a);
+        const other = cleanoutStation(b);
+        return at.segmentId === other.segmentId ? other.atMm - at.atMm : at.segmentId.localeCompare(other.segmentId);
       });
 
       const prefix = spec.idPrefix ?? ctx.id("co");
       for (const [idx, g] of ordered.entries()) {
-        const rec = g as unknown as Record<string, unknown>;
-        const segId = typeof rec.segmentId === "string" ? rec.segmentId : g.roomId;
-        const atMm = typeof rec.atMm === "number" ? rec.atMm : 0;
-        const partType = rec.partType as PartTypeDefinition | undefined;
+        const { segmentId: segId, atMm } = cleanoutStation(g);
+        const partType = storedField(g, "partType") as PartTypeDefinition | undefined;
         const itemPrefix = `${prefix}-${idx + 1}`;
         // Skip if an existing cleanout (or one placed earlier in this loop) is already within 600 mm clearance.
         const overlapCheck = onWorking(ctx, "plumbing.proposeCleanouts:clearance", (m) => {
@@ -2828,6 +2892,20 @@ export const plumbing = {
     };
   },
 
+  /**
+   * The invert at both ends before and after `routes.slope` grades a pipe, without grading it. Takes the same options as
+   * `routes.slope` (pieces in drain order, slope, `toward`, `keep`) and runs the same `set_slope` steps on a copy of the
+   * working model. Reports, for the chain and for each level piece, the centreline and invert elevation at both ends,
+   * the signed fall toward the downstream end, the slope, which end held, and every element id that moves (risers that
+   * stretch, fittings that ride along). The invert is the centreline less half the listed bore, as in the plumbing
+   * diagram; a pipe with no listed bore gets a null invert and a note, never an assumed wall. Refuses, in words, pieces
+   * that don't meet end to end and a fixed end held against another straight pipe. Changes nothing: to grade, call
+   * `routes.slope` with the same options. Needs `reads: { all: true }`.
+   */
+  previewPipeGrade(ctx: ScriptContext, opts: SlopeRunOptions): PipeGradePreview {
+    return previewPipeGrade(ctx, opts);
+  },
+
   /** Read one constant-section pipe in an explicitly bound direction. Positive means falling downstream. */
   drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport {
     if (!spec || typeof spec.segment !== "string" || !spec.segment.trim() ||
@@ -2851,7 +2929,7 @@ export const plumbing = {
    * Required plumbing fixtures from an occupant load, against the fixture table the person supplies, compared with
    * the fixtures modelled (idea 52). The kit ships no code table: `table` carries its rows and where they come from,
    * and the result repeats that source. A group no connection type is mapped to is unknown, never zero; a load that
-   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`. Needs a licensed reviewer before it is relied on.
+   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`.
    */
   requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult {
     return onCompleteWorking(ctx, "plumbing.requiredFixtures", (m) => {

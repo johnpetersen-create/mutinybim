@@ -123,7 +123,7 @@ export function evaluateGroupedLint(model: ModelState, options: GroupedLintOptio
   }));
   const engine = new LintEngine(tracked);
   engine.build(model);
-  const findings = engine.check({ config });
+  const findings = engine.check({ config, partial: !complete });
   const summary = groupFindings(findings);
   const failed = new Map<string, number>();
   for (const f of findings) if (isNotChecked(f)) failed.set(f.rule, (failed.get(f.rule) ?? 0) + 1);

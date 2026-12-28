@@ -61,11 +61,14 @@ beforeEach(() => {
 
 describe('Copy report on the pre-print quality gate', () => {
   beforeAll(() => loadAddOns())
+  // Give the report a real warning. An unnamed project leaves the title block blank.
+  const printsId: Sheet = { ...sheet, props: { fields: { project_name: model.modelId } } }
+  const printModel: ModelState = { ...model, elements: { ...model.elements, [sheet.id]: printsId } }
   const show = () =>
     render(
       <MutinyThemeProvider colorScheme="light">
         <EditorHostProvider host={createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })}>
-          <PrintSetDialog projectId="p" modelId={model.modelId} model={model} save={{ pending: 0, waitForSaved: async () => true }} onCancel={jest.fn()} />
+          <PrintSetDialog projectId="p" modelId={printModel.modelId} model={printModel} save={{ pending: 0, waitForSaved: async () => true }} onCancel={jest.fn()} />
         </EditorHostProvider>
       </MutinyThemeProvider>,
     )
@@ -88,6 +91,7 @@ describe('Copy report on the pre-print quality gate', () => {
     await act(async () => void fireEvent.click(button))
     expect(button).toHaveTextContent('Copied')
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^Pre-Print Quality Gate — \d+ error/))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`prints the model id ${printModel.modelId}`))
   })
 })
 
@@ -145,7 +149,7 @@ describe('pictures on sheets when the upload never reaches the app', () => {
     } as unknown as EditorDataHost['sheetImages']
     function Properties({ project }: { project: string }) {
       const images = useSheetImagesFrom(port, project, withImage)
-      return <><span>{images.url('same-id')}</span><FigureProperties item={item} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} /></>
+      return <><span>{images.url('same-id')}</span><FigureProperties item={item} model={withImage} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} /></>
     }
     const { rerender } = render(<Properties project="a" />)
     expect(await screen.findByText('private')).toBeVisible()
@@ -163,7 +167,7 @@ describe('pictures on sheets when the upload never reaches the app', () => {
     const item: DrawingItem = { kind: 'drawing_item', id: 'fig' as ElementId, version: 1, authoredRev: {}, ownerId: sheet.id, shape: 'figure', points: [{ x: 0, y: 0 }, { x: 100, y: 75 }], figure: { kind: 'image', image: { fileId: 'old', name: 'old.png', mime: 'image/png' } } }
     function Properties() {
       const images = useSheetImagesFrom(port, 'p', model)
-      return <FigureProperties item={item} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} />
+      return <FigureProperties item={item} model={model} canEdit blockedReason="" images={images} send={send} onDelete={jest.fn()} />
     }
     render(<Properties />)
     const input = screen.getByLabelText<HTMLInputElement>('Replace picture')

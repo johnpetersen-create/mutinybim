@@ -6,7 +6,9 @@ import {
   disciplineLabel,
   elementValues,
   importChunks,
+  importSummary,
   importRefusals,
+  spareHosts,
   keptRefusing,
   linksLostWith,
   planIfcImport,
@@ -24,8 +26,11 @@ import {
   type ImportSource,
   type MeshFileStore,
   type ModelState,
+  type PlanImportOptions,
 } from "@permitzip/bim-kernel";
+import { z } from "zod";
 import type { Sequencer } from "../sequencer";
+import { thisServerReads } from "../upgrade-policy";
 
 /**
  * Land a linked model's import on a new branch of Main (round 9 I9). The
@@ -54,12 +59,13 @@ export interface ImportLandDeps {
   readonly meshFiles?: Pick<MeshFileStore, "put">;
 }
 
-export interface ImportLandInput {
+export type ReviewedPipeGroups = Pick<PlanImportOptions, "reviewedPipeSlopeGroups" | "reviewedPipeSizeGroups" | "chosenPipeMaterialGroups">;
+
+export interface ImportLandInput extends ReviewedPipeGroups {
   readonly main: ModelState;
   readonly source: ImportSource;
   readonly referenceId: string;
   readonly sourceKey: string;
-  readonly reviewedPipeSlopeGroups?: readonly string[];
   readonly branchName: string;
   readonly actor: Actor;
   readonly chunkSize?: number;
@@ -80,10 +86,63 @@ export class ImportRefusal extends Error {
   }
 }
 
+/** Parts of a linked file review that can change without a new file version.
+ * The discipline selection is a set. An omitted placement is the identity.
+ * Keep the transform exact in the reader's units (millimetres and degrees). */
+export function importReviewScope(
+  disciplines: readonly string[],
+  placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number },
+): string {
+  return JSON.stringify([[...new Set(disciplines)].sort(), placement?.dx ?? 0, placement?.dy ?? 0, placement?.dz ?? 0, placement?.rotationDeg ?? 0]);
+}
+
+const maxReviewGroups = 32;
+/** One product for each material a report can offer. */
+const maxMaterialChoices = 100;
+const groupReview = (id: z.ZodString, max = maxReviewGroups) => z.object({
+  runId: z.string().uuid(),
+  groupIds: z.array(id).min(1).max(max),
+}).optional();
+
+export const pipeSlopeReviewSchema = groupReview(z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/));
+export const pipeSizeReviewSchema = groupReview(z.string().min(1).max(512));
+/** Products chosen for pipes of a material the model doesn't know, from a previous report's `pipeMaterialReview`. */
+export const pipeMaterialChoiceSchema = groupReview(z.string().min(1).max(2048), maxMaterialChoices);
+
+/**
+ * Each host binds the prior run to the person, model and linked file before
+ * passing it here. Only unreviewed groups visible in its report can be chosen.
+ * A failed run may have a report when nothing converted without review.
+ */
+export function reviewedImportGroups(
+  kind: "slope" | "pipe size" | "pipe material",
+  prior: { readonly status: string; readonly report: IfcImportReport | null } | null,
+  groupIds: readonly string[],
+): readonly string[] {
+  const mismatch = `The ${kind} review no longer matches this linked file or its report. Open a new report and review the source criteria again.`;
+  if (!prior?.report || (prior.status !== "done" && prior.status !== "failed")) throw new ImportRefusal(mismatch);
+  const candidates = new Set(kind === "slope"
+    ? prior.report.pipeSlopeReview?.groups.filter((group) => group.status === "not_reviewed").map((group) => group.sourceGroupId)
+    : kind === "pipe size"
+      ? prior.report.pipeSizeReview?.groups.filter((group) => group.reviewed === false).map((group) => group.id)
+      : prior.report.pipeMaterialReview?.materials.flatMap((material) => material.products.some((p) => p.chosen) ? [] : material.products.map((p) => p.id)));
+  if (!groupIds.length || groupIds.length > (kind === "pipe material" ? maxMaterialChoices : maxReviewGroups)
+    || new Set(groupIds).size !== groupIds.length || !groupIds.every((id) => candidates.has(id))) throw new ImportRefusal(mismatch);
+  if (kind === "pipe material") {
+    // One product a material, by the planner's own key for it, however the file writes its name.
+    const chosen = new Set(groupIds);
+    if (prior.report.pipeMaterialReview?.materials.some((material) => material.products.filter((p) => chosen.has(p.id)).length > 1)) throw new ImportRefusal("Choose one product for each pipe material. Nothing was started.");
+  }
+  return [...groupIds];
+}
+
 export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLandInput): Promise<ImportLandResult> {
   const options = {
+    trackClassConversions: true,
     model: input.main, referenceId: input.referenceId, sourceKey: input.sourceKey,
+    ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
     ...(input.reviewedPipeSlopeGroups ? { reviewedPipeSlopeGroups: input.reviewedPipeSlopeGroups } : {}),
+    ...(input.chosenPipeMaterialGroups ? { chosenPipeMaterialGroups: input.chosenPipeMaterialGroups } : {}),
     ...(deps.meshFiles ? { meshFiles: true } : {}),
   };
   let plan = planIfcImport(input.source, options);
@@ -119,7 +178,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   if (plan.meshFiles && deps.meshFiles) {
     for (const [digest, bytes] of plan.meshFiles) {
       try {
-        await deps.meshFiles.put(digest, bytes);
+        await deps.meshFiles.put(digest, bytes, input.main.modelId);
       } catch (err) {
         await closeQuietly(deps, branch.modelId);
         throw new ImportRefusal(`A mesh file couldn't be stored (${err instanceof Error ? err.message : String(err)}), so nothing was imported`);
@@ -138,7 +197,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   for (const [i, chunk] of chunks.entries()) {
     if (await input.isCancelled?.()) {
       await closeQuietly(deps, branch.modelId);
-      return { status: "cancelled", report: withDropped(plan.report, dropped, plan.records, lostLinks, needing), landed };
+      return { status: "cancelled", report: withDropped(plan, dropped, lostLinks, needing), landed };
     }
     for (const lost of linksLostWith(chunk, goneIds(dropped, lostLinks, needing))) if (!lostLinks.some((l) => l.id === lost.id)) lostLinks.push(lost);
     const initial = settleDropped(chunk, goneIds(dropped, lostLinks, needing));
@@ -154,7 +213,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
           clientSessionId: session,
           command: { type: "import_elements", sourceId: input.source.id.slice(0, 200), label: `Import ${input.source.label}`.slice(0, 160), chunk: i + 1, of: chunks.length },
         },
-        { importLanding: { records: pending } },
+        { writerReads: thisServerReads, importLanding: { records: pending } },
       );
       if (outcome.status === "committed") {
         landed += pending.length;
@@ -162,7 +221,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
         landedRevision = outcome.revision;
         break;
       }
-      const named = new Set(outcome.error.elementIds);
+      const named = new Set(spareHosts(pending, outcome.error.elementIds));
       const hit = pending.filter((r) => named.has(r.id));
       if (hit.length === 0) {
         console.error("[bim-sync/import-land] a chunk was refused; closing the branch", { branch: branch.modelId, chunk: i + 1, of: chunks.length, error: outcome.error });
@@ -174,7 +233,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       const probe = () => importRefusals(head, pending);
       const setAside =
         attempt < IMPORT_RETRIES
-          ? [...hit.map((r) => ({ id: r.id, reason: outcome.error.message })), ...(policy ? withUpgradePolicy(policy, probe) : probe())]
+          ? [...hit.map((r) => ({ id: r.id, reason: outcome.error.message })), ...(policy ? withUpgradePolicy(policy, probe, thisServerReads) : probe())]
           : keptRefusing(pending, outcome.error.message);
       const inChunk = new Set(pending.map((r) => r.id));
       for (const r of setAside) if (inChunk.has(r.id) && !dropped.some((d) => d.id === r.id)) dropped.push(r);
@@ -186,7 +245,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
-  const report = withDropped(plan.report, dropped, plan.records, lostLinks, needing);
+  const report = withDropped(plan, dropped, lostLinks, needing);
   let branchElements: ModelState["elements"] | undefined;
   if (landed > 0 && (plan.fieldProbes || input.source.duplicateSourceIds)) {
     try {
@@ -263,17 +322,33 @@ function goneIds(dropped: readonly ImportSetAside[], lostLinks: readonly ImportS
 }
 
 /** The plan's report with what the model refused, and what can't land without it, moved to "stays linked". */
-function withDropped(report: IfcImportReport, dropped: readonly ImportSetAside[], records: readonly BimElement[], lostLinks: readonly ImportSetAside[] = [], needing: readonly ImportSetAside[] = []): IfcImportReport {
+function withDropped(plan: IfcImportPlan, dropped: readonly ImportSetAside[], lostLinks: readonly ImportSetAside[] = [], needing: readonly ImportSetAside[] = []): IfcImportReport {
+  const { report, convertedByClass } = plan;
   if (dropped.length === 0) return report;
   const ids = goneIds(dropped, lostLinks, needing);
-  const lost = records.filter((r) => ids.has(r.id)).length;
+  // Receipt rows are capped. Count the full conversion plan, including
+  // multiple source objects represented by one destination.
+  if (!convertedByClass) throw new Error("Branch import is missing its class counts");
+  let lost = 0;
+  const counts = report.classes.map((line, i) => {
+    let refused = 0;
+    for (const id of convertedByClass[i] ?? []) if (ids.has(id)) refused++;
+    lost += refused;
+    return { line, refused };
+  });
+  const surviving = counts.map(({ line, refused }) => refused ? { ...line, converted: line.converted - refused } : line);
+  const classes = surviving.map((line, i) => {
+    const count = counts[i]?.refused ?? 0;
+    return count ? { ...line, linked: [...line.linked, { reason: "the model refused the conversion", count }] } : line;
+  });
   const first = dropped[0]?.reason ?? "";
   const needs = needing.length === 0 ? [] : [`${needing.length} of them ${needing.length === 1 ? "needs" : "need"} something that didn't fit (${needing[0]?.reason ?? ""})`];
   return {
     ...report,
-    converted: Math.max(0, report.converted - lost),
+    classes,
+    converted: report.converted - lost,
     stayLinked: report.stayLinked + lost,
-    notes: [...report.notes, `${lost} converted ${lost === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...needs, ...lostLinks.map((l) => l.reason)],
-    summary: `${report.summary} ${lost} more stay linked because the model refused them.`,
+    notes: [...report.notes, `${ids.size} converted ${ids.size === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...needs, ...lostLinks.map((l) => l.reason)],
+    summary: importSummary(surviving, lost),
   };
 }

@@ -1007,15 +1007,13 @@ function pressureWalk(
   const isDhwr = system.systemKind === "domestic_hot_water_return";
   const hot = system.systemKind === "domestic_hot_water" || isDhwr;
   const tempF = design.waterTempF ?? (hot ? PIPE_DESIGN_DEFAULTS.hotWaterTempF : PIPE_DESIGN_DEFAULTS.waterTempF);
-  const gpmLoads = design.demandMethod === "flow_is_gpm" || isDhwr || system.systemKind === "hydronic_supply" || system.systemKind === "hydronic_return";
+  const gpmLoads = design.demandMethod === "flow_is_gpm" || isDhwr || primaryQuantity(system.systemKind) === "gpm_fixed";
   const table = design.demandTable?.map((p) => ({ x: p.fu, y: p.gpm })) ?? [];
   const demandMethod = gpmLoads ? "flow_is_gpm" : design.demandMethod ?? PIPE_DESIGN_DEFAULTS.demandMethod;
   const projectSettings = projectPlumbingSettings(elements);
   const selectedCurveId = design.demandCurve ?? projectSettings?.demandCurve ?? null;
   const curveTable = !gpmLoads && table.length === 0 && isAshraeCurveId(selectedCurveId) ? ASHRAE_CURVE_POINTS[selectedCurveId] : null;
-  const effectiveCurveLabel = curveTable
-    ? (demandCurveLabelOf(selectedCurveId) ?? selectedCurveId!)
-    : demandCurveLabelOf(selectedCurveId);
+  const effectiveCurveLabel = demandCurveLabelOf(selectedCurveId);
   if (demandMethod === "table" && table.length === 0 && !curveTable) warnings.push({ elementId: null, message: `${system.name} is set to use the demand table, but it is empty; the Hunter-curve-style fit is used instead (${VERIFY})` });
   const gasProps = gasProperties(design);
   const gasHv = gasProps.heatingValueBtuPerCf;
@@ -1165,6 +1163,7 @@ function pressureWalk(
   const segs: WaterSegmentResult[] = [];
   const gasSegs: Array<Omit<GasSegmentResult, "designDropInWc" | "ok">> = [];
   const fits: FittingLossResult[] = [];
+  let missingBendLoss = false;
   const deviceLosses: DeviceLossResult[] = [];
   const endDeviceLoss = new Map<string, number>();
   const ends: FixtureEnd[] = [];
@@ -1415,6 +1414,9 @@ function pressureWalk(
             paths.push({ role: "body", k: r(v.c, 4), equivalentLengthFt: r(fl.equivalentLengthFt, 2), loss: r(fl.loss, 5), source: v.sourceLabel, verify: v.verify });
             p -= fl.loss;
             len += fl.equivalentLengthFt;
+          } else if (rf.family.loss === "coefficient_required") {
+            missingBendLoss = true;
+            warnings.push({ elementId: f.id, message: rf.family.name + " loss is omitted. Supply a verified bend coefficient before relying on the pressure check." });
           }
         }
       }
@@ -1575,6 +1577,7 @@ function pressureWalk(
     "Static head from each fixture's height above the source",
   ];
   const dhwrPass = dhwrSummary ? segs.every((s) => !s.overVelocity) && (dhwrSummary.pump?.meetsDuty ?? true) : null;
+  const pressurePass = isDhwr ? dhwrPass : minPsi === null || !supplyKnown || !critical ? null : critical.pressure >= minPsi - 1e-9;
   return {
     kind: "water",
     unit: "psi",
@@ -1596,7 +1599,7 @@ function pressureWalk(
     ends: ends.map(rounded),
     critical: critical ? rounded(critical) : null,
     minFixturePsi: minPsi,
-    pass: isDhwr ? dhwrPass : minPsi === null || !supplyKnown || !critical ? null : critical.pressure >= minPsi - 1e-9,
+    pass: missingBendLoss && pressurePass ? null : pressurePass,
     totalFixtureUnits: r(effectiveLoad(walk.root), 2),
     peakGpm: r(peak, 3),
     ...(flowTestResult ? { flowTest: flowTestResult } : {}),

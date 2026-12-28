@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { AVATAR_PART_TYPE_ID } from "@permitzip/bim-pack-architecture";
 import {
   DEFAULT_SETTINGS, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, builtinPartType, builtinPartTypes, executeCommand, materialOf,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveConnectors,
@@ -131,8 +132,8 @@ test("the 480Y/277 V starter has a matching three-phase diesel option and distin
 
 /**
  * Generic small air terminals (small diffusers, sidewall registers, return
- * filter grilles, wall caps and intake hoods) that have no sourced product
- * option yet. A product option needs a manufacturer's cut sheet; none is
+ * filter grilles, wall caps and intake hoods) and the generic shower tray,
+ * which have no sourced product option yet. A product option needs a manufacturer's cut sheet; none is
  * invented here. Remove an id when its product lands: the test below fails
  * while a listed id is already covered.
  */
@@ -149,6 +150,7 @@ const AWAITING_PRODUCT = new Set([
   "builtin:dryer-wall-cap-4@1",
   "builtin:intake-hood-6@1",
   "builtin:intake-hood-8@1",
+  "builtin:plumbing-shower@1",
 ]);
 
 /**
@@ -158,11 +160,14 @@ const AWAITING_PRODUCT = new Set([
  * connectors. None takes a manufacturer product option.
  */
 const LANDSCAPE = new Set<string>(Object.values(LANDSCAPE_PART_TYPE_ID));
+/** What people wear while walking: like the scale figures, nobody buys one off a cut sheet. */
+const AVATARS = new Set<string>(Object.values(AVATAR_PART_TYPE_ID));
 
 test("every starter has a documented product choice and explicit connector flow", () => {
   const covered = new Set(products.map(row => row.definition.typeValues.reference_type));
   const starters = entries.filter(row => !row.definition.typeValues.reference_type);
-  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id)).map(row => row.id)).toEqual([]);
+  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id) && !AVATARS.has(row.id)).map(row => row.id)).toEqual([]);
+  expect(starters.filter(row => AVATARS.has(row.id)).map(row => row.definition.connectors.length)).toEqual([0, 0, 0]);
   // A landscape type has no product option and no connector; each plant names its species.
   const landscape = starters.filter(row => LANDSCAPE.has(row.id));
   expect(landscape).toHaveLength(LANDSCAPE.size);

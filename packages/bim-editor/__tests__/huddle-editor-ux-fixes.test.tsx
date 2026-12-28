@@ -120,6 +120,43 @@ beforeAll(() => {
 })
 
 describe('Issue #393: Arrow-key nudging of selected model elements in 2D drawings', () => {
+  it('only offers paging keys on idle sheets, including read-only ones', () => {
+    const model = planAndSheetModel()
+    const onSheetKey = jest.fn(() => true)
+    const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+    function canvas(ids: string[], markup = false) {
+      return (
+        <EditorHostProvider host={host}>
+          <TooltipProvider>
+            <DrawingCanvas
+              target={{ kind: 'sheet', sheetId: 's-1' }}
+              model={model}
+              sheetTitle={{ projectName: 'Drawing set', projectNumber: '2026-001', firmName: 'Test' }}
+              canEdit={false}
+              blockedReason="Read only"
+              submit={jest.fn(() => null)}
+              onOpenView={jest.fn()}
+              onSheetKey={onSheetKey}
+              modelEdit={makeBridge({ selectedIds: ids })}
+              tool={markup ? 'markup' : 'select'}
+            />
+          </TooltipProvider>
+        </EditorHostProvider>
+      )
+    }
+    const { rerender } = render(canvas(['seg-1']))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    rerender(canvas([], true))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(onSheetKey).not.toHaveBeenCalled()
+    rerender(canvas([]))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(onSheetKey).toHaveBeenCalledTimes(1)
+    fireEvent(screen.getByTestId('viewport-hit-Level 1 Plan'), new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(onSheetKey).toHaveBeenCalledTimes(1)
+  })
+
   it('computes unit model axes respecting working_angle rotation and PageUp/PageDown elevation', () => {
     const m = planAndSheetModel(30)
     const view = m.elements['v-plan'] as ViewElement

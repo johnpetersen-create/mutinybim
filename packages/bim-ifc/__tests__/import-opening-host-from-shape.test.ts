@@ -694,12 +694,17 @@ describe("a door or window standing in the cavity of a two-leaf wall", () => {
 });
 
 /** A measured 114 mm frame filling a separate, rectangular 214 mm through-cut. */
-function offsetFrame(degrees: number, across: number, cutWidth = 1200, cutDepth = 214, station = 3000) {
+function offsetFrame(degrees: number, across: number, cutWidth = 1200, cutDepth = 214, station = 3000, declared = false) {
   const f = IfcText.start();
   f.storey("Level 1", 0);
   const a = degrees * Math.PI / 180, x = Math.cos(a), y = Math.sin(a);
   const host = wall(f, "Level 1", "Inner", [0, 0], 6000, 214, 3000, degrees);
   const frame = loose(f, "Level 1", "window", "W1", [3000 * x - across * y, 3000 * y + across * x], 900, 1200, 1200, degrees, 114);
+  if (declared) {
+    const prop = f.add("IFCPROPERTYSINGLEVALUE", `'FillOffset',$,IFCLENGTHMEASURE(${num(across)}),$`);
+    const set = f.add("IFCPROPERTYSET", `${f.guid()},$,'MutinyBIM_Placement',$,(#${prop})`);
+    f.add("IFCRELDEFINESBYPROPERTIES", `${f.guid()},$,$,$,(#${frame}),#${set}`);
+  }
   const at = f.place(f.storeyPlacements.get("Level 1") ?? null, f.axis3([station * x, station * y, 900], [0, 0, 1], [x, y, 0]));
   const hole = f.add("IFCOPENINGELEMENT", `${f.guid()},$,'Hole',$,$,#${at},#${f.body([f.extrude(f.rect(cutWidth, cutDepth), 1200)])},$,.OPENING.`);
   f.add("IFCRELVOIDSELEMENT", `${f.guid()},$,$,$,#${host},#${hole}`);
@@ -716,6 +721,17 @@ describe("a measured fill can stand off the axis of an explicitly cut wall", () 
     [45, 1200, 214, 3500], // cut at the wrong station
   ])("does not move or enlarge a conflicting cut at offset %i, width %i, depth %i, station %i", (across, width, depth, station) => {
     const result = offsetFrame(0, across, width, depth, station);
+    expect(result.byName.has("W1")).toBe(false);
+    expect(result.byName.has("Inner")).toBe(false);
+    expect(result.linked).toContainEqual(expect.objectContaining({ reason: expect.stringContaining("matching rectangular through-cut") }));
+  });
+
+  it.each([
+    [1200, 150, 3000], // recess
+    [1000, 214, 3000], // too narrow
+    [1200, 214, 3500], // wrong station
+  ])("a declared offset cannot override a conflicting %i × %i cut at %i", (width, depth, station) => {
+    const result = offsetFrame(0, 45, width, depth, station, true);
     expect(result.byName.has("W1")).toBe(false);
     expect(result.byName.has("Inner")).toBe(false);
     expect(result.linked).toContainEqual(expect.objectContaining({ reason: expect.stringContaining("matching rectangular through-cut") }));

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   assemblyThermalSummary,
+  layerFitOf,
+  layerTakeoff,
   projectLayerSetOf,
   projectMaterialOf,
   type Command,
@@ -15,7 +17,8 @@ import {
  * `rendering.defineLayerSet` write from a script: no add-on and no code
  * change. A small sample pavilion uses them: three wall assemblies of
  * continuous insulation outboard of CMU, a cool roof over polyiso, a
- * cement-tile terrace and a reflecting pool finished in pool plaster. The
+ * cement-tile terrace and a reflecting pool finished in pool plaster. A second
+ * note measures each layer of the pavilion (`layerTakeoff`). The
  * sheet's note is worked out from the model: R-value and U-factor of each
  * assembly from its materials' conductivity (ISO 6946 with air films), the
  * same figures `building.assemblyThermal` reports.
@@ -104,11 +107,11 @@ const ci = (finish: string, finishMm: number): readonly Layer[] => [
 
 /** Exterior (or top) layer first. Add-on materials and the project's own mix freely. */
 const LAYER_SETS: readonly { id: string; name: string; layers: readonly Layer[] }[] = [
-  { id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU", layers: ci("project.white_stucco", 22) },
-  { id: "project.shellstone_cmu_ci", name: "Shellstone veneer, 1.5 in. XPS ci, 8 in. CMU", layers: ci("project.shellstone_veneer", 50) },
-  { id: "project.cypress_cmu_ci", name: "Cypress siding, 1.5 in. XPS ci, 8 in. CMU", layers: ci("project.cypress_siding", 19) },
+  { id: "project.stucco_cmu_ci", name: "White stucco, 38.1 mm XPS ci, 194 mm CMU", layers: ci("project.white_stucco", 22) },
+  { id: "project.shellstone_cmu_ci", name: "Shellstone veneer, 38.1 mm XPS ci, 194 mm CMU", layers: ci("project.shellstone_veneer", 50) },
+  { id: "project.cypress_cmu_ci", name: "Cypress siding, 38.1 mm XPS ci, 194 mm CMU", layers: ci("project.cypress_siding", 19) },
   {
-    id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+    id: "project.cool_roof_polyiso", name: "Cool roof, 101.6 mm polyiso, concrete deck",
     layers: [
       { materialId: "project.cool_roof_membrane", thicknessMm: 1.5, function: "membrane" },
       { materialId: "project.polyiso_roof", thicknessMm: Math.round(4 * IN * 10) / 10, function: "insulation" },
@@ -143,8 +146,8 @@ const WALLS = [
 export function showcaseProjectMaterials(): readonly Command[] {
   const ids: string[] = [];
   const cmds: Command[] = [
-    ...MATERIALS.map((entry): Command => ({ type: "save_catalog_entry", entry: { type: "material", ...entry } }) as unknown as Command),
-    ...LAYER_SETS.map((s): Command => ({ type: "save_catalog_entry", entry: { type: "material_layer_set", ...s, provenance: CREDIT } }) as unknown as Command),
+    ...MATERIALS.map((entry): Command => ({ type: "save_catalog_entry", entry: { type: "material", ...entry } })),
+    ...LAYER_SETS.map((s): Command => ({ type: "save_catalog_entry", entry: { type: "material_layer_set", ...s, layers: [...s.layers], provenance: CREDIT } })),
     { type: "create_group", groupId: GROUP, name: "A-501 Material Sample Pavilion", description: "A sample pavilion built from the model's own materials and assemblies, shown only on A-501.", defaultVisibility: "hide" },
   ];
   for (const w of WALLS) {
@@ -209,6 +212,56 @@ function insulationR(model: ModelState, set: MaterialLayerSet): number {
   return rSi * 5.678263;
 }
 
+/** Three campus elements whose layers miss their thickness, one of each kind the check reads. */
+const LAYER_MISFITS = [["Level 1 slab", "slab-l1-main"], ["Level 1 wet wall", "w-l1-wet"], ["West shed roof", "roof-west-shed"]] as const;
+
+/** What `architecture.layer_thickness` compares, for the pavilion and three campus elements it flags. */
+function layerThicknessNote(model: ModelState): Command {
+  const fitOf = (id: string) => {
+    const el = model.elements[id];
+    return el ? layerFitOf(model.elements, el) : null;
+  };
+  const pavilion = [...WALLS.map((w) => w.id), "a501-roof", "a501-terrace"].filter((id) => fitOf(id)?.fits);
+  const misfits = LAYER_MISFITS.flatMap(([name, id]) => {
+    const fit = fitOf(id);
+    if (fit?.fits !== false || fit.bodyMm === null || fit.differenceMm === null) return [];
+    return [`${name}: layers ${Math.round(fit.layersMm)} mm, body ${Math.round(fit.bodyMm)} mm, ${Math.round(Math.abs(fit.differenceMm))} mm too ${fit.differenceMm > 0 ? "much" : "little"}.`];
+  });
+  return {
+    type: "create_text_note", itemId: "note-a501-layer-thickness", ownerId: SHEET, at: { x: 19, y: 128 }, width: 165, textSize: 2.5,
+    paragraphs: [
+      { runs: [{ text: "LAYERS AGAINST THICKNESS, FROM THE MODEL", bold: true }] },
+      { runs: [{ text: `Pavilion: ${pavilion.length} of ${WALLS.length + 2} layered elements add up, within 10 mm or 2 %. Flagged elsewhere on the campus:` }] },
+      ...misfits.map((text) => ({ runs: [{ text }] })),
+      { runs: [{ text: "The check, architecture.layer_thickness, only reports, and runs only when a script names it in checks.clashes." }] },
+    ],
+  };
+}
+
+function elementMark(model: ModelState, id: string): string {
+  const el = model.elements[id];
+  const mark = el && "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined)?.mark : undefined;
+  return typeof mark === "string" ? mark.toLowerCase() : id;
+}
+
+/** The pavilion's layers measured from the model (`cost.layerTakeoff` in a script), in m² and m³. */
+function layerQuantities(model: ModelState): Command {
+  const { lines, thicknessMismatch, notMeasured } = layerTakeoff(model.elements, { elementIds: [...WALLS.map((w) => w.id), "a501-roof", "a501-terrace", "a501-pool"] });
+  const kinds: Readonly<Record<string, string>> = { wall: "Walls", slab: "Terrace" };
+  const shown = lines.map((l) => {
+    const volume = l.solidVolumeM3 === null ? "volume withheld" : `${fmt(l.solidVolumeM3, 2)} m³`;
+    return `${kinds[l.kind] ?? "Roof"}: ${(l.material ?? l.materialId).split(",")[0]}, ${fmt(l.thicknessMm, l.thicknessMm % 1 ? 1 : 0)} mm, ${fmt(l.areaM2, 1)} m², ${volume}`;
+  });
+  return {
+    type: "create_text_note", itemId: "note-a501-layer-quantities", ownerId: SHEET, at: { x: 196, y: 187 }, width: 150, textSize: 2.5,
+    paragraphs: [
+      { runs: [{ text: "MATERIAL QUANTITIES BY LAYER, MEASURED FROM THE MODEL", bold: true }] },
+      ...shown.map((text) => ({ runs: [{ text }] })),
+      { runs: [{ text: `Net of openings, with no waste. Not measured, because no layers are named: ${notMeasured.map((n) => elementMark(model, n.elementId)).join(", ")}. Layers that miss their element's thickness: ${thicknessMismatch.length === 0 ? "none" : thicknessMismatch.map((x) => elementMark(model, x.elementId)).join(", ")}. From a script: cost.layerTakeoff.` }] },
+    ],
+  };
+}
+
 /** The sheet, its note worked out from the model's own records. */
 export function showcaseProjectMaterialsSheet(model: ModelState): readonly Command[] {
   const rows: string[] = [];
@@ -244,5 +297,7 @@ export function showcaseProjectMaterialsSheet(model: ModelState): readonly Comma
     },
     { type: "place_viewport", viewportId: "vp-a501-project-materials-3d", sheetId: SHEET, viewId: VIEW, center: { x: 268, y: 130 }, scale: 160, title: "none" },
     { type: "place_viewport", viewportId: "vp-a501-project-materials-plan", sheetId: SHEET, viewId: PLAN, center: { x: 100, y: 200 }, scale: 192 },
+    layerThicknessNote(model),
+    layerQuantities(model),
   ];
 }

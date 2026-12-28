@@ -1,5 +1,5 @@
 /**
- * Sealed scripts on Linux: the open runner's two bundled files
+ * Sealed scripts on Linux: the open runner's bundled files
  * (`@permitzip/bim-script-runner`, the same ones a host app and the local
  * tool server run), started for each run inside a locked box on this
  * machine.
@@ -28,6 +28,7 @@
  * reaches a network, writes a file, sees a setting or runs as this app's
  * user, scripts are refused here rather than run unsealed.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +37,7 @@ import { RUNNER_CONTRACT, type DiscoveryRequest, type RunnerLimits, type ScriptR
 import { requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
 import { SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
 
-/** Where the image keeps the runner's two files, root-owned and read-only. */
+/** Where the image keeps the runner's files, root-owned and read-only. */
 export const DEFAULT_RUNNER_DIR = "/usr/local/lib/mutinybim/script-runner";
 
 const BOX_RUNNER = "/runner";
@@ -50,7 +51,7 @@ const PROBE_RETRY_MS = 5 * 60_000;
 export type SandboxAvailability = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export interface ScriptSandboxOptions {
-  /** Holds script-runner.cjs and script-child.cjs (DEFAULT_RUNNER_DIR in the image). */
+  /** Holds script-runner.cjs and the script child files (DEFAULT_RUNNER_DIR in the image). */
   readonly runnerDir: string;
   /** Request files go here, one per run, removed after it. */
   readonly workDir: string;
@@ -66,8 +67,20 @@ export interface ScriptSandboxOptions {
   readonly maxRunning?: number;
   /** Runs one person may have waiting behind their current one (default 2). */
   readonly maxWaitingPerPerson?: number;
+  /** Waits for the memory one box takes, for a server that shares it with other processes. A rejection's message refuses the script. */
+  readonly holdMemory?: () => Promise<HeldMemory>;
   /** Runs one script instead of the box (the queue's own test). */
   readonly runOne?: (request: ScriptRunRequest) => Promise<ScriptRunResult>;
+}
+
+/** One box's memory on a shared machine. */
+export interface HeldMemory {
+  /** Gives it back, once the box has ended or when none started. */
+  release(): void;
+  /** Ends the box when others need its memory more. The reason's message is what the script is refused with. */
+  readonly stop?: AbortSignal;
+  /** Follows what the box holds: this process and every process under it (bubblewrap, the supervisor and the script's own). Called once it has started; what it returns ends the watch. */
+  watch?(pid: number | undefined): () => void;
 }
 
 /**
@@ -145,6 +158,8 @@ interface Run {
   readonly userId: string;
   readonly request: ScriptRunRequest | DiscoveryRequest;
   readonly resolve: (result: ScriptRunResult) => void;
+  /** Another person's run may start this one: it still runs as part of the call that queued it. */
+  readonly inCallersContext: <T>(run: () => T) => T;
 }
 
 export interface ScriptRunQueueOptions {
@@ -182,7 +197,7 @@ export class ScriptRunQueue {
       return Promise.resolve({ ok: false, code: "runner_error", message: "you already have scripts running and waiting here; wait for them to finish, then run this one", ms: 0 });
     }
     return new Promise((resolve) => {
-      this.queue.push({ userId, request, resolve });
+      this.queue.push({ userId, request, resolve, inCallersContext: AsyncLocalStorage.snapshot() });
       this.next();
     });
   }
@@ -197,7 +212,7 @@ export class ScriptRunQueue {
       this.busy.add(run.userId);
       let job: Promise<ScriptRunResult>;
       try {
-        job = this.options.runNow(run.request);
+        job = run.inCallersContext(() => this.options.runNow(run.request));
       } catch (err) {
         job = Promise.reject(err);
       }
@@ -264,7 +279,7 @@ export class ScriptSandbox {
       if (!existsSync(file)) return { ok: false, reason: `${what} isn't installed (${file})` };
     }
     if (!this.options.bindCurrentNode && !this.node.startsWith("/usr/")) return { ok: false, reason: `Node must live under /usr to run in the script box (it is at ${this.node})` };
-    for (const file of [SCRIPT_RUNNER_FILE, SCRIPT_CHILD_FILE]) {
+    for (const file of [SCRIPT_RUNNER_FILE, SCRIPT_CHILD_FILE, SCRIPT_CHILD_FILE + ".bundle"]) {
       if (!existsSync(path.join(this.options.runnerDir, file))) return { ok: false, reason: `the script runner isn't built (${path.join(this.options.runnerDir, file)} is missing)` };
     }
     const requestFile = this.requestFile("probe");
@@ -293,10 +308,20 @@ export class ScriptSandbox {
   }
 
   /** Runs node inside the box with these arguments; the first line it prints, or why there wasn't one. */
-  private box(requestFile: string, nodeArgs: readonly string[], waitMs: number): Promise<{ readonly kind: "line"; readonly line: string } | { readonly kind: "none"; readonly message: string; readonly signal: NodeJS.Signals | null }> {
+  private box(requestFile: string, nodeArgs: readonly string[], waitMs: number, held?: HeldMemory): Promise<{ readonly kind: "line"; readonly line: string } | { readonly kind: "none"; readonly message: string; readonly signal: NodeJS.Signals | null }> {
     const args = ["-c", OOM_FIRST, "sh", this.prlimit, ...limitArgs(this.limits), "--", this.bwrap, ...sandboxArgs({ runnerDir: this.options.runnerDir, requestFile }), ...(this.options.bindCurrentNode ? ["--ro-bind", process.execPath, this.node] : []), this.node, ...nodeArgs];
     return new Promise((resolve) => {
       const child = spawn(this.shell, args, { env: {}, stdio: ["ignore", "pipe", "pipe"] });
+      const stop = held?.stop;
+      const onStop = () => done({ kind: "none", message: stop?.reason instanceof Error ? stop.reason.message : "the script was stopped", signal: null });
+      // A box that was told to end still holds its memory until it has.
+      const unwatch = child.pid === undefined ? undefined : held?.watch?.(child.pid);
+      const ended = () => {
+        unwatch?.();
+        held?.release();
+      };
+      if (child.pid === undefined) ended();
+      else child.once("exit", ended);
       let out = "";
       let err = "";
       let settled = false;
@@ -304,10 +329,13 @@ export class ScriptSandbox {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        stop?.removeEventListener("abort", onStop);
         child.kill("SIGKILL");
         resolve(answer);
       };
       const timer = setTimeout(() => done({ kind: "none", message: `no answer within ${Math.round(waitMs / 1000)} s`, signal: null }), waitMs);
+      stop?.addEventListener("abort", onStop, { once: true });
+      if (stop?.aborted) onStop();
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => {
         out += chunk;
@@ -343,11 +371,29 @@ export class ScriptSandbox {
     const ms = () => Math.round(performance.now() - started);
     const ready = await this.availability();
     if (!ready.ok) return { ok: false, code: "runner_error", message: ready.reason, ms: ms() };
+    let held: HeldMemory | undefined;
+    try {
+      held = await this.options.holdMemory?.();
+    } catch (err) {
+      return { ok: false, code: "runner_error", message: err instanceof Error ? err.message : String(err), ms: ms() };
+    }
+    try {
+      return await this.runBoxed(request, ms, held);
+    } catch (err) {
+      // No box started.
+      held?.release();
+      // Node throws this at once when the system has no memory for a new process.
+      if (!(err instanceof Error && "code" in err && err.code === "ENOMEM")) throw err;
+      return { ok: false, code: "runner_error", message: "The server is short of memory for this right now. Try again in a minute.", ms: ms() };
+    }
+  }
+
+  private async runBoxed(request: ScriptRunRequest | DiscoveryRequest, ms: () => number, held: HeldMemory | undefined): Promise<ScriptRunResult> {
     const requestFile = this.requestFile("run");
     const file = requestFileFor(request, this.limits);
     writeFileSync(requestFile, JSON.stringify(file), { mode: 0o600 });
     try {
-      const answer = await this.box(requestFile, [`${BOX_RUNNER}/${SCRIPT_RUNNER_FILE}`, BOX_REQUEST], file.limits.wallMs + 20_000);
+      const answer = await this.box(requestFile, [`${BOX_RUNNER}/${SCRIPT_RUNNER_FILE}`, BOX_REQUEST], file.limits.wallMs + 20_000, held);
       if (answer.kind !== "line") {
         // The kernel's out-of-memory killer took the box (it is first in line).
         if (answer.signal === "SIGKILL" || /SIGKILL/.test(answer.message)) return { ok: false, code: "cap_memory", message: "the script used more memory than this server allows", ms: ms() };

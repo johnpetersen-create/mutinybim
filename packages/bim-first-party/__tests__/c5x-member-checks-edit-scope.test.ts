@@ -14,6 +14,8 @@
  */
 import { asElementId, asRevision, type Beam, type Column, type MepSystem, type ModelState, type RunSegment } from "@permitzip/bim-kernel/types";
 import { DEFAULT_SETTINGS, executeCommand, OPENING_SILL_KEY, withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { SHOWCASE_STEEL_BAY_IDS } from "../src/seed/showcase-steel-connectivity";
 import { showcasePrecastBeam } from "../src/seed/showcase-precast";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine } from "@permitzip/bim-lint";
@@ -111,6 +113,20 @@ describe("c5x structural member checks edit scope (pairsOnly + obstacle wake-up)
     expect(lost.new).toContainEqual(expect.objectContaining({ rule: "struct.beam_end_unsupported", ids: ["B1"] }));
     const restored = lintEdit(engine, { budgetMs, before: after, after: { ...before, revision: asRevision(after.revision + 1) }, changedIds: ["C1A"], options });
     expect(restored.new).toContainEqual(expect.objectContaining({ rule: "struct.steel_connectivity", ids: expect.arrayContaining(["B1", "C1A"]) }));
+  });
+
+  it("deleting or restoring the clip that holds a steel beam rechecks the beam", () => {
+    const before = createShowcaseDemoModel("showcase-clip-scope");
+    const clip = SHOWCASE_STEEL_BAY_IDS.clips[0];
+    const { [clip]: _, ...elements } = before.elements;
+    const after: ModelState = { ...before, revision: asRevision(before.revision + 1), elements };
+    const engine = new LintEngine();
+    engine.build(before);
+    const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.steel_connectivity", "struct.beam_end_unsupported"] };
+    const lost = lintEdit(engine, { budgetMs, before, after, changedIds: [clip], options });
+    expect(lost.new).toEqual([expect.objectContaining({ rule: "struct.steel_connectivity", ids: expect.arrayContaining([SHOWCASE_STEEL_BAY_IDS.clipped]) })]);
+    const restored = lintEdit(engine, { budgetMs, before: after, after: { ...before, revision: asRevision(after.revision + 1) }, changedIds: [clip], options });
+    expect(restored).toMatchObject({ new: [], resolved: [expect.any(String)] });
   });
 
   it("moving a beam into an existing MEP duct still reports clash-hard in lintEdit", () => {

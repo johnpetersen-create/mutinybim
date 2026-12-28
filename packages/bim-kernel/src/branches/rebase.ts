@@ -89,7 +89,7 @@ function attachOverrides(cmd: Command, overrideIds: readonly string[]): Command 
     ? ((cmd as Record<string, unknown>).overrideDeterminationIds as readonly string[])
     : [];
   const merged = [...new Set([...existing, ...overrideIds])];
-  return { ...(cmd as Record<string, unknown>), overrideDeterminationIds: merged } as unknown as Command;
+  return { ...(cmd as Record<string, unknown>), overrideDeterminationIds: merged } as Command;
 }
 
 function extractBlockingDeterminations(code: string, message: string, elementIds: readonly string[]): readonly string[] {
@@ -130,8 +130,15 @@ function findRebaseDuplicateDocument(
   after: ModelState,
   changedIds: readonly ElementId[],
 ): { readonly message: string; readonly elementIds: readonly string[] } | null {
-  const existingViews = elementsOfKind(before.elements, "view");
-  const existingViewports = elementsOfKind(before.elements, "viewport");
+  // As the step leaves them: one step may take a view off a sheet and place it again, or move it out of the way.
+  const existingViews = elementsOfKind(before.elements, "view").flatMap((v) => {
+    const now = after.elements[v.id];
+    return now?.kind === "view" ? [now] : [];
+  });
+  const existingViewports = elementsOfKind(before.elements, "viewport").flatMap((v) => {
+    const now = after.elements[v.id];
+    return now?.kind === "viewport" ? [now] : [];
+  });
   const lookupBeforeView = (id: ElementId) => {
     const el = before.elements[id];
     return el?.kind === "view" && !el.deleted ? el : null;
@@ -209,8 +216,8 @@ function rebaseCommandsInner(
   const conflicts: RebaseConflict[] = [];
   const placementSteps = new Map<ElementId, number>();
 
-  for (let i = 0; i < commands.length; i++) {
-    let cmd = commands[i]!;
+  for (const [i, command] of commands.entries()) {
+    let cmd = command;
 
     if (autoRefreshTargetedNotes && isTargetedNoteEdit(cmd)) {
       const itemId = (cmd as { readonly itemId?: string }).itemId;
@@ -219,7 +226,7 @@ function rebaseCommandsInner(
         cmd = {
           ...(cmd as Record<string, unknown>),
           expectedContent: noteContentFingerprint(liveItem),
-        } as unknown as Command;
+        } as Command;
       }
     }
 
@@ -295,9 +302,11 @@ function rebaseCommandsInner(
       (id) => headModel.elements[id] ?? null, (id) => headCur.elements[id] ?? null, writes,
     );
     for (const c of mixed) {
-      const stepIndex = placementSteps.get(c.elementId)!;
+      const stepIndex = placementSteps.get(c.elementId);
+      const placed = stepIndex === undefined ? undefined : commands[stepIndex];
+      if (stepIndex === undefined || !placed) throw new Error(`No edit on this branch places ${c.elementId}, so its schedule overlap can't be reported.`);
       conflicts.push({
-        stepIndex, commandType: commands[stepIndex]!.type, code: "duplicate_document", message: c.words,
+        stepIndex, commandType: placed.type, code: "duplicate_document", message: c.words,
         elementIds: [c.elementId, ...(c.duplicateOfElementId ? [c.duplicateOfElementId] : [])],
         blockingDeterminationIds: [], canResolveWithOverride: false, fieldConflicts: [],
       });

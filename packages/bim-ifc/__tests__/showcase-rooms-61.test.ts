@@ -1,9 +1,9 @@
 /**
  * @jest-environment node
  *
- * #61 on the Showcase (`npm run demo`): the architect's rooms Stair 1 (A-101) and Roof Mechanical (A-106) export as
+ * #61 on the Showcase: Stair 1 (A-101), Roof Mechanical (A-106) and the three G-940 design risk rooms export as
  * IfcSpaces with bodies. Stair 1 rises level to level to Level 2, past the L1 ceiling datum; Roof Mechanical has no
- * storey above, so it gets 9 ft for display only and the one fallback warning. Both come back through importIfc.
+ * storey above, so it gets 9 ft for display only and the one fallback warning. All five come back through importIfc.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, asRevision, landImport, roomBody, type BimElement, type ModelState } from "@permitzip/bim-kernel";
@@ -15,6 +15,12 @@ const emptyModel = (): ModelState => ({ modelId: "readback", revision: asRevisio
 type Room = Extract<BimElement, { kind: "room" }>;
 const rooms = (m: ModelState) => Object.values(m.elements).filter((e): e is Room => e.kind === "room" && !("deleted" in e && e.deleted));
 const FT = 304.8;
+const G940 = [
+  { number: "G940-1", name: "Plant" },
+  { number: "G940-2", name: "Store" },
+  { number: "G940-3", name: "Office" },
+];
+const tenthsSqM = (sqFt: number) => Math.round((sqFt * FT * FT) / 1e5) / 10;
 
 describe("#61: the Showcase's architect's rooms round-trip through IFC", () => {
   const model = createShowcaseDemoModel("showcase-rooms-61");
@@ -42,7 +48,7 @@ describe("#61: the Showcase's architect's rooms round-trip through IFC", () => {
     });
   };
 
-  it("writes Stair 1 level to level (12 ft to Level 2, past the ceiling datum) and Roof Mechanical at the 9 ft display height", () => {
+  it("writes Stair 1 up to Level 2, the G-940 rooms up to Roof and Roof Mechanical at the 9 ft display height", () => {
     const spaces = written();
     expect(spaces.every((s) => s.depth !== null)).toBe(true);
     const stair = spaces.find((s) => s.number === "S1");
@@ -51,6 +57,10 @@ describe("#61: the Showcase's architect's rooms round-trip through IFC", () => {
     expect(stair!.depth).toBeCloseTo(12 * FT, 0);
     expect(roof).toMatchObject({ name: "Roof Mechanical", source: "Assumed 9 ft, display only" });
     expect(roof!.depth).toBeCloseTo(9 * FT, 1);
+    for (const room of G940) {
+      const space = spaces.find((s) => s.number === room.number);
+      expect(space).toMatchObject({ ...room, source: "Level to level", depth: 10 * FT });
+    }
     const sources = new Set(spaces.map((s) => s.source));
     // G-916's rooms came in from an IFC file and keep their own height.
     expect(sources).toEqual(new Set(["Stated ceiling height", "Level to level", "Assumed 9 ft, display only", "Room height"]));
@@ -62,21 +72,21 @@ describe("#61: the Showcase's architect's rooms round-trip through IFC", () => {
     expect(warnings[0]).toMatch(/^1 room or space \(rm-roof-mech\) had no ceiling height and no level above/);
   });
 
-  it("brings both rooms back with their numbers, names and net areas (the duct shaft stays open)", () => {
-    const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture"] });
-    const landed = rooms(landImport(emptyModel(), back.records).model);
+  const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture"] });
+  const landed = rooms(landImport(emptyModel(), back.records).model);
+
+  it("brings all five rooms back with their numbers, names and net areas (the duct shaft stays open)", () => {
     const architects = (rs: readonly Room[]) => rs.filter((r) => !r.number.startsWith("R-IFC-"));
     const shape = (rs: readonly Room[]) => architects(rs).map((r) => ({ number: r.number, name: r.name, area: Math.round(r.areaSqM * 10) / 10 })).sort((a, b) => a.number.localeCompare(b.number));
     expect(shape(rooms(model))).toEqual([
-      { number: "R1", name: "Roof Mechanical", area: Math.round((76 * FT * FT) / 1e5) / 10 },
-      { number: "S1", name: "Stair 1", area: expect.any(Number) },
+      ...G940.map((room) => ({ ...room, area: tenthsSqM(20 * 20) })),
+      { number: "R1", name: "Roof Mechanical", area: tenthsSqM(10 * 8 - 2 * 2) },
+      { number: "S1", name: "Stair 1", area: tenthsSqM((33.5 - 26.7) * (27.4 - 15.2)) },
     ]);
     expect(shape(landed)).toEqual(shape(rooms(model)));
   });
 
   it("brings G-916's imported rooms back with the same height, floor offset and outline", () => {
-    const back = importIfc(out.text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture"] });
-    const landed = rooms(landImport(emptyModel(), back.records).model);
     const imported = (rs: readonly Room[]) => rs.filter((r) => r.number.startsWith("R-IFC-")).map((r) => ({ number: r.number, body: roomBody(r), outline: r.outline, areaSqM: r.areaSqM })).sort((a, b) => a.number.localeCompare(b.number));
     expect(imported(rooms(model)).map((r) => [r.number, r.body])).toEqual([
       ["R-IFC-1", { floorOffsetMm: 450, heightMm: 2700 }],

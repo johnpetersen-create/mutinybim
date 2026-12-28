@@ -5,7 +5,7 @@ import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFI
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
 import { containsPoint, elementsOfKind, evaluateDiagram, hasPartPlanSymbol, lengthText, paramValue, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
-import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
+import { clip, emitNotChecked, feet, firstOf, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
  * Electrical distribution: equipment nothing feeds, a one-line drawing a
@@ -119,13 +119,14 @@ const distributionRules: readonly RuleDef[] = [
         }
       } catch (err) {
         console.error("[bim-lint] a one-line could not be evaluated", { viewId: el.id, err });
+        emitNotChecked(ctx, "phantom-utility", el.id, `One-line ${clip(el.name || el.id, 60)} not checked for utilities`, err);
         return;
       }
       if (drawn <= expected || unfed.length === 0) return;
       ctx.emit({
         rule: "phantom-utility",
         severity: "error",
-        elementIds: [el.id, ...unfed.slice(0, 4)],
+        ...firstOf(unfed, 4, [el.id]),
         at: { level: "", x_ft: 0, y_ft: 0, z_ft: 0 },
         message: clip(`One-line ${el.name} draws a utility above ${unfed.map((id) => ctx.name(id)).slice(0, 3).join(", ")}, which nothing feeds`),
         fix: { tool: "bim_feed_panel", hint: "feed it, or turn the utility hint off for this diagram" },
@@ -366,7 +367,7 @@ const loadEvidenceReview: RuleDef = {
 };
 
 /** A schedule can choose a method even if the panel itself has no override.
- * Report each scope once and leave the area policy to the licensed reviewer. */
+ * Report each scope once and leave the area policy to the person using it. */
 const demandAreaReview: RuleDef = {
   id: "electrical.demand_area_review",
   version: 1,

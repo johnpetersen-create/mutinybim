@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   PartLabelIndex,
   estimatedTextBox,
+  geometryAt,
   VIEW_ANALYSIS_OVERLAY_FEATURE,
   peerReads,
   type Primitive,
@@ -16,7 +17,7 @@ import {
   evaluateNormalPhotometrics,
   type PhotometricGridPoint,
 } from "./calc";
-import { evaluateExteriorSitePhotometrics } from "./exterior";
+import { evaluateExteriorSitePhotometrics, spillFcText } from "./exterior";
 
 /**
  * 2D plan-graphics overlay (`VIEW_GRAPHICS_POINT`) for footcandle point grids,
@@ -151,7 +152,7 @@ export function extractIsoContours(zone: GridZoneInput, level: number): ContourS
       if (p1.fc >= level) idx |= 2;
       if (p2.fc >= level) idx |= 4;
       if (p3.fc >= level) idx |= 8;
-      const pairs = TABLE[idx]!;
+      const pairs = geometryAt(TABLE, idx);
       if (pairs.length === 0) continue;
 
       const edgePoint = (edge: number): Vec2 => {
@@ -218,6 +219,9 @@ function formatFcValue(fc: number, mode: "normal" | "egress" | "site"): string {
   return fc >= 100 ? Math.round(fc).toString() : fc.toFixed(1);
 }
 
+// In-memory proof metadata survives the renderer's clip copies. No PDF, SVG or model fields change.
+export const measuredOverlay = Symbol("measuredOverlay");
+
 function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void {
   const hints = (rawHints ?? {}) as PhotometricsViewProps;
   const mode = hints.photometricsMode ?? "off";
@@ -235,6 +239,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   let legendMetrics = "";
   let overallPass = false;
   let overallChecked = true;
+  let perimeter: GridZoneInput | undefined;
   let siteResult: ReturnType<typeof evaluateExteriorSitePhotometrics> | null = null;
 
   if (mode === "site") {
@@ -242,7 +247,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     siteResult = res;
     for (const z of res.zones) zones.push(z);
     if (res.propertyLinePoints.length > 0) {
-      zones.push({
+      perimeter = {
         gridCols: 1,
         gridRows: 1,
         gridPoints: res.propertyLinePoints.map((pl, idx) => ({
@@ -255,12 +260,13 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
           directFc: pl.fc,
           fail: pl.fail,
         })),
-      });
+      };
+      zones.push(perimeter);
     }
     overallPass = res.pass;
     overallChecked = res.status !== "not_checked";
     legendTitle = !overallChecked ? "EXTERIOR SITE PHOTOMETRICS - NOT CHECKED" : `EXTERIOR SITE PHOTOMETRICS — ${res.pass ? "PASS" : "CHECK"} (${gridSpacingFt}'×${gridSpacingFt}' GRID)`;
-    legendMetrics = !overallChecked ? "Check zone grids and the property line for missing samples." : `AVG ${res.overallAvgFc.toFixed(1)} | MIN ${res.overallMinFc.toFixed(1)} FC | MAX:MIN ${res.overallMaxMinRatio}:1 | PL MAX ${res.maxSpillFc.toFixed(2)} FC (<=${res.maxPropertyLineFc.toFixed(1)})`;
+    legendMetrics = !overallChecked ? "Check zone grids and the property line for missing samples." : `AVG ${res.overallAvgFc.toFixed(1)} | MIN ${res.overallMinFc.toFixed(1)} FC | MAX:MIN ${res.overallMaxMinRatio}:1 | PL MAX ${spillFcText(res.maxSpillFc, res.maxPropertyLineFc)} FC (<=${res.maxPropertyLineFc.toFixed(1)})`;
   } else if (mode === "egress") {
     const res = evaluateEgressPhotometrics(ctx.model, {
       ...(levelFilter ? { level: levelFilter } : {}),
@@ -326,11 +332,11 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     }
   }
 
+  const firstReading = prims.length;
   // 1. Iso-contour lines (marching squares)
   if (showContours) {
     const levels = hints.contourLevels ?? (mode === "egress" ? DEFAULT_EGRESS_CONTOURS : mode === "site" ? DEFAULT_SITE_CONTOURS : DEFAULT_NORMAL_CONTOURS);
-    for (let li = 0; li < levels.length; li++) {
-      const level = levels[li]!;
+    for (const [li, level] of levels.entries()) {
       const style =
         mode === "egress"
           ? (EGRESS_CONTOUR_STYLES[li % EGRESS_CONTOUR_STYLES.length] ?? { color: "#0369a1" })
@@ -424,7 +430,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
         const label = {
           kind: "text",
           at: { x: p.x, y: p.y + textCapMm * 0.35 },
-          text: formatFcValue(pt.fc, mode),
+          text: zone === perimeter && siteResult && pt.fail ? spillFcText(pt.fc, siteResult.maxPropertyLineFc) : formatFcValue(pt.fc, mode),
           size: textCapMm,
           anchor: "middle",
           bold: failing,
@@ -439,11 +445,18 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     }
   }
 
+  // Only measured ink counts. Exclude the legend and the separate site fixture symbols.
+  if (mode === "normal") {
+    for (let i = firstReading; i < prims.length; i++) {
+      const primitive = prims[i];
+      if (primitive) Object.assign(primitive, { [measuredOverlay]: ctx.view.id });
+    }
+  }
+
   // 2b. For exterior site photometrics, draw prominent luminaire pole/bollard symbols + mark tags
   if (siteResult) {
     for (const row of siteResult.luminaires) {
-      for (let i = 0; i < row.elementIds.length; i++) {
-        const elId = row.elementIds[i]!;
+      for (const [i, elId] of row.elementIds.entries()) {
         const mark = row.marks[i] ?? row.typeName;
         const part = ctx.model.elements[elId];
         if (!part || part.kind !== "part") continue;

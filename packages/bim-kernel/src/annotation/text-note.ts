@@ -3,7 +3,7 @@ import type { UnitSystem } from "../display-units";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
-import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
+import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, quantityLabelText, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
 import { layoutNote, pieceCharX, type NoteLayout } from "./text-layout";
 import { leaderPrimitives, leaderPrims } from "./annotations";
 
@@ -24,6 +24,8 @@ export interface TextBlock {
   readonly layout: NoteLayout;
   /** Opaque paper-white background mask drawn behind the note's text so crossing lines stay broken. */
   readonly mask?: boolean;
+  /** The sheet viewport the note was drawn through, on a scene that traces sources (`PrimitiveSource`). */
+  readonly viewportId?: string;
 }
 
 /** What a note item prints: its rich content, or a one-line note written before notes were rich, as an unwrapped box. */
@@ -45,7 +47,22 @@ export function resolveNote(item: DrawingItem, units?: UnitSystem): ResolvedNote
   const at = item.points[0];
   if (!at) return null;
   const size = item.textSize ?? DEFAULT_NOTE_SIZE_MM;
-  if (item.note) return { note: item.note, size, anchor: at, liftMm: 0 };
+  if (item.note) {
+    const note = item.note;
+    if (!units || !note.paragraphs.some(p => p.runs.some(r => (r.lengthLabel && r.lengthLabel.units !== units) || (r.quantityLabel && r.quantityLabel.units !== units)))) {
+      return { note, size, anchor: at, liftMm: 0 };
+    }
+    const paragraphs = note.paragraphs.map(p => ({ ...p, runs: p.runs.map(run => {
+      const quantity = run.quantityLabel;
+      if (quantity && run.text === quantityLabelText(quantity)) {
+        return { ...run, text: quantityLabelText(quantity, units), quantityLabel: { ...quantity, units } };
+      }
+      const label = run.lengthLabel;
+      if (!label || run.text !== lengthLabelText(label)) return run;
+      return { ...run, text: lengthLabelText(label, units), lengthLabel: { ...label, units } };
+    }) }));
+    return { note: { ...note, paragraphs }, size, anchor: at, liftMm: 0 };
+  }
   // Written before notes were rich: one unwrapped line, as wide as its text, its baseline where it always was.
   // A person's edit takes precedence over the generated wording, including on replay.
   const label = item.lengthLabel;

@@ -22,6 +22,12 @@ export interface DeviceCapabilitySignals {
 
 export interface DeviceResourceBudgets {
   readonly tier: DeviceTier;
+  /**
+   * The graphics card can draw a walk Realistic, with pictures of real
+   * materials. Not a matter of `tier`: a browser that gives a tab little memory
+   * says nothing about the card, and a walk leaves out what a slow one can't do.
+   */
+  readonly realPictures: boolean;
   /** Max whole-sheet PDF raster pixels before switching to viewport-cropped tiling. */
   readonly printedPdfWholePagePixels: number;
   /** Hard pixel-area cap on any single sheet PDF raster canvas. */
@@ -40,6 +46,8 @@ export interface DeviceResourceBudgets {
   readonly viewer3dShadowMapSize: number;
   /** Max cached plan-text CanvasTextures in ModelViewer3D. */
   readonly viewer3dPlanTextTexturesMax: number;
+  /** Painted texture pixels (materials/painting.ts in the kernel) kept at full size; past it, new ones are drawn smaller. */
+  readonly viewer3dPaintPixelsMax: number;
   /** Heap ratio (`usedJSHeapSize / jsHeapSizeLimit`) that triggers proactive cache pruning. */
   readonly heapPressureThreshold: number;
 }
@@ -56,6 +64,7 @@ const INTEGRATED_WEAK_GPU_RE = /\b(intel\(r\)\s*(uhd|hd|iris)|microsoft basic re
 const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
   constrained: {
     tier: "constrained",
+    realPictures: false,
     printedPdfWholePagePixels: 6_000_000,
     printedPdfMaxPixels: 12_000_000,
     printedPdfMaxDpr: 1.5,
@@ -65,10 +74,12 @@ const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
     viewer3dMaxDpr: 1.25,
     viewer3dShadowMapSize: 1024,
     viewer3dPlanTextTexturesMax: 128,
+    viewer3dPaintPixelsMax: 16_000_000,
     heapPressureThreshold: 0.72,
   },
   standard: {
     tier: "standard",
+    realPictures: true,
     printedPdfWholePagePixels: 12_000_000,
     printedPdfMaxPixels: 24_000_000,
     printedPdfMaxDpr: 2,
@@ -78,10 +89,12 @@ const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
     viewer3dMaxDpr: 1.5,
     viewer3dShadowMapSize: 2048,
     viewer3dPlanTextTexturesMax: 256,
+    viewer3dPaintPixelsMax: 48_000_000,
     heapPressureThreshold: 0.78,
   },
   workstation: {
     tier: "workstation",
+    realPictures: true,
     printedPdfWholePagePixels: 16_000_000,
     printedPdfMaxPixels: 28_000_000,
     printedPdfMaxDpr: 3,
@@ -91,6 +104,7 @@ const TIER_BUDGETS: Readonly<Record<DeviceTier, DeviceResourceBudgets>> = {
     viewer3dMaxDpr: 2,
     viewer3dShadowMapSize: 2048,
     viewer3dPlanTextTexturesMax: 512,
+    viewer3dPaintPixelsMax: 96_000_000,
     heapPressureThreshold: 0.85,
   },
 };
@@ -124,6 +138,16 @@ export function classifyDeviceTier(signals: DeviceCapabilitySignals): DeviceTier
   return "standard";
 }
 
+/** Whether there is a real graphics card with room for them. What can't be read is taken to be fine. */
+export function drawsRealPictures({ isSoftwareGpu, maxTextureSize, deviceMemoryGb }: DeviceCapabilitySignals): boolean {
+  return !isSoftwareGpu && (maxTextureSize ?? Infinity) > 4096 && (deviceMemoryGb ?? Infinity) > 4;
+}
+
+/** What this machine gets: its tier's budgets, and what its graphics card can draw. */
+export function budgetsForDevice(signals: DeviceCapabilitySignals): DeviceResourceBudgets {
+  return { ...budgetsForTier(classifyDeviceTier(signals)), realPictures: drawsRealPictures(signals) };
+}
+
 interface PerformanceMemoryLike {
   readonly jsHeapSizeLimit?: number;
   readonly usedJSHeapSize?: number;
@@ -131,7 +155,7 @@ interface PerformanceMemoryLike {
 
 function readPerformanceMemory(): PerformanceMemoryLike | null {
   if (typeof performance === "undefined") return null;
-  const mem = (performance as unknown as { memory?: PerformanceMemoryLike }).memory;
+  const mem = "memory" in performance ? performance.memory : null;
   if (!mem || typeof mem !== "object") return null;
   return mem;
 }
@@ -179,7 +203,7 @@ const budgetListeners = new Set<(budgets: DeviceResourceBudgets) => void>();
 /** Current hardware-adaptive budgets for this browser tab. */
 export function getDeviceBudgets(): DeviceResourceBudgets {
   if (!cachedBudgets) {
-    cachedBudgets = budgetsForTier(classifyDeviceTier(probeBrowserDeviceSignals(lastGpuProbe)));
+    cachedBudgets = budgetsForDevice(probeBrowserDeviceSignals(lastGpuProbe));
   }
   return cachedBudgets;
 }
@@ -187,8 +211,8 @@ export function getDeviceBudgets(): DeviceResourceBudgets {
 /** Update budgets once WebGL reports the active GPU renderer / max texture size. */
 export function updateDeviceGpuProfile(gpu: GpuProbeInput): DeviceResourceBudgets {
   lastGpuProbe = gpu;
-  const next = budgetsForTier(classifyDeviceTier(probeBrowserDeviceSignals(gpu)));
-  const changed = cachedBudgets?.tier !== next.tier;
+  const next = budgetsForDevice(probeBrowserDeviceSignals(gpu));
+  const changed = cachedBudgets?.tier !== next.tier || cachedBudgets.realPictures !== next.realPictures;
   cachedBudgets = next;
   if (changed) {
     for (const listener of budgetListeners) listener(next);

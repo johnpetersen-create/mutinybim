@@ -28,6 +28,16 @@ export function scriptExportManifest(
         ...(r.centerAtOrigin === undefined ? {} : { center_at_origin: r.centerAtOrigin }),
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
+        ...(r.zip ? { zip: true } : {}),
+        ...(r.version === undefined ? {} : { version: r.version }),
+        ...(r.mode === undefined ? {} : { mode: r.mode }),
+        // A point file names how many points it writes, never the list itself.
+        ...(r.points === undefined ? {} : { points: r.points.length }),
+        ...(r.columns === undefined ? {} : { columns: r.columns }),
+        // A zone file names how many zones it writes, never their outlines.
+        ...(r.zones === undefined ? {} : { zones: r.zones.length }),
+        // A BCF file names the questions it writes; none named is every question at the saved revision.
+        ...(r.target === "bcf" ? { questions: r.questions ?? "all" } : {}),
       },
       ...(r.render ? { render: renderSettings(r.render) } : {}),
     })),
@@ -63,7 +73,8 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "sheets" ? `sheets in order: ${r.scope.sheetIds.join(", ")}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
+    const settings = [r.zip && "ZIP with embedded pictures and PDF pages, including content outside visual crops", r.version, r.mode, r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"), r.points && `${r.points.length} points`, r.columns?.replace("_", ", "), r.zones && `${r.zones.length} zones`,
+      r.target === "bcf" && (r.questions ? `questions ${r.questions.slice(0, 8).join(", ")}${r.questions.length > 8 ? ` and ${r.questions.length - 8} more` : ""}` : "every question")].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }

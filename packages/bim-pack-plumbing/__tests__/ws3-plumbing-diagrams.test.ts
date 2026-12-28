@@ -707,9 +707,11 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
     expect(words).toContain("CO");
     expect(words).not.toContain("REDUCER");
 
-    // Because rpz-1 and lr-1 sit nearly co-located, placeLabel displaces the second label and emits a thin leader line!
-    const hasDisplacedLeader = iso.items.some((it) => it.shape === "line" && it.weight === "thin" && (it.nodeId === "lr-1" || it.nodeId === "rpz-1"));
-    expect(hasDisplacedLeader).toBe(true);
+    // rpz-1 and lr-1 sit nearly on each other, on one pipe, so a name can't stand beside its symbol: it moves off on a leader,
+    // drawn right after it under the same id so that the two move together.
+    const leaders = iso.items.flatMap((it, i) => (it.shape === "polyline" && it.weight === "thin" && it.endDot === true ? [{ id: it.nodeId, after: iso.items[i - 1] }] : []));
+    expect(leaders.some(({ id }) => id === "lr-1" || id === "rpz-1")).toBe(true);
+    for (const { id, after } of leaders) expect(after).toMatchObject({ shape: "text", nodeId: id });
   });
 
   it("supports all four viewing azimuths (sw, se, nw, ne) with vertical stacks preserved and optional floor datum lines via hints", () => {
@@ -754,6 +756,14 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
     expect(datumWords.some((w) => w.includes("LEVEL 1") && w.includes("0'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 3") && w.includes("24'-0\""))).toBe(true);
+    // Each at its own elevation, to 1/16 in.: a level 3/8 in. up printed as 12'-0" before.
+    const raised = Object.fromEntries(Object.entries(s.head.elements).map(([id, el]) => [id, el.kind === "level" && el.name === "Level 2" ? { ...el, elevationMm: el.elevationMm + 0.375 * 25.4 } : el]));
+    const raisedWords = evalTexts(evaluateDiagram(raised, makeIsoView("v-iso-raised", { azimuth: "se", showFloorDatums: true }), "imperial")!);
+    expect(raisedWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0 3/8\""))).toBe(true);
+    // A metric model's heights are in millimetres, as its pipe sizes are. They printed in feet before.
+    const metricWords = evalTexts(evaluateDiagram(s.head.elements, makeIsoView("v-iso-metric", { azimuth: "se", showFloorDatums: true }), "metric")!);
+    // A floor is named on each pipe with room for it, so a name can come more than once.
+    expect([...new Set(metricWords.filter((w) => w.startsWith("LEVEL")).map((w) => w.replace(/\s/g, " ")))]).toEqual(["LEVEL 1 (0 mm)", "LEVEL 2 (3 658 mm)", "LEVEL 3 (7 315 mm)"]);
     // Floor datum lines are light dashed lines ordered strictly upward (L3 > L2 > L1)
     const datumLines = datumEv.items.filter(
       (i) => i.shape === "line" && i.lineStyle?.weight === "thin" && i.lineStyle?.pattern === "dashed" && Math.abs(i.points[0]!.y - i.points[1]!.y) < 0.05,

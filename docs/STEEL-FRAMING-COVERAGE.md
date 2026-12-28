@@ -1,0 +1,76 @@
+# Cold-formed steel framing coverage
+
+One row per capability. Update a row in the same change that alters it.
+
+**Status** is Complete (built and tested within the limits named), Partial, or
+Not supported. Every decision here is the implementing agent's and is
+**proposed** until the owner approves it. No engineer has approved this work.
+[Calculations worked out apart from the program](review/cfs-verification/README.md)
+says what was compared with what, and what was not.
+
+The code is in `packages/bim-pack-structural/src/cfs`. Tests named below are in
+that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
+
+## Editions and evidence
+
+| Capability | What there is, and its tests | Status | Limits |
+| --- | --- | --- | --- |
+| Editions | AISI S100-16 (2020) with S2-20, S240-15, S400-15, S230-19. Each needs its own [Code of Record](STRUCTURAL-CODE-OF-RECORD.md); `cfs-wall-systems`, `structural-editions` | Complete for these | S100-12, S100-24, S240-20 and S400-20 are refused by name. The program never infers an edition from the IBC's |
+| Prescriptive limits | `structural.steelPrescriptive`; `cfs-strength` | Complete | S230-19. Spans and thicknesses are typed in with table and row. The tables are not in the code. Category F is outside; D0 to E add the high seismic limits |
+| Products | `products` on a set, `structural.steelRollFormers`; `cfs-products` | Partial | No maker's product ships, for lack of permission to redistribute one. "Verified" can carry how, when and where it is recorded |
+| Roll formers | 27 published rows with their conflicts noted; `cfs-products` | Partial | Every row is unverified, so none can answer "can make it". Closing the conflicts takes the maker or the machine |
+
+## Members
+
+| Capability | What there is, and its tests | Status | Limits |
+| --- | --- | --- | --- |
+| Compression, bending, shear, web crippling, punchouts, deflection | `struct.cfs_member`; `cfs-strength`, `cfs-verification` | Complete | Lipped C-sections by the Effective Width Method |
+| Bending both ways with compression | `cfs-weak-axis.ts`; `cfs-systems` | Complete | With tension it is reported as unsupported |
+| Twist | S100 H4 with bending; a second-order analysis with compression and bending both ways (`twist.combined`); `cfs-twist-combined` | Complete | S100 H4 has no rule for the second. It is a rational analysis under A1.2(c), with that clause's lower strength. Pinned, single sections, steady load |
+| Continuous spans and overhangs | `struct.cfs_spans`; `cfs-beam-solver` | Complete | Prismatic, rigid supports |
+| Built-up columns, box and back-to-back headers, girders | `struct.cfs_built_up_column`, `struct.cfs_header`, `pairTies`; `cfs-systems`, `cfs-deck-extras` | Complete | Bending is the sum of two sections. Joint action is counted in columns only, by S100 I1.2 with its fastener rules |
+| Vibration | Movement under a point load, or a frequency, against a stated limit; `cfs-deck-extras` | Partial | Bare joist, with no help from the deck. No acceptance level is built in |
+
+## Walls
+
+| Capability | What there is, and its tests | Status | Limits |
+| --- | --- | --- | --- |
+| Framing from the wall | `structural.steelWall`; `cfs-wall-members`, `cfs-wall-model`, `showcase-steel-framing-s631` | Complete | Straight walls. A corner or tee that isn't square is reported |
+| Track, headers, uplift, anchors | `cfs-track.ts`, `cfs-wall-systems.ts`; `cfs-systems`, `cfs-wall-systems` | Complete | Connection and anchor strengths are stated |
+| Type I and II sheathed walls, strength | `struct.cfs_shear_wall`; `cfs-systems` | Complete | The table's nominal strength is typed in with its row |
+| Drift by the standard's equation | S400-15 E1.4.1.4 and E2.4.1.4; `cfs-verification` | Complete | Blocked wood panels or steel sheet, Type I. Checked against published calculations for six walls |
+| Drift of other walls | A stated test or analysis (`measured`); `cfs-systems` | Complete | Gypsum, fiberboard, unblocked and Type II have no equation in the standard. The value is never scaled |
+| Strap walls | `struct.cfs_strap_wall`; `cfs-systems` | Complete | One story each, with tall frames, chord bending, hold-downs and drift |
+| Several stories | The wall below takes `above`; `cfs-systems` | Partial | Overturning and its drift pass down. The building's own analysis, the sum of drifts and the diaphragms are the engineer's |
+
+## Floors and roofs
+
+| Capability | What there is, and its tests | Status | Limits |
+| --- | --- | --- | --- |
+| Floors | `structural.steelFloor`; `cfs-floor-framing`, `cfs-floor-angled`, S-635, S-636, S-656 | Complete | Skewed edges, L-shapes, cantilevers. A skewed hole is framed by the rectangle around it. No curved edges or sloped floors |
+| Gable, hip and shed roofs, openings | `structural.steelRoof`; `cfs-roof-framing`, S-637, S-638 | Complete | Rafters are never notched |
+| Valleys, dormers, joined and overbuilt roofs | `cfs-roof-joined`, S-656 | Complete | Each roof is one gable, hip or shed. Dormer walls are not framed. An outline its planes don't fill is not framed |
+| Rafter ties | `cfs-roof-ties`, S-640 | Complete | A plain gable. No wind along the slope |
+| Loads | Areas, lines, points, tapers and cases; `cfs-deck-loads` | Complete | Unbalanced snow, drift and ponding are stated, not worked out from a site |
+| Trusses | Fit, loads and reactions of a supplier's truss; `cfs-deck-trusses`, S-634 | Complete | The truss's own strength and joints are the supplier's. A truss is never swapped for rafters |
+| Diaphragm | None | Not supported | Listed as open until the engineer says where it is settled |
+
+## Connections
+
+| Capability | What there is, and its tests | Status | Limits |
+| --- | --- | --- | --- |
+| Screws | Shear, pull-out, pull-over, tear-out, spacing and combinations; `structural.steelScrews`; `cfs-strength`, `cfs-connector` | Complete | The screw's own strength is stated. Equal sheets are outside the tested pull-over combination |
+| Clips, hangers, straps, bridging, hold-downs, anchors | `struct.cfs_connector`, and `connections` on floors and roofs; `cfs-connector`, S-635 | Complete | A strength counts only inside its document's limits. The concrete, masonry or wood under it is named as a check to make |
+| The shared connector catalog | None | Not supported | A connector is typed in where it is used, not picked from a catalog |
+
+## Model, drawings and exchange
+
+| Capability | What there is, and its tests | Status | Limits |
+| --- | --- | --- | --- |
+| Stable parts, saving, staleness, acceptance | `cfs-wall-acceptance`, `cfs-recompute` | Complete | A change to geometry, loads, products or edition makes an acceptance stale |
+| Wood and steel on one host | `wall-material.ts`; `showcase-steel-framing-s631` | Complete | The second set is refused |
+| Plans, sections, 3D, schedules, cut lists, screws, waste | S-631, S-634 to S-638, S-640 and S-656 | Complete | No shop drawings and no machine files. A valley plate's and the deck's own screws are not counted |
+| Services | Punchouts in studs and floor joists, and passages, are read with services; `cfs-wall-model`, `cfs-deck-punchouts`, S-635 | Complete | A pipe that is not at a punchout is reported. Rafters, headers, trimmers and girders are taken without holes. No hole is cut or reinforced for a service |
+| IFC | Beams and members by role, trusses as assemblies; `steel-framing` in `bim-ifc` | Complete | Another program's members come in as its own, not as this framing |
+| Guest copies | Drawn steel only; `cfs-guest-shapes` | Complete | Loads, strengths, products and sources are left out |
+| Speed | A set's design is kept until something it reads changes; `cfs-recompute` | Complete | 120 floors and 20,000 elements: 1.9 s first, then 0.11 to 0.16 s after an unrelated edit. One machine, one run |

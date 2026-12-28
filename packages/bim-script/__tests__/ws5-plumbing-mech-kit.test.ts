@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
-import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { serverProtocol } from "@permitzip/bim-sync";
 import {
   builtinPartType,
   DEFAULT_SETTINGS,
@@ -112,7 +112,7 @@ async function execScript(
   script: ScriptDefinition,
   opts?: { readonly failOnSelfClash?: boolean; readonly skipSelfClash?: boolean },
 ): Promise<{ readonly result: ScriptRunResult; readonly output?: ScriptOutput; readonly model: ModelState }> {
-  const slice = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES);
+  const slice = sliceModel(model, script.manifest.reads, [], serverProtocol().features);
   const rawRunner: ScriptRunner = {
     id: "ws5-in-process",
     limits: RUNNER_CONTRACT,
@@ -1156,7 +1156,7 @@ describe("WS-5 automatic self-clash guard (self-clash.ts + runner.ts)", () => {
     expect(report.warnings.length).toBe(report.total);
 
     const guarded = applySelfClashGuard(result, {
-      slice: sliceModel(base, clashingScript.manifest.reads, [], SERVER_FEATURES),
+      slice: sliceModel(base, clashingScript.manifest.reads, [], serverProtocol().features),
       failOnSelfClash: true,
     });
     expect(guarded.ok).toBe(false);

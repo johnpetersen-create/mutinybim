@@ -58,7 +58,10 @@ function saved(model: ModelState, id: string): BimElement | undefined {
 function cutProblem(model: ModelState, slice: ModelSlice, host: BimElement): string | undefined {
   const kinds = activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes(host.kind)).map(row => row.kind);
   if (kinds.some(kind => !sliceHoldsAll(slice, kind))) return "Read all registered cutter kinds or use reads.all to check for hosted cuts.";
-  if (kinds.length && hostedIds(model.elements, host.id).some(id => kinds.includes(model.elements[id]!.kind))) {
+  if (kinds.length && hostedIds(model.elements, host.id).some(id => {
+    const hosted = model.elements[id];
+    return !hosted || kinds.includes(hosted.kind);
+  })) {
     return `A hosted cut may change ${host.id}. Only openings in the saved polygon are supported.`;
   }
   return undefined;
@@ -89,8 +92,9 @@ function targetSurface(model: ModelState, slice: ModelSlice, target: FloorFinish
   }
   // Older native rooms only carry a level name. A fuzzy or partial match is unsafe.
   const levels = elementsOfKind(model.elements, "level").filter(l => l.name === el.partition?.level);
-  if (levels.length !== 1) return "The room's level is missing or ambiguous. Supply a zone on a known level.";
-  return { levelId: levels[0]!.id, offsetMm: 0, outline: el.outline };
+  const [level] = levels;
+  if (!level || levels.length !== 1) return "The room's level is missing or ambiguous. Supply a zone on a known level.";
+  return { levelId: level.id, offsetMm: 0, outline: el.outline };
 }
 
 function finishSurface(model: ModelState, slice: ModelSlice, id: string): Surface | string {

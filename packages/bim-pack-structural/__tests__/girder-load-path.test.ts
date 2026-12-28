@@ -417,6 +417,26 @@ describe("secondary-beam reactions through the existing Structural gravity netwo
     expect(result.problems.some((p) => p.includes("within bearing range of multiple columns"))).toBe(true);
   });
 
+  it.each([
+    ["of another separation group", {}, { "struct.separation_group": "B" }],
+    ["demolished before the beam is built", { phaseCreated: "phase-existing", phaseDemolished: "phase-new" }, {}],
+  ])("gives a named girder %s none of the beam's load", (_, phases, more) => {
+    const model = supportedGirderFrame();
+    const values = (key: string, extra: Readonly<Record<string, unknown>>) => ({ ...(name(model, key) as { values?: Readonly<Record<string, unknown>> }).values, ...extra });
+    const changed = {
+      ...model,
+      elements: {
+        ...model.elements,
+        B1: { ...name(model, "B1"), values: values("B1", { "struct.separation_group": "A" }) },
+        G1: { ...name(model, "G1"), ...phases, values: values("G1", more) },
+      },
+    } as ModelState;
+    const result = resultOf(changed);
+    expect(byId(result.beams, "B1").startSupport).toBeNull();
+    expect(byId(result.beams, "G1").pointLoads.some((p) => p.sourceMemberId === "B1")).toBe(false);
+    expect(result.problems).toContain("B1's start girder G1 is in another structure or phase");
+  });
+
   it("blocks circular beam support dependencies and does not send their loads to footings", () => {
     const model = supportedGirderFrame();
     const make = (key: string, start: Vec2, end: Vec2, target: string): BimElement => ({

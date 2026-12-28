@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { agentSheetTitle } from "./sheet-title";
 import { sessionImages, type FirmClassesSource, type ViewToolsHost } from "./capabilities";
 import { validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
@@ -19,6 +18,7 @@ import {
   commandIssueMessage,
   commandSchema,
   documentIndex,
+  viewPlacement,
   sheetReferenceMatches,
   executeCommand,
   isBatchCommand,
@@ -85,8 +85,6 @@ import { linkedModelsInput, linkedModelsPatch, linkedModelsSummary } from "../su
  * the person's own agent identity. Edits pause for approval in Cmd+J; a
  * preview tool runs any of them against the latest revision without saving.
  */
-
-ensureBimChartKinds();
 
 const MM_PER_FT = 304.8;
 /** The note fonts: prefer a host-bundled copy under cwd, otherwise resolve directly from `@permitzip/bim-sheets`. */
@@ -347,7 +345,8 @@ export function listViewsAndSheets(model: ModelState) {
       type: v.viewType,
       level: v.props?.level ?? null,
       scale: v.props?.scale ? scaleLabel(v.props.scale, units) : null,
-      on_sheet: sheetNumber.get(index.viewportByView.get(v.id)?.sheetId ?? "") ?? null,
+      on_sheet: sheetNumber.get(viewPlacement(index, v.id)?.sheetId ?? "") ?? null,
+      ...((index.placementsByView.get(v.id)?.length ?? 0) > 1 ? { on_sheets: (index.placementsByView.get(v.id) ?? []).flatMap((vp) => sheetNumber.get(vp.sheetId) ?? []) } : {}),
       ...(v.viewType === "detail" ? { notes: (index.itemsByOwner.get(v.id) ?? []).filter((i) => i.shape === "text").map(noteSummary), drawing: drawingSummary(index.itemsByOwner.get(v.id) ?? []) } : {}),
       ...(v.viewType === "schedule" && v.props?.schedule ? { schedule: v.props.schedule } : {}),
       ...(v.props?.diagram ? { live_diagram: liveDiagramSummary(model, v) } : {}),

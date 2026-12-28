@@ -19,7 +19,8 @@
  * To read a hosted discussion's latest checks, use pullRequests.get(ctx)
  * with reads.pullRequests set to the proposal id.
  *
- * Step "propose" requests a merge into the current branch’s parent. The
+ * Step "propose" requests review of the entire current branch. Only the
+ * summary can be set. Filters such as onlyIds are refused. The
  * hosted preview submits nothing. Inspect proposal.check_results for the
  * source revision, counts, complete flag and top findings. Missing or null
  * means unavailable. A person approves every apply. On hosted MutinyBIM the

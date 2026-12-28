@@ -66,6 +66,22 @@ const load = (familyName: string, category: PartTypeDefinition["category"], pole
   source,
 });
 
+/** A separate synthetic three-wire service. No feeder or load sizing. */
+export function showcaseSwitchgearVoltage(): readonly Command[] {
+  const gear: PartTypeDefinition = {
+    ...MAIN, familyName: "Switchgear", typeName: "Three-wire section",
+    typeParams: [...MAIN.typeParams, text("voltage_system", "Voltage system")],
+    typeValues: { voltage: 4160, phases: "3", voltage_system: "4160 V 3P 3W", circuits: 12, bus_rating: 600, mains: "MLO" },
+  };
+  return [
+    { type: "place_part", partId: "mv-1", typeId: "type-showcase-mv", partType: gear, levelId: "L1", position: { x: X0, y: Y + 8000 }, values: { panel_name: "MV-1" } },
+    { type: "place_part", partId: "mv-2", typeId: "type-showcase-mv", levelId: "L1", position: { x: X0 + 2000, y: Y + 8000 }, values: { panel_name: "MV-2" } },
+    { type: "create_service_link", linkId: "mv-link", sourceId: "mv-1", members: [{ elementId: "mv-2" }] },
+    { type: "create_view", viewId: "view-mv", name: "Three-wire distribution", viewType: "detail", props: { discipline: "electrical", diagram: { kind: "one_line", hints: { roots: ["mv-1"], utility: false } } } },
+    { type: "place_viewport", viewportId: "vp-mv", sheetId: CROSS_BUS_SHEET, viewId: "view-mv", center: { x: 660, y: 105 } },
+  ];
+}
+
 export function showcaseCrossBusLineup(): readonly Command[] {
   const at = (dx: number) => ({ x: X0 + dx, y: Y });
   return [

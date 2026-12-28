@@ -27,12 +27,17 @@ type NearbySolids = readonly Aabb[] | ((box: Aabb) => readonly Aabb[]);
 
 function safe(path: CameraPath, solids: NearbySolids): boolean {
   const rows = path.keyframes, n = rows.length;
-  const eye = (i: number) => rows[path.loop ? (i + n) % n : Math.min(n - 1, Math.max(0, i))]!.eyeMm;
+  const row = (i: number) => {
+    const found = rows[i];
+    if (!found) throw new Error("The decision camera path has a missing keyframe.");
+    return found;
+  };
+  const eye = (i: number) => row(path.loop ? (i + n) % n : Math.min(n - 1, Math.max(0, i))).eyeMm;
   for (let i = 0; i < n - 1; i++) {
     const a = eye(i - 1), b = eye(i), c = eye(i + 1), d = eye(i + 2);
     // A repeated knot sets the neighboring tangents but has no playback interval
     // of its own. Keep checking real holds, whose spline can leave the endpoints.
-    if (rows[i]!.timeSec === rows[i + 1]!.timeSec && b.x === c.x && b.y === c.y && b.z === c.z) continue;
+    if (row(i).timeSec === row(i + 1).timeSec && b.x === c.x && b.y === c.y && b.z === c.z) continue;
     const u = control(a, b, c), v = control(d, c, b);
     // The Bezier control hull includes spline overshoot outside the chord.
     const near = typeof solids === "function" ? solids(growAabb(aabbOfPoints([b, u, v, c]), RADIUS_MM + 1e-6)) : solids;

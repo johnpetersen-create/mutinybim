@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { BUILTIN_LIBRARY_VERSION, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { BUILTIN_LIBRARY_VERSION, OPENING_ACCESSORY_PARAM, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -11,6 +11,7 @@ const at = (xFt: number, yFt: number) => pt(Math.round(X0 + xFt * FT), Math.roun
 
 export const DOOR_CLEARANCE_SHEET = "sheet-p109-door-clearance";
 export const DOOR_CLEARANCE_VIEW = "view-p109-door-clearance";
+export const DOOR_CLEARANCE_GROUP = "group-p109-door-clearance";
 export const DOOR_CLEARANCE_SYSTEM = "sys-p109-door-clearance";
 /** The exterior entry door with a drain stack in its landing (an error). */
 export const DOOR_CLEARANCE_ENTRY = "p109-entry-door";
@@ -22,6 +23,11 @@ export const DOOR_CLEARANCE_IDS = {
   overhead: "p109-overhead-s1",
   sinkBeside: "p109-sink-beside",
   sinkInSwing: "p109-sink-swing",
+  /** The entry door's own frame and levers, a separate part mounted at the door: clear. */
+  hardware: "p109-entry-hardware",
+  /** The footing under the entry door and its bars, all below the floor: clear. */
+  footing: "p109-entry-footing",
+  bars: ["p109-entry-bar-x1", "p109-entry-bar-x2", "p109-entry-bar-y1", "p109-entry-bar-y2"],
 } as const;
 
 const SYSTEM = { id: DOOR_CLEARANCE_SYSTEM, kind: "sanitary" as const, name: "Door clearance demo" };
@@ -46,14 +52,61 @@ const CABINET: PartTypeDefinition = {
   source: { kind: "builtin", libraryVersion: BUILTIN_LIBRARY_VERSION },
 };
 
+export const DOOR_CLEARANCE_HARDWARE_TYPE = "showcase:p109-frame-and-levers@1";
+type Box = readonly [center: readonly [number, number, number], size: readonly [number, number, number]];
+/**
+ * The entry door's own frame and levers, from the inside face of its 6 in. wall: x along it, y into the room, z up. The
+ * 2 in. frame is flush with the 36 x 80 in. opening and 1 1/4 in. proud of both faces; the levers are 39 in. up. The type
+ * is declared an opening accessory, which with its mounting at the door says that it is the door's.
+ */
+const HARDWARE_SOLIDS: readonly Box[] = ([
+  [[-17, -3, 40], [2, 8.5, 80]],
+  [[17, -3, 40], [2, 8.5, 80]],
+  [[0, -3, 79], [32, 8.5, 2]],
+  [[13, 1.375, 39], [4.5, 2.75, 1]],
+  [[13, -7.375, 39], [4.5, 2.75, 1]],
+] as const).map(([c, s]): Box => [[c[0] * IN, c[1] * IN, c[2] * IN], [s[0] * IN, s[1] * IN, s[2] * IN]]);
+const HARDWARE: PartTypeDefinition = {
+  familyName: "Door frame and levers",
+  typeName: "36\" × 80\", 6\" wall",
+  category: "generic",
+  hosting: "wall_face",
+  description: "Synthetic P-109 door hardware drawn as a separate part.",
+  typeParams: [OPENING_ACCESSORY_PARAM],
+  typeValues: { [OPENING_ACCESSORY_PARAM.name]: true },
+  instanceParams: [],
+  connectors: [],
+  geometry: HARDWARE_SOLIDS.map(([c, s]) => ({ kind: "box", center: [...c], size: [...s] })),
+  // The head is above the plan's cut.
+  symbol: HARDWARE_SOLIDS.filter((_, i) => i !== 2).map(([c, s]) => ({ kind: "rect", center: [c[0], c[1]], size: [s[0], s[1]], pen: "medium" })),
+  tagFields: [],
+  source: { kind: "builtin", libraryVersion: BUILTIN_LIBRARY_VERSION },
+};
+
+/** A 5 ft square, 12 in. pad under the entry door, its top 8 in. below the floor, and two #5 bars each way 3 in. clear of its bottom. */
+function entryFooting(): readonly Command[] {
+  const [x1, x2, y1, y2] = DOOR_CLEARANCE_IDS.bars;
+  const bar = (elementId: string, turned: boolean, offIn: number, upIn: number, mark: string): Command => ({
+    type: "create_element", elementId, levelId: "L1", kind: "component", category: "rebar", classId: "struct.rebar",
+    placement: { kind: "point", position: turned ? at(7 + offIn / 12, 0) : at(7, offIn / 12), rotationDeg: turned ? 90 : 0 },
+    size: { widthMm: Math.round(54 * IN), depthMm: 0.625 * IN }, baseOffsetMm: upIn * IN, values: { mark },
+  });
+  return [
+    { type: "create_element", elementId: DOOR_CLEARANCE_IDS.footing, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: at(7, 0) },
+      size: { widthMm: Math.round(5 * FT), depthMm: Math.round(5 * FT) }, baseOffsetMm: Math.round(-8 * IN), values: { "struct.footing_thickness_mm": Math.round(12 * IN), mark: "P109-F1" } },
+    bar(x1, false, -21, -16.6875, "P109-F1-X1"), bar(x2, false, 21, -16.6875, "P109-F1-X2"),
+    bar(y1, true, -24, -16.0625, "P109-F1-Y1"), bar(y2, true, 24, -16.0625, "P109-F1-Y2"),
+  ];
+}
+
 /**
  * P-109: the door clearance check (`architecture.door_clearance`). An exterior entry door with a 2 in. drain stack
  * 12 in. in front of it, which the hard clash check passes because the pipe never touches the door; a pipe above the
- * door head and a cabinet beside the door, both clear; and an interior door whose leaf swings into a cabinet. Synthetic, on
+ * door head and a cabinet beside the door, both clear; the door's own frame and levers as a separate part, clear; the footing and bars under that door, clear; and an interior door whose leaf swings into a cabinet. Synthetic, on
  * its own system, far outside the campus and hidden in every other view.
  */
 export function showcaseDoorClearance(model: ModelState): readonly Command[] {
-  const groupId = "group-p109-door-clearance";
+  const groupId = DOOR_CLEARANCE_GROUP;
   const entryWall = "p109-entry-wall";
   const interiorWall = "p109-interior-wall";
   return [
@@ -63,6 +116,10 @@ export function showcaseDoorClearance(model: ModelState): readonly Command[] {
       size: { heightMm: Math.round(9 * FT), thicknessMm: Math.round(6 * IN) }, values: { "architecture.is_external": true } },
     { type: "create_hosted", elementId: DOOR_CLEARANCE_ENTRY, kind: "opening", openingType: "door", hostId: entryWall, s: Math.round(7 * FT), side: 1,
       mark: "P109-1", size: { widthMm: Math.round(36 * IN), heightMm: Math.round(80 * IN) }, values: { "architecture.is_external": true } },
+    // Its frame and levers, mounted on the wall's inside face at the door.
+    { type: "place_part", partId: DOOR_CLEARANCE_IDS.hardware, typeId: DOOR_CLEARANCE_HARDWARE_TYPE, ...(model.elements[DOOR_CLEARANCE_HARDWARE_TYPE] ? {} : { partType: HARDWARE }),
+      levelId: "L1", position: at(7, 0.25), mark: "P109-H1", discipline: "architecture", host: { kind: "wall_face", elementId: entryWall, stationMm: Math.round(7 * FT), side: 1 } },
+    ...entryFooting(),
     // The live-job case: a 2 in. drain stack 12 in. in front of the wall face, floor to 8 ft 6 in.
     { type: "route_run", domain: "pipe", system: SYSTEM, idPrefix: "p109-stack", levelId: "L1", size: pipe2, elevationMm: 0,
       points: [{ ...pt(at(7, 0).x + Math.round(4 * IN), at(0, 0).y + Math.round(15 * IN)) }, { ...pt(at(7, 0).x + Math.round(4 * IN), at(0, 0).y + Math.round(15 * IN)), elevationMm: Math.round(8.5 * FT) }] },
@@ -86,7 +143,7 @@ export function showcaseDoorClearance(model: ModelState): readonly Command[] {
 
 /** P-109's group, plan, sheet and note. Run after `showcaseDoorClearance`. */
 export function showcaseDoorClearanceSheet(model: ModelState): readonly Command[] {
-  const groupId = "group-p109-door-clearance";
+  const groupId = DOOR_CLEARANCE_GROUP;
   const ids = Object.values(model.elements).filter((el) => el.id.startsWith("p109-")).map((el) => el.id);
   return [
     { type: "assign_elements_to_group", ids, groupId },
@@ -115,11 +172,13 @@ export function showcaseDoorClearanceSheet(model: ModelState): readonly Command[
       width: 520,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: PIPES AND FIXTURES IN FRONT OF DOORS (PLAN BELOW)", bold: true }] },
-        { runs: [{ text: "A pipe can block a door without touching it. This coordination check screens the native leaf swing to the head and landings on both sides to the lower of the head or 80 in. The example uses a 36 in. depth and 3 in. beyond each jamb. Linked doors use an estimated landing frame only. Verify the adopted code, occupancy and accessibility requirements separately." }] },
+        { runs: [{ text: "A pipe can block a door without touching it. This coordination check screens the native leaf swing to the head and landings on both sides to the lower of the head or 80 in. Landings are 44 in. deep (2021 IBC 1010.1.5) because this model records the IBC as its building code, and 3 in. wider than the door at each jamb. A model that records the IRC gets 36 in. (R311.3). With no code recorded, 44 in. is used and each finding says it is assumed. Linked doors use an estimated landing frame only. Verify the adopted code, occupancy and accessibility requirements separately." }] },
         { runs: [{ text: "READ IT ON THE PLAN", bold: true }] },
         { runs: [{ text: "1. P109-1, an exterior entry door: the 2\" drain stack 12\" in front of it is an ERROR (in its leaf swing and in the landing of an exterior door)." }] },
         { runs: [{ text: "2. The 2\" pipe at 8'-6\" crossing in front of P109-1 is above the 6'-8\" head, and the cabinet P109-C1 is 4 ft along the wall from the door: neither is reported." }] },
         { runs: [{ text: "3. P109-2, an interior door: its leaf swings into the laundry sink cabinet P109-C2, a WARNING (in its leaf swing and landing)." }] },
+        { runs: [{ text: "4. P109-H1 is P109-1's own frame and levers, drawn as a separate part. Its type is declared an opening accessory and it is mounted on the wall at the door, so it is not reported. A solid of it over 4\" proud of the wall, or in the clear width below 34\", would be." }] },
+        { runs: [{ text: "5. Footing P109-F1 and its four bars are under P109-1, below the floor: not reported. A bar or pedestal that stood up through the floor would be, by its mark." }] },
         { runs: [{ text: "Run it: checks.doorClearance(ctx), or checks.clashes(ctx, { types: [\"door_clearance\"] }); preview the door-clearance-mep script to check a low beam across the opposite landing too. The Coordination panel lists the findings." }] },
         { runs: [{ text: "Errors alone: checks.clashes(ctx, { types: [\"door_clearance\"], minSeverity: \"error\" }) keeps P109-1 and drops the P109-2 warning. minSeverity (min_severity in bim_run_script's clashes option) is \"error\", \"warning\" or \"info\". \"hard\" is a clash type, not a severity: it is refused with the values minSeverity takes." }] },
       ],

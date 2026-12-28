@@ -9,6 +9,9 @@ import type { ServiceLink } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
+/** Shared by link commands and structural validation. A tap must come from the design. */
+export const SINGLE_DESTINATION_GUIDANCE = "Use a separate link for each destination. If the design shows a shared tap, link the source to the tap first, then link the tap to each destination separately.";
+
 export function partOf(elements: Elements, id: string): PartInstance | null {
   const el = elements[id];
   return el?.kind === "part" ? el : null;

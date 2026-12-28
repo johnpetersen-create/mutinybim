@@ -3,10 +3,12 @@ import { ceilingsOfSpace } from "../ceilings/ceiling-index";
 import { ceilingInSection } from "../drawing/section-cuts";
 import { otherLevelElementsInRange, planViewRangeExcludes, viewCropAndWindow } from "../drawing/views";
 import { planGraphicsContext, planGraphicsOf } from "../drawing/plan-graphics";
-import { resolveViewProps } from "../documents";
+import { resolveViewElement, resolveViewProps } from "../documents";
+import { drawnOverAt } from "../drawing/section-covered";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { partPlanOutline } from "../drawing/runs";
 import { hull2 } from "../drawing/solids";
+import { openingDirection } from "../hosting/rows";
 import { projectSolidOutline } from "./body";
 import { spaceOutlines, outlineAreaMm2 } from "../spaces/space-geometry";
 import { modelLevels, viewLevelNames, viewModelLevel } from "../levels";
@@ -20,6 +22,7 @@ import { elementEntries, elementsOfKind } from "../store";
 import { surfaceFaceRow } from "../surfaces/faces";
 import { elementLook } from "../categories/element";
 import { kindRowOf } from "../kinds/rows";
+import { gridArcOf, gridCurvePoints } from "../datums/grid-curve";
 
 /**
  * What a pointer is over in a plan, section or elevation drawing, by element id.
@@ -56,6 +59,8 @@ const rowPicks = (kind: string): boolean => {
 };
 
 const CELL_MM = 2000;
+/** How far an arc grid line's pick outline may leave the arc: well under a pixel at any plan scale. */
+const ARC_PICK_SAG_MM = 2;
 /** Footprints spanning more cells than this are checked on every query instead of filling the grid. */
 const MAX_CELLS = 256;
 
@@ -83,6 +88,8 @@ export interface ViewPickIndex {
   readonly viewId: string;
   /** The view record it was built for (a changed view rebuilds). */
   readonly view: ViewElement;
+  /** That view with its template filled in, which is what draws. */
+  readonly drawnAs: ViewElement;
   readonly model: ModelState;
   readonly mapping: ViewMapping;
   readonly window: Rect;
@@ -255,6 +262,12 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       return make(stripBox(a, bb, half), Math.max(pa.depth, pb.depth) + half, Math.min(pa.depth, pb.depth) - half, { a, b: bb, half });
     }
     case "grid": {
+      const arc = gridArcOf(el);
+      if (arc) {
+        // Out along the arc and back again: an outline with no inside, so only the arc itself picks.
+        const pts = gridCurvePoints(arc, ARC_PICK_SAG_MM).map((q) => at(q.x, q.y, mapping.floorMm)).map((q) => ({ x: q.u, y: q.v }));
+        return make([...pts, ...pts.slice(1, -1).reverse()], mapping.floorMm, mapping.floorMm);
+      }
       const pa = at(el.start.x, el.start.y, mapping.floorMm);
       const pb = at(el.end.x, el.end.y, mapping.floorMm);
       const a = { x: pa.u, y: pa.v };
@@ -264,18 +277,10 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
     case "opening": {
       const half = Math.max(el.width / 2, 180);
       const host = b.model.elements[el.hostId];
-      let ux = 1;
-      let uy = 0;
+      const { x: ux, y: uy } = openingDirection(el, b.model.elements);
       let wallHalfT = 100;
       let zTop = mapping.floorMm + el.height;
       if (host?.kind === "wall") {
-        const dx = host.end.x - host.start.x;
-        const dy = host.end.y - host.start.y;
-        const len = Math.hypot(dx, dy);
-        if (len > 1e-6) {
-          ux = dx / len;
-          uy = dy / len;
-        }
         wallHalfT = host.thickness / 2;
         zTop = mapping.floorMm + host.height + 60;
       }
@@ -494,6 +499,12 @@ function changedIds(before: ModelState["elements"], after: ModelState["elements"
   return changed;
 }
 
+/** Whether an index still reads its view as it draws: an edit to the view's template can change that without touching the view. */
+function drawsAlike(previous: ViewPickIndex, model: ModelState, drawnAs: ViewElement): boolean {
+  const id = previous.view.props?.viewTemplateId;
+  return id === undefined || model.elements[id] === previous.model.elements[id] || JSON.stringify(drawnAs.props) === JSON.stringify(previous.drawnAs.props);
+}
+
 /**
  * The pick index for a view. Pass the previous index for the same view to
  * update it instead of rebuilding: when the view record is unchanged and the
@@ -519,7 +530,8 @@ function indexSpaceRooms(roomToSpaces: Map<string, Set<string>>, el: BimElement 
 }
 
 export function buildViewPickIndex(model: ModelState, view: ViewElement, previous?: ViewPickIndex | null, changedHint?: readonly string[]): ViewPickIndex {
-  if (previous && previous.viewId === view.id && previous.view === view) {
+  const drawnAs = resolveViewElement(model.elements, view);
+  if (previous && previous.viewId === view.id && previous.view === view && drawsAlike(previous, model, drawnAs)) {
     if (previous.model.elements === model.elements) return { ...previous, model };
     const hinted = changedHint && !changedHint.some((id) => affectsAll(model.elements[id]) || affectsAll(previous.model.elements[id])) ? changedHint : null;
     const changed = previous.cropOn ? (hinted ?? changedIds(previous.model.elements, model.elements)) : null;
@@ -546,7 +558,7 @@ export function buildViewPickIndex(model: ModelState, view: ViewElement, previou
       }
       const footprints = previous.footprints;
       const grid = { cells: previous.cells, big: previous.big };
-      const build: Build = { model, view, mapping: previous.mapping, levelZ: previous.levelZ };
+      const build: Build = { model, view: drawnAs, mapping: previous.mapping, levelZ: previous.levelZ };
       for (const id of withLegs) {
         indexSpaceRooms(roomToSpaces, previous.model.elements[id], false);
         const old = footprints.get(id);
@@ -569,10 +581,10 @@ export function buildViewPickIndex(model: ModelState, view: ViewElement, previou
   const window = viewCropAndWindow(model, view).window;
   const levelZ = levelElevations(model);
   const cropOn = view.props?.cropView !== false;
-  const empty = { viewId: view.id, view, model, mapping, window, levelZ, cropOn };
+  const empty = { viewId: view.id, view, drawnAs, model, mapping, window, levelZ, cropOn };
   if (mapping.kind !== "plan" && mapping.kind !== "section") return { ...empty, shown: () => false, footprints: new Map(), cells: new Map(), big: new Set(), roomToSpaces: new Map() };
-  const shown = shownFilter(model, view);
-  const build: Build = { model, view, mapping, levelZ };
+  const shown = shownFilter(model, drawnAs);
+  const build: Build = { model, view: drawnAs, mapping, levelZ };
   const footprints = new Map<string, Footprint>();
   const grid = { cells: new Map<string, Set<string>>(), big: new Set<string>() };
   const roomToSpaces = new Map<string, Set<string>>();
@@ -639,12 +651,17 @@ function area(poly: readonly Vec2[]): number {
 
 /**
  * Element ids under a drawing point, best first: in front of the background
- * (rooms, grids), then under rather than beside the pointer, then nearest the
- * viewer, then the smallest (a part on a run before the run).
- * `toleranceMm` is in drawing units (screen pixels times the view's mm per pixel).
+ * (rooms, grids), then under rather than beside the pointer, then what a
+ * section draws over the body it is set in, then nearest the viewer, then the smallest (a part on a run before the run).
+ * `toleranceMm` is in drawing units (screen pixels times the view's mm per pixel). `printedScale` is a sheet viewport's
+ * own scale, which decides what shows inside the concrete there; absent, the view's.
  */
-export function pickAt(index: ViewPickIndex, p: Vec2, toleranceMm: number): string[] {
-  const hits: Array<{ f: Footprint; d: number }> = [];
+export function pickAt(index: ViewPickIndex, p: Vec2, toleranceMm: number, printedScale?: number): string[] {
+  const hits: Array<{ f: Footprint; d: number; over: boolean }> = [];
+  const over = (id: string) => {
+    const el = index.mapping.kind === "section" ? index.model.elements[id] : undefined;
+    return el !== undefined && drawnOverAt(index.model, index.view, el, p, printedScale);
+  };
   const seen = new Set<string>();
   const consider = (id: string) => {
     if (seen.has(id)) return;
@@ -653,7 +670,7 @@ export function pickAt(index: ViewPickIndex, p: Vec2, toleranceMm: number): stri
     if (!f) return;
     if (p.x < f.min.x - toleranceMm || p.x > f.max.x + toleranceMm || p.y < f.min.y - toleranceMm || p.y > f.max.y + toleranceMm) return;
     const d = footprintDistance(f, p);
-    if (d <= toleranceMm) hits.push({ f, d });
+    if (d <= toleranceMm) hits.push({ f, d, over: d === 0 && over(id) });
   };
   const i0 = Math.floor((p.x - toleranceMm) / CELL_MM);
   const i1 = Math.floor((p.x + toleranceMm) / CELL_MM);
@@ -661,7 +678,7 @@ export function pickAt(index: ViewPickIndex, p: Vec2, toleranceMm: number): stri
   const j1 = Math.floor((p.y + toleranceMm) / CELL_MM);
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const id of index.cells.get(cellKey(i, j)) ?? []) consider(id);
   for (const id of index.big) consider(id);
-  hits.sort((a, b) => Number(a.f.background) - Number(b.f.background) || Number(a.d > 0) - Number(b.d > 0) || b.f.depth - a.f.depth || area(a.f.poly) - area(b.f.poly) || a.d - b.d);
+  hits.sort((a, b) => Number(a.f.background) - Number(b.f.background) || Number(a.d > 0) - Number(b.d > 0) || Number(b.over) - Number(a.over) || b.f.depth - a.f.depth || area(a.f.poly) - area(b.f.poly) || a.d - b.d);
   return hits.map((h) => h.f.id);
 }
 

@@ -2,6 +2,7 @@ import { lengthText, type UnitSystem } from "../display-units";
 import { viewFloorMm } from "../levels";
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
+import { seenCut } from "../section-cut";
 import type { ModelState, Vec2, ViewElement } from "../types";
 
 /**
@@ -12,7 +13,7 @@ import type { ModelState, Vec2, ViewElement } from "../types";
  * The drawing frame is the one `drawing/views.ts` draws in (`ViewFrame.modelCenter`):
  * - plan (floor and ceiling): u = model x, v = model y; depth = elevation (z; minus z
  *   for a ceiling plan, which looks up);
- * - section and elevation: u = distance along the cut from its start, v = elevation
+ * - section and elevation: u = distance along the cut from the end at the viewer's left (`seenCut`), v = elevation
  *   above project zero; depth = minus the distance beyond the cut line;
  * - 3D views print as an isometric, which has no unique model point under the
  *   pointer, so they map model → drawing only.
@@ -20,7 +21,7 @@ import type { ModelState, Vec2, ViewElement } from "../types";
  * Every point is model millimetres; z is above project zero (level elevation
  * included), as in `drawing/solids.ts`.
  */
-export type ViewSurfaceKind = "plan" | "section" | "isometric" | "drafting" | "schedule" | "profile";
+export type ViewSurfaceKind = "plan" | "section" | "isometric" | "drafting" | "schedule" | "profile" | "chart";
 
 export interface DrawingPoint {
   readonly u: number;
@@ -64,6 +65,7 @@ const ISO_NEAR = 1 / Math.sqrt(3);
 export const DRAFTING_VIEW_REASON =
   "A detail view is drawing only, with no model in it. Lines, text and dimensions work here; open a plan, section or the 3D model to change the model.";
 export const SCHEDULE_VIEW_REASON = "A schedule is a table of the model. Open a plan, section or the 3D model to change what it lists.";
+export const CHART_VIEW_REASON = "A chart shows numbers read from the model. Open a plan, section or the 3D model to change what they come from.";
 export const PROFILE_VIEW_REASON =
   "A profile view plots station against elevation with separate horizontal and vertical scales. Open a plan, section or the 3D model to change the model.";
 export const ISOMETRIC_VIEW_REASON =
@@ -93,13 +95,13 @@ export function viewMapping(model: ModelState, view: ViewElement): ViewMapping {
     }
     case "section":
     case "elevation": {
-      const cut = view.props?.section;
-      if (!cut) break;
+      if (!view.props?.section) break;
+      const cut = seenCut(view.props.section);
       const len = Math.hypot(cut.end.x - cut.start.x, cut.end.y - cut.start.y);
       if (len < 1e-6) break;
       const axis = { x: (cut.end.x - cut.start.x) / len, y: (cut.end.y - cut.start.y) / len };
-      // Same convention as `sectionProjector`: perp(axis) = (-y, x), turned by the direction.
-      const look = { x: -axis.y * cut.direction, y: axis.x * cut.direction };
+      // Same convention as `sectionProjector`: it looks along perp(axis) = (-y, x).
+      const look = { x: -axis.y, y: axis.x };
       const s = cut.start;
       return {
         ...base,
@@ -137,6 +139,8 @@ export function viewMapping(model: ModelState, view: ViewElement): ViewMapping {
       };
     case "schedule":
       return { ...base, kind: "schedule", modelReason: SCHEDULE_VIEW_REASON, toDrawing: (p) => ({ u: p.x, v: p.y, depth: 0 }), toModel: () => null, deltaToModel: () => null, depthOf: () => ({}) };
+    case "chart":
+      return { ...base, kind: "chart", modelReason: CHART_VIEW_REASON, toDrawing: (p) => ({ u: p.x, v: p.y, depth: 0 }), toModel: () => null, deltaToModel: () => null, depthOf: () => ({}) };
     case "profile":
       return { ...base, kind: "profile", modelReason: PROFILE_VIEW_REASON, toDrawing: (p) => ({ u: p.x, v: p.z, depth: 0 }), toModel: () => null, deltaToModel: () => null, depthOf: () => ({}) };
     default:

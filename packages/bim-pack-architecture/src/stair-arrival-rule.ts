@@ -18,8 +18,10 @@ function message(result: StairArrivalResult, units: UnitSystem): string {
     const gap = result.gapMm === undefined ? "No slab ahead at the marker" : `${length(result.gapMm)} gap at the marker`;
     return `Stair exit lacks slab contact across ${length(result.uncoveredWidthMm)}. ${gap}. ${tolerance}`;
   }
-  const difference = result.slabTopMm! - result.arrivalMm!;
-  return `Slab top is ${length(Math.abs(difference))} ${difference > 0 ? "above" : "below"} the intended stair arrival at ${length(result.arrivalMm!)}. ${tolerance}`;
+  const { slabTopMm, arrivalMm } = result;
+  if (slabTopMm === undefined || arrivalMm === undefined) throw new Error("The stair arrival result has no slab top or arrival height.");
+  const difference = slabTopMm - arrivalMm;
+  return `Slab top is ${length(Math.abs(difference))} ${difference > 0 ? "above" : "below"} the intended stair arrival at ${length(arrivalMm)}. ${tolerance}`;
 }
 
 function typeId(el: BimElement | undefined) {

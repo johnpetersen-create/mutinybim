@@ -19,7 +19,11 @@ export function createDemoProposals(person: { readonly userId: string; readonly 
       fetcher(`${ROUTE}state?${new URLSearchParams({ projectId, referenceId, userId })}`, { signal, cache: 'no-store' }),
     start: ({ projectId, referenceId, body }) => {
       const b = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {}
-      return post('start', { projectId, referenceId, agreementVersion: b.agreementVersion, name: b.name, personName, userId })
+      return post('start', {
+        projectId, referenceId, agreementVersion: b.agreementVersion, name: b.name, personName, userId,
+        reviewPipeSizesFromRun: b.reviewPipeSizesFromRun,
+        choosePipeMaterialsFromRun: b.choosePipeMaterialsFromRun,
+      })
     },
     progress: ({ projectId, runId }) => fetcher(`${ROUTE}run/${encodeURIComponent(runId)}?${new URLSearchParams({ projectId })}`, { cache: 'no-store' }),
     stop: ({ projectId, runId }) => post('stop', { projectId, runId }),

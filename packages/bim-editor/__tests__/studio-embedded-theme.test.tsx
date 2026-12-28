@@ -1,10 +1,21 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MutinyThemeProvider, type MutinyThemeAdapter } from '@permitzip/bim-ui'
 import { ProjectBar, ToolDock } from '../src/editor/ribbon/Studio'
 import type { RibbonTab } from '../src/editor/ribbon/types'
+
+beforeAll(() => {
+  // The Layout toggle (#2275) measures its items; jsdom has no ResizeObserver.
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  }
+})
 
 const TABS: readonly RibbonTab[] = [
   { id: 'model', label: 'Model', groups: [] },
@@ -44,7 +55,11 @@ describe('Studio chrome host theming', () => {
     expect(bar).not.toHaveClass('dark')
     expect(nav.style.getPropertyValue('--mutiny-accent')).toBe('')
     expect(bar.style.getPropertyValue('--mutiny-panel')).toBe('')
-    expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull()
+    // Embedded: the host owns the theme, so Appearance offers only the layout (Full or Focused, #2275).
+    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
+    expect(screen.queryByText('Workspace palette')).toBeNull()
+    expect(screen.getByTestId('appearance-layout')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
     // Theme-aware vector crate uses var(--mutiny-accent) rather than a static yellow raster/SVG URL.
     expect(screen.getByRole('button', { name: 'About MutinyBIM' }).querySelector('svg')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'About MutinyBIM' }).querySelector('img')).toBeNull()

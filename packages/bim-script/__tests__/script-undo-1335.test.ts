@@ -160,7 +160,10 @@ describe("script undo of your own saved revision (#1335)", () => {
     const stripped = sliceModel(head, { undo: 1 }, [], [], {}, { undo: { actorId: agent.id, history: [withNote] } });
     expect(JSON.stringify(stripped.undo)).not.toMatch(/privateNote|internal command details|internal record details|authority-only/);
     expect(JSON.stringify(stripped.undo)).toContain("public basis");
-    const allowed = sliceModel(head, { undo: 1 }, [], [], {}, { includePrivateNotes: true, undo: { actorId: agent.id, history: [withNote] } });
+    const privileged = { includePrivateNotes: true, undo: { actorId: agent.id, history: [withNote] } };
+    const shared = sliceModel(head, { undo: 1, sharedOnly: true }, [], [], {}, privileged);
+    expect(shared.undo).toEqual(stripped.undo);
+    const allowed = sliceModel(head, { undo: 1 }, [], [], {}, privileged);
     expect(JSON.stringify(allowed.undo)).toContain("internal command details");
     expect(JSON.stringify(allowed.undo)).toContain("internal record details");
     expect(JSON.stringify(allowed.undo)).not.toMatch(/privateNoteOrigin|authority-only/);

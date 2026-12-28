@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { withInstallRecord } from "../construction/install-status";
 import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { CEILINGS_NOT_YET, ceilingsWritable } from "../ceilings/feature";
 import type { Ceiling } from "../ceilings/types";
@@ -280,7 +281,9 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       return next && next.length <= MARK_MAX_LENGTH ? next : "";
     };
     const levelStart = records.length;
-    for (const src of sources) {
+    for (const original of sources) {
+      // A typical floor repeats its design, never the evidence of work on another floor.
+      const src = withInstallRecord(original, null);
       const newId = asElementId(map.get(src.id) as string);
       const fresh = { id: newId, version: 0, authoredRev: {}, levelId: level.id, ...partition(src) };
       switch (src.kind) {
@@ -508,12 +511,13 @@ function rejoiner(model: ModelState, reader: TrackedReader, source: Level, coinc
       }
     }
     for (const [to, ends] of claims) {
-      if (ends.length > 1) {
+      const [end, ...others] = ends;
+      if (!end) continue;
+      if (others.length > 0) {
         const note = `Several copied ports meet ${nameOf(working[to.elementId] as BimElement, to.port)}; choose one with linkTo`;
-        for (const end of ends) open.push({ ...end, note });
+        for (const claimant of ends) open.push({ ...claimant, note });
         continue;
       }
-      const end = ends[0]!;
       const no = tryJoin(level, end, to, true);
       if (no) open.push({ ...end, note: `${no.message}; left open` });
       else joinedTo(end, to, "coincident");

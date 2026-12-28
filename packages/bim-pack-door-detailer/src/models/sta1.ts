@@ -48,8 +48,8 @@ export const STA1_DESIGN_PROPERTIES = [] as const;
 
 export const STA1_SWITCHES = ["FireWrongSide", "WrongFailSecure", "BothLevers", "AllowEPTBreak"] as const;
 
-export function checkSta1Constants(c: Sta1Constants): void {
-  checkConstants("STA-1", c as unknown as Sta1Constants & Readonly<Record<string, unknown>>, STA1_SWITCHES);
+export function checkSta1Constants(c: object): asserts c is Sta1Constants {
+  checkConstants("STA-1", c, STA1_SWITCHES);
 }
 
 export function sta1Spec(c: Sta1Constants, options: ModelOptions = {}): Spec<Sta1State> {

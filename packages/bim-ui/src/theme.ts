@@ -172,11 +172,14 @@ function kebab(key: string): string {
   return key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 }
 
+/** Copies the slots: `Object.entries` reads an interface's values as `any`, and a spread's by type. */
+const slots = (colors: MutinyColors | MutinyViewerColors) => Object.entries<string>({ ...colors });
+
 /** The CSS custom properties a MutinyBIM root carries. All names start with `--mutiny-`. */
 export function themeToCssVars(theme: MutinyTheme): Record<string, string> {
   const vars: Record<string, string> = {};
-  for (const [key, value] of Object.entries(theme.colors)) vars[`--mutiny-${kebab(key)}`] = value;
-  for (const [key, value] of Object.entries(theme.viewer)) vars[`--mutiny-viewer-${kebab(key)}`] = value;
+  for (const [key, value] of slots(theme.colors)) vars[`--mutiny-${kebab(key)}`] = value;
+  for (const [key, value] of slots(theme.viewer)) vars[`--mutiny-viewer-${kebab(key)}`] = value;
   vars["--mutiny-font-heading"] = theme.typography.fontHeading;
   vars["--mutiny-font-body"] = theme.typography.fontBody;
   vars["--mutiny-font-mono"] = theme.typography.fontMono;
@@ -194,10 +197,10 @@ export function isHexColor(value: string): value is HexColor {
 /** Problems with a theme a host built, in plain words. Empty when the theme is usable. */
 export function themeProblems(theme: MutinyTheme): string[] {
   const problems: string[] = [];
-  for (const [key, value] of Object.entries(theme.viewer)) {
+  for (const [key, value] of slots(theme.viewer)) {
     if (!isHexColor(value)) problems.push(`Viewer color "${key}" must be a #rrggbb color, got "${value}".`);
   }
-  for (const [key, value] of Object.entries(theme.colors)) {
+  for (const [key, value] of slots(theme.colors)) {
     if (value.trim() === "") problems.push(`Color "${key}" is empty.`);
   }
   if (theme.brand.productName.trim() === "") problems.push("Brand product name is empty.");

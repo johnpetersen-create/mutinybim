@@ -60,7 +60,7 @@ export function blockFieldChoices(model: Pick<ModelState, "elements">, subjectId
   if (subjectId !== undefined && subjectId !== service) {
     const subject = model.elements[subjectId];
     const classes = subject ? directClassesOf(registry, model.elements, subject) : [];
-    fromResolver("", (field) => field.on !== "class" || classes.some((id) =>
+    fromResolver("", (field) => field.on === "record" ? !!subject && field.kinds.includes(subject.kind) : field.on !== "class" || classes.some((id) =>
       registry.ancestors(id).some((parent) => field.classes.includes(parent)) &&
       hasFieldSource(registry, id, field.sourcePath ?? field.path)), "This element");
     out.push(...registryChoices(registry, model, subjectId, "", seen));

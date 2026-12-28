@@ -7,6 +7,8 @@ export {
   registeredVentilationReader,
   VENTILATION_NOT_LOADED,
   VENTILATION_STANDARD_IDS,
+  type EzCase,
+  type EzCaseId,
   type GoverningStandard,
   type SpaceStandardVentilation,
   type SpaceVentilation,

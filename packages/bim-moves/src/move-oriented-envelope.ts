@@ -1,5 +1,5 @@
 import { tiltedZ, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
-import { loftConvex, p3, type Convex, type P3 } from "@permitzip/bim-lint";
+import { convexHull2, loftConvex, p3, type Convex, type P3 } from "@permitzip/bim-lint";
 
 const add = (a:P3,b:P3):P3 => p3(a.x+b.x,a.y+b.y,a.z+b.z);
 const sub = (a:P3,b:P3):P3 => p3(a.x-b.x,a.y-b.y,a.z-b.z);
@@ -55,6 +55,28 @@ export function movePrismCorners(b:MovePrism):readonly P3[] {
   return b.outline.flatMap(q=>[
     p3(q.x,q.y,tiltedZ(b.z0,b.tilt0,q)),p3(q.x,q.y,tiltedZ(b.z1,b.tilt1,q)),
   ]);
+}
+
+/** The prism's own outline and end planes, each moved out by `pad`. It keeps a mitred end narrow, where a
+ * bounding rectangle would fill the doorway beside it. Null for a plane that crosses the other. */
+export function movePrismOuter(b:MovePrism,pad:number):Convex|null {
+  if (b.outline.length<3||movePrismCorners(b).some(p=>!finite(p))||!(pad>0&&Number.isFinite(pad))) return null;
+  const plan=convexHull2(b.outline.flatMap(q=>[-pad,pad].flatMap(x=>[-pad,pad].map(y=>({x:q.x+x,y:q.y+y})))));
+  // Rounding leaves corners that barely turn, and three of those give the end caps no direction. Drop them one at a time.
+  for (let i=0; plan.length>3 && i<plan.length;) {
+    const p=plan.at(i-1), q=plan[i], n=plan[(i+1)%plan.length];
+    if (!p||!q||!n) return null;
+    const turn=(q.x-p.x)*(n.y-q.y)-(q.y-p.y)*(n.x-q.x);
+    if (turn>1e-8) i++;
+    else if (turn>Math.hypot(n.x-p.x,n.y-p.y)*pad/16) return null; // dropping it would eat into the pad
+    else { plan.splice(i,1); i=Math.max(0,i-1); }
+  }
+  const ring=(z:number,t:Tilt|undefined,sign:number)=>plan.map(q=>
+    p3(q.x,q.y,tiltedZ(z,t,q)+sign*pad*(1+Math.abs(t?.rise.x??0)+Math.abs(t?.rise.y??0))));
+  const lower=ring(b.z0,b.tilt0,-1), upper=ring(b.z1,b.tilt1,1);
+  if (!lower.every((q,i)=>q.z<(upper[i]?.z??-Infinity))) return null;
+  const convex=loftConvex(lower,upper);
+  return convex.normals.length>=3&&convex.edges.length>=3?convex:null;
 }
 
 /** A horizontal local bounding rectangle between the two actual affine

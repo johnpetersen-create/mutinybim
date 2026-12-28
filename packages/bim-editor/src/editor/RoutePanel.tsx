@@ -40,7 +40,7 @@ function angleText(a: number): string {
 
 /** The slope the system's rule gives this size, in words. */
 function systemSlopeText(c: RouteChoices, kind: SystemKind, systems: readonly ExistingSystem[]): string {
-  // A vent has no slope rule: it stays level unless given one (IPC 905.2 grades it back to the drain).
+  // A vent (IPC 905.2 grades it back to the drain) or a site drain has no slope rule: it stays level unless given one.
   if (!isGravity(kind)) return 'level'
   const n = Number(c.nominalIn)
   if (!Number.isFinite(n) || n <= 0) return 'by size'
@@ -108,7 +108,7 @@ export function RoutePanel({ choices, onChange, systems, levels, levelId, onLeve
   const typeNow = pipeTypes?.chosen(choices) ?? null
   const takeoffs = takeoffFamiliesFor(choices, kindNow)
   const gravity = choices.kind === 'pipe' && kindNow !== null && isGravity(kindNow)
-  // Drains always fall; a vent falls when given a slope.
+  // Drains always fall; a vent or a site drain falls when given a slope.
   const graded = choices.kind === 'pipe' && kindNow !== null && takesSlope(kindNow)
   const angles = pipeTypes && typeNow && kindNow ? pipeTypes.bendAngles(choices, kindNow) : []
   const mine = systems.filter((s) => s.domain === choices.kind)

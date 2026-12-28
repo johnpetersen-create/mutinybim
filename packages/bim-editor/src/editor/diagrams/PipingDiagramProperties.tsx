@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { EyeOff, RotateCcw } from 'lucide-react'
-import { DIAGRAM_KIND_LABELS, diagramNodes, unitSystemOf, resolveField, type ModelState, type PipeLabel, type ViewElement } from '@permitzip/bim-kernel'
+import { DIAGRAM_KIND_LABELS, diagramNodes, unitSystemOf, resolveField, type IsometricAzimuth, type ModelState, type PipeLabel, type ViewElement } from '@permitzip/bim-kernel'
 import { defaultPipeLabels, hasWaterRiserRoots, plumbingDiagramGraph } from '@permitzip/bim-pack-plumbing'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -12,6 +12,14 @@ import { Switch } from '../../ui/switch'
 import { DiagramDetailField } from './DiagramDetailField'
 import type { SubmitCommand } from '../views-sheets/types'
 import { hintsCommand, PIPE_LABEL_CHOICES, PIPING_SYSTEM_PRESETS, pipingPresetOf, type PipingSystemPreset, movedCount } from './diagram-commands'
+
+/** The corner a piping isometric is seen from, as the plan shows it with north up. */
+const ISOMETRIC_CORNERS: ReadonlyArray<{ readonly id: IsometricAzimuth; readonly label: string }> = [
+  { id: 'sw', label: 'Southwest' },
+  { id: 'se', label: 'Southeast' },
+  { id: 'nw', label: 'Northwest' },
+  { id: 'ne', label: 'Northeast' },
+]
 
 interface Props {
   readonly model: ModelState
@@ -122,6 +130,58 @@ export function PipingDiagramProperties({ model, view, selectedIds, canEdit, blo
             <FieldDescription>By default, full views show loads and schematics keep just the marks. Pipe labels are separate.</FieldDescription>
           </Field>
         </>
+      )}
+
+      {def.kind === 'plumbing_isometric' && (
+        <>
+          <Field>
+            <FieldLabel htmlFor="diagram-azimuth">Seen from</FieldLabel>
+            <Select
+              value={hints.azimuth ?? 'sw'}
+              disabled={!canEdit}
+              onValueChange={(v) => {
+                const corner = ISOMETRIC_CORNERS.find((c) => c.id === v)
+                if (corner) set({ azimuth: corner.id === 'sw' ? undefined : corner.id }, `see ${view.name} from the ${corner.label.toLowerCase()}`)
+              }}
+            >
+              <SelectTrigger id="diagram-azimuth" size="sm" data-testid="diagram-azimuth" title={disabledReason}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {ISOMETRIC_CORNERS.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="diagram-floor-datums"
+              checked={hints.showFloorDatums === true}
+              disabled={!canEdit}
+              onCheckedChange={(on) => set({ showFloorDatums: on || undefined }, `${on ? 'mark' : 'hide'} floors on ${view.name}`)}
+              data-testid="diagram-floor-datums"
+            />
+            <FieldLabel htmlFor="diagram-floor-datums">Mark floors on standing pipes</FieldLabel>
+          </Field>
+        </>
+      )}
+
+      {(def.kind === 'plumbing_riser' || hints.showFloorDatums === true) && (
+        <Field orientation="horizontal">
+          <Switch
+            id="diagram-ceiling-levels"
+            checked={hints.showCeilingLevels === true}
+            disabled={!canEdit}
+            onCheckedChange={(on) => set({ showCeilingLevels: on || undefined }, `${on ? 'show' : 'hide'} ceiling levels on ${view.name}`)}
+            data-testid="diagram-ceiling-levels"
+          />
+          <FieldLabel htmlFor="diagram-ceiling-levels">Show ceiling levels</FieldLabel>
+        </Field>
       )}
 
       {PIPE_LABEL_CHOICES.map((c) => (

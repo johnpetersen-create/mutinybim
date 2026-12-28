@@ -1,4 +1,4 @@
-import { Settings2, SquareStack } from 'lucide-react'
+import { House, Settings2, SquareStack } from 'lucide-react'
 import type { RibbonGroup, RibbonTab } from '../ribbon/types'
 import { tradeTab } from '../ribbon/trade-tab'
 
@@ -10,6 +10,7 @@ export interface StructuralAction {
 export interface StructuralRibbon {
   readonly loadCriteria: StructuralAction
   readonly padFooting: StructuralAction
+  readonly houseFraming: StructuralAction
 }
 
 function structuralTab(r: StructuralRibbon, select: RibbonGroup): RibbonTab {
@@ -39,6 +40,15 @@ function structuralTab(r: StructuralRibbon, select: RibbonGroup): RibbonTab {
         run: r.padFooting.run,
         keywords: ['structural', 'footing', 'pad', 'spread', 'base plate', 'anchor', 'rod', 'foundation', 'design', 'check'],
         testId: 'ribbon-structural-pad-footing',
+      }, {
+        id: 'structural.house-framing',
+        label: 'Set up house framing…',
+        icon: House,
+        description: 'Propose joists, girders, rafters, ridges, valleys and studs for the whole house from the lumber you state, and store what you tick',
+        disabledReason: r.houseFraming.blocked,
+        run: r.houseFraming.run,
+        keywords: ['structural', 'wood', 'framing', 'house', 'joist', 'rafter', 'stud', 'girder', 'bearing wall', 'residential'],
+        testId: 'ribbon-structural-house-framing',
       }],
     },
   })
@@ -46,4 +56,4 @@ function structuralTab(r: StructuralRibbon, select: RibbonGroup): RibbonTab {
 
 const noop = () => undefined
 export const TABS = { structural: structuralTab }
-export const waitingRibbon = (reason: string): StructuralRibbon => ({ loadCriteria: { run: noop, blocked: reason }, padFooting: { run: noop, blocked: reason } })
+export const waitingRibbon = (reason: string): StructuralRibbon => ({ loadCriteria: { run: noop, blocked: reason }, padFooting: { run: noop, blocked: reason }, houseFraming: { run: noop, blocked: reason } })

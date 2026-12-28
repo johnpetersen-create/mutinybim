@@ -1,6 +1,6 @@
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
-import { DEFAULT_CUT_HEIGHT_MM, extractLinkedWalls, linkedWallAtCut, resolveReferenceDisplay, snapToLinkedWallFace,
-  type LinkedWallSegment, type ReferenceItem, type SheetReference, MODEL_FRAME, describedRecordWords, elementKindTable, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
+import { DEFAULT_CUT_HEIGHT_MM, extractLinkedWalls, linkedWallAtCut, resolveMovedWallFacePart, resolveReferenceDisplay, snapToLinkedWallFace,
+  type LinkedWallSegment, type ReferenceItem, type SheetReference, MODEL_FRAME, describedRecordWords, elementKindTable, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, snapsToWall, wallFaceSearch, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
 import { DEFAULT_SNAP_GRID_MM, snapGridLabel, snapToIncrement } from './snap-grid'
 
 /**
@@ -155,10 +155,18 @@ export function dragWallFace(model: ModelState, ids: readonly string[], delta: V
   const part = ids.length === 1 && ids[0] ? model.elements[ids[0]] : null
   if (part?.kind !== 'part' || part.planned !== undefined || part.planeId) return null
   const type = model.elements[part.typeId]
-  if (type?.kind !== 'part_type' || !isWallFaceMountable(type.definition)) return null
+  if (type?.kind !== 'part_type') return null
   const at = { x: part.position.x + delta.x, y: part.position.y + delta.y }
+  if (!snapsToWall(type.id, type.definition)) {
+    // A newer library can rule out a new attachment. A saved wall face still
+    // constrains the move, even when its linked drawing is unavailable.
+    if (part.host?.kind !== 'wall_face' && part.host?.kind !== 'linked_wall_face') return null
+    const { host, position, rotationDeg, refusal } = resolveMovedWallFacePart(model, part, at, { wallFaceAllowed: false, maxDistanceMm: WALL_FACE_SNAP_MM })
+    if (refusal || (host?.kind !== 'wall_face' && host?.kind !== 'linked_wall_face')) return null
+    return { host, position, rotationDeg, label: host.kind === 'wall_face' ? 'wall face' : 'linked IFC wall face' }
+  }
   const linked = linkedSnapNear(model, part.levelId, at, WALL_FACE_SNAP_MM, view && wallCutHeight(view))
-  const hit = nearestPlacementFace(model, part.levelId, at, linked, view, backgrounds)
+  const hit = nearestPlacementFace(model, part.levelId, at, linked, view, backgrounds, part.offsetMm)
   if (!hit || (part.links && Object.keys(part.links).length && hit.rotationDeg !== part.rotationDeg)) return null
   const offset = part.host?.kind === 'wall_face' || part.host?.kind === 'linked_wall_face' ? part.host.faceOffsetMm : undefined
   if (!offset) return hit
@@ -168,8 +176,15 @@ export function dragWallFace(model: ModelState, ids: readonly string[], delta: V
 }
 
 export function nearestPlacementFace(model: ModelState, levelId: string, raw: Vec2, linked?: ReferenceSnapCandidates | null,
-  view?: ViewOnPaper, backgrounds?: readonly SheetReference[]) {
-  const native = nearestWallFace(model, levelId, raw, { maxDistanceMm: WALL_FACE_SNAP_MM })
+  view?: ViewOnPaper, backgrounds?: readonly SheetReference[], heightMm?: number) {
+  const result = placementFaceAt(model, levelId, raw, linked, view, backgrounds, heightMm)
+  return typeof result === 'string' ? null : result
+}
+
+/** A blocked placement must not fall through to a free grid snap. */
+export function placementFaceAt(model: ModelState, levelId: string, raw: Vec2, linked?: ReferenceSnapCandidates | null,
+  view?: ViewOnPaper, backgrounds?: readonly SheetReference[], heightMm?: number) {
+  const { face: native, blocked } = wallFaceSearch(model, levelId, raw, { maxDistanceMm: WALL_FACE_SNAP_MM, heightMm })
   const walls: LinkedWallSegment[] = []
   for (const item of linked?.items ?? []) {
     if (!item.rule.snap) continue
@@ -182,7 +197,7 @@ export function nearestPlacementFace(model: ModelState, levelId: string, raw: Ve
   if (hit && (!native || hit.distanceMm < native.distanceMm)) {
     return { position: hit.pointOnFace, rotationDeg: hit.rotationDeg, host: hit.host, label: 'linked IFC wall face' }
   }
-  if (!native) return null
+  if (!native) return blocked ? 'There is a wall opening at this height. Choose a solid face or hold Shift for free placement.' : null
   return { position: native.position, rotationDeg: native.rotationDeg, label: 'wall face',
     host: { kind: 'wall_face' as const, elementId: native.wallId, stationMm: native.stationMm, side: native.side } }
 }
@@ -293,12 +308,13 @@ export function describeElement(model: ModelState, el: BimElement): string {
  * A length as the editor's panels and hints print it: feet and inches to 1/4"
  * (`6'-0"`), or the kernel's `lengthText` in a metric model (`1 829 mm`).
  * Pass the model's units (`unitSystemOf(model)`); absent, feet and inches.
+ * `perInch` gives a finer step where a size is chosen in eighths.
  */
-export function feetInches(mm: number, units: UnitSystem = 'imperial'): string {
+export function feetInches(mm: number, units: UnitSystem = 'imperial', perInch = 4): string {
   if (units === 'metric') return lengthText(mm, 'metric')
   const totalIn = Math.abs(mm) / MM_PER_IN
   let ft = Math.floor(totalIn / 12)
-  let inches = Math.round((totalIn - ft * 12) * 4) / 4
+  let inches = Math.round((totalIn - ft * 12) * perInch) / perInch
   if (inches >= 12) {
     ft += 1
     inches = 0
@@ -390,7 +406,8 @@ export function drawingPlacementTarget(
     const at = paperToModelPoint(vop, paper, { elevationMm: level.elevationMm + heightMm })
     if (!at) return { ok: false, reason: 'Point inside the view to place it.' }
     if (opts.wallSnap) {
-      const hit = nearestPlacementFace(model, level.id, at, opts.linked?.(level.id, at), vop, opts.backgrounds)
+      const hit = placementFaceAt(model, level.id, at, opts.linked?.(level.id, at), vop, opts.backgrounds, Math.round(heightMm))
+      if (typeof hit === 'string') return { ok: false, reason: hit }
       if (hit) {
         return { ok: true, target: {
           levelId: level.id, position: hit.position, offsetMm: Math.round(heightMm),

@@ -99,3 +99,23 @@ it("withholds the grid when GDAL marks an in-range height as missing", async () 
   expect(reply.demGrid).toBeUndefined();
   expect(calls).toHaveLength(1);
 });
+
+it("refuses a tile whose width isn't a whole number, instead of reporting made-up heights of 0 m", async () => {
+  const { fetchImpl, header } = fixture();
+  const locations = [{ latitude: 43, longitude: -79.01 }, { latitude: 43, longitude: -80 }];
+  const read = async () => {
+    const heights: number[] = [];
+    await copernicusGlo30().read({ locations, fetchImpl, signal: new AbortController().signal, accept: (_index, z) => { heights.push(z); } });
+    return heights;
+  };
+  // The width is the first field and the pixel scale the twelfth. Eleven whole posts read normally.
+  const pixelScaleAt = header.readUInt32LE(10 + 11 * 12 + 8);
+  header.writeUInt32LE(11, 10 + 8);
+  header.writeDoubleLE(1 / 11, pixelScaleAt);
+  expect(await read()).toEqual([-90.25, -100.25]);
+  header.writeUInt16LE(12, 10 + 2);
+  header.writeUInt32LE(16000, 10 + 8);
+  header.writeDoubleLE(10.5, 16000);
+  header.writeDoubleLE(1 / 10.5, pixelScaleAt);
+  expect(await read()).toEqual([]);
+});

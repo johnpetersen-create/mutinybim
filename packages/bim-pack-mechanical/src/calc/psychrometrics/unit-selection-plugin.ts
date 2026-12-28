@@ -33,7 +33,8 @@ const unitSelectionInput = z
     outdoor_wb_f: f(-60, 110, "Coincident outdoor wet bulb, °F."),
     room_db_f: f(50, 100, "Room dry bulb, °F."),
     room_rh_pct: f(1, 99, "Room relative humidity, %."),
-    max_room_rh_pct: f(1, 99, "Highest room humidity the design accepts, %. Without it, a latent shortfall fails.").optional(),
+    max_room_rh_pct: f(1, 99, "The limit on room humidity, %. Without it, a latent shortfall fails.").optional(),
+    max_room_rh_source: z.string().trim().min(1).max(120).optional().describe("Where that limit comes from, printed beside it. Say so when it is an assumption."),
     humidity_setpoint_pct: f(1, 99, "Room humidity that calls for the unit's subcooling or hot gas reheat, % (default: max_room_rh_pct, else room_rh_pct).").optional(),
     room_ua_btuh_per_f: z.number().min(0).max(1e6).optional().describe("Change in the room's own sensible load per °F it warms, Btu/h per °F (default 0). It only sizes the temperature drift."),
     outdoor_air_cfm: load("Outdoor airflow, cfm (standard density)."),
@@ -83,12 +84,13 @@ interface UnitType {
 }
 
 /** The check itself, for the calc and for a drawing that shows its air states. */
-function runUnitSelection(elements: ModelState["elements"], unit: UnitType, args: UnitSelectionArgs): { readonly result: UnitSelectionResult; readonly tables: CoolingCapacityTables } | { readonly refused: string } {
+function runUnitSelection(elements: ModelState["elements"], unit: UnitType, args: UnitSelectionArgs, metric = false): { readonly result: UnitSelectionResult; readonly tables: CoolingCapacityTables } | { readonly refused: string } {
   const { tables, issues } = readCoolingCapacityTables(unit);
   if (!tables) return { refused: issues[0] ? `${unit.label}: ${issues[0]}` : `${unit.label} has no published cooling capacity table. Add it to the part type with PartBuilder.coolingCapacityTables.` };
   try {
     const result = selectUnit({
       tables,
+      metric,
       ...(args.table_pressure ? { tablePressure: args.table_pressure } : {}),
       barometricPressurePa: args.barometric_pressure_pa ?? siteBarometricPressurePa(siteOf({ elements })),
       cooling: {
@@ -104,6 +106,7 @@ function runUnitSelection(elements: ModelState["elements"], unit: UnitType, args
         ...(args.stage_fan_w ? { stageFanWatts: args.stage_fan_w } : {}),
         fanPosition: args.fan_position,
         ...(args.max_room_rh_pct !== undefined ? { maxRoomRelativeHumidity: args.max_room_rh_pct / 100 } : {}),
+        ...(args.max_room_rh_source !== undefined ? { maxRoomRelativeHumiditySource: args.max_room_rh_source } : {}),
         ...(args.humidity_setpoint_pct !== undefined ? { humiditySetpoint: args.humidity_setpoint_pct / 100 } : {}),
         ...(args.room_ua_btuh_per_f !== undefined ? { roomUaBtuhPerF: args.room_ua_btuh_per_f } : {}),
       },
@@ -130,11 +133,13 @@ function runUnitSelection(elements: ModelState["elements"], unit: UnitType, args
 /**
  * The check run from the design load kept on a placed unit (`design_*`
  * parameters). Null when the unit keeps none; otherwise a result, or why there
- * is none: a missing value is named, never assumed.
+ * is none: a missing value is named, never assumed. `metric`: the units its
+ * notes are written in.
  */
 export function selectionFromUnit(
   elements: ModelState["elements"],
   unit: UnitType,
+  metric = false,
 ): { readonly result: UnitSelectionResult; readonly source: string; readonly outdoor: { readonly dryBulbF: number; readonly wetBulbF: number } } | { readonly refused: string } | null {
   const own = (key: SelectionBasisKey): unknown => {
     const v = paramValue(unit.def, unit.values, selectionBasisParam(key));
@@ -153,7 +158,7 @@ export function selectionFromUnit(
     const label = (keys as readonly string[]).includes(key) ? labelOf(key as SelectionBasisKey) : key === "humidity_setpoint_pct" ? "Dehumidification setpoint" : "A design value";
     return { refused: `${label} on the unit is out of range.` };
   }
-  const ran = runUnitSelection(elements, unit, args.data);
+  const ran = runUnitSelection(elements, unit, args.data, metric);
   return "refused" in ran ? ran : { result: ran.result, source: ran.tables.source, outdoor: { dryBulbF: args.data.outdoor_db_f, wetBulbF: args.data.outdoor_wb_f } };
 }
 
@@ -163,7 +168,7 @@ export const unitSelectionCalc = defineCalc({
   domain: "mechanical",
   title: "Packaged unit selection check",
   summary:
-    "Screens a packaged cooling unit against a stated mixed-air scenario and a published performance table. Checks total, sensible and latent loads at the stated fan duty, heating, humidity control and reheat. Ratings are shown separately. Fan heat at another airflow, missing performance data and unverified altitude corrections remain unknown. Verify outdoor air routing separately. Needs licensed review.",
+    "Screens a packaged cooling unit against a stated mixed-air scenario and a published performance table. Checks total, sensible and latent loads at the stated fan duty, heating, humidity control and reheat. Ratings are shown separately. Fan heat at another airflow, missing performance data and unverified altitude corrections remain unknown. Verify outdoor air routing separately. A screening check to compare with the manufacturer's selection.",
   codeFamily: null,
   needsModel: true,
   input: unitSelectionInput,
@@ -209,18 +214,18 @@ export const unitSelectionCalc = defineCalc({
       ...result.states.map((s) => ({ label: s.label, detail: `${s.airflowCfm.toLocaleString("en-US")} cfm, ${round(s.dryBulbF, 1)} °F db, ${round(s.wetBulbF, 1)} °F wb, ${round(s.relativeHumidityPct, 0)}% RH`, cite: [PSYCH_CITE] })),
       ...result.stages.map((s) => ({
         label: `Stage ${s.stage} at ${s.airflowCfm.toLocaleString("en-US")} cfm`,
-        detail: s.availableTotalBtuh === null ? (s.reason ?? "not verified") : `available ${mbh(s.availableTotalBtuh)} total, ${mbh(s.availableSensibleBtuh)} sensible; needed ${mbh(s.requiredTotalBtuh)} total, ${mbh(s.requiredSensibleBtuh)} sensible`,
+        detail: s.availableTotalBtuh === null ? (s.reason ?? "not verified") : `available ${mbh(s.availableTotalBtuh)} total, ${mbh(s.availableSensibleBtuh)} sensible; needed ${mbh(s.requiredTotalBtuh)} total, ${mbh(s.requiredSensibleBtuh)} sensible${s.reason ? `. ${s.reason}` : ""}`,
         cite: CITES,
       })),
       ...(dry?.modes ?? []).map((m) => ({
         label: `${m.label.charAt(0).toUpperCase()}${m.label.slice(1)}${modeRh == null ? "" : `, room at ${round(modeRh, 1)}% RH`}`,
-        detail: m.totalBtuh === null ? (m.reason ?? "not verified") : `${mbh(m.totalBtuh)} total, ${mbh(m.sensibleBtuh)} sensible, ${mbh(m.latentBtuh)} latent${m.leaving ? `; air leaves at ${round(m.leaving.dryBulbF, 1)} °F db, ${round(m.leaving.wetBulbF, 1)} °F wb` : ""}`,
+        detail: m.totalBtuh === null ? (m.reason ?? "not verified") : `${mbh(m.totalBtuh)} total, ${mbh(m.sensibleBtuh)} sensible, ${mbh(m.latentBtuh)} latent${m.leaving ? `; air leaves at ${round(m.leaving.dryBulbF, 1)} °F db, ${round(m.leaving.wetBulbF, 1)} °F wb` : ""}${m.reason ? `. ${m.reason}` : ""}`,
         cite: CITES,
       })),
       ...result.checks.flatMap((c) => c.status === "pass" && c.note && c.id === "cooling_latent"
         ? [{ label: "Moisture balance", detail: c.note, cite: CITES }] : []),
       { label: "Room humidity", detail: result.balance.note, cite: CITES },
-      { label: "Review", detail: "Needs licensed review: a licensed mechanical engineer checks the loads, the table and this result before use.", cite: [] },
+      { label: "Before use", detail: "A screening check. Compare the loads, the table and this result with the manufacturer's selection.", cite: [] },
     ];
     const severity = (c: SelectionCheck): CalcIssue["severity"] => (c.status === "fail" ? "error" : "warning");
     const issues: CalcIssue[] = [

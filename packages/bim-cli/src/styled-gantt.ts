@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { readStyledGanttLayout, reviewStyledGantt } from "@permitzip/bim-kernel/schedules";
+import { readStyledGanttLayout, reviewStyledGantt } from "@permitzip/bim-kernel/received-files";
 import type { MutinyIo } from "./cli";
 import { readXlsxGanttEvidence } from "./xlsx-gantt-workbook";
 
@@ -13,7 +13,8 @@ function parseArgs(args: readonly string[]) {
   const positional: string[] = [];
   const flags = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
+    const arg = args[i];
+    if (arg === undefined) throw new Error(`Usage: mutiny ${STYLED_GANTT_USAGE}`);
     if (!arg.startsWith("--")) { positional.push(arg); continue; }
     if (flags.has(arg)) throw new Error(`Name ${arg} only once.`);
     if (arg === "--json") { flags.set(arg, "true"); continue; }
@@ -23,8 +24,9 @@ function parseArgs(args: readonly string[]) {
     flags.set(arg, next);
   }
   const layout = flags.get("--layout");
-  if (positional.length !== 1 || !layout || !/\.xlsx$/i.test(positional[0]!)) throw new Error(`Usage: mutiny ${STYLED_GANTT_USAGE}`);
-  return { workbook: positional[0]!, layout, report: flags.get("--out"), evidence: flags.get("--evidence"), json: flags.has("--json") };
+  const [workbook] = positional;
+  if (positional.length !== 1 || !workbook || !layout || !/\.xlsx$/i.test(workbook)) throw new Error(`Usage: mutiny ${STYLED_GANTT_USAGE}`);
+  return { workbook, layout, report: flags.get("--out"), evidence: flags.get("--evidence"), json: flags.has("--json") };
 }
 
 /** Host-only archive read. The report can be reviewed again from the plain cell evidence without opening any file in a script. */

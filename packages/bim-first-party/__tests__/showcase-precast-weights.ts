@@ -30,6 +30,12 @@ const S508_WEIGHT_WARNINGS: readonly string[] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `TP-${n}'s section "" isn't in the catalogue, so its own weight isn't counted`),
 ];
 
+/** S-535's sawn studs, plates and rafters are plain rectangles too. */
+const S535_WEIGHT_WARNINGS: readonly string[] = [
+  ...["PL-1", "PL-2", "PH-1", "PH-2", "R-1", "R-2"].map((mark) => `${mark}'s section "${mark}" isn't in the catalogue, so its own weight isn't counted`),
+  ...["SL", "SH"].flatMap((wall) => [1, 2, 3, 4].map((n) => `${wall}-${n}'s section "" isn't in the catalogue, so its own weight isn't counted`)),
+];
+
 /** S-520's four plain concrete columns (anchored footings) carry no catalogue section either. */
 const S520_WEIGHT_WARNINGS: readonly string[] = [1, 2, 3, 4].map((n) => `X-C${n}'s section "" isn't in the catalogue, so its own weight isn't counted`);
 
@@ -56,7 +62,7 @@ const S522_SUPPORT_WARNINGS = ["EN-J1", "EN-J2"].map(
 
 /** S-602's conceptual steel states no catalogue section, on purpose. */
 const S602_WEIGHT_WARNINGS = [
-  ...["SG-1", "SG-2", "SB-1", "SB-2"].map((mark) => `${mark}'s section "${mark}" isn't in the catalogue, so its own weight isn't counted`),
+  ...["SG-1", "SG-2", "SB-1", "SB-2", "SB-3", "GT-1"].map((mark) => `${mark}'s section "${mark}" isn't in the catalogue, so its own weight isn't counted`),
   ...["SC-1", "SC-2", "SC-3", "SC-4"].map((mark) => `${mark}'s section "" isn't in the catalogue, so its own weight isn't counted`),
 ];
 
@@ -66,10 +72,26 @@ const A203_WEIGHT_WARNINGS = [
   ...[1, 2, 3, 4].map((n) => `P-${n}'s section "" isn't in the catalogue, so its own weight isn't counted`),
 ];
 
-/** Every reported problem, so missing warnings and unexpected ones both fail. */
-export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
-  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS,
-  ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
-  ...A203_WEIGHT_WARNINGS,
+/** A-204's header and post inside its stud wall: the check there reads only their shape. */
+const A204_WEIGHT_WARNINGS = [
+  "HDR-1's section \"Beam\" isn't in the catalogue, so its own weight isn't counted",
+  "BUP-1's section \"\" isn't in the catalogue, so its own weight isn't counted",
+];
 
+/** S-629's three wood posts state a size, not a catalogue section. */
+export const S629_WEIGHT_WARNINGS: readonly string[] = ["inner", "porch", "porch-east"].map((p) => `s617-p-${p}'s section "" isn't in the catalogue, so its own weight isn't counted`);
+/** A-1120's warehouse columns, as the warehouse starter draws them: a size from the rule table, no catalogue section. */
+const A1120_WEIGHT_WARNINGS = [2, 3, 4].map((n) => `a1120-column-b${n}'s section "" isn't in the catalogue, so its own weight isn't counted`);
+
+/** Every reported problem, so missing warnings and unexpected ones both fail. */
+/** S-605's B3 sits under a deck with no use, to show "Live incomplete" in the beam schedule. */
+const S605_LIVE_WARNINGS = ["D-2 has no use, so it carries no live load"];
+
+/** G-962's plain 8 x 18 in. beam B-1 (showcase-finding-trace.ts): a hard clash with the duct, no catalogue section. */
+export const G962_WEIGHT_WARNINGS: readonly string[] = ["B-1's section \"Beam\" isn't in the catalogue, so its own weight isn't counted"];
+
+export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
+  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS, ...S535_WEIGHT_WARNINGS,
+  ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
+  ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS, ...A1120_WEIGHT_WARNINGS, ...S605_LIVE_WARNINGS, ...S629_WEIGHT_WARNINGS, ...G962_WEIGHT_WARNINGS,
 ].sort();

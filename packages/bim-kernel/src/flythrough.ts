@@ -117,12 +117,14 @@ export const flythroughSchema = z
   })
   .strict()
   .superRefine((f, ctx) => {
-    for (let i = 1; i < f.shots.length; i += 1) {
-      if (f.shots[i]!.timeSec < f.shots[i - 1]!.timeSec) {
+    for (const [i, shot] of f.shots.entries()) {
+      const before = f.shots[i - 1];
+      if (before && shot.timeSec < before.timeSec) {
         ctx.addIssue({ code: "custom", path: ["shots", i, "timeSec"], message: "Shot times must not go backwards." });
       }
     }
-    if (f.shots.length >= 2 && f.shots[f.shots.length - 1]!.timeSec <= f.shots[0]!.timeSec) {
+    const first = f.shots[0], last = f.shots.at(-1);
+    if (f.shots.length >= 2 && first && last && last.timeSec <= first.timeSec) {
       ctx.addIssue({ code: "custom", path: ["shots"], message: "The camera must move: the last shot's time must be after the first's." });
     }
     for (const [i, card] of (f.titleCards ?? []).entries()) {
@@ -178,17 +180,18 @@ function buildSegments(f: FlythroughLike): FlythroughSegment[] {
       t += card.durationSec;
     }
   };
-  for (let i = 0; i < shots.length; i += 1) {
+  for (const [i, shot] of shots.entries()) {
     pushCards(i);
-    const hold = shots[i]!.holdSec ?? 0;
+    const hold = shot.holdSec ?? 0;
     if (hold > 0) {
       out.push({ kind: "hold", startSec: t, endSec: t + hold, shotIndex: i });
       t += hold;
     }
-    if (i < shots.length - 1) {
-      const span = shots[i + 1]!.timeSec - shots[i]!.timeSec;
+    const next = shots[i + 1];
+    if (next) {
+      const span = next.timeSec - shot.timeSec;
       if (span > 0) {
-        out.push({ kind: "move", startSec: t, endSec: t + span, shotIndex: i, pathFromSec: shots[i]!.timeSec });
+        out.push({ kind: "move", startSec: t, endSec: t + span, shotIndex: i, pathFromSec: shot.timeSec });
         t += span;
       }
     }
@@ -199,8 +202,7 @@ function buildSegments(f: FlythroughLike): FlythroughSegment[] {
 
 /** Total video length in seconds: the camera path plus every hold and title card. */
 export function flythroughDurationSec(f: FlythroughLike): number {
-  const segs = buildSegments(f);
-  return segs.length > 0 ? segs[segs.length - 1]!.endSec : 0;
+  return buildSegments(f).at(-1)?.endSec ?? 0;
 }
 
 /** The camera path the shots describe (holds, captions and cards left out), for viewers that play a plain `CameraPath`. */
@@ -232,19 +234,20 @@ function fade(t: number, start: number, end: number, fadeIn: boolean, fadeOut: b
  */
 export function createFlythroughSampler(f: FlythroughLike): FlythroughSampler {
   const segments = buildSegments(f);
-  const durationSec = segments.length > 0 ? segments[segments.length - 1]!.endSec : 0;
+  const durationSec = segments.at(-1)?.endSec ?? 0;
   const path = flythroughCameraPath(f, { id: "flythrough", name: "Flythrough" });
   // Adjacent shots can cut instantly at one path time. A card or hold
   // belongs to its exact shot, and progress uses video time throughout.
   function shotPose(i: number, timeSec: number): SampledCameraPose {
-    const { eyeMm, targetMm, fovDeg, atmosphere } = path.keyframes[i]!;
+    const shot = path.keyframes[i];
+    if (!shot) throw new Error("This flythrough has no shot to show. Add a shot first.");
+    const { eyeMm, targetMm, fovDeg, atmosphere } = shot;
     return { timeSec, eyeMm, targetMm, fovDeg, ...(atmosphere ? { atmosphere } : {}) };
   }
 
   // A caption's run: the shot's hold and move segments that follow each other without a card between.
   const captionRun = new Map<number, { start: number; end: number }>();
-  for (let s = 0; s < segments.length; s += 1) {
-    const seg = segments[s]!;
+  for (const seg of segments) {
     if (seg.kind === "card") continue;
     const run = captionRun.get(seg.shotIndex);
     if (run && Math.abs(run.end - seg.startSec) < 1e-9) run.end = seg.endSec;

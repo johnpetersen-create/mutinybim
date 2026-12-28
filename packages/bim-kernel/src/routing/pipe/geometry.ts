@@ -218,9 +218,11 @@ function bendBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
     const phi = (turn * i) / steps;
     rings.push(ring(add3(O, rotate(va, k, phi)), rotate(tin, k, phi), od));
   }
+  const tubes: Tube[] = [{ rings, faceted: false }];
+  if (!rf.family.pipe?.continuousBend) tubes.push(hubTube(A, pa.direction, od, rf.params), hubTube(B, pb.direction, od, rf.params));
   return {
     family: rf.family,
-    tubes: [{ rings, faceted: false }, hubTube(A, pa.direction, od, rf.params), hubTube(B, pb.direction, od, rf.params)],
+    tubes,
     plates: [],
     faces: { [pa.id]: { center: A, normal: pa.direction, size: pa.size }, [pb.id]: { center: B, normal: pb.direction, size: pb.size } },
     takeoffs: { [pa.id]: takeout, [pb.id]: takeout },
@@ -235,17 +237,18 @@ function hostOf(elements: Elements, f: RunFitting): RunSegment | null {
 
 /** Build a smooth, twist-free sequence of round rings along a polyline using parallel transport. */
 function smoothTubeRings(pts: readonly RunPoint[], tangents: readonly RunPoint[], d: number): Ring[] {
-  if (pts.length === 0) return [];
-  const t0 = unit3(tangents[0]!);
-  let a = axisAcross(t0);
+  let a: RunPoint | undefined;
   const out: Ring[] = [];
   for (let i = 0; i < pts.length; i++) {
-    const t = unit3(tangents[i]!);
+    const center = pts[i], tangent = tangents[i];
+    if (!center || !tangent) throw new Error("A smooth tube needs a point and a direction at each step.");
+    const t = unit3(tangent);
     // Project previous normal `a` orthogonal to current tangent `t` so rings never flip/twist.
-    const proj = sub3(a, scale3(t, dot3(a, t)));
+    const before = a ?? axisAcross(t);
+    const proj = sub3(before, scale3(t, dot3(before, t)));
     a = len3(proj) > 1e-6 ? unit3(proj) : axisAcross(t);
     const b = unit3(cross3(t, a));
-    out.push({ center: pts[i]!, a: scale3(a, d / 2), b: scale3(b, d / 2), shape: "round" });
+    out.push({ center, a: scale3(a, d / 2), b: scale3(b, d / 2), shape: "round" });
   }
   return out;
 }

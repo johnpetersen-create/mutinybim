@@ -142,7 +142,7 @@ export function showcaseVentHeaderNames(model: ModelState): readonly Command[] {
         const serves = VENT_HEADER_SERVES[number];
         return { stackId: `stack-${prefix}`, pipeId: topPiece(model, prefix), number, name: `Vent header demo stack ${number}`, ...(serves ? { serves } : {}) };
       }),
-    } as unknown as Command,
+    },
   ];
 }
 
@@ -179,7 +179,7 @@ export function showcaseVentHeaderSizing(model: ModelState): readonly PipeSizePr
 /** The sizing applied, as `plumbing.sizeSystem` with `apply: true` does: the Showcase shows the vents as sized. */
 export function showcaseVentHeaderSize(model: ModelState): readonly Command[] {
   const sizes = showcaseVentHeaderSizing(model).filter((p) => p.change !== "same").map((p) => ({ segmentId: p.segmentId, nominalIn: p.proposedIn }));
-  return sizes.length > 0 ? [{ type: "set_pipe_sizes", idPrefix: "p109-size", systemId: VENT_HEADER_SYSTEM, label: "Size the P-111 vents", sizes } as unknown as Command] : [];
+  return sizes.length > 0 ? [{ type: "set_pipe_sizes", idPrefix: "p109-size", systemId: VENT_HEADER_SYSTEM, label: "Size the P-111 vents", sizes }] : [];
 }
 
 /**

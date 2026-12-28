@@ -24,7 +24,12 @@ export interface DerivedDemandProfile extends DemandProfileChange {
 /** What a library or a model stores: a whole profile, or one derived from another. */
 export type StoredDemandProfile = DemandProfile | DerivedDemandProfile;
 
-export const isDerivedDemandProfile = (stored: StoredDemandProfile): stored is DerivedDemandProfile => typeof (stored as { base?: unknown }).base === "string";
+/** Whether a stored profile derives from another. Of a record not checked yet it says only that it names a base. */
+export function isDerivedDemandProfile(stored: StoredDemandProfile): stored is DerivedDemandProfile;
+export function isDerivedDemandProfile(stored: object): stored is { readonly base: string };
+export function isDerivedDemandProfile(stored: object): boolean {
+  return typeof (stored as { readonly base?: unknown }).base === "string";
+}
 
 export interface DemandProfileEntry {
   readonly id: string;
@@ -53,12 +58,17 @@ export interface DemandProfileRegistry {
 
 export function createDemandProfileRegistry(): DemandProfileRegistry {
   const layers = new Map<DemandProfileLayer, Map<string, { owner: string; stored: StoredDemandProfile }>>(DEMAND_PROFILE_LAYERS.map((l) => [l, new Map()]));
+  const entriesOf = (layer: DemandProfileLayer) => {
+    const entries = layers.get(layer);
+    if (!entries) throw new DemandProfileError(`There is no demand profile layer ${JSON.stringify(layer)}. The layers are ${DEMAND_PROFILE_LAYERS.join(", ")}.`);
+    return entries;
+  };
   let resolved = new Map<string, DemandProfile>();
 
   type Hit = { readonly layer: DemandProfileLayer; readonly owner: string; readonly stored: StoredDemandProfile; readonly shadows: DemandProfileLayer | null };
   const visible = (id: string): Hit | null =>
     DEMAND_PROFILE_LAYERS.reduce<Hit | null>((found, layer) => {
-      const hit = layers.get(layer)!.get(id);
+      const hit = entriesOf(layer).get(id);
       return hit ? { layer, ...hit, shadows: found?.layer ?? null } : found;
     }, null);
 
@@ -67,7 +77,7 @@ export function createDemandProfileRegistry(): DemandProfileRegistry {
     if (cached) return cached;
     const hit = visible(id);
     if (!hit) {
-      const known = [...new Set(DEMAND_PROFILE_LAYERS.flatMap((l) => [...layers.get(l)!.keys()]))].sort();
+      const known = [...new Set(DEMAND_PROFILE_LAYERS.flatMap((l) => [...entriesOf(l).keys()]))].sort();
       throw new DemandProfileError(`There is no demand profile ${id}${path.length ? ` (the base of ${path[path.length - 1]})` : ""}. ${known.length ? `Known profiles: ${known.join(", ")}.` : "No profiles are registered."}`);
     }
     let profile: DemandProfile;
@@ -92,11 +102,11 @@ export function createDemandProfileRegistry(): DemandProfileRegistry {
   const registry: DemandProfileRegistry = {
     add(layer, owner, stored) {
       if (typeof stored?.id !== "string" || !stored.id.trim()) throw new DemandProfileError("A demand profile needs an id before it can be registered.");
-      layers.get(layer)!.set(stored.id, { owner, stored });
+      entriesOf(layer).set(stored.id, { owner, stored });
       resolved = new Map();
     },
     remove(layer, id) {
-      const removed = layers.get(layer)!.delete(id);
+      const removed = entriesOf(layer).delete(id);
       if (removed) resolved = new Map();
       return removed;
     },
@@ -107,7 +117,7 @@ export function createDemandProfileRegistry(): DemandProfileRegistry {
       const out: DemandProfileEntry[] = [];
       for (const layer of DEMAND_PROFILE_LAYERS) {
         if (filter.layer && filter.layer !== layer) continue;
-        for (const id of layers.get(layer)!.keys()) {
+        for (const id of entriesOf(layer).keys()) {
           const e = entryOf(id);
           if (!e || e.layer !== layer) continue;
           if (filter.kind) {

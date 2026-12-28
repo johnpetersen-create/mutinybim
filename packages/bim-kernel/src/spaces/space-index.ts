@@ -1,8 +1,10 @@
 import { loadPointPosition } from "../load-points/model";
 import { registerRevisionCarry } from "../revision-carry";
+import { readingKinds } from "../elements/reads";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { SpaceLocator } from "../requirements/locator";
+import { cellRange } from "./cell-range";
 import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, underlayHostLevelId, type Box } from "./space-geometry";
 import { designOccupants } from "./space-use";
 import type { DrawingUnderlay, Space, Zone } from "./types";
@@ -83,11 +85,8 @@ function cellKey(ix: number, iy: number): string {
 }
 
 function cellsOf(box: Box): string[] | null {
-  const x0 = Math.floor(box.minX / SPACE_GRID_MM);
-  const x1 = Math.floor(box.maxX / SPACE_GRID_MM);
-  const y0 = Math.floor(box.minY / SPACE_GRID_MM);
-  const y1 = Math.floor(box.maxY / SPACE_GRID_MM);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) return null;
+  const { x0, x1, y0, y1, count } = cellRange(box, SPACE_GRID_MM);
+  if (count > MAX_CELLS) return null;
   const out: string[] = [];
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(cellKey(x, y));
   return out;
@@ -235,7 +234,8 @@ function rebind(state: SpaceIndexState, elements: Elements): void {
   latest = state;
 }
 
-function indexFor(elements: Elements): SpaceIndexState {
+function indexFor(model: Elements): SpaceIndexState {
+  const elements = readingKinds(model, ["space", "zone", "drawing_underlay", "room"]);
   const hit = byElements.get(elements);
   if (hit && hit.bound === elements) return hit;
   const stepped = previewIndex(elements);
@@ -424,19 +424,31 @@ export function openBoundedSpaces(elements: Elements): Space[] {
  * dwelling block drawn over its rooms) the smallest one wins: it is the more
  * specific answer.
  */
-export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Space | null {
-  const state = indexFor(elements);
-  const g = state.grids.get(levelId);
-  if (!g) return null;
-  const cell = g.cells.get(cellKey(Math.floor(point.x / SPACE_GRID_MM), Math.floor(point.y / SPACE_GRID_MM)));
+export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space | null {
   let best: SpaceEntry | null = null;
-  for (const id of [...(cell ?? []), ...g.wide]) {
-    const e = state.spaces.get(id);
-    if (!e?.box || !inBox(point, e.box)) continue;
-    if (!e.outlines.some((o) => containsPoint(o, point))) continue;
+  for (const e of containingSpaces(elements, levelId, point, accept)) {
     if (!best || (e.areaM2 ?? Infinity) < (best.areaM2 ?? Infinity)) best = e;
   }
   return best ? best.space : null;
+}
+
+/** Every containing room, including overlapping and nested spaces. */
+export function spacesAtPoint(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space[] {
+  return Array.from(containingSpaces(elements, levelId, point, accept), (e) => e.space);
+}
+
+function* containingSpaces(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Generator<SpaceEntry> {
+  const state = indexFor(elements);
+  const g = state.grids.get(levelId);
+  if (!g) return;
+  const cell = g.cells.get(cellKey(Math.floor(point.x / SPACE_GRID_MM), Math.floor(point.y / SPACE_GRID_MM)));
+  for (const id of [...(cell ?? []), ...g.wide]) {
+    const e = state.spaces.get(id);
+    if (!e?.box || !inBox(point, e.box)) continue;
+    if (accept && !accept(e.space)) continue;
+    if (!e.outlines.some((o) => containsPoint(o, point))) continue;
+    yield e;
+  }
 }
 
 /** Where an element is, for `spaceOf`: a level and a plan point, or the space it names. */

@@ -54,17 +54,43 @@ The page has these parts:
   rename or delete these. This card shows only once something is shared
   with you.
 - **New model.** A form to make another one.
+- **Templates.** Models you start other models from.
 
 ### Make a model
 
 Under **New model**, type a **Name**, then pick what to **Start from**:
 
 - **A blank model with one level.**
-- **The sample mechanical model (an air handler with ducts and diffusers).**
-  Use it to look around before you draw anything.
+- **The sample building showcase.** Use it to look around before you draw
+  anything.
+- One of **your templates**, once you have made one.
 
 Press **Make the model**. When you reach the most models a free account can
 keep, the form is replaced by a note; delete one to make another.
+
+### Make a template
+
+A template is a model you start other models from. Set up its title block,
+text styles, tag styles, view templates and sheets once, and every model made
+from it starts with them.
+
+Under **Templates**, press **New template**, type a **Template name** and pick
+what to **Make it from**:
+
+- **A blank model** gives you an empty template to set up from scratch.
+- **One of your models** copies either its drawing setup without the building
+  (sheets, title blocks, views, details, types and styles) or everything in it.
+  The drawing setup leaves out the project's own facts, revisions, and placed
+  pictures and PDFs.
+  The original model isn't changed.
+
+Open the template and edit it like any other model. Later changes to it don't
+reach models already made from it. A template counts toward the models a free
+account can keep, and only you can start from it.
+
+A new sheet starts with the title block the model's other sheets use most.
+**Edit title block** and **New sheet** list every title block in the model
+under **In this model**.
 
 ### Rename or delete a model
 

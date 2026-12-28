@@ -25,6 +25,8 @@ export type MemberMaterial =
 
 export interface MaterialReading {
   readonly material: MemberMaterial;
+  /** The one material family everything stated agrees on; absent when nothing says or they conflict. */
+  readonly family?: Family;
   /** For a conflict, the statements that disagree, in words. */
   readonly statements: readonly string[];
 }
@@ -90,5 +92,5 @@ export function memberMaterial(model: Pick<ModelState, "elements">, el: BimEleme
     if (found.some((f) => f.precast)) return { material: "precast", statements: [] };
     return { material: found.some((f) => f.cast) ? "other" : "unstated", statements: [] };
   }
-  return { material: "other", statements: [] };
+  return { material: "other", family, statements: [] };
 }

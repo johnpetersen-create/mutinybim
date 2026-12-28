@@ -1,8 +1,9 @@
-import type { BimElement, Component, ElementKind, ModelState, Vec2 } from "@permitzip/bim-kernel";
+import { recordsOfKinds, sha384Digest, type BimElement, type Component, type ADDON_HOSTED_ELEMENT_KINDS, type ElementKind, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { Aabb, PairMeasure } from "../geometry/convex";
-import { isKnownRulePack, type Finding, type LintConfig, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
+import { isKnownRulePack, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
+import type { Steps } from "../turns";
 
 /**
  * Rules are data plus a small pure function. A new rule is one file (or a
@@ -29,6 +30,10 @@ export interface RuleContext {
   readonly readIssue?: (element: BimElement) => string | undefined;
   /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
+  /** Set when `linked` is known not to be all there is, so a rule that finds nothing there can say so. */
+  readonly linkedGap: LinkedGap;
+  /** Names of the linked models not read, or read in part. Can be empty with `linkedGap` "not_read": the host didn't say which. */
+  readonly linkedUnread: readonly string[];
   /** The model before the edit (edit-scope rules only). */
   readonly previous: ModelState | null;
   /** Elements the edit changed (empty in a full check): pair findings are worded from their side. */
@@ -67,6 +72,8 @@ export interface RuleContext {
   remember(a: string, b: string, far: number, m: PairMeasure): void;
   /** Our ceiling components (hosts for ceiling terminals). */
   nativeCeilings(): readonly string[];
+  /** True when a rule in this check speaks for `el` meeting `obstacle` (`RuleDef.settles`), so the general clash rules leave the pair to it. */
+  settled(obstacle: BimElement, el: BimElement, measure: PairMeasure): boolean;
   /** True when two of our elements are joined by a link, or both join the same fitting or segment (they meet by design). */
   joined(a: string, b: string): boolean;
   /**
@@ -85,10 +92,16 @@ export interface RuleContext {
    * start it with the rule's or the add-on's own name. Nothing is kept between runs.
    */
   once<T>(key: string, compute: () => T): T;
-  emit(f: Omit<Finding, "id" | "elementIds"> & { readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[] }): void;
+  /**
+   * `group`: every element of a finding whose `elementIds` lists only the first few (`firstOf` makes both). The id
+   * covers them all, so accepting a group accepts nothing that joins it later.
+   */
+  emit(f: Omit<Finding, "id" | "elementIds"> & { readonly elementIds: readonly string[]; readonly group?: FindingGroup; readonly linked?: readonly LinkedRef[] }): void;
 }
 
 export interface AvailabilityContext {
+  /** A script slice can omit records even inside the area being checked. */
+  readonly partial?: boolean;
   /** A before/after comparison with explicit pair subjects, rather than a catalog or full scan. */
   readonly scopedEdit?: boolean;
   readonly model: ModelState;
@@ -98,7 +111,7 @@ export interface AvailabilityContext {
 }
 
 /** Built-in kernel element kind or add-on-owned kind (`pack.kind`). */
-export type LintElementKind = ElementKind | `${string}.${string}`;
+export type LintElementKind = ElementKind | (typeof ADDON_HOSTED_ELEMENT_KINDS)[number] | `${string}.${string}`;
 
 export interface RuleDef {
   readonly id: string;
@@ -109,8 +122,30 @@ export interface RuleDef {
    * (`checks.clashReport({ types: ["junctions"] })`, `["structure"]`).
    */
   readonly coordinationGroup?: "junctions" | "structure" | "door_clearance";
+  /**
+   * The rule finds a detail that often turns into an RFI: the `constructability`
+   * rule set runs it (and only rules that name a category), and
+   * `checks.constructability` counts its findings under this category. Name it
+   * only for a rule with few false findings.
+   */
+  readonly constructability?: ConstructabilityCategory;
   /** The rule reports solids that overlap, so a check for hard clashes (`types: ["hard"]`) runs it too. */
   readonly hardClash?: boolean;
+  /**
+   * True when this rule speaks for `el` meeting `obstacle` (an element of its
+   * `kinds`): it reports the pair itself, or has read it and found nothing
+   * wrong, as with a pipe in a hole the code allows. The general clash rules
+   * then leave that pair alone, so it isn't reported twice. Asked only while
+   * the rule runs: turned off, or left out of the check, its pairs go back to
+   * the general rules. Answer false for a pair it can't read.
+   */
+  settles?(ctx: RuleContext, obstacle: BimElement, el: BimElement, measure: PairMeasure): boolean;
+  /**
+   * The rule whose softer claims these are. They have an id of their own, so accepting one never hides the harder claim
+   * about the same elements. It runs whenever that rule does, or is named in `onlyRules`: a check for the harder claim
+   * never reads as clear because only a softer one was found.
+   */
+  readonly softens?: string;
   /** A cheap element rule to run on touched parts during script preview, even without a requested clash report. */
   readonly previewOnPlacement?: boolean;
   readonly severity: Severity;
@@ -169,9 +204,24 @@ export interface RuleDef {
    * follow ("plumbing.getCodeRules(ctx).venting"). Listed with the rule.
    */
   readonly limits?: string;
+  /**
+   * Elements of its kinds the rule can't judge, because the model doesn't say enough about them. They are counted
+   * beside the findings (`ruleNotChecked`), so finding nothing on them isn't read as a pass.
+   */
+  readonly notChecked?: {
+    skips(model: ModelState, el: BimElement): boolean;
+    /** Plain words: how many it skipped, why, and what to set. */
+    words(count: number): string;
+  };
   /** Null when it can run on this model; else why it can't yet (shown as "not available"). */
   available?(ctx: AvailabilityContext): string | null;
+  /** The slow reads `run` makes, in small steps that keep their answers for it. A run in turns pauses between them. */
+  prepare?(ctx: RuleContext, el: BimElement): Steps<unknown>;
   run(ctx: RuleContext, el: BimElement): void;
+  /** Runs once in a check of the whole model, for what no element of ours can speak for (a linked model's own elements). An edit's check skips it. */
+  runOnModel?(ctx: RuleContext): void;
+  /** Runs in every check, for each element whose body couldn't be read and so is in no pair. */
+  onUnreadBody?(ctx: RuleContext, el: BimElement, err: unknown): void;
 }
 
 /** A rule that inherits metadata from its subject's named type only needs
@@ -187,18 +237,49 @@ export function elementTypeReadIssue(rule: string, kind: LintElementKind): NonNu
   };
 }
 
-/** Which packs each ruleset runs. */
+/** What a rule skipped because the model doesn't say enough. */
+export interface RuleNotChecked {
+  readonly rule: string;
+  readonly count: number;
+  readonly message: string;
+  /** Up to 20 of them. */
+  readonly elementIds: readonly string[];
+}
+
+/** What `rule` can't judge on this model (of the elements `within` accepts), or null when it skips nothing. */
+export function ruleNotChecked(rule: RuleDef, model: ModelState, within: (el: BimElement) => boolean = () => true): RuleNotChecked | null {
+  const { notChecked } = rule;
+  if (!notChecked) return null;
+  const ids: string[] = [];
+  for (const el of recordsOfKinds(model.elements, rule.kinds ?? [])) if (within(el) && notChecked.skips(model, el)) ids.push(el.id);
+  return ids.length === 0 ? null : { rule: rule.id, count: ids.length, message: notChecked.words(ids.length), elementIds: ids.slice(0, 20) };
+}
+
+/** Which packs each ruleset runs. `constructability` runs no whole pack: only the rules that name a category (`RuleDef.constructability`). */
 export const RULESET_PACKS: Readonly<Record<Ruleset, readonly RulePack[]>> = {
   default: ["coordination", "placement", "clearance", "systems", "documents", "electrical"],
   coordination: ["coordination", "placement", "clearance"],
   documents: ["documents"],
   issue: ["coordination", "placement", "clearance", "systems", "documents", "electrical", "process"],
+  constructability: [],
 };
 
 /** Rulesets that also run every add-on pack's rules (a pack's `pack` is its namespace, never a built-in pack). */
 const RULESETS_WITH_PACK_RULES: ReadonlySet<Ruleset> = new Set<Ruleset>(["default", "issue"]);
 
-function includedInRuleset(rule: RuleDef, packs: ReadonlySet<string>, withPackRules: boolean): boolean {
+/** How a ruleset picks its rules: by pack, or (`constructability`) by the category a rule names. */
+interface RulesetMembership {
+  readonly packs: ReadonlySet<string>;
+  readonly withPackRules: boolean;
+  readonly byCategory: boolean;
+}
+
+function membershipOf(ruleset: Ruleset): RulesetMembership {
+  return { packs: new Set<string>(RULESET_PACKS[ruleset]), withPackRules: RULESETS_WITH_PACK_RULES.has(ruleset), byCategory: ruleset === "constructability" };
+}
+
+function includedInRuleset(rule: RuleDef, { packs, withPackRules, byCategory }: RulesetMembership): boolean {
+  if (byCategory) return rule.constructability !== undefined;
   return packs.has(rule.pack) || (withPackRules && !isKnownRulePack(rule.pack)) ||
     (rule.coordinationGroup !== undefined && packs.has("coordination"));
 }
@@ -393,10 +474,8 @@ export function resolveRuleConfig(
   builtinIds?: ReadonlySet<string>,
   setBy?: readonly RuleSettingSource[],
 ): RuleConfigEntry {
-  const packs = new Set<string>(RULESET_PACKS[config.ruleset]);
-  const withPackRules = RULESETS_WITH_PACK_RULES.has(config.ruleset);
   const off = new Set(config.disabled_rules);
-  const inRuleset = includedInRuleset(rule, packs, withPackRules);
+  const inRuleset = includedInRuleset(rule, membershipOf(config.ruleset));
   const override = config.rule_overrides?.[rule.id];
   const enabled =
     override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(rule.id);
@@ -441,14 +520,13 @@ export function inspectLintRules(
 }
 
 export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig): RuleDef[] {
-  const packs = new Set<string>(RULESET_PACKS[config.ruleset]);
-  const withPackRules = RULESETS_WITH_PACK_RULES.has(config.ruleset);
+  const membership = membershipOf(config.ruleset);
   const off = new Set(config.disabled_rules);
   const overrides = config.rule_overrides;
   const out: RuleDef[] = [];
   for (const r of rules) {
     const override = overrides?.[r.id];
-    const inRuleset = includedInRuleset(r, packs, withPackRules);
+    const inRuleset = includedInRuleset(r, membership);
     const enabled = override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(r.id);
     if (!enabled) continue;
     // A rule can escalate a finding above its declared severity. An explicit setting also covers those findings.
@@ -477,6 +555,9 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
       ...r,
       ...(severityOverride ? { severity: severityOverride } : {}),
       run: (ctx, el) => r.run(contextFor(ctx), el),
+      ...(r.settles ? { settles: (ctx, obstacle, el, measure) => r.settles?.(contextFor(ctx), obstacle, el, measure) ?? false } : {}),
+      ...(r.runOnModel ? { runOnModel: (ctx: RuleContext) => r.runOnModel?.(contextFor(ctx)) } : {}),
+      ...(r.onUnreadBody ? { onUnreadBody: (ctx: RuleContext, el: BimElement, err: unknown) => r.onUnreadBody?.(contextFor(ctx), el, err) } : {}),
     });
   }
   return out;
@@ -499,6 +580,18 @@ export function citesCodeClause(title: string): boolean {
   return /\b[A-Z]{2,}[A-Z0-9-]*\s+(?:\d{4}\s+)?(?:Table\s+)?\d+(?:\.\d+)*\b|§\s*\d/.test(title);
 }
 
+/** Every element of a group too long to list: `lead`, what the finding is about (a sheet, a valve), and the rest. */
+export interface FindingGroup {
+  readonly lead: readonly string[];
+  readonly ids: readonly string[];
+}
+
+/** A grouped finding's elements: any `lead`, then the first `max` of `ids` to show, and all of them for its id when that leaves some out. */
+export function firstOf(ids: readonly string[], max: number, lead: readonly string[] = []): { readonly elementIds: readonly string[]; readonly group?: FindingGroup } {
+  if (ids.length <= max) return { elementIds: [...lead, ...ids] };
+  return { elementIds: [...lead, ...ids.slice(0, max)], group: { lead, ids } };
+}
+
 const MAX_ID = 160;
 
 /** A finding's subject as it goes into the id: trimmed, with the id's own separator escaped so it can't read as another part. Empty: none. */
@@ -518,4 +611,52 @@ export function findingId(rule: string, elementIds: readonly string[], linked: r
     h = Math.imul(h, 16777619);
   }
   return `${id.slice(0, MAX_ID - 10)}#${(h >>> 0).toString(16)}`;
+}
+
+/** The longest id a group too long to list gets: what the accept and retract tools take. */
+const MAX_GROUP_ID = 200;
+/** How such an id ends: how many elements, and 64 hex digits of the SHA-384 of them all. */
+const GROUP_TAIL = /#group:\d+:[0-9a-f]{64}$/;
+
+/**
+ * The id of a finding on a group too long to list: `<rule>:<a>|<b>|#group:<count>:<digest>`. The digest is of the
+ * members as JSON, so ids that hold a `|` can't read as other ids. An element id may be any text, so what keeps this
+ * apart from every `findingId` is its length: always over `MAX_ID`. The ids in front are whole ones, `lead` first, so a
+ * lookup can check the finding from its sheet or valve instead of reading the whole model.
+ */
+export function groupFindingId(rule: string, group: FindingGroup, linked: readonly LinkedRef[] = [], subject?: string): string {
+  const ids = [...new Set([...group.lead, ...group.ids])].sort();
+  const members = JSON.stringify([ids, linked.map((l) => l.globalId).sort(), (subject ?? "").trim()]);
+  const tail = `#group:${ids.length}:${sha384Digest(new TextEncoder().encode(members)).slice("sha384:".length).slice(0, 64)}`;
+  let head = `${rule}:`;
+  for (const id of new Set([...group.lead, ...ids])) {
+    if (!id.includes("|") && head.length + id.length + 1 + tail.length <= MAX_GROUP_ID) head += `${id}|`;
+  }
+  return head.padEnd(MAX_ID + 1 - tail.length, "|") + tail;
+}
+
+/**
+ * Our element ids a finding id names (`rule:a|b|linked:G|subject:S`, see `findingId`), or the first few of a group too
+ * long to list. A shortened id (`…#hash`) loses its tail, so its last, cut part is dropped.
+ */
+export function findingIdElementIds(id: string): string[] {
+  const colon = id.indexOf(":");
+  if (colon <= 0) return [];
+  const group = id.length > MAX_ID && GROUP_TAIL.test(id);
+  const shortened = !group && /#[0-9a-f]{1,8}$/.test(id);
+  const parts = (group || shortened ? id.slice(colon + 1, id.lastIndexOf("#")) : id.slice(colon + 1)).split("|");
+  if (shortened) parts.pop();
+  return parts.filter((p) => p.length > 0 && !p.startsWith("linked:") && !p.startsWith("subject:"));
+}
+
+/**
+ * Compare clashes without changing the public finding id used by saved references.
+ * A GlobalId can occur in multiple files. Sort model/GlobalId pairs together so a
+ * different link order is harmless but a swap between the files remains visible.
+ */
+export function clashComparisonKey(f: Pick<Finding, "id" | "ruleVersion" | "linked">): string {
+  if (!f.linked?.length) return f.id;
+  const sources = f.linked.map(({ modelId, globalId }) => [modelId, globalId] as const);
+  if (sources.length > 1) sources.sort(([a, b], [c, d]) => a < c ? -1 : a > c ? 1 : b < d ? -1 : b > d ? 1 : 0);
+  return JSON.stringify([f.id, f.ruleVersion ?? "1", sources]);
 }

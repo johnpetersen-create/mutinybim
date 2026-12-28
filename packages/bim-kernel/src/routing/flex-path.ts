@@ -61,17 +61,7 @@ export function flexPoints(seg: Pick<RunSegment, "start" | "end" | "flex">): Run
   return [seg.start, ...(seg.flex?.path ?? []), seg.end];
 }
 
-/** Length along the curve, mm. */
-export function flexLengthMm(seg: Pick<RunSegment, "start" | "end" | "flex">): number {
-  const pts = flexPoints(seg);
-  let total = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1];
-    const b = pts[i];
-    if (a && b) total += len3(sub3(b, a));
-  }
-  return total;
-}
+export { segmentAxisLengthMm as flexLengthMm } from "./geometry";
 
 /** Cross-section rings along a flex segment (for the 3D mesh and the printed solid). */
 export function flexRings(seg: Pick<RunSegment, "start" | "end" | "flex" | "size">): Ring[] {

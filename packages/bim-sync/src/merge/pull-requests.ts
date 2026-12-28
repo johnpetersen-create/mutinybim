@@ -1,6 +1,6 @@
 /** Wire contract for the model's own merge records. The host supplies identity,
  * effective permissions, checks and the exact reviewed revisions. */
-import type { ModelChange, ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules } from "@permitzip/bim-kernel";
+import type { ModelChange, ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules, RecordNotDeleted } from "@permitzip/bim-kernel";
 export type { PullRule, PullRules } from "@permitzip/bim-kernel";
 
 export interface PullPerson { id: string; name: string }
@@ -89,6 +89,8 @@ export interface PullRequestView {
   requestedReviewerIds?: string[];
   reviewers: (PullPerson & { state: "pending" | "approved" | "changes_requested" })[];
   checks: PullChecks | null;
+  /** The checks of these revisions are still running: `checks` is null until a later read. */
+  checksRunning?: boolean;
   blockers: string[];
   /**
    * On a detail read of a draft or open request whose comparison conflicts:
@@ -98,6 +100,17 @@ export interface PullRequestView {
   conflicts?: MergeConflictSummary[];
   /** All conflicts, when more than `conflicts` lists. */
   conflictsCount?: number;
+  /**
+   * On a detail read of a draft or open request at the revisions that stand:
+   * records the branch deleted that the target still has, where the history
+   * doesn't show the target got them from the branch. Merging leaves them.
+   * Absent: none, a list row, or revisions that moved since.
+   */
+  notDeleted?: RecordNotDeleted[];
+  /** All of them, when more than `notDeleted` lists. */
+  notDeletedCount?: number;
+  /** Work reached the target through more branches than one merge follows, so more records may have come from the branch. */
+  checkCutShort?: boolean;
   threads: PullThread[];
   events: PullEvent[];
   /** Configured roles, independent of eligibility or approval on this comparison. */

@@ -177,4 +177,17 @@ describe("computeGanttSchedule & previewStageCascadeShift (CPM + edge cases)", (
     );
     expect(cycleDownstream.updates).toHaveLength(0);
   });
+
+  it("keeps a stage without a start undated when another stage shares its id", () => {
+    const result = computeGanttSchedule([
+      makeStage("s1", "Dated", 0, { plannedStart: "2026-03-02", plannedFinish: "2026-03-06" }),
+      makeStage("s1", "Undated twin", 1),
+    ]);
+    expect(result.unscheduledStageIds).toEqual(["s1"]);
+    expect(result.stages[0]).toMatchObject({ scheduled: true, earlyStart: "2026-03-02", durationDays: 4 });
+    const twin = result.stages[1];
+    expect(twin).toMatchObject({ scheduled: false, isCritical: false, totalFloatDays: null, freeFloatDays: null, durationDays: 4 });
+    expect(twin).not.toHaveProperty("earlyStart");
+    expect(twin).not.toHaveProperty("lateFinish");
+  });
 });

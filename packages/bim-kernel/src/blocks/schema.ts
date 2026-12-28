@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALC_OPTION_LENGTH } from "./option-text";
 import { asElementId } from "../types";
 import { cleanSheetTableGraphics, sheetTableGraphicsSchema } from "../drawing/table-graphics";
 import { blockTableInputSchema, blockTableSpec } from "./table-spec";
@@ -8,7 +9,7 @@ import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 export const calcBlockInputSchema = z
   .object({
     template: z.string().min(1).max(200),
-    options: z.record(z.string().min(1).max(80), z.union([z.string().max(400), z.number().finite(), z.boolean()])).optional(),
+    options: z.record(z.string().min(1).max(80), z.union([z.string().max(CALC_OPTION_LENGTH), z.number().finite(), z.boolean()])).optional(),
   })
   .strict();
 

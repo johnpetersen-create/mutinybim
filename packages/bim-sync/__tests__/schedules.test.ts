@@ -55,7 +55,7 @@ const human = (name: string): Actor => ({ id: name.toLowerCase(), name, kind: "h
 const L1Z1: Interest = { areas: [{ level: "L01", zone: "Z1" }] };
 const L2Z2: Interest = { areas: [{ level: "L02", zone: "Z2" }] };
 
-function connect(net: Net, hub: SyncHub, actor: Actor, id: string, interest?: Interest) {
+function connect(net: Net, hub: SyncHub, actor: Actor, id: string, interest?: Interest, planner = terminalPlanner) {
   const received: ServerMessage[] = [];
   const sentTypes: string[] = [];
   const conn = {
@@ -82,7 +82,7 @@ function connect(net: Net, hub: SyncHub, actor: Actor, id: string, interest?: In
   );
   hub.join(conn);
   client.opened();
-  const schedules = new SyncScheduleConnection(client, { id: actor.id, name: actor.name, color: actorColor(actor.id) }, { planner: terminalPlanner });
+  const schedules = new SyncScheduleConnection(client, { id: actor.id, name: actor.name, color: actorColor(actor.id) }, { planner });
   return { client, conn, received, sentTypes, schedules };
 }
 
@@ -325,6 +325,41 @@ describe("schedule subscriptions", () => {
 
 describe("editing_cell holds", () => {
   afterEach(() => jest.useRealTimers());
+
+  it("refuses a confirmed batch if a lock changes the target while another editor holds the cell", async () => {
+    const { sequencer, hub, net } = await setup();
+    const [first, second] = terminalIds(await sequencer.head());
+    if (!first || !second) throw new Error("Two terminal rows required");
+    let target = first;
+    const planner: typeof terminalPlanner = {
+      plan: (rows, batch) => ({
+        ...terminalPlanner.plan(rows, { ...batch, edits: batch.edits.map((e) => ({ ...e, rowKey: target })) }),
+        groupedRows: [{ rowKey: first, itemCount: 1, lockedCount: 1, columnHeading: "CFM", message: "Changes 1 of 2 items" }],
+      }),
+    };
+    const a = connect(net, hub, human("Priya"), "a");
+    const b = connect(net, hub, human("Avery"), "b", undefined, planner);
+    await net.settle();
+    const left = a.schedules.open({ viewId: TERMINAL_VIEW }, recorder().listener);
+    const right = b.schedules.open({ viewId: TERMINAL_VIEW }, recorder().listener);
+    await net.settle();
+    const cell = { rowKey: first, columnId: "cfm" };
+    left.setEditingCell(cell);
+    await net.settle();
+    const batch = { source: "type", edits: [{ ...cell, value: cfmToSi(515) }] } as const;
+    const { previewKey } = await right.preview(batch);
+    if (!previewKey) throw new Error("No preview");
+    const saving = right.edit({ ...batch, previewKey });
+    await net.settle();
+    target = second; // same count, different unlocked item
+    left.setEditingCell(null);
+    await net.settle();
+    expect(await saving).toMatchObject({ ok: false, message: expect.stringContaining("changed") });
+    expect(b.sentTypes).not.toContain("command");
+    expect((await sequencer.head()).revision).toBe(0);
+    a.schedules.dispose();
+    b.schedules.dispose();
+  });
 
   it("B's edit to a cell A is editing is held, then sent once A releases it", async () => {
     const { sequencer, hub, net } = await setup();

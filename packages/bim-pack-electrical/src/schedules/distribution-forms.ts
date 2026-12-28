@@ -434,8 +434,7 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     });
   };
 
-  for (const leg of [...byLeg.keys()].sort((a, b) => COLLATOR.compare(a, b))) {
-    const bucket = byLeg.get(leg)!;
+  for (const [leg, bucket] of [...byLeg].sort(([a], [b]) => COLLATOR.compare(a, b))) {
     pushZoneRow(leg.toUpperCase(), bucket.controllers, bucket.loads, false);
   }
   if (unswitchedEm.length > 0) {

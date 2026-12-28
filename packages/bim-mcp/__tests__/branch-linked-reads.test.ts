@@ -18,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { parseBranchModelId, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
-import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
+import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, type BimToolHost } from "@permitzip/bim-mcp";
 import {
   LOCAL_RUNS_WHERE,
   createLocalHost,
@@ -26,6 +26,7 @@ import {
   starterModel,
   type LocalModelServer,
 } from "@permitzip/bim-mcp/local";
+import { LINKED_READS_BUSY } from "../src/linked-ifc/busy";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -55,6 +56,8 @@ describe("linked models on a working copy through the core MCP tools", () => {
   /** Whether the host still admits the caller to Main and the copy. */
   let admitted = true;
   let onApproval: (() => void) | undefined;
+  /** What the host answers in place of the links it registers. */
+  let instead: Awaited<ReturnType<NonNullable<BimToolHost["linkedSurfaces"]>>> | undefined;
   const reads: { modelId: string | undefined; pins: readonly string[] | undefined }[] = [];
   // An apply that runs past its answer window answers "pending". The same arguments again join it
   // and read how it ended, so a slow machine decides nothing here.
@@ -76,6 +79,7 @@ describe("linked models on a working copy through the core MCP tools", () => {
       // Main's under a recheck of access and registration, pinned or as it stands.
       linkedSurfaces: async (_extra, _project, modelId, _points, pins) => {
         reads.push({ modelId, pins });
+        if (instead) return instead;
         const sources = registration.map(linkedSource);
         if (!modelId || !parseBranchModelId(modelId)) return pins ? { sources: [], note: "Pins are for a copy." } : { sources, note: null };
         if (parseBranchModelId(modelId)?.baseModelId !== model_id || !admitted) return { sources: [], note: "Linked models on this copy are unverified." };
@@ -105,6 +109,7 @@ describe("linked models on a working copy through the core MCP tools", () => {
     registration = [REV_A];
     admitted = true;
     onApproval = undefined;
+    instead = undefined;
     reads.length = 0;
   });
 
@@ -210,6 +215,16 @@ describe("linked models on a working copy through the core MCP tools", () => {
     // The parent branch and Main hold none of the stacked branch's levels.
     expect(await levelIds(`${model_id}~${direct}`)).not.toContain("stacked-top");
     expect(await levelIds(model_id)).not.toContain("stacked-top");
+  }, 120_000);
+
+  it("refuses a pinned read that named an unread link or found the server busy, and says which", async () => {
+    const pinned = () => preview(wallReport({ linked: true, linkedRevisions: [REV_A] }), direct);
+    instead = { sources: [], unread: [{ linkId: "s", label: "Structure", revision: REV_A }], note: `Linked IFC not read: "Structure" couldn't be read. Clashes with it are unverified.` };
+    expect((await pinned()).message).toContain(`"Structure" couldn't be read. Clashes with it are unverified. Pins need every linked model read.`);
+    instead = { sources: [], note: LINKED_READS_BUSY };
+    const busy = await pinned();
+    expect(busy.message).toContain(LINKED_READS_BUSY);
+    expect(busy.message).not.toMatch(/Check access/);
   }, 120_000);
 
   it("refuses a stale pin and names the current revisions, on a branch and on a branch of a branch", async () => {

@@ -166,3 +166,42 @@ export type BimCalcUnit = keyof typeof BIM_CALC_UNIT_CODES;
 export function parameterUnit(def: { readonly name: string; readonly unit?: string }): string | undefined {
   return def.name === "kva" && def.unit === "kw" ? "kVA" : def.unit;
 }
+
+/**
+ * Legacy service `flowUnit` tokens (`SystemRules.flowUnit` in bim-kernel) →
+ * kind and unit, alongside the other legacy unit bridges above so the kernel
+ * resolves stored flow units without carrying trade unit names.
+ */
+export const SERVICE_FLOW_UNIT_BINDINGS = {
+  CFM: { kind: "flow_air", unit: "cfm" },
+  GPM: { kind: "flow_liquid", unit: "gpm" },
+  WFU: { kind: "fixture_units_supply", unit: "WSFU" },
+  DFU: { kind: "fixture_units_drainage", unit: "DFU" },
+  VA: { kind: "power_apparent", unit: "VA" },
+  MBH: { kind: "flow_gas_energy", unit: "MBH" },
+} as const satisfies Readonly<Record<string, UnitBinding>>;
+
+/**
+ * Stored numeric fields on a resolved connector whose unit is fixed across
+ * every service (`flow` varies by service via `SERVICE_FLOW_UNIT_BINDINGS`).
+ */
+export const CONNECTOR_FIELD_UNIT_BINDINGS = {
+  width: { kind: "length", unit: "mm" },
+  height: { kind: "length", unit: "mm" },
+  diameter: { kind: "length", unit: "mm" },
+  voltage: { kind: "voltage", unit: "V" },
+  motorHp: { kind: "power_mechanical", unit: "hp" },
+  poles: { kind: "count", unit: "ea" },
+} as const satisfies Readonly<Record<string, UnitBinding>>;
+
+/** Resolve a stored resolved-connector numeric field to its bim-units kind and unit. */
+export function connectorFieldUnitBinding(field: string, flowUnit: string): UnitBinding | undefined {
+  if (field === "flow") {
+    return Object.prototype.hasOwnProperty.call(SERVICE_FLOW_UNIT_BINDINGS, flowUnit)
+      ? SERVICE_FLOW_UNIT_BINDINGS[flowUnit as keyof typeof SERVICE_FLOW_UNIT_BINDINGS]
+      : undefined;
+  }
+  return Object.prototype.hasOwnProperty.call(CONNECTOR_FIELD_UNIT_BINDINGS, field)
+    ? CONNECTOR_FIELD_UNIT_BINDINGS[field as keyof typeof CONNECTOR_FIELD_UNIT_BINDINGS]
+    : undefined;
+}

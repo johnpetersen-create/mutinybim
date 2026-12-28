@@ -1,7 +1,6 @@
+/** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * @jest-environment node
- *
  * Native EnergyPlus loads are never filled in: the latent load and outdoor air
  * are read from EnergyPlus or stay unknown, the export carries the governing
  * ventilation result as each zone's design outdoor air, and a room-only result
@@ -21,6 +20,7 @@ import { executeCommand, registeredVentilationReader, type ElementId, type Model
 import { convert, to } from "@permitzip/bim-units";
 import {
   AnalyticalDesignDaySolver,
+  HttpThermalSolver,
   IDEAL_LOADS_REPORT_VARIABLES,
   THERMAL_EPJSON_EXPORT_TARGET,
   buildThermalLoadWritebackCommands,
@@ -350,6 +350,49 @@ describe("eplusout.eso reader", () => {
     expect(readIdealLoadsDesignDayPeaks("not an eso file").problems[0]).toMatch(/no data dictionary/);
     expect(readIdealLoadsDesignDayPeaks("1,5,Environment Title[]\nEnd of Data Dictionary\nEnd of Data").problems[0]).toMatch(/no ideal-loads coil rates/);
   });
+
+  it("refuses a system whose samples lost their timestep header, since they could hold the peak", () => {
+    const step = (coilSensibleW: number): CoilStep => ({ coilSensibleW, coilLatentW: 0, oaSensibleW: 0, oaLatentW: 0, oaM3PerS: 0, heatingW: 0 });
+    const eso = coilEso([{ zoneName: "Office", summer: [step(5000), step(100)], winter: step(0) }]);
+    const system = idealLoadsSystemName("Office").toUpperCase();
+    expect(readIdealLoadsDesignDayPeaks(eso).systems.get(system)?.cooling?.coilSensibleW).toBe(5000);
+
+    const damaged = readIdealLoadsDesignDayPeaks(eso.replace(/^2,1,7,21, 0,13,.*\n/m, ""));
+    expect(damaged.systems.has(system)).toBe(false);
+    expect(damaged.problems.join(" ")).toMatch(/incomplete or invalid timestep data could hide the design peak/);
+  });
+});
+
+it("keeps the worker's explanation visible even when parsed zone warnings exceed the host display limit", async () => {
+  const reason = "EnergyPlus wrote no eplusout.eso although the document asked for report variables.";
+  const summaryJson = { zones: [
+    ...zones.map(({ zoneName }) => ({ zoneName, coolingSensibleW: 600, heatingTotalW: 500 })),
+    ...Array.from({ length: 35 }, (_, i) => ({ zoneName: `Unmapped ${i}` })),
+  ] };
+  const fetched: typeof fetch = async () => Response.json({ status: "succeeded", summaryJson, variablesEso: "  ", warnings: [reason] });
+  const solver = new HttpThermalSolver({ endpoint: "http://localhost:8090", fetchFn: fetched });
+  const result = await solver.solve({ model, compileOptions: { hvacMode: "ideal_loads" } });
+  expect(result.status).toBe("succeeded");
+  expect(result.warnings.slice(0, 30)).toContain(reason);
+  expect(result.warnings.filter((w) => w.includes("unknown zone"))).toHaveLength(35);
+  expect(result.totals).toMatchObject({ loadBasis: "zone", coolingLatentW: null, coolingTotalW: null });
+});
+
+it.each([
+  "eplusout.eso is 5120 bytes, over the 4096-byte limit (THERMAL_WORKER_MAX_ESO_BYTES).",
+  "EnergyPlus wrote no eplusout.eso although the document asked for report variables.",
+])("keeps the worker's reason for room-only loads visible on a host that shows the first 30 warnings: %s", async (reason) => {
+  const notes = Array.from({ length: 35 }, (_, i) => `Unused construction ${i}`);
+  const tabularCsv = sizingCsv(zones.map(({ zoneName }) => ({ zoneName, coolW: 600, heatW: 500, flow: 0.05, oa: 0.02 })));
+  const fetched: typeof fetch = async () => Response.json({ status: "succeeded", tabularCsv, warnings: [...notes, reason] });
+  const solver = new HttpThermalSolver({ endpoint: "http://localhost:8090", fetchFn: fetched });
+  const result = await solver.solve({ model, compileOptions: { hvacMode: "ideal_loads" } });
+  expect(result.status).toBe("succeeded");
+  expect(result.totals).toMatchObject({ loadBasis: "zone", coolingLatentW: null, coolingTotalW: null });
+  expect(result.warnings[0]).toContain("not written back");
+  expect(result.warnings.slice(0, 30)).toContain(reason);
+  expect(result.warnings.filter((w) => w === reason)).toHaveLength(1);
+  expect(result.warnings.slice(-notes.length)).toEqual(notes);
 });
 
 describe("writeback of native loads", () => {

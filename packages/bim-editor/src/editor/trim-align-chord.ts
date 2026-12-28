@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { isReferencePlane, type BimElement, type Command, type ModelState } from '@permitzip/bim-kernel'
+import { gridArcOf, isReferencePlane, type BimElement, type Command, type ModelState } from '@permitzip/bim-kernel'
 import { CHORD_MS } from './create-similar'
+import { typingInField } from './input/typing-in-field'
 
 /**
  * Revit-style two-key chords and 2-click sessions for model Trim/Extend (`T R`)
@@ -12,11 +13,6 @@ import { CHORD_MS } from './create-similar'
  * any other key in between, a pause longer than `CHORD_MS`, modifier keys, or
  * typing in an input/textarea/select breaks the chord.
  */
-
-function typingInField(target: EventTarget | null): boolean {
-  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
-  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-}
 
 /** Tracks the two-key chord `T` then `R` (Trim/Extend to Corner). */
 export class TrimExtendChord {
@@ -112,6 +108,11 @@ export type TrimExtendStepResult =
   | { readonly status: 'ready'; readonly command: TrimExtendCommand; readonly undoLabel: string; readonly hint: string }
   | { readonly status: 'refused'; readonly reason: string }
 
+/** Trim and align work to straight lines, as the kernel's own refusal says. */
+function arcGridReason(el: BimElement | undefined): string | null {
+  return el?.kind === 'grid' && gridArcOf(el) ? `Grid line ${el.label} is drawn on an arc, and this works to straight lines. Click a straight grid line or a reference plane.` : null
+}
+
 function isValidTrimPrimary(el: BimElement | undefined, mode: TrimExtendMode): boolean {
   if (!el) return false
   if (el.kind === 'run_segment') return true
@@ -152,6 +153,8 @@ export class TrimExtendSession {
     if (!elementId) return { status: 'refused', reason: 'Click a straight pipe, duct, or conduit run.' }
     const el = model?.elements[elementId]
     if (this._primaryId === null) {
+      const arc = this.mode === 'single' ? arcGridReason(el) : null
+      if (arc) return { status: 'refused', reason: arc }
       if (model && !isValidTrimPrimary(el, this.mode)) {
         return {
           status: 'refused',
@@ -255,8 +258,13 @@ export class AlignSession {
     if (!elementId) return { status: 'refused', reason: 'Click an element to align.' }
     const el = model?.elements[elementId]
     if (this._referenceId === null) {
+      const arc = arcGridReason(el)
+      if (arc) return { status: 'refused', reason: arc }
       if (model && !isValidAlignReference(el)) {
         return { status: 'refused', reason: 'Reference must be a straight run, wall, grid, part, column, or reference plane.' }
+      }
+      if (el?.kind === 'level' && this.axis !== 'elevation') {
+        return { status: 'refused', reason: `${el.name} is a level, so it only sets a height. Click a run, wall, grid, column or part to line up with.` }
       }
       this._referenceId = elementId
       return {

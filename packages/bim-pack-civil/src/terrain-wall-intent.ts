@@ -92,9 +92,15 @@ export function terrainWallGradeProfile(line: FeatureLine, wall: Wall, stretch: 
     if (Math.abs(dx * normal.x + dy * normal.y) > GRADE_LINE_FACE_TOLERANCE_MM) return null;
     profile.push({ stationMm: dx * tangent.x + dy * tangent.y, elevationMm: vertex.elevationMm });
   }
-  if (profile[0]!.stationMm > profile[profile.length - 1]!.stationMm) profile.reverse();
-  if (profile.some((p, i) => i > 0 && p.stationMm <= profile[i - 1]!.stationMm)) return null;
-  const first = profile[0]!, last = profile[profile.length - 1]!;
+  const head = profile[0], tail = profile.at(-1);
+  if (!head || !tail) return null;
+  const backwards = head.stationMm > tail.stationMm;
+  if (backwards) profile.reverse();
+  if (profile.some((p, i) => {
+    const before = profile[i - 1];
+    return before !== undefined && p.stationMm <= before.stationMm;
+  })) return null;
+  const [first, last] = backwards ? [tail, head] : [head, tail];
   if (first.stationMm > stretch.fromMm + GRADE_LINE_FACE_TOLERANCE_MM || last.stationMm < stretch.toMm - GRADE_LINE_FACE_TOLERANCE_MM) return null;
   first.stationMm = Math.min(first.stationMm, stretch.fromMm);
   last.stationMm = Math.max(last.stationMm, stretch.toMm);
@@ -130,9 +136,10 @@ export const CREATE_TERRAIN_WALL_CONTACT_COMMAND: PackCommandDef = {
 
       // Save where the points fall on the wall line, first the one nearer the wall start.
       const { length, station } = alongWall(wall);
-      const stations = [station(given.from), station(given.to)].sort((a, b) => a - b);
-      const fromMm = Math.max(0, stations[0]!), toMm = Math.min(length, stations[1]!);
-      if (!(length > 0 && wall.thickness > 0 && stations[0]! >= -SNAP_MM && stations[1]! <= length + SNAP_MM && toMm - fromMm >= SNAP_MM)) {
+      const from = station(given.from), to = station(given.to);
+      const first = Math.min(from, to), last = Math.max(from, to);
+      const fromMm = Math.max(0, first), toMm = Math.min(length, last);
+      if (!(length > 0 && wall.thickness > 0 && first >= -SNAP_MM && last <= length + SNAP_MM && toMm - fromMm >= SNAP_MM)) {
         const minimum = lengthText(SNAP_MM, unitSystemOf(model), { round: "up" });
         refuse("invalid_value", `Choose two points along the wall, at least ${minimum} apart.`, [wall.id]);
       }

@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { jsonBytes } from "./json-bytes";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
+import { MAX_EXPORT_RECORD_EVIDENCE_IDS } from "@permitzip/bim-kernel/formats";
 
 /**
  * What a script produces (SCRIPTING-PROPOSAL §5.1): ordinary `batch_edits`
@@ -57,6 +59,38 @@ export interface ScriptRenderRequest {
   readonly maxPx?: number;
 }
 
+/** One point of a layout point file: a name, a code (`grid`, `wall`, `sleeve`, `anchor`...) and its model position in millimetres. */
+export interface ScriptLayoutPoint {
+  readonly name: string;
+  readonly code: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/** At most this many topics in one BCF file (the kernel's `MAX_BCF_TOPICS`). */
+export const MAX_SCRIPT_BCF_TOPICS = MAX_BCF_TOPICS;
+
+/** At most this many points in one layout point file. */
+export const MAX_SCRIPT_LAYOUT_POINTS = 5000;
+
+/** One site safety zone of a `site-zones-geojson` file (`civil.safetyZones`): outlines in model millimetres, floor range as project elevations in mm. */
+export type ScriptSiteZone = SiteZoneFeature;
+
+/** At most this many zones in one site zone file. */
+export const MAX_SCRIPT_SITE_ZONES = MAX_SITE_ZONE_FEATURES;
+
+/** A plain copy of a zone with only the fields a zone file reads. */
+export function scriptSiteZoneCopy(z: ScriptSiteZone): ScriptSiteZone {
+  return {
+    id: z.id, name: z.name, kind: z.kind, levelId: z.levelId, levelName: z.levelName,
+    polygons: z.polygons.map((ring) => ring.map((p) => ({ x: p.x, y: p.y }))),
+    bottomMm: z.bottomMm, topMm: z.topMm,
+    ...(z.window ? { window: { ...(z.window.from !== undefined ? { from: z.window.from } : {}), ...(z.window.to !== undefined ? { to: z.window.to } : {}) } } : {}),
+    sourceIds: [...z.sourceIds],
+  };
+}
+
 /** One 3D, CAD, or file export a script asks the host to run through `EXPORT_TARGET_POINT` (`ctx.export` / `documents.exportModel`). */
 export interface ScriptExportRequest {
   /** Registered export target id (for example `"glb"`, `"obj"`, `"stl"`, `"ifc"`, `"dwg"`, `"dxf"`, or `"<pack>.<name>"`). */
@@ -70,6 +104,8 @@ export interface ScriptExportRequest {
     | { readonly kind: "sheets"; readonly sheetIds: readonly string[] };
   readonly label: string;
   readonly fileName?: string;
+  /** For full saved IFC exports, ask for exact native-record emission by ID. */
+  readonly recordEvidenceIds?: readonly string[];
   /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
   readonly detail?: "fine" | "medium" | "coarse";
   /** Center horizontal bounds at `(0, 0)` with base at `z = 0` (defaults to true for single-element/part-type exports). */
@@ -78,12 +114,22 @@ export interface ScriptExportRequest {
   readonly unit?: "m" | "mm" | "in" | "ft";
   /** Up-axis for OBJ exports (`"y"` default, or `"z"`). */
   readonly upAxis?: "y" | "z";
-  /** AutoCAD release version for DWG/DXF exports (`"AC1015"` R2000 | `"AC1018"` R2004 default | `"AC1024"` R2010 | `"AC1032"` R2018). */
+  /** File version for DWG/DXF exports (`"AC1015"` R2000 | `"AC1018"` R2004 default | `"AC1024"` R2010 | `"AC1032"` R2018). */
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** Package a DWG or DXF sheet or view with its embedded pictures and PDF pages. Defaults to R2018. Extract together before opening. */
+  readonly zip?: boolean;
   /** Fraction used for ideal-loads dehumidification in an epJSON export. */
   readonly indoorRelativeHumidity?: number;
+  /** The points of a `layout-points-csv` file, model millimetres (`documents.layoutPoints`). */
+  readonly points?: readonly ScriptLayoutPoint[];
+  /** Coordinate column order of a `layout-points-csv` file (default `"northing_easting"`). */
+  readonly columns?: "northing_easting" | "easting_northing";
+  /** The zones of a `site-zones-geojson` file (`civil.safetyZones`). */
+  readonly zones?: readonly ScriptSiteZone[];
+  /** The questions a `bcf` file writes as topics, by id or number (`documents.exportModel` format `"bcf"`). Absent: every question. */
+  readonly questions?: readonly string[];
   /**
    * A presentation render instead of a model file (`target` `"still"` or `"flythrough"`):
    * the host path traces the saved revision in a render job (`rendering.renderStill`,
@@ -105,8 +151,25 @@ export const MAX_SCRIPT_EXPORTS = 6;
 /** Bound the combined page work across all PDF files in a run. */
 export const MAX_SCRIPT_PDF_SHEETS = 32;
 
-export function pdfExportIssue(requests: readonly Pick<ScriptExportRequest, "target" | "scope">[]): string | null {
-  let total = 0;
+/** A ZIP can include original images. Only an explicit boolean may opt in. */
+export function cadZipIssue({ zip, target, scope, render }: Pick<ScriptExportRequest, "target" | "scope" | "render"> & { readonly zip?: unknown }) {
+  if (zip === undefined || zip === false) return null;
+  if (zip !== true) return { kind: "invalid_zip_flag", message: "Use true or false for zip." } as const;
+  if (render || (target !== "dwg" && target !== "dxf") || (scope.kind !== "sheet" && scope.kind !== "view")) {
+    return { kind: "unsupported_zip_scope", message: "Use zip with a DWG or DXF sheet or view." } as const;
+  }
+  return null;
+}
+
+/** Ordinary sheets and the PDF pages of CAD drawings share the same printer. */
+export function printLimitIssue(pages: number) {
+  return pages > MAX_SCRIPT_PDF_SHEETS
+    ? { kind: "pdf_page_limit", pages, limit: MAX_SCRIPT_PDF_SHEETS, message: `Print at most ${MAX_SCRIPT_PDF_SHEETS} PDF sheets per run, including CAD references. Split the set across runs.` } as const
+    : null;
+}
+
+export function pdfExportIssue(requests: readonly Pick<ScriptExportRequest, "target" | "scope">[], companionPages = 0): string | null {
+  let total = companionPages;
   for (const { target, scope } of requests) {
     if (scope.kind === "sheets") {
       if (target !== "pdf") return "A sheet set requires PDF format.";
@@ -118,7 +181,7 @@ export function pdfExportIssue(requests: readonly Pick<ScriptExportRequest, "tar
       total += ids.length;
     } else if (target === "pdf" && scope.kind === "sheet") total++;
   }
-  return total > MAX_SCRIPT_PDF_SHEETS ? `Print at most ${MAX_SCRIPT_PDF_SHEETS} PDF sheets per run. Split the set across runs.` : null;
+  return printLimitIssue(total)?.message ?? null;
 }
 
 /** At most this many host-executed external simulation / analysis requests in one script output. */
@@ -173,6 +236,8 @@ export interface ScriptBranchRebaseResolution {
   readonly value?: unknown;
 }
 
+export type ScriptBranchMergeIntoResolution = ScriptBranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] };
+
 /** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`, `branches.close`). */
 export type ScriptBranchAction =
   | ScriptPullComment
@@ -194,7 +259,8 @@ export type ScriptBranchAction =
       readonly source?: string;
       readonly target: string;
       readonly summary?: string;
-      readonly resolutions?: readonly ScriptBranchRebaseResolution[];
+      readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
+      readonly includeIds?: readonly string[];
       readonly closeSource?: boolean;
     };
 
@@ -266,27 +332,60 @@ const exportScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view"), viewId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("sheet"), sheetId: z.string().min(1).max(200) }).strict(),
 ]);
+export const RECORD_EVIDENCE_SCOPE_ERROR = "Record evidence applies only to a full IFC export or an IFC element selection.";
+export function acceptsRecordEvidence(target: string, scope: string): boolean {
+  return target === "ifc" && (scope === "model" || scope === "elements");
+}
+
 const exportRequestSchema = z
   .object({
     target: z.string().trim().min(1).max(80),
     scope: exportScopeSchema,
     label: z.string().trim().min(1).max(160),
     fileName: z.string().trim().min(1).max(160).optional(),
+    recordEvidenceIds: z.array(z.string().min(1).max(200).refine((id) => id.trim() === id)).min(1).max(MAX_EXPORT_RECORD_EVIDENCE_IDS).optional(),
     detail: z.enum(["fine", "medium", "coarse"]).optional(),
     centerAtOrigin: z.boolean().optional(),
     unit: z.enum(["m", "mm", "in", "ft"]).optional(),
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    zip: z.boolean().optional(),
     indoorRelativeHumidity: z.number().gt(0).lt(1).optional(),
+    points: z.array(z.object({
+      name: z.string().min(1).max(40),
+      code: z.string().min(1).max(16),
+      x: z.number().finite(),
+      y: z.number().finite(),
+      z: z.number().finite(),
+    }).strict()).min(1).max(MAX_SCRIPT_LAYOUT_POINTS).optional(),
+    columns: z.enum(["northing_easting", "easting_northing"]).optional(),
+    zones: z.array(z.object({
+      id: z.string().min(1).max(200),
+      name: z.string().min(1).max(120),
+      kind: z.enum(SITE_ZONE_KINDS),
+      levelId: z.string().min(1).max(200),
+      levelName: z.string().max(200),
+      polygons: z.array(z.array(z.object({ x: z.number().finite(), y: z.number().finite() }).strict()).min(3).max(MAX_SITE_ZONE_VERTICES)).min(1).max(500),
+      bottomMm: z.number().finite(),
+      topMm: z.number().finite().nullable(),
+      window: z.object({ from: z.string().max(40).optional(), to: z.string().max(40).optional() }).strict().optional(),
+      sourceIds: z.array(z.string().min(1).max(200)).min(1).max(500),
+    }).strict()).min(1).max(MAX_SCRIPT_SITE_ZONES).optional(),
+    questions: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_BCF_TOPICS).optional(),
     render: presentationRenderSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.recordEvidenceIds === undefined || acceptsRecordEvidence(r.target, r.scope.kind), {
+    message: RECORD_EVIDENCE_SCOPE_ERROR, path: ["recordEvidenceIds"],
+  });
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).superRefine((requests, ctx) => {
   const issue = pdfExportIssue(requests);
   if (issue) ctx.addIssue({ code: "custom", message: issue });
   let count = 0;
   requests.forEach((request, index) => {
+    const zipIssue = cadZipIssue(request);
+    if (zipIssue) ctx.addIssue({ code: "custom", path: [index, "zip"], message: zipIssue.message });
     const message = renderExportIssue(request, count);
     if (message) ctx.addIssue({ code: "custom", path: [index, "render"], message });
     if (request.render) count++;
@@ -381,7 +480,8 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       source: branchLabelText.optional(),
       target: branchLabelText.refine((v) => v.toLowerCase() !== "main", "Main only changes through branches.proposeMerge; name a branch"),
       summary: branchSummaryText,
-      resolutions: mergeResolutionsInputSchema.optional(),
+      resolutions: mergeIntoResolutionsInputSchema.optional(),
+      includeIds: mergeIncludeIdsSchema.optional(),
       closeSource: z.boolean().optional(),
     })
     .strict(),
@@ -601,7 +701,4 @@ function checkedReport(report: readonly { readonly label: string; readonly value
   return out;
 }
 
-/** The UTF-8 size of a value's JSON. */
-export function jsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value) ?? "").length;
-}
+export { jsonBytes };

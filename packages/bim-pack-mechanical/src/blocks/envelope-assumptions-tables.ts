@@ -144,6 +144,18 @@ function gainInputTag(...inputs: readonly GainInput<unknown>[]): string {
 
 const sharePct = (v: number): string => fmtInt(v * 100);
 
+/** One line for each reason rooms have no design count, with the rooms: nobody is counted, or a general default is. */
+function peopleLines(rooms: readonly SpaceLoadAssumptionRow[]): string[] {
+  const byNote = new Map<string, string[]>();
+  for (const { occupantNote, spaceNumber, spaceName } of rooms) {
+    if (!occupantNote) continue;
+    const names = byNote.get(occupantNote);
+    if (names) names.push(spaceNumber || spaceName);
+    else byNote.set(occupantNote, [spaceNumber || spaceName]);
+  }
+  return [...byNote].map(([note, names]) => `People in ${names.join(", ")}: ${note}`);
+}
+
 /** What a room's people, lights and equipment give off and how it splits: the inputs of EnergyPlus and of the quick estimate. */
 function gainCells(sp: SpaceLoadAssumptionRow, temp: (f: number) => string): string[] {
   const { people, lighting, equipment } = sp.gains;
@@ -316,6 +328,9 @@ export function renderBuildingEnvelopeTable(
     `EnergyPlus ${simulationBasis.epJsonVersion} Binding: Digest ${simulationBasis.epJsonShortDigest} · ${simulationBasis.counts.zones} Zones · ${simulationBasis.counts.surfaces} Surfaces · ${simulationBasis.counts.fenestrations} Fenestrations · ${simulationBasis.counts.constructions} Constructions · Solar: ${simulationBasis.solarDistribution}`,
   );
   lines.push(
+    `EnergyPlus compiler notes: ${report.compilerNotes.length}${report.compilerNotes.length > 0 ? " (default constructions or door and window values used; listed in the envelope schedule's compiler warnings)" : " (no default constructions or door and window values)"}`,
+  );
+  lines.push(
     `Reference: ${metric ? "U-factors in W/(m²·K), R-eff (RSI) in m²·K/W" : "U-factors in Btu/(h-ft2-F), R-eff in h-ft2-F/Btu"} (includes air films). Prescriptive limits per ASHRAE 90.1-2019 Sec. 5.5 Climate Zone ${simulationBasis.climateZone}.`,
   );
 
@@ -446,7 +461,7 @@ export function renderLoadAssumptionsTable(
     ...gainRows(spaceAssumptions, temp),
   );
 
-  lines.push(...useLines(spaceAssumptions));
+  lines.push(...peopleLines(spaceAssumptions), ...useLines(spaceAssumptions));
 
   const named = new Map(
     spaceAssumptions.flatMap((sp) => [sp.gainHours, sp.gains.people.hours, sp.gains.lighting.hours, sp.gains.equipment.hours].flatMap((h) => (h.scheduleKey ? [[h.scheduleKey, h.scheduleName] as const] : []))),

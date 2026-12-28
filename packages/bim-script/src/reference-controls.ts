@@ -49,8 +49,8 @@ export const CONTROL_ENTRIES: readonly KitEntry[] = [
   {
     name: "controls.link",
     summary:
-      "Wire devices to a controller with one control link; returns the link's id. The controller is a placed panel or a unit with its own controller, and a device can be any trade's: a space sensor, an electrical occupancy sensor, a relay, a fan. Every point on those devices lands on that controller, unless the unit has its own `controls` section and the point doesn't name the link.",
-    topics: [...TOPICS, "control link", "control wiring", "occupancy sensor", "thermostat", "relay", "controller", "signal line", "interlock wiring"],
+      "Wire devices to a controller with one control link; returns the link's id. The controller is a placed panel or a unit with its own controller, and a device can be any trade's: a space sensor, an electrical occupancy sensor, a relay, a fan. Every point on those devices lands on that controller, unless the unit has its own `controls` section and the point doesn't name the link. The EnergyPlus export reads it too: a thermostat or room temperature sensor linked to a unit, or to the panel that runs it, makes its room the unit's control zone.",
+    topics: [...TOPICS, "control link", "control wiring", "occupancy sensor", "thermostat", "room temperature sensor", "control zone", "room that runs a rooftop unit", "relay", "controller", "signal line", "interlock wiring"],
     signature: "link(ctx: ScriptContext, spec: ControlLinkSpec): string",
     example: script(`${SETUP}    const wire = controls.link(ctx, { controller: panel, devices: [unit, fan], description: "Exhaust interlock" });\n    ctx.report("Link", wire);`),
   },

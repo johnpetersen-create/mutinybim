@@ -45,17 +45,11 @@ const EXP_TANK_W = 7.6;
 const EXP_TANK_H = 9.6;
 const BUF_TANK_W = 11;
 const BUF_TANK_H = 12;
-/** A pipe up to 4 ft under a floor belongs to that floor. */
-const TOLERANCE_MM = 1219;
 
 const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
 
 export function isDomesticWaterKind(kind: string): boolean {
   return kind === "domestic_cold_water" || kind === "domestic_hot_water" || kind === "domestic_hot_water_return";
-}
-
-function bandOf(levels: readonly RiserLevel[], z: number | undefined, levelId: string | null, toleranceMm: number = TOLERANCE_MM): number {
-  return riserBandOf(levels, z, levelId, toleranceMm);
 }
 
 function parseLoadNumber(load: string | undefined): number {
@@ -153,6 +147,39 @@ interface MergedFixture {
   readonly order: number;
 }
 
+/** The node a merged fixture is drawn from: its cold drop when it has one, else its hot drop. */
+function primaryNodeOf(f: MergedFixture): DiagramNode {
+  const drop = f.cw ?? f.hw;
+  if (!drop) throw new Error(`Fixture ${f.key} has no cold or hot water drop to draw.`);
+  return drop.node;
+}
+
+/** A place a label can go. */
+interface LabelSpot {
+  readonly x: number;
+  readonly y: number;
+  readonly displaced: boolean;
+}
+
+/** The widest gap between neighbouring `cuts`: its middle and width. With no gap, `mid` and a width of -1. */
+function widestBay(cuts: readonly number[], mid: number): { readonly mid: number; readonly width: number } {
+  let best = { mid, width: -1 };
+  let left: number | undefined;
+  for (const right of cuts) {
+    if (left !== undefined && right - left > best.width) best = { mid: (left + right) / 2, width: right - left };
+    left = right;
+  }
+  return best;
+}
+
+/** The floors a riser joins, lowest first, with its ends and the first floor above the lowest; null when it joins fewer than two. */
+function riserBandsOf(headers: ReadonlyMap<number, unknown>): { readonly bands: readonly number[]; readonly lowest: number; readonly next: number; readonly highest: number } | null {
+  const bands = Array.from(headers.keys()).sort((a, b) => b - a);
+  const [lowest, next] = bands;
+  const highest = bands.at(-1);
+  return lowest === undefined || next === undefined || highest === undefined ? null : { bands, lowest, next, highest };
+}
+
 interface AuxiliaryTank {
   readonly kind: "expansion_tank" | "buffer_tank";
   readonly node: DiagramNode;
@@ -199,13 +226,13 @@ interface ExtractedWaterNetwork {
 function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], extraHwrRoots: readonly DiagramNode[] = []): ExtractedWaterNetwork {
   let usedUnknown = false;
   const band = (n: DiagramNode): number => {
-    const b = bandOf(levels, n.at?.z, n.levelId);
+    const b = riserBandOf(levels, n.at?.z, n.levelId);
     if (b >= levels.length) usedUnknown = true;
     return b;
   };
   /** Equipment (the service entry, heaters, tanks) draws on the floor it is on: the lowest, or the basement, when it is below grade, and never on the floor above when it hangs under that floor. */
   const equipmentBand = (n: DiagramNode): number => {
-    const b = bandOf(levels, n.at?.z, n.levelId, RISER_EQUIPMENT_TOLERANCE_MM);
+    const b = riserBandOf(levels, n.at?.z, n.levelId, RISER_EQUIPMENT_TOLERANCE_MM);
     if (b >= levels.length) usedUnknown = true;
     return b;
   };
@@ -460,6 +487,8 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
       const branchDevices = pendingDropDevices;
       pendingDropDevices = [];
       if (s.children.length > 0) {
+        const [firstKid] = s.children;
+        if (!firstKid) throw new Error(`The first branch after ${s.name} on the water riser is missing.`);
         const last = s.children[s.children.length - 1];
         const isPureDrop =
           s.children.length > 1 &&
@@ -472,7 +501,6 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
           addFixture(last, dropEdge, devs, nodeIsHot);
         } else {
           // Record the ACTUAL riser/header pipe size & load entering the child floor (from `s.children[0].feed`, NOT the parent trunk `s.feed`!)
-          const firstKid = s.children[0]!;
           const targetBand = band(firstKid);
           if (firstKid.feed) {
             recordFloorPipe(nodeIsHot ? hwFloorInfo : cwFloorInfo, targetBand, firstKid.feed);
@@ -1070,9 +1098,10 @@ function waterTrees(roots: readonly DiagramNode[]): WaterTree[] {
   }
   // A network can draw only one loop. Never collapse distinct pumps or choose one by order.
   for (const [tree, candidates] of ties) {
-    if (candidates.length === 1) {
-      tree.returnHeaterId = candidates[0]!.id;
-      tree.extraHwr.push(candidates[0]!.root);
+    const [only] = candidates;
+    if (only && candidates.length === 1) {
+      tree.returnHeaterId = only.id;
+      tree.extraHwr.push(only.root);
     } else {
       for (const { root } of candidates) trees.push({ root, extraHwr: [] });
     }
@@ -1168,7 +1197,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const h = oneLineTextHeight(lines, w);
     const baseId = anchorNodeId.startsWith("pipe:") ? anchorNodeId : `pipe:${anchorNodeId}`;
 
-    const candidates: Array<{ readonly x: number; readonly y: number; readonly displaced: boolean }> = [
+    const candidates: readonly [LabelSpot, ...LabelSpot[]] = [
       { x: xLeft, y: lineY + h + extraGap, displaced: forceLeader },
       { x: xLeft + 8, y: lineY + h + extraGap, displaced: forceLeader },
       { x: xLeft - 8, y: lineY + h + extraGap, displaced: forceLeader },
@@ -1183,7 +1212,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       { x: xLeft + 10, y: lineY - 2.0, displaced: true },
       { x: xLeft, y: lineY + h + extraGap + 4.0, displaced: true },
     ];
-    let chosen = candidates[0]!;
+    let chosen = candidates[0];
     let chosenBox: RectBox = { minX: chosen.x, maxX: chosen.x + w, minY: chosen.y - h, maxY: chosen.y };
     for (const c of candidates) {
       const box: RectBox = { minX: c.x, maxX: c.x + w, minY: c.y - h, maxY: c.y };
@@ -1215,13 +1244,13 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const h = oneLineTextHeight(lines, w);
     const primaryX = side === "right" ? xLine + 1.4 : xLine - w - 1.4;
     const altX = side === "right" ? xLine - w - 1.4 : xLine + 1.4;
-    const candidates: Array<{ readonly x: number; readonly y: number; readonly displaced: boolean }> = [
+    const candidates: readonly [LabelSpot, ...LabelSpot[]] = [
       { x: primaryX, y: midY + h / 2, displaced: false },
       { x: altX, y: midY + h / 2, displaced: false },
       { x: primaryX, y: midY + h / 2 + 4.5, displaced: true },
       { x: primaryX, y: midY + h / 2 - 4.5, displaced: true },
     ];
-    let chosen = candidates[0]!;
+    let chosen = candidates[0];
     let chosenBox: RectBox = { minX: chosen.x, maxX: chosen.x + w, minY: chosen.y - h, maxY: chosen.y };
     for (const c of candidates) {
       const box: RectBox = { minX: c.x, maxX: c.x + w, minY: c.y - h, maxY: c.y };
@@ -1362,23 +1391,23 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const heaterStep = opts.compact ? 19 : 26;
     const auxTankStep = opts.compact ? 16 : 22;
 
-    const deviceXs: number[] = [];
-    for (let i = 0; i < net.entryDevices.length; i++) {
-      deviceXs.push(cursorX + 6);
+    const placedDevices = net.entryDevices.map((dev) => {
+      const x = cursorX + 6;
       cursorX += deviceStep;
-    }
+      return { dev, x };
+    });
 
-    const heaterXs: number[] = [];
-    for (let i = 0; i < net.heaters.length; i++) {
-      heaterXs.push(cursorX + 10);
+    const placedHeaters = net.heaters.map((heater) => {
+      const x = cursorX + 10;
       cursorX += heaterStep;
-    }
+      return { heater, x };
+    });
 
-    const auxTankXs: number[] = [];
-    for (let i = 0; i < net.auxiliaryTanks.length; i++) {
-      auxTankXs.push(cursorX + 10);
+    const placedTanks = net.auxiliaryTanks.map((tank) => {
+      const x = cursorX + 10;
       cursorX += auxTankStep;
-    }
+      return { tank, x };
+    });
 
     const col = opts.compact ? 16 : COL;
     const shaftW = opts.compact ? 16 : SHAFT_W;
@@ -1434,7 +1463,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       const reportCritLabel = primaryWaterReport?.critical?.label?.toUpperCase() ?? null;
       for (const [, flist] of Array.from(net.fixturesByBand.entries())) {
         for (const f of flist) {
-          const primary = (f.cw ?? f.hw)!.node;
+          const primary = primaryNodeOf(f);
           if ((reportCritId && primary.elementId === reportCritId) || (reportCritLabel && primary.name.toUpperCase() === reportCritLabel)) {
             criticalFixture = f;
             break;
@@ -1446,8 +1475,9 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
         // Fallback: pick highest (lowest band index) rightmost fixture
         for (const b of [...sortedBands].reverse()) {
           const flist = net.fixturesByBand.get(b) ?? [];
-          if (flist.length > 0) {
-            criticalFixture = flist[flist.length - 1]!;
+          const rightmost = flist.at(-1);
+          if (rightmost) {
+            criticalFixture = rightmost;
             break;
           }
         }
@@ -1482,9 +1512,8 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       .filter(Boolean)
       .join(" · ");
 
-    if (net.entryDevices.length > 0) {
-      net.entryDevices.forEach((dev, i) => {
-        const dx0 = deviceXs[i]!;
+    if (placedDevices.length > 0) {
+      placedDevices.forEach(({ dev, x: dx0 }, i) => {
         const dPin = pinOf(dev, true);
         const dx = dx0 + dPin.x;
         const dy = rootBaseY + dPin.y;
@@ -1547,9 +1576,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     let draggedLeftCwX = Infinity;
     let heaterCwMaxX = prevX;
     const rootCwDropXs: number[] = [];
-    for (let i = 0; i < net.heaters.length; i++) {
-      const h = net.heaters[i]!;
-      const hx0 = heaterXs[i]!;
+    for (const { heater: h, x: hx0 } of placedHeaters) {
       const hy0 = fixtureY(h.band) - 1;
       const hPin = pinOf(h.node, true);
       const hx = hx0 + hPin.x;
@@ -1602,9 +1629,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     let maxAuxCwX = Math.max(prevX, heaterCwMaxX);
     let minAuxHwX = hwStartPt?.x ?? prevX;
     let maxAuxHwX = hwStartPt?.x ?? prevX;
-    for (let i = 0; i < net.auxiliaryTanks.length; i++) {
-      const t = net.auxiliaryTanks[i]!;
-      const tx0 = auxTankXs[i]!;
+    for (const { tank: t, x: tx0 } of placedTanks) {
       const ty0 = fixtureY(t.band) - 1;
       const tPin = pinOf(t.node, true);
       const tx = tx0 + tPin.x;
@@ -1689,25 +1714,28 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       const hy = hwHeaderY(b);
       const fy0 = fixtureY(b);
 
-      const basePosOf = new Map<MergedFixture, number>();
-      cwOnlyList.forEach((f, idx) => basePosOf.set(f, cwOnlyStartX + idx * col));
-      hotList.forEach((f, idx) => basePosOf.set(f, hotGroupStartX + idx * col));
-
       // Compute live pinned coordinates per fixture BEFORE headers so headers stretch/shrink cleanly!
-      const livePosOf = new Map<MergedFixture, { readonly cx: number; readonly fy: number; readonly pinned: boolean }>();
-      for (const f of list) {
-        const primary = (f.cw ?? f.hw)!.node;
+      // `cx0` is a fixture's column before its pin moves it.
+      const livePos = new Map<MergedFixture, { readonly cx0: number; readonly cx: number; readonly fy: number; readonly pinned: boolean }>();
+      const place = (f: MergedFixture, cx0: number): void => {
+        const primary = primaryNodeOf(f);
         const p = pinOf(primary);
-        const cx0 = basePosOf.get(f)!;
-        livePosOf.set(f, { cx: cx0 + p.x, fy: fy0 + p.y, pinned: isPinned(primary) });
-      }
+        livePos.set(f, { cx0, cx: cx0 + p.x, fy: fy0 + p.y, pinned: isPinned(primary) });
+      };
+      cwOnlyList.forEach((f, idx) => place(f, cwOnlyStartX + idx * col));
+      hotList.forEach((f, idx) => place(f, hotGroupStartX + idx * col));
+      const livePosOf = (f: MergedFixture) => {
+        const at = livePos.get(f);
+        if (!at) throw new Error(`The water riser has no place for ${primaryNodeOf(f).name}.`);
+        return at;
+      };
 
       const cwFixtures = list.filter((f) => f.cw);
       const hwFixtures = list.filter((f) => f.hw);
 
       // CW Horizontal Header on floor `b`
       if (!rootIsHotOnly && !rootIsHwrOnly && (cwFixtures.length > 0 || (b === net.rootBand && (cwRiserX !== null || cwInfo?.hasCap || maxAuxCwX > prevX)))) {
-        const liveCwDropXs = cwFixtures.map((f) => livePosOf.get(f)!.cx - (f.hw ? 2.4 : 0));
+        const liveCwDropXs = cwFixtures.map((f) => livePosOf(f).cx - (f.hw ? 2.4 : 0));
         let startX = b === net.rootBand ? Math.min(prevX, minAuxCwX) : (cwRiserX ?? cwOnlyStartX - 10);
         let endX = liveCwDropXs.length > 0 ? Math.max(...liveCwDropXs) : startX;
         if (liveCwDropXs.length > 0) startX = Math.min(startX, ...liveCwDropXs);
@@ -1746,7 +1774,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
 
       // HW Horizontal Header (DASHED!) on floor `b` — stretches/shrinks seamlessly when WH-1 or HW fixtures are dragged!
       if (hwFixtures.length > 0 || (b === net.rootBand && hwStartPt && (hwRiserX !== null || maxAuxHwX > hwStartPt.x || net.hasHwr))) {
-        const liveHwDropXs = hwFixtures.map((f) => livePosOf.get(f)!.cx + (f.cw ? 2.4 : 0));
+        const liveHwDropXs = hwFixtures.map((f) => livePosOf(f).cx + (f.cw ? 2.4 : 0));
         let startX =
           b === net.rootBand
             ? (hwStartPt?.x ?? (rootIsHotOnly ? prevX : hotGroupStartX - 10))
@@ -1779,7 +1807,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
             const hwW = tightTextWidth([hwText], 12, 42);
             const vertCuts = [
               startX + 2,
-              ...cwFixtures.map((f) => livePosOf.get(f)!.cx - (f.hw ? 2.4 : 0)),
+              ...cwFixtures.map((f) => livePosOf(f).cx - (f.hw ? 2.4 : 0)),
               ...(cwRiserX !== null ? [cwRiserX] : []),
               ...(hwRiserX !== null ? [hwRiserX] : []),
               ...(hwrRiserX !== null ? [hwrRiserX] : []),
@@ -1789,15 +1817,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
               .filter((x) => x > startX + 2 && x < endX - 2)
               .sort((a, c) => a - c);
             const bayBounds = [startX + 2, ...vertCuts, endX - 2];
-            let bestMid = (startX + endX) / 2;
-            let bestSpan = -1;
-            for (let bi = 0; bi < bayBounds.length - 1; bi++) {
-              const span = bayBounds[bi + 1]! - bayBounds[bi]!;
-              if (span > bestSpan) {
-                bestSpan = span;
-                bestMid = (bayBounds[bi]! + bayBounds[bi + 1]!) / 2;
-              }
-            }
+            const { mid: bestMid, width: bestSpan } = widestBay(bayBounds, (startX + endX) / 2);
             const lblX = Math.max(startX + 2, bestMid - hwW / 2);
             // If even the widest bay is narrower than the label, place cleanly in the right open margin off the end of the HW header with a crisp short 90° leader (zero vertical pipe crossings!)
             const needLdr = bestSpan < hwW + 4;
@@ -1824,15 +1844,15 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
 
       // Draw each unique physical fixture on floor `b` ONCE
       for (const f of list) {
-        const cx0 = basePosOf.get(f)!;
-        const { cx, fy, pinned } = livePosOf.get(f)!;
-        const primary = (f.cw ?? f.hw)!.node;
+        const { cx0, cx, fy, pinned } = livePosOf(f);
+        const primary = primaryNodeOf(f);
         const t0 = items.length;
         entries[primary.id] = round({ x: cx, y: f.cw ? cy : hy });
 
         // Cold Water branch drop (SOLID)
         const isCritFix = criticalFixture !== null && f === criticalFixture;
         if (f.cw) {
+          const cwEdge = f.cw.edge;
           const dropX = f.hw ? cx - 2.4 : cx;
           if (b === net.rootBand) rootCwDropXs.push(dropX);
           teeDot(items, { x: dropX, y: cy }, primary.id);
@@ -1846,7 +1866,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
             let curY = topPt.y;
             devs.forEach((d, di) => {
               const dy = topPt.y + step * (di + 1);
-              const seg = pipeSeg(d.id, d.name, f.cw!.edge, { x: dropX, y: curY }, { x: dropX, y: dy + 1.8 }, false, dropPen);
+              const seg = pipeSeg(d.id, d.name, cwEdge, { x: dropX, y: curY }, { x: dropX, y: dy + 1.8 }, false, dropPen);
               if (seg) dropSegId = seg.nodeId;
               drawInlineDevice(items, d, { x: dropX, y: dy }, false);
               curY = dy - 1.8;
@@ -1870,6 +1890,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
 
         // Hot Water branch drop (DASHED) into the RIGHT side of the EXACT SAME fixture box!
         if (f.hw) {
+          const hwEdge = f.hw.edge;
           const dropX = f.cw ? cx + 2.4 : cx;
           teeDot(items, { x: dropX, y: hy }, f.hw.node.id);
           const topPt = { x: dropX, y: hy };
@@ -1881,7 +1902,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
             let curY = topPt.y;
             devs.forEach((d, di) => {
               const dy = topPt.y + step * (di + 1);
-              const seg = pipeSeg(d.id, d.name, f.hw!.edge, { x: dropX, y: curY }, { x: dropX, y: dy + 1.8 }, true);
+              const seg = pipeSeg(d.id, d.name, hwEdge, { x: dropX, y: curY }, { x: dropX, y: dy + 1.8 }, true);
               if (seg) dropSegId = seg.nodeId;
               drawInlineDevice(items, d, { x: dropX, y: dy }, false);
               curY = dy - 1.8;
@@ -1960,16 +1981,16 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     }
 
     // 5. Draw dedicated vertical CW Riser & HW Riser shafts cleanly between floors with exact cumulative loads!
-    if (cwRiserX !== null && cwBandHeaderXs.size > 1) {
-      const cwBands = Array.from(cwBandHeaderXs.keys()).sort((a, b) => b - a);
-      const yBot = cwHeaderY(cwBands[0]!);
-      const yTop = cwHeaderY(cwBands[cwBands.length - 1]!);
-      const upperBands = cwBands.slice(1);
-      const upperInfo = net.cwFloorInfo.get(upperBands[0]!);
+    const cwRiser = riserBandsOf(cwBandHeaderXs);
+    if (cwRiserX !== null && cwRiser) {
+      const yBot = cwHeaderY(cwRiser.lowest);
+      const yTop = cwHeaderY(cwRiser.highest);
+      const upperBands = cwRiser.bands.slice(1);
+      const upperInfo = net.cwFloorInfo.get(cwRiser.next);
       const riserLoadNum = upperBands.reduce((s, b) => s + (net.cwFloorInfo.get(b)?.loadNum ?? 0), 0);
       teeDot(items, { x: cwRiserX, y: yBot }, "cw-riser");
       const cwRiserSeg = pipeSeg("cw-riser", "CW Riser", upperInfo?.edge, { x: cwRiserX, y: yBot }, { x: cwRiserX, y: yTop }, false, "medium");
-      for (const b of cwBands.slice(1, -1)) teeDot(items, { x: cwRiserX, y: cwHeaderY(b) }, "cw-riser");
+      for (const b of cwRiser.bands.slice(1, -1)) teeDot(items, { x: cwRiserX, y: cwHeaderY(b) }, "cw-riser");
       const riserLbl: string[] = [];
       if (showSize && upperInfo?.size) riserLbl.push(`${upperInfo.size} CW`);
       const riserCap = formatWfuWithCapacity(undefined, riserLoadNum);
@@ -1977,20 +1998,20 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       const riserLen = lengthSuffix(upperInfo?.edge);
       if (riserLen) riserLbl.push(riserLen);
       if (riserLbl.length > 0) {
-        labelSide(cwRiserSeg?.nodeId ?? "cw-riser", riserLbl, cwRiserX, floorY(cwBands[cwBands.length - 1]!) + 26, "right", showLength || showCapacity ? 36 : 32);
+        labelSide(cwRiserSeg?.nodeId ?? "cw-riser", riserLbl, cwRiserX, floorY(cwRiser.highest) + 26, "right", showLength || showCapacity ? 36 : 32);
       }
     }
 
-    if (hwRiserX !== null && hwBandHeaderXs.size > 1) {
-      const hwBands = Array.from(hwBandHeaderXs.keys()).sort((a, b) => b - a);
-      const yBot = hwHeaderY(hwBands[0]!);
-      const yTop = hwHeaderY(hwBands[hwBands.length - 1]!);
-      const upperBands = hwBands.slice(1);
-      const upperInfo = net.hwFloorInfo.get(upperBands[0]!);
+    const hwRiser = riserBandsOf(hwBandHeaderXs);
+    if (hwRiserX !== null && hwRiser) {
+      const yBot = hwHeaderY(hwRiser.lowest);
+      const yTop = hwHeaderY(hwRiser.highest);
+      const upperBands = hwRiser.bands.slice(1);
+      const upperInfo = net.hwFloorInfo.get(hwRiser.next);
       const riserLoadNum = upperBands.reduce((s, b) => s + (net.hwFloorInfo.get(b)?.loadNum ?? 0), 0);
       teeDot(items, { x: hwRiserX, y: yBot }, "hw-riser");
       const hwRiserSeg = pipeSeg("hw-riser", "HW Riser", upperInfo?.edge, { x: hwRiserX, y: yBot }, { x: hwRiserX, y: yTop }, true);
-      for (const b of hwBands.slice(1, -1)) teeDot(items, { x: hwRiserX, y: hwHeaderY(b) }, "hw-riser");
+      for (const b of hwRiser.bands.slice(1, -1)) teeDot(items, { x: hwRiserX, y: hwHeaderY(b) }, "hw-riser");
       const riserLbl: string[] = [];
       if (showSize && upperInfo?.size) riserLbl.push(`${upperInfo.size} HW`);
       const hwRiserCap = formatWfuWithCapacity(undefined, riserLoadNum);
@@ -1998,7 +2019,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       const hwRiserLen = lengthSuffix(upperInfo?.edge);
       if (hwRiserLen) riserLbl.push(hwRiserLen);
       if (riserLbl.length > 0) {
-        labelSide(hwRiserSeg?.nodeId ?? "hw-riser", riserLbl, hwRiserX, floorY(hwBands[hwBands.length - 1]!) + 22, "right", showLength || showCapacity ? 36 : 32);
+        labelSide(hwRiserSeg?.nodeId ?? "hw-riser", riserLbl, hwRiserX, floorY(hwRiser.highest) + 22, "right", showLength || showCapacity ? 36 : 32);
       }
     }
 
@@ -2131,15 +2152,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
         ...placedHwrDevXs.filter((x) => x > hwrMinX + 4 && x < hwrMaxX - 4),
         hwrMaxX - 4,
       ].sort((a, b) => a - b);
-      let bestBayMid = (hwrMinX + hwrMaxX) / 2;
-      let bestBayW = -1;
-      for (let ci = 0; ci < cuts.length - 1; ci++) {
-        const wBay = cuts[ci + 1]! - cuts[ci]!;
-        if (wBay > bestBayW) {
-          bestBayW = wBay;
-          bestBayMid = (cuts[ci]! + cuts[ci + 1]!) / 2;
-        }
-      }
+      const { mid: bestBayMid } = widestBay(cuts, (hwrMinX + hwrMaxX) / 2);
       const hwrTagW = tightTextWidth([hwrTag], 12, 36);
       const hwrLabelX = Math.max(hwrMinX + 2, bestBayMid - hwrTagW / 2);
       labelAbove(hwrLabelSegId, hwrTag, hwrLabelX, hwrY, 36, 1.8, { x: bestBayMid, y: hwrY }, false);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { VIEW_HASH_MARKS_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_TYP_LABELS_FEATURE, peerReads, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { VIEW_HASH_MARKS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_TYP_LABELS_FEATURE, peerReads, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * A plan's circuit settings (moved from the kernel's `documents.ts` in round
@@ -40,6 +40,8 @@ export interface HomeRunHint {
 
 /** A person's adjustments to one circuit's or switch leg's drawing in one view; the lines themselves are re-derived from the model every time. */
 export interface CircuitGraphicHint {
+  /** Corner radii in paper mm, keyed by the sorted device pair. Omit a pair to inherit the view radius. */
+  readonly chamferRadiiMm?: Readonly<Record<string, number>>;
   /** Single pinned bend point (model mm) by sorted `"<idA>|<idB>"` pair (legacy single-vertex form). */
   readonly bends?: Readonly<Record<string, Vec2>>;
   /** Multi-vertex control points (model mm) by sorted `"<idA>|<idB>"` pair: 1 point = arc, 2+ points = smooth spline. */
@@ -58,9 +60,13 @@ export interface CircuitGraphicHint {
 
 export interface CircuitGraphicsProps {
   readonly style?: CircuitGraphicStyle;
-  /** Draw branch circuit lines & home runs. Set `false` with `switchLegs: true` for a dedicated lighting controls schematic plan. Absent: on. */
+  /** Radius in paper mm for chamfered wire corners. Omit for automatic fillets. */
+  readonly chamferRadiusMm?: number;
+  /** Draw solid branch lines or circuit numbers. Set `false` with `homeRuns: true` to keep the arrows only. Absent: on. */
   readonly showCircuits?: boolean;
-  /** The arrow and `<panel>-<circuit>` tag on the device nearest the panel. Absent: on. */
+  /** Also draw solid power lines to lights reached by a visible wall control on the same branch. Absent: off. */
+  readonly showSwitchedFixturePower?: boolean;
+  /** The arrow and `<panel>-<circuit>` tag at the nearest switch on switched lighting branches or nearest device otherwise. Defaults to showCircuits for older plans. */
   readonly homeRuns?: boolean;
   /** Dashed switch legs and control wiring from switches/dimmers/sensors to controlled fixtures & receptacles. Absent: on. */
   readonly switchLegs?: boolean;
@@ -86,6 +92,11 @@ declare module "@permitzip/bim-kernel" {
 }
 
 const id = z.string().min(1).max(200);
+const paperRadius = z.number().finite().positive();
+const spanKey = z.string().min(3).max(401).refine(key => {
+  const [a, b, extra] = key.split("|");
+  return !!a && !!b && extra === undefined && a.length <= 200 && b.length <= 200 && a < b;
+}, "Use two different device ids in sorted order, separated by |.");
 const circuitPoint = z.object({ x: z.number().finite().min(-1e7).max(1e7), y: z.number().finite().min(-1e7).max(1e7) }).strict();
 const homeRunHintSchema = z
   .object({
@@ -101,7 +112,9 @@ const homeRunHintSchema = z
 export const circuitGraphicsSchema = z
   .object({
     style: z.enum(CIRCUIT_GRAPHIC_STYLES).optional(),
+    chamferRadiusMm: paperRadius.optional(),
     showCircuits: z.boolean().optional(),
+    showSwitchedFixturePower: z.boolean().optional(),
     homeRuns: z.boolean().optional(),
     switchLegs: z.boolean().optional(),
     switchLegLabels: z.boolean().optional(),
@@ -112,6 +125,7 @@ export const circuitGraphicsSchema = z
         id,
         z
           .object({
+            chamferRadiiMm: z.record(spanKey, paperRadius).optional(),
             bends: z.record(z.string().min(3).max(401), circuitPoint).optional(),
             waypoints: z.record(z.string().min(3).max(401), z.array(circuitPoint).min(1).max(16).readonly()).optional(),
             flipArc: z.record(z.string().min(3).max(401), z.boolean()).optional(),
@@ -151,8 +165,10 @@ export function circuitGraphicsRefusal(hints: object, viewType: ViewElement["vie
   if (viewType !== "floor_plan" && viewType !== "ceiling_plan") return "Circuit lines and home runs draw on plans. Set them on a floor or ceiling plan.";
   const p: CircuitGraphicsProps = hints;
   // Mixed versions: an older peer's strict view schema would refuse these switches, so they are saved only when every peer reads them.
+  if (p.showSwitchedFixturePower !== undefined && !peerReads(VIEW_LINK_LOAD_LINES_FEATURE)) return `Power lines to switched lights can't be saved yet: ${OLDER_SERVER}`;
   if (p.hashMarks !== undefined && !peerReads(VIEW_HASH_MARKS_FEATURE)) return `Wire hash marks can't be saved yet: ${OLDER_SERVER}`;
   if (p.typLabelsOnce !== undefined && !peerReads(VIEW_TYP_LABELS_FEATURE)) return `"Label repeated typicals once" can't be saved yet: ${OLDER_SERVER}`;
+  if (!peerReads(VIEW_LINK_CORNER_RADIUS_FEATURE) && (p.chamferRadiusMm !== undefined || Object.values(p.hints ?? {}).some(h => h.chamferRadiiMm !== undefined))) return `Wire corner radius can't be saved yet: ${OLDER_SERVER}`;
   if (usesRoutingHints(p) && !peerReads(VIEW_LINK_ROUTING_FEATURE)) return `Spline wire vertices, editable home runs and switch-leg labels can't be saved yet: ${OLDER_SERVER}`;
   return null;
 }

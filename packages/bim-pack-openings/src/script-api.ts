@@ -80,7 +80,7 @@ export const openings = {
   },
   /** Findings in the add-on's safety-first order (worst tier; then errors, "not checked", warnings; then id), each with its tier (null for another add-on's rule). */
   sortFindings: <F extends FindingLike>(findings: readonly F[]): readonly (F & { readonly tier: Tier | null })[] =>
-    detached(sortFindings(findings as never) as unknown as F[]).map((f) => ({ ...f, tier: tierOf(f.rule) ?? null })),
+    detached(sortFindings(findings)).map((f) => ({ ...f, tier: tierOf(f.rule) ?? null })),
   /** The exact rating annotation and supplied reading method for the selected doors. */
   doorRatingHandover,
   /** The model's card-reader doors against the access levels given, with each reader door no level names. */

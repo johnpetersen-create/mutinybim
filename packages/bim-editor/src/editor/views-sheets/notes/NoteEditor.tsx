@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from '../../../ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '../../../ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
-import { NOTE_SIZE_ATTR, docToParagraphs, paragraphsToDoc } from './note-doc'
+import { NOTE_LENGTH_ATTR, NOTE_QUANTITY_ATTR, NOTE_SIZE_ATTR, docToParagraphs, paragraphsToDoc } from './note-doc'
 
 /**
  * Edit a note in place. The visible text while you type is the layout
@@ -31,6 +31,8 @@ const NoteSize = Extension.create({
       {
         types: ['textStyle'],
         attributes: {
+          [NOTE_QUANTITY_ATTR]: { default: null, rendered: false },
+          [NOTE_LENGTH_ATTR]: { default: null, rendered: false },
           [NOTE_SIZE_ATTR]: {
             default: null,
             parseHTML: (el: HTMLElement) => {

@@ -1,5 +1,6 @@
 import type { BimElement, ElementId, GridLine, Vec2 } from "../types";
 import type { DatumRow, DatumSnapLine } from "./point";
+import { gridArcOf } from "./grid-curve";
 import { referencePlaneLabel } from "./reference-plane";
 
 /**
@@ -26,12 +27,15 @@ export const LEVEL_DATUM_ROW: DatumRow = {
   elevationMm: (el) => (el.kind === "level" ? el.elevationMm : null),
 };
 
-/** Grid lines run through every level. */
+/**
+ * Grid lines run through every level. A snap line is straight, so an arc grid line offers none: joining its ends would
+ * snap to a line that isn't drawn. `gridCurveOf` gives the arc to a tool that can follow one.
+ */
 export const GRID_DATUM_ROW: DatumRow = {
   kind: "grid",
   label: "Grid line",
   labelOf: (el) => (el.kind === "grid" ? `Grid ${gridLabel(el)}` : el.id),
-  snapLines: (el: BimElement): readonly DatumSnapLine[] => (el.kind === "grid" ? [{ datumId: el.id, label: gridLabel(el), start: el.start, end: el.end, axisFamily: gridAxisFamily(el.start, el.end) }] : []),
+  snapLines: (el: BimElement): readonly DatumSnapLine[] => (el.kind === "grid" && !gridArcOf(el) ? [{ datumId: el.id, label: gridLabel(el), start: el.start, end: el.end, axisFamily: gridAxisFamily(el.start, el.end) }] : []),
 };
 
 /** A reference plane snaps on the level it is drawn on. */

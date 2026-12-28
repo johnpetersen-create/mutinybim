@@ -48,6 +48,8 @@ function ledgeBearing(): DetailBuilder {
   b.component("structural.weld_symbol", pt(8.05, LEDGE_TOP + 0.3), { widthIn: 12, heightIn: 6, options: { side: "arrow", size: "1/4", length: "3", fieldWeld: true, tail: "TYP." } });
   b.dimension(pt(0, 0), pt(LEDGE_END, 0), 0.45, " LEDGE");
   b.dimension(pt(LEDGE_END, 0), pt(LEDGE_END, LEDGE_TOP), 0.4);
+  // Half an inch past the foot: the zero inch must print (1'-0 1/2").
+  b.dimension(pt(LEDGE_END, 0), pt(LEDGE_END, STEM_BOTTOM), 0.85, " STEM BRG.");
   b.calloutStack("left", -17, IT_TOP + 2, 2.6, [
     { text: "PRECAST INVERTED TEE (IT)\nSEE PLAN FOR MARK", to: pt(-6, 24) },
     { text: "#5 LONGIT. BARS", to: pt(-4, 33) },

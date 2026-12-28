@@ -63,4 +63,17 @@ describe("live 3D discipline tone", () => {
     expect(resolve?.(element(model, "rtu")).halftone).toBe(false);
     expect(resolve?.(element(model, "beam")).halftone).toBe(true);
   });
+
+  it("draws every discipline solid for someone walking, apart from what the view chose to fade", () => {
+    const model = multidisciplinaryModel();
+    const walking = (props: ViewElement["props"], ctx = {}) => liveDisplayOf(model, ctx, view(props), true);
+    const faded = (resolve: ReturnType<typeof walking>) => ["wall", "beam", "rtu"].filter((id) => resolve?.(element(model, id)).halftone);
+    expect(faded(walking({ discipline: "structure" }))).toEqual([]);
+    expect(faded(walking({ discipline: "structure", categoryOverrides: { walls: { halftone: true } } }))).toEqual(["wall"]);
+    expect(walking({ discipline: "structure", hiddenCategories: ["walls"] })?.(element(model, "wall")).visible).toBe(false);
+    // A phase filter fades what stood before, whoever looks at it.
+    const phased = { ...model, elements: { ...model.elements, wall: { ...element(model, "wall"), phaseCreated: "phase-existing" } } } as ModelState;
+    const phase = liveDisplayOf(phased, { phaseId: "phase-new", phaseFilterId: "pf-all" }, view({ discipline: "structure" }), true);
+    expect(["wall", "beam", "rtu"].filter((id) => phase?.(element(phased, id)).halftone)).toEqual(["wall"]);
+  });
 });

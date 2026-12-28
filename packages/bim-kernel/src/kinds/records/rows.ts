@@ -4,10 +4,10 @@ import { QUESTION_ANSWERS_FEATURE, QUESTION_ANSWER_KIND, QUESTION_REPLY_KIND, QU
 import { readDivergenceBody, readSubmittalBody } from "../../submittals/records";
 import { DIVERGENCE_KIND, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_KIND, SUBMITTAL_RECORDS_FEATURE } from "../../submittals/types";
 import { IFC_SET_KIND } from "../../import/kept-sets";
-import { MESH_FILE_KIND, meshFileInfoOf } from "../../part-model/mesh-file";
+import { MESH_FILE_KIND, storedFileInfoOf } from "../../part-model/mesh-file";
 
 /**
- * The record kinds the kernel keeps outside the element union (submittals,
+ * Record kinds the kernel keeps through a kind row (submittals,
  * divergences, answers, replies and shared imported IFC sets), as kernel rows: never
  * drawn, no shape, no connector ends, sitting nowhere. Each row's `read` is
  * the body reader its domain already uses (tolerant: unknown fields, states
@@ -85,7 +85,7 @@ export const MESH_FILE_KIND_ROW: ElementKindItem = {
   kind: MESH_FILE_KIND,
   label: "Mesh file",
   nature: "record",
-  read: (record) => (meshFileInfoOf(record as never) ? { ok: true } : { ok: false, reason: "a mesh file record has no digest" }),
+  read: (record) => (storedFileInfoOf(record) ? { ok: true } : { ok: false, reason: "a mesh file record has no digest, or doesn't describe its file" }),
 };
 
 export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW, IFC_SET_KIND_ROW, MESH_FILE_KIND_ROW];

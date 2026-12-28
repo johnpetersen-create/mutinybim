@@ -2,10 +2,7 @@
 import { canonicalJson } from "../canonical";
 import { contentDigestOfSync } from "../authorship/content-digest";
 import { utf8Bytes, type ContentDigest } from "../authorship/canonical";
-import { organizationOf } from "../organization/model";
-import type { ModelState } from "../types";
 import type { SheetScene } from "./sheet";
-import { buildSheetSceneFor } from "./views";
 
 /** Which note, run or markup drew a mark. The PDF writer doesn't print these, so recreating an item as it was isn't a change. */
 const OWNER_KEYS: ReadonlySet<string> = new Set(["itemId", "noteId", "markupId"]);
@@ -37,11 +34,4 @@ export function printSceneHash(scene: SheetScene, blackOnly = false): ContentDig
     codeSlot: scene.codeSlot ?? null,
   };
   return contentDigestOfSync(utf8Bytes(canonicalJson(printed)), "sha384");
-}
-
-/** The print hash of a sheet drawn from `model`, in colour or black only as its project prints. */
-export function sheetPrintHash(model: ModelState, sheetId: string, projectName = ""): ContentDigest {
-  // Proof can inspect review markups, but they are excluded from the native print.
-  const scene = buildSheetSceneFor(model, sheetId, { projectName });
-  return printSceneHash(scene, organizationOf(model).printBlackOnly);
 }

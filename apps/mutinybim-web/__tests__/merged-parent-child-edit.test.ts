@@ -32,7 +32,7 @@ test("the child of a merged branch stays editable; the merged branch is read onl
     const fork = { baseModelId: projectId, createdBy: "agent-run-1", baseRevision: 0 };
     const parent = await host.registry.create({ ...fork, name: "Rooms" });
     const child = await host.registry.createChild({ ...fork, parent, name: "Rooms and ceilings" });
-    host.registry.markMerged(parent.modelId);
+    await host.registry.markMerged(parent.modelId);
 
     const admit = (modelId: string, personId: string, canEditRoot: boolean) => store.copyAdmission(projectId, modelId, personId, canEditRoot);
     expect(await admit(child.modelId, owner, true)).toMatchObject({ canWrite: true, name: "Rooms and ceilings" });

@@ -18,6 +18,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./model-files": "./src/model-files.ts",
+    "./examples": "./src/examples.ts",
+    "./offered-figures": "./src/offered-figures.ts",
+    "./lookup": "./src/lookup.ts",
     "./cli": "./src/cli.ts"
   },
   "scripts": {

@@ -10,6 +10,7 @@
  * TLC has not checked. Change the TLA+ first, rerun TLC, then change this file until the graphs match again.
  */
 import { enabled, type Action, type ActionProperty, type Invariant, type Spec } from "../explore";
+import { checkConstants } from "./common";
 
 /** The module's CONSTANTS. Timers count ticks of 0.5 s. */
 export interface Str1Constants {
@@ -58,14 +59,11 @@ export const STR1_DESIGN_PROPERTIES = ["FireDoesNotUnlock"] as const;
 
 export type Str1Property = (typeof STR1_DESIGN_INVARIANTS)[number] | (typeof STR1_DESIGN_PROPERTIES)[number];
 
+export const STR1_SWITCHES = ["StrikeFailSecure", "WrongRexInput", "OutsideToRex", "ElectrifiedInside"] as const;
+
 /** ASSUME: the timers are positive whole numbers and the four switches are Booleans (TLC refuses anything else). */
-export function checkStr1Constants(c: Str1Constants): void {
-  for (const k of ["StrikeTime", "EntryWindow", "ExitUnlock"] as const) {
-    if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`STR-1 ASSUME fails: ${k} must be a whole number of ticks above 0`);
-  }
-  for (const k of ["StrikeFailSecure", "WrongRexInput", "OutsideToRex", "ElectrifiedInside"] as const) {
-    if (typeof c[k] !== "boolean") throw new Error(`STR-1 ASSUME fails: ${k} must be Boolean`);
-  }
+export function checkStr1Constants(c: object): asserts c is Str1Constants {
+  checkConstants("STR-1", c, STR1_SWITCHES);
 }
 
 export interface Str1Options {

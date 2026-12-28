@@ -213,7 +213,14 @@ function PartRow({
   )
 }
 
-export function MergesWaiting({
+export function MergesWaiting(props: MergesWaitingProps) {
+  const { data } = useEditorHost()
+  // Drop cached decisions and in-flight requests when the project or review access changes.
+  const access = !data.responsibilities ? 'absent' : data.responsibilities.unavailable ? 'blocked' : 'available'
+  return <ProjectMerges key={`${access}:${props.projectId}`} {...props} />
+}
+
+function ProjectMerges({
   projectId,
   onReviewMerge,
   branchChannel = null,
@@ -249,7 +256,10 @@ export function MergesWaiting({
   const parent = useProposalComparison(branchChannel, active)
   const signing = useAssuranceOffer(load.state === 'ready' && load.merges.proposals.some(p => !p.decisionLog))
 
+  // Said to this person beforehand: there is nothing to load, and trying again would not help.
+  const notForThem = host.responsibilities?.unavailable
   useEffect(() => {
+    if (notForThem) return
     const controller = new AbortController()
     Promise.all([fetchMergesFrom(host.responsibilities, projectId, controller.signal), fetchResponsibilitiesFrom(host.responsibilities, projectId, controller.signal)])
       .then(([merges, named]) => {
@@ -261,7 +271,7 @@ export function MergesWaiting({
         setLoad({ state: 'error', message: err instanceof Error ? err.message : 'Merges waiting for you didn’t load.' })
       })
     return () => controller.abort()
-  }, [host.responsibilities, projectId, attempt])
+  }, [host.responsibilities, notForThem, projectId, attempt])
 
   const act = async (fn: () => Promise<string>, what: string) => {
     setBusy(true)
@@ -278,14 +288,14 @@ export function MergesWaiting({
     }
   }
 
-  if (load.state === 'loading')
+  if (load.state === 'loading' && !notForThem)
     return (
       <section aria-label="Merges waiting for you" aria-busy="true" data-testid="merges-waiting" className="flex flex-col gap-2">
         <span className="sr-only">Loading merges waiting for you</span>
         <Skeleton className="h-8" />
       </section>
     )
-  if (load.state === 'error')
+  if (load.state !== 'ready')
     return (
       <section aria-label="Merges waiting for you" data-testid="merges-waiting" className="flex flex-col gap-2">
         {hasGovernanceImpacts(pendingGovernanceImpacts) ? (
@@ -300,7 +310,7 @@ export function MergesWaiting({
             onSupersedeDecision={onSupersedeDecision ? (impact) => onSupersedeDecision(impact) : undefined}
           />
         ) : null}
-        <Alert variant="destructive" data-testid="merges-waiting-error">
+        {load.state !== 'error' ? <p className="text-sm text-muted-foreground" data-testid="merges-not-for-you">{notForThem}</p> : <Alert variant="destructive" data-testid="merges-waiting-error">
           <AlertTitle>Merges waiting for you didn’t load</AlertTitle>
           <AlertDescription className="flex flex-col items-start gap-2">
             <span>{load.message}</span>
@@ -309,7 +319,7 @@ export function MergesWaiting({
               Try again
             </Button>
           </AlertDescription>
-        </Alert>
+        </Alert>}
       </section>
     )
 

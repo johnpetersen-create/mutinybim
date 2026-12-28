@@ -31,6 +31,9 @@ describe("Showcase A-1090: line-of-sight study", () => {
     expect(model.elements[sheetId]).toMatchObject({ kind: "sheet", number: "A-1090" });
     const viewports = Object.values(model.elements).filter((e) => e.kind === "viewport" && e.sheetId === sheetId).map((e) => e.id).sort();
     expect(viewports).toEqual(["vp-a1090-table", "vp-a1090-vp1-eye", "vp-a1090-vp1-section", "vp-a1090-vp2-eye", "vp-a1090-vp2-section"]);
+    for (const id of ["view-a1090-vp1-section", "view-a1090-vp2-section"]) {
+      expect(model.elements[id]).toMatchObject({ props: { section: { showInDisciplines: ["architecture"] } } });
+    }
     expect(storedViewportOverhangs(model, viewports)).toEqual([]);
     expect(sheetProof(model, sheetId).findings).toEqual([]);
     expect(model.elements["view-a1090-vp1-eye"]).toMatchObject({ kind: "view", viewType: "three_d", props: { projection: "perspective" } });

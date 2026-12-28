@@ -44,7 +44,7 @@ const input = z
     system_label: z.string().min(1).max(200).optional().describe("System or equipment label (standalone mode)."),
     standard: z.enum(VENTILATION_STANDARD_IDS).optional().describe("Ventilation standard: ashrae_62_1 or imc."),
     method: z.enum(["simplified", "appendix_a"]).default("appendix_a").describe("appendix_a: ASHRAE 62.1 Normative Appendix A (default). simplified: Table 6-3 / §6.2.5.3.1 (Zpz ≤ 0.55)."),
-    occupant_diversity_d: z.number().gt(0).lte(1).default(1).describe("System occupant diversity D in (0, 1] (default 1.0)."),
+    occupant_diversity_d: z.number().gt(0).lte(1).optional().describe("System occupant diversity D in (0, 1] for this run. Left out: the value stored on the unit with its reason (mechanical.occupant_diversity), else 1.0."),
     system_primary_airflow_vps_cfm: z.number().positive().max(2_000_000).optional().describe("System primary airflow Vps, cfm (defaults to Σ Vpz)."),
     unit_outdoor_air_cfm: z.number().min(0).max(500_000).nullable().optional().describe("Scheduled/commanded unit outdoor air intake, cfm."),
     unit_min_outdoor_air_cfm: z.number().min(0).max(500_000).nullable().optional().describe("Stated minimum unit outdoor air intake, cfm (surfaced as a conflict if > unit_outdoor_air_cfm)."),
@@ -82,14 +82,16 @@ function toCalcOutput(result: MultiZoneVentilationResult): {
     { key: "ev", label: "System ventilation efficiency (Ev)", value: result.ev === null ? null : round(result.ev, 4), unit: "ratio", cite: cites },
     { key: "vot_cfm", label: "Required outdoor air intake (Vot)", value: result.votCfm === null ? null : round(result.votCfm, 2), unit: "cfm", cite: cites },
     { key: "critical_zone", label: "Critical zone", value: result.criticalZoneName, unit: null, cite: cites },
+    // Only for a system that stores them, so every other run reads as it always did.
+    ...(result.occupantDiversity ? [{ key: "occupant_diversity_d", label: "Occupant diversity used (D)", value: result.occupantDiversityD, unit: "ratio", cite: cites } satisfies CalcValue] : []),
+    ...(result.ezCases ? [{ key: "governing_supply", label: "Governing supply case", value: result.ezCases.governing, unit: null, cite: cites } satisfies CalcValue] : []),
     { key: "unit_oa_cfm", label: "Serving unit outdoor air", value: result.unitOutdoorAirCfm === null ? null : round(result.unitOutdoorAirCfm, 2), unit: "cfm", cite: [] },
     { key: "unit_comparison", label: "Unit outdoor air check", value: result.unitComparison, unit: null, cite: [] },
   ];
-  const steps: CalcStep[] = result.steps.map((s) => ({
-    label: s.label,
-    detail: s.detail,
-    cite: s.cite.map(asCitation),
-  }));
+  const steps: CalcStep[] = [
+    ...(result.zoningNotes ?? []).map((detail): CalcStep => ({ label: "Ventilation zones", detail, cite: cites })),
+    ...result.steps.map((s) => ({ label: s.label, detail: s.detail, cite: s.cite.map(asCitation) })),
+  ];
   const issues: CalcIssue[] = result.issues.map((i) => ({
     severity: i.severity,
     message: i.message,
@@ -128,7 +130,7 @@ export const ventilationMultiZoneCalc = defineCalc({
         ...(args.system_label !== undefined ? { systemLabel: args.system_label } : {}),
         ...(args.standard !== undefined ? { standard: args.standard } : {}),
         method: args.method,
-        occupantDiversityD: args.occupant_diversity_d,
+        ...(args.occupant_diversity_d !== undefined ? { occupantDiversityD: args.occupant_diversity_d } : {}),
         ...(args.system_primary_airflow_vps_cfm !== undefined ? { systemPrimaryAirflowVpsCfm: args.system_primary_airflow_vps_cfm } : {}),
         ...(args.unit_outdoor_air_cfm !== undefined ? { unitOutdoorAirCfm: args.unit_outdoor_air_cfm } : {}),
         ...(args.unit_min_outdoor_air_cfm !== undefined ? { unitMinOutdoorAirCfm: args.unit_min_outdoor_air_cfm } : {}),
@@ -150,7 +152,7 @@ export const ventilationMultiZoneCalc = defineCalc({
     const result = evaluateMultiZoneSystemFromModel(ctx.model.elements, asElementId(args.unit_id ?? ""), {
       ...(args.standard !== undefined ? { standard: args.standard } : {}),
       method: args.method,
-      occupantDiversityD: args.occupant_diversity_d,
+      ...(args.occupant_diversity_d !== undefined ? { occupantDiversityD: args.occupant_diversity_d } : {}),
       ...(args.system_primary_airflow_vps_cfm !== undefined ? { systemPrimaryAirflowVpsCfm: args.system_primary_airflow_vps_cfm } : {}),
       ...(args.zone_airflows !== undefined ? { zoneAirflows: args.zone_airflows } : {}),
     });

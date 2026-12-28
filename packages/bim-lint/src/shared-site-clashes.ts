@@ -1,6 +1,6 @@
-import { elementsOfKind, modelToShared, sharedToModel, siteOf, type BimElement, type ModelState, type SiteFrame } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classSolidsOf, elementsOfKind, modelToShared, sharedToModel, siteOf, type BimElement, type ModelState, type SiteFrame } from "@permitzip/bim-kernel";
 import { aabbOfPoints, measurePair, type Aabb, type Convex, type P3 } from "./geometry/convex";
-import { elementShape } from "./shapes";
+import { elementShape, placedFloor } from "./shapes";
 
 type Precision = "native_solids" | "bounds_only" | "unavailable";
 interface Coverage {
@@ -67,7 +67,13 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
   const puncturedWalls = new Set(elementsOfKind(model.elements, "opening").map((el) => el.hostId));
   // Use only known native clash solids. A wall with holes, round run, or a
   // body whose height was guessed from a missing level must stay approximate.
-  const exact = (el: BimElement) => el.kind === "wall"
+  // A component counts when its class gives every piece as a prism of a known section (wood framing's members).
+  const knownSections = (el: Extract<BimElement, { kind: "component" }>) => {
+    const { floorMm } = placedFloor(model.elements, el, (name) => levelNames.get(name) ?? null);
+    const parts = classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), "check");
+    return parts !== null && parts.length > 0 && parts.every((p) => p.resolvedSection && (p.shape.form === "prism" || p.shape.form === "prisms"));
+  };
+  const exact = (el: BimElement) => el.kind === "component" ? knownSections(el) : el.kind === "wall"
     ? !el.bodyProfile && el.height > 0 && !puncturedWalls.has(el.id)
     : el.kind === "run_segment" && el.domain === "duct" && el.size.shape === "rect" && !el.flex
       && Math.abs(el.start.z - el.end.z) < 1e-6 && model.elements[el.levelId]?.kind === "level";

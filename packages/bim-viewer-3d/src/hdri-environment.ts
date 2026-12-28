@@ -305,8 +305,7 @@ function isExrUri(uri: string): boolean {
 }
 
 function resolveExrLoaderCtor(): HdrDataTextureLoaderCtor | null {
-  const mod = ExrLoaderModule as unknown as { readonly EXRLoader?: HdrDataTextureLoaderCtor };
-  return typeof mod.EXRLoader === "function" ? mod.EXRLoader : null;
+  return typeof ExrLoaderModule.EXRLoader === "function" ? ExrLoaderModule.EXRLoader : null;
 }
 
 function disposeCacheEntry(entry: CachedHdriEntry): void {

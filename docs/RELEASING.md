@@ -17,6 +17,9 @@ GitHub Release with generated notes; nobody tags by hand.
 - **By hand**, a maintainer may still push a tag `v<version>` on `main`, or run
   the workflow (Actions → Release → Run workflow) on a commit.
 
+What a release may change in the script kit and the sync protocol, and how a
+breaking change is announced, is in [Compatibility](COMPATIBILITY.md).
+
 Publishing is a switch: the repository variable `MUTINYBIM_PUBLISH`
 (Settings → Secrets and variables → Actions → Variables). Until it is `true`
 a release is the tag and the GitHub Release only. When it is `true` the

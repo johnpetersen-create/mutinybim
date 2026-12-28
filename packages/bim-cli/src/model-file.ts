@@ -1,4 +1,5 @@
-import { asRevision, readModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { modelEnvelopeSchema, readModelSettings, writeModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { PlainError } from "./options";
 
 /**
  * A model file: one model as JSON, the head a model server holds (what
@@ -6,7 +7,7 @@ import { asRevision, readModelSettings, type ModelState } from "@permitzip/bim-k
  * The name `<anything>.model.json` is the convention; any path is read.
  */
 
-export class ModelFileError extends Error {
+export class ModelFileError extends PlainError {
   constructor(message: string) {
     super(message);
     this.name = "ModelFileError";
@@ -27,26 +28,25 @@ export function parseModelFile(text: string, path: string): ModelState {
   if (isRecord(raw.main) && isRecord(raw.main.head)) {
     throw new ModelFileError(`${path} is a saved model server (with its history and branches), not one model. Save the head as its own file first.`);
   }
-  const missing = [
-    typeof raw.modelId === "string" && raw.modelId.length > 0 ? null : "modelId",
-    typeof raw.revision === "number" && Number.isInteger(raw.revision) && raw.revision >= 0 ? null : "revision",
-    isRecord(raw.elements) ? null : "elements",
-    Array.isArray(raw.connections) ? null : "connections",
-    isRecord(raw.settings) ? null : "settings",
-  ].filter((k): k is string => k !== null);
-  if (missing.length > 0) throw new ModelFileError(`${path} isn't a model: it has no ${missing.join(", ")}. Make one with \`mutiny new ${path}\`.`);
+  const read = modelEnvelopeSchema.safeParse(raw);
+  const missing = read.success ? (read.data.modelId ? [] : ["modelId"]) : [...new Set(read.error.issues.map((i) => String(i.path[0])))];
+  if (!read.success || missing.length > 0) throw new ModelFileError(`${path} isn't a model: it has no ${missing.join(", ")}. Make one with \`mutiny new ${path}\`.`);
   let settings: ModelState["settings"];
   try {
     settings = readModelSettings(raw.settings);
   } catch (err) {
     throw new ModelFileError(`${path}: ${err instanceof Error ? err.message : String(err)}.`);
   }
-  return { ...(raw as unknown as ModelState), revision: asRevision(raw.revision as number), settings };
+  return { ...read.data, settings };
 }
 
-/** A model as its file holds it: indented JSON and a final newline, as `npm run example` writes it. */
+/**
+ * A model as its file holds it: indented JSON and a final newline, as `npm run
+ * example` writes it. Settings go through the kernel's settings writer, so
+ * add-on pins keep their fields flat and settings from a newer release stay.
+ */
 export function modelFileText(model: ModelState): string {
-  return `${JSON.stringify(model, null, 2)}\n`;
+  return `${JSON.stringify({ ...model, settings: writeModelSettings(model.settings) }, null, 2)}\n`;
 }
 
 /** The model id a new file gets from its name: `small-office.model.json` → `small-office`. */

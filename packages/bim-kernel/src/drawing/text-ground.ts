@@ -16,7 +16,9 @@ function fillLuminance(p: Fill): number {
   const rgb = p.color ? parseHexColor(p.color) : null;
   const grey = fillGrey(p.grey, p.tone);
   // The same scene can print in colour or in monochrome.
-  return Math.min(linearLight(grey), rgb === null ? 1 : relativeLuminance(rgb));
+  const own = Math.min(linearLight(grey), rgb === null ? 1 : relativeLuminance(rgb));
+  // White paper is what shows through at best.
+  return 1 - (p.opacity ?? 1) * (1 - own);
 }
 
 /** Points along a text's middle line, turned with it. */
@@ -36,8 +38,9 @@ export function inkGreyTextOnFills(prims: readonly Primitive[]): Primitive[] {
   const fills = new OutlineGrid<{ outline: readonly Vec2[]; luminance: number }>(10, (outline, at) => pointInPolygon(at, outline));
   const out = prims.slice();
   let darkest = 1;
-  for (let i = 0; i < prims.length; i++) {
-    const p = prims[i]!;
+  let i = -1;
+  for (const p of prims) {
+    i++;
     if (p.kind === "fill") {
       const luminance = fillLuminance(p);
       darkest = Math.min(darkest, luminance);

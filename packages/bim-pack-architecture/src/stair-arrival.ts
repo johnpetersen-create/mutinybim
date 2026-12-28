@@ -23,6 +23,12 @@ export interface StairArrivalResult {
 
 type Span = [number, number];
 
+function at<T>(values: readonly T[], i: number): T {
+  const value = values[i];
+  if (value === undefined) throw new RangeError(`The slab outline has no corner ${i} of ${values.length}.`);
+  return value;
+}
+
 /**
  * Local x runs forward from the exit and y across it. A station has contact
  * if material starts within tolerance and extends forward. It either already
@@ -44,19 +50,26 @@ function contact(flight: StairFlightLayout, slab: Slab, toleranceMm: number) {
   const limit = toleranceMm + EPS_MM;
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
-      const p = ring[i]!, q = ring[(i + 1) % ring.length]!;
+      const p = at(ring, i), q = at(ring, (i + 1) % ring.length);
       const [a, b] = p.x <= q.x ? [p, q] : [q, p];
       // The half-open test excludes a slab that only touches from behind.
       if (b.x <= 0 || a.x > limit) continue;
-      const at = (x: number) => a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x));
-      const from = a.x <= 0 ? at(0) : a.y;
+      const yAt = (x: number) => a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x));
+      const from = a.x <= 0 ? yAt(0) : a.y;
       if (a.x <= 0) crossings.push(from);
-      const to = b.x > limit ? at(limit) : b.y;
+      const to = b.x > limit ? yAt(limit) : b.y;
       spans.push([Math.min(from, to), Math.max(from, to)]);
     }
   }
   crossings.sort((a, b) => a - b);
-  for (let i = 1; i < crossings.length; i += 2) spans.push([crossings[i - 1]!, crossings[i]!]);
+  let entered: number | undefined;
+  for (const y of crossings) {
+    if (entered === undefined) entered = y;
+    else {
+      spans.push([entered, y]);
+      entered = undefined;
+    }
+  }
 
   // Union of the projections, clipped to the exit. Mark the widest gap.
   const half = flight.widthMm / 2;
@@ -88,7 +101,7 @@ function contact(flight: StairFlightLayout, slab: Slab, toleranceMm: number) {
   let gapMm = Infinity;
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+      const a = at(ring, i), b = at(ring, (i + 1) % ring.length);
       if ((a.y > middle) === (b.y > middle)) continue;
       const x = a.x + (b.x - a.x) * ((middle - a.y) / (b.y - a.y));
       if (x > 0) gapMm = Math.min(gapMm, x);
@@ -111,8 +124,8 @@ export function checkStairArrival(elements: Elements, stair: StairRecord, tolera
     return { ...base, status: "unknown", reason: "Cannot resolve the stair levels, run, width or tolerance." };
   }
   // The slab takes the final rise. The last generated tread is one riser below z1.
-  const flight = stairLayout(stair, geometry, level.elevationMm).flights.at(-1)!;
-  if (![flight.end.x, flight.end.y, flight.z1, flight.runMm].every(Number.isFinite)) {
+  const flight = stairLayout(stair, geometry, level.elevationMm).flights.at(-1);
+  if (!flight || ![flight.end.x, flight.end.y, flight.z1, flight.runMm].every(Number.isFinite)) {
     return { ...base, status: "unknown", reason: "Cannot resolve the final flight." };
   }
   const exit = { ...base, point: flight.end, arrivalMm: flight.z1 };

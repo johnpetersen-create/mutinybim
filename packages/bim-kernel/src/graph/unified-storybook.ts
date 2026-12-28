@@ -1,7 +1,6 @@
 import type { ChangeOrder } from "../change-orders/types";
 import { constructionStages } from "../construction/members";
 import { QUESTION_ANSWER_KIND, type QuestionAnswerElement } from "../questions/records";
-import type { Question } from "../questions/types";
 import { elementsOfKind } from "../store";
 import { divergencesIn, submittalsIn } from "../submittals/records";
 import type { BimElement, ModelState } from "../types";
@@ -250,22 +249,20 @@ export function unifiedStorybook(model: ModelState, options: UnifiedStorybookOpt
 
   // 3. Questions / RFIs + fold in `question_answer` outcome links & reliance!
   const answersByQuestion = new Map<string, QuestionAnswerElement[]>();
-  for (const raw of elementsOfKind(model.elements, QUESTION_ANSWER_KIND as BimElement["kind"])) {
-    const qa = raw as unknown as QuestionAnswerElement;
+  for (const qa of elementsOfKind(model.elements, QUESTION_ANSWER_KIND)) {
     if (!qa.answer?.questionId) continue;
     const list = answersByQuestion.get(qa.answer.questionId) ?? [];
     list.push(qa);
     answersByQuestion.set(qa.answer.questionId, list);
   }
-  for (const raw of elementsOfKind(model.elements, "question")) {
-    const q = raw as unknown as Question;
+  for (const q of elementsOfKind(model.elements, "question")) {
     const answers = answersByQuestion.get(q.id) ?? [];
-    const explicitLinks: RecordLink[] = [...linksOfRecord(raw)];
+    const explicitLinks: RecordLink[] = [...linksOfRecord(q)];
     let latestValidity: Validity | undefined;
     let latestAt: string | null = null;
     for (const ans of answers) {
       if (ans.answer.at && (!latestAt || ans.answer.at > latestAt)) latestAt = ans.answer.at;
-      if (ans.answer.reliance) latestValidity = safeValidity(model, ans as unknown as BimElement) ?? latestValidity;
+      if (ans.answer.reliance) latestValidity = safeValidity(model, ans) ?? latestValidity;
       for (const ol of ans.answer.links ?? []) {
         if (ol.kind === "determination") {
           explicitLinks.push({ target: { kind: "determination", id: ol.ref }, relation: "resolves", note: `RFI answer outcome: ${ans.answer.outcome}` });
@@ -283,9 +280,9 @@ export function unifiedStorybook(model: ModelState, options: UnifiedStorybookOpt
       author: q.askedBy ?? q.askOf,
       timestamp: latestAt,
       elementIds: uniqueStrings(q.anchor.elementIds),
-      publicNote: publicNoteOf(raw),
+      publicNote: publicNoteOf(q),
       privateNotes: privateNotesFor(q, readerPartyId, { includeLegacyUnowned: includeLegacy }),
-      evidence: evidenceOfRecord(raw),
+      evidence: evidenceOfRecord(q),
       explicitLinks,
       validity: latestValidity,
     });
@@ -310,18 +307,18 @@ export function unifiedStorybook(model: ModelState, options: UnifiedStorybookOpt
       timestamp: b.review.at ?? null,
       lineageId: b.lineageId,
       elementIds: elIds,
-      publicNote: publicNoteOf(s as unknown as BimElement),
+      publicNote: publicNoteOf(s),
       privateNotes: privateNotesFor(b, readerPartyId, { includeLegacyUnowned: includeLegacy }),
-      evidence: evidenceOfRecord(s as unknown as BimElement),
-      explicitLinks: linksOfRecord(s as unknown as BimElement),
-      validity: b.reliance ? safeValidity(model, s as unknown as BimElement) : undefined,
+      evidence: evidenceOfRecord(s),
+      explicitLinks: linksOfRecord(s),
+      validity: b.reliance ? safeValidity(model, s) : undefined,
     });
   }
 
   // 5. Divergences
   for (const dv of divergencesIn(model.elements)) {
     const b = dv.divergence;
-    const explicitLinks: RecordLink[] = [...linksOfRecord(dv as unknown as BimElement)];
+    const explicitLinks: RecordLink[] = [...linksOfRecord(dv)];
     if (b.approvedProduct.submittalId) {
       explicitLinks.push({
         target: { kind: "submittal", id: b.approvedProduct.submittalId },
@@ -340,11 +337,11 @@ export function unifiedStorybook(model: ModelState, options: UnifiedStorybookOpt
       author: b.approvedBy,
       timestamp: b.at,
       elementIds: uniqueStrings(b.designBasis.elementIds ?? []),
-      publicNote: publicNoteOf(dv as unknown as BimElement),
+      publicNote: publicNoteOf(dv),
       privateNotes: privateNotesFor(b, readerPartyId, { includeLegacyUnowned: includeLegacy }),
-      evidence: evidenceOfRecord(dv as unknown as BimElement),
+      evidence: evidenceOfRecord(dv),
       explicitLinks,
-      validity: b.reliance ? safeValidity(model, dv as unknown as BimElement) : undefined,
+      validity: b.reliance ? safeValidity(model, dv) : undefined,
     });
   }
 

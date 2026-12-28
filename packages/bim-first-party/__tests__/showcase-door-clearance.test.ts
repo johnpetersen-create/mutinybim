@@ -5,12 +5,12 @@
  * entry door is an error, the sink in the interior door's swing a warning, and the pipe above the head and the sink
  * beside the door are clear. The sheet's note says what the check reports; this holds the note to the model.
  */
-import { buildViewScene, componentPlanOutline, executeCommand, validateModel, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { buildViewScene, componentPlanOutline, executeCommand, scheduleV2Paper, validateModel, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, EXTERIOR_DOOR_LANDING_RULE } from "@permitzip/bim-pack-architecture";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
-import { DOOR_CLEARANCE_ENTRY, DOOR_CLEARANCE_IDS, DOOR_CLEARANCE_INTERIOR, DOOR_CLEARANCE_SHEET, DOOR_CLEARANCE_CABINET_TYPE, DOOR_CLEARANCE_SYSTEM, DOOR_CLEARANCE_VIEW } from "../src/seed/showcase-door-clearance";
+import { DOOR_CLEARANCE_ENTRY, DOOR_CLEARANCE_GROUP, DOOR_CLEARANCE_HARDWARE_TYPE, DOOR_CLEARANCE_IDS, DOOR_CLEARANCE_INTERIOR, DOOR_CLEARANCE_SHEET, DOOR_CLEARANCE_CABINET_TYPE, DOOR_CLEARANCE_SYSTEM, DOOR_CLEARANCE_VIEW } from "../src/seed/showcase-door-clearance";
 
 describe("Showcase P-109: pipes and fixtures in front of doors", () => {
   let m: ModelState;
@@ -26,12 +26,23 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
   });
   const on = (id: string) => found.filter((f) => f.elementIds.includes(id));
 
-  it("reports the drain stack in the exterior entry door's landing as an error, citing IRC R311.3", () => {
+  it("keeps the entry door's footing and bars out of every schedule and takeoff", () => {
+    const parts: string[] = [DOOR_CLEARANCE_IDS.footing, ...DOOR_CLEARANCE_IDS.bars];
+    for (const id of parts) expect(m.elements[id]).toMatchObject({ groupId: DOOR_CLEARANCE_GROUP });
+    const listed = Object.values(m.elements).flatMap((v) => {
+      if (v.kind !== "view" || !v.props?.scheduleV2) return [];
+      const paper = JSON.stringify(scheduleV2Paper(m, v.props.scheduleV2));
+      return parts.filter((id) => paper.includes(`"${id}"`)).map((id) => `${v.id}: ${id}`);
+    });
+    expect(listed).toEqual([]);
+  });
+
+  it("reports the drain stack in the exterior entry door's landing as an error, citing the 2021 IBC the Showcase records as its building code", () => {
     const stack = on(DOOR_CLEARANCE_IDS.stack);
     expect(stack).toHaveLength(1);
     expect(stack[0]).toMatchObject({ rule: EXTERIOR_DOOR_LANDING_RULE, severity: "error" });
     expect(stack[0]!.elementIds).toContain(DOOR_CLEARANCE_ENTRY);
-    expect(stack[0]!.message).toMatch(/^Door P109-1 \(exterior\): .* is in its leaf swing and landing below the head \(clear floor: IRC R311\.3\/VRC 36 in\.\)$/);
+    expect(stack[0]!.message).toMatch(/^Door P109-1 \(exterior\): .* is in its leaf swing and landing below the head \(clear floor: 2021 IBC 1010\.1\.5\/VCC 44 in\.\)$/);
     // No hard clash with the door or its wall: the gap this check closes.
     expect(all.filter((f) => f.rule === "clash-hard" && f.elementIds.includes(DOOR_CLEARANCE_IDS.stack))).toEqual([]);
   });
@@ -85,6 +96,34 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
   it("leaves the pipe above the head and the sink beside the door alone", () => {
     expect(on(DOOR_CLEARANCE_IDS.overhead)).toEqual([]);
     expect(on(DOOR_CLEARANCE_IDS.sinkBeside)).toEqual([]);
+  });
+
+  it("leaves the entry door's own frame and levers alone only while the model says they are the door's", () => {
+    // No clash with the wall either: both checks read the same statement.
+    expect(all.filter((f) => f.elementIds.includes(DOOR_CLEARANCE_IDS.hardware))).toEqual([]);
+    const type = m.elements[DOOR_CLEARANCE_HARDWARE_TYPE];
+    if (type?.kind !== "part_type") throw new Error("Missing the P-109 hardware type");
+    // From the inside face of the 6 in. wall: one lever stands wholly on each side of it.
+    const across = type.definition.geometry.flatMap((g) => (g.kind === "box" ? [[Number(g.center[1]) - Number(g.size[1]) / 2, Number(g.center[1]) + Number(g.size[1]) / 2] as const] : []));
+    expect(across.filter(([lo]) => lo >= -0.01)).toHaveLength(1);
+    expect(across.filter(([, hi]) => hi <= -152.39)).toHaveLength(1);
+    const undeclared = { ...m, elements: { ...m.elements, [type.id]: { ...type, definition: { ...type.definition, typeValues: { ...type.definition.typeValues, opening_accessory: false } } } } };
+    const engine = new LintEngine();
+    engine.build(undeclared);
+    const hits = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" }, onlyRules: DOOR_CLEARANCE_RULES }).filter((f) => f.elementIds.includes(DOOR_CLEARANCE_IDS.hardware));
+    expect(hits).toEqual([expect.objectContaining({ rule: EXTERIOR_DOOR_LANDING_RULE, elementIds: expect.arrayContaining([DOOR_CLEARANCE_ENTRY]) })]);
+  });
+
+  it("leaves the footing and bars under the entry door alone, and names a bar that stands up through the floor", () => {
+    const { bars, footing } = DOOR_CLEARANCE_IDS;
+    expect([footing, ...bars].flatMap(on)).toEqual([]);
+    expect(all.filter((f) => f.rule.startsWith("clash") && f.elementIds.some((id) => id === footing || bars.includes(id as never)))).toEqual([]);
+    const bar = m.elements[bars[0]];
+    if (bar?.kind !== "component" || bar.placement?.kind !== "point") throw new Error("Missing a P-109 bar");
+    const engine = new LintEngine();
+    engine.build({ ...m, elements: { ...m.elements, [bar.id]: { ...bar, placement: { ...bar.placement, offsetMm: 150 } } } });
+    const hits = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" }, onlyRules: DOOR_CLEARANCE_RULES }).filter((f) => f.elementIds.includes(bar.id));
+    expect(hits).toEqual([expect.objectContaining({ rule: EXTERIOR_DOOR_LANDING_RULE, message: expect.stringContaining('"Rebar P109-F1-X1" is in its') })]);
   });
 
   it("draws both checked cabinets on the plan and tags them by mark", () => {

@@ -11,7 +11,7 @@ const HOURS: Readonly<Record<string, number>> = { "": 1, h: 1, hr: 1, hrs: 1, ho
 /** The table's own factor for `unit`, never an inherited member ("constructor" is not a unit). */
 function factor(table: Readonly<Record<string, number>>, unit: string | undefined): number | null {
   const key = (unit ?? "").trim().toLowerCase();
-  return Object.hasOwn(table, key) ? table[key]! : null;
+  return Object.hasOwn(table, key) ? (table[key] ?? null) : null;
 }
 
 /** Hours per one of `unit` (none means hours), or null when it isn't a time. */
@@ -74,8 +74,10 @@ export function cellProblem(columns: readonly Column[], rows: readonly (readonly
  */
 export function conversionProblem(columns: readonly Column[], rows: readonly (readonly unknown[])[], key: string, convertIn: (value: number, unit: string | undefined) => number | null, words: string): string | null {
   const ci = columns.findIndex((c) => c.key === key);
-  const unit = ci < 0 ? undefined : columns[ci]!.unit;
-  if (ci < 0 || convertIn(1, unit) === null) return null;
+  const column = columns[ci];
+  if (!column) return null;
+  const { unit } = column;
+  if (convertIn(1, unit) === null) return null;
   const ri = rows.findIndex((r) => {
     const v = r[ci];
     return typeof v === "number" && Number.isFinite(v) && !Number.isFinite(convertIn(v, unit));

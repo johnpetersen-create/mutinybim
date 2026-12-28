@@ -1,7 +1,11 @@
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
+import { seenCut } from "../section-cut";
+import type { DetailLevel } from "../documents";
 import type { Vec2 } from "../types";
-import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { evenOddStrips, meshCutLoops, meshCutSegments, meshIsClosed, triangleSurface, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { pieceEdgeStretches } from "./piece-seams";
+import type { SurfacePiece } from "../materials/surface";
 import type { ElementSolid, Piece } from "./solids";
 
 /**
@@ -26,6 +30,8 @@ export interface ProjPoint {
 }
 
 export interface Projector {
+  /** Minimum visible length in the projection plane, in model millimetres. */
+  readonly minEdgeMm?: number;
   /** Unit vector from the model toward the viewer. */
   readonly toViewer: RunPoint;
   readonly nearMin: number;
@@ -44,12 +50,13 @@ export function planProjector(ceiling: boolean, cutZMm?: number): Projector {
   return { toViewer: p3(0, 0, k), nearMin: -Infinity, nearMax: cutZMm === undefined ? Infinity : k * cutZMm, project: (p) => ({ u: p.x, v: p.y, near: k * p.z }) };
 }
 
-/** Section frame: u along the cut from its start, v elevation, near = minus the distance beyond the cut plane. */
-export function sectionProjector(start: Vec2, end: Vec2, direction: 1 | -1, depthMm: number): Projector {
+/** Section frame: u along the cut from the end at the viewer's left (`seenCut`), v elevation, near = minus the distance beyond the cut plane. */
+export function sectionProjector(from: Vec2, to: Vec2, direction: 1 | -1, depthMm: number): Projector {
+  const { start, end } = seenCut({ start: from, end: to, direction, depthMm });
   const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
   const ax = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
-  // perp(axis) = (-y, x); the section looks along direction * perp.
-  const look = { x: -ax.y * direction, y: ax.x * direction };
+  // The section looks along perp(axis) = (-y, x).
+  const look = { x: -ax.y, y: ax.x };
   return {
     toViewer: p3(-look.x, -look.y, 0),
     nearMin: -depthMm,
@@ -86,7 +93,8 @@ export interface Face {
   readonly maxV: number;
   /** Lambert term toward the viewer-side light, 0..1 (shaded styles). */
   readonly light: number;
-  readonly meanNear: number;
+  /** What the piece it is on says of its surface. Absent: as the whole element. */
+  readonly surface?: SurfacePiece;
 }
 
 export interface ProjEdge {
@@ -96,8 +104,9 @@ export interface ProjEdge {
   readonly piece: number;
   /**
    * Set by projectors that know each edge's faces (3D views). "back": both
-   * faces turn away, so its own closed convex piece hides it entirely.
-   * "front": at least one faces the viewer, so its own piece never hides it.
+   * faces turn away, so its own piece or mesh hides it entirely. "front": at
+   * least one faces the viewer, so its own convex piece never hides it. A
+   * mesh's front edge has neither: its other faces can hide it.
    */
   readonly facing?: "front" | "back";
 }
@@ -262,7 +271,17 @@ export function pieceFaces(piece: Piece): RunPoint[][] {
 }
 
 /** Projected edges shorter than this (drawing frame mm) are dropped. */
-const MIN_EDGE_MM = 3;
+export const MIN_EDGE_MM = 3;
+
+/**
+ * Fine close-ups can resolve strokes smaller than the normal 3 mm cutoff.
+ * Preserve segments as short as a 0.2 mm printed stroke, including fragments
+ * exposed by hidden-line removal. Keep the usual budget at building scales.
+ */
+export function atDrawingScale(projector: Projector, scale: number, detail: DetailLevel): Projector {
+  const minEdgeMm = 0.2 * scale;
+  return detail === "fine" && minEdgeMm > 0 && minEdgeMm < MIN_EDGE_MM ? { ...projector, minEdgeMm } : projector;
+}
 
 /** A face from a projected polygon (turned counter-clockwise); null when it has no area or no plane. */
 function faceOf(owner: string, piece: number, points: readonly ProjPoint[], light: number): Face | null {
@@ -276,15 +295,32 @@ function faceOf(owner: string, piece: number, points: readonly ProjPoint[], ligh
   let minV = Infinity;
   let maxU = -Infinity;
   let maxV = -Infinity;
-  let sumNear = 0;
   for (const q of poly) {
     if (q.u < minU) minU = q.u;
     if (q.u > maxU) maxU = q.u;
     if (q.v < minV) minV = q.v;
     if (q.v > maxV) maxV = q.v;
-    sumNear += q.near;
   }
-  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light, meanNear: sumNear / poly.length };
+  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light };
+}
+
+/** What the near plane cuts of a projected body, as faces on that plane. */
+export function cutShapeFaces({ solid, cuts, cutFills }: ProjectedSolid): Face[] {
+  return [...cuts, ...cutFills].flatMap((shape) => faceOf(solid.owner, -2, shape, 1) ?? []);
+}
+
+/**
+ * What the near plane cuts of a mesh, each separate convex outline whole. The mesh's own cut comes in level strips, and
+ * a small round one's are too thin to point at. Empty where an outline turns in or has another inside it.
+ */
+export function cutOutlineFaces({ solid, cutOutlines }: ProjectedSolid): Face[] {
+  const whole = cutOutlines.map((loop) => {
+    const hull = hullProj([...loop]);
+    return Math.abs(Math.abs(signedArea(hull)) - Math.abs(signedArea(loop))) < 1e-3 * Math.abs(signedArea(hull)) ? faceOf(solid.owner, -2, hull, 1) : null;
+  });
+  const faces = whole.flatMap((face) => face ?? []);
+  const apart = faces.every((f, i) => faces.every((g, j) => i === j || f.minU > g.maxU || g.minU > f.maxU || f.minV > g.maxV || g.minV > f.maxV));
+  return apart && faces.length === cutOutlines.length ? faces : [];
 }
 
 /** A body must reach this far to both sides of the near plane to be cut by it (one that only touches it is not). */
@@ -338,16 +374,18 @@ export function projectSolidFaces(solid: ElementSolid, proj: Projector): Face[] 
   const lo = proj.nearMin;
   const hi = proj.nearMax;
   const cut = Number.isFinite(hi);
-  for (let pi = 0; pi < solid.pieces.length; pi++) {
-    const piece = solid.pieces[pi]!;
+  let pi = -1;
+  for (const piece of solid.pieces) {
+    pi++;
     const n = piece.r0.length;
     if (n < 2 || piece.r1.length !== n) continue;
     const center = centroid([...piece.r0, ...piece.r1]);
     const p0 = piece.r0.map((q) => proj.project(q));
     const p1 = piece.r1.map((q) => proj.project(q));
     const world = pieceFaces(piece);
-    for (let fi = 0; fi < world.length; fi++) {
-      const wf = world[fi]!;
+    let fi = -1;
+    for (const wf of world) {
+      fi++;
       const normal = outwardNormal(wf, center);
       const toward = dot(normal, proj.toViewer);
       if (toward <= 1e-6) continue;
@@ -363,30 +401,21 @@ export function projectSolidFaces(solid: ElementSolid, proj: Projector): Face[] 
       let minV = Infinity;
       let maxU = -Infinity;
       let maxV = -Infinity;
-      let sumNear = 0;
       for (const q of poly) {
         if (q.u < minU) minU = q.u;
         if (q.u > maxU) maxU = q.u;
         if (q.v < minV) minV = q.v;
         if (q.v > maxV) maxV = q.v;
-        sumNear += q.near;
       }
-      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(piece.surface ? { surface: piece.surface } : {}) });
     }
     if (cut) {
       const cap = pieceCutFace(solid.owner, pi, p0, p1, hi);
-      if (cap) faces.push(cap);
+      if (cap) faces.push(piece.surface ? { ...cap, surface: piece.surface } : cap);
     }
   }
   if (solid.mesh) projectMeshFaces(solid.owner, solid.mesh, proj, faces);
   return faces;
-}
-
-/** True when every edge of the mesh joins two triangles: a body with an inside, whose section can be filled. */
-function watertight(mesh: WorldMesh): boolean {
-  if (mesh.closed) return true;
-  for (const e of mesh.edges) if (e.t1 < 0) return false;
-  return mesh.edges.length > 0;
 }
 
 function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces: Face[]): void {
@@ -402,7 +431,11 @@ function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces
     const i0 = mesh.indices[3 * t] ?? 0;
     const i1 = mesh.indices[3 * t + 1] ?? 0;
     const i2 = mesh.indices[3 * t + 2] ?? 0;
-    let poly = clipPoly([projected[i0]!, projected[i1]!, projected[i2]!], lo, hi);
+    const c0 = projected[i0];
+    const c1 = projected[i1];
+    const c2 = projected[i2];
+    if (!c0 || !c1 || !c2) throw new Error("A mesh triangle is missing one of its corners.");
+    let poly = clipPoly([c0, c1, c2], lo, hi);
     if (poly.length < 3) continue;
     const area = signedArea(poly);
     if (Math.abs(area) < 1e-6) continue;
@@ -413,25 +446,24 @@ function projectMeshFaces(owner: string, mesh: WorldMesh, proj: Projector, faces
     let minV = Infinity;
     let maxU = -Infinity;
     let maxV = -Infinity;
-    let sumNear = 0;
     for (const q of poly) {
       if (q.u < minU) minU = q.u;
       if (q.u > maxU) maxU = q.u;
       if (q.v < minV) minV = q.v;
       if (q.v > maxV) maxV = q.v;
-      sumNear += q.near;
     }
-    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+    const surface = triangleSurface(mesh, t);
+    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(surface ? { surface } : {}) });
   }
   // The section of a cut body at the near plane, as convex strips. An open sheet has no inside to fill.
-  if (!Number.isFinite(hi) || !watertight(mesh)) return;
+  if (!Number.isFinite(hi)) return;
   let nearest = -Infinity;
   let farthest = Infinity;
   for (const q of projected) {
     if (q.near > nearest) nearest = q.near;
     if (q.near < farthest) farthest = q.near;
   }
-  if (nearest <= hi + CUT_STRADDLE_MM || farthest >= hi - CUT_STRADDLE_MM) return;
+  if (nearest <= hi + CUT_STRADDLE_MM || farthest >= hi - CUT_STRADDLE_MM || !meshIsClosed(mesh)) return;
   const loops = meshCutLoops(mesh.indices, projected, (q) => hi - q.near, lerp).filter((l) => Math.abs(signedArea(l)) > 1);
   for (const strip of evenOddStrips(loops, (u, v) => ({ u, v, near: hi }))) {
     const cap = faceOf(owner, -2, strip, 1);
@@ -447,6 +479,7 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
   let farthest = Infinity;
   const lo = proj.nearMin;
   const hi = proj.nearMax;
+  const stretches = pieceEdgeStretches(solid);
   solid.pieces.forEach((piece, pi) => {
     const n = piece.r0.length;
     if (n < 2 || piece.r1.length !== n) return;
@@ -472,31 +505,31 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
       let minV = Infinity;
       let maxU = -Infinity;
       let maxV = -Infinity;
-      let sumNear = 0;
       for (const q of poly) {
         minU = Math.min(minU, q.u);
         maxU = Math.max(maxU, q.u);
         minV = Math.min(minV, q.v);
         maxV = Math.max(maxV, q.v);
-        sumNear += q.near;
       }
-      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+      faces.push({ owner: solid.owner, piece: pi, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(piece.surface ? { surface: piece.surface } : {}) });
     });
-    const keep = (a: ProjPoint, b: ProjPoint) => {
-      const c = clipEdge(a, b, lo, hi);
-      // A lengthwise edge seen end-on projects to a point: nothing to draw.
-      if (!c || Math.hypot(c[1].u - c[0].u, c[1].v - c[0].v) < MIN_EDGE_MM) return;
-      edges.push({ a: c[0], b: c[1], owner: solid.owner, piece: pi });
-      nearest = Math.max(nearest, c[0].near, c[1].near);
-      farthest = Math.min(farthest, c[0].near, c[1].near);
+    const keep = (slot: number, a: ProjPoint, b: ProjPoint) => {
+      for (const [t0, t1] of stretches(pi, slot)) {
+        const c = clipEdge(lerp(a, b, t0), lerp(a, b, t1), lo, hi);
+        // A lengthwise edge seen end-on projects to a point: nothing to draw.
+        if (!c || Math.hypot(c[1].u - c[0].u, c[1].v - c[0].v) < (proj.minEdgeMm ?? MIN_EDGE_MM)) continue;
+        edges.push({ a: c[0], b: c[1], owner: solid.owner, piece: pi });
+        nearest = Math.max(nearest, c[0].near, c[1].near);
+        farthest = Math.min(farthest, c[0].near, c[1].near);
+      }
     };
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
-      if (piece.edge0) keep(p0[i] as ProjPoint, p0[j] as ProjPoint);
-      if (piece.edge1) keep(p1[i] as ProjPoint, p1[j] as ProjPoint);
+      if (piece.edge0) keep(i, p0[i] as ProjPoint, p0[j] as ProjPoint);
+      if (piece.edge1) keep(n + i, p1[i] as ProjPoint, p1[j] as ProjPoint);
       // A lengthwise edge of a sampled curve is only a line where the surface turns away (a silhouette).
       const silhouette = facing[i] !== facing[(i - 1 + n) % n];
-      if (!piece.smooth || silhouette) keep(p0[i] as ProjPoint, p1[i] as ProjPoint);
+      if (!piece.smooth || silhouette) keep(2 * n + i, p0[i] as ProjPoint, p1[i] as ProjPoint);
     }
     if (Number.isFinite(hi)) {
       const crossings: ProjPoint[] = [];
@@ -530,97 +563,7 @@ export function projectSolid(solid: ElementSolid, proj: Projector): ProjectedSol
     if (c) centerline.push({ a: c[0], b: c[1], owner: solid.owner, piece: -1 });
     if (Number.isFinite(hi) && (pa.near - hi) * (pb.near - hi) <= 0 && pa.near !== pb.near) centerCuts.push(lerp(pa, pb, (hi - pa.near) / (pb.near - pa.near)));
   }
-  const cleanedEdges = solid.role !== "mep" && !solid.joints && solid.pieces.length > 1 ? removeCoplanarPieceSeams(edges) : edges;
-  return { solid, faces, edges: cleanedEdges, cuts, cutFills, cutOutlines, centerline, centerCuts, nearest, farthest };
-}
-
-/**
- * Remove internal seam edges shared between adjacent coplanar pieces of a single
- * multi-piece building element (e.g. wall piers beside window header & sill blocks)
- * via 1D interval XOR along shared collinear lines at matching depth.
- */
-function removeCoplanarPieceSeams(edges: readonly ProjEdge[]): ProjEdge[] {
-  if (edges.length < 2) return [...edges];
-  interface Group {
-    readonly dirU: number;
-    readonly dirV: number;
-    readonly originU: number;
-    readonly originV: number;
-    readonly items: { readonly edge: ProjEdge; readonly t0: number; readonly t1: number; readonly n0: number; readonly n1: number }[];
-  }
-  const groups = new Map<string, Group>();
-  const passthrough: ProjEdge[] = [];
-  for (const e of edges) {
-    const du = e.b.u - e.a.u;
-    const dv = e.b.v - e.a.v;
-    const len = Math.hypot(du, dv);
-    if (len < 1e-3) continue;
-    let ux = du / len;
-    let uv = dv / len;
-    // Canonicalize line direction into upper half-plane so opposite segments share the exact same bucket.
-    if (ux < -1e-6 || (Math.abs(ux) <= 1e-6 && uv < 0)) {
-      ux = -ux;
-      uv = -uv;
-    }
-    const nx = -uv;
-    const ny = ux;
-    const perp = e.a.u * nx + e.a.v * ny;
-    const nearAvg = (e.a.near + e.b.near) / 2;
-    const nearSlope = (e.b.near - e.a.near) / len;
-    // Only XOR edges lying at constant depth along the view plane (faces parallel to the section/elevation plane).
-    if (Math.abs(nearSlope) > 0.02) {
-      passthrough.push(e);
-      continue;
-    }
-    const angKey = Math.round(Math.atan2(uv, ux) * 200);
-    const perpKey = Math.round(perp / 2);
-    const nearKey = Math.round(nearAvg / 4);
-    const key = `${e.facing ?? "x"}|${angKey}|${perpKey}|${nearKey}`;
-    let g = groups.get(key);
-    if (!g) {
-      g = { dirU: ux, dirV: uv, originU: nx * perp, originV: ny * perp, items: [] };
-      groups.set(key, g);
-    }
-    const ta = e.a.u * ux + e.a.v * uv;
-    const tb = e.b.u * ux + e.b.v * uv;
-    if (ta <= tb) g.items.push({ edge: e, t0: ta, t1: tb, n0: e.a.near, n1: e.b.near });
-    else g.items.push({ edge: e, t0: tb, t1: ta, n0: e.b.near, n1: e.a.near });
-  }
-  const out: ProjEdge[] = [...passthrough];
-  for (const g of groups.values()) {
-    const pieces = new Set(g.items.map((x) => x.edge.piece));
-    if (pieces.size < 2) {
-      for (const x of g.items) out.push(x.edge);
-      continue;
-    }
-    // 1D XOR across piece intervals: even overlap count cancels internal coplanar block seams; odd count keeps true exterior/opening edges.
-    const cuts: number[] = [];
-    for (const x of g.items) cuts.push(x.t0, x.t1);
-    cuts.sort((a, b) => a - b);
-    const uniq: number[] = [];
-    for (const c of cuts) if (uniq.length === 0 || c - (uniq[uniq.length - 1] ?? 0) > 1.0) uniq.push(c);
-    for (let i = 0; i + 1 < uniq.length; i++) {
-      const a = uniq[i] as number;
-      const b = uniq[i + 1] as number;
-      if (b - a < 1.5) continue;
-      const mid = (a + b) / 2;
-      const covering = g.items.filter((x) => x.t0 <= mid && x.t1 >= mid);
-      // Distinct pieces sharing this sub-segment cancel out; odd distinct-piece count survives!
-      const covPieces = new Set(covering.map((x) => x.edge.piece));
-      if (covPieces.size % 2 === 1) {
-        const rep = covering[0]!;
-        const span = Math.max(1e-6, rep.t1 - rep.t0);
-        const nearA = rep.n0 + ((a - rep.t0) / span) * (rep.n1 - rep.n0);
-        const nearB = rep.n0 + ((b - rep.t0) / span) * (rep.n1 - rep.n0);
-        out.push({
-          ...rep.edge,
-          a: { u: g.originU + g.dirU * a, v: g.originV + g.dirV * a, near: nearA },
-          b: { u: g.originU + g.dirU * b, v: g.originV + g.dirV * b, near: nearB },
-        });
-      }
-    }
-  }
-  return out;
+  return { solid, faces, edges, cuts, cutFills, cutOutlines, centerline, centerCuts, nearest, farthest };
 }
 
 /** A triangle mesh's front faces, sharp and silhouette edges, and section cut. */
@@ -650,27 +593,32 @@ function projectMesh(owner: string, mesh: WorldMesh, proj: Projector, faces: Fac
     let minV = Infinity;
     let maxU = -Infinity;
     let maxV = -Infinity;
-    let sumNear = 0;
     for (const q of poly) {
       minU = Math.min(minU, q.u);
       maxU = Math.max(maxU, q.u);
       minV = Math.min(minV, q.v);
       maxV = Math.max(maxV, q.v);
-      sumNear += q.near;
     }
-    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, meanNear: sumNear / poly.length });
+    const surface = triangleSurface(mesh, t);
+    faces.push({ owner, piece: -2, poly, ...plane, minU, minV, maxU, maxV, light: toward, ...(surface ? { surface } : {}) });
   }
   for (const e of mesh.edges) {
     const silhouette = e.t1 >= 0 && facing[e.t0] !== facing[e.t1];
     if (!e.sharp && !silhouette) continue;
     // A crease between two faces both turned away is hidden by the mesh itself; leave it to hidden-line removal.
     const c = clipEdge(projected[e.a] as ProjPoint, projected[e.b] as ProjPoint, lo, hi);
-    if (!c || Math.hypot(c[1].u - c[0].u, c[1].v - c[0].v) < MIN_EDGE_MM) continue;
+    if (!c || Math.hypot(c[1].u - c[0].u, c[1].v - c[0].v) < (proj.minEdgeMm ?? MIN_EDGE_MM)) continue;
     edges.push({ a: c[0], b: c[1], owner, piece: -2 });
     nearest = Math.max(nearest, c[0].near, c[1].near);
     farthest = Math.min(farthest, c[0].near, c[1].near);
   }
-  if (Number.isFinite(hi)) {
+  if (Number.isFinite(hi) && mesh.surface) {
+    for (const [a, b] of meshCutSegments(mesh.indices, projected, (q) => hi - q.near, lerp)) {
+      edges.push({ a, b, owner, piece: -2 });
+      nearest = Math.max(nearest, hi);
+      farthest = Math.min(farthest, hi);
+    }
+  } else if (Number.isFinite(hi)) {
     const loops = meshCutLoops(mesh.indices, projected, (q) => hi - q.near, lerp);
     for (const l of loops) if (Math.abs(signedArea(l)) > 1) cutOutlines.push(l);
     cutFills.push(...evenOddStrips(cutOutlines, (u, v) => ({ u, v, near: hi })));
@@ -683,6 +631,9 @@ const LEAF_FACES = 6;
 /** Numbers per node: its box (u and v), the nearest any of its faces comes, and its first child (inner) or minus its first face slot minus 1 (leaf). */
 const NODE = 7;
 
+/** What the tree reads of a face: its box, its plane and its corners. */
+export type IndexedFace = Pick<Face, "minU" | "minV" | "maxU" | "maxV" | "a" | "b" | "c"> & { readonly poly: readonly { readonly u: number; readonly v: number }[] };
+
 /**
  * Faces in a tree of boxes over (u, v), for the per-edge occluder lookup.
  * Each node also knows how near its faces come, so an edge skips everything
@@ -694,25 +645,64 @@ const NODE = 7;
  * Faces are added first and looked up after; one added between lookups
  * rebuilds the tree at the next one.
  */
-export class FaceIndex {
-  private readonly faces: Face[] = [];
+export class FaceIndex<F extends IndexedFace = Face> {
+  private readonly faces: F[] = [];
   private nodes: Float64Array | null = null;
   private slots = new Uint32Array(0);
+  // Link registrations by slot. The same face object may be added more than once.
+  private behind = new Map<number, number>();
 
-  add(face: Face): void {
+  add(face: F): void {
     // A face with no real extent covers nothing.
     if (!(Number.isFinite(face.minU) && Number.isFinite(face.maxU) && Number.isFinite(face.minV) && Number.isFinite(face.maxV))) return;
     this.faces.push(face);
     this.nodes = null;
   }
 
+  /**
+   * The faces with nothing of the same outline in front of them. A row of like
+   * trusses seen from its end stacks each face behind its twin, and whatever a
+   * face hides, its twin in front hides too: one lookup then reads one face of
+   * each stack, not all of them.
+   */
+  private fronts(): number[] {
+    this.behind = new Map();
+    const stacks = new Map<string, number[]>();
+    for (const id of sharedBoxes(this.faces)) {
+      const f = this.faces[id] as F;
+      let key = "";
+      for (const q of f.poly) key += `${outlineStep(q.u)},${outlineStep(q.v)};`;
+      const stack = stacks.get(key);
+      if (stack) stack.push(id);
+      else stacks.set(key, [id]);
+    }
+    const covered = new Set<number>();
+    for (const stack of stacks.values()) {
+      if (stack.length === 1) continue;
+      stack.sort((x, y) => nearSum(this.faces[y] as F) - nearSum(this.faces[x] as F));
+      let front: number | null = null;
+      for (const f of stack) {
+        if (front !== null && inFront(this.faces[front] as F, this.faces[f] as F)) {
+          this.behind.set(front, f);
+          covered.add(f);
+        }
+        front = f;
+      }
+    }
+    const ids: number[] = [];
+    for (let i = 0; i < this.faces.length; i++) if (!covered.has(i)) ids.push(i);
+    return ids;
+  }
+
   private build(): Float64Array {
-    const n = this.faces.length;
+    const ids = this.fronts();
+    const faces = ids.map((i) => this.faces[i] as F);
+    const n = faces.length;
     const slots = new Uint32Array(n);
     const midU = new Float64Array(n);
     const midV = new Float64Array(n);
     const nearest = new Float64Array(n);
-    this.faces.forEach((f, i) => {
+    faces.forEach((f, i) => {
       slots[i] = i;
       midU[i] = (f.minU + f.maxU) / 2;
       midV[i] = (f.minV + f.maxV) / 2;
@@ -737,7 +727,7 @@ export class FaceIndex {
       let hiV = -Infinity;
       for (let k = from; k < to; k++) {
         const id = slots[k] as number;
-        const f = this.faces[id] as Face;
+        const f = faces[id] as F;
         if (f.minU < minU) minU = f.minU;
         if (f.minV < minV) minV = f.minV;
         if (f.maxU > maxU) maxU = f.maxU;
@@ -770,6 +760,7 @@ export class FaceIndex {
     };
     for (let k = 0; k < NODE; k++) out.push(0);
     fill(0, 0, n);
+    for (let i = 0; i < n; i++) slots[i] = ids[slots[i] as number] as number;
     this.slots = slots;
     return (this.nodes = Float64Array.from(out));
   }
@@ -779,7 +770,7 @@ export class FaceIndex {
    * plane comes nearer than `behind` somewhere on its outline, nearer groups
    * first. Stops when `visit` returns true.
    */
-  along(a: { readonly u: number; readonly v: number }, b: { readonly u: number; readonly v: number }, behind: number, visit: (f: Face) => boolean): void {
+  along(a: { readonly u: number; readonly v: number }, b: { readonly u: number; readonly v: number }, behind: number, visit: (f: F) => boolean, ignore?: (f: F) => boolean): void {
     if (this.faces.length === 0) return;
     const nodes = this.nodes ?? this.build();
     const minU = Math.min(a.u, b.u);
@@ -809,16 +800,68 @@ export class FaceIndex {
       }
       const from = -child - 1;
       for (let k = from; k < from + (nodes[at + 6] as number); k++) {
-        const f = this.faces[this.slots[k] as number] as Face;
+        let id: number | undefined = this.slots[k] as number;
+        const f = this.faces[id] as F;
         if (f.maxU < minU || f.minU > maxU || f.maxV < minV || f.minV > maxV || passes(f.minU, f.minV, f.maxU, f.maxV)) continue;
-        if (visit(f)) return;
+        while (id !== undefined && ignore?.(this.faces[id] as F)) id = this.behind.get(id);
+        if (id !== undefined && visit(this.faces[id] as F)) return;
+      }
+    }
+  }
+
+  /** Calls `visit` with each face whose box overlaps `box` and that comes nearer than `behind`. Stops when `visit` returns true. */
+  over(box: Pick<Face, "minU" | "minV" | "maxU" | "maxV">, behind: number, visit: (f: F) => boolean): void {
+    if (this.faces.length === 0) return;
+    const nodes = this.nodes ?? this.build();
+    const stack = [0];
+    while (stack.length > 0) {
+      const at = (stack.pop() as number) * NODE;
+      if ((nodes[at + 4] as number) <= behind || (nodes[at + 2] as number) <= box.minU || (nodes[at] as number) >= box.maxU || (nodes[at + 3] as number) <= box.minV || (nodes[at + 1] as number) >= box.maxV) continue;
+      const child = nodes[at + 5] as number;
+      if (child >= 0) {
+        stack.push(child, child + 1);
+        continue;
+      }
+      const from = -child - 1;
+      for (let k = from; k < from + (nodes[at + 6] as number); k++) {
+        const first = this.slots[k] as number;
+        const front = this.faces[first] as F;
+        if (front.maxU <= box.minU || front.minU >= box.maxU || front.maxV <= box.minV || front.minV >= box.maxV) continue;
+        // Unlike `along`, this reads a whole stack: its caller asks what lies there, not what hides it.
+        for (let id: number | undefined = first; id !== undefined; id = this.behind.get(id)) if (visit(this.faces[id] as F)) return;
       }
     }
   }
 }
 
+/** Outlines are compared to a millionth of a millimetre: turning a model leaves less noise than that. */
+const outlineStep = (mm: number): number => Math.round(mm * 1e6);
+
+/**
+ * The faces whose box may be another's too: every face of a stack, and a few by chance. Most views stack nothing, so
+ * this counts numbers and leaves writing outlines out to the faces it can't tell apart.
+ */
+function sharedBoxes(faces: readonly IndexedFace[]): number[] {
+  const size = 2 ** Math.ceil(Math.log2(faces.length * 4 + 1));
+  const seen = new Uint8Array(size);
+  const slots = Uint32Array.from(faces, (f) => {
+    let hash = 0;
+    for (const edge of [f.minU, f.minV, f.maxU, f.maxV]) hash = Math.imul(hash ^ outlineStep(edge) ^ Math.floor(outlineStep(edge) / 2 ** 32), 0x9e3779b1);
+    return (hash ^ (hash >>> 15)) & (size - 1);
+  });
+  for (const slot of slots) seen[slot] = Math.min(2, (seen[slot] as number) + 1);
+  const ids: number[] = [];
+  for (let i = 0; i < slots.length; i++) if (seen[slots[i] as number] === 2) ids.push(i);
+  return ids;
+}
+
+const nearAtCorner = (f: IndexedFace, q: IndexedFace["poly"][number]) => f.a * q.u + f.b * q.v + f.c;
+const nearSum = (f: IndexedFace) => f.poly.reduce((sum, q) => sum + nearAtCorner(f, q), 0) / f.poly.length;
+/** `x` is at least as near as `y` over the whole of their shared outline (both are planes, so its corners decide). */
+const inFront = (x: IndexedFace, y: IndexedFace) => y.poly.every((q) => nearAtCorner(x, q) >= nearAtCorner(y, q));
+
 /** Reorder ids[lo..hi] so ids[n] is the one a full sort by `key` puts there, with none greater before it and none less after (Hoare's selection). */
-function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, n: number): void {
+export function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, n: number): void {
   while (lo < hi) {
     const pivot = key[ids[(lo + hi) >> 1] as number] as number;
     let i = lo;
@@ -841,9 +884,13 @@ function selectNth(ids: Uint32Array, key: Float64Array, lo: number, hi: number, 
 }
 
 /** Edges strictly inside a face by this much (drawing frame mm) count as covered; edges on its outline do not. */
-const INSET_MM = 0.5;
+export const INSET_MM = 0.5;
 /** A face must be this much nearer than the edge to hide it. */
 const DEPTH_EPS_MM = 1;
+
+// Many edges clip against the same projected face. Measure only the sides
+// reached, once per immutable projection. A different pose gets a new polygon.
+const sideLengths = new WeakMap<Face["poly"], number[]>();
 
 /**
  * Split an edge into the stretches that show and the stretches nearer faces
@@ -851,7 +898,7 @@ const DEPTH_EPS_MM = 1;
  * the top of its element); it must be linear along the edge. `ignore` skips
  * faces that cannot hide this edge (its own convex piece, for a front edge).
  */
-export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNear?: (t: number) => number, ignore?: (f: Face) => boolean): { visible: Array<[ProjPoint, ProjPoint]>; hidden: Array<[ProjPoint, ProjPoint]> } {
+export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNear?: (t: number) => number, ignore?: (f: Face) => boolean, minEdgeMm = MIN_EDGE_MM): { visible: Array<[ProjPoint, ProjPoint]>; hidden: Array<[ProjPoint, ProjPoint]> } {
   const du = b.u - a.u;
   const dv = b.v - a.v;
   const nearAt = edgeNear ?? ((t: number) => a.near + (b.near - a.near) * t);
@@ -862,7 +909,6 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
   const intervals: Array<[start: number, end: number, insetStart: number, insetEnd: number]> = [];
   // Returns true once a face covers the whole edge: no other face can change the answer.
   index.along(a, b, Math.min(near0, near1), (f) => {
-    if (ignore?.(f)) return false;
     // A face hides a stretch only where its plane is nearer than the edge by DEPTH_EPS. That margin is linear along the edge: not nearer at either end, never nearer.
     const e0 = f.a * a.u + f.b * a.v + f.c - near0 - DEPTH_EPS_MM;
     const e1 = f.a * b.u + f.b * b.v + f.c - near1 - DEPTH_EPS_MM;
@@ -874,12 +920,14 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
     let end = t1;
     let empty = false;
     const poly = f.poly;
+    let lengths = sideLengths.get(poly);
+    if (!lengths) sideLengths.set(poly, (lengths = []));
     for (let i = 0; i < poly.length && !empty; i++) {
       const p = poly[i] as ProjPoint;
       const q = poly[(i + 1) % poly.length] as ProjPoint;
       const eu = q.u - p.u;
       const ev = q.v - p.v;
-      const elen = Math.hypot(eu, ev);
+      const elen = lengths[i] ?? (lengths[i] = Math.hypot(eu, ev));
       if (elen < 1e-9) continue;
       // Inside (left of p→q, counter-clockwise) by INSET: g(t) = g0 + t·gd >= INSET.
       const g0 = (eu * (a.v - p.v) - ev * (a.u - p.u)) / elen - INSET_MM;
@@ -900,9 +948,21 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
       if (t1 - t0 < 1e-9) empty = true;
     }
     if (empty) return false;
-    intervals.push([start, end, t0, t1]);
+    // A bank of sloping faces can cover the same edge many times. Join
+    // consecutive hits before sorting, using the same true coverage as the
+    // final sweep below. Keep the insets at the two outer ends.
+    const last = intervals[intervals.length - 1];
+    if (last && start <= last[1] + 1e-9 && last[0] <= end + 1e-9) {
+      last[0] = Math.min(last[0], start);
+      last[1] = Math.max(last[1], end);
+      last[2] = Math.min(last[2], t0);
+      last[3] = Math.max(last[3], t1);
+      if (last[2] === 0 && last[3] === 1) return true;
+    } else {
+      intervals.push([start, end, t0, t1]);
+    }
     return t0 <= 1e-9 && t1 >= 1 - 1e-9;
-  });
+  }, ignore);
   const visible: Array<[ProjPoint, ProjPoint]> = [];
   const hidden: Array<[ProjPoint, ProjPoint]> = [];
   const at = (t: number): ProjPoint => ({ u: a.u + du * t, v: a.v + dv * t, near: a.near + (b.near - a.near) * t });
@@ -925,7 +985,7 @@ export function splitHidden(a: ProjPoint, b: ProjPoint, index: FaceIndex, edgeNe
       coveredTo = end;
     }
   }
-  const minT = MIN_EDGE_MM / (Math.hypot(du, dv) || 1);
+  const minT = minEdgeMm / (Math.hypot(du, dv) || 1);
   let cursor = 0;
   for (const [s, e] of merged) {
     if (s - cursor > minT) visible.push([at(cursor), at(s)]);

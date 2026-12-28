@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { CONTENT_DIGEST_RE } from "@permitzip/bim-kernel";
 import { authorRefSchema } from "../items/script";
-import { contentHash, isoTime, semver, spdxExpression, text } from "../item-base";
+import { isoTime, semver, spdxExpression, text } from "../item-base";
 
 /**
  * `mutinybim.json`: the manifest of a MutinyBIM package (round 11 X11;
@@ -36,12 +37,20 @@ export const PACKAGE_PATH_PATTERN = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z
 export const PACKAGE_CONTENT_TYPES = ["part_type", "script", "addon"] as const;
 export type PackageContentType = (typeof PACKAGE_CONTENT_TYPES)[number] | (string & {});
 
+/**
+ * A content file's hash: `sha512` (what `mutiny pack build` writes, CNSA
+ * 2.0), `sha384`, or `sha256` (every package made before them). Readers
+ * before this release accept only `sha256`, so a package meant for them is
+ * built with `sha256`.
+ */
+export const packageContentHash = z.string().regex(CONTENT_DIGEST_RE, "sha512:, sha384: or sha256: followed by the hash in lowercase hex");
+
 export const packageContentSchema = z.object({
   type: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/) as z.ZodType<PackageContentType>,
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/),
   path: z.string().max(300).regex(PACKAGE_PATH_PATTERN, "a relative path inside the package"),
-  /** `sha256:` of the file's bytes. */
-  hash: contentHash,
+  /** `sha512:`, `sha384:` or `sha256:` of the file's bytes. */
+  hash: packageContentHash,
 });
 export type PackageContent = z.infer<typeof packageContentSchema>;
 

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { isMaterial, isMesh, isTexture } from "./scene-objects";
+import { placeAsPart, placeInPart, type VisualAssetPlacement } from "./asset-place";
+import { laidAtRealSize } from "./procedural-textures";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
@@ -29,7 +31,12 @@ export interface ProceduralGlbMaterial {
   readonly metallicFactor: number;
   readonly roughnessFactor: number;
   readonly doubleSided?: boolean;
+  /** The material the mesh wears in a Realistic view, by id. Written to the file as `extras.finish`. */
+  readonly finish?: string;
 }
+
+/** The material an asset's mesh asks for by id, or undefined to keep the file's own look. */
+export type FinishById = (materialId: string) => THREE.Material | undefined;
 
 export interface ProceduralGlbMesh {
   readonly name: string;
@@ -38,11 +45,6 @@ export interface ProceduralGlbMesh {
   readonly uvs?: Float32Array;
   readonly indices: Uint32Array;
   readonly material: ProceduralGlbMaterial;
-}
-
-export interface VisualAssetPlacement {
-  readonly position: readonly [number, number, number];
-  readonly yawRad: number;
 }
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
@@ -56,8 +58,6 @@ const GLTF_TARGET_ARRAY_BUFFER = 34962;
 const GLTF_TARGET_ELEMENT_ARRAY_BUFFER = 34963;
 
 const MAX_CACHED_ASSETS = 48;
-const DEG_TO_RAD = Math.PI / 180;
-const MM_TO_M = 0.001;
 
 const SAFE_VISUAL_ASSET_URI_RE =
   /^(?:https:\/\/[^\s]+|\/[^\s]+|data:model\/(?:gltf-binary|gltf\+json);base64,[A-Za-z0-9+/=]+)$/;
@@ -66,6 +66,10 @@ const DATA_GLB_PREFIX = "data:model/gltf-binary;base64,";
 const DATA_GLTF_PREFIX = "data:model/gltf+json;base64,";
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_DECODE = new Int8Array(128).fill(-1);
+for (let i = 0; i < BASE64_ALPHABET.length; i++) {
+  BASE64_DECODE[BASE64_ALPHABET.charCodeAt(i)] = i;
+}
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -103,6 +107,7 @@ interface GltfMaterialJson {
   };
   readonly doubleSided?: boolean;
   readonly alphaMode?: "OPAQUE" | "BLEND";
+  readonly extras?: { readonly finish: string };
 }
 
 interface GltfPrimitiveJson {
@@ -293,6 +298,7 @@ export function buildProceduralGlb(meshes: ReadonlyArray<ProceduralGlbMesh>): Ui
       },
       ...(m.doubleSided ? { doubleSided: true } : {}),
       ...(baseColorFactor[3] < 0.999 ? { alphaMode: "BLEND" as const } : {}),
+      ...(m.finish ? { extras: { finish: m.finish } } : {}),
     };
     materials.push(matJson);
 
@@ -432,8 +438,9 @@ function decodeBase64ToArrayBuffer(base64: string): ArrayBuffer {
   let buffer = 0;
   let bits = 0;
   for (let i = 0; i < clean.length; i++) {
-    const code = BASE64_ALPHABET.indexOf(clean[i] ?? "");
-    if (code < 0) continue;
+    const character = clean.charCodeAt(i);
+    const code = BASE64_DECODE[character];
+    if (code === undefined || code < 0) continue;
     buffer = (buffer << 6) | code;
     bits += 6;
     if (bits >= 8) {
@@ -511,35 +518,73 @@ function disposeSceneResources(scene: THREE.Object3D): void {
   });
 }
 
+/** Each file's shapes laid at real size, by the scale they are drawn at. A shape goes when the file's own does. */
+const laidShapes = new WeakMap<THREE.BufferGeometry, Map<number, THREE.BufferGeometry>>();
+
+function laidShape(geometry: THREE.BufferGeometry, scale: number): THREE.BufferGeometry {
+  let byScale = laidShapes.get(geometry);
+  if (!byScale) {
+    const made = byScale = new Map<number, THREE.BufferGeometry>();
+    laidShapes.set(geometry, made);
+    geometry.addEventListener("dispose", () => {
+      for (const shape of made.values()) shape.dispose();
+      made.clear();
+    });
+  }
+  let shape = byScale.get(scale);
+  if (!shape) byScale.set(scale, shape = laidAtRealSize(geometry, scale));
+  return shape;
+}
+
+type MeshMaterial = THREE.Mesh["material"];
+
+/** What a mesh of a file is drawn with: its own look, the material it names, or one for the whole part. */
+function dressed({ geometry, material }: THREE.Mesh, scale: number, override?: THREE.Material, finishById?: FinishById): [THREE.BufferGeometry, MeshMaterial] {
+  if (override) return [geometry, override];
+  const id: unknown = isMaterial(material) ? material.userData.finish : undefined;
+  const finish = typeof id === "string" ? finishById?.(id) : undefined;
+  return finish ? [laidShape(geometry, scale), finish] : [geometry, material];
+}
+
+/** One mesh of a file, for whoever draws many copies of it at once. */
+export interface FileMesh {
+  readonly triangles: number;
+  /** Where it is in the file. */
+  readonly place: THREE.Matrix4;
+  /** Its shape and material on a part that is drawn at `scale`. The first time at a scale costs its triangles. */
+  look(scale: number, override?: THREE.Material, finishById?: FinishById): [THREE.BufferGeometry, MeshMaterial];
+}
+
+/** The meshes of a file. Null for one that moves its own shape, which copies can't share. */
+export function meshesOfFile(scene: THREE.Group): FileMesh[] | null {
+  scene.updateMatrixWorld(true);
+  const meshes: FileMesh[] = [];
+  let bends = false;
+  scene.traverse((mesh) => {
+    if (!isMesh(mesh)) return;
+    if ("isSkinnedMesh" in mesh || "isInstancedMesh" in mesh || mesh.morphTargetInfluences?.length) bends = true;
+    const { geometry } = mesh;
+    meshes.push({
+      triangles: Math.floor((geometry.index ?? geometry.getAttribute("position")).count / 3), place: mesh.matrixWorld.clone(),
+      look: (scale, override, finishById) => dressed(mesh, scale, override, finishById),
+    });
+  });
+  return bends ? null : meshes;
+}
+
 function attachClonedAsset(
   holder: THREE.Group,
   prototypeScene: THREE.Group,
   elementId: string,
   asset: PartVisualAsset,
   overrideMaterial?: THREE.Material,
+  finishById?: FinishById,
 ): void {
   const inner = new THREE.Group();
   inner.name = "visual-asset-frame";
   inner.userData.elementId = elementId;
 
-  if (asset.offsetMm) {
-    inner.position.set(
-      asset.offsetMm[0] * MM_TO_M,
-      asset.offsetMm[2] * MM_TO_M,
-      -asset.offsetMm[1] * MM_TO_M,
-    );
-  }
-  if (asset.rotationDeg) {
-    inner.rotation.set(
-      asset.rotationDeg[0] * DEG_TO_RAD,
-      asset.rotationDeg[1] * DEG_TO_RAD,
-      asset.rotationDeg[2] * DEG_TO_RAD,
-    );
-  }
-  const scale = asset.scale ?? 1;
-  if (Number.isFinite(scale) && scale > 0) {
-    inner.scale.setScalar(scale);
-  }
+  placeInPart(inner, asset);
 
   const clone = prototypeScene.clone(true);
   clone.traverse((obj) => {
@@ -547,9 +592,7 @@ function attachClonedAsset(
     if (isMesh(obj)) {
       obj.castShadow = true;
       obj.receiveShadow = true;
-      if (overrideMaterial) {
-        obj.material = overrideMaterial;
-      }
+      [obj.geometry, obj.material] = dressed(obj, inner.scale.x, overrideMaterial, finishById);
     }
   });
 
@@ -643,11 +686,11 @@ export class VisualAssetManager {
     placement: VisualAssetPlacement,
     onLoaded?: () => void,
     overrideMaterial?: THREE.Material,
+    finishById?: FinishById,
   ): THREE.Group {
     const holder = new THREE.Group();
     holder.name = `visual-asset:${elementId}`;
-    holder.position.set(placement.position[0], placement.position[1], placement.position[2]);
-    holder.rotation.set(0, placement.yawRad, 0);
+    placeAsPart(holder, placement);
     holder.userData.elementId = elementId;
     root.add(holder);
 
@@ -657,18 +700,25 @@ export class VisualAssetManager {
 
     const cached = this.getCached(asset.uri);
     if (cached) {
-      attachClonedAsset(holder, cached, elementId, asset, overrideMaterial);
+      attachClonedAsset(holder, cached, elementId, asset, overrideMaterial, finishById);
       onLoaded?.();
       return holder;
     }
 
     void this.loadAssetScene(asset.uri).then((scene) => {
       if (this.disposed || !scene || holder.parent === null) return;
-      attachClonedAsset(holder, scene, elementId, asset, overrideMaterial);
+      attachClonedAsset(holder, scene, elementId, asset, overrideMaterial, finishById);
       onLoaded?.();
     });
 
     return holder;
+  }
+
+  /** The file at `uri`, loaded once however often it is asked for. Null when it can't be had. */
+  file(uri: string): Promise<THREE.Group | null> {
+    if (this.disposed || !SAFE_VISUAL_ASSET_URI_RE.test(uri)) return Promise.resolve(null);
+    const cached = this.getCached(uri);
+    return cached ? Promise.resolve(cached) : this.loadAssetScene(uri);
   }
 
   /** Dispose all cached prototype scenes, decoder pools, and their GPU geometries, materials, and textures. */

@@ -44,6 +44,10 @@ export default defineScript({
   reads: { levels: true, kinds: ["part", "view", "view_template", "sheet", "viewport", "drawing_item", "run_segment", "mep_system"] },
   parameters: {},
   run(ctx) {
+    const evidenceIds = ["w-l1-core", "grid-a"] as const;
+    ctx.export({ target: "ifc", scope: { kind: "model" }, label: "Record evidence", recordEvidenceIds: evidenceIds });
+    // @ts-expect-error The writer takes exact record IDs, not numeric positions.
+    ctx.export({ target: "ifc", scope: { kind: "model" }, label: "Invalid evidence", recordEvidenceIds: [1] });
     const map: FundingMap = { ...fundingMap, classificationSystem: "firm:uniformat_ii" };
     const funding = cost.reviewFunding(ctx, estimate, { map, digest: cost.fundingMapDigest(map) }, budget);
     const fundingRows = funding.rows.map(row => ({
@@ -126,8 +130,17 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StructuralSimpleBeamInput", "Same<Parameters<typeof K.structural.simpleBeamFromCriteria>[1], R.StructuralSimpleBeamFromCriteriaInput>"],
   // The nested calculation uses the same public RunResult as ctx.calc.
   ["StructuralSimpleBeamResult", 'Same<Omit<K.StructuralSimpleBeamFromCriteriaResult, "calculation">, Omit<R.StructuralSimpleBeamFromCriteriaResult, "calculation">>'],
+  // What a script draws and moves a character with.
+  ["PartAvatarSpec", "Same<K.PartAvatarSpec, NonNullable<Parameters<R.PartBuilder[\"avatar\"]>[0]>>"],
+  ["PartSkinSpec", "Same<K.PartSkinSpec, Parameters<R.PartBuilder[\"skin\"]>[0]>"],
+  ["skin", "Same<Parameters<K.PartBuilder[\"skin\"]>[0], Parameters<R.PartBuilder[\"skin\"]>[0]>"],
+  ["PartSkinPatch", "Same<K.PartSkinPatch, Parameters<R.PartBuilder[\"skin\"]>[0][\"patches\"][number]>"],
+  ["skinRing", "Same<Parameters<typeof K.parts.skinRing>[1], Parameters<typeof R.parts.skinRing>[1]>"],
+  ["mirrorSkin", "Same<Parameters<typeof K.parts.mirrorSkin>[1], Parameters<typeof R.parts.mirrorSkin>[1]>"],
   ["ComponentRatingReview", "Same<K.ComponentRatingReview, ReturnType<typeof R.documents.reviewComponentRatings>>"],
   ["WallGapEnd", "Same<K.WallGapEnd, G.WallGapEnd>"],
+  ["AreaAllowance", "Same<K.AreaAllowance, R.AreaAllowance>"],
+  ["HandoffAreaBasis", "Same<K.HandoffAreaBasis, G.HandoffAreaBasis>"],
   ["RunAngleConstraintsInput", "Same<K.RunAngleConstraintsInput, G.RunAngleConstraintsInput>"],
   ["LegalRunAngles", "Same<K.LegalRunAngles, G.LegalRunAngles>"],
   ["ViewTemplateSummary", "Same<K.ViewTemplateSummary, R.ViewTemplateSummary>"],
@@ -141,6 +154,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["LinkedDetailRef", "Same<K.LinkedDetailRef, G.LinkedDetailRef>"],
   ["LinkedDetailElementRef", "Same<K.LinkedDetailElementRef, G.LinkedDetailElementRef>"],
   ["SheetLayoutInspection", "Same<K.SheetLayoutInspection, R.SheetLayoutInspection>"],
+  ["ScriptExportEvidence", 'Same<Pick<K.ScriptExportRequest, "recordEvidenceIds">, Pick<R.ScriptExportRequest, "recordEvidenceIds">>'],
+  ["ExportModelSpec", "Same<K.ExportModelSpec, NonNullable<Parameters<typeof R.documents.exportModel>[1]>>"],
   ["SheetLayoutItemBox", "Same<K.SheetLayoutItemBox, R.SheetLayoutItemBox>"],
   ["InsertDisconnectSpec", "Same<K.InsertDisconnectSpec, R.InsertDisconnectSpec>"],
   ["InsertDisconnectResult", "Same<K.InsertDisconnectResult, R.InsertDisconnectResult>"],
@@ -221,7 +236,8 @@ import type * as U from "@permitzip/bim-units";
 type Unbrand<T> = T extends G.ElementId ? string
   : T extends string | number | boolean | bigint | symbol | null | undefined ? T
   : T extends U.Measure ? K.Measure
-  : T extends readonly (infer E)[] ? readonly Unbrand<E>[]
+  // Mapped, so a point stays three numbers rather than a list of them.
+  : T extends readonly unknown[] ? { readonly [P in keyof T]: Unbrand<T[P]> }
   : T extends object ? { [P in keyof T]: Unbrand<T[P]> }
   : T;
 type RequiredKeys<T> = { [P in keyof T]-?: {} extends Pick<T, P> ? never : P }[keyof T];

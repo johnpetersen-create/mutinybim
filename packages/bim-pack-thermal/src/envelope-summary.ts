@@ -4,6 +4,7 @@ import {
   ancestorsOf,
   describePlanOrientation,
   elementsOfKind,
+  isUnfilledOpening,
   materialIn,
   paperSizeText,
   parseThermalTextValue,
@@ -38,6 +39,7 @@ import {
   EPJSON_VERSION,
   R_AIR_FILMS_SI,
   compileModelToEpJson,
+  energyPlusDefaultNotes,
   resolveSpaceInternalLoads,
   type BuildingTerrain,
   type EpJsonCompileCounts,
@@ -59,7 +61,7 @@ import {
   type IeccRoofClass,
   type IeccWallClass,
 } from "./code-limits";
-import { glazedWallFenestration } from "./epjson/glazed-wall";
+import { glazedWallFenestration, storefrontFenestration, unfilledOpeningWarnings, type GlazedWallFenestration } from "./epjson/glazed-wall";
 import { personSensibleW, type ResolvedRoomGainInputs } from "./gain-inputs";
 import type { RoomUseMatch } from "./internal-loads";
 import { roomGainHours, roomGainSchedulesByKind, type RoomGainHours } from "./gain-schedules";
@@ -111,6 +113,8 @@ export interface Ashrae901ClimateLimits {
   readonly maxWwrPct: number;
 }
 
+const ZONE_4A_LIMITS: Ashrae901ClimateLimits = { climateZone: "4A", extWallMaxUIp: 0.064, roofMaxUIp: 0.032, slabMaxUIp: 0.080, windowMaxUIp: 0.36, windowMaxShgc: 0.36, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.63, maxWwrPct: 40 };
+
 /**
  * ASHRAE 90.1-2019 §5.5 Nonresidential Prescriptive Envelope Limits by Climate Zone.
  * Used for mechanical load schedule compliance indicators alongside EnergyPlus inputs.
@@ -125,7 +129,7 @@ const ASHRAE_90_1_LIMITS_BY_ZONE: Readonly<Record<string, Ashrae901ClimateLimits
   "3A": { climateZone: "3A", extWallMaxUIp: 0.077, roofMaxUIp: 0.039, slabMaxUIp: 0.130, windowMaxUIp: 0.42, windowMaxShgc: 0.25, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.68, maxWwrPct: 40 },
   "3B": { climateZone: "3B", extWallMaxUIp: 0.077, roofMaxUIp: 0.039, slabMaxUIp: 0.130, windowMaxUIp: 0.42, windowMaxShgc: 0.25, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.68, maxWwrPct: 40 },
   "3C": { climateZone: "3C", extWallMaxUIp: 0.077, roofMaxUIp: 0.039, slabMaxUIp: 0.130, windowMaxUIp: 0.42, windowMaxShgc: 0.25, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.68, maxWwrPct: 40 },
-  "4A": { climateZone: "4A", extWallMaxUIp: 0.064, roofMaxUIp: 0.032, slabMaxUIp: 0.080, windowMaxUIp: 0.36, windowMaxShgc: 0.36, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.63, maxWwrPct: 40 },
+  "4A": ZONE_4A_LIMITS,
   "4B": { climateZone: "4B", extWallMaxUIp: 0.064, roofMaxUIp: 0.032, slabMaxUIp: 0.080, windowMaxUIp: 0.36, windowMaxShgc: 0.36, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.63, maxWwrPct: 40 },
   "4C": { climateZone: "4C", extWallMaxUIp: 0.064, roofMaxUIp: 0.032, slabMaxUIp: 0.080, windowMaxUIp: 0.36, windowMaxShgc: 0.36, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.63, maxWwrPct: 40 },
   "5A": { climateZone: "5A", extWallMaxUIp: 0.055, roofMaxUIp: 0.032, slabMaxUIp: 0.075, windowMaxUIp: 0.36, windowMaxShgc: 0.38, doorMaxUIp: 0.37, entranceDoorMaxUIp: 0.63, maxWwrPct: 40 },
@@ -153,7 +157,7 @@ function ashrae901ZoneKey(rawZone: string): string | null {
  */
 export function ashrae901LimitsForClimateZone(rawZone?: string): Ashrae901ClimateLimits {
   const key = rawZone ? ashrae901ZoneKey(rawZone) : null;
-  return ASHRAE_90_1_LIMITS_BY_ZONE[key ?? "4A"]!;
+  return (key ? ASHRAE_90_1_LIMITS_BY_ZONE[key] : undefined) ?? ZONE_4A_LIMITS;
 }
 
 export interface EnvelopeAssemblySummaryRow {
@@ -297,6 +301,8 @@ export interface SpaceLoadAssumptionRow {
   readonly occupants: number;
   readonly ft2PerPerson: number;
   readonly occupantSource: LoadAssumptionSource;
+  /** Set when the room has no design count: why, and what is counted instead. */
+  readonly occupantNote?: string;
   readonly lpdWPerFt2: number;
   readonly lightingW: number;
   readonly lightingSource: LoadAssumptionSource;
@@ -399,6 +405,10 @@ export interface ThermalEnvelopeAndAssumptionsReport {
   readonly spaceAssumptions: readonly SpaceLoadAssumptionRow[];
   readonly simulationBasis: ThermalSimulationBasisSummary;
   readonly warnings: readonly string[];
+  /** The warnings that name an opening to outdoors with nothing in it, for the spaces this report covers. */
+  readonly unfilledOpenings: readonly string[];
+  /** The EnergyPlus compiler's notes on default constructions and door and window values, for the spaces this report covers. At most one line per reason. */
+  readonly compilerNotes: readonly string[];
   readonly compiled: EpJsonCompileResult;
 }
 
@@ -501,6 +511,7 @@ function resolveAssemblyLabel(model: ModelState, sourceElementId: ElementId | un
   if (!el) return fallback;
   const typeId = "typeId" in el && typeof el.typeId === "string" ? el.typeId : undefined;
   const typeEl = typeId ? model.elements[typeId] : undefined;
+  if (typeEl?.kind === "part_type") return typeEl.definition.typeName.trim() || fallback;
   if (typeEl && "name" in typeEl && typeof typeEl.name === "string" && typeEl.name.trim().length > 0) {
     return typeEl.name.trim();
   }
@@ -708,6 +719,10 @@ function evaluateCodeCompliance(
   return { limitLabel: "—", compliance: "N/A" };
 }
 
+function glassSource(glass: GlazedWallFenestration): EnvelopeThermalSource {
+  return glass.uSource === "authored" || glass.shgcSource === "authored" ? "Authored" : "ASHRAE Default";
+}
+
 function resolveSubSurfaceThermalMetrics(
   sub: AnalyticalSubSurface,
   model: ModelState,
@@ -719,6 +734,17 @@ function resolveSubSurfaceThermalMetrics(
   readonly source: EnvelopeThermalSource;
   readonly isGlazedDoor: boolean;
 } {
+  const storefront = storefrontFenestration(model, sub);
+  if (storefront) {
+    return {
+      uSi: storefront.uSi,
+      rSi: 1 / storefront.uSi,
+      shgc: storefront.shgc,
+      visibleTransmittance: storefront.visibleTransmittance,
+      source: glassSource(storefront),
+      isGlazedDoor: false,
+    };
+  }
   const el = model.elements[sub.elementId];
   const typeEl = el && "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
   const elVals = el && "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
@@ -726,26 +752,28 @@ function resolveSubSurfaceThermalMetrics(
 
   const rawU = elVals?.["architecture.thermal_transmittance"] ?? typeVals?.["architecture.thermal_transmittance"] ?? sub.uValue?.parsedNumericSi;
   const rawShgc = elVals?.["architecture.shgc"] ?? typeVals?.["architecture.shgc"] ?? sub.shgc?.parsedNumericSi;
-  const uParsed = parseThermalTextValue(rawU, "u_value");
-  const shgcParsed = parseThermalTextValue(rawShgc, "shgc");
+  const parsedU = parseThermalTextValue(rawU, "u_value").parsedNumericSi;
+  const parsedShgc = parseThermalTextValue(rawShgc, "shgc").parsedNumericSi;
 
-  const hasAuthoredU = uParsed.parsedNumericSi !== undefined && uParsed.parsedNumericSi > 0;
-  const hasAuthoredShgc = shgcParsed.parsedNumericSi !== undefined && shgcParsed.parsedNumericSi > 0 && shgcParsed.parsedNumericSi < 1;
+  const authoredU = parsedU !== undefined && parsedU > 0 ? parsedU : undefined;
+  const authoredShgc = parsedShgc !== undefined && parsedShgc > 0 && parsedShgc < 1 ? parsedShgc : undefined;
+  const hasAuthoredU = authoredU !== undefined;
+  const hasAuthoredShgc = authoredShgc !== undefined;
 
   if (sub.openingType === "door") {
-    const uSi = hasAuthoredU ? uParsed.parsedNumericSi! : DEFAULT_DOOR_U_SI;
+    const uSi = authoredU ?? DEFAULT_DOOR_U_SI;
     const isGlazedDoor = hasAuthoredShgc;
     return {
       uSi,
       rSi: 1 / uSi,
-      ...(hasAuthoredShgc ? { shgc: shgcParsed.parsedNumericSi! } : {}),
+      ...(hasAuthoredShgc ? { shgc: authoredShgc } : {}),
       source: hasAuthoredU ? "Authored" : "ASHRAE Default",
       isGlazedDoor,
     };
   }
 
-  const uSi = hasAuthoredU ? uParsed.parsedNumericSi! : DEFAULT_WINDOW_U_SI;
-  const shgc = hasAuthoredShgc ? shgcParsed.parsedNumericSi! : DEFAULT_WINDOW_SHGC;
+  const uSi = authoredU ?? DEFAULT_WINDOW_U_SI;
+  const shgc = authoredShgc ?? DEFAULT_WINDOW_SHGC;
   const visibleTransmittance = Math.min(0.85, Math.max(0.2, shgc * 1.45));
   return {
     uSi,
@@ -941,8 +969,9 @@ export function extractThermalEnvelopeAndAssumptions(
   const defaultCoolingSetpointC = opts.coolingSetpointC ?? DEFAULT_COOLING_SETPOINT_C;
   const defaultHeatingSetpointC = opts.heatingSetpointC ?? DEFAULT_HEATING_SETPOINT_C;
 
-  const filteredSpaces = opts.spaceIds
-    ? compiled.boundaries.spaces.filter((sp) => opts.spaceIds!.has(sp.spaceId))
+  const { spaceIds } = opts;
+  const filteredSpaces = spaceIds
+    ? compiled.boundaries.spaces.filter((sp) => spaceIds.has(sp.spaceId))
     : compiled.boundaries.spaces;
 
   interface AssemblyAcc {
@@ -984,6 +1013,11 @@ export function extractThermalEnvelopeAndAssumptions(
   for (const ori of ORIENTATION_ORDER) {
     orientAcc.set(ori, { grossM2: 0, glazingM2: 0, doorM2: 0, netOpaqueM2: 0, sumNx: 0, sumNy: 0 });
   }
+  const orientationTotals = (ori: CardinalOrientation) => {
+    const bucket = orientAcc.get(ori);
+    if (!bucket) throw new Error(`The envelope summary has no totals for orientation "${ori}".`);
+    return bucket;
+  };
 
   const sourcePriority: Record<EnvelopeThermalSource, number> = {
     "Layer Set": 3,
@@ -1018,6 +1052,8 @@ export function extractThermalEnvelopeAndAssumptions(
     /** What counts toward the IECC mass-assembly test (`massClassOf`). */
     massClass?: { readonly kgPerM2: number; readonly heatCapacityJPerM2K: number };
     isGlazedDoor: boolean;
+    /** False for the second and later pieces of one storefront's glass. */
+    counted?: boolean;
   }): void {
     const key = `${sample.category}::${sample.assemblyName}::${sample.metricAssemblyName ?? ""}::${sample.epConstructionName}`;
     let acc = assemblyMap.get(key);
@@ -1052,7 +1088,7 @@ export function extractThermalEnvelopeAndAssumptions(
       };
       assemblyMap.set(key, acc);
     }
-    acc.count += 1;
+    if (sample.counted !== false) acc.count += 1;
     acc.orientations.add(sample.orientation);
     if (sample.bearing) {
       acc.planCardinals.add(sample.bearing.planCardinal);
@@ -1089,6 +1125,8 @@ export function extractThermalEnvelopeAndAssumptions(
 
   let grossExteriorWallM2 = 0;
   let glazingM2 = 0;
+  /** Part of `glazingM2`, but not of the window-to-wall ratio. */
+  let skylightM2 = 0;
   let exteriorDoorM2 = 0;
   let netOpaqueWallM2 = 0;
   let roofM2 = 0;
@@ -1132,7 +1170,8 @@ export function extractThermalEnvelopeAndAssumptions(
       let subDoorM2 = 0;
       if (s.adjacency.kind === "outside") {
         for (const sub of s.subSurfaces) {
-          if (sub.grossAreaM2 < 1e-4) continue;
+          // A hole with nothing in it is no window: it stays in the wall's net area, and a warning names it.
+          if (sub.grossAreaM2 < 1e-4 || isUnfilledOpening(sub)) continue;
           const subMetrics = resolveSubSurfaceThermalMetrics(sub, model);
           const subEpConst = compiled.subSurfaceConstructionNames.get(sub.id) ?? (sub.openingType === "door" ? "Const_Door_Default" : "Const_Window_Default");
           const subCat: EnvelopeCategory =
@@ -1141,8 +1180,8 @@ export function extractThermalEnvelopeAndAssumptions(
               : cat === "Roof"
                 ? "Skylight"
                 : "Window / Glazing";
-          const subAssemblyName = resolveAssemblyLabel(model, sub.elementId, subCat);
-          const metricName = resolveAssemblyLabel(model, sub.elementId, subCat, true);
+          const subAssemblyName = resolveAssemblyLabel(model, sub.elementId, sub.glazedWall ? "Storefront" : subCat);
+          const metricName = resolveAssemblyLabel(model, sub.elementId, sub.glazedWall ? "Storefront" : subCat, true);
 
           addAssemblySample({
             category: subCat,
@@ -1161,6 +1200,7 @@ export function extractThermalEnvelopeAndAssumptions(
             thermalMassMode: subMetrics.source === "ASHRAE Default" ? "default" : "no_mass",
             heatCapacityJPerM2K: 0,
             isGlazedDoor: subMetrics.isGlazedDoor,
+            ...(sub.part ? { counted: false } : {}),
           });
 
           if (sub.openingType === "door") {
@@ -1169,6 +1209,7 @@ export function extractThermalEnvelopeAndAssumptions(
           } else {
             subWindowM2 += sub.grossAreaM2;
             glazingM2 += sub.grossAreaM2;
+            if (subCat === "Skylight") skylightM2 += sub.grossAreaM2;
             glazingUaWPerK += subMetrics.uSi * sub.grossAreaM2;
             glazingShgcArea += (subMetrics.shgc ?? DEFAULT_WINDOW_SHGC) * sub.grossAreaM2;
           }
@@ -1177,16 +1218,15 @@ export function extractThermalEnvelopeAndAssumptions(
       }
 
       const subTotalM2 = subWindowM2 + subDoorM2;
-      const netM2 = Math.max(0, s.grossAreaM2 - subTotalM2);
-
       // A glass wall (curtain-wall function, glazing material or layer set, or an SHGC on the
       // wall) is vertical fenestration: its own row with the glazing's U and SHGC, counted in WWR.
       const isCurtainWall = cat === "Exterior Wall" && s.glazedWall !== undefined;
+      const netM2 = isCurtainWall ? s.netAreaM2 : Math.max(0, s.grossAreaM2 - subTotalM2);
       const glass = isCurtainWall ? glazedWallFenestration(model, s) : undefined;
       const effectiveWallShgc = glass?.shgc;
       const rowCategory: EnvelopeCategory = isCurtainWall ? "Window / Glazing" : cat;
       const wallU = glass ? glass.uSi : metrics.uSi;
-      const wallSource: EnvelopeThermalSource = glass ? (glass.uSource === "authored" || glass.shgcSource === "authored" ? "Authored" : "ASHRAE Default") : metrics.source;
+      const wallSource: EnvelopeThermalSource = glass ? glassSource(glass) : metrics.source;
       const glassConst = isCurtainWall ? compiled.subSurfaceConstructionNames.get(`${s.id}:glazing`) : undefined;
 
       addAssemblySample({
@@ -1234,7 +1274,7 @@ export function extractThermalEnvelopeAndAssumptions(
         thermalSource: wallSource,
       });
 
-      const oriBucket = orientAcc.get(ori)!;
+      const oriBucket = orientationTotals(ori);
       oriBucket.grossM2 += s.grossAreaM2;
       oriBucket.glazingM2 += subWindowM2 + (isCurtainWall ? netM2 : 0);
       oriBucket.doorM2 += subDoorM2;
@@ -1292,6 +1332,7 @@ export function extractThermalEnvelopeAndAssumptions(
         occupants: reportValue(loads.occupants, 1),
         ft2PerPerson: loads.occupants > 0 ? reportValue(areaFt2 / loads.occupants, 0) : 0,
         occupantSource: loads.sources.occupants,
+        ...(loads.occupantsNote ? { occupantNote: loads.occupantsNote } : {}),
         lpdWPerFt2: reportValue(lpdWPerFt2, 2),
         lightingW: reportValue(loads.lightingW, 0),
         lightingSource: loads.sources.lighting,
@@ -1400,7 +1441,7 @@ export function extractThermalEnvelopeAndAssumptions(
     });
 
   const byOrientation: OrientationExposureRow[] = ORIENTATION_ORDER.map((ori) => {
-    const b = orientAcc.get(ori)!;
+    const b = orientationTotals(ori);
     const isWall = ori === "North" || ori === "East" || ori === "South" || ori === "West";
     const nominalPlanAz = CARDINAL_TO_NOMINAL_PLAN_AZ[ori];
     let bearing: OrientationBearing | undefined;
@@ -1431,7 +1472,7 @@ export function extractThermalEnvelopeAndAssumptions(
     };
   });
 
-  const overallWwrPct = grossExteriorWallM2 > 1e-4 ? roundN((glazingM2 / grossExteriorWallM2) * 100, 1) : 0;
+  const overallWwrPct = grossExteriorWallM2 > 1e-4 ? roundN(((glazingM2 - skylightM2) / grossExteriorWallM2) * 100, 1) : 0;
   const avgWallUSi = netOpaqueWallM2 > 1e-4 ? wallUaWPerK / netOpaqueWallM2 : 0;
   const avgRoofUSi = roofM2 > 1e-4 ? roofUaWPerK / roofM2 : 0;
   const avgGlazingUSi = glazingM2 > 1e-4 ? glazingUaWPerK / glazingM2 : 0;
@@ -1518,6 +1559,8 @@ export function extractThermalEnvelopeAndAssumptions(
     spaceAssumptions,
     simulationBasis,
     warnings: [...new Set([...reportWarnings, ...compiled.warnings])],
+    unfilledOpenings: unfilledOpeningWarnings(model, filteredSpaces),
+    compilerNotes: energyPlusDefaultNotes(compiled, spaceIds),
     compiled,
   };
 }

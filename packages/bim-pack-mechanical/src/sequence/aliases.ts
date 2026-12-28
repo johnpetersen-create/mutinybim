@@ -72,6 +72,7 @@ export const SETTINGS = {
   co2rel: setting("space.co2_release", "CO2 release", "CO2-REL", "ppm"),
   boost: setting("outdoor.co2_airflow", "Outdoor airflow on CO2", "OA-CO2", "CFM"),
   ehi: setting("economizer.high_limit", "Economizer high limit", "ECON-HI", "°F"),
+  ehh: setting("economizer.high_limit_enthalpy", "Economizer high limit, outdoor enthalpy", "ECON-HH", "Btu/lb"),
   edly: setting("economizer.compressor_delay", "Free cooling before compressors", "ECON-T", "s"),
   rhsp: setting("space.humidity_setpoint", "Dehumidification setpoint", "RH-SP", "% RH"),
   rhrel: setting("space.humidity_release", "Dehumidification release", "RH-REL", "% RH"),

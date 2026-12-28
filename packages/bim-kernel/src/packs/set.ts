@@ -620,6 +620,14 @@ export function outsidePacksForPins(pins: readonly PackPin[], installed: readonl
     const entry = installed.find((e) => e.pin.id === pin.id && e.pin.version === pin.version);
     if (!entry) continue;
     const name = entry.name ?? entry.pack.manifest.name;
+    // Only a pin without any build information may use the legacy fallback.
+    // Newer formats keep unreadable values in extensions so that saving is lossless.
+    const kept = pin.extensions;
+    if ((kept && (Object.hasOwn(kept, "digest") || Object.hasOwn(kept, "tier"))) ||
+        (pin.tier !== undefined && (pin.tier !== entry.pin.tier || pin.digest === undefined))) {
+      blocked.push({ pin, words: `${needsAddonWords(pin, name)}: the stored build or trust tier cannot be verified. Review the installed build before updating this model.` });
+      continue;
+    }
     const digest = pin.digest ?? entry.pin.digest;
     const trust = packTrustOf({ id: pin.id, version: pin.version, digest }, entry.review, name);
     if (trust.use === "block") {

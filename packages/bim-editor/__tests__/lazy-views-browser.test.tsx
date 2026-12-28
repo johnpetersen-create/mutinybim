@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision } from '@permitzip/bim-kernel'
 import { TooltipProvider } from '../src/ui/tooltip'
 import { NewViewOrSheetMenu, ViewsSheetsPanel } from '../src/editor/views-sheets/LazyViewsSheetsPanel'
@@ -24,7 +24,10 @@ test('deferred browser loads real rows, preserves search on parent updates and f
   const view = render(browser(true))
   expect(screen.getByText('Loading views and sheets…')).toBeInTheDocument()
   expect(screen.getByRole('status', { name: 'Loading view actions…' })).toBeInTheDocument()
-  const search = await screen.findByRole('searchbox', { name: 'Search views and sheets' })
+  // Await the real chunk and React's Suspense update before querying the panel.
+  // A cold module transform on a busy runner can exceed the DOM polling window.
+  await act(async () => { await import('../src/editor/views-sheets/ViewsSheetsPanel') })
+  const search = screen.getByRole('searchbox', { name: 'Search views and sheets' })
   fireEvent.change(search, { target: { value: 'cooling' } })
   fireEvent.click(within(screen.getByTestId('sheet-row-M1.01')).getByText('M1.01'))
   expect(onOpen).toHaveBeenCalledWith({ kind: 'sheet', id: 'm101' })

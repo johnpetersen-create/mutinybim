@@ -4,6 +4,7 @@ import { connectorDomainOf, sameSize } from "../routing/rules";
 import { endJoinsAcrossSystems } from "../routing/service-branch";
 import type { PortRef, RunDomain, RunFitting, RunPoint, RunSegment, RunSize } from "../routing/types";
 import type { BimElement, ElementId, Level, PartInstance, PartTypeElement } from "../types";
+import { turnedFromEachOther } from "./run-lie";
 import type { ImportJoin, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -231,6 +232,7 @@ function joinSegments(input: JoinRunsInput, aId: ElementId, aProduct: ImportProd
   const away = (seg: RunSegment, end: End) => (end === "start" ? sub3(seg.end, seg.start) : sub3(seg.start, seg.end));
   if (180 - angleBetween(away(a, aEnd), away(b, bEnd)) > STRAIGHT_DEG) return "the file joins them where they turn, with no fitting between them";
   if (!sameSize(a.size, b.size)) return "the file joins them where they change size, with no fitting between them";
+  if (turnedFromEachOther(a, b)) return "their sections are turned about their line from each other, with no fitting between them";
   input.replace({ ...a, links: { ...a.links, [aEnd]: { elementId: b.id, port: bEnd } } });
   input.replace({ ...b, links: { ...b.links, [bEnd]: { elementId: a.id, port: aEnd } } });
   return null;

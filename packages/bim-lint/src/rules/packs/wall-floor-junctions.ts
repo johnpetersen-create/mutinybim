@@ -47,7 +47,7 @@ function slabJunctionRule(end: WallEnd): RuleDef {
   const id = base ? "wall-floor-junction-clearance" : "wall-top-slab-clearance";
   return {
     id, title: `A wall ${end} differs from its intended slab height`, version: 1,
-    pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
+    pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"], constructability: "gap at structure",
     get reads() {
       return activePackSet().memo("lint.wall-floor-junction.reads", () => ["slab", "level", ...slabCutKinds()] as LintElementKind[]);
     },

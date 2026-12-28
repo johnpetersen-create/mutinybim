@@ -7,7 +7,7 @@
  */
 import { MESH_FILE_KIND, buildSheetSceneFor, buildViewScene, encodeMeshFile, meshFileBodies, meshFileBodyOf, meshFileInfoOf, partMesh, validateModel, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_MESH_PART_IDS, IFC_MESH_SHOWCASE_SHEET, IFC_MESH_X0, IFC_MESH_Y0 } from "../src/seed/showcase-ifc-mesh";
+import { IFC_MESH_L_PLATE_ID, IFC_MESH_PART_IDS, IFC_MESH_SHOWCASE_SHEET, IFC_MESH_X0, IFC_MESH_Y0 } from "../src/seed/showcase-ifc-mesh";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g921");
 const partOf = (id: string) => model.elements[id] as PartInstance;
@@ -27,7 +27,7 @@ it("lands the three objects as parts whose shape is a mesh file, the planters sh
 });
 
 it("draws each from its loaded file: the planter's volume is a tapered box's", () => {
-  for (const id of IFC_MESH_PART_IDS) expect(meshFileBodies.has(meshFileBodyOf(typeOf(id).definition)!.contentHash)).toBe(true);
+  for (const id of IFC_MESH_PART_IDS) expect(meshFileBodies.has(model.modelId, meshFileBodyOf(typeOf(id).definition)!.contentHash)).toBe(true);
   expect(partMesh(typeOf(IFC_MESH_PART_IDS[0]).definition).triangleCount).toBe(12);
   const info = meshFileInfoOf(model.elements[meshFileBodyOf(typeOf(IFC_MESH_PART_IDS[0]).definition)!.fileId]);
   // A frustum: h/3 (A1 + A2 + √(A1·A2)).
@@ -39,7 +39,7 @@ it("draws the objects in plan and section from their files, and nothing of them 
   const views = ["view-g921-ifc-mesh-plan", "view-g921-ifc-mesh-section"];
   const drawn = views.map(lines);
   const digests = [...new Set(IFC_MESH_PART_IDS.map((id) => meshFileBodyOf(typeOf(id).definition)!.contentHash))];
-  const kept = digests.map((d) => [d, meshFileBodies.exactMesh(d)!] as const);
+  const kept = digests.map((d) => [d, meshFileBodies.exactMesh(null, d)!] as const);
   meshFileBodies.clear();
   try {
     const bare = views.map(lines);
@@ -47,7 +47,7 @@ it("draws the objects in plan and section from their files, and nothing of them 
     expect(drawn[0]! - bare[0]!).toBeGreaterThanOrEqual(24);
     expect(drawn[1]! - bare[1]!).toBeGreaterThan(0);
   } finally {
-    for (const [d, m] of kept) expect(meshFileBodies.add(d, encodeMeshFile(m.positions, m.indices))).toBeNull();
+    for (const [d, m] of kept) expect(meshFileBodies.share(d, encodeMeshFile(m.positions, m.indices))).toBeNull();
   }
   // Loaded again, they are drawn again: nothing kept the drawing from when they were missing.
   expect(views.map(lines)).toEqual(drawn);
@@ -92,4 +92,28 @@ it("keeps clear of the rest of the Showcase", () => {
 it("leaves the model valid", () => {
   const issues = validateModel(model).filter((i) => i.elementIds?.some((id) => IFC_MESH_PART_IDS.some((p) => p === id) || id.includes("g921") || id.startsWith("mesh.")));
   expect(issues).toEqual([]);
+});
+
+it("draws sloped plate SP-1 in plan as an L, its inside corner open, not the hull across it", () => {
+  const plate = partOf(IFC_MESH_L_PLATE_ID);
+  expect(plate).toMatchObject({ kind: "part", mark: "SP-1" });
+  const [symbol] = typeOf(IFC_MESH_L_PLATE_ID).definition.symbol;
+  if (symbol?.kind !== "polyline") throw new Error(`SP-1's symbol is a ${symbol?.kind}`);
+  const ring = symbol.points.map(([x, y]) => ({ x: Number(x), y: Number(y) }));
+  const inside = (q: { x: number; y: number }) => {
+    let odd = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [a, b] = [ring[i]!, ring[j]!];
+      if (a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) odd = !odd;
+    }
+    return odd;
+  };
+  // In plan the L is 2.4 m by 2.4 m × cos 25°, its legs 0.9 m wide: a point in its open corner (inside the hull), one on each leg.
+  expect(inside({ x: 1700, y: 1100 })).toBe(false);
+  expect(inside({ x: 450, y: 1600 })).toBe(true);
+  expect(inside({ x: 1800, y: 400 })).toBe(true);
+  const without: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => id !== IFC_MESH_L_PLATE_ID)) };
+  expect(buildViewScene(model, "view-g921-ifc-mesh-plan").scene.primitives.length).toBeGreaterThan(buildViewScene(without, "view-g921-ifc-mesh-plan").scene.primitives.length);
+  // West of the planters and of the section's start, so the section is the same without it.
+  expect(buildViewScene(model, "view-g921-ifc-mesh-section").scene.primitives).toEqual(buildViewScene(without, "view-g921-ifc-mesh-section").scene.primitives);
 });

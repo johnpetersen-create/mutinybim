@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  dressedLumber, planWoodTrussRun, readWoodTruss, WOOD_TRUSS_CONFIGURATIONS, woodTrussLayout, woodTrussPartType, woodTrussSeatMm,
-  type WoodTrussConfiguration, type WoodTrussData, type WoodTrussRole,
+  dressedLumber, parseCfsDesignation, planWoodTrussRun, readWoodTruss, WOOD_TRUSS_CONFIGURATIONS, trussClassOf, woodTrussLayout, woodTrussPartType, woodTrussSeatMm,
+  type TrussReactionCase, type WoodTrussConfiguration, type WoodTrussData, type WoodTrussRole,
 } from "@permitzip/bim-pack-structural";
 import { canonicalJson, elementsOfKind, unitSystemOf, type Command, type ModelState, type PartTypeElement } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
@@ -89,6 +89,11 @@ export interface WoodTrussBearingSpec {
   readonly down?: Measure;
   readonly uplift?: Measure;
   readonly horizontal?: Measure;
+  /**
+   * The supplier's reactions one load case at a time, unfactored: down positive, uplift negative; horizontal positive
+   * along the truss's x. The gravity load path carries these; `down` and `uplift` are the largest of the combinations.
+   */
+  readonly cases?: readonly { readonly case: TrussReactionCase; readonly vertical: Measure; readonly horizontal?: Measure }[];
 }
 
 export interface WoodTrussDesignLoads {
@@ -136,7 +141,7 @@ export interface WoodTrussSpec {
   readonly plates?: readonly WoodTrussPlateSpec[];
   readonly bearings: readonly WoodTrussBearingSpec[];
   readonly designLoads?: WoodTrussDesignLoads;
-  readonly supplier?: { readonly name?: string; readonly job?: string; readonly drawing?: string };
+  readonly supplier?: { readonly name?: string; readonly job?: string; readonly drawing?: string; readonly revision?: string; readonly date?: string };
   /** Where the reactions and loads were read ("Truss drawing T1, rev. 2"). Needed with any of them. */
   readonly source?: string;
   /** How many the supplier ships. */
@@ -144,6 +149,19 @@ export interface WoodTrussSpec {
   readonly spacing?: Measure;
   /** The truss type's id. Give an existing one to change that truss and every one placed. */
   readonly id?: string;
+}
+
+/**
+ * building.steelTruss: the same shop drawing with cold-formed steel sections in place of lumber. A steel truss has no
+ * connector plates here, and how its members are fastened to each other stays on the supplier's drawing.
+ */
+export interface SteelTrussSpec extends Omit<WoodTrussSpec, "lumber" | "members" | "plates" | "chords" | "webs"> {
+  /** C-sections by their designations ("350S162-43"). */
+  readonly sections: { readonly topChord: string; readonly bottomChord: string; readonly webs?: string };
+  /** Sections of single members of a named shape by id, e.g. { W1: "350S162-54" }. */
+  readonly members?: Readonly<Record<string, string>>;
+  readonly chords?: readonly (Omit<WoodTrussChordSpec, "lumber"> & { readonly section?: string })[];
+  readonly webs?: readonly (Omit<WoodTrussWebSpec, "lumber"> & { readonly section?: string })[];
 }
 
 export interface WoodTrussMemberInfo {
@@ -196,8 +214,13 @@ const TRUSS_OPTIONS = knownOptionKeys<WoodTrussSpec>({
   source: true, quantity: true, spacing: true, id: true,
 });
 const RUN_OPTIONS = knownOptionKeys<PlaceWoodTrussesSpec>({ truss: true, level: true, at: true, rotationDeg: true, height: true, count: true, spacing: true, side: true, id: true });
+const STEEL_TRUSS_OPTIONS = knownOptionKeys<SteelTrussSpec>({
+  mark: true, span: true, configuration: true, pitch: true, heel: true, overhang: true, panels: true, bottomPitch: true, depth: true, room: true,
+  points: true, chords: true, webs: true, sections: true, members: true, plies: true, bearings: true, designLoads: true, supplier: true,
+  source: true, quantity: true, spacing: true, id: true,
+});
 const PLATE_OPTIONS = knownOptionKeys<WoodTrussPlateSpec>({ at: true, length: true, width: true, angleDeg: true, offset: true, face: true, type: true, thickness: true });
-const BEARING_OPTIONS = knownOptionKeys<WoodTrussBearingSpec>({ id: true, from: true, width: true, elevation: true, support: true, down: true, uplift: true, horizontal: true });
+const BEARING_OPTIONS = knownOptionKeys<WoodTrussBearingSpec>({ id: true, from: true, width: true, elevation: true, support: true, down: true, uplift: true, horizontal: true, cases: true });
 const LOAD_OPTIONS = knownOptionKeys<WoodTrussDesignLoads>({ topLive: true, topSnow: true, topDead: true, bottomLive: true, bottomDead: true, wind: true, notes: true });
 
 const MAX_RUN = 500;
@@ -224,7 +247,17 @@ function slope(p: number | Measure | undefined, what: string, fail: Fail): { rea
   return deg >= 0 && deg < 85 ? { rise: Math.tan((deg * Math.PI) / 180), text: `${Math.round(deg * 100) / 100}°` } : fail(`${what} must be from 0 to 85 degrees.`);
 }
 
-function lumberOf(l: WoodTrussLumber, what: string, fail: Fail): { size: string; depthMm: number; thicknessMm: number; grade?: string } {
+interface Stock { size: string; depthMm: number; thicknessMm: number; grade?: string; steel?: { flangeMm: number; thicknessMm: number; lipMm: number } }
+/** A C-section lying with its web in the elevation: its web is the depth, and its flange the thickness across the truss. */
+function sectionOf(designation: string, what: string, fail: Fail): Stock {
+  const read = parseCfsDesignation(designation);
+  if (!read.ok) return fail(`${what}: ${read.reason}`);
+  const s = read.shape;
+  if (s.kind !== "stud") return fail(`${what}: ${s.designation} is a ${s.kind}. Give a lipped C-section, such as 350S162-43.`);
+  return { size: s.designation, depthMm: s.webIn * 25.4, thicknessMm: s.flangeIn * 25.4, steel: { flangeMm: s.flangeIn * 25.4, thicknessMm: s.thicknessIn * 25.4, lipMm: s.lipIn * 25.4 } };
+}
+function lumberOf(l: WoodTrussLumber, what: string, fail: Fail, steel: boolean): Stock {
+  if (steel) return typeof l === "string" ? sectionOf(l, what, fail) : fail(`${what} is a section's designation, such as "350S162-43".`);
   const spec = typeof l === "string" ? { size: l } : l;
   const nominal = dressedLumber(spec.size);
   const depth = spec.depth ? mm(spec.depth, `${what} depth`, fail) : nominal?.widthMm;
@@ -234,20 +267,20 @@ function lumberOf(l: WoodTrussLumber, what: string, fail: Fail): { size: string;
   return { size: turned ? `${spec.size} flat` : spec.size, depthMm: turned ? thickness : depth, thicknessMm: turned ? depth : thickness, ...given("grade", spec.grade) };
 }
 
-function dataOf(spec: WoodTrussSpec, fail: Fail): WoodTrussData {
+function dataOf(spec: WoodTrussSpec, fail: Fail, steel = false): WoodTrussData {
   const spanMm = mm(spec.span, "span", fail);
   const pitch = slope(spec.pitch, "pitch", fail);
   const heelMm = spec.heel ? mm(spec.heel, "heel", fail) : undefined;
   const thicknesses = new Map<number, string>();
   const lumber = (l: WoodTrussLumber, what: string) => {
-    const { thicknessMm, ...rest } = lumberOf(l, what, fail);
+    const { thicknessMm, ...rest } = lumberOf(l, what, fail, steel);
     if (![...thicknesses.keys()].some((t) => Math.abs(t - thicknessMm) < 0.1)) thicknesses.set(thicknessMm, rest.size);
     return rest;
   };
   const chordLumber = (c: Pick<WoodTrussChordSpec, "id" | "kind" | "lumber">) => lumber(c.lumber ?? spec.members?.[c.id] ?? (c.kind === "top" ? spec.lumber.topChord : spec.lumber.bottomChord), `Chord ${c.id}`);
   const webLumber = (w: Pick<WoodTrussWebSpec, "id" | "lumber">) => {
     const l = w.lumber ?? spec.members?.[w.id] ?? spec.lumber.webs;
-    return l === undefined ? fail(`web ${w.id} has no size. Give \`lumber.webs\`, or the web's own \`lumber\`.`) : lumber(l, `Web ${w.id}`);
+    return l === undefined ? fail(steel ? `web ${w.id} has no section. Give \`sections.webs\`, or the web's own \`section\`.` : `web ${w.id} has no size. Give \`lumber.webs\`, or the web's own \`lumber\`.`) : lumber(l, `Web ${w.id}`);
   };
 
   let points: Record<string, [number, number]> = {};
@@ -267,7 +300,7 @@ function dataOf(spec: WoodTrussSpec, fail: Fail): WoodTrussData {
       ...given("overhangLeftMm", left ? mm(left, "overhang", fail) : undefined), ...given("overhangRightMm", right ? mm(right, "overhang", fail) : undefined),
       ...given("panels", spec.panels),
       ...given("room", spec.room ? { widthMm: mm(spec.room.width, "room width", fail), heightMm: mm(spec.room.height, "room height", fail) } : undefined),
-      bottomChordDepthMm: lumberOf(spec.lumber.bottomChord, "The bottom chord", fail).depthMm,
+      bottomChordDepthMm: lumberOf(spec.lumber.bottomChord, "The bottom chord", fail, steel).depthMm,
     });
     if ("problem" in layout) return fail(layout.problem);
     points = layout.points;
@@ -284,9 +317,10 @@ function dataOf(spec: WoodTrussSpec, fail: Fail): WoodTrussData {
     chords = spec.chords.map((c) => ({ id: c.id, kind: c.kind, from: c.from, to: c.to, ...chordLumber(c), ...given("startCut", c.startCut), ...given("endCut", c.endCut) }));
     webs = (spec.webs ?? []).map((w) => ({ id: w.id, from: w.from, to: w.to, ...webLumber(w), ...given("line", w.line) }));
   }
-  const [plyThicknessMm] = thicknesses.keys();
+  // A steel ply is as thick as its widest flange, and its members' webs are flush at the front.
+  const [plyThicknessMm] = steel ? [Math.max(...thicknesses.keys())] : thicknesses.keys();
   if (plyThicknessMm === undefined) return fail("the truss has no members.");
-  if (thicknesses.size > 1) return fail(`every member of a ply has one thickness, but ${[...thicknesses].map(([t, size]) => `${size} is ${Math.round((t / 25.4) * 1000) / 1000} in.`).join(" and ")}. Check the sizes, or lay the flat ones with \`flat: true\`.`);
+  if (!steel && thicknesses.size > 1) return fail(`every member of a ply has one thickness, but ${[...thicknesses].map(([t, size]) => `${size} is ${Math.round((t / 25.4) * 1000) / 1000} in.`).join(" and ")}. Check the sizes, or lay the flat ones with \`flat: true\`.`);
 
   const at = (name: string): [number, number] => (Object.hasOwn(points, name) ? points[name] : undefined) ?? fail(`a plate is at panel point "${name}", which the truss doesn't have. Its points are ${Object.keys(points).join(", ")}.`);
   const plates = (spec.plates ?? []).map((p) => {
@@ -327,6 +361,7 @@ function dataOf(spec: WoodTrussSpec, fail: Fail): WoodTrussData {
       ...given("downN", b.down ? newtons(b.down, `Bearing ${id} down`, fail) : undefined),
       ...given("upliftN", b.uplift ? newtons(b.uplift, `Bearing ${id} uplift`, fail) : undefined),
       ...given("horizontalN", b.horizontal ? newtons(b.horizontal, `Bearing ${id} horizontal`, fail) : undefined),
+      ...given("cases", b.cases?.map((c) => ({ case: c.case, verticalN: newtons(c.vertical, `Bearing ${id} ${c.case} vertical`, fail), ...given("horizontalN", c.horizontal ? newtons(c.horizontal, `Bearing ${id} ${c.case} horizontal`, fail) : undefined) }))),
     };
   });
   const l = spec.designLoads;
@@ -339,7 +374,7 @@ function dataOf(spec: WoodTrussSpec, fail: Fail): WoodTrussData {
     ...given("notes", l.notes),
   };
   return {
-    schema: 1, mark: spec.mark, configuration: configuration ?? "explicit",
+    schema: 1, mark: spec.mark, ...(steel ? { material: "steel" as const } : {}), configuration: configuration ?? "explicit",
     plies: spec.plies ?? 1, plyThicknessMm, spanMm, ...given("pitch", pitch?.text), ...given("slope", pitch?.rise), ...given("heelMm", heelMm),
     points, chords, webs, plates, bearings,
     ...given("designLoads", designLoads), ...given("supplier", spec.supplier), ...given("source", spec.source), ...given("quantity", spec.quantity),
@@ -360,14 +395,14 @@ const existingType = (ctx: ScriptContext, id: string): PartTypeElement | undefin
 };
 
 function save(ctx: ScriptContext, id: string, data: WoodTrussData, fail: Fail): WoodTrussInfo {
-  const stated = data.bearings.some((b) => b.downN !== undefined || b.upliftN !== undefined || b.horizontalN !== undefined) || Object.keys(data.designLoads ?? {}).length > 0;
+  const stated = data.bearings.some((b) => b.downN !== undefined || b.upliftN !== undefined || b.horizontalN !== undefined || (b.cases?.length ?? 0) > 0) || Object.keys(data.designLoads ?? {}).length > 0;
   if (stated && !data.source) return fail("reactions and design loads need `source`: the drawing they were read from. They are the supplier's; this tool calculates none.");
   const made = woodTrussPartType(data, onWorkingIfAny(ctx, unitSystemOf));
   if (!made.ok) return fail(`${data.mark} can't be made. ${made.problems.join(" ")}`);
   const before = existingType(ctx, id);
   // Saving the same truss again is no change.
   if (!before || canonicalJson(before.definition) !== canonicalJson(made.definition))
-    ctx.edit({ type: "save_part_types", label: `Wood truss ${data.mark}`, types: [{ typeId: id, definition: made.definition }] });
+    ctx.edit({ type: "save_part_types", label: `${data.material === "steel" ? "Steel" : "Wood"} truss ${data.mark}`, types: [{ typeId: id, definition: made.definition }] });
   return info(id, data, made.shape);
 }
 
@@ -384,6 +419,14 @@ export function woodTruss(ctx: ScriptContext, spec: WoodTrussSpec): WoodTrussInf
   const fail = failing("building.woodTruss");
   assertKnownOptions(spec, TRUSS_OPTIONS, "building.woodTruss");
   return save(ctx, spec.id ?? ctx.id("wood-truss"), dataOf(spec, fail), fail);
+}
+
+export function steelTruss(ctx: ScriptContext, spec: SteelTrussSpec): WoodTrussInfo {
+  const fail = failing("building.steelTruss");
+  assertKnownOptions(spec, STEEL_TRUSS_OPTIONS, "building.steelTruss");
+  const { sections, chords, webs, ...rest } = spec;
+  const own = <T extends { readonly section?: string }>({ section, ...m }: T) => ({ ...m, ...given("lumber", section) });
+  return save(ctx, spec.id ?? ctx.id("steel-truss"), dataOf({ ...rest, lumber: sections, ...(chords ? { chords: chords.map(own) } : {}), ...(webs ? { webs: webs.map(own) } : {}) }, fail, true), fail);
 }
 
 export function woodTrussData(ctx: ScriptContext, id: string): WoodTrussRecord {
@@ -416,7 +459,7 @@ export function placeWoodTrusses(ctx: ScriptContext, spec: PlaceWoodTrussesSpec)
   const ids = Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`);
   const commands: Command[] = planWoodTrussRun({
     typeId: type.id, ids, levelId: levelOf(ctx, spec.level), at: { x: mm(spec.at.x, "at x", fail), y: mm(spec.at.y, "at y", fail) },
-    spanDeg: spec.rotationDeg ?? 0, spacingMm: spacingMm ?? 0, toward: spec.side ?? "left", heightMm: mm(spec.height, "height", fail),
+    spanDeg: spec.rotationDeg ?? 0, spacingMm: spacingMm ?? 0, toward: spec.side ?? "left", heightMm: mm(spec.height, "height", fail), classId: trussClassOf(record.data),
   });
   for (const command of commands) ctx.edit(command);
   const quantity = record.data.quantity;

@@ -4,8 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { timedWork } from "@permitzip/bim-kernel";
 import { RUNNER_CONTRACT, type DiscoveryRequest, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "@permitzip/bim-script-runner/result";
+import { stage } from "../scripts/stages";
 import { MAX_MACHINE_CLOCK_SKEW_MS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "./signing";
 
 /**
@@ -86,6 +88,9 @@ const responseText = (requestSignature: string, status: number, time: string, bo
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Only that it is an object: the child reads the whole slice with the kit's own schema before it runs anything. */
+const isUncheckedSlice = (v: unknown): v is ScriptRunRequest["slice"] => isRecord(v);
+
 /** One script run or catalog lookup, as the box takes it. */
 export type ScriptMachineRequest = ScriptRunRequest | DiscoveryRequest;
 
@@ -106,10 +111,9 @@ function requestFrom(body: unknown): { readonly request: ScriptMachineRequest } 
   const lookup = body.discover;
   if ((run === undefined) === (lookup === undefined)) return { issue: "The script request carries neither one script run nor one catalog lookup." };
   if (run !== undefined) {
-    if (!isRecord(run) || typeof run.source !== "string" || typeof run.scriptHash !== "string" || !isRecord(run.values) || !isRecord(run.slice)) return { issue: "The script request carries no script, values and model slice." };
+    if (!isRecord(run) || typeof run.source !== "string" || typeof run.scriptHash !== "string" || !isRecord(run.values) || !isUncheckedSlice(run.slice)) return { issue: "The script request carries no script, values and model slice." };
     if (!Object.values(run.values).every((v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean")) return { issue: "The script request's values aren't text, numbers or yes/no." };
-    // The child checks the slice again with the kit's own schema.
-    return { request: { source: run.source, scriptHash: run.scriptHash, values: run.values as ScriptRunRequest["values"], slice: run.slice as unknown as ScriptRunRequest["slice"] } };
+    return { request: { source: run.source, scriptHash: run.scriptHash, values: run.values as ScriptRunRequest["values"], slice: run.slice } };
   }
   if (!isRecord(lookup) || typeof lookup.discover !== "string" || !Number.isInteger(lookup.offset) || (lookup.offset as number) < 0 || !Array.isArray(lookup.addOns)) return { issue: "The catalog lookup carries no query, page and add-ons." };
   if (!lookup.addOns.every((a) => isRecord(a) && typeof a.id === "string" && typeof a.version === "string")) return { issue: "The catalog lookup's add-ons aren't named with id and version." };
@@ -185,18 +189,26 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
   let running = 0;
 
   const short = (id: string) => id.slice(0, 8);
-  const taken = () => [...runs.values()].filter((r) => r.status !== "done").length;
-  const waiting = () => queue.filter((r) => r.status === "queued").length;
+  // Forgetting a running script drops its result address, but the box is still busy.
+  const taken = () => running + [...runs.values()].filter((r) => r.status === "receiving" || r.status === "queued").length;
+  const releaseRequest = (run: Run) => {
+    if (run.status === "queued") {
+      const at = queue.indexOf(run);
+      if (at >= 0) queue.splice(at, 1);
+    }
+    delete run.request;
+  };
   const notify = (run: Run) => {
     for (const wake of [...run.waiters]) wake();
   };
   const settle = (run: Run, result: ScriptRunResult) => {
     if (run.status === "done") return;
     clearTimeout(run.expire);
+    releaseRequest(run);
     run.status = "done";
     run.result = result;
-    delete run.request;
     notify(run);
+    if (runs.get(run.id) !== run) return; // A forgotten run needs no result retention timer.
     run.forget = setTimeout(() => {
       if (runs.get(run.id) === run) runs.delete(run.id);
     }, SCRIPT_MACHINE_LIMITS.keepResultMs);
@@ -204,15 +216,17 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
   };
 
   const pump = () => {
-    while (running < maxRunning && queue.length > 0) {
-      const run = queue.shift()!;
+    while (running < maxRunning) {
+      const run = queue.shift();
+      if (!run) break;
       if (run.status !== "queued" || runs.get(run.id) !== run) continue;
       start(run);
     }
   };
 
   const start = (run: Run) => {
-    const request = run.request!;
+    const { request } = run;
+    if (!request) return settle(run, { ok: false, code: "runner_error", message: "The script machine lost this script's request. Send it again.", ms: 0 });
     clearTimeout(run.expire);
     run.status = "running";
     running += 1;
@@ -263,8 +277,8 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
     }
     if (taken() >= maxRunning + maxQueued) {
       req.resume();
-      log(`run ${short(id)} refused: busy (${running} running, ${waiting()} waiting)`);
-      return reply.refuse(503, "busy", BUSY_WORDS(running, waiting()));
+      log(`run ${short(id)} refused: busy (${running} running, ${queue.length} waiting)`);
+      return reply.refuse(503, "busy", BUSY_WORDS(running, queue.length));
     }
     const run: Run = { id, status: "receiving", queuedAt: now(), inBytes: 0, waiters: new Set() };
     runs.set(id, run);
@@ -311,11 +325,11 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
       // A run that can't get a turn soon is refused as busy rather than left waiting past its client.
       run.expire = setTimeout(() => {
         if (run.status !== "queued") return;
-        settle(run, { ok: false, code: "runner_error", message: BUSY_WORDS(running, waiting() - 1), ms: 0 });
+        settle(run, { ok: false, code: "runner_error", message: BUSY_WORDS(running, queue.length - 1), ms: 0 });
         log(`run ${short(id)} waited ${maxQueueWaitMs} ms for a turn; refused as busy`);
       }, maxQueueWaitMs);
       run.expire.unref();
-      log(`run ${short(id)} accepted: ${body.length} bytes (${inflated.length} unpacked), ${running} running, ${waiting()} waiting`);
+      log(`run ${short(id)} accepted: ${body.length} bytes (${inflated.length} unpacked), ${running} running, ${queue.length} waiting`);
       pump();
       return reply.json(202, answerOf(run));
     } catch (err) {
@@ -352,6 +366,7 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
     if (run) {
       clearTimeout(run.forget);
       clearTimeout(run.expire);
+      releaseRequest(run);
       runs.delete(id);
       if (run.status !== "done") log(`run ${short(id)} forgotten by its client`);
     }
@@ -391,8 +406,8 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
       res.end("ok");
       return;
     }
-    const match = RUN_PATH.exec(url.pathname);
-    if (!match) {
+    const id = RUN_PATH.exec(url.pathname)?.[1];
+    if (id === undefined) {
       req.resume();
       return plain(res, 404, "not_found", "Nothing here.");
     }
@@ -405,7 +420,7 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
     const signature = header(H.signature);
     const textToVerify = time && bodyHash ? requestText(req.method ?? "", url.pathname + url.search, time, bodyHash) : null;
     const matchedSecret = signingSecret(textToVerify, signature, secret, previousSecret);
-    if (!matchedSecret) {
+    if (!matchedSecret || !signature || !bodyHash) {
       req.resume();
       log("request refused: its signature doesn't match this machine's secret");
       return plain(res, 401, "unauthorized", "The script machine refused the request: its signature doesn't match the script machine's secret. Nothing was run.");
@@ -414,14 +429,13 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
       req.resume();
       return plain(res, 401, "stale", "The script machine refused the request: it was signed more than two minutes before it arrived, so the two machines' clocks disagree or it was sent again. Nothing was run.");
     }
-    const reply = signedReply(res, signature!, matchedSecret);
+    const reply = signedReply(res, signature, matchedSecret);
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
       return reply.refuse(409, "build", `The script machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was run.`);
     }
-    const id = match[1]!;
-    if (req.method === "PUT") return put(id, req, bodyHash!, reply);
+    if (req.method === "PUT") return put(id, req, bodyHash, reply);
     req.resume();
     if (req.method === "GET") return status(id, url, req, reply);
     if (req.method === "DELETE") return forget(id, reply);
@@ -435,7 +449,7 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
         plain(res, 500, "failed", "The script machine couldn't answer. Nothing was saved.");
       });
     },
-    stats: () => ({ running, queued: waiting(), kept: runs.size }),
+    stats: () => ({ running, queued: queue.length, kept: runs.size }),
     close() {
       for (const run of runs.values()) {
         clearTimeout(run.forget);
@@ -505,8 +519,9 @@ export interface ScriptMachineEnvOptions {
  *   MUTINYBIM_BUILD           this build's commit; a request from another build is refused (optional)
  */
 export function scriptMachineOptionsFromEnv(env: NodeJS.ProcessEnv): ScriptMachineEnvOptions {
-  const issue = secretIssue(env.MUTINYBIM_SCRIPT_SECRET, "MUTINYBIM_SCRIPT_SECRET");
-  if (issue) throw new Error(`[mutinybim-scripts] ${issue}`);
+  const secret = env.MUTINYBIM_SCRIPT_SECRET;
+  const issue = secretIssue(secret, "MUTINYBIM_SCRIPT_SECRET");
+  if (issue || !secret) throw new Error(`[mutinybim-scripts] ${issue ?? "MUTINYBIM_SCRIPT_SECRET is not set."}`);
   const previousSecret = env.MUTINYBIM_SCRIPT_SECRET_PREVIOUS?.trim() || undefined;
   if (previousSecret) {
     const prevIssue = secretIssue(previousSecret, "MUTINYBIM_SCRIPT_SECRET_PREVIOUS");
@@ -526,7 +541,7 @@ export function scriptMachineOptionsFromEnv(env: NodeJS.ProcessEnv): ScriptMachi
   const runnerDir = env.MUTINYBIM_SCRIPT_RUNNER?.trim();
   const build = env.MUTINYBIM_BUILD?.trim();
   return {
-    secret: env.MUTINYBIM_SCRIPT_SECRET!,
+    secret,
     ...(previousSecret ? { previousSecret } : {}),
     host: env.MUTINYBIM_SCRIPT_HOST?.trim() || "127.0.0.1",
     port,
@@ -660,7 +675,8 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
     const forget = () => {
       void call("DELETE", path, null, 5_000).catch(() => {});
     };
-    const body = await gzipAsync(Buffer.from(JSON.stringify(wireOf(request)), "utf8"));
+    const wire = timedWork("write a script's model", undefined, () => Buffer.from(JSON.stringify(wireOf(request)), "utf8"));
+    const body = await stage("pack the model for the script machine", () => gzipAsync(wire));
     if (body.length > SCRIPT_MACHINE_LIMITS.maxBodyBytes) {
       return refused(`The model slice is too large to send to the script machine: ${sizeWords(body.length)} packed, and it takes at most ${sizeWords(SCRIPT_MACHINE_LIMITS.maxBodyBytes)}. Nothing was run. Read less of the model in one script (a level, a zone or a selection).`, startedAt);
     }
@@ -671,7 +687,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
     let attempt = 0;
     let heard: Heard;
     for (;;) {
-      heard = await call("PUT", path, body, 30_000);
+      heard = await stage("hand the script to the script machine", () => call("PUT", path, body, 30_000));
       if (heard.kind === "answer") {
         if (heard.status === 200 || heard.status === 202) break;
         const message = jsonOf(heard.body).message;
@@ -700,7 +716,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
         return refused(unreachableWords(lastReason), startedAt);
       }
       attempt += 1;
-      await sleep(Math.min(2_000, 200 * attempt, Math.max(0, wakeMs - (Date.now() - startedAt))));
+      await stage("wait to reach the script machine again", () => sleep(Math.min(2_000, 200 * attempt, Math.max(0, wakeMs - (Date.now() - startedAt)))));
     }
 
     // Wait for its answer. The machine refuses a run that can't get a turn and the box ends a run by its
@@ -734,7 +750,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
         return refused(`The script machine (${where}) gave no answer in time. Nothing was saved. Run the script again in a minute.`, startedAt);
       }
       const wait = Math.max(0, Math.min(pollWaitMs, giveUpAt - Date.now()));
-      heard = await call("GET", `${path}?wait=${wait}`, null, wait + 10_000);
+      heard = await stage("wait for the script machine's answer", () => call("GET", `${path}?wait=${wait}`, null, wait + 10_000));
     }
   }
 

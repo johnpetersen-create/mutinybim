@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { asElementId, type Command } from '@permitzip/bim-kernel'
+import { withShowcaseFixture } from '../../bim-first-party/testing/showcase'
 import { actionReply } from '../src/editor/proposals/schemas'
 import { useAgentProposalQueue, type QueuedAgentProposal } from '../src/editor/proposals/use-agent-proposal-queue'
 
@@ -174,12 +175,12 @@ test('each project visit drops old tool callbacks and late replies even when mod
 
 describe('queues the dev server really sends', () => {
   const modelId = 'editor-proposals-test'
+  const freshShowcase = withShowcaseFixture()
 
   async function showcaseQueue() {
-    const { createShowcaseDemoModel } = await import('@permitzip/bim-first-party/seed')
     const { InMemoryBranchHost } = await import('@permitzip/bim-sync')
     const { DevProposalQueue, seedShowcaseProposals } = await import('@permitzip/bim-devserver/src/showcase-proposals')
-    const queue = new DevProposalQueue(await InMemoryBranchHost.start(createShowcaseDemoModel(modelId)))
+    const queue = new DevProposalQueue(await InMemoryBranchHost.start(freshShowcase(modelId)))
     await seedShowcaseProposals(queue, modelId)
     return queue
   }

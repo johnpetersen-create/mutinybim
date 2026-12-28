@@ -48,7 +48,7 @@ const idsOf = (model: ModelState) => SETS.map((set) => carrying(model, set).id);
 /** What an ordinary export writes of the file's quantities. */
 const written = (model: ModelState) => {
   const { text, report } = exportIfc({ model, project: { id: "8a0c1d2e-3f40-4a5b-9c6d-7e8f90a1b2c3", name: "Filed" }, timeStamp: "2026-12-23T00:00:00Z" });
-  return { sets: SETS.filter((s) => text.includes(`'${s}'`)), width: text.includes("'MeasuredWidth'"), edited: /elements were edited/.test(report.warnings.join("\n")) };
+  return { sets: SETS.filter((s) => text.includes(`'${s}'`)), width: text.includes("'MeasuredWidth'"), edited: /shape changed during import or a later edit/.test(report.warnings.join("\n")) };
 };
 const ALL = { sets: [...SETS], width: true, edited: false };
 const untouched = (model: ModelState) => SETS.filter((set) => keptSetsCurrent(carrying(model, set), model.elements));

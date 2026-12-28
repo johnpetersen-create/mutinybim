@@ -8,7 +8,9 @@
  * plumbing code tables), and the water demand with the Hunter curve. Then it
  * routes the piping with its fall, connects the fixtures, vents every fixture
  * into a 2 in. vent stack, and tags the building drain with its size,
- * slope and the fixture units it carries towards the outfall.
+ * slope and the fixture units it carries towards the outfall. A second sheet
+ * draws the same piping as a live isometric, seen from the southeast, with
+ * each floor marked where a stack passes it.
  *
  * Reading the numbers: each row in FIXTURES carries two figures that never
  * cross over. `dfu` is the drainage fixture unit count, and the drain sizing
@@ -113,6 +115,11 @@ export default defineScript({
     documents.tag(ctx, { view: plan, element: lastPiece(drain), at: at(40, -3), fields: ["pipe.size", "pipe.slope", "pipe.carries.dfu"] });
     const sheet = documents.sheet(ctx, { number: "P-101", name: "Level 1 plumbing plan" });
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
+
+    // The drains and vents as an isometric, drawn from the pipes: it follows them when they move.
+    const isometric = documents.diagram(ctx, { name: "Sanitary and Vent Isometric", kind: "plumbing_isometric", maxWidthMm: 500, hints: { systemKinds: ["sanitary", "vent"], azimuth: "se", showFloorDatums: true } });
+    const isoSheet = documents.sheet(ctx, { number: "P-601", name: "Sanitary and vent isometric" });
+    documents.place(ctx, isoSheet, isometric, { x: units.mm(320), y: units.mm(280) }, 1);
 
     ctx.label(`Riser: ${floorDfu * floors.length} DFU, ${branchIn} in branches, ${stackIn} in stack, ${drainIn} in building drain at 1/4 in per ft${gpm ? `, ${Math.round(gpm)} gpm water demand` : ""}`);
   },

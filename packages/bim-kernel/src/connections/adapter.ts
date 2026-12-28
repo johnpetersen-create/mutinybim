@@ -20,6 +20,13 @@ export interface SourceInfo {
   readonly alternateInputs?: readonly string[];
 }
 
+/** Member choices for a named outlet carrying its own service. */
+export interface SourcePortRules {
+  readonly service: string;
+  readonly refusal?: string;
+  connectors(member: PartInstance): readonly string[];
+}
+
 /** A member connector being served, as the adapter judges it. */
 export interface MemberCandidate {
   readonly part: PartInstance;
@@ -37,6 +44,9 @@ export interface TradeAdapter {
   source(elements: Elements, part: PartInstance): SourceInfo | null;
   /** Connectors of a part this trade can serve, for choosing one when the sender didn't. */
   connectors(elements: Elements, part: PartInstance): string[];
+  /** A named outlet can serve a different service than the source's default.
+   * Return null for ordinary ports. Only the returned member connectors are eligible. */
+  sourcePort?(elements: Elements, source: PartInstance, port: string, design?: unknown): SourcePortRules | null;
   /** Choose one of several member ports only when the source makes it unambiguous. Explicit choices take precedence. */
   inferMemberConnector?(elements: Elements, source: PartInstance, member: PartInstance): string | undefined;
   /** Positions a member takes at a numbered source (poles), or null when it does not say. */

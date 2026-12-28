@@ -13,6 +13,8 @@ import { asRevision, DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-ke
 import { renderToStaticMarkup } from "react-dom/server";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { RunProperties } from "../src/editor/RunProperties";
+import { EditorHostProvider } from "../src/host";
+import { createLocalEditorHost } from "../src/host/local";
 import { TooltipProvider } from "../src/ui/tooltip";
 
 function fixture() {
@@ -57,4 +59,30 @@ it("shows a duct's Length in saved model units without changing the run", () => 
   expect(length(model)).toBe("3'-0\"");
   expect(length({ ...model, settings: { ...model.settings, unitSystem: "metric" } })).toBe("914 mm");
   expect(element.end.x - element.start.x).toBeCloseTo(914.4);
+});
+
+it("shows a curved flex segment's full centreline Length in both unit systems", () => {
+  const { model, element } = fixture();
+  // Two 500 mm legs in 3D (3-4-5 triangles) give 1,000 mm along the curve vs 800 mm between ends.
+  const flex = {
+    ...element,
+    end: { ...element.start, x: 800 },
+    flex: { path: [{ ...element.start, x: 400, z: element.start.z - 300 }] },
+  };
+  const withFlex: ModelState = { ...model, elements: { ...model.elements, [flex.id]: flex } };
+  const host = createLocalEditorHost({ authorityUrl: "ws://127.0.0.1:3095/sync" });
+  const length = (m: ModelState) => {
+    const root = document.createElement("div");
+    root.innerHTML = renderToStaticMarkup(
+      <EditorHostProvider host={host}>
+        <TooltipProvider>
+          <RunProperties element={flex} model={m} canEdit={false} onResize={() => null} onDelete={() => undefined} onCommand={() => null} actorName="Test" />
+        </TooltipProvider>
+      </EditorHostProvider>,
+    );
+    const label = [...root.querySelectorAll('[data-slot="item-description"]')].find((n) => n.textContent === "Length");
+    return label?.nextElementSibling?.textContent;
+  };
+  expect(length(withFlex)).toBe("3'-3.25\"");
+  expect(length({ ...withFlex, settings: { ...withFlex.settings, unitSystem: "metric" } })).toBe("1 000 mm");
 });

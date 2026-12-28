@@ -53,6 +53,10 @@ describe("IFC folding-part round-trip", () => {
     const product = (source: typeof flatSource) => source.products.find((candidate) => candidate.tag === "FP-1");
     const flatPart = product(flatSource);
     const foldedPart = product(foldedSource);
+    for (const pose of [flatPart, foldedPart]) {
+      expect(pose?.properties?.MutinyBIM_Element?.MotionConstraint).toBe("ClosedChain");
+      expect(pose?.geometry.pieces).toBeUndefined();
+    }
     expect(flatPart?.geometry.unread).toBe("a mesh");
     expect(foldedPart?.geometry.unread).toBe("a mesh");
     expect(flatPart?.geometry.bounds).not.toBeNull();

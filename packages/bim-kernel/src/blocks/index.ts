@@ -15,7 +15,6 @@ export {
   blockFreshnessLabel,
   blockHashInput,
   fieldBlockTemplateProblem,
-  renderFieldBlock,
   renderLiveText,
   serviceOf as blockServiceOf,
   sheetFieldBlocks,
@@ -24,9 +23,10 @@ export {
 } from "./render";
 export * from "./table-spec";
 export * from "./table-block";
+export { renderFieldBlock, renderTableBlock, fieldBlockTextBlock } from "../drawing/views";
 export { tableUnits } from "./table-units";
 export { blockFieldChoices, type BlockFieldChoice } from "./fields";
 export { calcBlockInputSchema, fieldBlockSpecSchema } from "./schema";
 export { BLOCKS_CALC_FEATURE, renderCalcBlock, type CalcBlockContext } from "./calc-block";
-export { DEFAULT_FIELD_BLOCK_WIDTH_MM, fieldBlockParagraphs, fieldBlockTextBlock, type FrozenBlocks } from "./sheet-block";
+export { DEFAULT_FIELD_BLOCK_WIDTH_MM, fieldBlockParagraphs, type FrozenBlocks } from "./sheet-block";
 export { BLOCK_TABLE_SEPARATOR, blockTextTable, modelBlock, modelBlockKind, modelBlocks, renderModelBlock, type BlockTextTable, type ModelBlockKind, type ModelBlockRef } from "./placements";

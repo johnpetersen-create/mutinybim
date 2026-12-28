@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!packages/
+!apps/mutiny-meetings/
+!LICENSE
+!NOTICE
+!THIRD_PARTY_LICENSES.md
+**/node_modules
+**/dist
+**/.env*
+apps/mutiny-meetings/fly.toml

@@ -10,12 +10,13 @@
  */
 import { fineLengthText, lengthText, unitSystemOf, type LengthRounding } from "@permitzip/bim-kernel";
 import type { RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
+import { convert } from "@permitzip/bim-units";
 import { doorName, doorOf, type Door } from "../door-facts";
 import { doorSwing, egressDirection, exitDesignation, exitRow, isExitDoor, occupantLoad, type ExitLookup } from "../exit";
 import { PACK_ID, RULE_IDS } from "../ids";
 import { clip, quoted, tableName } from "../text";
 import { STAGE_PLAN_READ } from "./reads";
-import { feetOf, toMillimetres } from "../units";
+import { feetOf } from "../units";
 
 type Severity = RuleDef["severity"];
 
@@ -64,7 +65,7 @@ function clearWidthText(w: number, d: number, min: number, units: ReturnType<typ
 }
 
 /** The step `fineLengthText` shows, in mm: 0.001" or 0.1 mm. */
-const FINE_STEP_MM = { imperial: toMillimetres(0.001, "in")!, metric: 0.1 } as const;
+const FINE_STEP_MM = { imperial: convert(0.001, "in", "mm"), metric: 0.1 } as const;
 
 /**
  * Batch 13 (P5 F6): the door's nominal width when it is a length above 0. The kernel's element reader takes any number

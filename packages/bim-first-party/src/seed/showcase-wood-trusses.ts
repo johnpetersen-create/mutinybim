@@ -8,8 +8,8 @@ import {
 /**
  * S-606: prefabricated wood trusses from their shop drawings (building.woodTruss, building.placeWoodTrusses in a script).
  * A bay of nine 28 ft fink trusses T1 with their connector plates and one two-ply flat girder T2 entered point by point,
- * on two walls: framing plan, a section along a truss, a section across the run, 3D, and the Wood Truss Schedule. Under
- * them, one of each other named shape in elevation. Every value is invented; far from the campus and hidden elsewhere.
+ * on two walls: framing plan, the floor plan under them (which leaves the trusses out) and the same plan asking for every discipline, a section along a truss, a section
+ * across the run, 3D, and the Wood Truss Schedule. Under them, one of each other named shape in elevation. Every value is invented; far from the campus and hidden elsewhere.
  */
 
 const FT = 304.8;
@@ -25,7 +25,7 @@ const ROW_Y_FT = 60;
 
 export const WOOD_TRUSS_SHEET = "sheet-s606-wood-trusses";
 export const WOOD_TRUSS_GROUP = "group-s606-wood-trusses";
-export const WOOD_TRUSS_VIEWS = { plan: "view-s606-plan", along: "view-s606-along", across: "view-s606-across", shapes: "view-s606-shapes", threeD: "view-s606-3d", schedule: "view-s606-schedule" } as const;
+export const WOOD_TRUSS_VIEWS = { plan: "view-s606-plan", floor: "view-s606-floor", every: "view-s606-every", along: "view-s606-along", across: "view-s606-across", shapes: "view-s606-shapes", threeD: "view-s606-3d", schedule: "view-s606-schedule" } as const;
 export const WOOD_TRUSS_IDS = {
   common: Array.from({ length: 9 }, (_, i) => `s606-t1-${i + 1}`),
   girder: ["s606-t2-1"],
@@ -132,6 +132,10 @@ export function showcaseWoodTrusses(): readonly Command[] {
     { type: "create_group", groupId: WOOD_TRUSS_GROUP, name: "S-606 Wood Trusses", description: "Synthetic wood trusses from shop drawing data, their bearing walls and one of each named shape; shown only on S-606.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: WOOD_TRUSS_GROUP, ids: [...WOOD_TRUSS_IDS.walls, ...WOOD_TRUSS_IDS.common, ...WOOD_TRUSS_IDS.girder, ...row.map((r) => r.partId)] },
     { type: "create_view", viewId: views.plan, name: "Truss Framing Plan", viewType: "floor_plan", crop: { min: at(-3, -3), max: at(31, 22) }, props: { ...show, level: "Level 1", scale: 48 } },
+    // The same bay as an architect draws it: the trusses are above the cut, so they are left off.
+    { type: "create_view", viewId: views.floor, name: "Floor Plan Under the Trusses", viewType: "floor_plan", crop: { min: at(-3, -3), max: at(31, 22) }, props: { ...show, discipline: "architecture", level: "Level 1", scale: 64, showReferenceDisciplines: ["architecture"] } },
+    // The same plan asking for every discipline: the trusses, their marks and the section marks come back.
+    { type: "create_view", viewId: views.every, name: "Floor Plan, Every Discipline", viewType: "floor_plan", crop: { min: at(-3, -6), max: at(31, 22) }, props: { ...show, discipline: "architecture", level: "Level 1", scale: 64, showReferenceDisciplines: ["all"] } },
     {
       type: "create_view", viewId: views.along, name: "Section Along Truss T1", viewType: "section", crop: { min: { x: -1 * FT, y: -1 * FT }, max: { x: 36 * FT, y: 18 * FT } },
       props: { ...show, scale: 48, section: { start: at(-2, 0.5), end: at(32, 0.5), depthMm: 1 * FT, direction: 1, referencingViewId: views.plan } },
@@ -149,20 +153,23 @@ export function showcaseWoodTrusses(): readonly Command[] {
     // The bay's two marks only: the row of shapes has no supplier.
     { type: "create_view", viewId: views.schedule, name: "Wood Truss Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...WOOD_TRUSS_SCHEDULE, columns: scheduleColumns, filters: [{ path: "param.truss_job", op: "equals", value: "EX-1001" }] } } },
     { type: "create_sheet", sheetId: WOOD_TRUSS_SHEET, number: "S-606", name: "PREFABRICATED WOOD TRUSSES", discipline: "structure", group: "Structural", sortOrder: 365 },
-    { type: "place_viewport", viewportId: "vp-s606-plan", sheetId: WOOD_TRUSS_SHEET, viewId: views.plan, center: { x: 150, y: 130 } },
+    { type: "place_viewport", viewportId: "vp-s606-plan", sheetId: WOOD_TRUSS_SHEET, viewId: views.plan, center: { x: 150, y: 114 } },
     { type: "place_viewport", viewportId: "vp-s606-along", sheetId: WOOD_TRUSS_SHEET, viewId: views.along, center: { x: 390, y: 120 } },
     { type: "place_viewport", viewportId: "vp-s606-across", sheetId: WOOD_TRUSS_SHEET, viewId: views.across, center: { x: 600, y: 120 } },
     { type: "place_viewport", viewportId: "vp-s606-3d", sheetId: WOOD_TRUSS_SHEET, viewId: views.threeD, center: { x: 160, y: 310 } },
-    { type: "place_viewport", viewportId: "vp-s606-schedule", sheetId: WOOD_TRUSS_SHEET, viewId: views.schedule, center: { x: 500, y: 250 } },
+    { type: "place_viewport", viewportId: "vp-s606-schedule", sheetId: WOOD_TRUSS_SHEET, viewId: views.schedule, center: { x: 440, y: 250 } },
     { type: "place_viewport", viewportId: "vp-s606-shapes", sheetId: WOOD_TRUSS_SHEET, viewId: views.shapes, center: { x: 320, y: 470 } },
+    { type: "place_viewport", viewportId: "vp-s606-floor", sheetId: WOOD_TRUSS_SHEET, viewId: views.floor, center: { x: 700, y: 460 } },
+    { type: "place_viewport", viewportId: "vp-s606-every", sheetId: WOOD_TRUSS_SHEET, viewId: views.every, center: { x: 705, y: 300 } },
     {
-      type: "create_text_note", itemId: "note-s606-basis", ownerId: WOOD_TRUSS_SHEET, at: { x: 330, y: 310 }, width: 340, textSize: 2.6,
+      type: "create_text_note", itemId: "note-s606-basis", ownerId: WOOD_TRUSS_SHEET, at: { x: 262, y: 310 }, width: 335, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "WOOD TRUSSES FROM THEIR SHOP DRAWINGS", bold: true }] },
         { runs: [{ text: "1. T1 IS A NAMED SHAPE: SPAN, PITCH, HEEL AND MEMBER SIZES. T2 IS ENTERED POINT BY POINT, TWO PLIES. A SCRIPT DOES BOTH WITH building.woodTruss AND PLACES THEM WITH building.placeWoodTrusses." }] },
         { runs: [{ text: "2. EVERY MEMBER IS CUT WHERE IT MEETS THE NEXT. T1'S CONNECTOR PLATES ARE ON BOTH FACES. T2'S PLATES WERE NOT GIVEN, SO NONE ARE DRAWN." }] },
         { runs: [{ text: "3. UNDER THEM, LEFT TO RIGHT: KING POST, HOWE, MONO, SCISSOR, ATTIC AND PARALLEL CHORD TRUSSES FROM THEIR SPAN, PITCH AND HEEL." }] },
         { runs: [{ text: "4. REACTIONS, UPLIFT AND LOADS ARE THE TRUSS SUPPLIER'S, STORED WITH THE DRAWING THEY CAME FROM. NOTHING IS CALCULATED OR DESIGNED HERE. BLANK MEANS NOT GIVEN." }] },
+        { runs: [{ text: "5. THE FLOOR PLAN LEAVES OUT THE TRUSSES, WHICH ARE ABOVE ITS 4 FT CUT. A FRAMING PLAN KEEPS THEM. PLAN 8 IS PLAN 7 WITH showReferenceDisciplines SET TO all: THE TRUSSES, THEIR MARKS AND EVERY SECTION MARK SHOW." }] },
         { runs: [{ text: "SYNTHETIC DEMONSTRATION VALUES ONLY." }] },
       ],
     },

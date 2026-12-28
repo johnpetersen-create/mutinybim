@@ -1,0 +1,114 @@
+{
+  "source": {
+    "author": "Microsoft, Copyright (c) 2020",
+    "license": "MIT",
+    "url": "https://github.com/microsoft/Microsoft-Rocketbox",
+    "copyright": "Copyright (c) 2020 Microsoft. MIT License. Microsoft Rocketbox Avatar Library.",
+    "revision": "0943055db6ec570bcef9f2c8b41c9e5467c808f9"
+  },
+  "leg": ["Bip01_L_Thigh", "Bip01_L_Calf", "Bip01_L_Foot"],
+  "head": "Bip01_Head",
+  "arm": ["Bip01_R_Forearm", "Bip01_R_Hand"],
+  "still": "Footsteps|[Bb]row|Nose|Eye|Cheek|[Ll]ip|Mouth|Jaw|Tongue|Masseter|Caninus",
+  "figures": [
+    {
+      "id": "people.casual-woman",
+      "name": "Woman in a T-shirt and jeans",
+      "folder": "Assets/Avatars/Adults/Female_Adult_08",
+      "motions": {
+        "still": "Assets/Animations/all_animations_max_motextr_static/f_idle_breathe_01.max.fbx",
+        "walk": "Assets/Animations/all_animations_max_motextr_xy/f_walk_neutral.max.fbx"
+      },
+      "cover": {
+        "body": [
+          { "at": [0.43143, 0.48], "size": [0.13429, 0.13429], "from": [0.43143, 0.61857] },
+          { "at": [0.52214, 0.81929], "size": [0.01571, 0.02214] },
+          { "at": [0.94, 0.40429], "size": [0.01, 0.00643] },
+          { "at": [0.48643, 0.825], "size": [0.00857, 0.01143] }
+        ]
+      }
+    },
+    {
+      "id": "people.office-man",
+      "name": "Man in a blue shirt",
+      "folder": "Assets/Avatars/Adults/Male_Adult_08",
+      "motions": {
+        "still": "Assets/Animations/all_animations_max_motextr_static/m_idle_breathe_01.max.fbx",
+        "walk": "Assets/Animations/all_animations_max_motextr_xy/m_walk_neutral.max.fbx"
+      },
+      "cover": {
+        "body": [
+          { "at": [0.06714, 0.01286], "size": [0.04143, 0.01643] },
+          { "at": [0.06643, 0.06286], "size": [0.06357, 0.06], "from": [0.06643, 0.14] },
+          { "at": [0.88, 0.06429], "size": [0.06143, 0.05857], "from": [0.88, 0.14286] }
+        ]
+      }
+    },
+    {
+      "id": "people.casual-man",
+      "name": "Man in a denim jacket",
+      "folder": "Assets/Avatars/Adults/Male_Adult_12",
+      "motions": {
+        "still": "Assets/Animations/all_animations_max_motextr_static/m_idle_breathe_01.max.fbx",
+        "walk": "Assets/Animations/all_animations_max_motextr_xy/m_walk_neutral.max.fbx"
+      }
+    },
+    {
+      "id": "people.construction-woman",
+      "gloves": true,
+      "name": "Woman in construction clothes",
+      "folder": "Assets/Avatars/Professions/Construction_Female_01",
+      "motions": {
+        "still": "Assets/Animations/all_animations_max_motextr_static/f_idle_breathe_01.max.fbx",
+        "walk": "Assets/Animations/all_animations_max_motextr_xy/f_walk_neutral.max.fbx"
+      },
+      "cover": {
+        "body": [
+          { "at": [0.84357, 0.12286], "size": [0.01643, 0.02286], "from": [0.84357, 0.14714] },
+          { "at": [0.50143, 0.88643], "size": [0.02357, 0.01071] }
+        ]
+      }
+    },
+    {
+      "id": "people.construction-man",
+      "name": "Man in coveralls with a tool belt",
+      "folder": "Assets/Avatars/Professions/Construction_Male_03",
+      "motions": {
+        "still": "Assets/Animations/all_animations_max_motextr_static/m_idle_breathe_01.max.fbx",
+        "walk": "Assets/Animations/all_animations_max_motextr_xy/m_walk_neutral.max.fbx"
+      },
+      "sides": { "body": 1024, "normal": 512, "shine": 256 },
+      "cover": {
+        "body": [
+          { "at": [0.4565, 0.6147], "size": [0.0118, 0.0205] },
+          { "at": [0.8672, 0.121], "size": [0.0118, 0.0205] }
+        ],
+        "tools": [
+          { "at": [0.4375, 0.4385], "size": [0.054, 0.026], "from": [0.37, 0.4385] },
+          { "at": [0.128, 0.757], "size": [0.146, 0.065] },
+          { "at": [0.078, 0.911], "size": [0.064, 0.0145], "from": [0.146, 0.911] },
+          { "at": [0.078, 0.9465], "size": [0.064, 0.0145], "from": [0.146, 0.9465] },
+          { "at": [0.743, 0.308], "size": [0.028, 0.052] },
+          { "at": [0.1, 0.326], "size": [0.017, 0.018] },
+          { "at": [0.348, 0.326], "size": [0.017, 0.018] },
+          { "at": [0.011, 0.569], "size": [0.06, 0.032], "from": [0.106, 0.569] }
+        ]
+      }
+    },
+    {
+      "id": "people.vest-man",
+      "name": "Man in an orange safety vest",
+      "folder": "Assets/Avatars/Professions/Construction_Male_07",
+      "motions": {
+        "still": "Assets/Animations/all_animations_max_motextr_static/m_idle_breathe_01.max.fbx",
+        "walk": "Assets/Animations/all_animations_max_motextr_xy/m_walk_neutral.max.fbx"
+      },
+      "sides": { "body": 1024, "normal": 512, "shine": 256 },
+      "cover": {
+        "body": [
+          { "at": [0.8415, 0.1275], "size": [0.0125, 0.0215] }
+        ]
+      }
+    }
+  ]
+}

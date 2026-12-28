@@ -38,7 +38,7 @@ Open `colab-first-run.ipynb` in Colab and run its one cell (CPU runtime). It ins
 | `eplus.version` | The pinned build ran | 26.1.0-6f2e40d102 | pin |
 | `eplus.completed` | The sizing run completes | Completed Successfully | ran (Colab, 3 Dec 2026, `43d4e911` via the fork at `5e7898d7`; same on the L4 at `df52e3e`) |
 | `eplus.severe` | No new severe errors | at most 1 (the room 107 sliver wall) | ran (Colab, both runs) |
-| `eplus.severe-messages` | Each severe is the recorded one, so a different severe can't replace it at the same count | the degenerate-surface message | ran (text recorded by the Colab run at `5e7898d7`); `test-check.py` covers it |
+| `eplus.severe-messages` | The severe messages in `eplusout.err` match the count in `eplusout.end` and each message is on the recorded list | the degenerate-surface message | ran (text recorded by the Colab run at `5e7898d7`); `test-check.py` covers it |
 | `eplus.zones-sized` | Each of the epJSON's 55 zones (the file bound to the compile summary by its sha256) has exactly one heating and one cooling sizing row, and there are no other rows | 55 of 55, 0 other rows | ran per zone (Dot's Linux replay, main and with the fix, 3 Dec 2026; the L4 main outputs rechecked on a Mac with this check). The Colab runs checked the older 110-row count. `test-check.py` covers it |
 | `eplus.bay-heating-load` | Apparatus bay design heating load, ±1 % | 22,382 W (19,326 W before #435; 9,029 and 5,949 W before #430's new defaults) | ran (Colab T4, 4 Dec 2026, main with this folder) |
 

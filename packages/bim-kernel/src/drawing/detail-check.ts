@@ -274,11 +274,10 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
   }
 
   const textOverlaps: DetailTextOverlap[] = [];
-  for (let i = 0; i < labelBoxes.length; i++) {
+  for (const [i, a] of labelBoxes.entries()) {
     for (let j = i + 1; j < labelBoxes.length; j++) {
-      const a = labelBoxes[i]!;
-      const b = labelBoxes[j]!;
-      if (a.id === b.id) continue;
+      const b = labelBoxes[j];
+      if (!b || a.id === b.id) continue;
       const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
       const oy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
       if (ox > 0.15 && oy > 0.15) {

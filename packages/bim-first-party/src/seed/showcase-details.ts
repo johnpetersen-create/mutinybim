@@ -16,9 +16,14 @@ import {
   type Revision,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import { PIPE_GRADE_SYSTEM } from "./showcase-pipe-grade";
 
 import { dischargeProjection } from "@permitzip/bim-pack-plumbing";
 import { measure, measureIn } from "@permitzip/bim-units";
+
+import { SERVICE_COORDINATION_WATER } from "./showcase-service-coordination";
+import { IFC_PITCHED_REDUCER_SYSTEM_ID } from "./showcase-ifc-pitched-reducer";
+import { VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM } from "./showcase-vent-open-ends";
 
 const IN = 25.4;
 const pt = (xIn: number, yIn: number): Vec2 => ({
@@ -65,8 +70,10 @@ export class DetailBuilder {
   }
 
   chain(points: readonly Vec2[], style: DetailLineStyleId): void {
-    for (let i = 0; i + 1 < points.length; i += 1) {
-      this.line(points[i]!, points[i + 1]!, style);
+    let from: Vec2 | undefined;
+    for (const to of points) {
+      if (from) this.line(from, to, style);
+      from = to;
     }
   }
 
@@ -737,12 +744,13 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
           type: "add_field_block",
           itemId: "legend-plumbing",
           sheetId: "sheet-p001",
-          at: { x: 45, y: 245 },
+          at: { x: 45, y: 196 },
           textSize: 1.9,
           block: {
             template: "Legend",
             title: "PLUMBING LEGEND",
-            table: { kind: "legend", discipline: "plumbing" },
+            // S-627, G-938, P-117 and P-119 are separate studies outside the building's plumbing network.
+            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...SERVICE_COORDINATION_WATER, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM] },
           },
         },
       ]
@@ -787,6 +795,18 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
       sheetId: "sheet-p501",
       viewId: vtr.viewId,
       center: { x: 605, y: 165 },
+    },
+    {
+      type: "create_text_note",
+      itemId: "note-p501-dwg",
+      ownerId: "sheet-p501",
+      at: { x: 60, y: 40 },
+      width: 250,
+      textSize: 3,
+      paragraphs: [
+        { runs: [{ text: "EXPORT THIS SHEET TO DWG", bold: true }] },
+        { runs: [{ text: "Run export-sheet-dwg to save it as a DWG. The details open full size behind viewports to scale, and their dimensions still measure." }] },
+      ],
     },
   ]);
 

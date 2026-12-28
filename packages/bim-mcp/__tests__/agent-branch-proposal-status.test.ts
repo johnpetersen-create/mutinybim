@@ -13,9 +13,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BranchRef } from "@permitzip/bim-kernel";
 import type { MergeApprovalSource } from "@permitzip/bim-sync";
-import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
+import { KIT_EXAMPLE_SOURCES, referenceTopic } from "@permitzip/bim-script";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, sliceBranchContext, toSliceBranchInfo } from "@permitzip/bim-mcp";
+import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, resolveBranchTarget, resolveCloseTarget, sliceBranchContext, toSliceBranchInfo } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 
 /** The server reviews merges (`branches:merge`), with no responsibilities: a proposal has somewhere to go. */
@@ -53,6 +53,34 @@ function script(body: string): string {
 const ref = (over: Partial<BranchRef>): BranchRef => ({
   modelId: "m~b1", baseModelId: "m", branchId: "b1", name: "West", baseRevision: 1,
   createdBy: "someone", createdAt: "2026-12-01T00:00:00.000Z", state: "open", ...over,
+});
+
+describe("branch name spacing", () => {
+  const west = ref({ name: "West  Hall" });
+  const east = ref({ branchId: "b2", modelId: "m~b2", name: "East Hall" });
+
+  it("suggests the id of a single open match without selecting it or listing unrelated copies", () => {
+    const old = ref({ branchId: "old", modelId: "m~old", name: "West   Hall", state: "closed" });
+    const refused = resolveBranchTarget([west, east, old], "WEST hall");
+    if (refused.ok) throw new Error("A spacing difference must still require an explicit choice");
+    expect(refused.message).toContain('"West  Hall" (b1)');
+    expect(refused.message).toMatch(/spacing/);
+    expect(refused.message).not.toMatch(/East Hall|old|Main/);
+    for (const target of ["west  HALL", "b1", "m~b1"]) {
+      expect(resolveBranchTarget([west, east], target)).toMatchObject({ ok: true, branchId: "b1" });
+    }
+  });
+
+  it("never guesses between similar names or suggests a foreign branch", () => {
+    const other = ref({ branchId: "b3", modelId: "m~b3", name: "West   Hall" });
+    expect(resolveBranchTarget([west, other, east], "West Hall")).toEqual({
+      ok: false, message: expect.stringContaining("branches.list(ctx)"),
+    });
+    expect(resolveBranchTarget([ref({ name: "other~b1" })], "other~b1")).toMatchObject({ ok: false });
+    const foreign = { ...west, modelId: "other~b1", baseModelId: "other" };
+    expect(resolveBranchTarget([foreign, east], "West Hall")).toEqual({ ok: false, message: expect.not.stringContaining("b1") });
+    expect(resolveCloseTarget([foreign], "West Hall", "m")).toEqual({ ok: false, message: expect.not.stringContaining("b1") });
+  });
 });
 
 describe("toSliceBranchInfo proposal", () => {
@@ -197,5 +225,18 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     await apply(script(`branches.close(ctx, { target: ${JSON.stringify(westId)}, reason: "Superseded" });`));
     const after = await list();
     expect(after.list).toEqual(expect.arrayContaining([expect.objectContaining({ id: westId, state: "closed", proposal: null })]));
+  }, 120_000);
+
+  it("finds and runs the read-only branch lookup example with extra spaces", async () => {
+    const created = await apply(script('branches.create(ctx, { name: "North  Wing", from: "main" });'));
+    const id = (created.branch as { id: string }).id;
+    const found = await call("bim_script_reference", { search: "find branch by name" });
+    expect((found.hits as { name: string }[])[0]?.name).toBe("branches.list");
+    const source = referenceTopic("branches.list")!.example;
+    const result = await call("bim_run_script", { model_id, script: { source } });
+    expect(result).toMatchObject({ status: "reported", report: [{ value: {
+      candidates: [{ id, name: "North  Wing" }],
+    } }] });
+    expect(result.apply_with).toBeUndefined();
   }, 120_000);
 });

@@ -36,9 +36,10 @@ export const demandProfileItemSchema = z
 
 export type DemandProfileItem = z.infer<typeof demandProfileItemSchema>;
 
-/** The stored profile of a library item, as `@permitzip/bim-calc` reads it. */
+/** The stored profile of a library item, as `@permitzip/bim-calc` reads it. Typed, not checked: `demandProfileItemIssues` checks it. */
 export function demandProfileFromItem(item: DemandProfileItem): StoredDemandProfile {
-  return item.profile as unknown as StoredDemandProfile;
+  const stored: object = item.profile;
+  return stored as StoredDemandProfile;
 }
 
 /**

@@ -98,7 +98,10 @@ export function previousArrivalReaders(model: ModelState, before: ModelState["el
   const priorLevels = new Map<string, BimElement>();
   if (levelsChanged) {
     for (const level of elementsOfKind(model.elements, "level")) if (!ids.has(level.id)) priorLevels.set(level.id, level);
-    for (const id of ids) if (before[id]?.kind === "level") priorLevels.set(id, before[id]!);
+    for (const id of ids) {
+      const old = before[id];
+      if (old?.kind === "level") priorLevels.set(id, old);
+    }
   }
   const levels = Object.fromEntries(priorLevels);
   for (const el of recordsOfKinds(model.elements, [STAIR_KIND])) {

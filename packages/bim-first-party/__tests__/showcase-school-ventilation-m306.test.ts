@@ -38,9 +38,9 @@ describe("Showcase M-306 school ventilation by space use", () => {
   it("prints each room's people, outdoor air and exhaust as its use sets them", () => {
     // The pipe-separated lines of the engine's table print as a table: one cell per column.
     expect(sheet).toContain("SPACE USE AREA FT² PEOPLE RP CFM/PERSON RA CFM/FT² VBZ CFM EZ VOZ CFM EXHAUST CFM VOZ BY STANDARD");
-    expect(sheet).toContain("S101 CLASSROOM (AGES 5-8) Classrooms (ages 5 to 8) 900 23 Rp 10 Ra 0.12 Vbz 338 Ez 1 Voz 338 Exh — IMC 338 / 62.1 338");
-    expect(sheet).toContain("S102 ART ROOM Art classrooms 1,000 20 Rp 10 Ra 0.18 Vbz 380 Ez 1 Voz 380 Exh 700 IMC 380 / 62.1 380");
-    expect(sheet).toContain("S103 GYM Gym, stadium and arena play areas 5,000 35 Rp 20 Ra 0.18 Vbz 1,600 Ez 1 Voz 1,600 Exh — IMC 1,600 / 62.1 1,600");
+    expect(sheet).toContain("S101 CLASSROOM (AGES 5-8) Classrooms (ages 5 to 8) 900 23 10 0.12 338 1 338 — IMC 338 / 62.1 338");
+    expect(sheet).toContain("S102 ART ROOM Art classrooms 1,000 20 10 0.18 380 1 380 700 IMC 380 / 62.1 380");
+    expect(sheet).toContain("S103 GYM Gym, stadium and arena play areas 5,000 35 20 0.18 1,600 1 1,600 — IMC 1,600 / 62.1 1,600");
   });
 
   it("cites the table row each rate comes from and says the rates are not verified", () => {
@@ -54,6 +54,8 @@ describe("Showcase M-306 school ventilation by space use", () => {
   it("prints the recirculation check with the required exhaust and with the fan raised", () => {
     expect(sheet).toContain("With EF-S1 at 700 cfm, the exhaust the use requires: RTU-S1: up to 10.8% of its supply air can be air recirculated from S102 ART ROOM; the limit is 10%");
     expect(sheet).toContain("With EF-S1 raised to 900 cfm: RTU-S1: within the limit. Up to 8.1% of its supply air can be air recirculated from the art room (1,500 cfm supplied, less 900 cfm of exhaust); the limit is 10%.");
+    // One zone, three rooms: the art room keeps its own 1,500 cfm of supply and its own two grilles, 2 × 450 cfm. 600 / 7,400 = 8.1%.
+    expect(sheet).toContain("two grilles in the art room: RTU-S1: at most 8.1% of its supply air can be air from S102 ART ROOM (1,500 cfm supplied to S102 ART ROOM, less 900 cfm of credited exhaust, against 7,400 cfm of supply); the limit is 10%. EF-S2 takes 900 cfm from S102 ART ROOM through EG-S1 and EG-S2.");
     expect(sheet).toContain("RTU-S1 outdoor air: 3,000 cfm against a required intake of 2,472 cfm (meets).");
   });
 
@@ -63,6 +65,43 @@ describe("Showcase M-306 school ventilation by space use", () => {
     expect(sheet).toContain("Gym, stadium, arena (play area) Gym, stadium and arena play areas Row name 369 (use) 0.64 (general default) 0.75 (general default)");
     expect(sheet).toContain("Maker space None: not recognized — 120 (general default) 0.64 (general default) 0.75 (general default)");
     expect(sheet).toContain("Maker space Art classrooms Stated link 120 (use) 0.64 (general default) 0.75 (general default)");
+  });
+
+  it("prints both counts of an entered occupancy, and a footnote with its reason and approval", () => {
+    // Gym: 5,000 ft² × 7 per 1,000 = 35 by the table, 12 entered: 20 × 12 + 0.18 × 5,000 = 1,140 cfm, over Ez 0.8 = 1,425 cfm.
+    expect(sheet).toContain("S103 GYM Gym, stadium and arena play areas 5,000 12 (table 35) [2] 20 0.18 1,140 0.8 [3] 1,425");
+    expect(sheet).toContain("S101 CLASSROOM (AGES 5-8) Classrooms (ages 5 to 8) 900 30 (table 23) [1] 10 0.12 408");
+    expect(sheet).toContain("[1] S101 CLASSROOM (AGES 5-8): 30 people entered, 7 more than the table's 23. Owner's count: Two sections share the room for testing. Reference: Owner's program.");
+    expect(sheet).toContain("[2] S103 GYM: 12 people entered, 23 fewer than the table's 35. Owner's count: Classes are limited to 12 people. Reference: Owner's class schedule. Approval requested from the code official, not granted yet (IMC 2021 403.3.1.1, Exception (not verified)).");
+    expect(sheet).toContain("[3] S103 GYM: Ez cooling 1 (Ceiling supply of cool air), heating 0.8 (Ceiling supply of warm air, ceiling return). Heating supply governs.");
+    expect(sheet).toContain("Occupant diversity (D): D = 0.8, stored on RTU-S1: Gym classes come from the classrooms.");
+    expect(sheet).toContain("Check: The same absent people may be credited twice: D = 0.8 lowers the system's people, and S103 GYM (12 people, 35 by the table) is already designed for fewer people than the table.");
+    // Vou = 0.8 × (300 + 200 + 240) + (108 + 180 + 900) = 1,780 cfm; Xs = 1,780 / 8,300 = 0.2145.
+    // Cooling: art Zp 380 / 1,500 = 0.2533, Ev 0.9611, 1,852 cfm. Heating: gym Zp 1,425 / 5,000 = 0.285, Ev 0.9295, 1,915 cfm.
+    expect(sheet).toContain("heating supply needs 1,915.1 cfm (Ev 0.9295, critical zone School · Gym). Heating supply governs.");
+    expect(sheet).toContain("RTU-S1 outdoor air: 3,000 cfm against a required intake of 1,915 cfm (meets).");
+  });
+
+  it("compares the unit with what its system needs when its rooms are one zone", () => {
+    // D = 0.8: Vou = 0.8 × (230 + 200 + 700) + (108 + 180 + 900) = 2,092 cfm. Xs = 2,092 / 7,400 = 0.2827; classroom Zp 338 / 900 = 0.3756, Ev 0.9071.
+    // Vot = 2,092 / 0.9071 = 2,306 cfm. The rooms' Voz add up to 338 + 380 + 1,600 = 2,318, which 2,310 was held to.
+    expect(sheet).toContain("CASE TOTAL VOZ CFM VOZ BY STANDARD UNIT UNIT OUTDOOR AIR CFM UNIT NEEDS CFM RESULT");
+    expect(sheet).toContain("2,310 cfm of outdoor air 2,318 IMC 2,318 / 62.1 2,318 RTU-S1 2,310 2,306 enough");
+    expect(sheet).toContain("2,200 cfm of outdoor air 2,318 IMC 2,318 / 62.1 2,318 RTU-S1 2,200 2,306 SHORT");
+    // RTU-S2 brings the gym no outdoor air while heating, so RTU-S1 carries all of it: 2,472 cfm, not its 80% share's 2,234.
+    expect(sheet).toContain("While heating, only RTU-S1 brings outdoor air to S103 GYM, so the room's whole need is counted for it then. It needs 2,472 cfm while heating (short).");
+    // Warm supply air at Ez 0.8 in the gym needs more, and gets a verdict once RTU-S1 states an outdoor airflow for heating.
+    expect(sheet).toContain("Ez 0.8 in the gym, heating airflow not stated 2,718 IMC 2,718 / 62.1 2,718 RTU-S1 2,310 2,306 (2,370 with warm supply air) not compared");
+    expect(sheet).toContain("The same, 2,400 cfm for heating 2,718 IMC 2,718 / 62.1 2,718 RTU-S1 2,310 (2,400 with warm supply air) 2,306 (2,370 with warm supply air) enough");
+    expect(sheet).toContain("The same, 2,350 cfm for heating 2,718 IMC 2,718 / 62.1 2,718 RTU-S1 2,310 (2,350 with warm supply air) 2,306 (2,370 with warm supply air) SHORT");
+    expect(sheet).toContain("2,310 cfm, no airflow stated in the gym 2,318 IMC 2,318 / 62.1 2,318 RTU-S1 2,310 — not compared");
+    expect(sheet).toContain("the supply airflow of S103 GYM isn't stated");
+  });
+
+  it("splits the gym between two units, and doesn't count the second one's ceiling return grille as supply", () => {
+    // Gym 1,600 × 5,000 / 6,250 = 1,280 cfm. Vou = 338 + 380 + 1,280 = 1,998; Xs = 0.27; classroom Zp 0.3756, Ev 0.8944; 2,234 cfm.
+    expect(sheet).toContain("S103 GYM is shared with RTU-S2. RTU-S1 brings 80% of the supply air there");
+    expect(sheet).toContain("RTU-S1 outdoor air: 3,000 cfm against a required intake of 2,234 cfm (meets).");
   });
 
   it("fits the sheet", () => {

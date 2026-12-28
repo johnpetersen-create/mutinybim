@@ -31,7 +31,7 @@ function finiteRods(a: AnchorAssemblyInput): readonly RodPoint[] {
 }
 
 function plateCorners(center: Vec2, rotationDeg: number, w: number, d: number): readonly Vec2[] {
-  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => plateToPlan(center, rotationDeg, { x: sx! * w / 2, y: sy! * d / 2 }));
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([sx, sy]) => plateToPlan(center, rotationDeg, { x: sx * w / 2, y: sy * d / 2 }));
 }
 
 export const ANCHOR_ASSEMBLY_BODY: ClassSolidsRow = {

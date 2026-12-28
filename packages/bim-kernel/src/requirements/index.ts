@@ -11,3 +11,4 @@ export * from "./model-engine";
 export * from "./run-end-candidates";
 export * from "./scenario";
 export * from "./equipment-audit";
+export * from "./reviewed-layout";

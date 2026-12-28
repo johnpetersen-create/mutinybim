@@ -42,7 +42,7 @@ describe("the Showcase sheet", () => {
   it("adds the doors it names: three in one wall, and the plan-overlap door in its own", () => {
     const doors = Object.values(m.elements).filter((e) => e.kind === "opening") as unknown as { mark: string; hostId: string }[];
     expect(doors.map((d) => d.mark).sort()).toStrictEqual(Object.keys(OPENINGS_SHOWCASE_DOORS));
-    expect(Object.fromEntries(doors.map((d) => [d.mark, d.hostId]))).toStrictEqual({ "OP-1": "op-wall", "OP-2": "op-wall", "OP-3": "op-wall", "OP-4": "op-wall-swing", "OP-5": "op-wall" });
+    expect(Object.fromEntries(doors.map((d) => [d.mark, d.hostId]))).toStrictEqual({ "OP-1": "op-wall", "OP-2": "op-wall", "OP-3": "op-wall", "OP-4": "op-wall-swing", "OP-5": "op-wall", "OP-6": "op-wall" });
   });
 
   it("OP-4 shows the plan-overlap warning for the cabinet in its swing, and not for the one past its hinge", () => {

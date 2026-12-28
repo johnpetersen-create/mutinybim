@@ -1,4 +1,5 @@
 import {
+  reviewLayouts,
   EQUIPMENT_BASELINE_PARAM,
   activeDrawnSource,
   anchorWords,
@@ -133,6 +134,33 @@ function partRuleAt(ctx: RuleContext, part: PartInstance) {
 
 export const requirementRules: readonly RuleDef[] = [
   {
+    id: "client-layout-drift",
+    version: 1,
+    pack: "placement",
+    severity: "warning",
+    title: "Room layout differs from the client review or cannot be verified",
+    scope: "element",
+    kinds: ["determination"],
+    reads: ["part", "part_type", "space", "wall", "room"],
+    partialModelReadIssue(_model, scope) {
+      const missing = ["determination", "part", "part_type", "space", "wall", "room"].filter(kind => !scope.holdsAll(kind));
+      return missing.length ? "Check client layouts with reads.all set to true." : null;
+    },
+    run(ctx, el) {
+      const row = reviewLayouts(ctx.model).get(el.id);
+      if (!row || row.state === "matches") return;
+      const room = ctx.model.elements[row.spaceId];
+      const part = row.examplePartId ? ctx.model.elements[row.examplePartId] : undefined;
+      const pos = part?.kind === "part" ? part.position : room?.kind === "space" && room.bounds.kind === "outline" ? room.bounds.outline[0] : null;
+      ctx.emit({
+        rule: "client-layout-drift", severity: "warning",
+        elementIds: [el.id, ...(room ? [room.id] : []), ...(part ? [part.id] : [])],
+        at: { level: room ? ctx.levelNameOf(room) : "", x_ft: feet(pos?.x ?? 0), y_ft: feet(pos?.y ?? 0), z_ft: 0 },
+        message: clip(row.message),
+      });
+    },
+  },
+  {
     id: "load-unserved",
     version: 1,
     pack: "systems",
@@ -189,8 +217,8 @@ export const requirementRules: readonly RuleDef[] = [
       if (el.kind !== "part") return;
       if (el.planned === undefined && el.values[EQUIPMENT_BASELINE_PARAM] === undefined) return;
       const findings = equipmentFindingsByPart(ctx.model, ctx.params).get(el.id);
-      if (!findings || findings.length === 0) return;
-      const primary = findings.find((f) => f.severity === "error") ?? findings[0]!;
+      const primary = findings?.find((f) => f.severity === "error") ?? findings?.[0];
+      if (!findings || !primary) return;
       const severity = findings.some((f) => f.severity === "error") ? "error" : primary.severity;
       const suffix = findings.length > 1 ? ` (+${findings.length - 1} more requirement drift issue${findings.length === 2 ? "" : "s"})` : "";
       ctx.emit({

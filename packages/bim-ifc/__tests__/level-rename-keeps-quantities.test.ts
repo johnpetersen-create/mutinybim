@@ -63,7 +63,7 @@ const SETS = ["Qto_A", "Qto_Door", "Qto_B", "Qto_Slab", "Qto_Pump", "Qto_Desk", 
 /** The quantity sets an ordinary export writes, and whether the width in the property set is written. */
 const written = (model: ModelState) => {
   const { text, report } = exportIfc({ model, project: { id: "8a0c1d2e-3f40-4a5b-9c6d-7e8f90a1b2c3", name: "Renamed level" }, timeStamp: "2026-12-23T00:00:00Z" });
-  return { sets: SETS.filter((s) => text.includes(`'${s}'`)), width: text.includes("'MeasuredWidth'"), note: text.includes("'Note'"), edited: /elements were edited/.test(report.warnings.join("\n")) };
+  return { sets: SETS.filter((s) => text.includes(`'${s}'`)), width: text.includes("'MeasuredWidth'"), note: text.includes("'Note'"), edited: /shape changed during import or a later edit/.test(report.warnings.join("\n")) };
 };
 const ALL = { sets: [...SETS], width: true, note: true, edited: false };
 const WITHOUT_B = SETS.filter((s) => s !== "Qto_B");

@@ -24,7 +24,7 @@ export function localScriptFileExporter(outDir: string = path.join(/*turbopackIg
     const dir = path.join(/*turbopackIgnore: true*/ root, safeModel);
     await mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
     return exportScriptRequests(model, requests, {
-      project: { id: args.project_id || safeModel, name: args.model_id || model.modelId || "Building Model" },
+      project: { id: args.project_id || safeModel },
       pdfPrinter: printPdfsApart,
       ...(context?.signal ? { signal: context.signal } : {}),
       ...(renderer ? { renderer } : {}),

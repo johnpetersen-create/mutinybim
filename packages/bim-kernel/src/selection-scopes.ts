@@ -1,6 +1,6 @@
 import { networkOf } from "./network";
 import { isSourceNode, partNode, runNeighbours, type RunGraphNode } from "./routing/derive";
-import { len3, sub3 } from "./routing/geometry";
+import { segmentAxisLengthMm } from "./routing/geometry";
 import { sameSize } from "./routing/rules";
 import { RUN_DOMAINS, type RunDomain } from "./routing/types";
 import type { BimElement, ElementId, ModelState } from "./types";
@@ -376,7 +376,7 @@ export function scopeSummary(model: Pick<ModelState, "elements">, ids: readonly 
     switch (el.kind) {
       case "run_segment":
         segments += 1;
-        lengthMm += len3(sub3(el.end, el.start));
+        lengthMm += segmentAxisLengthMm(el);
         domains.add(el.domain);
         systems.add(el.systemId);
         take(el.flow);

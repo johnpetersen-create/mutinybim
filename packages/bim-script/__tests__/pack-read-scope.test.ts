@@ -21,9 +21,9 @@ const pack = definePack({ id: "scopetest", name: "Scope test", version: "0.1.0",
 const outside = { id: "lvl-1", kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 } as unknown as BimElement;
 const model: ModelState = { modelId: "scope", revision: asRevision(0), elements: { [outside.id]: outside }, connections: [], settings: DEFAULT_SETTINGS };
 
-async function readWith(reads: Record<string, unknown>): Promise<unknown> {
+async function readWith(reads: Record<string, unknown>, areaOnly = false): Promise<unknown> {
   const script = defineScript({ kind: "check", reads: reads as never, parameters: {}, run(ctx) { ctx.report("seen", ctx.read("scopetest.sees", {})); } });
-  const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:scope", packs: PackSet.create([pack]) } as never)) as ScriptOutput;
+  const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES, {}, { areaOnly }), values: {}, scriptHash: "sha256:scope", packs: PackSet.create([pack]) } as never)) as ScriptOutput;
   const report = (out as { report?: { label: string; value: unknown }[] }).report ?? [];
   return report.find((r) => r.label === "seen")?.value;
 }
@@ -36,6 +36,11 @@ describe("pack read scope", () => {
   it("a kind named in reads.kinds, or reads.all, is whole", async () => {
     expect(await readWith({ kinds: ["service_catalog"] })).toEqual({ catalog: true, level: false });
     expect(await readWith({ all: true })).toEqual({ catalog: true, level: true });
+  });
+  it("a complete snapshot of one area cannot prove absence in the whole model", async () => {
+    expect(await readWith({ all: true }, true)).toEqual({ catalog: false, level: false });
+    expect(seen.at(-1)?.complete).toBe(false);
+    expect(await readWith({ levels: true, kinds: ["service_catalog"] }, true)).toEqual({ catalog: false, level: false });
   });
   it("sliceHoldsAll trusts a complete slice", () => {
     expect(sliceHoldsAll({ complete: true, reads: {} as never }, "service_catalog")).toBe(true);

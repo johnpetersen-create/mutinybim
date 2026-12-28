@@ -1,6 +1,6 @@
 /**
  * The local runner's temporary folder: where `LocalScriptRunner` bundles its
- * two files when the caller gives no `outDir`. One folder per runner, never
+ * files when the caller gives no `outDir`. One folder per runner, never
  * per run: every script process the runner starts reads its bundle from it,
  * so the folder lives exactly as long as the runner, and no longer than the
  * process that owns it.

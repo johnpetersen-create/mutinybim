@@ -4,21 +4,34 @@
  * floors, ceilings, roofs, columns and stairs with their types, built only
  * through the add-on contract; the kernel imports nothing from it.
  */
+export { checkGutterCoverage, type GutterCoverage, type GutterCoverageSpec } from "./gutter-coverage";
+export { checkOpenSpaceBoundaries, type OpenSpaceBoundariesSpec, type OpenSpaceBoundary, type OpenSpaceBoundariesResult } from "./open-space-boundaries";
 export { sprinkleredDecision, sprinkleredEvidence, type SprinklerEvidenceState, type SprinkleredReport, type SprinkleredSpec } from "./sprinklered";
 export { evaluateExitWidth, type ExitMeasurement, type ExitWidthSpec, type ExitWidthRow, type ExitWidthReport } from "./exit-width";
 export { checkInsulationPenetration, checkInsulationFit, type InsulationPenetrationSpec, type InsulationPenetrationResult, type InsulationFitSpec, type InsulationFitResult } from "./insulation";
 export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
+export { planEaveDrain, type EaveDrainSpec, type EaveDrainResult } from "./eave-drain";
 export { INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "./rafter-insulation";
-export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, type DoorLandingBasis } from "./door-clearance-rule";
+export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, recordedLandingBasis, type DoorLandingBasis } from "./door-clearance-rule";
+export { CONSTRUCTABILITY_SHEET, CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "./constructability-sheet";
+export { RATING_SWAP_SHEET, RATING_SWAP_SHEET_ID, ratingSwapSheetSpec } from "./rating-swap-sheet";
 export {
   BUILDING_CODE_CHECKS, CODE_EDITION, GARAGE_CLEAR_HEIGHT_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, GUARD_HEIGHT_RULE,
-  STAIR_FLIGHT_RISE_RULE, STAIR_HEADROOM_RULE, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE, STAIR_WIDTH_RULE, isVehicleSlab, scanEdge, tierOpenness, vehicleDeckGroups,
-  type BuildingCodeCheck, type CodeCheckItem, type CodeMarker, type CodeParams, type CodeStatus, type EdgeScan, type TierOpenness,
+  STAIR_FLIGHT_RISE_RULE, STAIR_HEADROOM_RULE, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE, STAIR_WIDTH_RULE, isVehicleSlab, scanEdge, scanEdgeStations, tierOpenness, vehicleDeckGroups,
+  type BuildingCodeCheck, type CodeCheckItem, type CodeMarker, type CodeParams, type CodeStatus, type EdgeScan, type EdgeSpec, type EdgeStation, type TierOpenness,
 } from "./building-code";
+export { LAYER_THICKNESS_RULE, layerThicknessRule } from "./layer-thickness-rule";
+export { fallHazards, FALL_HAZARD_NOTE, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardReport, type FallHazardSpec, type FallHazardSurface } from "./fall-hazards";
+export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spaces-form";
 export { BUILDING_CODE_RULES, BUILDING_CODE_UNVERIFIED_RULE, reviewBuildingCode, type BuildingCodeReviewOptions } from "./building-code-rules";
 export { lintScene, modelScene, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
 export { ARCHITECTURE_PACK, ARCHITECTURE_CONTRIBUTIONS, ARCHITECTURE_KIND_ROWS } from "./pack";
+export {
+  STARTER_FIELDS, STARTER_FIELD_NAMES, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_FORM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
+  encodeStarterStamp, extendStarterStamp, readStarterStamp, readStarterTrace, starterRuleProblems, starterValueBasis, starterValueText,
+  type StarterField, type StarterRule, type StarterRuleSource, type StarterStamp, type StarterStampField, type StarterTraceEntry, type StarterTraceRead, type StarterTraceRow, type StarterTraceStatus, type StarterValueKind,
+} from "./building-starters";
 export {
   ARCHITECTURE_LINKED_PLAN_DISPLAY,
   DEFAULT_DOOR_OPERATION_SYMBOL_MAP,
@@ -28,18 +41,23 @@ export {
   type LinkedDoorPlanSymbolConfig,
   type LinkedDoorSymbolKind,
 } from "./linked-plan-display";
-export { ARCHITECTURE_CLASSES } from "./classes";
-export { encodeGlazingDividers, readGlazingDividers, type GlazingDividers } from "./glazing-dividers";
-export { ARCHITECTURE_PARAMETER_SET, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_POCKET_KEY, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
+export { ARCHITECTURE_CLASSES, ROOF_PART_CLASS_ID } from "./classes";
+export { isCurtainWall } from "./curtain-wall";
+export { doorLeafSizeProblem, doorLeafSizes, hasLeafSizes, LEAF_SIZE_KEYS, leafDoorOf, leafSizeProblem, type LeafSize } from "./leaf-sizes";
+export { mullionValues, type MullionSettings } from "./mullions";
+export { encodeGlazingDividers, leafSizes, readGlazingDividers, type GlazingDividers, type LeafDoor, type LeafSizes } from "./glazing-dividers";
+export { ARCHITECTURE_PARAMETER_SET, BOTTOM_RAIL_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, DOOR_HANDINGS, DOOR_HANDING_KEY, DOOR_OPERATIONS, DOOR_POCKET_KEY, DOOR_SWING_DIRECTIONS, DOOR_SWING_KEY, RAILING_STYLES, ROOM_BOUNDING_KEY, SMOKE_BARRIER_KEY, STILE_KEY, WINDOW_PARTITIONING, WINDOW_PARTITIONING_KEY } from "./parameters";
 export { sectionalDoorCommands } from "./sectional-placement";
 export { newCasedOpeningValues } from "./opening-dimensions";
-export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
+export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, hasGlazedLeaf, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
-export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
+export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, STAIR_TREAD_KEY, STAIR_TREAD_FROM_RUN_KEY, stairLandingDepth, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofHolesCommand, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
+export { roofEdgeTakeoff, type RoofEdge, type RoofEdgeKind, type RoofEdgeSet, type RoofEdgeTakeoff, type RoofEdgeUnclassifiedReason, type RoofNotMeasuredReason } from "./roof-edges";
 export { RAILING_KIND, RAILING_KIND_ROW, RAILING_STYLE_KEY, RAILING_HEIGHT_KEY, RAILING_POST_SPACING_KEY, RAILING_BALUSTER_SPACING_KEY, RAILING_HANDRAIL_KEY, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, IBC_COMMERCIAL_GUARD_MM, IBC_RESIDENTIAL_GUARD_MM, IBC_MAX_OPENING_MM, DEFAULT_POST_SPACING_MM, DEFAULT_BALUSTER_SPACING_MM, asRailing, encodeRailingPath, parseRailingPath, railingPath, railingPathClosed, railingPathForDrawing, railingPlacementEnd, railingSpec, railingCompliance, railingClassParts, type RailingRecord, type RailingStyle, type RailingSpec, type RailingCompliance } from "./railing";
 export { SWEEP_KIND, SWEEP_KIND_ROW, SWEEP_PATH_KEY, SWEEP_SECTION_KEY, SWEEP_SECTION_MAX_LENGTH, asSweep, encodeSweepPoints, parseSweepPoints, sweepBody, sweepClosed, sweepLengthMm, sweepPath, sweepSectionSize, TRIM_PROFILE_SHAPES, trimProfileSection, type SweepRecord, type TrimProfileShape } from "./sweep";
+export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./roof-zones";
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
-export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
+export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING, stcClass, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ARCHITECTURE_FIELD_PROVIDER } from "./fields";
 export { ARCHITECTURE_IFC_RELATIONS, OPENING_IFC_RELATIONS, ROOF_IFC_RELATIONS, STAIR_IFC_RELATIONS } from "./ifc";
@@ -49,6 +67,8 @@ export { ARCHITECTURE_SCHEDULE_TEMPLATES, DOOR_SCHEDULE, WINDOW_SCHEDULE, WALL_T
 export { ARCHITECTURE_STARTER_TYPES } from "./starter-types";
 export { ARCHITECTURE_MATERIALS } from "./materials";
 export { ARCHITECTURE_LAYER_SETS } from "./layer-sets";
+export { AVATAR_PART_TYPE_ID, AVATAR_PART_TYPE_ROWS } from "./avatars";
+export { playBack, type RecordedOutline, type RecordedPart, type RecordedSolid } from "./recorded-part";
 export { acousticPanel, TREATMENT_GROUP, treatmentTakeoff, type AcousticPanelSpec, type AcousticReport } from "./acoustic-treatment";
 export { TREATMENT_SCHEDULE } from "./schedules";
 export { reflectionPaths, exchangeTreatment, type ReflectionStudy } from "./reflection-paths";
@@ -56,3 +76,24 @@ export { roomResponse, previewImpulse, type ResponsePreview } from "./room-respo
 export { MAX_WAVE_BYTES, readMonoWave, earlyTrace, octaveDecay, type MonoWave } from "./response-import";
 export { listeningMap, compareListeningMaps, samePositions, type ListeningMap, type ListeningStudy, type ListeningChange } from "./listening-map";
 export { readFieldSummary, checkReadingFile, reviewReading, compareDecay, type FieldReading } from "./field-review";
+
+export { SWEEP_WALL_BINDING_KEY, encodeSweepWallBinding, sweepWallBindingOf, sweepWallFrame, type SweepWallBinding, type SweepWallFrame } from "./sweep-wall";
+export { SWEEP_WALL_RULE, sweepWallRule } from "./sweep-wall-rule";
+export {
+  BARRIER_BONDS, BARRIER_CONTROLS, BARRIER_EDGES, BARRIER_END_KIND, BARRIER_ENDS, BARRIER_LAP_KIND, BARRIER_PIECE_KIND, STATE_BARRIERS, readBarriers,
+  type BarrierBond, type BarrierControl, type BarrierEdge, type BarrierEnd, type BarrierEndKind, type BarrierLap, type BarrierPiece, type StateBarriers,
+} from "./barriers/records";
+export { BARRIER_RULES } from "./barriers/rules";
+export { barriersOf, type BarrierFinding, type BarrierNotChecked, type BarrierRule, type BarrierSolution, type EdgeRun, type InstallStep, type MeasuredLap } from "./barriers/solve";
+export type { NamedEdge, PieceShape } from "./barriers/shapes";
+export {
+  HOLLOW_METAL_DEFAULT, hollowMetalDetail, hollowMetalForLeaf, hollowMetalKeySide, hollowMetalLatch, hollowMetalOpeningSchema,
+  type FaceId, type FlatHole, type FoldedCut, type HollowMetalDetail, type HollowMetalFitting, type HollowMetalHand, type HollowMetalLatch,
+  type HollowMetalMechanism, type HollowMetalMember, type HollowMetalOpening, type HollowMetalPiece, type HollowMetalPrep, type HollowMetalProfile,
+  type HollowMetalResult, type HollowMetalSize, type MemberId, type ProfileBend, type ProfileFace,
+} from "./hollow-metal";
+export { HOLLOW_METAL_BODY, HOLLOW_METAL_DATA_PARAM, HOLLOW_METAL_FRAME_GROUP, hollowMetalApartType, hollowMetalOpeningType, readHollowMetal } from "./hollow-metal-part";
+export { HOLLOW_METAL_CUT_LIST, HOLLOW_METAL_OPTIONAL_PIECES, HOLLOW_METAL_PIECE_GROUP, hollowMetalPieceTypes, hollowMetalTypeIs, type HollowMetalPieceType } from "./hollow-metal-pieces";
+export { hollowMetalWallChange, type HollowMetalFrameChange, type HollowMetalWallChange } from "./hollow-metal-follow";
+export { HOLLOW_METAL_WALL_RULE } from "./hollow-metal-rule";
+export { HOLLOW_METAL_APART_X, HOLLOW_METAL_SHEET_DEEPEST, hollowMetalSheetCommands, hollowMetalSheetId, hollowMetalViewIds, type HollowMetalSheetCommands, type HollowMetalSheetPlace } from "./hollow-metal-sheet";

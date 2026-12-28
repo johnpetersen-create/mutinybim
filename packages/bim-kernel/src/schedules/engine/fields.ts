@@ -133,7 +133,10 @@ function registryReader(registry: Registry, classId: string, path: string, conte
   const field = d.field;
   const read = field.read;
   if (!read) return null;
-  const readContext = (elements: Elements): FieldReadContext => ({ elements, ...context });
+  const readContext = (elements: Elements, reads?: string[]): FieldReadContext =>
+    reads && field.deps?.trackedKinds?.length
+      ? { elements, ...context, trackRead: (id) => { reads.push(id); } }
+      : { elements, ...context };
   const type: FieldType = d.steps.length === 0 ? registryType(field) : { ...withoutTarget(registryType(field)), writer: null, lockedReason: `Read through ${d.steps.map((s) => s.label.toLowerCase()).join(" › ")}`, sourceRef: path };
   return {
     type,
@@ -150,13 +153,13 @@ function registryReader(registry: Registry, classId: string, path: string, conte
       let at: BimElement[] = [el];
       for (const step of d.steps) at = resolveStep(step, at, elements, reads, context);
       const first = at[0];
-      return first === undefined ? null : registryCell(read(first, readContext(elements)), type);
+      return first === undefined ? null : registryCell(read(first, readContext(elements, reads)), type);
     },
     readAt(el, elements, reads) {
       reads.push(el.id);
       const t = typeIdOf(el);
       if (t) reads.push(t);
-      return registryCell(read(el, readContext(elements)), type);
+      return registryCell(read(el, readContext(elements, reads)), type);
     },
   };
 }
@@ -418,7 +421,7 @@ function storedLabel(key: string): string {
  * field to say so (`opening.cut_above_mm`). A test on the Showcase fails when
  * one is missing: declare the value as a field, or add its namespace here.
  */
-const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "space", "structural"];
+const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "site_safety", "space", "structural"];
 
 const namespaceOf = (id: string): string | null => /^([^.:]+)[.:]/.exec(id)?.[1] ?? null;
 

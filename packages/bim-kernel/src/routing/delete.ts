@@ -2,6 +2,7 @@ import type { TrackedReader } from "../model";
 import { asElementId, type BimElement, type ElementId } from "../types";
 import { linksOf, portInfo, withLink } from "./geometry";
 import { systemRules, fittingLabel } from "./rules";
+import { chooseFitting } from "./follow-core";
 import { findOrphanedFittingsAfterDelete } from "./topology";
 import { isDoubleBranch, withoutBranch } from "./hosted-double";
 import type { PortRef, RunFitting } from "./types";
@@ -164,6 +165,8 @@ export function applyRunDelete(working: Record<string, BimElement>, plan: RunDel
       levelId: next.levelId,
       position: at.position,
       ports: [{ id: "a", position: at.position, direction: { x: -at.direction.x, y: -at.direction.y, z: -at.direction.z }, size: at.size, link: cut.keep }],
+      // The system's cap fitting, as routes.capEnd and trim_extend_runs place it, so it has a body.
+      ...chooseFitting(system, "cap", next.domain, [at.size], undefined, undefined).fields,
     };
     working[capId] = capEl;
     const linked = withLink(next, cut.keep.port, { elementId: capId, port: "a" });

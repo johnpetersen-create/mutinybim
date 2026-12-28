@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { MeshCache } from '@permitzip/bim-geometry'
 import { nodeManifoldEngine } from '../../bim-geometry/testing/node-manifold'
-import { partMesh, setPartMeshProvider, builtinPartTypes, definitionTypes, localBounds, resolveConnectors, resolveGeometry, resolvePartModel, resolveDim, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { clearanceBounds, partMesh, setPartMeshProvider, builtinPartTypes, definitionTypes, localBounds, resolveConnectors, resolveGeometry, resolvePartModel, resolveDim, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { catalogSketchCopy } from '../src/editor/parts-list/catalog-sketch'
 import { addSketch, addCircle, addExtrude, draftFromDefinition, sizedDefinition, setTypeValue } from '../src/editor/part-editor/draft'
 
@@ -81,4 +81,12 @@ test('Sketch & cut makes a real through hole in the 62-solid rooftop unit', asyn
   } finally {
     setPartMeshProvider(null)
   }
+})
+
+test('a solid marked as a support stays one in the sketch copy', () => {
+  const source = products[0]!.definition
+  const def: PartTypeDefinition = { ...source, geometry: [...source.geometry, { kind: 'cylinder', axis: 'z', center: [0, 0, 2000], radius: 3, height: 1000, support: true }] }
+  const copy = convert(def)
+  expect(copy.model!.features.map(f => 'support' in f && f.support)).toEqual(def.geometry.map((_, i) => i === source.geometry.length))
+  expect(clearanceBounds(resolveGeometry(copy)).max[2]).toBeCloseTo(clearanceBounds(resolveGeometry(def)).max[2])
 })

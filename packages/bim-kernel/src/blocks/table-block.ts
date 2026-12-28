@@ -9,6 +9,7 @@ import type { RenderedBlock } from "./types";
 import { renderKeynotesTable } from "../annotation/keynotes";
 import { renderLegendTable } from "../drawing/legend-block";
 import { renderSpecSheetBlock } from "../drawing/spec-sheet";
+import type { RecordSetTableSpec } from "../drawing/record-set-format";
 
 /**
  * Optional metadata linking a computed sheet table block to the editable
@@ -49,12 +50,16 @@ function tableDef(kind: string): BlockTableDef | null {
   return set.memo("kernel.block_table#table", () => new Map(set.items(BLOCK_TABLE_POINT).map((t) => [t.kind, t] as const))).get(kind) ?? null;
 }
 
+/** Supplied by the sheet renderer, the only layer able to draw a referenced page. */
+export type RecordSetRenderer = (model: Pick<ModelState, "elements"> & Partial<ModelState>, table: RecordSetTableSpec) => RenderedBlock;
+
 /** A computed table's value (table-spec.ts): its kind's renderer in the set in force; with none, it says which add-on is missing. */
-export function renderTableBlock(model: BlockTableModel, table: BlockTableSpec): RenderedBlock {
+export function renderTableBlockWithRecords(renderRecordSetTable: RecordSetRenderer, model: BlockTableModel, table: BlockTableSpec): RenderedBlock {
   // Keynotes, live legends, and multi-column spec sheets are the kernel's own (every trade's); the other kinds belong to their add-ons.
   if (table.kind === "keynotes") return renderKeynotesTable(model, table);
   if (table.kind === "legend") return renderLegendTable(model, table);
   if (table.kind === "spec_sheet") return renderSpecSheetBlock(table);
+  if (table.kind === "record_set") return renderRecordSetTable(model as Pick<ModelState, "elements" | "connections"> & Partial<ModelState>, table);
   const def = tableDef(table.kind);
   if (def) return def.render(model, table);
   const owner = firstPartyStoredOwner("table", table.kind);
@@ -67,6 +72,7 @@ export function blockTableTitle(kind: BlockTableKind): string {
   if (kind === "keynotes") return "KEYNOTES";
   if (kind === "legend") return "LEGEND";
   if (kind === "spec_sheet") return "SPECIFICATIONS";
+  if (kind === "record_set") return "RECORD SET CHECK";
   return tableDef(kind)?.title ?? kind.toUpperCase();
 }
 

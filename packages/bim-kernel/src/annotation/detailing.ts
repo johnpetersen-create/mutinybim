@@ -9,6 +9,8 @@ import { COMPONENT_OPTIONS_MAX, shapedComponent, type ComponentOptions } from ".
 
 /** Protocol feature gating CAD drafting standards: halftone/screened hatch tone, extended hatch patterns, opaque note masks, and filled leader arrows/dots. */
 export const DRAFTING_CAD_STANDARDS_FEATURE = "drafting:cad_standards";
+/** A drawing item's own line colour (`lineStyle.colour`). */
+export const DRAFTING_LINE_COLOUR_FEATURE = "drafting:line_colour";
 
 /** Peers that store callouts as their own drafting category (`"callouts"` on a view's hidden drafting list or a drawing item's category). */
 export const DRAFTING_CALLOUTS_FEATURE = "drafting:callouts";
@@ -49,6 +51,8 @@ export interface LineStyle {
   readonly tone?: Tone;
   /** Derived diagram leaders: draw a solid circular dot terminator at the final vertex. */
   readonly endDot?: boolean;
+  /** `#rrggbb` line ink. A halftone or screened `tone` still prints grey, and a black-only print prints black. */
+  readonly colour?: string;
 }
 
 /**
@@ -163,7 +167,22 @@ export function categoryOf(item: Pick<DrawingItem, "shape" | "category" | "fill"
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
-export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional(), tone: z.enum(REGION_TONES).optional() }).strict();
+export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional(), tone: z.enum(REGION_TONES).optional(), colour: z.string().regex(/^#[0-9a-f]{6}$/i, "a colour as #rrggbb").optional() }).strict();
+
+/** Give the linework an item added (from `from` on) its own ink. Fills and text are left as drawn. */
+export function inkDrawingLines(prims: Primitive[], from: number, style: LineStyle | undefined): void {
+  const color = style?.colour;
+  if (!color) return;
+  for (let i = from; i < prims.length; i++) {
+    const p = prims[i];
+    if (!p) continue;
+    // Sheet lines and rectangles are emitted directly. Preserve their tone as the model view does.
+    const tone = style?.tone;
+    const tint = tone && tone !== "ink" ? { tone } : {};
+    if (p.kind === "line") prims[i] = { ...tint, ...p, color, authoredInk: true };
+    else if (p.kind === "circle" || p.kind === "rect") prims[i] = { ...tint, ...p, color };
+  }
+}
 export const regionFillSchema = z
   .object({
     pattern: z.enum(HATCH_PATTERNS),

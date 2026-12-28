@@ -1,10 +1,10 @@
-import { payloadDigest, sameAuthor, type AuthorRef, type IdentityProviderRegistry } from "@permitzip/bim-kernel";
+import { isForbiddenSignatureAlgorithm, payloadDigest, sameAuthor, type AuthorRef, type ContentDigestAlgorithm, type IdentityProviderRegistry } from "@permitzip/bim-kernel";
 import { PACK_CONTRACT_VERSION, satisfies } from "@permitzip/bim-kernel/packs";
 import { libraryItemIssues } from "../items/checks";
 import { parseItem, type LibraryItem, type LibraryItemType } from "../schema";
-import { fileHashes, fileText, type PackageFiles, type PackageHasher } from "./files";
+import { fileHashAlgorithm, fileHashes, fileText, type PackageFiles, type PackageHasher } from "./files";
 import { PACKAGE_CONTENT_TYPES, PACKAGE_LICENSE_PATH, PACKAGE_MANIFEST_PATH, packageManifestSchema, type PackageContent, type PackageManifest } from "./manifest";
-import { packageSigningPayload, readManifestJson, readSignatures } from "./signing";
+import { forbiddenAlgorithmWords, packageSigningPayload, readManifestJson, readSignatures } from "./signing";
 
 /**
  * Offline package verification (round 11 X11; D5 "the checks run"). No
@@ -51,8 +51,16 @@ export interface VerifyPackageOptions {
   readonly installedPacks?: ReadonlyMap<string, string>;
   /** SPDX ids the firm accepts. Absent: any licence (noted). */
   readonly licenceAllowlist?: readonly string[];
-  /** SHA-256 for the file hashes. Absent: the host's Web Crypto when it has one; null: the kernel's portable one. */
+  /** Hashing for the file hashes. Absent: the host's Web Crypto when it has one; null: the kernel's portable one. */
   readonly subtle?: SubtleCrypto | null;
+  /**
+   * Also accept signatures whose algorithm neither CNSA 2.0 nor 1.0 approves
+   * (Ed25519, P-256, RSA-2048; `FORBIDDEN_SIGNATURE_ALGORITHMS`). Absent or
+   * false: such a signature fails the signature check, so a new package must
+   * be signed with an approved algorithm such as ml-dsa-87. A host sets it
+   * only to keep reading a package it accepted before this rule.
+   */
+  readonly acceptForbiddenSignatureAlgorithms?: boolean;
 }
 
 /** What one verification did. Each listed file present is hashed once; each part type and script is parsed once and checked once. */
@@ -114,7 +122,7 @@ export async function verifyPackage(files: PackageFiles, options: VerifyPackageO
   const digest = payloadDigest(payload) as `sha256:${string}`;
 
   const { check: hashes, work: hashWork } = await checkHashes(manifest, files, options.subtle);
-  const { check: signature, signers } = await checkSignatures(manifest, files, payload, options.identity);
+  const { check: signature, signers } = await checkSignatures(manifest, files, payload, options.identity, options.acceptForbiddenSignatureAlgorithms === true);
   const licence = checkLicence(manifest, files, options.licenceAllowlist);
   const { check: conformance, items, other, parsed: itemsParsed, checked: itemsChecked } = checkContents(manifest, files, hashes.status === "pass");
   const requires = checkRequires(manifest, options);
@@ -136,15 +144,17 @@ export async function verifyPackage(files: PackageFiles, options: VerifyPackageO
 async function checkHashes(manifest: PackageManifest, files: PackageFiles, subtle: SubtleCrypto | null | undefined): Promise<{ check: PackageCheck; work: Pick<PackageVerifyWork, "filesHashed" | "bytesHashed" | "hasher"> }> {
   const problems: string[] = [];
   const listed = new Set<string>();
-  const present: { path: string; hash: string; bytes: Uint8Array }[] = [];
+  const present: { path: string; hash: string; bytes: Uint8Array; alg: ContentDigestAlgorithm }[] = [];
   for (const c of manifest.contents) {
     if (listed.has(c.path)) problems.push(`${c.path} is listed twice.`);
     listed.add(c.path);
     const bytes = files.get(c.path);
+    const alg = fileHashAlgorithm(c.hash);
     if (!bytes) problems.push(`${c.path} is listed but isn't in the package.`);
-    else present.push({ path: c.path, hash: c.hash, bytes });
+    else if (!alg) problems.push(`${c.path} names its hash with an algorithm this reader can't check.`);
+    else present.push({ path: c.path, hash: c.hash, bytes, alg });
   }
-  const { hashes, hasher } = await fileHashes(present.map((p) => p.bytes), subtle);
+  const { hashes, hasher } = await fileHashes(present.map((p) => p.bytes), subtle, present.map((p) => p.alg));
   present.forEach((p, i) => {
     if (hashes[i] !== p.hash) problems.push(`${p.path} has changed since the package was made (its hash doesn't match the manifest).`);
   });
@@ -155,7 +165,7 @@ async function checkHashes(manifest: PackageManifest, files: PackageFiles, subtl
   return { check: failed(problems), work: { filesHashed: present.length, bytesHashed: present.reduce((n, p) => n + p.bytes.length, 0), hasher } };
 }
 
-async function checkSignatures(manifest: PackageManifest, files: PackageFiles, payload: Uint8Array, identity: IdentityProviderRegistry): Promise<{ check: PackageCheck; signers: AuthorRef[] }> {
+async function checkSignatures(manifest: PackageManifest, files: PackageFiles, payload: Uint8Array, identity: IdentityProviderRegistry, acceptForbidden: boolean): Promise<{ check: PackageCheck; signers: AuthorRef[] }> {
   const read = readSignatures(files);
   if (read.length === 0) return { check: failed(["Nobody signed this package. A person among its authors signs it to publish it."]), signers: [] };
   const problems: string[] = [];
@@ -166,6 +176,13 @@ async function checkSignatures(manifest: PackageManifest, files: PackageFiles, p
     if (!sig.ok) {
       problems.push(`${sig.path} isn't a signature this app can read: ${sig.reason}`);
       continue;
+    }
+    if (isForbiddenSignatureAlgorithm(sig.envelope.alg)) {
+      if (!acceptForbidden) {
+        problems.push(`${sig.path}: ${forbiddenAlgorithmWords(sig.envelope.alg)}`);
+        continue;
+      }
+      notes.push(`${sig.path} uses ${sig.envelope.alg}, which new packages can't use; it was accepted because this host keeps reading older packages.`);
     }
     const outcome = await identity.verifyEnvelope(sig.envelope, payload);
     if (outcome.status !== "valid") {

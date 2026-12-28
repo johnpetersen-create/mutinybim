@@ -59,11 +59,12 @@ function describeChange(model: ModelState, id: ElementId, parent?: ParentItems) 
   const previous = parent[id]
   const current = model.elements[id]
   const diff = compareModelSnapshots(parent, model.elements, [id])
-  if (diff.removed.length && previous) {
+  const [gone] = diff.removed
+  if (gone && previous) {
     const removed = summary(model, previous)
     if (removed) return { name: removed.name, detail: 'Removed · ' + removed.detail }
     const detail = previous.kind === 'level' ? 'Level · ' + elevation(previous.elevationMm) : previous.kind.replaceAll('_', ' ')
-    return { name: diff.removed[0]!.label === id ? 'Item' : diff.removed[0]!.label, detail: 'Removed · ' + detail }
+    return { name: gone.label === id ? 'Item' : gone.label, detail: 'Removed · ' + detail }
   }
   if (diff.added.length) return { ...item, detail: 'Added · ' + item.detail }
   if (diff.modified.length) {
@@ -80,7 +81,8 @@ function describeChange(model: ModelState, id: ElementId, parent?: ParentItems) 
   return item
 }
 
-export function MergeItems({ model, ids, parent }: { model: ModelState; ids: readonly ElementId[]; parent?: ParentItems }) {
+/** `atBranchHead`: `model` is the whole branch at the compared revision, so a listed record it doesn't hold is one the branch removed. */
+export function MergeItems({ model, ids, parent, atBranchHead = false }: { model: ModelState; ids: readonly ElementId[]; parent?: ParentItems; atBranchHead?: boolean }) {
   const [limit, setLimit] = useState(4)
   if (ids.length === 0) return null
   const hidden = ids.length - limit
@@ -88,7 +90,7 @@ export function MergeItems({ model, ids, parent }: { model: ModelState; ids: rea
     <div className="min-w-0 basis-full rounded-md border bg-muted/30 px-2.5">
       <ul aria-label="Changed items" className="divide-y text-xs">
         {ids.slice(0, limit).map(id => {
-          const { name, detail } = describeChange(model, id, parent)
+          const { name, detail } = atBranchHead && !parent && !model.elements[id] ? { name: id, detail: 'Removed on this branch' } : describeChange(model, id, parent)
           return (
             <li key={id} className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5 [overflow-wrap:anywhere]">
               <span className="font-medium first-letter:uppercase">{name}</span>

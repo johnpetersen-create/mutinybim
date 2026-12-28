@@ -1,13 +1,29 @@
 # @permitzip/bim-script-runner
 
 Runs one MutinyBIM script in a fresh process with the kit's caps (1 GB of
-memory, 30 s, 2 MB of output) and prints one result. It bundles to two files
+memory, 30 s, 2 MB of output) and prints one result. Build and deploy the entire output directory
 (`src/build.ts`):
 
 - `script-runner.cjs`: reads one request file, starts the script as a fresh
   child process with an empty environment and Node's permission model, and
   prints one JSON line;
-- `script-child.cjs`: the kit, kernel and add-ons, which runs the script.
+- `script-child.cjs`: loads the kit, kernel and add-ons from `script-child.cjs.bundle`.
+  The optional `script-child.cjs.cache` holds V8 code from initializing that bundle
+  before any script runs. Keep it as trusted and read-only as the bundle.
+  V8's `cachedDataVersionTag()` determines which CPU features and flags affect
+  reuse. Changing the heap limit can change that tag on some Node versions.
+  If the tag, Node version, architecture or bundle differs, or V8 rejects
+  the cache, the child compiles the bundle itself.
+  The bundle also carries the solid geometry engine, so a script's clash checks
+  read modeled parts as the host's do. A script can't reach the engine itself.
+
+`script-child.cjs.bundle` holds a second, much smaller program that answers
+script-reference lookups (`--discovery`). It carries the reference's text and a
+catalog of the kernel's commands and the add-ons' rows, and none of their code,
+so a lookup uses little of its 128 MB. The build asks the first program for the
+catalog and writes both to one file, so a lookup can't describe a different kit.
+A lookup that names an add-on or version the catalog lacks is refused in the
+same words as a run.
 
 Three ways to run them:
 
@@ -32,7 +48,7 @@ docker build -f packages/bim-script-runner/Dockerfile -t mutinybim-script-runner
 ```
 
 The image is `node:22-bookworm-slim` with npm, npx, corepack and yarn removed,
-plus the two runner files in `/runner`, owned by root and read-only. It runs
+plus the runner files in `/runner`, owned by root and read-only. It runs
 as user 65534 (nobody). Nothing else from MutinyBIM goes in: the build stage
 that bundles the files is thrown away.
 
@@ -185,3 +201,17 @@ test. `MUTINYBIM_SCRIPT_RUNNER_IMAGE` tests another tag.
 
 The test runs whatever image is tagged on your machine. After you change the
 kit, the kernel or an add-on, rebuild the image before you trust its result.
+
+### Rebuilding a runner
+
+You can build into a folder that is in use, even with two builds at once. Each build works in its own
+`.script-runner-build-…` folder inside the output folder and then moves all its files into place, one
+build at a time. The last build to finish wins, and its scripts, lookup catalog and add-on list belong
+together. Deploy the full folder after the build returns successfully. Each of the five output paths
+must be absent or a regular file. Move symbolic links and other file types aside before rebuilding.
+
+A failed build leaves the files that were there. If one of the new files can't be moved, the ones
+already moved are put back. Build again before you use the folder if a build says it couldn't put the
+old files back, or was killed while it moved files, which takes milliseconds: the folder may then hold
+files from two builds. The next build deletes the working folder a killed one left once it is an hour
+old, and nothing else.

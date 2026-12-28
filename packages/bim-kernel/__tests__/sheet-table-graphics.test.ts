@@ -195,6 +195,39 @@ describe("SheetTableGraphics: Keynotes structured table rendering", () => {
     expect(svg).not.toContain("Unused keynote");
   });
 
+  it("a keyed row edit can change or reset the border without resending the keynote table", () => {
+    const model = run(makeKeynoteModel(), {
+      type: "add_field_block",
+      itemId: "kn1",
+      sheetId: "s1",
+      at: { x: 460, y: 80 },
+      block: {
+        template: "KEYNOTES",
+        table: {
+          kind: "keynotes",
+          sheetId: "s1",
+          graphics: { border: "none" },
+          table: SAMPLE_KEYNOTE_TABLE,
+        },
+      },
+    });
+    const edit = (graphics?: SheetTableGraphics | null) => {
+      const updated = run(model, {
+        type: "edit_field_block",
+        itemId: "kn1",
+        keynotePatch: { upsert: [{ key: "M1", text: "Verify access." }] },
+        ...(graphics !== undefined ? { graphics } : {}),
+      });
+      const scene = buildSheetSceneFor(updated, "s1", { projectName: "Test" });
+      expect(findText(scene.primitives, "Verify access.")).toBeDefined();
+      const box = scene.itemBounds!["kn1"]!;
+      return hasOuterRect(scene.primitives, box.w, box.h, "kn1");
+    };
+    expect(edit()).toBe(false); // A text-only change preserves the borderless table.
+    expect(edit({ border: "box" })).toBe(true);
+    expect(edit(null)).toBe(true); // Default frame.
+  });
+
   it("supports all border modes (box, header_only, none)", () => {
     const base = makeKeynoteModel();
     const renderBorder = (border: SheetTableGraphics["border"], rowDivider: SheetTableGraphics["rowDivider"] = "hairline") => {
@@ -695,6 +728,14 @@ describe("SheetTableGraphics: Structured calc/tabular blocks", () => {
     const valueAt = xs(wide.primitives, "VALUE");
     expect(valueAt?.kind === "text" ? valueAt.at.x : NaN).toBeGreaterThan(30 + 175 * 0.34);
     expect(valueAt?.kind === "text" ? valueAt.at.x : NaN).toBeLessThan(30 + 175 * 0.47);
+  });
+
+  it("keeps a short column's heading whole in a subtable of five columns", () => {
+    const parsed = parseStructuredBlockTable(["Line | Value | Unit | How", "Ratio | 0.7 |  | bending", "Section: Checks", "Check | Worked out | Share of limit | Status | By", "TC1: bending with compression | fc 117 of 487 psi with fb 1,714 of 1,495 psi, magnified | 53% | OK | NDS 3.9.2"].join("\n"), "TRUSS")!;
+    const { primitives, widthMm } = renderStructuredTablePrimitives(parsed, { x: 30, y: 30 }, { itemId: "calc-1", graphics: { maxWidthMm: 84, textSizeMm: 1.8 } });
+    const texts = primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    expect(texts).toContain("STATUS");
+    expect(widthMm).toBeLessThanOrEqual(84.01);
   });
 
   it("expandStructuredTableBlocks applies graphicsByItemId and buildSheetSceneFor forwards FieldBlockSpec.graphics", () => {

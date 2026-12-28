@@ -51,6 +51,20 @@ export function nominalDnText(nominalMm: number): string {
   return `DN${nominalDn(nominalMm)}`;
 }
 
+/** Read one explicit nominal pipe designation, in inches. A bare dimension
+ * or a list of sizes cannot identify a nominal. Decode each printed fraction
+ * separately so 1½ becomes 1 1/2, never 11/2. */
+export function nominalPipeInches(label: string): number | null {
+  const text = label.trim();
+  const dn = /^DN\s*(\d+)$/i.exec(text);
+  if (dn) return inchesOfDn(Number(dn[1]));
+  const expanded = text.replace(/[⅛¼⅜½⅝¾⅞]/g, f => " " + f.normalize("NFKC").replace("⁄", "/")).trim();
+  const inch = /^(?:(\d*\.\d+|\d+)|(?:(\d+)(?:\s+|-))?(\d+)\/(\d+))\s*(?:["″]|in\.?)$/i.exec(expanded);
+  if (!inch) return null;
+  const size = inch[1] !== undefined ? Number(inch[1]) : Number(inch[2] ?? 0) + Number(inch[3]) / Number(inch[4]);
+  return size > 0 && Number.isFinite(size * IN) ? size : null;
+}
+
 type PipeSize = Extract<RunSize, { shape: "pipe" }>;
 
 /** Resolve both label parts against the exact material. A fallback for hydraulic

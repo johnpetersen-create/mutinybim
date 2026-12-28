@@ -236,7 +236,7 @@ describe('picking sheets to issue', () => {
 
   it('lets the user fix a refused selection and blocks a comparison covering extra sheets', async () => {
     const status = jest.fn(checkedPages)
-      .mockResolvedValueOnce(reply({ check: { status: 'refused', message: 'A-101 is held.' } }))
+      .mockResolvedValueOnce(reply({ check: { status: 'refused', message: 'A-101 is held.' }, history: { issues: [], lastPrint: null } }))
       .mockResolvedValueOnce(ready())
     show(issueDialog(), { status })
     expect(await screen.findByText('A-101 is held.')).toBeVisible()
@@ -280,7 +280,7 @@ describe('picking sheets to issue', () => {
     expect(box(/A-101/)).toBeDisabled()
     await act(async () => finish(reply({
       status: 'issued', message: 'Issued.', issueId: 'i', revision: 7, downloadUrl: '/i.pdf',
-      sheets: [page(first, 1), page(second, 2)],
+      sheets: [{ ...page(first, 1), revision: null }, { ...page(second, 2), revision: null }],
     })))
     expect(screen.getByTestId('drawing-set-receipt')).toBeVisible()
     update(issueDialog({ modelId: 'another' }))

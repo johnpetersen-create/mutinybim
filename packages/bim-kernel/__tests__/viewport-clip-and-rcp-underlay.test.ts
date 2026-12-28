@@ -11,6 +11,8 @@ import {
   DEFAULT_SETTINGS,
   VIEW_FLOOR_UNDERLAY_FEATURE,
   buildSheetSceneFor,
+  sheetsShowingElements,
+  coordinationRecordsForSheet,
   buildViewScene,
   commandSchema,
   executeCommand,
@@ -191,6 +193,19 @@ describe("viewport model clipping and RCP floor underlay", () => {
       });
     });
 
+    withUpgradePolicy(() => true, () => {
+      for (const [id, number] of [["rcp-plain", "A-102"], ["rcp-underlay", "A-103"]] as const) {
+        m = commit(m, { type: "create_sheet", sheetId: "sheet-" + id, number, name: id });
+        m = commit(m, { type: "place_viewport", viewportId: "vp-" + id, sheetId: "sheet-" + id, viewId: id, center: { x: 200, y: 140 } });
+      }
+      const command = commandSchema.parse({ type: "add_question", questions: [{ questionId: "q-vanity", number: "RFI-1", askOf: "Staff", text: "Position?", anchor: { elementIds: ["vanity-1"] } }] });
+      const asked = planCommit(m, [], { idempotencyKey: "q-vanity", baseRevision: m.revision, actor: { id: "qa", name: "Tester", kind: "human" }, command }, () => "2026-12-27T00:00:00.000Z");
+      if (!asked.ok) throw new Error(asked.error.message);
+      m = asked.model;
+    });
+    expect(sheetsShowingElements(m, ["vanity-1"]).map(sheet => sheet.sheetNumber)).toEqual(["A-103"]);
+    expect(coordinationRecordsForSheet(m, "sheet-rcp-underlay")?.questions.map(q => q.id)).toEqual(["q-vanity"]);
+    expect(coordinationRecordsForSheet(m, "sheet-rcp-plain")?.questions).toEqual([]);
     const plainScene = buildViewScene(m, "rcp-plain").scene;
     const underlayScene = buildViewScene(m, "rcp-underlay").scene;
     const screenedInUnderlay = underlayScene.primitives.filter((p) => "tone" in p && p.tone === "screened").length;

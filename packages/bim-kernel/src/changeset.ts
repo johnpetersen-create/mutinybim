@@ -34,7 +34,7 @@ import { changedSettingsKeys } from "./branches/merge";
 import { MODEL_SETTINGS_MERGE_ID } from "./branches/merge-types";
 
 /** What the model server hands a server-only command (`merge_branch_part`'s records); never from a client. */
-export type ServerCommandContext = Pick<CommandContext, "mergeLanding" | "importLanding" | "privateNotePublication" | "branchBase"> & {
+export type ServerCommandContext = Pick<CommandContext, "mergeLanding" | "importLanding" | "storedFiles" | "privateNotePublication" | "branchBase"> & {
   /** Stable account verified by the host, never from a client command. */
   readonly verifiedNoteAccountId?: string;
 };

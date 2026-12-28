@@ -7,7 +7,7 @@
 import { runInNewContext } from "node:vm";
 import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { kitExampleSource } from "../src/example-source";
-import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, PART_HOSTING_MODES, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { typeCheck } from "./support/type-check";
@@ -21,6 +21,10 @@ it("requires a runnable source for each named reference example", () => {
 });
 
 const NEEDS_MODEL_CONTENT = new Set([
+  // These read a linked point cloud, which only a host sends (#2272): the scan-to-walls example runs them.
+  "building.scanSlice",
+  "building.fitWalls",
+  "building.scanDeviation",
   "routes.atConnector",
   "routes.connectInto",
   "equipment.place",
@@ -96,6 +100,57 @@ describe("kit reference declarations and examples", () => {
     expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
+  it("declares moves on a part and the values the working door example reads", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/work-door-hardware.ts", kitExampleSource("work-door-hardware")],
+      ["/ex/moves.ts", `
+        import type { PartBuilder, UseOutcome } from "@permitzip/bim-script";
+        declare const builder: PartBuilder, result: UseOutcome;
+        builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: ["leaf"] });
+        const angle: number | string | boolean = result.values["door"]["leaf_turn"];
+        // @ts-expect-error each target is an interaction id
+        builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: [1] });
+        // @ts-expect-error parameter values are read-only
+        result.values["door"]["leaf_turn"] = 90;
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
+  it("declares every mounting parts.hosting can answer, and no other", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/mountings.ts", `
+        import { parts, type ScriptContext } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext;
+        const mode = parts.hosting(ctx, "type").mode;
+        ${PART_HOSTING_MODES.map((m) => `if (mode === "${m}") ctx.report("mounts", mode);`).join("\n        ")}
+        // @ts-expect-error not a mounting
+        if (mode === "on_a_track") ctx.report("mounts", mode);
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
+  it("declares the view mood a script can save and clear", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/view-mood.ts", `
+        import { rendering, type ScriptContext } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext;
+        rendering.setViewAtmosphere(ctx, "view", {
+          darkness: 0.8, flicker: 0.3, fog: { visibilityMm: 8000, color: "#8899aa" },
+          flashlight: { on: true, reachMm: 15000, beamDeg: 30, brightness: 1, color: "#fff3dd" },
+        });
+        rendering.setViewAtmosphere(ctx, "view", { fog: null, flashlight: null });
+        // @ts-expect-error fog needs a visibility distance
+        rendering.setViewAtmosphere(ctx, "view", { fog: { color: "#8899aa" } });
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
   it("every example passes lintScript", () => {
     const failing = [...KIT_ENTRIES, ...KIT_RECIPES]
       .map((e) => ({ name: e.name, findings: lintScript(e.example) }))
@@ -115,6 +170,16 @@ describe("kit reference declarations and examples", () => {
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
     files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/scenario-annual-source.ts", `
+      import { thermal, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const report = thermal.compareScenarios(ctx, []);
+      type Source = "energyplus_json" | "energyplus_csv" | "analytical_estimate";
+      const baseline: Source = report.baseline.annualEnergy.source;
+      const sources: Source[] = report.scenarios.map(row => row.annualEnergy.source);
+      // @ts-expect-error The baseline can also be an analytical estimate.
+      const simulated: "energyplus_json" | "energyplus_csv" = report.baseline.annualEnergy.source;
+    `);
     files.set("/ex/unit-air-states.ts", `
       import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
       declare const ctx: ScriptContext;

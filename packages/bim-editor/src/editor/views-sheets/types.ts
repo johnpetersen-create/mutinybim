@@ -1,4 +1,4 @@
-import type { Command } from '@permitzip/bim-kernel'
+import type { Command, ViewElement } from '@permitzip/bim-kernel'
 
 /** Sections of the full-page Procore-style Project Hub tab. */
 export type ProjectHubSection = 'storybook' | 'schedule' | 'pricing' | 'coordination' | 'change-orders' | 'governance' | 'versions' | 'pull-requests'
@@ -15,7 +15,7 @@ export type SubmitCommand = (command: Command, undoLabel?: string) => string | n
 
 export type CreatableViewType = 'floor_plan' | 'ceiling_plan' | 'section' | 'elevation' | 'three_d' | 'detail'
 
-export const VIEW_TYPE_LABEL: Record<CreatableViewType | 'schedule', string> = {
+export const VIEW_TYPE_LABEL: Record<ViewElement['viewType'], string> = {
   floor_plan: 'Floor plan',
   ceiling_plan: 'Ceiling plan',
   section: 'Section',
@@ -23,7 +23,12 @@ export const VIEW_TYPE_LABEL: Record<CreatableViewType | 'schedule', string> = {
   three_d: '3D view',
   detail: 'Detail view (drawing-only)',
   schedule: 'Schedule',
+  profile: 'Profile',
+  chart: 'Chart',
 }
+
+/** Views with no live model behind them: they open as their drawing, and have no lines, linked models or discipline to set. */
+export const isDrawingOnlyView = (view: Pick<ViewElement, 'viewType'>): boolean => view.viewType === 'detail' || view.viewType === 'chart'
 
 /** Drag payload when a view is dragged from the panel onto a sheet. */
 export const VIEW_DRAG_TYPE = 'application/x-mutinybim-view'

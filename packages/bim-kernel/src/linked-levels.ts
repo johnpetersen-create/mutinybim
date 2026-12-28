@@ -1,4 +1,7 @@
 import { normalizeLevelName } from "./levels";
+import { elementsOfKind } from "./store";
+import type { LinkedSurfaceSource } from "./surfaces/surfaces-at";
+import type { ModelState } from "./types";
 
 /**
  * Which storey of a linked model a view's level means. Names rarely agree
@@ -45,6 +48,15 @@ export interface LinkedStoreyQuery {
   readonly chosen?: string;
   /** The linked model's name, for the question. */
   readonly linkLabel: string;
+}
+
+/**
+ * Whether a level came from, or is matched to, a linked model that is not among those read. The level keeps that link
+ * after the file is unlinked, so this says only that it wasn't read, never that a link failed.
+ */
+export function levelsNameUnreadLink(model: Pick<ModelState, "elements">, read: readonly LinkedSurfaceSource[]): boolean {
+  const known = new Set(read.flatMap((s) => [s.modelId, ...(s.linkId ? [s.linkId] : [])]));
+  return elementsOfKind(model.elements, "level").some((l) => [...(l.source ? [l.source.referenceId] : []), ...Object.keys(l.linkedStoreys ?? {})].some((id) => !known.has(id)));
 }
 
 export function matchLinkedStorey(storeys: readonly LinkedStorey[], q: LinkedStoreyQuery): LinkedStoreyMatch {

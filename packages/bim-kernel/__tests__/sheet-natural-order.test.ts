@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, executeCommand, setOrder, sheetsByNumber, compareSheetNumbers, compareSheetReportOrder, documentIndex, withUpgradePolicy, type Command, type ModelState, asRevision } from "../src";
+import { DEFAULT_SETTINGS, executeCommand, setOrder, sheetsByNumber, compareSheetNumbers, compareSheetReportOrder, compareViews, documentIndex, withUpgradePolicy, type Command, type ModelState, asRevision } from "../src";
 
 const numbers = (sheets: readonly { readonly number: string }[]): string[] => sheets.map((s) => s.number);
 const sorted = (list: string[]): string[] => numbers(sheetsByNumber(list.map((number, i) => ({ number, id: `s${i}` }))));
@@ -86,5 +86,16 @@ describe("natural sheet-number order", () => {
     expect(order()).toEqual(["S-001", "S-100", "S-201", "S-300"]);
     m = run(m, { type: "delete_sheet", sheetId: "b" });
     expect(order()).toEqual(["S-001", "S-100", "S-300"]);
+  });
+});
+
+describe("the order views are listed in", () => {
+  test("a stored order first, then the level, then the name with its digits as numbers", () => {
+    const make = (viewId: string, name: string, props: Record<string, unknown> = {}): Command =>
+      ({ type: "create_view", viewId, name, viewType: "floor_plan", crop: { min: { x: 0, y: 0 }, max: { x: 9000, y: 9000 } }, props } as Command);
+    let model = run(run(empty, { type: "create_level", levelId: "l-1", name: "Level 1", elevationMm: 0 }), { type: "create_level", levelId: "l-2", name: "Level 2", elevationMm: 3000 });
+    for (const made of [make("a", "Plan 10", { level: "Level 2" }), make("b", "Plan 9", { level: "Level 2" }), make("c", "Zoning", { level: "Level 1" }), make("d", "Zebra", { level: "Level 2", sortOrder: 2 }), make("e", "Apron", { level: "Level 2", sortOrder: 3 })]) model = run(model, made);
+    const listed = [...documentIndex(model).views].sort(compareViews(model));
+    expect(listed.map((v) => v.name)).toEqual(["Zebra", "Apron", "Zoning", "Plan 9", "Plan 10"]);
   });
 });

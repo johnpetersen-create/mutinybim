@@ -1,4 +1,4 @@
-import { assignedMaterialId, lengthText, paperLengthText, slabTop, type BimElement, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
+import { assignedMaterialId, elevationText, paperLengthText, slabTop, type BimElement, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
 import { elementTypeValue, type FieldResolverDef } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -109,7 +109,7 @@ export function slabToscText(els: Elements, slab: Slab, units: UnitSystem): stri
   if (p.slope && p.slope.rise !== 0) return null;
   const level = els[p.levelId];
   if (level?.kind !== "level") return null;
-  return `TOSC EL = ${lengthText(level.elevationMm + slabTop(slab).topMm, units)}`;
+  return `TOSC EL = ${elevationText(level.elevationMm + slabTop(slab).topMm, units)}`;
 }
 
 /** The direct note: `8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT ON PREPARED SUBGRADE.` Reinforcement and notes appear only when entered. */

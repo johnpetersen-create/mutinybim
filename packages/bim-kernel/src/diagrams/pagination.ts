@@ -85,6 +85,17 @@ export function partitionBalanced<T>(items: readonly T[], widths: readonly numbe
   return out;
 }
 
+/** A, B … Z, AA, AB …: the letter that joins the two halves of a line cut where a diagram wraps. */
+export function diagramContinuationMark(index: number): string {
+  let n = index;
+  let out = "";
+  do {
+    out = String.fromCharCode(65 + (n % 26)) + out;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return out;
+}
+
 /** What a continuation callout says: where the line comes from, or where it carries on. */
 export function diagramContinuationText(direction: "from" | "on", sheetLabel: string): string {
   return direction === "from" ? `CONT. FROM SHEET ${sheetLabel}` : `CONT. ON SHEET ${sheetLabel}`;

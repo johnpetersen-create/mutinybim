@@ -31,6 +31,47 @@ function service(familyName: string, explicit?: string, voltage = 480) {
   return b;
 }
 
+it("explains a shared feed and keeps one feeder per destination through an explicit tap", () => {
+  const b = new Building();
+  b.place("source", "switchboard");
+  b.place("A", "panel480");
+  b.place("B", "panel480");
+  const members = [{ elementId: "A" }, { elementId: "B" }];
+  const shared = { type: "create_service_link" as const, linkId: "shared", sourceId: "source", members };
+  const guidance = /separate link.*tap.*each destination/i;
+  expect(b.refused({ ...shared, role: "branch" })).toMatch(guidance);
+  expect(b.refused({ ...shared, role: "feeder" })).toMatch(guidance);
+  expect(b.refused(shared)).toMatch(guidance);
+  expect(b.el("source")).not.toHaveProperty("feeds");
+
+  const tap = builtinPartType("builtin:tap-box-1200-480@1")!;
+  b.ok({ type: "place_part", partId: "tap", typeId: tap.id, partType: tap.definition, levelId: "lvl-1", position: { x: 3000, y: 0 } });
+  b.ok({ type: "create_service_link", linkId: "in", sourceId: "source", members: [{ elementId: "tap" }] });
+  b.ok({ type: "create_service_link", linkId: "out-A", sourceId: "tap", members: [{ elementId: "A" }] });
+  expect(b.refused({ type: "add_link_members", linkId: "out-A", members: [{ elementId: "B" }] })).toMatch(guidance);
+  b.ok({ type: "create_service_link", linkId: "out-B", sourceId: "tap", members: [{ elementId: "B" }] });
+  expect(b.el("tap")).toMatchObject({ served: { line: "in" }, feeds: ["out-A", "out-B"] });
+  for (const { elementId } of members) {
+    expect(b.el("out-" + elementId)).toMatchObject({ role: "feeder", source: { elementId: "tap" }, members: [{ elementId }] });
+  }
+  b.valid();
+});
+
+it("keeps explicit branches for a single bus link and for multiple ordinary loads", () => {
+  const b = new Building();
+  b.place("source", "switchboard");
+  b.place("A", "panel480");
+  b.place("light1", "light", { voltage: 277 });
+  b.place("light2", "light", { voltage: 277 });
+  const branch = { type: "create_service_link", role: "branch", linkId: "bus", sourceId: "source" } as const;
+  expect(b.refused({ ...branch, members: [{ elementId: "A" }, { elementId: "light1" }] })).toMatch(/separate branch circuit/);
+  b.ok({ ...branch, members: [{ elementId: "A" }] });
+  b.ok({ ...branch, sourceId: "A", linkId: "lights", members: [{ elementId: "light1" }, { elementId: "light2" }] });
+  expect(b.el("bus")).toMatchObject({ role: "branch" });
+  expect(b.el("lights")).toMatchObject({ role: "branch", members: [{ elementId: "light1" }, { elementId: "light2" }] });
+  b.valid();
+});
+
 it.each([["Wireway", ""], ["Wireway", "equipment"], ["Tap box", ""]])("recognizes %s (%s) as a passive enclosure", (family, explicit) => {
   const model = service(family, explicit).head;
   const tap = electricalDiagramGraph(model.elements).roots[0]?.children[0];

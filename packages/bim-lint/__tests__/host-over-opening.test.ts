@@ -10,7 +10,7 @@
  * none of the slab under it is over an opening, said so; a deleted slab is
  * still gone.
  */
-import { asElementId, footprintOverOpening, hostState, partFloorMm, slabsUnder, surfacesAt, type PartInstance, type PartTypeDefinition, type Slab } from "@permitzip/bim-kernel";
+import { asElementId, footprintOverOpening, hostState, partFloorMm, surfacesUnder, surfacesAt, type PartInstance, type PartTypeDefinition, type Slab } from "@permitzip/bim-kernel";
 import { config, engineFor, Model, ROOF_ELEVATION } from "./fixtures";
 
 const SLAB = "cap-1";
@@ -116,7 +116,7 @@ describe("a part over an opening in its host slab", () => {
     const m = capSlab();
     placeFan(m, "ef-2", 1500, { x: 900, y: 900 });
     m.ok({ type: "delete_elements", ids: [SLAB], policy: "refuse" });
-    expect(floating(m).map((f) => f.message)).toEqual(["EF-2 has nothing under it: its host slab cap-1 (deleted) is gone"]);
+    expect(floating(m).map((f) => f.message)).toEqual(["EF-2 has nothing under it: its host slab or roof cap-1 (deleted) is gone"]);
     expect(hostState(m.head, part(m, "ef-2")).status).toBe("missing");
   });
 
@@ -135,9 +135,9 @@ describe("a part over an opening in its host slab", () => {
     const m = capSlab();
     placeFan(m, "wide", 1500, { x: 900, y: 900 });
     placeFan(m, "narrow", 600, { x: 900, y: 900 });
-    expect(slabsUnder(m.head, part(m, "wide").position)).toEqual([]);
-    expect(slabsUnder(m.head, part(m, "wide")).map((s) => s.id)).toEqual([SLAB]);
-    expect(slabsUnder(m.head, part(m, "narrow"))).toEqual([]);
+    expect(surfacesUnder(m.head, part(m, "wide").position)).toEqual([]);
+    expect(surfacesUnder(m.head, part(m, "wide")).map((s) => s.id)).toEqual([SLAB]);
+    expect(surfacesUnder(m.head, part(m, "narrow"))).toEqual([]);
   });
 
   it("reports partial contact even when the insertion point misses the hole or a side just meets it", () => {

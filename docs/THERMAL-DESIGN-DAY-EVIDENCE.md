@@ -117,3 +117,102 @@ Use the same humidity fraction for `thermal.compileEpJson`,
 45 % dehumidification setpoint. A missing timestep value, an unexpected
 reporting unit or a design day the model does not recognize prevents the
 affected coil result from replacing a saved load.
+
+## A unit in whole compressor stages
+
+An ordinary run meets each room's load exactly: a packaged unit runs a share of
+each compressor stage. Name a unit in `stagedUnits` to run it the way its
+controls do:
+
+```ts
+thermal.runEnergyPlus(ctx, { hvacMode: "auto", stagedUnits: ["RTU-1"], writeback: true });
+```
+
+- Each stage is on or off, at its own airflow, for at least its minimum run and
+  off times. Free cooling comes before compressors. A humid room gets
+  subcooling on a cooling call and hot gas reheat without one. Outdoor air stays
+  at its stated minimum.
+- Give the subcooling table for the stages the unit dries with. When it starts at
+  stage 2, a cooling call in a humid room runs both compressors at stage 2
+  airflow, and stays in subcooling however warm the room is. When stage 1 has
+  one too, stage 1 dries, and a call for stage 2 cooling ends the drying.
+- Everything comes from `thermal.unitOperatingModel`, and capacity from the
+  unit's published tables. A missing differential, minimum time, stage delay,
+  humidity setpoint or release, or economizer limit stops the run, and the
+  message names it.
+- Nothing is extrapolated past a published table. A minute with the coil's air or
+  the outdoor temperature outside it is worked at the table's edge and counted.
+  A stage's airflow never moves, so it is held there only up to 3% outside, the
+  airflow tolerance of the federal rating test (10 CFR 431 Subpart F,
+  Appendix A, (6)(i), 80 FR 79670). The unit's warnings say how far out it is and
+  how much the capacity changes with airflow there. Farther out, the unit is
+  refused: correct the stage's airflow, or add the maker's rows for it.
+- `thermal.stagedRunResult` reads the saved result: hours in each mode, starts
+  per hour, room temperature and humidity, unmet hours, outdoor air against the
+  need, and hours a table was held at its edge. Its `notes` say what the
+  simulation leaves out.
+- A room on the unit's zone with an exhaust grille, and no supply diffuser while
+  the unit's diffusers are in other rooms, gets no supply air here or in an
+  ordinary `hvacMode: "auto"` run. It keeps its own loads, with no thermostat and
+  no design load. The exhaust and the transfer air into it are not modelled, and
+  a warning says so.
+- It runs design days in one-minute steps. A two-room building takes about 0.7 s
+  and 0.4 MB of results for each day, and a 21-zone one about 4.5 s. The thermal
+  worker stops at 60 s (300 s at most) and returns up to 4 MB, so a weather-file
+  run, or more days than fit, is refused before it starts.
+
+### How much heat and moisture a room holds
+
+Furniture, books and finishes store heat and moisture as well as the air does.
+In a run of bare air a room's temperature moves degrees in minutes when a stage
+switches, and the compressor starts too often. `roomCapacitance` states how much
+a room holds, as multiples of what its air alone holds:
+
+```ts
+thermal.runEnergyPlus(ctx, {
+  hvacMode: "auto", stagedUnits: ["RTU-1"], writeback: true,
+  roomCapacitance: { heat: 6, moisture: 12, source: "furniture schedule", rooms: { "101": { heat: 4 } } },
+});
+```
+
+- It is written as
+  [`ZoneCapacitanceMultiplier:ResearchSpecial`](https://energyplus.net/documentation),
+  one for each room. EnergyPlus takes heat and moisture separately. The CO2 and
+  contaminant multiples stay at 1.
+- An ordinary run uses bare air unless you give it, and its document stays the
+  same byte for byte. Its loads hardly depend on it: on the Showcase, 10 times
+  the heat moved the sum of room peaks by 0.1%.
+- A staged run that isn't given one assumes 3 for heat and 10 for moisture, and
+  says so in its warnings, its summary and the saved notes. Each is the least
+  published for furnished rooms. For heat,
+  [Lee and Hong (LBNL, 2017)](https://www.osti.gov/servlets/purl/1482546) give 3
+  to 6 for light offices, 6 to 10 for typical ones and 10 to 15 for heavy ones,
+  and suggest 8 when nothing is known. For moisture,
+  [NREL/TP-5500-57441](https://www.osti.gov/servlets/purl/1219896) reports 10 to
+  25 by type of room from an EPA study.
+- The least is used because the multiple follows the air at once, and real
+  furniture lags it by minutes. A high value hides short cycling. The published
+  values were not measured on rooms cooled by a cycling unit.
+
+Compressor starts depend on it, so compare two values before relying on them.
+Both units here have two stages, on their hottest design day:
+
+| Heat and moisture, times the air's | Example: starts, stage 1 / 2 | Room °F | Room % RH | Coil kWh | Showcase RTU-81: starts, stage 1 / 2 | Room °F | Room % RH | Coil kWh |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 and 1 (bare air) | 28 / 105 | 72.5 to 77.8 | 48.9 to 57.8 | 209.3 | 62 / 129 | 72.2 to 80.0 | 50.8 to 63.4 | 168.1 |
+| 3 and 3 | 11 / 68 | 73.7 to 77.3 | 49.8 to 58.3 | 206.8 | 42 / 70 | 73.2 to 77.1 | 53.4 to 61.6 | 167.8 |
+| 3 and 10 (assumed) | 4 / 55 | 73.7 to 77.2 | 49.8 to 59.6 | 207.6 | 37 / 59 | 73.1 to 77.1 | 54.3 to 61.0 | 168.5 |
+| 6 and 6 | 6 / 46 | 73.9 to 77.1 | 49.8 to 58.8 | 208.0 | 30 / 40 | 73.6 to 77.1 | 53.6 to 61.1 | 168.1 |
+| 10 and 10 | 3 / 36 | 73.9 to 77.1 | 49.9 to 58.8 | 206.9 | 21 / 24 | 73.8 to 77.0 | 54.3 to 60.7 | 167.8 |
+
+The coil's energy moves by about 1% on these days and by less than 2% on the
+humid ones. On the example's cool and dry day it goes from 18.5 to 23.5 kWh,
+because free cooling and the first stage share a small load differently.
+Furniture written as an `InternalMass` object instead (6 in of wood, 2 m² for
+each m² of floor, as in the DOE reference buildings) leaves the example at 25 / 99
+starts: its heat passes through a surface film first. So real rooms may cycle
+more than any multiple above 1 shows. Stage 2 waits for 2 °F above the 75 °F
+setpoint, so 77 °F is the sequence's own.
+
+`npm run example -- staged-unit-run` compiles one, and Showcase sheet M-319
+shows a recorded run.

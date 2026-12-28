@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setPriority } from "node:os";
-import { parentPort, workerData, type Worker } from "node:worker_threads";
-import { encodePng, storedZip, type ZipEntry } from "./encode";
+import { parentPort, workerData, type MessagePort, type Worker } from "node:worker_threads";
+import { storedZip, type ZipEntry } from "@permitzip/bim-kernel/stored-zip";
+import { encodePng } from "./encode";
 import { buildTraceScene, toneMap, traceFrame, type TraceCamera, type TraceLighting, type TraceMesh, type TraceScene } from "./path-tracer";
 import { startRenderThread } from "./thread";
 
@@ -76,8 +77,11 @@ export type RenderJobAnswer =
     }
   | { readonly ok: false; readonly message: string };
 
-const port = parentPort;
-if (!port) throw new Error("render worker: started outside a worker thread");
+function jobPort(): MessagePort {
+  if (!parentPort) throw new Error("render worker: started outside a worker thread");
+  return parentPort;
+}
+const port = jobPort();
 
 // The lowest priority, for this thread only: Linux keeps a priority per thread. Elsewhere it would
 // lower the whole server, so it is left alone there.
@@ -102,14 +106,14 @@ if (data.role === "helper") runHelper(data);
 else void runJob(data).catch((err: unknown) => port.postMessage({ ok: false, message: err instanceof Error ? err.message : String(err) } satisfies RenderJobAnswer));
 
 function runHelper(h: HelperData): void {
-  port!.on("message", (task: HelperTask) => {
+  port.on("message", (task: HelperTask) => {
     try {
       const cpu = threadCpuMs();
       traceFrame(h.scene, task.spec.camera, task.spec.lighting, { width: h.width, height: h.height, samples: h.samples, bounces: h.bounces, seed: task.frame + 1 }, { out: task.out, start: h.index, step: h.step });
       const after = threadCpuMs();
-      port!.postMessage({ done: task.frame, ...(cpu !== undefined && after !== undefined ? { cpuMs: after - cpu } : {}) });
+      port.postMessage({ done: task.frame, ...(cpu !== undefined && after !== undefined ? { cpuMs: after - cpu } : {}) });
     } catch (err) {
-      port!.postMessage({ failed: err instanceof Error ? err.message : String(err) });
+      port.postMessage({ failed: err instanceof Error ? err.message : String(err) });
     }
   });
 }
@@ -142,7 +146,7 @@ function helperDone(worker: Worker, frame: number): Promise<number | undefined> 
 /** Mean Rec. 709 luma of 8-bit sRGB pixels, 0–255. */
 function meanLuma(rgb: Uint8Array): number {
   let sum = 0;
-  for (let i = 0; i < rgb.length; i += 3) sum += 0.2126 * rgb[i]! + 0.7152 * rgb[i + 1]! + 0.0722 * rgb[i + 2]!;
+  for (let i = 0; i < rgb.length; i += 3) sum += 0.2126 * (rgb[i] ?? NaN) + 0.7152 * (rgb[i + 1] ?? NaN) + 0.0722 * (rgb[i + 2] ?? NaN);
   return rgb.length > 0 ? sum / (rgb.length / 3) : 0;
 }
 
@@ -169,12 +173,14 @@ async function runJob(job: RenderJobData): Promise<void> {
       if (!force && at - posted < PROGRESS_MS) return;
       posted = at;
       const cpu = threadCpuMs();
-      port!.postMessage({ progress: Math.max(0, Math.min(1, fraction)), ...(cpu !== undefined && cpuAtStart !== undefined ? { cpuMs: cpu - cpuAtStart, wallMs: at - started } : {}) } satisfies RenderJobProgress);
+      port.postMessage({ progress: Math.max(0, Math.min(1, fraction)), ...(cpu !== undefined && cpuAtStart !== undefined ? { cpuMs: cpu - cpuAtStart, wallMs: at - started } : {}) } satisfies RenderJobProgress);
     };
     // Processor time spent tracing, every thread's, summed; undefined once any thread can't tell.
     let traceCpuMs: number | undefined = 0;
-    for (let f = 0; f < job.frames.length; f += 1) {
-      const spec = job.frames[f]!;
+    let framesDone = 0;
+    for (const spec of job.frames) {
+      const f = framesDone;
+      framesDone += 1;
       const out = step > 1 ? new Float32Array(new SharedArrayBuffer(job.width * job.height * 3 * 4)) : new Float32Array(job.width * job.height * 3);
       const waits = helpers.map((w) => helperDone(w, f));
       for (const w of helpers) w.postMessage({ frame: f, spec, out } satisfies HelperTask);
@@ -195,11 +201,10 @@ async function runJob(job: RenderJobData): Promise<void> {
       if (job.output === "png") png = encoded;
       else files.push({ name: `frame-${String(f + 1).padStart(pad, "0")}.png`, data: encoded });
     }
-    const bytes = job.output === "png"
-      ? png!
-      : storedZip([...files, ...(job.extras ?? []).map((e) => ({ name: e.name, data: new TextEncoder().encode(e.text) }))]);
+    if (job.output === "png" && !png) throw new Error("A still has no frame to draw.");
+    const bytes = png ?? storedZip([...files, ...(job.extras ?? []).map((e) => ({ name: e.name, data: new TextEncoder().encode(e.text) }))]);
     const answer: RenderJobAnswer = { ok: true, bytes, frames: job.frames.length, triangles: Math.floor(job.mesh.indices.length / 3), buildMs, traceMs: Date.now() - started - buildMs, threads: step, meanLuma: lumaSum / job.frames.length, ...(traceCpuMs !== undefined ? { traceCpuMs: Math.round(traceCpuMs) } : {}) };
-    port!.postMessage(answer, [bytes.buffer as ArrayBuffer]);
+    port.postMessage(answer, [bytes.buffer as ArrayBuffer]);
   } finally {
     await Promise.all(helpers.map((w) => w.terminate()));
   }

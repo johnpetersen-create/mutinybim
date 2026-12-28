@@ -5,8 +5,9 @@
  * sections, elevations, and crop boxes (`documents.enlargedPlan`, `callout`,
  * `sectionView`, `elevationView`, `setCrop`), plus `bim_script_reference` lookup.
  */
-import { DEFAULT_SETTINGS, calloutHead, executeCommand, type Command, type ModelState, type Revision, type ViewElement } from "@permitzip/bim-kernel";
-import { defineScript, documents, kitDeclarations, runScript, searchReference, sliceModel, units } from "../src";
+import { DEFAULT_SETTINGS, calloutHead, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, type ViewElement } from "@permitzip/bim-kernel";
+import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
+import { building, defineScript, documents, kitDeclarations, runScript, searchReference, sliceModel, units } from "../src";
 
 const FT = 304.8;
 
@@ -41,6 +42,7 @@ describe("documents enlargedPlan, callout, sectionView, elevationView, setCrop",
           scale: 24,
           id: "v-enlarged",
           calloutId: "co-enlarged",
+          showLabel: false,
         });
         const sec = documents.sectionView(ctx, {
           name: "Section A-A",
@@ -101,11 +103,72 @@ describe("documents enlargedPlan, callout, sectionView, elevationView, setCrop",
 
     const secView = m.elements["v-sec"] as ViewElement;
     expect(secView.viewType).toBe("section");
-    expect(m.elements["co-enlarged"]?.kind).toBe("drawing_item");
+    expect(m.elements["co-enlarged"]).toMatchObject({
+      kind: "drawing_item",
+      callout: { viewId: "v-enlarged", showLabel: false },
+    });
     expect(m.elements["co-sec"]?.kind).toBe("drawing_item");
   });
 
+  it("can move a plan marker off a filtered section and scope a new elevation independently", async () => {
+    const model = baseModel();
+    const script = defineScript({
+      kind: "layout", reads: { levels: true }, parameters: {},
+      run(ctx) {
+        const cut = { from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(10), y: units.ft(0) } };
+        const section = documents.sectionView(ctx, { ...cut, name: "Section", id: "old", level: "L1" });
+        documents.setView(ctx, section, { level: null, markerLevelId: "L1" });
+        documents.elevationView(ctx, { ...cut, name: "Elevation", id: "new", markerLevelId: "L1" });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], Object.values(PROTOCOL_FEATURES)), values: {}, scriptHash: "marker-level" });
+    let m = model;
+    for (const cmd of out.kind === "edits" ? out.batches : []) {
+      const r = withUpgradePolicy(() => true, () => executeCommand(m, cmd));
+      if (!r.ok) throw new Error(r.error.message);
+      m = r.model;
+    }
+    for (const id of ["old", "new"]) {
+      const v = m.elements[id];
+      if (v?.kind !== "view") throw new Error("Missing vertical view");
+      expect(v.props?.markerLevelId).toBe("L1");
+      expect(v.props?.level).toBeUndefined();
+      expect(v.partition?.level).not.toBe("Level 1");
+    }
+  });
+
+  it("setCrop fit: true measures a saved section again after more is modeled, and refuses a crop box beside it", async () => {
+    const model = baseModel();
+    const script = (spec: Parameters<typeof documents.setCrop>[2]) => defineScript({
+      kind: "layout",
+      reads: { levels: true },
+      parameters: {},
+      run(ctx) {
+        const section = documents.sectionView(ctx, { name: "Section", from: { x: units.ft(-5), y: units.ft(0) }, to: { x: units.ft(5), y: units.ft(0) }, id: "v-sec" });
+        building.column(ctx, { level: "L1", at: { x: units.ft(0), y: units.ft(5) }, height: units.ft(48) });
+        documents.setCrop(ctx, section, spec);
+      },
+    });
+    const run = async (spec: Parameters<typeof documents.setCrop>[2]) => {
+      const s = script(spec);
+      const out = await runScript(s, { slice: { ...sliceModel(model, s.manifest.reads), features: Object.values(PROTOCOL_FEATURES) }, values: {}, scriptHash: "sha256:fit-crop" });
+      let m = model;
+      for (const cmd of out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []) {
+        const r = withUpgradePolicy(() => true, () => executeCommand(m, cmd));
+        if (!r.ok) throw new Error(r.error.message);
+        m = r.model;
+      }
+      const view = m.elements["v-sec"];
+      if (view?.kind !== "view") throw new Error("no section");
+      return [view.cropMin.y, view.cropMax.y].map((y) => Math.round((y / FT) * 100) / 100);
+    };
+    expect(await run({ showCropBox: true })).toEqual([-0.5, 30]);
+    expect(await run({ fit: true })).toEqual([-0.5, 58]);
+    await expect(run({ fit: true, from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(9), y: units.ft(9) } })).rejects.toThrow("not both");
+  });
+
   it("documents enlargedPlan, callout, sectionView, elevationView and setCrop in bim_script_reference", () => {
+    for (const q of ["fit crop to content", "blank view", "content cut off"]) expect(searchReference(q).slice(0, 5).map((e) => e.name)).toContain("documents.setCrop");
     for (const q of ["enlarged plan", "callout", "elevation", "section", "crop"]) {
       const hits = searchReference(q);
       expect(hits.length).toBeGreaterThan(0);

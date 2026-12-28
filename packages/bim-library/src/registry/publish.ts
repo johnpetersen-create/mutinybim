@@ -1,6 +1,6 @@
 import { IdentityProviderRegistry } from "@permitzip/bim-kernel";
 import { fileHash, type PackageCodec, unpackPackageTgz } from "../package/files";
-import { readSignatures } from "../package/signing";
+import { forbiddenSignatureProblems, readSignatures } from "../package/signing";
 import { verifyPackage } from "../package/verify";
 import { REGISTRY_FORMAT, REGISTRY_PROTOCOL_VERSION, RegistryClient, RegistryError, compareSemver, registryIndexSchema, registryInfoSchema, registryPaths, type RegistryIndex, type RegistryInfo, type RegistryTransport, type RegistryVersion } from "./index";
 
@@ -78,6 +78,8 @@ export async function publishToRegistry(store: RegistryStore, tgz: Uint8Array, o
   if (signatures.length === 0) throw new RegistryError("invalid", "Not published: nobody signed this package. A person among its authors signs it to publish it.");
   const unreadable = signatures.find((s) => !s.ok);
   if (unreadable && !unreadable.ok) throw new RegistryError("invalid", `Not published: ${unreadable.path} isn't a signature this kit can read (${unreadable.reason}).`);
+  const forbidden = forbiddenSignatureProblems(files);
+  if (forbidden.length > 0) throw new RegistryError("invalid", `Not published: ${forbidden.join(" ")}`);
 
   const client = new RegistryClient(store, opts.registryName);
   const info = await readInfo(store, client, opts.registryName);

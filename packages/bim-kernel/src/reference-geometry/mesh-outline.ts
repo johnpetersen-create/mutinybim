@@ -46,10 +46,21 @@ const MIN_PLAN_SHARE = 0.02;
 
 type Ring = OutlinePoint[];
 
+/** The caller's own bounds put every entry in its list. A missing one is a fault here, not in the mesh. */
+function missing(i: number): never {
+  throw new RangeError(`The mesh outline has no entry ${i} in one of its lists.`);
+}
+
+function at<T>(list: readonly T[], i: number): T {
+  const entry = list[i];
+  if (entry === undefined) missing(i);
+  return entry;
+}
+
 function signedArea(ring: readonly OutlinePoint[]): number {
   let sum = 0;
   for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+    const a = at(ring, i), b = at(ring, (i + 1) % ring.length);
     sum += a.x * b.y - b.x * a.y;
   }
   return sum / 2;
@@ -69,11 +80,12 @@ function simplifyRun(points: readonly OutlinePoint[], tolerance: number): Outlin
   keep[0] = 1;
   keep[points.length - 1] = 1;
   const stack: [number, number][] = [[0, points.length - 1]];
-  while (stack.length) {
-    const [from, to] = stack.pop()!;
+  for (let run = stack.pop(); run; run = stack.pop()) {
+    const [from, to] = run;
+    const start = at(points, from), end = at(points, to);
     let worst = -1, far = tolerance;
     for (let i = from + 1; i < to; i++) {
-      const d = distanceToChord(points[i]!, points[from]!, points[to]!);
+      const d = distanceToChord(at(points, i), start, end);
       if (d > far) { far = d; worst = i; }
     }
     if (worst < 0) continue;
@@ -89,11 +101,12 @@ function simplifyRing(ring: readonly OutlinePoint[], tolerance: number): Ring {
   let first = 0, second = 0, span = -1;
   // The corner farthest from corner 0, then the corner farthest from that one.
   for (let pass = 0; pass < 2; pass++) {
-    const from = ring[pass === 0 ? 0 : first]!;
+    const from = at(ring, pass === 0 ? 0 : first);
     let best = 0;
     span = -1;
     for (let i = 0; i < ring.length; i++) {
-      const d = Math.hypot(ring[i]!.x - from.x, ring[i]!.y - from.y);
+      const p = at(ring, i);
+      const d = Math.hypot(p.x - from.x, p.y - from.y);
       if (d > span) { span = d; best = i; }
     }
     if (pass === 0) first = best;
@@ -109,7 +122,7 @@ function simplifyRing(ring: readonly OutlinePoint[], tolerance: number): Ring {
 function inside(p: OutlinePoint, ring: readonly OutlinePoint[]): boolean {
   let within = false;
   for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+    const a = at(ring, i), b = at(ring, (i + 1) % ring.length);
     if ((a.y > p.y) !== (b.y > p.y) && p.x < a.x + ((p.y - a.y) * (b.x - a.x)) / (b.y - a.y)) within = !within;
   }
   return within;
@@ -134,7 +147,7 @@ function ringsOf(flat: readonly number[]): Ring[] | null {
   };
   const edges: [number, number][] = [];
   for (let i = 0; i + 5 < flat.length; i += 6) {
-    const a = corner(flat[i]!, flat[i + 1]!), b = corner(flat[i + 2]!, flat[i + 3]!), c = corner(flat[i + 4]!, flat[i + 5]!);
+    const a = corner(at(flat, i), at(flat, i + 1)), b = corner(at(flat, i + 2), at(flat, i + 3)), c = corner(at(flat, i + 4), at(flat, i + 5));
     if (a === b || b === c || a === c) continue;
     edges.push([a, b], [b, c], [c, a]);
   }
@@ -149,13 +162,14 @@ function ringsOf(flat: readonly number[]): Ring[] | null {
     else parity.set(key, true);
   };
   for (const [a, b] of edges) {
-    const ax = xs[a]!, ay = ys[a]!, dx = xs[b]! - ax, dy = ys[b]! - ay;
+    const ax = at(xs, a), ay = at(ys, a), dx = at(xs, b) - ax, dy = at(ys, b) - ay;
     const length2 = dx * dx + dy * dy;
     const on: { t: number; i: number }[] = [];
     const minX = Math.min(ax, ax + dx), maxX = Math.max(ax, ax + dx), minY = Math.min(ay, ay + dy), maxY = Math.max(ay, ay + dy);
     for (let i = 0; i < count; i++) {
       if (i === a || i === b) continue;
-      const px = xs[i]!, py = ys[i]!;
+      const px = xs[i], py = ys[i];
+      if (px === undefined || py === undefined) missing(i);
       if (px < minX || px > maxX || py < minY || py > maxY) continue;
       const cross = dx * (py - ay) - dy * (px - ax);
       // Within half a millimetre of the edge, and strictly between its ends.
@@ -171,10 +185,15 @@ function ringsOf(flat: readonly number[]): Ring[] | null {
   }
 
   const next = new Map<number, number[]>();
+  const link = (from: number, to: number): void => {
+    const list = next.get(from);
+    if (list) list.push(to);
+    else next.set(from, [to]);
+  };
   for (const key of parity.keys()) {
     const a = Math.floor(key / count), b = key % count;
-    (next.get(a) ?? next.set(a, []).get(a)!).push(b);
-    (next.get(b) ?? next.set(b, []).get(b)!).push(a);
+    link(a, b);
+    link(b, a);
   }
   // Two rings meeting at one corner cannot be told apart by walking; leave that solid to its box.
   for (const list of next.values()) if (list.length !== 2) return null;
@@ -184,16 +203,17 @@ function ringsOf(flat: readonly number[]): Ring[] | null {
   for (const start of next.keys()) {
     if (seen.has(start)) continue;
     const ring: Ring = [];
-    let previous = -1, at = start;
-    while (!seen.has(at)) {
-      seen.add(at);
-      ring.push({ x: xs[at]!, y: ys[at]! });
-      const [p, q] = next.get(at)!;
-      const to = p === previous ? q! : p!;
-      previous = at;
-      at = to;
+    let previous = -1, here = start;
+    while (!seen.has(here)) {
+      seen.add(here);
+      ring.push({ x: at(xs, here), y: at(ys, here) });
+      const [p, q] = next.get(here) ?? [];
+      const to = p === previous ? q : p;
+      if (to === undefined) return null;
+      previous = here;
+      here = to;
     }
-    if (at !== start || ring.length < 3) return null;
+    if (here !== start || ring.length < 3) return null;
     rings.push(ring);
   }
   return rings;
@@ -204,18 +224,19 @@ function outlineOfSide(flat: readonly number[], faceAreaMm2: number, tolerance: 
   if (!raw) return null;
   // What the faces cover must be what the rings enclose, or the faces overlap in plan.
   const enclosed = (rings: readonly Ring[]): { outer: Ring; holes: Ring[]; areaMm2: number } | null => {
-    let outer: Ring | null = null, outerArea = 0;
+    let largest: Ring | null = null, outerArea = 0;
     for (const ring of rings) {
       const area = Math.abs(signedArea(ring));
-      if (area > outerArea) { outer = ring; outerArea = area; }
+      if (area > outerArea) { largest = ring; outerArea = area; }
     }
+    const outer = largest;
     if (!outer || outerArea <= 0) return null;
     const holes: Ring[] = [];
     let areaMm2 = outerArea;
     for (const ring of rings) {
       if (ring === outer) continue;
       // A second piece beside the first is not a hole in it; one outline cannot say both.
-      if (!ring.every((p) => inside(p, outer!))) return null;
+      if (!ring.every((p) => inside(p, outer))) return null;
       holes.push(ring);
       areaMm2 -= Math.abs(signedArea(ring));
     }
@@ -254,9 +275,13 @@ export function meshPlanOutline(trianglesMm: ArrayLike<number>, options: MeshPla
   const down: number[] = [], up: number[] = [];
   let downArea = 0, upArea = 0;
   for (let i = 0; i < n; i += 9) {
-    const ax = trianglesMm[i]!, ay = trianglesMm[i + 1]!, az = trianglesMm[i + 2]!;
-    const ux = trianglesMm[i + 3]! - ax, uy = trianglesMm[i + 4]! - ay, uz = trianglesMm[i + 5]! - az;
-    const vx = trianglesMm[i + 6]! - ax, vy = trianglesMm[i + 7]! - ay, vz = trianglesMm[i + 8]! - az;
+    const ax = trianglesMm[i], ay = trianglesMm[i + 1], az = trianglesMm[i + 2];
+    const bx = trianglesMm[i + 3], by = trianglesMm[i + 4], bz = trianglesMm[i + 5];
+    const cx = trianglesMm[i + 6], cy = trianglesMm[i + 7], cz = trianglesMm[i + 8];
+    if (ax === undefined || ay === undefined || az === undefined || bx === undefined || by === undefined || bz === undefined
+      || cx === undefined || cy === undefined || cz === undefined) return null;
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
     const nz = ux * vy - uy * vx;
     const length = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, nz);
     if (!Number.isFinite(length)) return null;

@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { activeLintRules, lintConfigSchema, LintDeadline, rulesTurnedOff, RULESETS, SNAPSHOT_MODES, blockFinding, notCheckedWords, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
+import { activeLintRules, findingIdElementIds, lintConfigSchema, LintDeadline, rulesTurnedOff, RULESETS, SNAPSHOT_MODES, blockFinding, notCheckedWords, type Finding, type LintConfig, type LintEngine } from "@permitzip/bim-lint";
 import { checkRuleOverridesSchema, elementsOfKind, sheetReferenceMatches, type ModelState } from "@permitzip/bim-kernel";
 import { summarizeModel } from "@permitzip/bim-sync";
 import { withPinnedPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
@@ -55,20 +55,6 @@ const settingsInput = {
   disabled_rules: z.array(z.string().min(1).max(60)).max(40).optional(),
   rule_overrides: checkRuleOverridesSchema.optional().describe("Per-rule settings replace this thread's overrides over firm/project defaults: { <rule id>: { enabled?, severity?, params? } }."),
 };
-
-/**
- * Our element ids a finding id names (`rule:a|b|linked:G|subject:S`, see findingId).
- * A shortened id (`…#hash`) loses its tail, so its last, cut part is dropped.
- */
-export function findingIdElementIds(findingId: string): string[] {
-  const colon = findingId.indexOf(":");
-  if (colon <= 0) return [];
-  const shortened = /#[0-9a-f]{1,8}$/.test(findingId);
-  const body = shortened ? findingId.slice(colon + 1, findingId.lastIndexOf("#")) : findingId.slice(colon + 1);
-  const parts = body.split("|");
-  if (shortened) parts.pop();
-  return parts.filter((p) => p.length > 0 && !p.startsWith("linked:") && !p.startsWith("subject:"));
-}
 
 export type FindingLookup = { readonly status: "found"; readonly finding: Finding } | { readonly status: "missing" } | { readonly status: "unconfirmed" };
 
@@ -191,20 +177,20 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
           const level = args.level === undefined ? null : resolveAreaLevel(model, args.level);
           if (level && !level.ok) return failure(level.message);
           const levelName = level?.name;
+          const coverage = linkedCoverage(linked, cfg.include_linked);
           const engine = engineForCheck(`${args.project_id}:${args.model_id}`, model, linked.models);
           let findings: Finding[];
           let partial = false;
           try {
-            findings = withPinnedPacks(model, () => engine.check({ config: cfg, accepted, includeAccepted: args.include_accepted ?? false, deadline: performance.now() + CHECK_BUDGET_MS, ...(levelName ? { level: levelName } : {}), ...(args.ids ? { ids: args.ids } : {}) }));
+            findings = withPinnedPacks(model, () => engine.check({ config: cfg, accepted, linkedGap: coverage.short ? "not_read" : null, includeAccepted: args.include_accepted ?? false, deadline: performance.now() + CHECK_BUDGET_MS, ...(levelName ? { level: levelName } : {}), ...(args.ids ? { ids: args.ids } : {}) }));
           } catch (err) {
             if (!(err instanceof LintDeadline)) throw err;
             partial = true;
-            findings = withPinnedPacks(model, () => engine.check({ config: cfg, accepted, includeAccepted: args.include_accepted ?? false, ids: args.ids ?? [], ...(levelName ? { level: levelName } : {}) }));
+            findings = withPinnedPacks(model, () => engine.check({ config: cfg, accepted, linkedGap: coverage.short ? "not_read" : null, includeAccepted: args.include_accepted ?? false, ids: args.ids ?? [], ...(levelName ? { level: levelName } : {}) }));
           }
           const offset = args.offset ?? 0;
           const page = findings.slice(offset, offset + PAGE);
           const scope = args.ids ? `around ${args.ids.length} element(s)` : levelName ? `on ${levelName}` : "on the whole model";
-          const coverage = linkedCoverage(linked, cfg.include_linked);
           const failed = notCheckedWords(findings);
           return text({
             status: partial || coverage.short || failed ? "partial" : "checked",
@@ -255,7 +241,7 @@ export function registerBimLintTools(server: McpServer, caller: ResolveBimCaller
           let findings: Finding[] = [];
           let partial = false;
           try {
-            findings = withPinnedPacks(model, () => engine.check({ config, accepted, deadline: performance.now() + CHECK_BUDGET_MS }));
+            findings = withPinnedPacks(model, () => engine.check({ config, accepted, linkedGap: coverage.short ? "not_read" : null, deadline: performance.now() + CHECK_BUDGET_MS }));
           } catch (err) {
             if (!(err instanceof LintDeadline)) throw err;
             partial = true;

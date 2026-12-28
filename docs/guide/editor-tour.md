@@ -46,6 +46,27 @@ Its tab stays beside **Model** when you switch back to the main tools.
 
 ![Level 1 floor plan with the compact ribbon in dark mode](images/workspace-dark.png)
 
+### Full or Focused
+
+Open **Appearance** (the palette at the right of the ribbon) and choose a
+**Layout**. **Full**, the default, shows every tab and panel. **Focused**
+shows only what this model uses:
+
+- **Model**, **Annotate**, **Modify**, **Views** and **Sheets** always.
+- A trade's tab once the model has an element of that trade. Draw a wall and
+  **Architecture** appears. A blank model shows only the five main tabs.
+- Everything else sits under **More tabs** at the end of the **Disciplines**
+  (or **Trades**) menu. Pick one and it stays on the ribbon until you close
+  the editor.
+- In the Project hub, sections with nothing in them fold under **More**.
+- **Show** and **Linked models** start folded. Open one and it stays open.
+
+**Find a tool** (`/`) still searches every tool on every tab. `F9` still
+hides the panels and tools in either layout. Your choice is saved with the
+rest of your layout. Showcase sheet **G-946** shows which disciplines the model
+uses and how to reveal a hidden tab. A script can read the current counts with
+`checks.disciplinesInUse(ctx)`.
+
 Every trade tab has the same sections in the same order, after Select:
 **Create**, **Connect**, **Analyze**, **Design** and **Documents**. A tab
 leaves out a section it has nothing for. Learn one trade tab and you can find
@@ -64,6 +85,19 @@ You can group saved views by discipline, type, level or sheet.
 Click a view or sheet to open it in a tab.
 Each saved view and sheet has a menu with **Rename…**, **Duplicate** (views)
 and **Delete…**.
+
+In **By discipline**, you can put related plans, diagrams and schedules
+in one subfolder. For example, set **Project Browser group** in a plumbing
+view template to `Plumbing / Domestic Water`. Use the exact discipline
+heading, a slash with a space on each side, and one folder name.
+A script can set the same label with `documents.setView` and `browserGroup`.
+Each subfolder opens independently. A plain group label stays at the top
+level. Grouping views leaves sheet folders unchanged.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/view-subfolders-dark.png">
+  <img alt="The Plumbing heading with Domestic Water expanded to show a riser, schedule and plans" src="images/view-subfolders-light.png" width="440">
+</picture>
 
 To make a new view, press **+** beside **Views and sheets**, or use
 **Views › New view**. The choices are:
@@ -95,6 +129,22 @@ box** to see the full members again. The crop only changes the view.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/crop-box-timber-dark.png">
   <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
+</picture>
+
+## Opening doors in Walk
+
+In first-person **Walk**, face a door within 2.4 m and press **E** when
+you see **Open door**. Walk through, turn around and press **E** again
+while looking at the doorway. Press **Esc** to leave Walk. People in the
+same walk can see the door move. The saved model stays unchanged.
+
+Try the double doors in **3D Walkthrough — D101** in the Showcase model.
+Swing, sliding, pocket, folding and overhead doors can move. Revolving
+doors, doors without a defined motion and linked IFC doors stay still.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/walk-doors-dark.png">
+  <img alt="A pair of open doors in Walk with the E shortcut at the bottom of the view" src="images/walk-doors-light.png" width="720">
 </picture>
 
 ## Levels
@@ -221,14 +271,18 @@ live, and changes you type in it go back into the model.
 
 The **Annotate** tab works on an open sheet, plan, section or detail view.
 It has **Dimension**, **Detail line**, **Revision cloud**, **Text** (a note;
-drag its grips to re-wrap), **Tag**, **Keynote**, **Callout**, **Tag all**
-and **Tag styles**.
+drag its grips to re-wrap), **Tag**, **Keynote**, **Callout**, **Tag all**,
+**Tag styles** and **Text styles**.
 
 - **Tag** labels an element with its size, mark or CFM.
 - **Tag all** tags every untagged duct, pipe, terminal, fixture and piece of
   equipment in the view. Undo removes them all.
 - **Keynote** gives elements a key and a keynote tag. A sheet's keynote list
   (**Sheets › Live table › Keynote list**) shows the words.
+- **Text styles**, in the **Text** menu, sets a font, height, weight, background
+  and colour once, and which text uses it by default. Tick **View titles on
+  sheets** to restyle the title under every view on every sheet. The scale line under it follows, and
+  **Arrange views** leaves room for a larger title.
 
 ## Sheets
 
@@ -291,11 +345,16 @@ versions and issued sets. Type a name (for example "Before VE") and press
 
 You need **Can edit** access to start branches and save versions.
 
-**Saved wall playback.** Select one native wall, then open **Versions**.
-Choose a revision under **Saved wall playback**, or step with **Older** and
-**Newer**. The centreline endpoints, length and thickness come from the
-saved wall in this model or branch. This does not change the live model, draw
-a historical scene or restore a version. The picker shows up to 20 named
+**Saved revision playback.** Select one or more native elements, then open **Versions**.
+Choose a saved revision, or step with **Older** and **Newer**. The first 40
+selected elements show their saved construction stage assignment, and the
+stage name, order and planned dates when its saved definition is readable.
+The panel distinguishes no stored assignment, absence and unread history.
+Other elements were not assessed. With one wall selected, the same panel
+also shows its saved centreline endpoints, length and thickness. This does
+not change the live model, draw a historical scene or restore a version. A
+script reads the same stage rows with `schedule.stageAt` (the stage-at
+example); Showcase sheet G-995 shows them live for the model as it stands. The picker shows up to 20 named
 revisions of this model and reads at most 120 revisions back from the confirmed
 head. If the history is unavailable, the panel says why instead of showing the
 live wall. View-only reviewers can use playback where the server supports
@@ -315,6 +374,7 @@ These are the keys the tooltips name.
 | `S` | Split a run |
 | `F` | Fit everything in view |
 | `5` | Orthographic on or off (3D) |
+| `E` | Open or close a nearby door in first-person Walk |
 | `]` / `[` | Rise / drop 1 ft while routing |
 | `O` | Offset around, while routing |
 | Enter | Finish the route here |

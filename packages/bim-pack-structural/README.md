@@ -52,6 +52,34 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I or E with a verified catalogue `Ix`, the largest elastic deflection
   and where it is).
+- **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
+  LRFD or ASD moment and shear demands, material properties, restraint inputs
+  and a property-verified section catalogue are required. It applies AISC
+  360-22 flexure Sections F2/F3/F4 and web shear Section G2.1 to intact,
+  noncomposite W shapes under major-axis bending. Slender webs (F5), stiffened
+  webs, other simultaneous actions, composite action and destabilizing load
+  height effects are refused. The check does not analyze a model or derive
+  demands, bracing, Cb or material grades. See
+  [the W-beam strength scope and architectural boundary](docs/w-beam-strength.md)
+  and the synthetic `w-beam-strength-example` script.
+- **An assigned W-beam check** (`struct.w_beam_strength_model`) requires
+  a horizontal unrolled member, its assigned section and a stated length that
+  matches its modeled axis. Check separate analytical lengths with the standalone
+  calculation. Both require explicit unbraced length. A stored outline or custom
+  section definition requires separate review before replacement.
+- **A model-linked W-beam design calc** (`struct.w_beam_design`): evaluates
+  explicit LRFD/ASD demands, candidate self-weight, service cases, stated
+  restraint inputs and caller-selected live/total deflection limits for a
+  placed beam's span. It distinguishes verified passes/failures from
+  unevaluable candidates, and reports a provisional recommendation when an
+  unevaluable candidate could be lighter. Only a proven lightest passing
+  candidate can be staged by `struct.set_w_beam_section`. Section edits pass
+  through the normal approval transaction and the design rechecks its explicit
+  inputs; sizing is not triggered automatically on beam edits. Required
+  demands, library resolution, change triggers, and Inspector/schedule/sheet
+  integration remain architecture limits. See the
+  [W-beam scope and architecture questions](docs/w-beam-strength.md) and run
+  the fabricated `w-beam-design-workflow` script example.
 - **A prestressed member calc** (`struct.prestressed_member`, #1224): a
   simply supported pretensioned member (double tee, inverted tee, rectangular
   or L beam) with or without a composite topping, to ACI 318-19: strand
@@ -62,7 +90,7 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   the PCI Design Handbook tabulates them and live-load deflection (Table
   24.2.2). The same check is a live calculation sheet block
   (`CALC_SHEET_POINT`) that reads the span from a beam subject and, unless
-  given, the live load from the gravity load path. Needs licensed review.
+  given, the live load from the gravity load path. A design aid.
 - **A wood beam calc** (`struct.wood_beam`, #2074): a simply supported,
   horizontal, rectangular header, joist, beam or girder in sawn lumber (one or
   more plies) or structural composite lumber, by allowable stress design to
@@ -72,7 +100,15 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   grades or products: the engineer states Fb, Fv, Fc-perp, E and Emin with
   their source, and the calc refuses if one is missing. The same check is a
   live calculation sheet block that reads the span, size and mark from a beam.
-  Needs licensed review.
+  A design aid.
+- **A jointed arm's stress** (`struct.arm`, `struct.arm_stress`): a part type
+  with bodies says which of them are an arm, where its pins and rams are, what
+  its boxes are made of and what hangs from it. `solveArm` takes the bodies
+  where the part's joints have them and gives each ram's push or pull, its oil
+  pressure, and the forces and stress anywhere in each box. The calc gives a
+  script the same numbers from the arm's data and how far each link is turned.
+  `ArmLink`'s comment has the rule for a cut, so the sum can be done another
+  way.
 
 ## Secondary beams framing into girders
 
@@ -136,9 +172,9 @@ beam end.
 
 | Rule | Applies to | Reports |
 | --- | --- | --- |
-| `struct.bearing_length` | precast beams; beams that state no material; steel ends said to be seated | error: a seat shorter than max(3 in., clear span/180), or (non-steel) a gap to the column under it |
-| `struct.steel_connectivity` | other steel ends | error: the end misses a support it was meant for, including a column the load path counts under it however far short it stops; warning: rival supports, conflicting material, or a top overlap that stops short of the support axis |
-| `struct.beam_end_unsupported` | all beams | warning: nothing at this end at all |
+| `struct.bearing_length` | precast beams; beams that state no material; steel ends said to be seated | error: a seat shorter than max(3 in., clear span/180), or (non-steel) a gap to the column at it, saying whether that column is beside the end, too low or too high; or a gap between the wood plate under the end and the stud below, naming both. Note: ends between studs on a single plate, or on studs over 16 in. apart |
+| `struct.steel_connectivity` | other steel ends | error: the end misses a support it was meant for, including a column tied to its level that doesn't carry it; warning: rival supports, conflicting material, or a top overlap that stops short of the support axis |
+| `struct.beam_end_unsupported` | all beams | warning: nothing at this end at all, or a wood plate that nothing carries on one side of it, in every phase or in the one it names; or studs under the plate that overlap, so the load path gives the end to none |
 
 **Material** is read from the class (`struct.beam_steel`, `struct.beam_precast`),
 the section designation (catalogue, or HSS, pipe, C, Z, angle and tapered
@@ -157,7 +193,23 @@ crossing alone:
 - To a girder: the line meets the girder's line at any station, the end is no
   further than the tolerance from the girder's face, and their depths meet (a
   beam bearing on top of a girder counts). Review the connection detail when a beam rests on a support but stops short of its axis. The measured overlap alone establishes no capacity.
-- To a wall, or to the next collinear piece of a split girder.
+- To a wall it runs up to, or to the next collinear piece of a split girder. A
+  wall that the member runs along (a girt or strut in its own wall) is not its
+  end support, so the finding names the nearest column or beam. The wall still
+  counts where the member lies on its top or against its face, where it bears a
+  lintel, or where a link names it.
+- To a column that its solid passes within the tolerance, such as a girt bolted
+  across the outside of its columns. A column that a link names is measured the
+  same way, and two columns in reach are reported as rivals until a link names one.
+- Through parts classed `struct.framing_part`, by contact. The solids must be
+  within 1 mm (about 1/32 in.) at every step, and everything on the way must
+  stand at the same time: a rafter taken down before the post under it goes up
+  carries nothing. A clip up to 24 in. long joins the
+  end to a column, or to a beam anywhere but at that beam's own end. A larger
+  part, such as a rafter in a frame drawn as parts, must lead by contact to a
+  column, footing, pedestal, anchor assembly or floor, or stand on its own level
+  and be at least 4 ft tall. Contact says nothing about bolts, welds or
+  strength: check the connection separately.
 - Two beam ends meeting at a corner hold nothing. A beam's end carries another
   only if the beam continues past it, or that end is said to be free.
 
@@ -169,11 +221,21 @@ Physical against analytical, with 10 in. columns 20 ft apart:
 | 6 in. short of each centre (1 in. off each face) | connected |
 | 12 in. short of one centre (7 in. off the face) | `steel_connectivity` error |
 | on the line, 18 in. above the column tops | `steel_connectivity` error |
+| 4 in. short of the girder's face, with a clip that touches both | connected |
+| the same, with the clip 1/16 in. clear of either | `steel_connectivity` error |
 | parallel, 30 in. to one side | `beam_end_unsupported` warning |
 
+**A beam end on a wood plate** (a level beam laid flat, up to 4 in. thick) is
+followed down to what carries the plate. A stud, wall, slab or beam right under
+the end, or one within 4 ft on each side, is accepted by position. Each phase
+the end stands in is read, and the finding names a phase that leaves it open. No check here
+looks at the plate's bending or crushing, and no code limit is applied: the
+engineer confirms that the plate can span there. A sloped plate, or one that
+stands on parts, isn't followed.
+
 **Settings** (`checks.configureRules`): `connection_tolerance_in` on
-`struct.steel_connectivity` (default 2 in., a modeling default that wants a
-structural engineer's review); `check_steel: true` on `struct.bearing_length`
+`struct.steel_connectivity` (default 2 in., a modeling default, not a code
+limit); `check_steel: true` on `struct.bearing_length`
 measures every steel end as a seat.
 
 **Statements on a beam** (instance or type values):
@@ -362,7 +424,50 @@ and criteria records.
   Missing stiffness omits deflection values. A beam carrying no live-loaded deck
   reports zero live deflection; a beam carrying a deck with missing or unknown
   occupancy omits live deflection and reports incomplete live loading rather
-  than reporting zero. No deflection limit is checked.
+  than reporting zero. A girder carrying such a beam is incomplete too. No
+  deflection limit is checked.
+- Each beam's `deflection_input_status` (the Beam Schedule's INPUT STATUS
+  column, and `deflectionInputStatus` in the load path read) says how far its
+  deflections can be read. `Modeled`: both came from the modeled inputs.
+  `Live incomplete`: part of the live load is unknown, so the total covers only
+  the known loads and there is no live value. `Live unavailable` and `Total
+  unavailable`: that one couldn't be calculated. `Unavailable`: neither could,
+  or no load was counted. `Modeled` does not mean the loads are complete: deck
+  self-weight is never counted.
+- A beam end bears on a column whose top, with its offsets, comes up to the
+  beam's underside or within 50 mm below it, or a column that runs on past it.
+  Only a beam that states no depth is given more: 600 mm below its height.
+- Where other beams fill the gap, the column carries the end through them. A
+  rafter on a stud wall's double top plate comes down on the stud under it. A
+  sloped rafter need only meet the plate somewhere across its width. The stud
+  must still be under the end in plan, within its own size and 50 mm. It then
+  takes the whole reaction.
+- Of several studs near an end on a wood plate, the one right under it takes it
+  all: the stud whose body covers the end's centre line, else the only one under
+  the beam's width. Stored positions are rounded, so it must cover by more than
+  3 mm. Studs that overlap there can't be told apart: none gets the load.
+- An end on a wood plate with no single stud under it is shared between the
+  nearest stud on each side by distance, with the plate as a simple span: 4 in.
+  from one stud and 8 in. from the other gives them two thirds and one third.
+  `startSupport` or `endSupport` is then `{ kind: "plate", id, columns }`, whose
+  shares add up to 1. Both studs must carry the plate, be within 4 ft of the end
+  and stand together with it. If different phases or separation groups have
+  different pairs, nothing is shared and `problems` says so. A stud or pair that
+  stands in only one of the end's phases still gets its whole load, and `problems`
+  names the phase with no support. The plate's bending
+  and strength are not checked: check that it can carry the load to the studs.
+- Every member on the way down must stand on the next: up to 3 mm apart counts
+  as touching, because stored sizes are rounded. A wider gap, such as a missing
+  plate, ends the path. Each must also be one structure with the beam and the
+  members between: no two different `struct.separation_group` names, and phases
+  that stand at the same time. The load path and the bearing checks share this
+  test. It stops at the first column: what that column stands on isn't tested.
+- The column's base also has to be at least 100 mm
+  below the beam end's height (exactly 100 mm counts), so a post standing on the
+  beam doesn't carry it. The 100 mm is a modelling guard, not a code requirement,
+  and passing it says nothing of the connection's capacity. A shared level alone
+  is not a bearing: the end is reported in `unsupportedBeamEnds` and no load
+  passes down.
 - One-way rectangular decks; beams square to the span; simple spans only.
 - Footing and deck self-weight are not counted.
 - A post standing on a beam: the load path carries none of its load into the
@@ -379,6 +484,11 @@ and criteria records.
   sections inside the development length, ledges, bearing, connections or
   handling. Section properties are typed until precast sections are in the
   catalogue (#1209); load factors are plain numbers (no combination engine).
+- `struct.arm_stress`: elastic beam stress in welded steel boxes, held still,
+  one ram to a link, in one upright plane. It leaves out the weight of the rams
+  and hangers, hydraulic limits, brackets, welds, pins, shock, slewing,
+  buckling, fatigue and tipping. A box's weight is taken as steel. The peak is
+  sampled every 50 mm and at each place a force enters. Not a rating.
 - `struct.wood_beam`: dead plus one live load, and dead load alone at a load
   duration factor of 0.9; no other combinations. The full shear at the support
   is used. No posts or axial load, uplift, notches, holes, connections, ply

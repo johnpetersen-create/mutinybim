@@ -11,6 +11,7 @@
  * belongs in the project's workspace (the editor's Add picture), which a sheet
  * figure points at by its file id instead.
  */
+import { jpegSize, pngSize } from "../picture-bytes";
 
 /** Peers that store and draw pictures kept in the model (`data:` URIs on sheet figures and title block graphic slots). */
 export const SHEET_INLINE_IMAGES_FEATURE = "documents:sheet_inline_images";
@@ -44,47 +45,6 @@ function decodeBase64(b64: string): Uint8Array {
   return out;
 }
 
-function pngSize(b: Uint8Array): { readonly w: number; readonly h: number } | null {
-  // Signature, then the IHDR chunk: length (4), "IHDR" (4), width (4), height (4).
-  if (b.length < 24) return null;
-  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (!sig.every((v, i) => b[i] === v)) return null;
-  if (b[12] !== 0x49 || b[13] !== 0x48 || b[14] !== 0x44 || b[15] !== 0x52) return null;
-  const w = ((b[16]! << 24) | (b[17]! << 16) | (b[18]! << 8) | b[19]!) >>> 0;
-  const h = ((b[20]! << 24) | (b[21]! << 16) | (b[22]! << 8) | b[23]!) >>> 0;
-  return w > 0 && h > 0 ? { w, h } : null;
-}
-
-function jpegSize(b: Uint8Array): { readonly w: number; readonly h: number } | null {
-  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
-  let i = 2;
-  while (i + 3 < b.length) {
-    if (b[i] !== 0xff) return null;
-    const marker = b[i + 1]!;
-    // Fill bytes and markers that carry no length.
-    if (marker === 0xff) {
-      i += 1;
-      continue;
-    }
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-      i += 2;
-      continue;
-    }
-    if (marker === 0xd9 || marker === 0xda) return null;
-    const len = (b[i + 2]! << 8) | b[i + 3]!;
-    if (len < 2) return null;
-    // Start of frame (baseline, progressive, …), not DHT (C4), JPG (C8) or DAC (CC).
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      if (i + 8 >= b.length) return null;
-      const h = (b[i + 5]! << 8) | b[i + 6]!;
-      const w = (b[i + 7]! << 8) | b[i + 8]!;
-      return w > 0 && h > 0 ? { w, h } : null;
-    }
-    i += 2 + len;
-  }
-  return null;
-}
-
 /**
  * A `data:` URI's picture: its format and pixel size, or why it can't go on a
  * sheet, in words. The declared type must match the bytes.
@@ -97,20 +57,20 @@ export function readInlinePicture(uri: string, maxChars: number = SHEET_IMAGE_MA
   if (/^data:image\/svg\+xml/i.test(uri)) {
     return { problem: "SVG pictures can't go on a sheet yet: a printed PDF embeds PNG and JPEG only. Export the logo as a PNG (about 300 dpi at its printed size) and place that." };
   }
-  const m = DATA_URI_RE.exec(uri);
-  if (!m) {
+  const [, type, base64] = DATA_URI_RE.exec(uri) ?? [];
+  if (type === undefined || base64 === undefined) {
     if (/^https?:\/\//i.test(uri) || uri.startsWith("/")) {
       return { problem: "A picture kept in the model is a data: URI (data:image/png;base64,…); a link would print only where that address can be reached. Read the file's bytes and pass them as a data URI." };
     }
     return { problem: "Give the picture as a data:image/png;base64,… or data:image/jpeg;base64,… URI." };
   }
-  const declared = m[1]!.toLowerCase();
+  const declared = type.toLowerCase();
   if (declared !== "image/png" && declared !== "image/jpeg" && declared !== "image/jpg") {
     return { problem: `A sheet prints PNG and JPEG pictures; this one is ${declared}. Convert it to PNG.` };
   }
   let bytes: Uint8Array;
   try {
-    bytes = decodeBase64(m[2]!);
+    bytes = decodeBase64(base64);
   } catch {
     return { problem: "The picture's base64 data is damaged; encode the file again." };
   }

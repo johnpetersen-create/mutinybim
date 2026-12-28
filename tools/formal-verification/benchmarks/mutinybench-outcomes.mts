@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
-import { checkRun } from "../../mutinybench/check-run";
-import type { RunSummary } from "../../mutinybench/run-one";
+import { checkRun } from "../../../packages/bim-bench/src/check-run";
+import type { RunSummary } from "../../../packages/bim-bench/src/run-one";
 
 /** An independent, opt-in adapter. It checks outcome facts, not an agent or call sequence. */
 const cases = ["CK-01", "SH-04"] as const;

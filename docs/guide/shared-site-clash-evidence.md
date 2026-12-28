@@ -20,12 +20,22 @@ file hashes.
 
 The report distinguishes three levels of evidence:
 
-- **Native solids** for supported plain walls and straight, level rectangular
-  ducts. These can report measured overlap depth or the nearest gap inside the
-  selected search distance.
+- **Native solids** for supported plain walls, straight, level rectangular
+  ducts, and components whose class gives every piece at a known section, such
+  as sawn wood framing. These can report measured overlap depth or the nearest
+  gap inside the selected search distance.
 - **Bounds only** for other supported bounds, including walls with openings.
   Their proximity is a candidate for review, not a clash finding.
 - **Unavailable** when the selected body is missing or cannot be read.
+
+Name a wood wall, floor or roof framing set by its own id and each member it
+works out is measured. The report gives the set's id, not the member's. A floor
+with I-joists is bounds only, because an I-joist is drawn as the block round
+it. A set saved as parts gives no body of its own: name its parts, which are
+bounds only. A round pipe or duct is bounds only too.
+
+Each file is read as it was saved, and its hash has to match. If a model has
+changed since, export it again and compare again: nothing here follows a link.
 
 The search covers only the named elements and distance. No result, including
 an empty candidate list, is a clearance certificate. The command never

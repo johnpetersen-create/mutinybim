@@ -44,7 +44,8 @@ describe("e12: a bare kernel keeps Electrical's records and names the add-on", (
   it("says which add-on draws a one-line and draws no circuit lines", () => {
     expect(diagramLayoutRow("one_line")).toBeNull();
     expect(() => layoutOneLine(SPEC)).toThrow(ONE_LINE_NOT_LOADED);
-    expect(viewGraphicsRows()).toEqual([]);
+    // No circuit lines: the only row a bare kernel has is its own anchor point rings.
+    expect(viewGraphicsRows().map((row) => row.hintsKey)).toEqual(["anchorPoints"]);
   });
 
   it("saves and draws the same bytes once the add-on is installed", () => {
@@ -53,6 +54,7 @@ describe("e12: a bare kernel keeps Electrical's records and names the add-on", (
     expect(r.success).toBe(true);
     expect(catalogElementId("feeder_type", "F225")).toBe(STORED.id);
     expect(layoutOneLine(SPEC).nodes.map((n) => n.name)).toEqual(["Utility", "P1"]);
-    expect(viewGraphicsRows().map((row) => row.hintsKey)).toEqual(["photometrics", "circuitGraphics"]);
+    // The kernel's own anchor point rings sit between the add-on's two rows.
+    expect(viewGraphicsRows().map((row) => row.hintsKey)).toEqual(["photometrics", "anchorPoints", "circuitGraphics"]);
   });
 });

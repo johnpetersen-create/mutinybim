@@ -69,8 +69,9 @@ export default defineScript({
 
     // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
     const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
-    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
-    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    // Keep the section marks off other disciplines' plans.
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
     const table = sightlines.table(ctx, { study, name: "Sightline example results" });
 
     // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.

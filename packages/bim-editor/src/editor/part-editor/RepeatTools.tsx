@@ -63,7 +63,8 @@ function RepeatPanel({ def, change, model, saved, tool, index, sourceId, unit = 
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const bodyFor = (id: string) => model.schema === 3 ? model.bodies.find(b => b.features.includes(id)) : undefined
-  const firstBody = chosen.length ? bodyFor(chosen[0]!) : undefined
+  const [firstId] = chosen
+  const firstBody = firstId !== undefined ? bodyFor(firstId) : undefined
   const body = saved ? bodyFor(saved.id) : chosen.every(id => bodyFor(id) === firstBody) ? firstBody : undefined
   const mirror = tool === 'mirror'
   const custom = mirror && plane === '+'

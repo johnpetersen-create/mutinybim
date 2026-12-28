@@ -5,7 +5,10 @@
  * assets and hero furniture `PartTypeDefinition` entries in
  * `packages/bim-first-party/src/seed/showcase-visual-assets.ts`.
  */
-import { partTypeDefinitionSchema, partTypeIssues, partVisualAssetSchema } from "@permitzip/bim-kernel";
+import { localBounds, partTypeDefinitionSchema, partTypeIssues, partVisualAssetSchema, resolveGeometry } from "@permitzip/bim-kernel";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { showcaseCivilTypes } from "../src/seed/showcase-civil-parts";
+import { SHOWCASE_PART_TYPES } from "../src/seed/showcase-parts";
 import {
   hexToLinearRgba,
   ProceduralMeshBuilder,
@@ -23,6 +26,8 @@ import {
   SHOWCASE_VISUAL_ASSET_BUILDERS,
   SHOWCASE_WORKTABLE_VISUAL,
 } from "../src/seed/showcase-visual-assets";
+
+installFirstPartyAddOns();
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const GLB_CHUNK_JSON = 0x4e4f534a; // "JSON"
@@ -56,6 +61,7 @@ interface ParsedGltfPrimitive {
 
 interface ParsedGltfMaterial {
   readonly name?: string;
+  readonly extras?: { readonly finish?: string };
   readonly pbrMetallicRoughness?: {
     readonly baseColorFactor?: readonly number[];
     readonly metallicFactor?: number;
@@ -229,7 +235,7 @@ function inspectGlbGeometry(decoded: DecodedGlb): {
 describe("showcase-visual-assets", () => {
   const allBuilders: ReadonlyArray<readonly [string, () => ReturnType<typeof SHOWCASE_WORKTABLE_VISUAL>, number]> = [
     ["SHOWCASE_WORKTABLE_VISUAL", SHOWCASE_WORKTABLE_VISUAL, 3],
-    ["SHOWCASE_CAFE_ISLAND_VISUAL", SHOWCASE_CAFE_ISLAND_VISUAL, 5],
+    ["SHOWCASE_CAFE_ISLAND_VISUAL", SHOWCASE_CAFE_ISLAND_VISUAL, 3],
     ["SHOWCASE_CONF_TABLE_VISUAL", SHOWCASE_CONF_TABLE_VISUAL, 4],
     ["SHOWCASE_LOUNGE_SOFA_VISUAL", SHOWCASE_LOUNGE_SOFA_VISUAL, 3],
     ["SHOWCASE_LOUNGE_ARMCHAIR_VISUAL", SHOWCASE_LOUNGE_ARMCHAIR_VISUAL, 3],
@@ -339,6 +345,27 @@ describe("showcase-visual-assets", () => {
     expect(SHOWCASE_LOUNGE_ARMCHAIR.definition.visualAsset?.uri).toBe(SHOWCASE_LOUNGE_ARMCHAIR_VISUAL().uri);
     expect(SHOWCASE_COFFEE_TABLE.definition.visualAsset?.uri).toBe(SHOWCASE_COFFEE_TABLE_VISUAL().uri);
     expect(SHOWCASE_OLIVE_TREE.definition.visualAsset?.uri).toBe(SHOWCASE_OLIVE_TREE_VISUAL().uri);
+  });
+
+  // Someone who walks up to a part sees its file take the place of the body that the drawings and quantities show.
+  const furnished = [...SHOWCASE_PART_TYPES.map(({ id, definition }) => [id, definition] as const), ...showcaseCivilTypes().map(({ typeId, definition }) => [typeId, definition] as const)]
+    .filter(([, definition]) => definition.visualAsset);
+  // A plant's body is a stem and drums, and its file has the leaves.
+  const leafy = ({ geometry, visualAsset }: (typeof furnished)[number][1]) =>
+    [...geometry.map((p) => p.material), ...(decodeGlbDataUri(visualAsset?.uri ?? "").json.materials ?? []).map((m) => m.extras?.finish)].some((id) => id?.includes("foliage"));
+
+  it.each(furnished.filter(([, definition]) => !leafy(definition)))("%s has a file as large as its drawn body, in its main finish", (_id, definition) => {
+    const { json } = decodeGlbDataUri(definition.visualAsset?.uri ?? "");
+    const body = localBounds(resolveGeometry(definition));
+    const spans = (json.meshes ?? []).flatMap(({ primitives }) => primitives.map((p) => json.accessors?.[p.attributes.POSITION ?? -1]));
+    // The file has Y up and meters.
+    const [x, y, z] = [0, 1, 2].map((axis) => [Math.min(...spans.map((a) => a?.min?.[axis] ?? NaN)) * 1000, Math.max(...spans.map((a) => a?.max?.[axis] ?? NaN)) * 1000]) as [number, number][];
+    const file = { min: [x?.[0], -(z?.[1] ?? NaN), y?.[0]], max: [x?.[1], -(z?.[0] ?? NaN), y?.[1]] };
+    for (const axis of [0, 1, 2] as const) {
+      expect(Math.abs((file.min[axis] ?? NaN) - body.min[axis])).toBeLessThan(60);
+      expect(Math.abs((file.max[axis] ?? NaN) - body.max[axis])).toBeLessThan(60);
+    }
+    expect((json.materials ?? []).map((m) => m.extras?.finish)).toContain(definition.typeValues.material_id);
   });
 
   it("converts sRGB hex colors to linear glTF RGBA accurately and builds valid custom procedural meshes", () => {

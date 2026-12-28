@@ -51,6 +51,25 @@ test.each(["partial stage", "published file"])("a fresh store resumes a %s exact
   expect(await db.pendingCreations("bea")).toEqual([]);
 });
 
+test("receipts from before templates survive the upgrade, and template copies are then accepted", async () => {
+  await db.close();
+  const file = path.join(dir, "accounts.sqlite");
+  const old = new DatabaseSync(file);
+  const { user_version: version } = old.prepare("PRAGMA user_version").get() ?? {};
+  old.exec(`CREATE TABLE before_templates (owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, creation_key TEXT NOT NULL,
+      model_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, starter TEXT NOT NULL CHECK (starter IN ('blank', 'sample')), starter_hash TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('reserved', 'ready', 'abandoned')), PRIMARY KEY (owner_id, creation_key));
+    INSERT INTO before_templates SELECT * FROM model_creations;
+    DROP TABLE model_creations;
+    ALTER TABLE before_templates RENAME TO model_creations;
+    PRAGMA user_version = ${Number(version) - 1};`);
+  old.close();
+  db = openDb(file);
+  expect(await db.creationByKey("bea", row.creation_key)).toEqual(row);
+  const copy = { ...row, creation_key: randomUUID(), model_id: "m-99887766554433221100", starter: "template:m-1" } as const;
+  expect(await db.reserveCreation(copy, 2)).toEqual(copy);
+});
+
 test("recovery leaves equal historical bytes with a different inode in place", async () => {
   await writeFile(stage, bytes);
   await writeFile(target, bytes);

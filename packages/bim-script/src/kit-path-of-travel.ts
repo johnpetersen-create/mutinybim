@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  isConvexRing,
   isReadonlyArray,
   convexHull2D,
   doorwayObstructions,
@@ -94,7 +95,8 @@ export interface PathOfTravelRoute {
   /**
    * reached: a route that fits, measured exactly. no_route: the start is inside something (exact).
    * not_found: the search found none at its grid step, which is not a proof that none exists.
-   * not_checked: the start is outside the area searched, or a piece failed the exact check.
+   * not_checked: the start is outside the area searched, or inside the outline of something in `approximate`,
+   * or a piece failed the exact check.
    */
   readonly status: "reached" | "no_route" | "not_found" | "not_checked";
   /** True only when reached and nothing on the level went unread. */
@@ -114,7 +116,7 @@ export interface PathOfTravelRoute {
   /** The doors passed through, in order (marks, else ids). */
   readonly through?: readonly string[];
   readonly narrowest?: PathOfTravelNarrowest | null;
-  /** With no_route: what the start stands in. */
+  /** With no_route, what the start stands in. With not_checked, the `approximate` body whose outline it is in. */
   readonly inside?: string;
 }
 
@@ -124,8 +126,14 @@ export interface PathOfTravelResult {
   readonly width: Measure;
   readonly doorWidth: Measure;
   readonly grid: Measure;
-  /** Bodies read in the band, and how many of those are an outer hull (a sloped or meshed body, or a piece with no height of its own). */
+  /** Bodies read in the band, and how many of those are in `approximate`. */
   readonly bodies: { readonly read: number; readonly outer: number };
+  /**
+   * Bodies and keep-out zones read larger than they are (mark, label or id): a sloped or open body as its hull, one with no
+   * height of its own as filling the band, a zone with an inside corner as its hull. A route past them is clear, but a
+   * shorter one can exist, and so can a route where none was found. Everything else is read as its own shape.
+   */
+  readonly approximate: readonly string[];
   /** Elements on the level that should have a body this read could not take. While any is listed, no route is called clear. */
   readonly unread: readonly string[];
   /** Places no route can end at: the body does not fit there (a door narrower than doorWidth). */
@@ -165,7 +173,8 @@ function levelIdOf(model: ModelState, ref: string): string {
   if (live(direct) && direct.kind === "level") return ref;
   const want = ref.trim().toLowerCase();
   const named = Object.values(model.elements).filter((e): e is Extract<BimElement, { kind: "level" }> => live(e) && e.kind === "level" && e.name.trim().toLowerCase() === want);
-  if (named.length === 1) return named[0]!.id;
+  const [level] = named;
+  if (level && named.length === 1) return level.id;
   if (named.length > 1) throw new ScriptRunError(`${named.length} levels are named "${ref}". Give the level's id.`);
   throw new ScriptRunError(`No level "${ref}" in the model. Give a level id or name.`);
 }
@@ -179,7 +188,8 @@ function spaceOn(model: ModelState, levelId: string, ref: string): SpaceEl {
   }
   const want = ref.trim().toLowerCase();
   const hits = Object.values(model.elements).filter((e): e is SpaceEl => live(e) && e.kind === "space" && e.levelId === levelId && typeof e.number === "string" && e.number.trim().toLowerCase() === want);
-  if (hits.length === 1) return hits[0]!;
+  const [space] = hits;
+  if (space && hits.length === 1) return space;
   if (hits.length > 1) throw new ScriptRunError(`${hits.length} spaces on this level are numbered "${ref}". Give the space's id.`);
   throw new ScriptRunError(`No space "${ref}" on this level. Give a space's id or number, or from: { at }.`);
 }
@@ -220,9 +230,11 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
       if (!isReadonlyArray(k.outline) || k.outline.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline of at least 3 points.`);
       const id = `keep-out:${i + 1}`;
       labels.set(id, k.label);
-      return { id, grade: "exact" as const, outline: convexHull2D(k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`))) };
+      const outline = k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`));
+      return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: convexHull2D(outline) };
     });
-    const label = (id: string | null) => (id === null ? null : labels.get(id) ?? nameOf(model, id));
+    const labelOf = (id: string) => labels.get(id) ?? nameOf(model, id);
+    const label = (id: string | null) => (id === null ? null : labelOf(id));
 
     const usedFrom = new Set<string>();
     const standing = [...read.obstacles, ...keepOut];
@@ -271,17 +283,21 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
     });
 
     const nothingUnread = read.unread.length === 0;
+    const larger = [...new Set([...read.obstacles, ...keepOut].filter((o) => o.grade === "outer").map((o) => o.id))];
+    const approximate = [...new Set(larger.map((id) => label(id) ?? id))].sort();
+    const mayShorten = approximate.length ? " Some bodies were read larger than they are, so a shorter route can exist; see approximate." : "";
+    const mayExist = approximate.length ? " Some bodies were read larger than they are, so one can exist; see approximate." : "";
     const routes = res.routes.map((r: KernelRoute): PathOfTravelRoute => {
       if (r.status !== "reached") {
         return {
-          from: r.origin, status: r.status, clear: false, message: r.message,
-          ...(r.status === "no_route" ? { inside: label(r.inside)! } : {}),
+          from: r.origin, status: r.status, clear: false, message: r.status === "not_found" ? r.message + mayExist : r.message,
+          ...("inside" in r && r.inside !== undefined ? { inside: label(r.inside) ?? r.inside } : {}),
         };
       }
       const within = limitMm !== undefined ? r.lengthMm <= limitMm : undefined;
       return {
         from: r.origin, status: "reached", clear: nothingUnread,
-        message: nothingUnread ? `Reached ${r.target}: ${lengthText(r.lengthMm, unitSystem)}.` : `Reached ${r.target}, but ${read.unread.length} element(s) on the level were not read; see unread.`,
+        message: nothingUnread ? `Reached ${r.target}: ${lengthText(r.lengthMm, unitSystem)}.${mayShorten}` : `Reached ${r.target}, but ${read.unread.length} element(s) on the level were not read; see unread.`,
         to: r.target,
         length: len(r.lengthMm),
         ...(within !== undefined ? { withinLimit: within } : {}),
@@ -301,10 +317,11 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
       width: len(widthMm),
       doorWidth: len(doorMm),
       grid: len(res.cellMm),
-      bodies: { read: read.obstacles.length, outer: read.obstacles.filter((o) => o.grade === "outer").length },
+      bodies: { read: new Set(read.obstacles.map((o) => o.id)).size, outer: new Set(read.obstacles.filter((o) => o.grade === "outer").map((o) => o.id)).size },
+      approximate,
       unread: read.unread,
       blockedTargets: res.targetsBlocked,
-      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => label(id)!) })),
+      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => labelOf(id)) })),
       routes,
       summary: {
         reached: reached.length,

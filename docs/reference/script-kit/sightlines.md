@@ -98,8 +98,9 @@ export default defineScript({
 
     // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
     const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
-    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
-    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    // Keep the section marks off other disciplines' plans.
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
     const table = sightlines.table(ctx, { study, name: "Sightline example results" });
 
     // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.
@@ -206,8 +207,9 @@ export default defineScript({
 
     // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
     const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
-    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
-    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    // Keep the section marks off other disciplines' plans.
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
     const table = sightlines.table(ctx, { study, name: "Sightline example results" });
 
     // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.
@@ -312,8 +314,9 @@ export default defineScript({
 
     // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
     const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
-    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
-    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    // Keep the section marks off other disciplines' plans.
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
     const table = sightlines.table(ctx, { study, name: "Sightline example results" });
 
     // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.
@@ -336,7 +339,7 @@ export default defineScript({
 
 ## sightlines.section
 
-A section cut along a target's critical sightline (eye to the target's near top), looking toward the target: the ground, the eye and its height, the dashed sightline to the target's top, the line over the grazed screen's top carried past the target, a SCREENED or EXPOSED dimension between them at the target, and a note with the verdict and samples seen. Picks the largest standard scale that fits about 14 in by 5 in of paper unless scale is given. Returns the section view's id.
+A section cut along a target's critical sightline (eye to the target's near top), looking toward the target: the ground, the eye and its height, the dashed sightline to the target's top, the line over the grazed screen's top carried past the target, a SCREENED or EXPOSED dimension between them at the target, and a note with the verdict and samples seen. Picks the largest standard scale that fits about 14 in by 5 in of paper unless scale is given. Use `showInDisciplines` to limit the section mark to selected plan disciplines, independently of the section's own `discipline`. A parent includes its children. Omitting the list, passing [] or including 'all' leaves plan disciplines unrestricted. Returns the section view's id.
 
 ```ts
 section(ctx: ScriptContext, spec: SightlineSectionKitSpec): string
@@ -344,7 +347,7 @@ section(ctx: ScriptContext, spec: SightlineSectionKitSpec): string
 
 Topics: sightline section, line of sight, section, parapet, screen, clearance dimension, eye level, screened, exposed
 
-Search phrases: sightline section, section along the line of sight, parapet sightline diagram
+Search phrases: sightline section, section along the line of sight, parapet sightline diagram, sightline section marks, sightline plan disciplines
 
 <details><summary>Example script</summary>
 
@@ -420,8 +423,9 @@ export default defineScript({
 
     // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
     const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
-    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
-    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    // Keep the section marks off other disciplines' plans.
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
     const table = sightlines.table(ctx, { study, name: "Sightline example results" });
 
     // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.
@@ -526,8 +530,9 @@ export default defineScript({
 
     // An eye-level view from each viewpoint, sections along two critical sightlines, and the verdict table.
     const views = sightlines.viewpoints(ctx, { study, target: "ST-RTU-1" });
-    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1" });
-    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1" });
+    // Keep the section marks off other disciplines' plans.
+    const near = sightlines.section(ctx, { result: study.viewpoints[0]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
+    const far = sightlines.section(ctx, { result: study.viewpoints[1]!, target: "ST-RTU-1", showInDisciplines: ["architecture"] });
     const table = sightlines.table(ctx, { study, name: "Sightline example results" });
 
     // Sections down the left; the eye-level views at 1/16" = 1'-0" (a printed 3D view draws square to the camera); the table below them.

@@ -2,7 +2,7 @@
 
 import type { ElementId } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
-import { coolingCapacityAt, topCoolingStage, type CoolingCapacityTables, type CoolingMode } from "../epjson/cooling-capacity-table";
+import { coolingCapacityAt, readsInWords, topCoolingStage, type CoolingCapacityTables, type CoolingMode } from "../epjson/cooling-capacity-table";
 import { BTUH_TO_W } from "../epjson/hvac-product-data";
 import { known } from "../epjson/known";
 import {
@@ -40,6 +40,8 @@ export interface HvacCoilCapacity {
   readonly grossTotalW: number;
   readonly grossSensibleW: number;
   readonly grossLatentW: number;
+  /** What it is read from besides published capacity, in words. Left out when all of it is published. */
+  readonly readFrom?: string;
 }
 
 export interface HvacCoolingResult {
@@ -147,7 +149,8 @@ function availableCapacity(tables: CoolingCapacityTables, entering: Pick<HvacAir
   const drying = table ? coolingCapacityAt(table, at) : normal;
   if (!drying.ok) return drying.reason;
   const mix = (of: "grossTotalBtuh" | "grossSensibleBtuh" | "grossLatentBtuh"): number => W(normal[of] * (1 - ran.share) + drying[of] * ran.share);
-  return { stage: top.stage, grossTotalW: mix("grossTotalBtuh"), grossSensibleW: mix("grossSensibleBtuh"), grossLatentW: mix("grossLatentBtuh") };
+  const readFrom = readsInWords([...(normal.reads ?? []), ...(ran.share > 0 ? (drying.reads ?? []) : [])]);
+  return { ...(readFrom ? { readFrom } : {}), stage: top.stage, grossTotalW: mix("grossTotalBtuh"), grossSensibleW: mix("grossSensibleBtuh"), grossLatentW: mix("grossLatentBtuh") };
 }
 
 function readSystem(system: HvacReportSystem, eso: EsoSeries): HvacSystemResult {

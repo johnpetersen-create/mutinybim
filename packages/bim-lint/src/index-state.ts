@@ -1,8 +1,11 @@
-import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, hostedIds, hostIdOf, hostVoidRow, isCeiling, isOpenToStructure, linksOf, modelLevels, normalizeLevelName, recordsOfKinds, spaceLabel, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, elementValues, faceExtent, faceHoldsUp, hostedIds, hostIdOf, hostVoidRow, isCeiling, isOpenToStructure, linksOf, modelLevels, normalizeLevelName, partGeometryEpoch, partShapeSources, recordsOfKinds, spaceLabel, surfaceFaceKinds, surfaceFaceRow, type BimElement, type Component, type ModelState, type RunPoint, type SurfaceFaceRole, type Vec2 } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { BodySources } from "./body-sources";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
-import { convexHull2, elementName, elementShape, hasFlatSides, levelElevation, placedFloor, type BodyRole } from "./shapes";
+import { convexHull2, elementName, elementShape, hasFlatSides, usesFittingRings, levelElevation, partBodyRole, placedFloor, type BodyRole, type ElementShape } from "./shapes";
 import { UniformGrid } from "./spatial/grid";
+import { finish, type Steps } from "./turns";
 import type { LinkedElement, LinkedKind, LinkedModelIndex, LinkedRef } from "./types";
 
 /**
@@ -91,7 +94,7 @@ const LEVEL_NAME_KINDS = ["duct_segment", "equipment", "wall", "column", "beam",
 const PAIR_CACHE_MAX = 200_000;
 
 /** Travel close enough to straight up or down to count as a riser (wider than the kernel's own plumb test, so no riser is missed). */
-function nearPlumb(d: RunPoint): boolean {
+export function nearPlumb(d: RunPoint): boolean {
   return Math.hypot(d.x, d.y) < 0.15 * Math.abs(d.z);
 }
 
@@ -199,6 +202,15 @@ export function pointInPolygon(x: number, y: number, poly: ReadonlyArray<{ reado
 /** Elements indexed between two pauses of `buildSteps`: a few milliseconds of ordinary parts. */
 const ELEMENTS_PER_STEP = 32;
 
+const elevationIn = (levels: ReadonlyMap<string, number>, name: string): number | null =>
+  levels.get(name) ?? levels.get(`~${normalizeLevelName(name)}`) ?? null;
+
+/** An index just built on a model, and every record the next model changes, adds or drops against it. */
+export interface IndexedBefore {
+  readonly state: IndexState;
+  readonly changedIds: ReadonlySet<string>;
+}
+
 export class IndexState {
   readonly grid = new UniformGrid();
   readonly surfaceGrid = new UniformGrid(3048);
@@ -225,6 +237,8 @@ export class IndexState {
   private elementKindOf = new Uint16Array(1024);
   private readonly kindNames: string[] = [""];
   private readonly kindCodes = new Map<string, number>();
+  /** Elements whose body couldn't be read, and why. They hold no slot, so no pair check can speak for them. */
+  readonly unread = new Map<string, unknown>();
   private readonly slotOf = new Map<string, number>();
   private readonly free: number[] = [];
   private linkedModels: readonly LinkedModelIndex[] = [];
@@ -250,6 +264,12 @@ export class IndexState {
   private readonly pairs = new Map<string, PairMeasure>();
   private readonly pairsOf = new Map<string, Set<string>>();
   private bulkDepth = 0;
+  /** The add-ons, geometry engine and shape files every part body here was read with. Null: not known to be the same for all. */
+  private partsReadWith: { readonly packs: unknown; readonly geometry: string } | null = null;
+  /** The solid engine and shape files each part type's bodies here were read with (`partShapeSources`). Null: not all with the same. */
+  private readonly shapeSources = new Map<string, string | null>();
+  /** What the bodies an edit can move without changing their elements were read from. */
+  private readonly bodySources = new BodySources();
 
   constructor(private elements: Elements) {}
 
@@ -393,7 +413,8 @@ export class IndexState {
     const { grid, ids } = this.componentPlan;
     const out: Component[] = [];
     for (const slot of grid.query({ min: p3(min.x, min.y, 0), max: p3(max.x, max.y, 0) })) {
-      const c = this.elements[ids[slot]!];
+      const id = ids[slot];
+      const c = id === undefined ? undefined : this.elements[id];
       if (c?.kind === "component") out.push(c);
     }
     return out;
@@ -481,7 +502,7 @@ export class IndexState {
   }
 
   elevationOfLevel(name: string): number | null {
-    return this.levelElevations.get(name) ?? this.levelElevations.get(`~${normalizeLevelName(name)}`) ?? null;
+    return elevationIn(this.levelElevations, name);
   }
 
   // ---- clash measurement cache
@@ -524,20 +545,35 @@ export class IndexState {
 
   /** Index every element of the model. */
   buildAll(): void {
-    const steps = this.buildSteps();
-    while (!steps.next().done);
+    finish(this.buildSteps());
   }
 
-  /** `buildAll` in small steps, for a caller that must let other work in between. Nothing may read the index before the last one. */
-  *buildSteps(): Generator<void, void> {
+  /**
+   * `buildAll`, then the linked models, in small steps. Nothing may read the index before the last one.
+   * `before`: a part that did not change keeps the body it had there. Every other body is read again,
+   * because it can depend on records its own does not name (a framed wall, a fitting's runs).
+   */
+  *buildSteps(linked: readonly LinkedModelIndex[] = [], before?: IndexedBefore): Steps<void> {
     this.beginBulk();
     try {
       this.levelElevations = this.elevationsIn(this.elements);
+      const readWith = { packs: activePackSet(), geometry: partGeometryEpoch() };
+      const stillReadWith = (then: IndexState["partsReadWith"]) => then?.packs === activePackSet() && then.geometry === partGeometryEpoch();
+      let from = before && stillReadWith(before.state.partsReadWith) ? before : undefined;
       let n = 0;
       for (const el of elementValues(this.elements)) {
-        if (++n % ELEMENTS_PER_STEP === 0) yield;
+        if (++n % ELEMENTS_PER_STEP === 0) {
+          yield;
+          // A shape file can load while others have their turn.
+          if (from && !stillReadWith(from.state.partsReadWith)) from = undefined;
+        }
         this.indexEndAttachments(el, true);
-        this.put(el);
+        this.put(el, from);
+      }
+      if (stillReadWith(readWith)) this.partsReadWith = readWith;
+      if (linked.length > 0) {
+        yield;
+        this.setLinked(linked);
       }
     } finally {
       this.endBulk();
@@ -546,13 +582,19 @@ export class IndexState {
 
   /** Include both directions in edit scope and cache invalidation. Wall
    * openings depend on their host. A faceted roof's solid depends on each
-   * hosted cut, including the old host when a hatch moves or is deleted. */
-  withHostedOpenings(ids: readonly string[], prev: Elements, next: Elements): readonly string[] {
+   * hosted cut, including the old host when a hatch moves or is deleted.
+   * A bend radius or tap depth can change the straight body without editing the run. */
+  withBodyDependents(ids: readonly string[], prev: Elements, next: Elements): readonly string[] {
     let out: Set<string> | undefined;
     for (const data of [prev, next]) {
       for (const id of ids) {
         const el = data[id];
         if (!el) continue;
+        if (el.kind === "run_fitting" && usesFittingRings(el)) {
+          for (const leg of joinedRunIds(el)) {
+            if (data[leg]?.kind === "run_segment") (out ??= new Set(ids)).add(leg);
+          }
+        }
         if (el.kind === "wall") {
           for (const child of hostedIds(data, id)) {
             if (data[child]?.kind === "opening") (out ??= new Set(ids)).add(child);
@@ -564,15 +606,72 @@ export class IndexState {
         if (host && surfaceFaceRow(host.kind)?.role === "roof") (out ??= new Set(ids)).add(hostId);
       }
     }
+    // A fitting's rings can turn with the riser it joins.
+    for (const id of this.turnDependents(prev, next, out ? [...out] : ids)) {
+      const el = next[id];
+      if (el?.kind !== "run_fitting" || !usesFittingRings(el)) continue;
+      (out ??= new Set(ids)).add(id);
+      for (const leg of joinedRunIds(el)) if (next[leg]?.kind === "run_segment") out.add(leg);
+    }
+    // An add-on's body can be drawn from any of these.
+    for (const id of this.bodySources.movedBy(prev, next, ids, (n) => this.elevationOfLevel(n), () => {
+      const levels = this.elevationsIn(next);
+      return (n) => elevationIn(levels, n);
+    })) (out ??= new Set(ids)).add(id);
     return out ? [...out] : ids;
+  }
+
+  /** Do ahead, in small steps, what the first `apply` has to do. */
+  *readyToMoveSteps(): Steps<void> {
+    const at = this.elements;
+    yield* this.bodySources.noteSteps(at, (n) => this.elevationOfLevel(n), () => this.elements === at);
+  }
+
+  /** Elements that did not change themselves, whose bodies are drawn from one of `ids` (`BodySources.drawnFromSteps`). */
+  *drawnFromSteps(ids: ReadonlySet<string>): Steps<Set<string>> {
+    const at = this.elements;
+    return yield* this.bodySources.drawnFromSteps(at, ids, (n) => this.elevationOfLevel(n), () => this.elements === at);
+  }
+
+  /**
+   * Read again the parts whose solid engine or shape files are no longer the ones they were read with. A file can load
+   * between two edits, and can become available to this model alone, with nothing in the model to say so.
+   */
+  readNewShapes(): void {
+    for (const [typeId, instances] of this.byTypeId) {
+      const source = this.shapeSourceOf(typeId);
+      if (source === undefined || this.shapeSources.get(typeId) === source) continue;
+      this.shapeSources.set(typeId, source);
+      for (const id of [...instances]) {
+        const el = this.elements[id];
+        if (el?.kind !== "part") continue;
+        this.forgetPairs(id);
+        this.put(el);
+      }
+    }
+  }
+
+  /** `partShapeSources` of a part type now. Undefined: not a modeled part type. Null: its model can't be read. */
+  private shapeSourceOf(typeId: string): string | null | undefined {
+    const type = this.elements[typeId];
+    if (type?.kind !== "part_type" || !type.definition?.model) return undefined;
+    try {
+      return partShapeSources(type.definition.model);
+    } catch {
+      // not skipped: the ordinary shape reader reports the invalid body.
+      return null;
+    }
   }
 
   /** The model moved to `next` with only `changedIds` changed or removed. */
   apply(next: Elements, changedIds: Iterable<string>): void {
+    this.partsReadWith = null;
     const prev = this.elements;
-    const ids = this.withHostedOpenings([...changedIds], prev, next);
+    const ids = this.withBodyDependents([...changedIds], prev, next);
     const kindChanged = (kind: BimElement["kind"]) => ids.some((id) => prev[id]?.kind === kind || next[id]?.kind === kind);
     this.elements = next;
+    this.bodySources.land(prev, next);
+    this.readNewShapes();
     if (kindChanged("level")) {
       // A level edit moves what stands on that level: re-read only the bodies and surfaces whose height it gives.
       const before = this.levelElevations;
@@ -655,7 +754,7 @@ export class IndexState {
     const changed = new Set(ids);
     const out: BimElement[] = [];
     if (movedIds.size > 0) for (const el of elementsOfKind(next, ...LEVEL_ID_KINDS)) if (!changed.has(el.id) && el.levelId && movedIds.has(el.levelId)) out.push(el);
-    for (const el of elementsOfKind(next, ...LEVEL_NAME_KINDS)) {
+    for (const el of recordsOfKinds(next, LEVEL_NAME_KINDS)) {
       if (changed.has(el.id)) continue;
       const name = el.partition?.level;
       // A slab, column, beam or component stands on its placement's level first, whatever its partition says.
@@ -720,7 +819,19 @@ export class IndexState {
     return this.byTypeId.get(typeId) ?? EMPTY_ID_SET;
   }
 
-  private put(el: BimElement): void {
+  /**
+   * The box of a part that is the same here and in `next`: it is read from the part, its type and its level, and none
+   * of them is in `changedIds`. Its role also depends on the classes in force, so that is read again.
+   */
+  private unchangedPart(next: Elements, el: BimElement, changedIds: ReadonlySet<string>): Pick<ElementShape, "role" | "layer" | "box"> | undefined {
+    if (el.kind !== "part" || changedIds.has(el.id) || changedIds.has(el.typeId) || changedIds.has(el.levelId)) return undefined;
+    const slot = this.slotOf.get(el.id);
+    const box = slot === undefined ? undefined : this.grid.box(slot);
+    const type = next[el.typeId];
+    return box && type?.kind === "part_type" ? { role: partBodyRole(next, el, type), box } : undefined;
+  }
+
+  private put(el: BimElement, before?: IndexedBefore): void {
     const id = el.id as string;
     this.putReach(el);
     this.trackSystem(el);
@@ -730,7 +841,20 @@ export class IndexState {
     else this.ceilings.delete(id);
     if (isCeiling(el) && !isOpenToStructure(el)) this.ceilingPanels.add(id);
     else this.ceilingPanels.delete(id);
-    const shape = elementShape(this.elements, el, (n) => this.elevationOfLevel(n));
+    this.unread.delete(id);
+    let from = before;
+    if (el.kind === "part") {
+      // A vendor file can become available to this model alone without advancing the global epoch.
+      // Record the source when we read the box. A type seen with two sources cannot be reused.
+      const source = this.shapeSourceOf(el.typeId);
+      if (source !== undefined) {
+        const seen = this.shapeSources.get(el.typeId);
+        this.shapeSources.set(el.typeId, seen === undefined || seen === source ? source : null);
+        if (source === null || before?.state.shapeSources.get(el.typeId) !== source) from = undefined;
+      }
+    }
+    const shape = from?.state.unchangedPart(this.elements, el, from.changedIds)
+      ?? elementShape(this.elements, el, (n) => this.elevationOfLevel(n), (err) => this.unread.set(id, err));
     if (!shape) {
       this.dropBody(id);
       return;
@@ -753,6 +877,7 @@ export class IndexState {
 
   private drop(id: string): void {
     this.dropReach(id);
+    this.unread.delete(id);
     this.dropBody(id);
     this.dropSurface(id);
     this.ceilings.delete(id);

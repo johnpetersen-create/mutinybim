@@ -236,19 +236,20 @@ describe("Building automation in the script kit", () => {
     await expect(run(model, example, { field: "pass", remap: true })).rejects.toThrow(/separately/);
   });
 
-  it("RTU-81 and EF-81 need aligned openings through both the deck and the roofing", () => {
+  it("RTU-81, EF-81 and EF-82 need aligned openings through both the deck and the roofing", () => {
     const ids = Object.keys(model.elements).filter((id) => id.startsWith("ba201-"));
     const check = (m: ModelState) => evaluateSelfClashesOnModel(m, ids, { toleranceIn: 0 });
     expect(check(model)).toMatchObject({ evaluated: true, total: 0 });
     const roofing = model.elements["roof-dh-flat"];
     if (!roofing) throw new Error("Missing the data hall roofing.");
     const rings = planRings(roofing);
-    expect(rings?.holes).toHaveLength(3);
-    // Without the separate roof cuts both ducts still intersect that layer.
+    expect(rings?.holes).toHaveLength(4);
+    // Without the separate roof cuts all three ducts still intersect that layer.
     const uncut = { ...roofing, holes: [] };
     const roof = check({ ...model, elements: { ...model.elements, [roofing.id]: uncut } });
-    expect(roof).toMatchObject({ evaluated: true, total: 2 });
+    expect(roof).toMatchObject({ evaluated: true, total: 3 });
     expect(roof.warnings.map(w => [...w.elements].sort())).toEqual(expect.arrayContaining([
+      ["ba201-break-s1", "roof-dh-flat"],
       ["ba201-exhaust-s1", "roof-dh-flat"],
       ["ba201-main-s1", "roof-dh-flat"],
     ]));
@@ -258,7 +259,10 @@ describe("Building automation in the script kit", () => {
     // EF-81 draws its 300 CFM from one grille in the room, through the duct between them.
     expect(model.elements["ba201-eg-1"]).toMatchObject({ values: { airflow: 300 }, links: { neck: { elementId: "ba201-exhaust-s1" } } });
     expect(model.elements["ba201-ef"]).toMatchObject({ links: { inlet: { elementId: "ba201-exhaust-s1" } } });
-    // Move just the deck openings 100 mm and both ducts clip the deck.
+    // EF-82 draws from the one grille in break room 219B.
+    expect(model.elements["ba201-ef-2"]).toMatchObject({ links: { inlet: { elementId: "ba201-break-s1" } } });
+    expect(model.elements["ba201-eg-2"]).toMatchObject({ values: { airflow: 75 }, links: { neck: { elementId: "ba201-break-s1" } } });
+    // Move just the deck openings 100 mm and all three ducts clip the deck.
     const deck = model.elements["deck-dh-roof"];
     if (deck?.kind !== "slab" || deck.placement?.kind !== "area") throw new Error("Missing the data hall roof deck.");
     expect(rings?.holes).toEqual(deck.placement.holes);
@@ -267,7 +271,7 @@ describe("Building automation in the script kit", () => {
     const shifted = { ...model, elements: { ...model.elements, [roofing.id]: movedRoof } };
     expect(check(shifted).warnings.map(w => [...w.elements].sort())).toEqual(roof.warnings.map(w => [...w.elements].sort()));
     const moved = { ...model, elements: { ...model.elements, [deck.id]: { ...deck, placement: { ...deck.placement, holes } } } };
-    expect(check(moved).warnings.map((w) => w.elements.find((id) => id !== "deck-dh-roof")).sort()).toEqual(["ba201-exhaust-s1", "ba201-main-s1"]);
+    expect(check(moved).warnings.map((w) => w.elements.find((id) => id !== "deck-dh-roof")).sort()).toEqual(["ba201-break-s1", "ba201-exhaust-s1", "ba201-main-s1"]);
   });
 
   it("refuses a missing assignment slice and surfaces the pack's duplicate-channel diagnostic", async () => {

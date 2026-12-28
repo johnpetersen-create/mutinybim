@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { boxConvex, distance, measurePair, p3 } from "../src/geometry/convex";
+import { boxConvex, closestVector, distance, measurePair, p3, piecesTouch } from "../src/geometry/convex";
 
 test("a support scan reads the first vertex only as often as its neighbours", () => {
   const a = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
@@ -54,4 +54,26 @@ test("distance refuses an empty piece or a missing vertex instead of measuring p
   for (const points of [[], sparse]) {
     expect(() => distance({ ...box, points }, box)).toThrow("missing vertex");
   }
+});
+
+test("the closest vector points from the second piece to the first and is as long as their distance", () => {
+  const a = boxConvex({ min: p3(13, 14, 22), max: p3(23, 24, 32) }), b = boxConvex({ min: p3(0, 0, 0), max: p3(10, 10, 10) });
+  expect(closestVector(a, b)).toEqual(p3(3, 4, 12));
+  expect(closestVector(b, a)).toEqual(p3(-3, -4, -12));
+  expect(closestVector(a, a)).toEqual(p3(0, 0, 0));
+});
+
+describe.each([0, 10_000_000])("piecesTouch at offset %i mm", (origin) => {
+  const block = (x: number, size = 10) => boxConvex({ min: p3(origin + x, origin, 0), max: p3(origin + x + size, origin + size, size) });
+
+  test("two bodies touch when they overlap, meet or stand closer than the tolerance, in either order", () => {
+    for (const [x, touch] of [[5, true], [10, true], [10.9, true], [11.1, false], [40, false]] as const) {
+      expect([x, piecesTouch([block(0)], [block(x)], 1), piecesTouch([block(x)], [block(0)], 1)]).toEqual([x, touch, touch]);
+    }
+  });
+
+  test("one touching piece is enough, and no piece touches nothing", () => {
+    expect(piecesTouch([block(-100), block(0)], [block(500), block(10)], 1)).toBe(true);
+    expect(piecesTouch([], [block(0)], 1)).toBe(false);
+  });
 });

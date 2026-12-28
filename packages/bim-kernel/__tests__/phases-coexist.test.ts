@@ -4,7 +4,7 @@
  * or later. The clash checks (services and structure) skip pairs that never
  * meet: an existing wall demolished for new framing is not a clash.
  */
-import { DEFAULT_SETTINGS, asElementId, executeCommand, organizationOf, phaseCoversOverlap, phasesCoexist, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "../src";
+import { DEFAULT_SETTINGS, asElementId, executeCommand, organizationOf, phaseCoversOverlap, phasesCoexist, sharedPhases, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "../src";
 
 function withThreePhases(): ModelState {
   const empty: ModelState = { modelId: "phases-coexist", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -39,6 +39,15 @@ describe("phasesCoexist", () => {
     const first = el("a", "wall", a[0], a[1]);
     const second = el("b", "beam", b[0], b[1]);
     expect(phasesCoexist(org, first, second)).toBe(expected);
+    const phases = sharedPhases(org, first, second);
+    expect(phases).toEqual(sharedPhases(org, second, first));
+    expect(phases !== null).toBe(expected);
+    if (phases) {
+      const part = el("part", "part", phases.phaseCreated, phases.phaseDemolished ?? undefined);
+      expect(phaseCoversOverlap(org, part, first, second)).toBe(true);
+      expect(phaseCoversOverlap(org, first, part)).toBe(true);
+      expect(phaseCoversOverlap(org, second, part)).toBe(true);
+    }
     // The same answer from either side.
     expect(phasesCoexist(org, second, first)).toBe(expected);
   });

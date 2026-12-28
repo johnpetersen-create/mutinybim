@@ -7,6 +7,7 @@ import {
   dayOfYearFromMonthDay,
   solarPositionForSite,
   type SiteFrame,
+  type ViewMood,
 } from '@permitzip/bim-kernel'
 export { atmosphereControlsFromView, viewAtmosphereFromControls } from './view-atmosphere-adapter'
 import type { SceneLightingPreset } from '@permitzip/bim-viewer-3d'
@@ -69,6 +70,9 @@ export interface AtmosphereControlsValue {
   readonly hdriPreset: AtmosphereHdriPreset
   /** Custom `.hdr` or `.exr` URL applied when `hdriPreset === 'custom'`. */
   readonly customHdriUrl: string
+  /** Preserve the saved map settings through edits to the other controls. */
+  readonly hdriIntensity?: number
+  readonly hdriRotationDeg?: number
   /** Render the active HDRI environment directly as the scene sky background. */
   readonly hdriAsBackground: boolean
   /** Additive exposure offset in `[-4, 4]` (default `0`). */
@@ -80,6 +84,8 @@ export interface AtmosphereControlsValue {
   /** Enable hero interior spotlight shadows within the WebGL sampler budget. */
   readonly spotShadows: boolean
   readonly siteLayers: AtmosphereSiteLayers
+  /** Darkness, fog, flicker and flashlight as the view saved them, kept when it is saved again. */
+  readonly mood?: ViewMood
 }
 
 export const DEFAULT_ATMOSPHERE_CONTROLS_VALUE: AtmosphereControlsValue = {

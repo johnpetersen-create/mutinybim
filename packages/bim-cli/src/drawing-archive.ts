@@ -1,7 +1,8 @@
 import { canonicalBytes, payloadDigest, type ModelState } from "@permitzip/bim-kernel";
 import { parseModelFile } from "./model-file";
+import { PlainError } from "./options";
 
-export class DrawingArchiveError extends Error {}
+export class DrawingArchiveError extends PlainError {}
 
 interface ArchivedDrawingInput {
   readonly underlayId: string;

@@ -7,6 +7,7 @@
  * Before the move the package was an empty `export {}`: every count below was
  * zero and there was no `MECHANICAL_PACK` to check.
  */
+import { THERMAL_POINTS } from "@permitzip/bim-pack-thermal";
 import {
   AGENT_TOOL_POINT,
   BLOCK_TABLE_POINT,
@@ -15,6 +16,7 @@ import {
   FIELD_PROVIDER_POINT,
   LINT_RULE_POINT,
   NETWORK_ADAPTER_POINT,
+  OCCUPANT_DENSITY_SOURCE_POINT,
   OUTDOOR_AIR_READER_POINT,
   PACK_READ_POINT,
   PRESSURE_TARGET_POINT,
@@ -50,6 +52,7 @@ describe("the Mechanical add-on", () => {
     expect(count(BLOCK_TABLE_POINT)).toBe(7);
     expect(count(OUTDOOR_AIR_READER_POINT)).toBe(1);
     expect(count(PRESSURE_TARGET_POINT)).toBe(1);
+    expect(count(OCCUPANT_DENSITY_SOURCE_POINT)).toBe(1);
     expect(count(CALC_POINT)).toBeGreaterThanOrEqual(4);
     // Round 14 M14: the rated-crossing and ceiling-clearance route checks join the four balance rules.
     // #1247: the opposed-takeoff advice on a level duct.
@@ -57,12 +60,27 @@ describe("the Mechanical add-on", () => {
     // Five control point checks: no device, no controller, a terminal used twice, a missing interlock source, a device with no point.
     // Six more: a network object used twice, and the sequence's missing references, missing values, alarms with no value, exhaust over outdoor air and humidity setpoint. One more: an economizer limit the energy model does not share.
     // One energy-code rule identifies missing equipment options.
-    expect(lint).toHaveLength(21);
+    // One occupancy rule: fewer people than the table with no approval recorded.
+    // One clearance rule: equipment that declares no zone for its outdoor or condenser air.
+    // One service rule: a unit with nowhere to stand and work on it.
+    expect(lint).toHaveLength(24);
     expect(lint).toContainEqual(expect.objectContaining({ id: "duct-tap-overhang", version: 1, severity: "error" }));
     expect(lint).toContainEqual(expect.objectContaining({ id: "energy-code-option-missing", version: 1, severity: "warning" }));
-    // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
-    expect(count(DIAGRAM_GRAPH_POINT)).toBe(8);
-    expect(count(DIAGRAM_LAYOUT_POINT)).toBe(8);
+    expect(lint).toContainEqual(expect.objectContaining({ id: "equipment-service-space", version: 1, severity: "warning" }));
+    // Every diagram needs both a graph reader and a printable layout.
+    // Comparing names also catches duplicate registrations masking a missing capability.
+    const diagrams = [
+      "air_schematic", "hydronic_schematic", "hvac_system_schematic",
+      "mechanical.rtu_energy", "mechanical.rtu_flow", "mechanical.rtu_modes", "mechanical.rtu_objects", "mechanical.rtu_tests",
+      "mechanical.unit_operation", "mechanical.capacity_table", "mechanical.duct_cut_list", "mechanical.equipment_views",
+    ].sort();
+    for (const point of [DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT]) {
+      const rows = MECHANICAL_PACK.contributions.filter((c) => c.pointId === point.id).flatMap((c) => c.items);
+      const kinds = rows.map(row => typeof row === "object" && row !== null && "kind" in row ? row.kind : null);
+      expect(kinds.sort()).toEqual(diagrams);
+      const method = point.id === DIAGRAM_GRAPH_POINT.id ? "build" : "layoutGraph";
+      expect(rows).toContainEqual(expect.objectContaining({ kind: "mechanical.equipment_views", [method]: expect.any(Function) }));
+    }
     // Declared by lane T: none yet (the duct and airflow tools are generic host tools).
     expect(count(AGENT_TOOL_POINT)).toBe(0);
     // Mechanical airflow clearance purpose (`mechanical.airflow`).
@@ -79,6 +97,7 @@ describe("the Mechanical add-on", () => {
       "mechanical.sequence",
       "mechanical.sequence_starter",
       "mechanical.energy_code",
+      "mechanical.duct_blanks",
       "mechanical.rtu_controls", "mechanical.rtu_simulation", "mechanical.rtu_drawings",
     ]);
   });
@@ -111,7 +130,7 @@ describe("the Mechanical add-on", () => {
   });
 
   it("passes the add-on conformance suite", () => {
-    const r = runPackConformance(MECHANICAL_PACK);
+    const r = runPackConformance(MECHANICAL_PACK, { points: THERMAL_POINTS });
     expect(r.problems).toEqual([]);
     expect(r.ok).toBe(true);
   });

@@ -46,8 +46,8 @@ describe("localMeshFiles", () => {
   it("stores a file whole under its digest, loads it here, and serves it back unchanged", async () => {
     const files = localMeshFiles(dir);
     const { bytes, digest } = tetra();
-    await files.put(digest, bytes);
-    expect(meshFileBodies.has(digest)).toBe(true);
+    await files.put(digest, bytes, "local");
+    expect(meshFileBodies.has("local", digest)).toBe(true);
     const kept = await readdir(path.join(dir, "mesh-files"));
     expect(kept).toEqual([`${digest.replace(":", "-")}.mbmesh`]);
     await serve(files);
@@ -57,9 +57,9 @@ describe("localMeshFiles", () => {
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
   });
 
-  it("serves a file this process loaded without storing it (the Showcase's), the same bytes", async () => {
+  it("serves a file that ships with the product (the Showcase's) without storing it, the same bytes", async () => {
     const { bytes, digest } = tetra();
-    expect(meshFileBodies.add(digest, bytes)).toBeNull();
+    expect(meshFileBodies.share(digest, bytes)).toBeNull();
     const files = localMeshFiles(dir);
     expect(await files.get(digest)).toEqual(bytes);
   });
@@ -69,7 +69,7 @@ describe("localMeshFiles", () => {
     const good = tetra(1000);
     const other = tetra(2000);
     const absent = tetra(3000);
-    await files.put(good.digest, good.bytes);
+    await files.put(good.digest, good.bytes, "local");
     // A damaged copy: the folder holds the good file's bytes under the other file's digest.
     await mkdir(path.join(dir, "mesh-files"), { recursive: true });
     await writeFile(path.join(dir, "mesh-files", `${other.digest.replace(":", "-")}.mbmesh`), good.bytes);
@@ -84,11 +84,11 @@ describe("localMeshFiles", () => {
       },
     };
     const elements = Object.fromEntries([good, other, absent].map((t) => [t.record.id, t.record]));
-    const result = await loadMeshFiles(elements, overHttp, client);
+    const result = await loadMeshFiles({ modelId: "local", elements }, overHttp, client);
     expect(result.loaded).toBe(1);
-    expect(client.has(good.digest)).toBe(true);
-    expect(client.has(other.digest)).toBe(false);
-    expect(client.has(absent.digest)).toBe(false);
+    expect(client.has("local", good.digest)).toBe(true);
+    expect(client.has("local", other.digest)).toBe(false);
+    expect(client.has("local", absent.digest)).toBe(false);
     expect(result.missing.map((m) => m.digest).sort()).toEqual([other.digest, absent.digest].sort());
     expect(result.missing.find((m) => m.digest === absent.digest)?.why).toBe("the store has no file with this digest");
     expect(result.missing.find((m) => m.digest === other.digest)?.why).toMatch(/digest/);

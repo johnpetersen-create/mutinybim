@@ -193,6 +193,21 @@ describe("reference-did-you-mean", () => {
     expect(await reference({ topic: "electrical.loads" })).toMatchObject({ kind: "recipe", addon_read: { kind: "read", name: "electrical.loads" } });
   });
 
+  it("answers with the fields of the types a signature names, and with a type by its own name", async () => {
+    const spec = { PartAvatarSpec: expect.stringContaining("readonly eyeHeight?: Length;") };
+    expect(await reference({ topic: "PartBuilder.avatar" })).toMatchObject({ kind: "function", types: spec });
+    expect(await reference({ search: "avatar" })).toMatchObject({ hits: expect.arrayContaining([expect.objectContaining({ name: "PartBuilder.avatar" })]), types: spec });
+    expect(await reference({ topic: "PartAvatarSpec" })).toMatchObject({ kind: "type", name: "PartAvatarSpec", declaration: spec.PartAvatarSpec });
+  });
+
+  it("follows the Length type link from an avatar without redirecting it to a topic tag", async () => {
+    const avatar = await reference({ topic: "PartBuilder.avatar" });
+    expect(avatar.more_types).toContain('topic: "Length"');
+    expect(await reference({ topic: "Length" })).toMatchObject({
+      kind: "type", name: "Length", declaration: expect.stringContaining("type Length = Measure | Dim;"),
+    });
+  });
+
   it("a server with no opt-in list refuses target_add_ons outside a stage, and says so", async () => {
     expect((await reference({})).opt_in_add_ons).toBeUndefined();
     expect((await reference({ target_add_ons: ["optintest"] })).refused).toBe('This server has no opt-in add-on "optintest". It lists no opt-in add-ons. List each at most once.');

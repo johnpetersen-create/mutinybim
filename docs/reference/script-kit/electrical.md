@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
 - [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
+- [`electrical.deviceLoadVa`](#electricaldeviceloadva): Read a device's effective circuit load as a power_apparent Measure, including its connection type.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
 - [`electrical.applyLibraryDemandProfile`](#electricalapplylibrarydemandprofile): Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from.
@@ -21,6 +22,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
+- [`electrical.boxFill`](#electricalboxfill): Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition).
+- [`electrical.supplyFromHost`](#electricalsupplyfromhost): Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`).
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes a dedicated inline disconnect and restores the equipment connector to the existing panel circuit.
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
@@ -156,6 +159,48 @@ export default defineScript({
   run(ctx) {
     const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });
     ctx.report("Luminaire evidence", evidence);
+  },
+});
+```
+
+</details>
+
+## electrical.deviceLoadVa
+
+Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. For motor table loads under a specific code edition, use the electrical.loads read. Read part, part_type, service_link and service_catalog.
+
+```ts
+deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null
+```
+
+Topics: device load, circuit load, effective load, power connector load, connection type, receptacle, VA, Needs
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read the load shown under Needs after choosing a connection type on Showcase R-01. */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type", "service_link", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.find("rec-105");
+    if (device?.kind !== "part") {
+      ctx.report("Device load", "Open Showcase to check R-01 on E-001.");
+      return;
+    }
+    const panel = ctx.read<{ links: { linkId: string; members: { elementId: string; va: number }[] }[] }>("electrical.loads", { panel: "lp-1" });
+    const circuit = panel.links.find((l) => l.members.some((m) => m.elementId === device.id));
+    const member = circuit?.members.find((m) => m.elementId === device.id);
+    const load = electrical.deviceLoadVa(ctx, device.id);
+    ctx.report("R-01 load", {
+      device: device.id,
+      needsVa: load === null ? null : units.in_(load, "VA"),
+      circuitId: circuit?.linkId ?? null,
+      memberVa: member?.va ?? null,
+    });
   },
 });
 ```
@@ -478,15 +523,123 @@ export default defineScript({
 
 </details>
 
+## electrical.boxFill
+
+Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition). You give the box volume and its contents; nothing is read from the model or assumed. Each device strap takes two allowances for each gang by the largest conductor connected to it, all internal clamps take one by the largest conductor in the box, studs and hickeys one for each kind, grounds one for the first four and a quarter for each more, and terminal blocks one each from 2023. On ok, run.values has the volume of each part, required_in3, available_in3, utilization_pct and result: `Within the limit`, `Over the limit` or `Not verified`. Anything left out, a conductor over 6 AWG, or a terminal block under NEC 2020 gives `Not verified` with the reason in run.issues, so say 0 or [] for none. Compared before rounding. Doesn't cover conduit bodies, pull boxes (314.28), box depth (314.24) or the canopy exception, and doesn't choose a box.
+
+```ts
+boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult
+```
+
+Topics: box fill, junction box size, outlet box volume, device box, cubic inches, too many wires in a box, NEC 314.16, volume allowance, nec.box_fill
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- box-fill
+ * Checks three boxes under NEC 2023 314.16. The volumes and wires are example inputs: read the real volume off the box.
+ * Say so when a box has no clamps, studs or terminal blocks (0 or an empty list). Left out, the answer is "Not verified".
+ */
+import { defineScript, electrical, units, type BoxFillSpec } from "@permitzip/bim-script";
+
+const in3 = (value: number) => units.of("volume", value, "in3");
+const none = { internalClamps: 0, luminaireStuds: 0, luminaireHickeys: 0, terminalBlocks: [] };
+
+const boxes: readonly BoxFillSpec[] = [
+  // The switch has 14 AWG on it, so it counts by 14 even though 12 AWG passes through the same box.
+  {
+    ...none, box: "Switch and receptacle", boxVolume: in3(32), volumeSource: "marked on the box", internalClamps: 2,
+    conductors: [{ size: "12", count: 4 }, { size: "14", count: 2 }],
+    devices: [{ label: "Receptacle", largestConductor: "12", gangs: 1 }, { label: "Switch", largestConductor: "14", gangs: 1 }],
+    equipmentGrounds: [{ size: "12", count: 2 }, { size: "14", count: 1 }],
+  },
+  // Six grounds: one allowance for the first four, then a quarter for each of the other two.
+  { ...none, box: "Junction box", boxVolume: in3(21), volumeSource: "marked on the box", conductors: [{ size: "12", count: 9 }], devices: [], equipmentGrounds: [{ size: "12", count: 6 }] },
+  // Nobody has said whether this one has clamps or terminal blocks.
+  { box: "Unfinished survey", boxVolume: in3(30), conductors: [{ size: "12", count: 2 }], devices: [], luminaireStuds: 0, luminaireHickeys: 0, equipmentGrounds: [] },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    for (const box of boxes) {
+      const answer = electrical.boxFill(ctx, { ...box, necEdition: "2023" });
+      if (!answer.ok) throw new Error(answer.reason);
+      ctx.report(box.box ?? "Box", {
+        ...Object.fromEntries(answer.run.values.map((v) => [v.key, v.value])),
+        issues: answer.run.issues.map((i) => i.message),
+      });
+    }
+  },
+});
+```
+
+</details>
+
+## electrical.supplyFromHost
+
+Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, appear as supplied when the head has one power input and the host has a single branch circuit, and their load counts on that circuit and panel (`ctx.read("electrical.loads")` lists them with `throughHost`). A head with a circuit of its own counts there instead. Circuit multi-input devices directly. For a passive rail, declare load_va as zero to distinguish it from a missing load. `on: false` clears it.
+
+```ts
+supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on?: boolean): readonly string[]
+```
+
+Topics: track lighting, track head, powered rail, busway, supply from host, fixture on a rail, circuit through host, part on part, uncircuited
+
+Search phrases: busway plug
+
+<details><summary>Example script</summary>
+
+```ts
+/** Two 50 VA track heads share one powered rail. See Showcase E-102. */
+import { building, defineScript, electrical, equipment, parts, units } from "@permitzip/bim-script";
+
+const at = (x: number) => ({ x: units.mm(x), y: units.mm(-15000) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "service_link", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Circuit a sample track rail with two heads supplied through their host." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const panel = equipment.place(ctx, { level, id: "sample-panel", type: "builtin:panelboard-125-208-1ph@3", at: at(-24000), mark: "LP-TRACK" });
+    const types = [true, false].map((rail) => {
+      const fixture = parts.part("Sample track", { type: rail ? "Powered rail" : "Spot head", category: "lighting_fixture" });
+      if (rail) fixture.param("load_va", { label: "Rail load", kind: "number", unit: "va", min: 0, value: 0 });
+      fixture.box({ length: units.mm(rail ? 1800 : 100), width: units.mm(rail ? 40 : 100), height: units.mm(rail ? 40 : 120) });
+      fixture.connector("top", { id: "power", label: "Power", domain: "electrical", systemKind: "power", shape: "none", voltage: 120, poles: 1, flow: rail ? 0 : 50 });
+      return { typeId: rail ? "sample.rail" : "sample.head", definition: fixture.build() };
+    });
+    ctx.edit({ type: "save_part_types", types });
+    const rail = equipment.place(ctx, { level, id: "sample-rail", type: "sample.rail", at: at(-20000), height: units.mm(2500), mark: "S-TR" });
+    ctx.edit({ type: "create_service_link", linkId: "sample-track", sourceId: panel.id, positions: [1], members: [{ elementId: rail.id }], description: "Sample track" });
+    const heads = [-600, 600].map((dx, i) => equipment.place(ctx, {
+      level, type: "sample.head", id: `sample-head-${i + 1}`, mark: `S-TH-${i + 1}`,
+      onPart: rail.id, at: at(-20000 + dx), height: units.mm(-120),
+    }));
+    electrical.supplyFromHost(ctx, heads);
+    const loads = ctx.read<{ links: { linkId: string; inventory: { va: number } }[] }>("electrical.loads", { panel: "LP-TRACK" });
+    ctx.report("Track circuit", loads.links.find(link => link.linkId === "sample-track"));
+  },
+});
+```
+
+</details>
+
 ## electrical.insertDisconnect
 
-Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch. The default matches a 120/208 V or 277/480 V three-phase source and covers both the requested rating and any retained breaker. A dedicated feed keeps its design, panel positions and conduit assignments. Supply typeId for other systems. Check visibility, enclosure, route and ratings. Without a source, the equipment connector must match exactly one supported system. Otherwise specify a supply or a compatible type.
+Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch. The default matches a 120/208 V or 277/480 V three-phase source and covers both the requested rating and any retained breaker. A dedicated feed keeps its design, panel positions and conduit assignments. Equipment on a shared circuit moves to its own circuit with the same breaker rating. Read notes in the result: it names that move and any fuses that differ from the rating. Supply typeId for other systems. For a 120 V one-pole disconnect on a 120/208 V panel, use a 120 V single-phase two-wire type and one position. See insert-disconnect. Check visibility, enclosure, route and ratings. Without a source, the equipment connector must match exactly one supported system. Otherwise specify a supply or a compatible type.
 
 ```ts
 insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec?: InsertDisconnectSpec): InsertDisconnectResult
 ```
 
-Topics: disconnect, 208 V disconnect, insert-disconnect, safety switch, nec 440.14, nec 430.102, equipment connection, one-line, inline disconnect, starter
+Topics: disconnect, 208 V disconnect, 120 V disconnect, single pole disconnect, one-pole disconnect, line to neutral, insert-disconnect, safety switch, nec 440.14, nec 430.102, equipment connection, one-line, inline disconnect, starter
 
 <details><summary>Example script</summary>
 
@@ -500,8 +653,8 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
     const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });
-    ctx.edit({ type: "create_service_link", linkId: "ckt-rtu", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 } });
-    electrical.insertDisconnect(ctx, rtu, { ratingA: 60 });
+    ctx.edit({ type: "create_service_link", linkId: "ckt-rtu", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 20 } });
+    electrical.insertDisconnect(ctx, rtu, { ratingA: 30 });
   },
 });
 ```
@@ -530,8 +683,8 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
     const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });
-    ctx.edit({ type: "create_service_link", linkId: "ckt-rtu", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 } });
-    electrical.insertDisconnect(ctx, rtu, { ratingA: 60 });
+    ctx.edit({ type: "create_service_link", linkId: "ckt-rtu", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 20 } });
+    electrical.insertDisconnect(ctx, rtu, { ratingA: 30 });
     electrical.removeDisconnect(ctx, rtu);
   },
 });

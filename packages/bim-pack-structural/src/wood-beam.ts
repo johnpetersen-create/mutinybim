@@ -5,13 +5,15 @@ import { z } from "zod";
 import type { Check } from "./aci-concrete";
 import { measure, say } from "./calc-words";
 import { simpleBeamWithShear, type PointLoad } from "./simple-beam";
+import { ndsBasisSchema, ndsRuleFor } from "./wood-design/nds-edition";
 
 /**
  * `struct.wood_beam`: allowable stress design of a simply supported,
  * horizontal, rectangular wood bending member loaded on its narrow face. The
- * member is sawn lumber (one or more plies) or structural composite lumber
- * (LVL, PSL, LSL). Moment, shear, reactions and deflection come from
- * `simpleBeam`. The 2018 National Design Specification (NDS) checks are:
+ * member is sawn lumber (one or more plies), structural composite lumber
+ * (LVL, PSL, LSL) or glued laminated timber (bent about its x axis). Moment, shear, reactions and deflection come from
+ * `simpleBeam`. The National Design Specification (NDS) checks, 2018 unless the
+ * input names the project's 2024 Code of Record, are:
  *
  * - bending, with the beam stability factor (3.3);
  * - shear parallel to grain, on the full shear at the support (3.4.2);
@@ -35,7 +37,7 @@ export const nds = (clause: string, detail: string): Citation => ({ source: "cod
 /** Net thickness from which sawn lumber counts as a timber: 5 in. nominal, dressed to 4 1/2 in. */
 const TIMBER_MIN_IN = 4.5;
 /** The permanent load duration factor, Table 2.3.2, for dead load acting alone. */
-const CD_PERMANENT = 0.9;
+export const CD_PERMANENT = 0.9;
 const RB_MAX = 50;
 
 const needed = (what: string) => ({ error: `State ${what}` });
@@ -55,7 +57,9 @@ const pointLoadSchema = z
 export const woodBeamInputSchema = z
   .object({
     mark: z.string().trim().min(1).max(80).optional(),
-    material: z.enum(["sawn_lumber", "structural_composite_lumber"], needed("the material: sawn_lumber or structural_composite_lumber")),
+    /** The project's NDS Code of Record, 2018 or 2024. Absent: 2018, with a note that no edition was given. */
+    nds: ndsBasisSchema.optional(),
+    material: z.enum(["sawn_lumber", "structural_composite_lumber", "glued_laminated_timber"], needed("the material: sawn_lumber, structural_composite_lumber or glued_laminated_timber")),
     /** Actual (dressed) thickness of one ply, not nominal. */
     thickness_in: z.number(needed("the actual thickness of one ply, in inches")).finite().min(0.75).max(24),
     /** Actual (dressed) depth. */
@@ -84,6 +88,8 @@ export const woodBeamInputSchema = z
     size_factor: z.number().finite().min(0.4).max(2).optional(),
     /** CV from the manufacturer. Needed for structural composite lumber. */
     volume_factor: z.number().finite().min(0.4).max(1.5).optional(),
+    /** Glulam only: Southern Pine laminations take a gentler volume factor (5.3.6). Fb is Fbx+, for the tension face down. */
+    southern_pine: z.boolean().optional(),
     /** Three or more members side by side, at most 24 in. apart, joined by a load distributing deck. */
     repetitive_member: z.boolean().default(false),
     /** Incised to the pattern limits of 4.3.8 (dimension lumber only). */
@@ -122,12 +128,21 @@ export const woodBeamInputSchema = z
     const bad = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     const sawn = v.material === "sawn_lumber";
     const timber = sawn && v.thickness_in >= TIMBER_MIN_IN;
+    const rule = v.nds ? ndsRuleFor(v.nds, WOOD_BEAM_CALC_ID) : null;
+    if (rule && !rule.ok) bad("nds", rule.reason);
     if (v.depth_in < v.thickness_in) bad("depth_in", "This check is for loads on the narrow face. A member laid flat needs the flat use factor, which is not covered");
     if (v.emin_psi >= v.e_psi) bad("emin_psi", "Emin must be less than E. Check that they are not swapped");
     if (sawn && !timber && v.size_factor === undefined) bad("size_factor", "State CF from the same table as Fb (1.0 when the table already includes it)");
     if (timber && v.size_factor !== undefined) bad("size_factor", "Leave CF out for a timber 5 in. nominal or thicker: it is worked out from the depth");
-    if (!sawn && v.size_factor !== undefined) bad("size_factor", "Structural composite lumber takes the manufacturer's volume factor (volume_factor), not a size factor");
-    if (!sawn && v.volume_factor === undefined) bad("volume_factor", "State CV from the manufacturer's literature or evaluation report for this depth");
+    const glulam = v.material === "glued_laminated_timber";
+    if (glulam) {
+      if (v.southern_pine === undefined) bad("southern_pine", "State whether the laminations are Southern Pine: the volume factor depends on it (5.3.6)");
+      if (v.size_factor !== undefined) bad("size_factor", "Glulam takes a volume factor, worked out from its size, not a size factor");
+      if (v.volume_factor !== undefined) bad("volume_factor", "Leave CV out for glulam: it is worked out from the width, depth and span (5.3.6)");
+      if (v.repetitive_member) bad("repetitive_member", "The repetitive member factor does not apply to glulam (Table 5.3.1)");
+    } else if (v.southern_pine !== undefined) bad("southern_pine", "This is for glulam only");
+    if (!sawn && !glulam && v.size_factor !== undefined) bad("size_factor", "Structural composite lumber takes the manufacturer's volume factor (volume_factor), not a size factor");
+    if (!sawn && !glulam && v.volume_factor === undefined) bad("volume_factor", "State CV from the manufacturer's literature or evaluation report for this depth");
     if (sawn && v.volume_factor !== undefined) bad("volume_factor", "Sawn lumber takes a size factor (size_factor), not a volume factor");
     if (timber && v.repetitive_member) bad("repetitive_member", "The repetitive member factor does not apply to timbers 5 in. nominal or thicker");
     if (v.incised && (!sawn || timber)) bad("incised", "The incising factors here are for dimension lumber, 2 to 4 in. nominal thick");
@@ -217,6 +232,11 @@ export interface WoodBeamResult {
   readonly checks: readonly Check[];
 }
 
+/** Glulam volume factor, Eq. 5.3-1. A simple span has its points of zero moment at its ends, so the length is the span. */
+export function glulamVolumeFactor(spanFt: number, depthIn: number, widthIn: number, southernPine: boolean): number {
+  return Math.min(1, ((21 / spanFt) * (12 / depthIn) * (5.125 / widthIn)) ** (1 / (southernPine ? 20 : 10)));
+}
+
 /** The checks on parsed inputs. Pure. */
 export function woodBeam(i: WoodBeamParsed): WoodBeamResult {
   const sawn = i.material === "sawn_lumber";
@@ -238,7 +258,7 @@ export function woodBeam(i: WoodBeamParsed): WoodBeamResult {
     ctStrength: ct.strength,
     ctE: ct.e,
     cf: timber ? (d > 12 ? Math.min((12 / d) ** (1 / 9), 1) : 1) : i.size_factor ?? 1,
-    cv: i.volume_factor ?? 1,
+    cv: i.material === "glued_laminated_timber" ? glulamVolumeFactor(i.span_ft, d, Math.min(i.thickness_in, 10.75), i.southern_pine === true) : i.volume_factor ?? 1,
     ciStrength: i.incised ? 0.8 : 1,
     ciE: i.incised ? 0.95 : 1,
     cr: i.repetitive_member ? (sawn ? 1.15 : 1.04) : 1,
@@ -286,7 +306,7 @@ export function woodBeam(i: WoodBeamParsed): WoodBeamResult {
   }
 
   const caseOf = (name: WoodBeamCase["name"], cd: number, load: typeof total): WoodBeamCase => {
-    // CV above 1.0 acts together with CL, so it is part of Fb*; at 1.0 or less only the smaller of the two counts (8.3.6.1).
+    // CV above 1.0 acts together with CL, so it is part of Fb*; at 1.0 or less only the smaller of the two counts (5.3.6, 8.3.6.1).
     const fbStar = i.fb_psi * cd * f.cmFb * f.ctStrength * f.cf * f.ciStrength * f.cr * Math.max(f.cv, 1);
     const cl = stability ? beamStabilityFactor(stability.fbE, fbStar) : 1;
     return {

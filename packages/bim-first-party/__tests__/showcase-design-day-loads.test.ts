@@ -46,8 +46,18 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
     // 75 °F (120 W, EnergyPlus Engineering Reference eq. 17.5), and 68.6 W in 201 (seated and quiet, 108 W).
     // 201: 18.9 × 4.4 = 83 W less. The other six, 18.08 people at their peak hours × 3 = 54 W less.
     // 137 W = 467 Btu/h, over 1.05 × 20 °F = 22 CFM less: 2,222 CFM.
-    expect(coil).toContain("RTU-1 Room sum / Scheduled | 2,222 / 2,000 | CFM");
-    expect(coil).toContain("Vot / Scheduled OA | 306 / 400 | CFM");
+    // Design people, whole and rounded up: 102 and 202 −0.63 each, 103 and 203 +0.76 each, 105 +0.66, 201 +0.10.
+    // 0.92 × 70.0 + 0.10 × 68.6 = 71 W = 244 Btu/h, over 21 = 12 CFM more: 2,234 CFM.
+    // The roof's eave, 762 mm deep and 610 mm above the head of 201's south window, shades that window at the 3 PM peak:
+    // the sun is 47.7° up and its shadow drops past the 1,676 mm window. Direct sun there is 102 W/m² × 4.09 m² × SHGC 0.34 =
+    // 142 W. The room's sensible peak moves on to 4 PM, 140 W lower = 476 Btu/h, over 21 = 23 CFM less.
+    // The eave over the west window drops its shadow short of the glass.
+    // Including sun through the full exterior curtain glass changes only 103 (net of
+    // its door) and 104 (south and east), adding 850 CFM at their sensible peaks: 2,234 − 23 + 850 = 3,061 CFM.
+    expect(coil).toContain("RTU-1 Room sum / Scheduled | 3,061 / 2,000 | CFM");
+    // 303 CFM uncorrected outdoor air / 3,061 supply = 0.0990. The critical conference
+    // room takes 118 of 593 CFM, 0.1985: Ev = 1 + 0.0990 − 0.1985 = 0.9005, giving 337 CFM.
+    expect(coil).toContain("Vot / Scheduled OA | 337 / 400 | CFM");
     expect(coil).toContain("room airflow exceeds RTU-1 scheduled supply");
     expect(coil).toContain("HYPOTHETICAL COIL • RETURN + RAW OUTDOOR AIR • NO RECOVERY");
     expect(coil).toContain("400 CFM OA only • Do not add to coil");
@@ -65,8 +75,8 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
     expect(block("blk-m301-psych")).not.toContain("out of date");
     const note = model.elements["note-m301-basis"];
     if (note?.kind !== "drawing_item") throw new Error("Missing the M-301 basis note");
-    // 201 by hand: 18.9 people × 108 W = 2,041 W, with the 2,627 W of sun, lights, plug, envelope and infiltration: 4.67 kW.
-    expect(JSON.stringify(note.note?.paragraphs)).toContain("COMBINED PEAK: 4.67 KW ROOM + 1.95 KW OUTDOOR AIR (118 CFM)");
+    // 201 by hand: 19 people × 108 W = 2,052 W, with the 2,485 W of sun, lights, plug, envelope and infiltration: 4.54 kW.
+    expect(JSON.stringify(note.note?.paragraphs)).toContain("COMBINED PEAK: 4.54 KW ROOM + 1.95 KW OUTDOOR AIR (118 CFM)");
     expect(JSON.stringify(note.note?.paragraphs)).not.toMatch(/at the coil/i);
     expect(JSON.stringify(note.note?.paragraphs)).toMatch(/201 CONFERENCE COOLING AIRFLOW: ROOM SENSIBLE [\d,]+ BTU\/H ÷ \(1\.05 × 20°F\) = \d+ CFM WITH 55°F SUPPLY AIR, OR \d+ CFM WITH 60°F/);
   });

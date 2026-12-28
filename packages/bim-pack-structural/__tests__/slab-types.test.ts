@@ -75,6 +75,11 @@ describe("slab type text", () => {
     const m = fixture();
     expect(slabToscText(m.head.elements, get(m.head, "a"), "imperial")).toBe("TOSC EL = 100'-0\"");
     expect(slabToscText(m.head.elements, get(m.head, "b"), "imperial")).toBe("TOSC EL = 99'-6\"");
+    // Between two sixteenths, the note says the value is rounded.
+    const L1 = Object.values(m.head.elements).find((e) => e.id === "L1");
+    if (L1?.kind !== "level") throw new Error("no level");
+    const raised = { ...m.head.elements, L1: { ...L1, elevationMm: L1.elevationMm + 0.7 } };
+    expect(slabToscText(raised, get(m.head, "a"), "imperial")).toBe("TOSC EL = 100'-0\"±");
     expect(Object.values(m.head.elements).filter((e) => e.kind === "element_type")).toHaveLength(2);
   });
 

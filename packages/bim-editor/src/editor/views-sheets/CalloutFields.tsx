@@ -195,7 +195,7 @@ export function CalloutProperties({ item, model, canEdit, blockedReason, onChang
         <div className="flex items-center justify-between gap-2">
           <FieldLabel>Head reads</FieldLabel>
           <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground" data-testid="callout-boundary-kind">
-            {isPolygon ? `P-Line (${spec.boundary!.length} corners)` : 'Rectangle'}
+            {isPolygon ? `P-Line (${spec.boundary?.length} corners)` : 'Rectangle'}
           </span>
         </div>
         <p className="text-sm" data-testid="callout-head">

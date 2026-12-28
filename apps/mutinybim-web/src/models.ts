@@ -4,7 +4,9 @@
  * sequencer, hub, branches and versions), opened on first use. After every
  * change the whole model is written to one file: Main and its history, every
  * branch with its own edits, and every saved version. It is read back when
- * the model is next opened, so all of it survives a restart.
+ * the model is next opened, so all of it survives a restart. A model nobody
+ * uses is let go once its file holds everything, and opened again when asked for
+ * (open-models.ts has the limits).
  *
  * "Saved" means "in that file". Other people see an edit at once; its author
  * is answered, and pages are told its revision is durable, only when the
@@ -16,16 +18,19 @@
  */
 import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Db } from "./db";
-import { HostedMerges, type MergeRecords } from "./hosted-merges";
+import { HostedMerges, type BranchChecks, type MergeRecords } from "./hosted-merges";
 import { ModelFileBytes, writeParts } from "./model-file-bytes";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { inMiB, ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "./open-models";
+import { adoptStarterTemplate } from "./starter-template";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState } from "@permitzip/bim-kernel";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
-import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
+import type { SavedModelFile } from "@permitzip/bim-mcp";
+import { InMemoryBranchHost, type FileBringer, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
 /** A model with one level, the same start the tool server gives a new model. */
@@ -59,21 +64,25 @@ export function isStarterKind(value: string): value is StarterKind {
   return Object.hasOwn(STARTERS, value);
 }
 
+/** A "Start from" choice naming one of the person's own templates: this, then its model id. */
+export const TEMPLATE_START = "template:";
+
 export function starterModel(modelId: string, kind: StarterKind): ModelState {
   if (!isStarterKind(kind)) throw new Error("[mutinybim-web] that model starter is not registered");
   return STARTERS[kind].build(modelId);
 }
 
 /**
- * Build the sample template now, so the first model made from it is a copy
+ * Get the sample template ready, so the first model made from it is a copy
  * of a cached template rather than a full Showcase build that holds up every
- * other request. The server calls this before it listens. Returns the time
- * it took; a failure is logged and left to the first creation to report.
+ * other request: from `file`, where the image keeps one built ahead of time,
+ * else by building it now. The server calls this before it listens. Returns
+ * the time it took; a failure is logged and left to the first creation to report.
  */
-export function prepareStarterTemplates(): number {
+export function prepareStarterTemplates(file?: string): number {
   const started = performance.now();
   try {
-    prepareShowcaseCopies();
+    if (!file || !adoptStarterTemplate(file)) prepareShowcaseCopies();
   } catch (error) {
     console.error("[mutinybim-web] the sample starter could not be prepared; the first model made from it will try again", { error });
   }
@@ -269,6 +278,11 @@ class Saver {
     }
   }
 
+  /** A write is waiting to start. One already under way isn't counted: `idle()` waits for both. */
+  get waiting(): boolean {
+    return this.next !== null;
+  }
+
   /** `deleted`: nothing more is written. `stopping`: a write that fails is not tried again. */
   stop(why: "deleted" | "stopping"): void {
     if (this.stopped !== "deleted") this.stopped = why;
@@ -295,17 +309,55 @@ interface WrittenFile {
 interface Open {
   readonly host: InMemoryBranchHost;
   readonly saver: Saver;
-  readonly stopSaving: () => void;
   copyShares: readonly CopyShare[];
   records: MergeRecords;
   readonly merges: HostedMerges | null;
   saving: Promise<void>;
   readonly bytes: ModelFileBytes;
   written: WrittenFile | null;
+  /** The file as it was read or last written here. Null when a custom writer wrote it. */
+  stamp: BigIntStats | null;
+  /** How large the file was then. */
+  fileBytes: number;
+  /** Deleted: nothing more is written. */
+  removed: boolean;
+  /** Being settled, so that it can be let go. */
+  closing: boolean;
+}
+
+/** An opened model the store keeps, and when a request last asked for it. */
+interface Kept {
+  readonly opening: Promise<Open>;
+  /** Null while it is being opened. */
+  opened: Open | null;
+  usedAt: number;
+  uses: number;
+}
+
+interface SavedModel {
+  readonly stamp: BigIntStats;
+  readonly head: ModelState;
+  readonly host: InMemoryHostSnapshot | null;
+  readonly copyShares: readonly CopyShare[];
+  readonly records?: MergeRecords;
 }
 
 export class ModelStore {
-  private readonly open = new Map<string, Promise<Open>>();
+  private readonly open = new Map<string, Kept>();
+  /**
+   * Models let go. A page, an assistant, a guest link, a merge or a request that still holds any part of one (its hub, its
+   * sequencer) keeps all of it alive, and then the next request gets that same model back. So a model is never open twice,
+   * and closing one can't race an edit: it is read from its file again only when nothing can reach it any more.
+   */
+  private readonly letGo = new Map<string, WeakRef<Open>>();
+  /** What lists ask about models that aren't open, each as its file was when it was let go. */
+  private readonly summaries = new Map<string, { readonly stamp: BigIntStats; readonly summary: ModelSummary }>();
+  /** Files are read one at a time, large ones in a line of their own: after a restart everyone is back at once, and the text of all of them doesn't fit. */
+  private readonly reading: Record<"large" | "small", Promise<void>> = { large: Promise.resolve(), small: Promise.resolve() };
+  private checking: NodeJS.Timeout | undefined;
+  private crowded = false;
+  private collectedAt = -Infinity;
+  private readonly limits: OpenModelLimits;
   private readonly removing = new Set<string>();
   private stopping = false;
 
@@ -314,11 +366,29 @@ export class ModelStore {
     private readonly onSaved: (modelId: string) => void = () => {},
     private readonly writeFileSafely?: ModelFileWriter,
     private readonly db?: Db,
-  ) {}
+    /** False turns voice off in every project's meetings. */
+    private readonly meetingVoice = true,
+    /** How the checks of a branch run. Absent: in this process. */
+    private readonly checks?: BranchChecks,
+    limits: Partial<OpenModelLimits> = {},
+  ) {
+    this.limits = { ...OPEN_MODEL_LIMITS, ...limits };
+  }
+
+  /** Where the file of somebody placed by name comes from. Without one, nobody's does. */
+  setFileBringer(bring: FileBringer): void {
+    this.bringFiles = bring;
+  }
+  private bringFiles: FileBringer = async () => new Map();
 
   private file(modelId: string): string {
     if (!/^[a-z0-9-]{8,64}$/.test(modelId)) throw new Error(`[mutinybim-web] "${modelId}" is not a model id this app made`);
     return path.join(this.dir, `${modelId}.json`);
+  }
+
+  /** Where a model's last save is, and Main in it, for a process that reads it apart from the server. */
+  savedFile(modelId: string): SavedModelFile {
+    return { file: this.file(modelId), inside: ["host", "main", "head"] };
   }
 
   /** Writes a new model's first snapshot. */
@@ -327,15 +397,58 @@ export class ModelStore {
     await writeFile(this.file(modelId), canonicalJson(starterModel(modelId, kind)), { flag: "wx" });
   }
 
-  private async load(modelId: string): Promise<{ readonly head: ModelState; readonly host: InMemoryHostSnapshot | null; readonly copyShares: readonly CopyShare[]; readonly records?: MergeRecords }> {
-    const raw = await readFile(this.file(modelId), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (isModelFile(parsed)) return { head: parsed.host.main.head, host: parsed.host, ...(parsed.mergeRecords ? { records: parsed.mergeRecords } : {}), copyShares: readCopyShares(parsed.privateCopyShares) };
-    if (isModelState(parsed)) return { head: parsed, host: null, copyShares: [] };
+  /** The only way a saved model is read here. */
+  private async load(modelId: string): Promise<SavedModel> {
+    const askedAt = performance.now();
+    const { size } = await stat(this.file(modelId));
+    this.makeRoom();
+    const line = size >= this.limits.largeFileBytes ? "large" : "small";
+    const turn = this.reading[line].then(async () => {
+      if (line === "large") await this.roomToRead(size, askedAt);
+      return this.readSaved(modelId);
+    });
+    // Keeps the order only: what was read belongs to whoever asked for it.
+    this.reading[line] = turn.then(() => undefined, () => undefined);
+    return turn;
+  }
+
+  private async readSaved(modelId: string): Promise<SavedModel> {
+    const handle = await open(this.file(modelId), "r");
+    let stamp: BigIntStats, raw: string;
+    try {
+      stamp = await handle.stat({ bigint: true });
+      raw = await handle.readFile("utf8");
+    } finally { await handle.close(); }
+    const parsed = timedWork("parse a saved model", undefined, (): unknown => JSON.parse(raw));
+    if (isModelFile(parsed)) return { stamp, head: parsed.host.main.head, host: parsed.host, ...(parsed.mergeRecords ? { records: parsed.mergeRecords } : {}), copyShares: readCopyShares(parsed.privateCopyShares) };
+    if (isModelState(parsed)) return { stamp, head: parsed, host: null, copyShares: [] };
     throw new Error(`[mutinybim-web] the saved file for model ${modelId} is not a model`);
   }
 
+  /** Waits until a file this large fits on the heap. Refuses it rather than let the whole server run out. */
+  private async roomToRead(fileBytes: number, askedAt: number): Promise<void> {
+    for (;;) {
+      const { used, limit } = this.limits.heap();
+      const short = used + fileBytes * this.limits.readPerFileByte - limit * this.limits.fullShare;
+      if (short <= 0) return;
+      const now = performance.now();
+      // Any unused model can go for it, even one used moments ago. What each gives back is a guess, so every pass asks again.
+      void this.releaseOldest(short, now);
+      const collect = now - this.collectedAt >= this.limits.collectEveryMs;
+      if (this.stopping || (!collect && now - askedAt >= this.limits.waitMs)) {
+        console.warn("[mutinybim-web] a model wasn't opened: the server's memory is full of models in use", { fileMiB: inMiB(fileBytes), heapUsedMiB: inMiB(used), heapLimitMiB: inMiB(limit), open: this.open.size });
+        throw new ModelsBusy();
+      }
+      if (collect) this.collectedAt = now;
+      // Models being let go need a moment for it.
+      await new Promise((resolve) => setTimeout(resolve, this.limits.recheckMs));
+      // They still count until they are collected, which V8 leaves for late.
+      if (collect) timedWork("collect memory before opening a model", undefined, this.limits.collect);
+    }
+  }
+
   private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true, requiredRevision?: number, nextRecords?: MergeRecords): Promise<boolean> {
+    this.keepAgain(modelId, opened);
     const main = opened.host.main.sequencer;
     // A merge may decide while a snapshot reads several copies. If so,
     // recapture the copies together with the receipt and the registry state.
@@ -352,6 +465,8 @@ export class ModelStore {
       ...(records.reviews.length || records.protection ? { mergeRecords: records } : {}),
       ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) } satisfies Omit<ModelFile, "format" | "host">);
     opened.written = null;
+    opened.stamp = null;
+    opened.fileBytes = body.reduce((sum, part) => sum + part.length, 0);
     if (requiredRevision === undefined && this.writeFileSafely) {
       // A custom writer does not provide a handle to prove which file it wrote.
       await this.writeFileSafely(target, body);
@@ -361,6 +476,7 @@ export class ModelStore {
       if (stamp === false) return false;
       if (requiredRevision !== undefined && (!stamp || !sameFile(stamp, await stat(target, { bigint: true })))) return false;
       if (stamp) opened.written = { revision, stamp };
+      opened.stamp = stamp;
     }
     if (recordActivity) this.onSaved(modelId);
     return requiredRevision === undefined || (await main.head()).revision === requiredRevision;
@@ -375,13 +491,12 @@ export class ModelStore {
 
   /** Prove this exact Main revision reached the saved model file, or give no receipt. */
   async confirmSavedRevision(modelId: string, revision: number): Promise<boolean> {
-    const opening = this.served(modelId);
-    const opened = await opening;
+    const opened = await this.served(modelId);
     // Drain the sequencer BEFORE entering the shared disk write queue so Saver's pending write can finish without deadlock.
     await opened.host.main.sequencer.settled();
     // Removal waits for the queue, but this request has not joined it yet.
     // Do not recreate the archived file or overwrite a replacement model.
-    if (this.open.get(modelId) !== opening) return false;
+    if (opened.removed) return false;
     const pending = opened.saving.then(async () => await this.syncWritten(modelId, opened, revision) ||
       this.persist(modelId, opened, opened.copyShares, true, revision));
     opened.saving = pending.then(() => undefined, () => undefined);
@@ -420,21 +535,19 @@ export class ModelStore {
     });
     const merges = this.db ? new HostedMerges(this.db, this, modelId, () => opened.records, async records => {
       const writing = opened.saving.then(async () => {
-        if (await this.open.get(modelId) !== opened) throw new Error("This model is no longer available.");
+        if (opened.removed) throw new Error("This model is no longer available.");
         await this.persist(modelId, opened, opened.copyShares, true, undefined, records);
         opened.records = records;
       });
       opened.saving = writing.then(() => {}, () => {});
       return writing;
-    }, records => { opened.records = records; }) : null;
+    }, records => { opened.records = records; }, this.checks) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
-    const host = await InMemoryBranchHost.start(saved.head, {}, merges?.bind ?? null, {
+    const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
+      bringFiles: (...args) => this.bringFiles(...args),
     }, saved.host ?? undefined, { save: () => saver.save() });
-    const stopSaving = host.onChange((what) => {
-      if (what === "records") void saver.save().catch(() => {});
-    });
-    const opened: Open = { host, saver, stopSaving, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
+    const opened: Open = { host, saver, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null, stamp: saved.stamp, fileBytes: Number(saved.stamp.size), removed: false, closing: false };
     started.opened = opened;
     if (this.stopping) saver.stop("stopping");
     return opened;
@@ -446,16 +559,122 @@ export class ModelStore {
 
   private served(modelId: string): Promise<Open> {
     if (this.removing.has(modelId)) return Promise.reject(new Error("This model is no longer available."));
-    let opened = this.open.get(modelId);
-    if (!opened) {
-      opened = this.openModel(modelId);
-      this.open.set(modelId, opened);
-      opened.catch((err: unknown) => {
-        console.error("[mutinybim-web] a model couldn't be opened", { modelId, err });
-        this.open.delete(modelId);
+    const kept = this.open.get(modelId) ?? this.reopen(modelId);
+    kept.usedAt = performance.now();
+    kept.uses += 1;
+    return kept.opening;
+  }
+
+  private reopen(modelId: string): Kept {
+    const alive = this.stillAlive(modelId);
+    const kept = this.keep(modelId, alive ? Promise.resolve(alive) : this.openModel(modelId));
+    kept.opening.catch((err: unknown) => {
+      if (!(err instanceof ModelsBusy)) console.error("[mutinybim-web] a model couldn't be opened", { modelId, err });
+      if (this.open.get(modelId) === kept) this.open.delete(modelId);
+    });
+    return kept;
+  }
+
+  private keep(modelId: string, opening: Promise<Open>): Kept {
+    const kept: Kept = { opening, opened: null, usedAt: performance.now(), uses: 0 };
+    opening.then((opened) => { kept.opened = opened; }, () => {});
+    this.open.set(modelId, kept);
+    this.letGo.delete(modelId);
+    if (!this.stopping) this.checking ??= setInterval(() => this.check(), this.limits.checkMs).unref();
+    return kept;
+  }
+
+  /** A model that was let go, while something still holds it. */
+  private stillAlive(modelId: string): Open | undefined {
+    const alive = this.letGo.get(modelId)?.deref();
+    if (!alive) this.letGo.delete(modelId);
+    return alive;
+  }
+
+  /** Someone still holding a model that was let go changed it: it is open like any other. */
+  private keepAgain(modelId: string, opened: Open): void {
+    if (!opened.removed && !this.open.has(modelId) && this.stillAlive(modelId) === opened) this.keep(modelId, Promise.resolve(opened));
+  }
+
+  /** Every model here that can still change: the open ones, and those let go that something still holds. */
+  private *live(): Generator<[string, Promise<Open>]> {
+    for (const [modelId, { opening }] of this.open) yield [modelId, opening];
+    for (const modelId of [...this.letGo.keys()]) {
+      const alive = this.stillAlive(modelId);
+      if (alive) yield [modelId, Promise.resolve(alive)];
+    }
+  }
+
+  private check(): void {
+    this.makeRoom();
+    const before = performance.now() - this.limits.idleMs;
+    for (const [modelId, kept] of this.open) if (kept.usedAt <= before) void this.release(modelId, kept, "idle");
+    if (this.open.size > 0) return;
+    clearInterval(this.checking);
+    this.checking = undefined;
+  }
+
+  /**
+   * Too much of the heap is in use: models nobody uses go now, the one used longest ago first, until that should be enough.
+   * One used moments ago stays, because what is in use includes what V8 hasn't collected yet, and an assistant leaves the
+   * model between its calls. It goes too when the heap is nearly full.
+   */
+  private makeRoom(): void {
+    const { used, limit } = this.limits.heap();
+    const over = used - limit * this.limits.heapShare;
+    const already = this.crowded;
+    this.crowded = over > 0;
+    if (over <= 0) return;
+    if (!already) {
+      console.warn("[mutinybim-web] the server's memory is filling up; models nobody uses are let go", {
+        heapUsedMiB: inMiB(used), heapLimitMiB: inMiB(limit), open: this.open.size,
+        // Let go earlier, and not collected yet or still held by something.
+        letGoInMemory: [...this.letGo.keys()].filter((modelId) => this.stillAlive(modelId)).length,
       });
     }
-    return opened;
+    const graceMs = used > limit * this.limits.fullShare ? 0 : this.limits.graceMs;
+    void this.releaseOldest(over, performance.now() - graceMs);
+  }
+
+  /** Lets go of unused models last used before a moment, the one used longest ago first, until about this many bytes should come free. */
+  private async releaseOldest(bytes: number, usedBefore: number): Promise<void> {
+    let freed = 0;
+    for (const [modelId, kept] of [...this.open].sort(([, a], [, b]) => a.usedAt - b.usedAt)) {
+      if (freed >= bytes || kept.usedAt > usedBefore) return;
+      // One still being opened may be waiting for this room, and one whose save is waiting, or that is asked for meanwhile, is in use.
+      const { uses, opened } = kept;
+      if (!opened || opened.saver.waiting || await opened.host.connections() > 0 || kept.uses !== uses) continue;
+      freed += opened.fileBytes * this.limits.keptPerFileByte;
+      void this.release(modelId, kept, "memory");
+    }
+  }
+
+  /** Stops keeping a model that nobody is on, once its file holds everything. If that can't be shown, it stays open. */
+  private async release(modelId: string, kept: Kept, why: "idle" | "memory"): Promise<void> {
+    const { opened } = kept;
+    if (!opened || opened.closing) return;
+    opened.closing = true;
+    try {
+      const { uses } = kept;
+      if (await opened.host.connections() > 0) {
+        kept.usedAt = performance.now();
+        return;
+      }
+      await opened.host.drain();
+      await opened.saver.idle();
+      await opened.saving;
+      const head = await opened.host.main.sequencer.head();
+      // Nothing is waited for from here on.
+      if (this.stopping || opened.removed || kept.uses !== uses || opened.saver.waiting || this.open.get(modelId) !== kept) return;
+      if (opened.stamp) this.summaries.set(modelId, { stamp: opened.stamp, summary: summarize(head) });
+      this.open.delete(modelId);
+      this.letGo.set(modelId, new WeakRef(opened));
+      opened.bytes.release();
+      console.log("[mutinybim-web] let go of a model nobody uses", { why, fileMiB: inMiB(opened.fileBytes), open: this.open.size, heapUsedMiB: inMiB(this.limits.heap().used) });
+    } catch (err) {
+      kept.usedAt = performance.now();
+      console.error("[mutinybim-web] a model nobody uses stays open: its last changes couldn't be shown to be saved", { modelId, err });
+    } finally { opened.closing = false; }
   }
 
   /** One lineage index per request, even for a list containing many proposals.
@@ -467,7 +686,11 @@ export class ModelStore {
     return (branchId: string, userId: string) => {
       if (!rows.has(branchId)) return null;
       const links = lineageChain(id => rows.get(id)?.lineage, branchId);
-      const chain = links.map(({ lineage }) => rows.get(lineage.id)!);
+      const chain = links.map(({ lineage }) => {
+        const row = rows.get(lineage.id);
+        if (!row) throw new Error(`Copy ${lineage.id} is missing from this model's own list of copies.`);
+        return row;
+      });
       const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
       const source = chain[0]?.lineage;
       // An open branch whose parent already merged goes where the parent went (re-parent on merge).
@@ -551,6 +774,13 @@ export class ModelStore {
     return parseBranchModelId(requested) ? null : opened.host.main.hub;
   }
 
+  /** The hub people may be on now. Null when this model or branch isn't open here, and nothing is opened for it. */
+  async openHub(modelId: string): Promise<SyncHub | null> {
+    const baseModelId = parseBranchModelId(modelId)?.baseModelId ?? modelId;
+    const opened = await this.open.get(baseModelId)?.opening ?? this.stillAlive(baseModelId);
+    return (await opened?.host.ifOpen(modelId))?.hub ?? null;
+  }
+
   /** The branch may release only an exact revision present in the hosted saved snapshot. */
   async keepExactCopyRevision(baseModelId: string, modelId: string, revision: number): Promise<boolean> {
     const opened = await this.served(baseModelId);
@@ -577,9 +807,23 @@ export class ModelStore {
   }
 
   async head(modelId: string): Promise<ModelState> {
-    const opened = this.open.get(modelId);
-    if (opened) return (await opened).host.main.sequencer.head();
-    return (await this.load(modelId)).head;
+    return (await this.served(modelId)).host.main.sequencer.head();
+  }
+
+  /** What Main holds now, for a list or a card. A model that was let go isn't opened for it while its file is as it was left. */
+  async summaryOf(modelId: string): Promise<ModelSummary> {
+    const known = this.summaries.get(modelId);
+    if (known && !this.open.has(modelId) && !this.removing.has(modelId)) {
+      const now = await stat(this.file(modelId), { bigint: true }).catch(() => null);
+      if (now && sameFile(known.stamp, now) && !this.open.has(modelId)) return known.summary;
+    }
+    return summarize(await this.head(modelId));
+  }
+
+  /** The revision of Main or one of its branches; null when a requested branch does not exist. */
+  async revisionOf(baseModelId: string, requested: string | null): Promise<number | null> {
+    if (requested === null || requested === baseModelId) return (await this.summaryOf(baseModelId)).revision;
+    return (await this.headFor(baseModelId, requested))?.revision ?? null;
   }
 
   /** Head state for Main or one of its branches (`<model>~<branch>`); null when a requested branch does not exist. */
@@ -596,11 +840,13 @@ export class ModelStore {
     if (this.removing.has(modelId)) throw new Error("This model is no longer available.");
     this.removing.add(modelId);
     try {
-      const pending = this.open.get(modelId);
+      const pending = this.open.get(modelId)?.opening ?? this.stillAlive(modelId);
       this.open.delete(modelId);
+      this.letGo.delete(modelId);
+      this.summaries.delete(modelId);
       if (pending) {
         const opened = await pending;
-        opened.stopSaving();
+        opened.removed = true;
         // A page still connected can no longer save: its edits are refused as not saved, and the file is not written again.
         opened.saver.stop("deleted");
         await opened.saver.idle();
@@ -621,10 +867,16 @@ export class ModelStore {
     await writing;
   }
 
+  private stopLettingGo(): void {
+    this.stopping = true;
+    clearInterval(this.checking);
+    this.checking = undefined;
+  }
+
   /** Wake failed writes even when the socket or request being drained is awaiting one. */
   beginShutdown(): void {
-    this.stopping = true;
-    for (const pending of this.open.values()) {
+    this.stopLettingGo();
+    for (const [, pending] of this.live()) {
       // A failed open already reports its error and has no active saver.
       void pending.then(({ saver }) => saver.stop("stopping"), () => {});
     }
@@ -632,8 +884,10 @@ export class ModelStore {
 
   /** Waits until every open model's changes are in its file (shutdown). A write that fails now is not tried again. */
   async flush(): Promise<void> {
-    for (const [modelId, pending] of this.open) {
-      const opened = await pending;
+    this.stopLettingGo();
+    for (const [modelId, pending] of this.live()) {
+      const opened = await pending.catch(() => null);
+      if (!opened) continue;
       opened.saver.stop("stopping");
       await opened.host.drain().catch((err: unknown) => console.error("[mutinybim-web] a model's last edits could not be saved before stopping", { modelId, err }));
       await opened.saver.idle();

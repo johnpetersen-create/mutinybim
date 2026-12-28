@@ -38,6 +38,14 @@ export function sameCamera(a: View3dCamera | undefined, b: View3dCamera): boolea
 export class CameraPlacement {
   private next = 0
   private readonly active = new Set<number>()
+  private readonly waiting = new Set<() => void>()
+
+  /** The tab can say 3D while the viewer is still in plan or restoring a saved camera. */
+  whenPlaced(enter: () => void): () => void {
+    if (this.inFlight) this.waiting.add(enter)
+    else enter()
+    return () => { this.waiting.delete(enter) }
+  }
 
   private readonly opened3d = new WeakSet<object>()
 
@@ -82,7 +90,11 @@ export class CameraPlacement {
   }
 
   finish(token: number): void {
-    this.active.delete(token)
+    if (!this.active.delete(token) || this.inFlight) return
+    for (const enter of this.waiting) {
+      this.waiting.delete(enter)
+      enter()
+    }
   }
 
   get inFlight(): boolean {

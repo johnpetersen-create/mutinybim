@@ -8,8 +8,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`drafting.view`](#draftingview): Creates a 2D CAD drafting detail view (default scale 16 = 3/4" = 1'-0").
 - [`drafting.fitCrop`](#draftingfitcrop): Fits a drafting view's crop box tightly around every drawn item, note, leader, and dimension with a clean paper margin (default 0.35 in).
-- [`drafting.line`](#draftingline): Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, tone ('ink', 'halftone' or 'screened'), category and detail group.
-- [`drafting.rect`](#draftingrect): Draws a rectangle as four joined detail lines; accepts `{ at, width, height }` or `{ corner, opposite }`.
+- [`drafting.line`](#draftingline): Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, colour (#rrggbb), tone ('ink', 'halftone' or 'screened'), category and detail group.
+- [`drafting.rect`](#draftingrect): Draws a rectangle as four joined detail lines with optional colour (#rrggbb).
 - [`drafting.chain`](#draftingchain): Draws a joined chain of detail lines through `points` (pass `closed: true` to close the loop).
 - [`drafting.polygon`](#draftingpolygon): Draws a regular inscribed or circumscribed N-sided polygon as joined detail lines.
 - [`drafting.arc`](#draftingarc): Draws a center-start-end circular detail arc.
@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.structuralSymbol`](#draftingstructuralsymbol): Place a bare_deck, composite_deck or negative_moment annotation.
 - [`drafting.structuralSymbolLinks`](#draftingstructuralsymbollinks): Check each linked composite deck note against its slab's current top elevation.
 - [`drafting.refreshStructuralSymbol`](#draftingrefreshstructuralsymbol): Update only the TOSC line on a linked composite deck symbol.
-- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …).
+- [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a footing step symbol for drawings, with geometry modeled separately by `building.footingStep`), `break_line`, `flow_arrow`, …).
 - [`drafting.repeat`](#draftingrepeat): Repeats a 2D detail component evenly along `from -> to` (studs, decking, hangers, masonry courses).
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
 - [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
@@ -92,13 +92,15 @@ export default defineScript({
 
 ## drafting.line
 
-Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, tone ('ink', 'halftone' or 'screened'), category and detail group.
+Draws a 2D detail line between two typed points with optional CAD line style, weight, pattern, colour (#rrggbb), tone ('ink', 'halftone' or 'screened'), category and detail group. Halftone and screened lines print grey. Black-only printing turns coloured ink black.
 
 ```ts
 line(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; id?: string }): string
 ```
 
-Topics: detail line, typed length, exact length, line length, line, cad line, drafting line, centerline, hidden line, halftone line, screened line, line tone
+Topics: detail line, typed length, exact length, line length, line, cad line, drafting line, centerline, hidden line, halftone line, screened line, line tone, line colour, line color, coloured line, colored line, drafting colour, drafting color
+
+Search phrases: draft line
 
 <details><summary>Example script</summary>
 
@@ -110,7 +112,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Line Sample", scale: 16 });
-    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide", tone: "screened" });
+    drafting.line(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(48), y: units.in(0) }, lineStyle: "wide", colour: "#1d4ed8" });
   },
 });
 ```
@@ -119,7 +121,7 @@ export default defineScript({
 
 ## drafting.rect
 
-Draws a rectangle as four joined detail lines; accepts `{ at, width, height }` or `{ corner, opposite }`.
+Draws a rectangle as four joined detail lines with optional colour (#rrggbb). Accepts `{ at, width, height }` or `{ corner, opposite }`.
 
 ```ts
 rect(ctx: ScriptContext, spec: DraftStyleSpec & DraftRectGeometry & { view: string; id?: string }): string[]
@@ -487,7 +489,7 @@ export default defineScript({
 
 ## drafting.component
 
-Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a drafting note for a step; models no stepped geometry), `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
+Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a footing step symbol for drawings, with geometry modeled separately by `building.footingStep`), `break_line`, `flow_arrow`, …). Parametric components take `options` (bar size, stud count, weld side, wall thickness) listed by `drafting.catalog(ctx)`; a length option takes a Measure, and an option the component doesn't take is refused in words.
 
 ```ts
 component(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; at: PlanPoint; width?: Measure; height?: Measure; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean | Measure>>; id?: string }): string
@@ -602,13 +604,13 @@ export default defineScript({
 
 ## drafting.note
 
-Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. See the annotated-3d-detail example.
+Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. Use √ for a square root. For unsupported superscripts, write powers with a caret, as in 10^6. See the annotated-3d-detail example.
 
 ```ts
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
+Topics: note, sheet note, square root, √, superscript, math notation, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
 
 <details><summary>Example script</summary>
 
@@ -621,7 +623,7 @@ export default defineScript({
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Note Example", scale: 16 });
     drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(36), height: units.in(20), lineStyle: "wide" });
-    drafting.note(ctx, { view: detail, at: { x: units.in(48), y: units.in(18) }, text: "14\" INSULATED ROOF CURB\nW/ CANT STRIP & FLASHING", leaders: [{ to: { x: units.in(36), y: units.in(14) } }] });
+    drafting.note(ctx, { view: detail, at: { x: units.in(48), y: units.in(18) }, text: "14\" INSULATED ROOF CURB\nW/ CANT STRIP & FLASHING\nDIAGONAL = √(36² + 20²) IN.", leaders: [{ to: { x: units.in(36), y: units.in(14) } }] });
   },
 });
 ```
@@ -713,10 +715,10 @@ export default defineScript({
 
 ## drafting.dimension
 
-Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end.
+Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: "mm", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured.
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; id?: string }): string
+dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string
 ```
 
 Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension, continuous dimension, baseline dimension, dimension string, multi-point dimension

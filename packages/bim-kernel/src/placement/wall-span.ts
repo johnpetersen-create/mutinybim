@@ -58,6 +58,24 @@ export function sampleWallProfileMm(el: BimElement, sMm: number, defaultHeightMm
 }
 
 /**
+ * A wall's base and top from station `lo` to `hi`: its corners in order, with straight lines between them. Where its height
+ * steps, two corners share the station, one for each side. A step at `lo` or `hi` gives only the side within the stretch.
+ */
+export function wallProfileStretch(el: BimElement, lo: number, hi: number, defaultHeightMm: number): readonly WallBodyPoint[] {
+  const profile = wallBodyProfile(el) ?? [];
+  const at = (corners: readonly WallBodyPoint[], s: number): WallBodyPoint => {
+    const { baseMm, topMm } = corners[0] ?? sampleWallProfileMm(el, s, defaultHeightMm);
+    return { atMm: s, baseMm, topMm };
+  };
+  const near = (s: number) => profile.filter((p) => Math.abs(p.atMm - s) <= SAME_STATION_MM);
+  const inside = profile.filter((p) => p.atMm > lo + SAME_STATION_MM && p.atMm < hi - SAME_STATION_MM);
+  return [at(near(lo).slice(-1), lo), ...inside, at(near(hi), hi)];
+}
+
+/** Wall stations this close (mm) are one: a traced room's corners aren't on whole millimetres. */
+const SAME_STATION_MM = 0.01;
+
+/**
  * The base elevation (mm above the wall's own level) at distance `sMm` along
  * the wall from its start. Matches the base surface `hostSolidBlocks` cuts
  * voids against (`bodyProfile`, `startOffsetMm`, and `endOffsetMm`), or `0`

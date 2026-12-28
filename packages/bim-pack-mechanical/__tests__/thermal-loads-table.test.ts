@@ -173,6 +173,7 @@ describe("Sheet M-301 HVAC Loads & Psychrometric Coil block tables (#307)", () =
 
       const current = renderPsychrometricCoilTable(saved(true), { kind: "model" });
       expect(current.text).toContain("Vps = 640 CFM");
+      expect(current.text).toContain("Room sum: Vou =");
       expect(current.text).toContain("DOAS alternate");
       expect(current.text).toContain("120 CFM OA only • Do not add to coil");
       expect(current.text).not.toMatch(/out of date|PASS:|FAIL:|MEETS|EXCEEDS|Cooling Capacity Check/);

@@ -3,6 +3,7 @@ import { canonicalJson } from "../canonical";
 import { elementTypeValue } from "../elements/types";
 import { OPENING_SHAPE_KEY, openingSillMm } from "../hosting/rows";
 import { elementsOfKind } from "../store";
+import { landingRecord } from "./extension-origins";
 import type { BimElement, ElementId, IfcKeptProperty, IfcKeptScalar, IfcKeptSet, IfcKeptSetEntry, IfcKeptSetRef, IfcKeptValue, ImportProvenance, ModelElementBase } from "../types";
 
 /**
@@ -241,19 +242,20 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
 
 /**
  * The record with the file's sets kept on it (shared ones by reference), stamped with its fingerprint and that of
- * the openings it hosts among `records` (the import's own records). Unchanged when it keeps none or has no
- * provenance.
+ * the openings it hosts among `records` (the import's own records). The fingerprint is of the record as it lands,
+ * without what a plan keeps on a fitting for a retry. When conversion itself changed the source
+ * shape, retain the source data for inspection without certifying it describes the converted geometry.
  */
-export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = []): T {
+export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = [], sourceShapeChanged = false): T {
   if (!sets || sets.length === 0 || !("provenance" in el) || !el.provenance) return el;
-  return { ...el, provenance: { ...el.provenance, ifcSets: sets, ifcSetsOf: keptSetsFingerprint(el, hostedCuts(records, el.id)) } };
+  const { ifcSetsOf: _previous, ...provenance } = el.provenance;
+  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(landingRecord(el), hostedCuts(records, el.id)) };
+  return { ...el, provenance: { ...provenance, ifcSets: sets, ...stamp } };
 }
 
 /** The `ifc_set` record holding one shared set of an import. */
-export function ifcSetRecord(id: ElementId, set: IfcKeptSet, provenance: ImportProvenance, partition: ModelElementBase["partition"]): BimElement {
-  const record: IfcSetRecord = { id, kind: IFC_SET_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), set, provenance };
-  // A record kind outside the element union (`kinds/records/rows.ts`), stored like the others there.
-  return record as unknown as BimElement;
+export function ifcSetRecord(id: ElementId, set: IfcKeptSet, provenance: ImportProvenance, partition: ModelElementBase["partition"]): IfcSetRecord {
+  return { id, kind: IFC_SET_KIND, version: 0, authoredRev: {}, ...(partition ? { partition } : {}), set, provenance };
 }
 
 /** The kept property (or quantity) of a set by name, or null. */

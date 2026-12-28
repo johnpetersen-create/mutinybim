@@ -129,6 +129,7 @@ export class GraphState {
   /** Set when this state moved off a record: that record and the ids it changed since. */
   lastFrom: Elements | null = null;
   lastChanged: readonly string[] = [];
+  private states: { readonly elements: Elements; readonly byAnchor: ReadonlyMap<string | null, readonly (readonly [RequirementId, ElementId])[]> } | null = null;
   private reader: { readonly elements: Elements; readonly byAnchor: Map<string, InputReader> } | null = null;
 
   constructor(
@@ -393,6 +394,26 @@ export class GraphState {
     return entry.requirements;
   }
 
+  /** The stored requirement states by the anchor they are on (null: the model), grouped once per record, so reading many anchors never walks every state at each. */
+  private statesByAnchor(): ReadonlyMap<string | null, readonly (readonly [RequirementId, ElementId])[]> {
+    if (this.states?.elements === this.bound) return this.states.byAnchor;
+    const byAnchor = new Map<string | null, [RequirementId, ElementId][]>();
+    for (const [reqId, stateId] of this.aux.allStates()) {
+      const parsed = parseRequirementId(reqId);
+      if (!parsed) continue;
+      const list = byAnchor.get(parsed.anchorId);
+      if (list) list.push([reqId, stateId]);
+      else byAnchor.set(parsed.anchorId, [[reqId, stateId]]);
+    }
+    this.states = { elements: this.bound, byAnchor };
+    return byAnchor;
+  }
+
+  /** The anchors a stored requirement state is on (null: the model). */
+  anchorsWithStates(): Iterable<string | null> {
+    return this.statesByAnchor().keys();
+  }
+
   /** The live evaluations that read an id or slot. */
   evaluationsReading(key: string): Evaluation[] {
     const out: Evaluation[] = [];
@@ -622,8 +643,8 @@ export class GraphState {
     }
     // A person's state on a requirement its rule no longer produces here: shown withdrawn, never lost.
     const produced = new Set(out.map((r) => r.id));
-    for (const [reqId, stateId] of this.aux.allStates()) {
-      if (produced.has(reqId) || parseRequirementId(reqId)?.anchorId !== entry.ref.id) continue;
+    for (const [reqId, stateId] of this.statesByAnchor().get(entry.ref.id) ?? []) {
+      if (produced.has(reqId)) continue;
       const st = this.bound[stateId];
       if (st?.kind !== "requirement_state") continue;
       const parsed = parseRequirementId(reqId);
@@ -871,16 +892,29 @@ export function previewStateIn(model: ModelState, base: GraphState, changed?: re
   return state;
 }
 
+/**
+ * The elements that carry requirements, each once: the ones the rules on a
+ * class name, every instance of the class when one of its rules names none
+ * (in a room or not: a beam, a wall and a door are in no room), and those a
+ * person's stored requirement state is on.
+ */
+function elementAnchorIds(state: GraphState): Set<string> {
+  const ids = new Set<string>();
+  for (const [classId, rules] of state.compiled.elementByClass) {
+    const named = rules.map((cr) => cr.rule.appliesAt?.anchors ?? []);
+    if (named.some((anchors) => anchors.length === 0)) for (const el of state.aux.instancesOf(classId)) ids.add(el.id);
+    else for (const a of named.flat()) if (a.kind === "element" && a.id !== null && state.bound[a.id]) ids.add(a.id);
+  }
+  for (const id of state.anchorsWithStates()) if (id !== null && state.bound[id] && anchorOfElementId(id, state.bound).kind === "element") ids.add(id);
+  return ids;
+}
+
 /** Every anchor the model's rules can produce requirements on. */
 export function allAnchors(state: GraphState): AnchorRef[] {
   const out: AnchorRef[] = [{ kind: "model", id: null }];
   for (const s of elementsOfKind(state.bound, "space")) out.push({ kind: "space", id: s.id });
   if (state.compiled.zone.length > 0 || state.compiled.effects.length > 0) for (const z of elementsOfKind(state.bound, "zone")) out.push({ kind: "zone", id: z.id });
-  for (const classId of state.compiled.elementByClass.keys()) {
-    const instances = new Set<string>();
-    for (const s of elementsOfKind(state.bound, "space")) for (const id of state.aux.instancesIn(s.id, classId)) instances.add(id);
-    for (const id of instances) out.push({ kind: "element", id });
-  }
+  for (const id of elementAnchorIds(state)) out.push({ kind: "element", id });
   if (state.compiled.byAnchorKind.size > 0) {
     const table = anchorKindTable();
     for (const [kind, rules] of state.compiled.byAnchorKind) {

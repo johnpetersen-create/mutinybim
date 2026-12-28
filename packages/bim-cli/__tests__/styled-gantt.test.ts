@@ -193,3 +193,12 @@ test("uses source-bound manual header dates without promoting formula caches, me
   expect(conflict.rows[0]!.bands).toEqual([]);
   expect(conflict.rows[0]!.periods[1]).toMatchObject({ period: { reason: "conflicting_date" } });
 });
+
+test("a gap in the argument list is refused, never read as the end of it", async () => {
+  const says: string[] = [];
+  const io = { readFileIfExists: async () => null, writeFile: async () => {}, stdout: (t: string) => says.push(t), stderr: (t: string) => says.push(t) };
+  const args: string[] = ["program.xlsx", "--layout", "layout.json"];
+  args[4] = "--bad";
+  expect(await runStyledGanttCommand(args, io)).not.toBe(0);
+  expect(says.join("\n")).toContain("Usage: mutiny schedule gantt");
+});

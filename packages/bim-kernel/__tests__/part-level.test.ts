@@ -14,7 +14,7 @@ import {
   executeCommand,
   hostState,
   planCommit,
-  slabsUnder,
+  surfacesUnder,
   validateModel,
   withUpgradePolicy,
   type Changeset,
@@ -208,7 +208,7 @@ describe("set_part_level: a part moves to another level and keeps what it is", (
     });
     m.ok({ type: "place_part", partId: "ef-1", typeId: "test.fan", partType: FAN, levelId: "roof", position: { x, y: 0 }, mark: "EF-1" });
     const move: Command = { type: "set_part_level", ids: ["ef-1"], levelId: "low-roof", host: { kind: "slab", elementId: CAP_NEW.id } };
-    const offered = () => slabsUnder(m.head, m.part("ef-1")).some((s) => s.id === CAP_NEW.id);
+    const offered = () => surfacesUnder(m.head, m.part("ef-1")).some((s) => s.id === CAP_NEW.id);
     // The part is 600 mm square. An 800 mm opening leaves no material under it.
     m.head = { ...m.head, elements: { ...m.head.elements, [CAP_NEW.id]: opening(400) } };
     expect(offered()).toBe(false);
@@ -233,10 +233,10 @@ describe("set_part_level: a part moves to another level and keeps what it is", (
     const m = building();
     m.ok({ type: "place_part", partId: "ef-1", typeId: "test.fan", partType: FAN, levelId: "roof", position: { x: 10 * FT, y: 0 }, offsetMm: CURB_MM, mark: "EF-1", host: { kind: "slab", elementId: CAP_OLD.id }, curbMm: CURB_MM });
     expect(m.refused({ type: "set_part_level", ids: ["ef-1"], levelId: "low-roof" })).toBe(
-      `EF-1 stands on slab cap-old on Roof. Moved to Low Roof at the same height above the level, it would be 4'-0" below the top of slab cap-old on Roof on a 1'-0" curb. Name the slab it stands on at Low Roof (host), keep its elevation (keep "elevation"), or take it off its host (host null)`,
+      `EF-1 stands on slab cap-old on Roof. Moved to Low Roof at the same height above the level, it would be 4'-0" below the top of slab cap-old on Roof on a 1'-0" curb. Name the slab or roof it stands on at Low Roof (host), keep its elevation (keep "elevation"), or take it off its host (host null)`,
     );
     // A slab that isn't under it is refused too, and nothing moved.
-    expect(m.refused({ type: "set_part_level", ids: ["ef-1"], levelId: "low-roof", host: { kind: "slab", elementId: "nope" } })).toMatch(/no slab nope/);
+    expect(m.refused({ type: "set_part_level", ids: ["ef-1"], levelId: "low-roof", host: { kind: "slab", elementId: "nope" } })).toMatch(/no slab or roof nope/);
     m.head = { ...m.head, elements: { ...m.head.elements, "deck-far": slab("deck-far", "Low Roof", 100 * FT, 0, 2 * FT) } };
     expect(m.refused({ type: "set_part_level", ids: ["ef-1"], levelId: "low-roof", host: { kind: "slab", elementId: "deck-far" } })).toMatch(/^EF-1 isn't over slab deck-far on Low Roof/);
     expect(m.part("ef-1")).toMatchObject({ levelId: "roof", host: { kind: "slab", elementId: "cap-old" } });

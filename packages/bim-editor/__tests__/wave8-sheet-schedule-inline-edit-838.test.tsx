@@ -446,22 +446,38 @@ describe('Wave 8 (#838.2): Inline schedule editing directly on sheets', () => {
     expect(screen.queryByTestId('sheet-schedule-inline-editor')).not.toBeInTheDocument()
   })
 
+  const groupedScheduleDef: ScheduleDefinitionV2 = {
+    name: 'Grouped Air Device Schedule',
+    source: { kind: 'classes', classes: ['mep.air_terminal'], includeSubclasses: true },
+    columns: [
+      { id: 'zone_note', kind: 'parameter', path: 'zone_note', heading: 'ZONE' },
+      { id: 'type_name', kind: 'field', path: 'type_name', heading: 'TYPE' },
+    ],
+    filters: [],
+    sort: [{ path: 'type_name', direction: 'asc' }],
+    groups: [{ path: 'type_name', header: false, footer: false, totals: false }],
+    grandTotals: false,
+    itemize: false,
+    presentation: { kind: 'list' },
+    display: { textSizeMm: 2.5, emptyText: 'NONE' },
+  }
+
+  it('names the locked item count and asks before changing just one remaining instance', () => {
+    const original = buildSheetWithPartSchedule('v-air-grouped-sched', groupedScheduleDef)
+    const model = commit(original, { type: 'set_element_locks', ids: ['sd-2'], locked: true })
+    const { submit } = renderSheet({ model })
+    fireEvent.doubleClick(screen.getByTestId('viewport-hit-Grouped Air Device Schedule'))
+    const input = screen.getByTestId('sheet-schedule-cell-input')
+    fireEvent.change(input, { target: { value: 'West Wing' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(submit).not.toHaveBeenCalled()
+    expect(screen.getByTestId('sheet-schedule-confirm-banner')).toHaveTextContent('Changes 1 of 2 items on this row. 1 is locked and stays as it is.')
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }))
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({ type: 'set_parameters', id: 'sd-1', scope: 'instance', values: { zone_note: 'West Wing' } })
+  })
+
   it('pauses groupedRows (>1 element) edits for explicit confirmation on Enter and blur, and commits only after clicking "Apply to all"', () => {
-    const groupedScheduleDef: ScheduleDefinitionV2 = {
-      name: 'Grouped Air Device Schedule',
-      source: { kind: 'classes', classes: ['mep.air_terminal'], includeSubclasses: true },
-      columns: [
-        { id: 'zone_note', kind: 'parameter', path: 'zone_note', heading: 'ZONE' },
-        { id: 'type_name', kind: 'field', path: 'type_name', heading: 'TYPE' },
-      ],
-      filters: [],
-      sort: [{ path: 'type_name', direction: 'asc' }],
-      groups: [{ path: 'type_name', header: false, footer: false, totals: false }],
-      grandTotals: false,
-      itemize: false,
-      presentation: { kind: 'list' },
-      display: { textSizeMm: 2.5, emptyText: 'NONE' },
-    }
     const model = buildSheetWithPartSchedule('v-air-grouped-sched', groupedScheduleDef)
     const { submit } = renderSheet({ model })
 

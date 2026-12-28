@@ -1,0 +1,184 @@
+import type { ModelState } from "@permitzip/bim-kernel";
+import type { JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer } from "@permitzip/bim-moves";
+import { measureIn, type Measure } from "@permitzip/bim-units";
+import type { ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { onCompleteWorking, onUneditedInput, ScriptBuildError } from "./working";
+
+export type SlideCheckSpec = Omit<StraightMove, "fromMm" | "toMm"> & { from: Measure; to: Measure };
+/** A hinged part: angles about an axis through a pivot, both in the part's own frame. Without a pivot it turns about its insertion point. */
+export type TurnCheckSpec = Omit<TurnMove, "fromDeg" | "toDeg" | "localPivotMm"> & { from: Measure; to: Measure; localPivot?: readonly [Measure, Measure, Measure] };
+type LengthSpan = readonly [from: Measure, to: Measure];
+/** An upright box of the vehicle: x ahead (+) and y left (+) of the middle of the axle that doesn't steer, z above the floor. */
+export interface VehiclePieceSpec { id: string; x: LengthSpan; y: LengthSpan; z: LengthSpan }
+/** Negative lengths and angles reverse. `side` is where the centre of the turn lies, looking ahead (+x). */
+export type DriveSegmentSpec = { kind: "straight"; length: Measure } | { kind: "arc"; radius: Measure; side: "left" | "right"; deg: number };
+/** Something in the way that isn't modelled, in world x and y, with z above the level. */
+export type ObstacleSpec = { id: string; z: LengthSpan } & (
+  { kind: "box"; x: LengthSpan; y: LengthSpan; rotDeg?: number } | { kind: "post"; at: { x: Measure; y: Measure }; radius: Measure });
+export interface VehicleCheckSpec {
+  kind: "vehicle";
+  vehicle: { wheelbase: Measure; maxSteerDeg: number; pieces: readonly VehiclePieceSpec[] };
+  /** The level whose floor it drives on. */
+  levelId: string;
+  /** The placed part this vehicle stands for, so it isn't an obstacle to itself. It must stand where the drive starts. */
+  partId?: string;
+  start: { x: Measure; y: Measure; headingDeg: number };
+  segments: readonly DriveSegmentSpec[];
+  obstacles?: readonly ObstacleSpec[];
+}
+/** Each frame names every direct joint angle on the placed part. */
+export type JointPathCheckSpec = Omit<JointPathMove, "frames"> & { frames: readonly Readonly<Record<string, Measure>>[] };
+export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec | JointPathCheckSpec;
+
+const PATH_OPTIONS = knownOptionKeys<JointPathCheckSpec>({ partId: true, kind: true, frames: true, maxPoses: true });
+function jointPathMove(spec: JointPathCheckSpec): JointPathMove {
+  assertKnownOptions(spec, PATH_OPTIONS, "checks.move joint-path");
+  if (!Array.isArray(spec.frames) || spec.frames.length < 2 || spec.frames.length > 129)
+    throw new ScriptBuildError("Give checks.move joint-path 2 to 129 frames of joint angles.");
+  const frames = Array.from<JointPathCheckSpec["frames"][number]>(spec.frames).map(frame => {
+    if (!frame || typeof frame !== "object" || Array.isArray(frame))
+      throw new ScriptBuildError("Give each joint-path frame as a map from parameter names to angles.");
+    return Object.fromEntries(Object.entries(frame).map(([name, value]) => {
+      if (value?.kind !== "angle" || !Number.isFinite(value.value))
+        throw new ScriptBuildError(`Give ${name} a finite angle such as units.of("angle", 90, "deg").`);
+      return [name, measureIn(value, "deg")];
+    }));
+  });
+  return { kind: "joint-path", partId: spec.partId, frames, maxPoses: spec.maxPoses };
+}
+
+// Check the SI value before conversion. Otherwise arithmetic can turn a missing length into a zero-length drive.
+function mm(length: Measure): number {
+  const value = length?.value;
+  const converted = Number.isFinite(value) ? measureIn({ kind: length.kind, value }, "mm") : NaN;
+  if (!Number.isFinite(converted)) throw new ScriptBuildError("Give checks.move a finite length such as units.mm(100).");
+  return converted;
+}
+const span = ([from, to]: LengthSpan) => [mm(from), mm(to)] as const;
+
+type OfKind<T extends { kind: string }, K extends T["kind"]> = Extract<T, { kind: K }>;
+const SPEC_OPTIONS = knownOptionKeys<VehicleCheckSpec>({ kind: true, vehicle: true, levelId: true, partId: true, start: true, segments: true, obstacles: true });
+const VEHICLE_OPTIONS = knownOptionKeys<VehicleCheckSpec["vehicle"]>({ wheelbase: true, maxSteerDeg: true, pieces: true });
+const PIECE_OPTIONS = knownOptionKeys<VehiclePieceSpec>({ id: true, x: true, y: true, z: true });
+const START_OPTIONS = knownOptionKeys<VehicleCheckSpec["start"]>({ x: true, y: true, headingDeg: true });
+const AT_OPTIONS = knownOptionKeys<OfKind<ObstacleSpec, "post">["at"]>({ x: true, y: true });
+const SEGMENT_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ["straight", knownOptionKeys<OfKind<DriveSegmentSpec, "straight">>({ kind: true, length: true })],
+  ["arc", knownOptionKeys<OfKind<DriveSegmentSpec, "arc">>({ kind: true, radius: true, side: true, deg: true })],
+]);
+const OBSTACLE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ["box", knownOptionKeys<OfKind<ObstacleSpec, "box">>({ id: true, kind: true, x: true, y: true, z: true, rotDeg: true })],
+  ["post", knownOptionKeys<OfKind<ObstacleSpec, "post">>({ id: true, kind: true, at: true, radius: true, z: true })],
+]);
+
+function assertKnownKind(item: { kind: string }, kinds: ReadonlyMap<string, ReadonlySet<string>>, label: string): void {
+  const options = kinds.get(item.kind);
+  if (!options) throw new ScriptBuildError(`Unknown ${label} kind ${JSON.stringify(item.kind)}. Use ${[...kinds.keys()].join(" or ")}.`);
+  assertKnownOptions(item, options, `${label} ${item.kind}`);
+}
+
+/** Scripts run without a type check, so a misspelled option must stop the check: left out, it could read clear. */
+function assertVehicleOptions(spec: VehicleCheckSpec): void {
+  assertKnownOptions(spec, SPEC_OPTIONS, "checks.move");
+  assertKnownOptions(spec.vehicle, VEHICLE_OPTIONS, "checks.move vehicle");
+  for (const piece of spec.vehicle.pieces) assertKnownOptions(piece, PIECE_OPTIONS, "checks.move vehicle piece");
+  assertKnownOptions(spec.start, START_OPTIONS, "checks.move vehicle start");
+  for (const segment of spec.segments) assertKnownKind(segment, SEGMENT_OPTIONS, "checks.move segment");
+  for (const obstacle of spec.obstacles ?? []) {
+    assertKnownKind(obstacle, OBSTACLE_OPTIONS, "checks.move obstacle");
+    if (obstacle.kind === "post") assertKnownOptions(obstacle.at, AT_OPTIONS, "checks.move obstacle post at");
+  }
+}
+
+function vehicleMove(spec: VehicleCheckSpec): VehicleMove {
+  assertVehicleOptions(spec);
+  const { vehicle, levelId, partId, start, segments, obstacles = [] } = spec;
+  return {
+    kind: "vehicle", levelId, ...(partId === undefined ? {} : { partId }),
+    vehicle: {
+      wheelbaseMm: mm(vehicle.wheelbase), maxSteerDeg: vehicle.maxSteerDeg,
+      pieces: vehicle.pieces.map(({ id, x, y, z }) => ({ id, x: span(x), y: span(y), z: span(z) })),
+    },
+    start: { x: mm(start.x), y: mm(start.y), headingDeg: start.headingDeg },
+    segments: segments.map((s) => (s.kind === "straight" ? { kind: s.kind, lengthMm: mm(s.length) } : { kind: s.kind, radiusMm: mm(s.radius), side: s.side, deg: s.deg })),
+    obstacles: obstacles.map((o) => (o.kind === "box"
+      ? { id: o.id, kind: o.kind, x: span(o.x), y: span(o.y), z: span(o.z), rotDeg: o.rotDeg === undefined ? 0 : o.rotDeg }
+      : { id: o.id, kind: o.kind, at: [mm(o.at.x), mm(o.at.y)], radiusMm: mm(o.radius), z: span(o.z) })),
+  };
+}
+
+const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true });
+
+/** Left out, the pivot is the insertion point. One given but unreadable, even undefined, must stop the check: the wrong pivot could read clear. */
+function pivotMm(spec: TurnCheckSpec): TurnMove["localPivotMm"] {
+  if (!("localPivot" in spec)) return [0, 0, 0];
+  const pivot = spec.localPivot;
+  if (!Array.isArray(pivot) || pivot.length !== 3 || Array.from<Partial<Measure> | null | undefined>(pivot).some(v => v?.kind !== "length" || !Number.isFinite(v.value)))
+    throw new ScriptBuildError("Give localPivot as three lengths in checks.move, such as [units.mm(-450), units.mm(0), units.mm(0)]. Leave it out to turn the part about its insertion point.");
+  const [x, y, z] = pivot;
+  return [mm(x), mm(y), mm(z)];
+}
+
+export async function move(ctx: ScriptContext, spec: SlideCheckSpec): Promise<MoveAnswer>;
+export async function move(ctx: ScriptContext, spec: TurnCheckSpec): Promise<TurnMoveAnswer>;
+export async function move(ctx: ScriptContext, spec: JointPathCheckSpec): Promise<JointPathAnswer>;
+export async function move(ctx: ScriptContext, spec: VehicleCheckSpec): Promise<VehicleMoveAnswer>;
+export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer>;
+export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer> {
+  const { checkJointPathMove, checkStraightMove, checkTurnMove, checkVehicleMove, linkedMoveBounds } = await import("@permitzip/bim-moves");
+  return onCompleteWorking(ctx, "checks.move", model => {
+    const links = onUneditedInput(ctx, "checks.move", (_, slice) =>
+      linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete));
+    if (spec.kind === "joint-path") return checkJointPathMove(model, jointPathMove(spec), links);
+    if (spec.kind === "vehicle") return checkVehicleMove(model, vehicleMove(spec), links);
+    const { partId, localAxis } = spec;
+    if (spec.kind !== "turn") return checkStraightMove(model, { partId, kind: spec.kind, localAxis,
+      fromMm: mm(spec.from), toMm: mm(spec.to),
+      ...(spec.restsOn ? { restsOn: spec.restsOn } : {}) }, links);
+    assertKnownOptions(spec, TURN_OPTIONS, "checks.move turn");
+    if (![spec.from, spec.to].every(v => v?.kind === "angle" && Number.isFinite(v.value))) throw new ScriptBuildError("Give finite from and to angles in checks.move turn.");
+    return checkTurnMove(model, { partId, kind: "turn", localAxis, localPivotMm: pivotMm(spec),
+      fromDeg: measureIn(spec.from, "deg"), toDeg: measureIn(spec.to, "deg") }, links);
+  });
+}
+
+/** One thing people can use on a placed part, or one of its clear spaces, to be tried where the part stands. */
+export interface UseCheckSpec extends Pick<UseMove, "use" | "from" | "to" | "clearance"> {
+  part: string | { readonly id: string };
+  /** Someone standing there to work it. Without `z`, on what the part stands on. */
+  person?: { at: { x: Measure; y: Measure; z?: Measure } };
+}
+const USE_OPTIONS = knownOptionKeys<UseCheckSpec>({ part: true, use: true, from: true, to: true, clearance: true, person: true });
+const PERSON_OPTIONS = knownOptionKeys<NonNullable<UseCheckSpec["person"]>>({ at: true });
+const FEET_OPTIONS = knownOptionKeys<NonNullable<UseCheckSpec["person"]>["at"]>({ x: true, y: true, z: true });
+
+function useMove(spec: UseCheckSpec): Omit<UseMove, "kind"> {
+  assertKnownOptions(spec, USE_OPTIONS, "checks.uses");
+  const { part, use, from, to, clearance, person } = spec, partId = typeof part === "string" ? part : part?.id;
+  if (typeof partId !== "string" || !partId) throw new ScriptBuildError("Give checks.uses a placed part, or its id, as part.");
+  if (clearance !== undefined && (use !== undefined || from !== undefined || to !== undefined)) throw new ScriptBuildError("Ask checks.uses about a use or a clearance, not both at once.");
+  if (person) { assertKnownOptions(person, PERSON_OPTIONS, "checks.uses person"); assertKnownOptions(person.at, FEET_OPTIONS, "checks.uses person at"); }
+  return {
+    partId, ...(use === undefined ? {} : { use }), ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }), ...(clearance === undefined ? {} : { clearance }),
+    ...(person ? { person: { at: { x: mm(person.at.x), y: mm(person.at.y), ...(person.at.z === undefined ? {} : { z: mm(person.at.z) }) } } } : {}),
+  };
+}
+
+/** Whether each of these can be opened all the way where it stands, and if not what is in the way and by how much. The model is read once for all of them. */
+export function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
+  return usesWithout(ctx, asks, () => new Set());
+}
+
+/** The same, as if what `without` names weren't there: what a game put in the model isn't part of the design. */
+export async function usesWithout(ctx: ScriptContext, asks: readonly UseCheckSpec[], without: (model: ModelState) => ReadonlySet<string>): Promise<readonly UseMoveAnswer[]> {
+  if (!Array.isArray(asks)) throw new ScriptBuildError('checks.uses takes a list, such as [{ part: "cabinet-1", use: "cover" }].');
+  const moves = asks.map((ask: UseCheckSpec) => useMove(ask));
+  const { linkedMoveBounds, openUses } = await import("@permitzip/bim-moves");
+  return onCompleteWorking(ctx, "checks.uses", (whole) => {
+    const gone = without(whole);
+    const model = gone.size === 0 ? whole : { ...whole, elements: Object.fromEntries(Object.entries(whole.elements).filter(([id]) => !gone.has(id))) };
+    const open = openUses(model, onUneditedInput(ctx, "checks.uses", (_, slice) => linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete)));
+    return moves.map((one) => open.check(one));
+  });
+}

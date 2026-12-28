@@ -234,8 +234,8 @@ export async function openBucket(settings: BucketSettings, prefix = "assistant-f
   let readable = true;
   if (verify === "personal") {
     const info = await files.head(probe);
-    const slice = await files.getRange!(probe, { start: 0, end: 0, total: 1 });
-    readable = info.ok && info.value?.sizeBytes === 1 && slice.ok && !!slice.value &&
+    const slice = await files.getRange?.(probe, { start: 0, end: 0, total: 1 });
+    readable = info.ok && info.value?.sizeBytes === 1 && !!slice?.ok && !!slice.value &&
       (await new Response(slice.value.body).bytes())[0] === 1;
   }
   const cleanup = await files.delete(probe);

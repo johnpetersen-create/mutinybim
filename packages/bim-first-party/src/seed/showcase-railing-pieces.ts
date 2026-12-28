@@ -188,7 +188,7 @@ export function showcaseRailingPiecesSheet(model: ModelState): readonly Command[
     { type: "place_viewport", viewportId: "vp-g910-plan", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_PLAN_VIEW, center: { x: 220, y: 330 } },
     { type: "place_viewport", viewportId: "vp-g910-stair-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_STAIR_SECTION_VIEW, center: { x: 220, y: 110 } },
     { type: "place_viewport", viewportId: "vp-g910-balcony-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_BALCONY_SECTION_VIEW, center: { x: 580, y: 330 } },
-    { type: "place_viewport", viewportId: "vp-g910-ramp-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_RAMP_SECTION_VIEW, center: { x: 700, y: 330 } },
+    { type: "place_viewport", viewportId: "vp-g910-ramp-section", sheetId: RAILING_PIECES_SHEET, viewId: RAILING_PIECES_RAMP_SECTION_VIEW, center: { x: 700, y: 330 }, titleOffsetMm: { x: -20, y: 0 } },
     {
       type: "create_text_note",
       itemId: "note-g910-basis",

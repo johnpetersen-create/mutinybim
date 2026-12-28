@@ -36,6 +36,7 @@ export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
   ["p109-b-co", "dwv.cleanout_wye"],
   ["p109-c-co", "dwv.cleanout_wye"],
   ["p109-stack-co", "dwv.cleanout_tee"],
+  ["p117-cleanout", "dwv.cleanout_wye"],
 ];
 
 export type V3 = readonly [number, number, number];

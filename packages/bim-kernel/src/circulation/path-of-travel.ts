@@ -15,7 +15,8 @@
  * route would come back "not_checked" with where it failed, never hidden.
  *
  * A search that finds nothing proves nothing: it is reported "not_found", with its
- * grid step. Only an origin inside an outline is "no_route": that is exact.
+ * grid step. Only an origin inside an exact outline is "no_route": that is exact. Inside
+ * one that can be larger than its body, it is "not_checked".
  *
  * What comes back is a route that provably fits, and its length. The length is the
  * length of that route: the shortest one that fits is never longer, so a route under
@@ -121,9 +122,11 @@ export type PathOfTravel =
   | {
     readonly origin: string;
     readonly status: "not_checked";
-    readonly reason: "exact_check_refused" | "outside_search_area";
+    /** inside_larger_outline: the origin is inside the outline of a body read larger than it is, so it may stand clear of the body. */
+    readonly reason: "exact_check_refused" | "outside_search_area" | "inside_larger_outline";
     readonly message: string;
     readonly at?: Vec2;
+    readonly inside?: string;
   };
 
 export interface PathsOfTravel {
@@ -145,24 +148,44 @@ function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
   const d3 = crs(sub(d, c), sub(a, c)), d4 = crs(sub(d, c), sub(b, c));
   return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
 }
+/** The corner an outline closes from; undefined for an outline with no corners. */
+function closingCorner(poly: readonly Vec2[]): Vec2 | undefined {
+  if (poly.length === 0) return undefined;
+  const last = poly[poly.length - 1];
+  if (!last) throw new Error("An outline has a corner with no position.");
+  return last;
+}
 /** Inside or on a convex counter-clockwise outline. */
 function inside(p: Vec2, poly: readonly Vec2[]): boolean {
-  for (let i = 0; i < poly.length; i++) if (crs(sub(poly[(i + 1) % poly.length]!, poly[i]!), sub(p, poly[i]!)) < 0) return false;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    if (!a || !b) throw new Error("An outline has a corner with no position.");
+    if (crs(sub(b, a), sub(p, a)) < 0) return false;
+  }
   return true;
+}
+/** Distance from a point to the nearest edge of an outline, inside or out. */
+function edgeDistance(p: Vec2, poly: readonly Vec2[]): number {
+  let m = Infinity;
+  let a = closingCorner(poly);
+  if (!a) return m;
+  for (const b of poly) {
+    m = Math.min(m, pointSegment(p, a, b));
+    a = b;
+  }
+  return m;
 }
 /** Distance from a point to a convex outline; 0 inside. */
 export function pointOutlineDistance(p: Vec2, poly: readonly Vec2[]): number {
-  if (inside(p, poly)) return 0;
-  let m = Infinity;
-  for (let i = 0; i < poly.length; i++) m = Math.min(m, pointSegment(p, poly[i]!, poly[(i + 1) % poly.length]!));
-  return m;
+  return inside(p, poly) ? 0 : edgeDistance(p, poly);
 }
 /** Distance from a segment to a convex outline; 0 when they meet. */
 export function segmentOutlineDistance(a: Vec2, b: Vec2, poly: readonly Vec2[]): number {
   if (inside(a, poly) || inside(b, poly)) return 0;
   let m = Infinity;
   for (let i = 0; i < poly.length; i++) {
-    const c = poly[i]!, d = poly[(i + 1) % poly.length]!;
+    const c = poly[i], d = poly[(i + 1) % poly.length];
+    if (!c || !d) throw new Error("An outline has a corner with no position.");
     if (segmentsCross(a, b, c, d)) return 0;
     m = Math.min(m, pointSegment(a, c, d), pointSegment(b, c, d), pointSegment(c, a, b), pointSegment(d, a, b));
   }
@@ -170,8 +193,11 @@ export function segmentOutlineDistance(a: Vec2, b: Vec2, poly: readonly Vec2[]):
 }
 function rayOutline(o: Vec2, dir: Vec2, poly: readonly Vec2[]): number {
   let best = Infinity;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!, e = sub(poly[(i + 1) % poly.length]!, a);
+  let from = closingCorner(poly);
+  if (!from) return best;
+  for (const to of poly) {
+    const a = from, e = sub(to, a);
+    from = to;
     const den = crs(dir, e);
     if (Math.abs(den) < 1e-12) continue;
     const ao = sub(a, o), t = crs(ao, e) / den, u = crs(ao, dir) / den;
@@ -181,8 +207,14 @@ function rayOutline(o: Vec2, dir: Vec2, poly: readonly Vec2[]): number {
 }
 
 // ---- a bucket index over outline boxes ----
-interface Indexed { readonly o: PlanObstacle; readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }
-class Buckets {
+export interface Indexed { readonly o: PlanObstacle; readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }
+export function indexed(o: PlanObstacle): Indexed {
+  const xs = o.outline.map((p) => p.x), ys = o.outline.map((p) => p.y);
+  return { o, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/** Outlines by where they are, so asking what is near a point never reads them all. */
+export class Buckets {
   private readonly cells = new Map<number, Indexed[]>();
   constructor(items: readonly Indexed[], private readonly size: number) {
     for (const it of items) for (const k of this.keys(it.x0, it.y0, it.x1, it.y1)) {
@@ -210,30 +242,36 @@ class Buckets {
 class Heap {
   private readonly k: number[] = [];
   private readonly v: number[] = [];
-  get size() { return this.k.length; }
   push(key: number, value: number) {
     const k = this.k, v = this.v;
     let i = k.length;
     k.push(key); v.push(value);
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (k[p]! <= key) break;
-      k[i] = k[p]!; v[i] = v[p]!; i = p;
+      const pk = k[p], pv = v[p];
+      if (pk === undefined || pv === undefined || pk <= key) break;
+      k[i] = pk; v[i] = pv; i = p;
     }
     k[i] = key; v[i] = value;
   }
-  pop(): [number, number] {
-    const k = this.k, v = this.v, topK = k[0]!, topV = v[0]!;
-    const lastK = k.pop()!, lastV = v.pop()!;
-    if (k.length) {
+  /** The lowest key and its value; undefined when the heap is empty. */
+  pop(): [number, number] | undefined {
+    const k = this.k, v = this.v;
+    if (!k.length) return undefined;
+    const topK = k[0], topV = v[0], lastK = k.pop(), lastV = v.pop();
+    if (topK === undefined || topV === undefined || lastK === undefined || lastV === undefined) throw new Error("The path search lost an entry in its queue.");
+    const size = k.length;
+    if (size) {
       let i = 0;
       for (;;) {
         const l = 2 * i + 1, r = l + 1;
         let m = -1, mk = lastK;
-        if (l < k.length && k[l]! < mk) { m = l; mk = k[l]!; }
-        if (r < k.length && k[r]! < mk) { m = r; mk = k[r]!; }
+        if (l < size) { const lk = k[l]; if (lk !== undefined && lk < mk) { m = l; mk = lk; } }
+        if (r < size) { const rk = k[r]; if (rk !== undefined && rk < mk) { m = r; mk = rk; } }
         if (m < 0) break;
-        k[i] = k[m]!; v[i] = v[m]!; i = m;
+        const mv = v[m];
+        if (mv === undefined) break;
+        k[i] = mk; v[i] = mv; i = m;
       }
       k[i] = lastK; v[i] = lastV;
     }
@@ -257,10 +295,7 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   let x0 = area0 ? area0.min.x : Math.min(...pts.map((p) => p.x)) - margin, y0 = area0 ? area0.min.y : Math.min(...pts.map((p) => p.y)) - margin;
   let x1 = area0 ? area0.max.x : Math.max(...pts.map((p) => p.x)) + margin, y1 = area0 ? area0.max.y : Math.max(...pts.map((p) => p.y)) + margin;
   // The search never reaches past the outlines' own box: past them is open ground nobody drew.
-  const items: Indexed[] = input.obstacles.filter((o) => o.outline.length >= 3).map((o) => {
-    const xs = o.outline.map((p) => p.x), ys = o.outline.map((p) => p.y);
-    return { o, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-  });
+  const items = input.obstacles.filter((o) => o.outline.length >= 3).map(indexed);
   if (items.length && !area0) {
     x0 = Math.max(x0, Math.min(...items.map((i) => i.x0), ...pts.map((p) => p.x)));
     y0 = Math.max(y0, Math.min(...items.map((i) => i.y0), ...pts.map((p) => p.y)));
@@ -312,11 +347,15 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
     const j0 = Math.max(0, Math.floor((Math.min(...ys) - y0) / cell)), j1 = Math.min(ny - 1, Math.floor((Math.max(...ys) - y0) / cell));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const c = j * nx + i;
-      if (inside(center(c), t.outline)) need[c] = Math.min(need[c]!, t.widthMm / 2);
+      const now = need[c];
+      if (now !== undefined && inside(center(c), t.outline)) need[c] = Math.min(now, t.widthMm / 2);
     }
   }
   const needAt = (p: Vec2) => throats.reduce((m, t) => (inside(p, t.outline) ? Math.min(m, t.widthMm / 2) : m), r);
-  const fits = (c: number) => clear[c]! >= need[c]!;
+  const fits = (c: number) => {
+    const has = clear[c], needs = need[c];
+    return has !== undefined && needs !== undefined && has >= needs;
+  };
   const cellAt = (p: Vec2) => {
     if (!(p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)) return -1;
     const i = Math.min(nx - 1, Math.floor((p.x - x0) / cell));
@@ -361,17 +400,25 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   const parts = (a: Vec2, b: Vec2): { a: Vec2; b: Vec2; need: number; throat: string | null }[] => {
     const ts = [0, 1];
     const ab = sub(b, a);
-    for (const t of throats) for (let k = 0; k < t.outline.length; k++) {
-      const c = t.outline[k]!, e = sub(t.outline[(k + 1) % t.outline.length]!, c), den = crs(ab, e);
-      if (Math.abs(den) < 1e-12) continue;
-      const ca = sub(c, a), u = crs(ca, e) / den, v = crs(ca, ab) / den;
-      if (u > 0 && u < 1 && v >= 0 && v <= 1) ts.push(u);
+    for (const t of throats) {
+      let from = closingCorner(t.outline);
+      if (!from) continue;
+      for (const to of t.outline) {
+        const c = from, e = sub(to, c), den = crs(ab, e);
+        from = to;
+        if (Math.abs(den) < 1e-12) continue;
+        const ca = sub(c, a), u = crs(ca, e) / den, v = crs(ca, ab) / den;
+        if (u > 0 && u < 1 && v >= 0 && v <= 1) ts.push(u);
+      }
     }
     ts.sort((p, q) => p - q);
     const out: { a: Vec2; b: Vec2; need: number; throat: string | null }[] = [];
-    for (let k = 0; k + 1 < ts.length; k++) {
-      if (ts[k + 1]! - ts[k]! < 1e-12) continue;
-      const pa = { x: a.x + ab.x * ts[k]!, y: a.y + ab.y * ts[k]! }, pb = { x: a.x + ab.x * ts[k + 1]!, y: a.y + ab.y * ts[k + 1]! };
+    let after = 0;
+    for (const t1 of ts) {
+      const t0 = after;
+      after = t1;
+      if (t1 - t0 < 1e-12) continue;
+      const pa = { x: a.x + ab.x * t0, y: a.y + ab.y * t0 }, pb = { x: a.x + ab.x * t1, y: a.y + ab.y * t1 };
       const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
       const t = throats.filter((th) => inside(mid, th.outline)).sort((p, q) => p.widthMm - q.widthMm)[0];
       out.push({ a: pa, b: pb, need: needAt(mid), throat: t?.id ?? null });
@@ -397,8 +444,8 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   // the clearance is at least (clear[c] + clear[n] - L) / 2, since distance is 1-Lipschitz),
   // and otherwise when the exact check of the step says so. Inside a throat the bound is
   // held to the full half width, so steps there go to the exact check.
-  const stepFits = (c: number, n: number, L: number) =>
-    (clear[c]! + clear[n]! - L) / 2 >= r + 1e-3 || passes(center(c), center(n));
+  const stepFits = (c: number, n: number, here: number, there: number, L: number) =>
+    (here + there - L) / 2 >= r + 1e-3 || passes(center(c), center(n));
   // One flood from every target. A little extra cost near the limit keeps routes off the edges, as people walk.
   const dist = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1), owner = new Int32Array(N).fill(-1);
   const heap = new Heap();
@@ -410,20 +457,24 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
     dist[c] = 0; owner[c] = k; heap.push(0, c);
   });
   const STEP = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
-  while (heap.size) {
-    const [d, c] = heap.pop();
-    if (d > dist[c]!) continue;
+  for (let top = heap.pop(); top; top = heap.pop()) {
+    const [d, c] = top;
+    const settled = dist[c], here = clear[c], from = owner[c];
+    if (settled === undefined || here === undefined || from === undefined) throw new Error("The path search left its own grid.");
+    if (d > settled) continue;
     const i = c % nx, j = Math.floor(c / nx);
     for (const [di, dj] of STEP) {
       const ii = i + di, jj = j + dj;
       if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
       const n = jj * nx + ii;
       const step = di && dj ? Math.SQRT2 * cell : cell;
+      const known = dist[n], there = clear[n];
+      if (known === undefined || there === undefined) continue;
       // Edge costs are at least one grid step. Avoid exact geometry reads for settled neighbours.
-      if (d + step >= dist[n]! || !fits(n) || !stepFits(c, n, step)) continue;
-      const slack = clear[n]! - r, w = 1 + 0.25 * Math.max(0, (300 - slack) / 300);
+      if (d + step >= known || !fits(n) || !stepFits(c, n, here, there, step)) continue;
+      const slack = there - r, w = 1 + 0.25 * Math.max(0, (300 - slack) / 300);
       const nd = d + step * w;
-      if (nd < dist[n]!) { dist[n] = nd; next[n] = c; owner[n] = owner[c]!; heap.push(nd, n); }
+      if (nd < known) { dist[n] = nd; next[n] = c; owner[n] = from; heap.push(nd, n); }
     }
   }
 
@@ -431,7 +482,9 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
     let best: PathOfTravelNarrowest | null = null;
     const reach = 20_000;
     for (let k = 0; k + 1 < route.length; k++) {
-      const a = route[k]!, b = route[k + 1]!, L = Math.hypot(b.x - a.x, b.y - a.y);
+      const a = route[k], b = route[k + 1];
+      if (!a || !b) throw new Error("The route has a corner with no position.");
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
       if (L < 1e-6) continue;
       const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, left = { x: -u.y, y: u.x }, right = { x: u.y, y: -u.x };
       // Nearest outline boxes first, by distance from the piece's middle. A sample p is at
@@ -466,32 +519,47 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
   const routes: PathOfTravel[] = input.origins.map((o): PathOfTravel => {
     if (cellAt(o.at) < 0) return { origin: o.id, status: "not_checked", reason: "outside_search_area", message: "The origin is outside the area searched.", at: o.at };
     // An origin inside a body is a wrong origin: moving it would carry it through the body.
-    const within = index.near(o.at.x, o.at.y, o.at.x, o.at.y, 0).find((it) => pointOutlineDistance(o.at, it.o.outline) === 0);
-    if (within) return { origin: o.id, status: "no_route", reason: "origin_inside", message: `The origin is inside ${within.o.id}.`, inside: within.o.id };
+    const within = index.near(o.at.x, o.at.y, o.at.x, o.at.y, 0).filter((it) => pointOutlineDistance(o.at, it.o.outline) === 0).map((it) => it.o);
+    const inside = within.find((b) => b.grade === "exact")?.id;
+    if (inside !== undefined) return { origin: o.id, status: "no_route", reason: "origin_inside", message: `The origin is inside ${inside}.`, inside };
+    const larger = within[0]?.id;
+    if (larger !== undefined) {
+      return { origin: o.id, status: "not_checked", reason: "inside_larger_outline", at: o.at, inside: larger,
+        message: `The origin is inside the outline read for ${larger}, which can be larger than ${larger} itself. Move the start, or check there by hand.` };
+    }
     const s = snapTo(o.at, o.snapMm ?? snap);
     if (s < 0) return { origin: o.id, status: "not_found", reason: "no_room_at_origin", message: `At a ${lengthText(cell, input.unitSystem)} grid step, no place within ${lengthText(o.snapMm ?? snap, input.unitSystem)} of the origin, in sight of it, fits the body.` };
     if (dist[s] === Infinity) return { origin: o.id, status: "not_found", reason: "search_exhausted", message: `At a ${lengthText(cell, input.unitSystem)} grid step, no route to a target was found for this width.` };
-    const cells: number[] = [];
-    for (let c = s; c !== -1; c = next[c]!) cells.push(c);
-    const target = input.targets[owner[s]!]!;
-    const raw = cells.map(center);
+    const reached = owner[s];
+    const target = reached === undefined ? undefined : input.targets[reached];
+    if (!target) throw new Error(`The route found from ${o.id} leads to no target.`);
+    const first = center(s);
+    const raw = [first];
+    let last = first;
+    for (let c = next[s]; c !== undefined && c !== -1; c = next[c]) raw.push(last = center(c));
     // Start at the origin and end at the target themselves when the body fits there.
-    if (passes(o.at, raw[0]!)) raw.unshift(o.at);
-    if (passes(raw[raw.length - 1]!, target.at)) raw.push(target.at);
+    const start = passes(o.at, first) ? o.at : first;
+    if (start !== first) raw.unshift(start);
+    if (passes(last, target.at)) raw.push(target.at);
     // String-pull: from each kept point, the farthest later point the exact check lets through.
-    const route: Vec2[] = [raw[0]!];
-    let i = 0;
-    while (i < raw.length - 1) {
-      let j = i + 1;
-      while (j + 1 < raw.length && passes(raw[i]!, raw[j + 1]!)) j++;
-      route.push(raw[j]!);
-      i = j;
+    const route: Vec2[] = [start];
+    let kept = start;
+    let ahead: Vec2 | undefined;
+    for (const p of raw.slice(1)) {
+      if (ahead && !passes(kept, p)) {
+        route.push(ahead);
+        kept = ahead;
+      }
+      ahead = p;
     }
+    if (ahead) route.push(ahead);
     let length = 0, minClear = Infinity;
     const through: string[] = [];
     // Two relocated endpoints can share a single cell. Check that point too.
     for (let k = 0; k < Math.max(1, route.length - 1); k++) {
-      const a = route[k]!, b = route[k + 1] ?? a;
+      const a = route[k];
+      if (!a) break;
+      const b = route[k + 1] ?? a;
       const c = check(a, b);
       if (c.margin < -1e-9) {
         return { origin: o.id, status: "not_checked", reason: "exact_check_refused",
@@ -501,7 +569,7 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
       minClear = Math.min(minClear, c.nearest);
       length += Math.hypot(b.x - a.x, b.y - a.y);
     }
-    const startMovedMm = Math.hypot(route[0]!.x - o.at.x, route[0]!.y - o.at.y);
+    const startMovedMm = Math.hypot(start.x - o.at.x, start.y - o.at.y);
     return { origin: o.id, status: "reached", target: target.id, route, startMovedMm, lengthMm: length,
       minClearanceMm: Math.min(minClear, far), minClearanceIsLowerBound: minClear > far, through, narrowest: readWidths(route) };
   });
@@ -530,8 +598,7 @@ export function standingPoint(outline: readonly Vec2[], obstacles: readonly Plan
   for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) {
     const p = { x, y };
     if (!pointInOutline(p, outline)) continue;
-    let d = Infinity;
-    for (let i = 0; i < outline.length; i++) d = Math.min(d, pointSegment(p, outline[i]!, outline[(i + 1) % outline.length]!));
+    let d = edgeDistance(p, outline);
     const floor = best?.clearanceMm ?? -1;
     for (const n of near) {
       if (d <= floor) break;

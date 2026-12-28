@@ -19,6 +19,7 @@ import {
   evaluateSchedule,
   executeCommand,
   exampleFloorDrain,
+  pitchText,
   scheduleV2Paper,
   tagLines,
   withUpgradePolicy,
@@ -204,11 +205,45 @@ describe("gap 6: a v2 schedule that names no display profile", () => {
     return { headings: paper.table.evaluated.headings, rows: paper.table.evaluated.rows };
   };
 
+  it("prints the stored flex path in both versions of a duct schedule", () => {
+    const m = metric(duct());
+    const segment = m.elements["trunk-s1"];
+    if (segment?.kind !== "run_segment") throw new Error("missing duct");
+    // Two 500 mm legs measured in 3D, with the midpoint 300 mm below the ends.
+    const flex = {
+      ...segment, size: { shape: "round" as const, diameter: 200 },
+      end: { ...segment.start, x: 800 },
+      flex: { path: [{ ...segment.start, x: 400, z: segment.start.z - 300 }] },
+    };
+    const model = { ...m, elements: { ...m.elements, [segment.id]: flex } };
+    expect(evaluateSchedule(model, { category: "duct", columns: [{ field: "length" }] }).rows).toEqual([["1 000 mm"]]);
+    expect(printed(model).rows).toEqual([["1 000 mm"]]);
+  });
+
   it("prints millimetres on a metric model", () => {
     expect(printed(metric(duct()))).toEqual({ headings: ["LENGTH"], rows: [["3 810 mm"]] });
   });
 
   it("still prints feet and inches on an imperial model", () => {
     expect(printed(duct())).toEqual({ headings: ["LENGTH"], rows: [[`12'-6"`]] });
+  });
+});
+
+describe("how steep a roof or ceiling is", () => {
+  it.each([
+    [6 / 12, "6 in 12", "26.6°"],
+    [Math.tan(Math.PI / 6), "6.9 in 12", "30°"],
+    [2 / 12, "2 in 12", "9.5°"],
+    // Under 2 in 12 a slope is a fall, printed as a sloped floor, a drain or a roof that falls to drains prints it.
+    [1.9 / 12, "1.9 in 12", "15.83%"],
+    [0.1666, "2 in 12", "16.66%"],
+    // Choose percent or degrees from the actual rise before rounding for display.
+    [0.16666, "2 in 12", "16.67%"],
+    [0.25 / 12, "0.3 in 12", "2.08%"],
+    [0.02, "0.2 in 12", "2%"],
+    [0, "0 in 12", "0%"],
+  ])("prints a rise of %d as %s, and as %s in a metric model", (rise, imperial, metricText) => {
+    expect(pitchText(rise)).toBe(imperial);
+    expect(pitchText(rise, "metric")).toBe(metricText);
   });
 });

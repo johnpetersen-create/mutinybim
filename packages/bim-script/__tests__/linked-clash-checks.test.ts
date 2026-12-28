@@ -30,6 +30,7 @@ import { serverProtocol } from "@permitzip/bim-sync";
 import {
   checks,
   defineScript,
+  documents,
   equipment,
   evaluateClashReport,
   evaluateSelfClashesOnModel,
@@ -182,6 +183,48 @@ describe("bim-script linked-IFC clash detection", () => {
       kind: "beam",
       storey: null,
     });
+  });
+
+  it("keeps both linked clashes under one decision when two files reuse a GlobalId", async () => {
+    const wall = (modelId: string, x: number, globalId = "shared"): LinkedSurfaceSource => ({
+      modelId, label: modelId, discipline: "structure",
+      elements: [{ globalId, name: modelId, ifcClass: "IfcWallStandardCase", kind: "wall", box: [x, 1300, 0, x + 200, 1700, 3000] }],
+    });
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        const { mm } = units;
+        const duct = routes.along(ctx, {
+          id: "duct", level: "L1", domain: "duct", size: routes.rect(mm(300), mm(250)), height: mm(1800),
+          system: { id: "sa", kind: "supply_air" },
+          points: [0, 3000].map(x => ({ x: mm(x), y: mm(1500) })),
+        }).segment(1);
+        ctx.report("clashes", checks.clashes(ctx, { ids: [duct], scope: "all", involving: true }).map(f => f.id));
+        ctx.report("ledger", checks.findingLedger(ctx, { elementIds: [duct], sources: ["lint_rule"] }).entries);
+        ctx.report("trace", documents.coordinationTrace(ctx, [duct], { clashes: true }).findings);
+      },
+    });
+    const a = wall("East", 850), b = wall("West", 2150);
+    const id = "clash-hard:duct-s1|linked:shared";
+    for (const linkedSources of [[a, b], [b, a], [a, wall("West", 2150, "other")]]) {
+      const slice = sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources });
+      const result = await runScript(script, { slice, values: {}, scriptHash: "linked-trace" });
+      expect(result.kind).toBe("edits");
+      if (result.kind !== "edits") return;
+      const report = Object.fromEntries((result.report ?? []).map(r => [r.label, r.value]));
+      expect(report.trace).toEqual(report.ledger);
+      if (!linkedSources.includes(b)) {
+        expect(report.ledger).toHaveLength(2);
+        continue;
+      }
+      expect(report.clashes).toEqual([id, id]);
+      expect(report.ledger).toEqual([expect.objectContaining({
+        findingId: "lint_rule:" + id, standing: "open", found: true,
+        linkedOccurrences: ["East", "West"].map(modelId => ({
+          linked: [{ modelId, globalId: "shared" }], words: expect.stringContaining(modelId),
+        })),
+      })]);
+    }
   });
 
   it("reviews part and duct overlaps with linked bounds without flagging bearing or small gaps", async () => {
@@ -506,8 +549,33 @@ describe("bim-script linked-IFC clash detection", () => {
       expect(whole).toMatchObject({ include_linked: true, linked_models: 1 });
       expect(whole).not.toHaveProperty("warning");
       const scoped = evaluateClashReport(model, { ...options, level: "L1" }, [], model, SYNTHETIC_LINKED_SOURCES);
-      expect(scoped).toEqual({ ...whole, warning: expect.stringContaining("limited to a level or zone") });
+      expect(scoped).toEqual({ ...whole, filtered_by: ["level"], warning: expect.stringContaining("limited to a level or zone") });
     }
+  });
+
+  it("finds the seam review from matching wall segments", () => {
+    for (const query of ["matching wall segments", "coplanar roofs", "shared seam"]) {
+      expect(searchReference(query, 3).map(hit => hit.name)).toContain("seam-review");
+    }
+  });
+
+  it("warns about a partial host read only when a named rule needs the complete model", () => {
+    const model = baseModel();
+    const warning = expect.stringContaining("limited to a level or zone");
+    const seam = "architecture.continuous_surface_split";
+    const notRun = [{ rule: seam, reason: expect.stringContaining("Read the complete model") }];
+    const report = (options: Parameters<typeof evaluateClashReport>[1]) =>
+      evaluateClashReport(model, { partialModel: true, ...options }, ["L1"], model);
+    for (const scope of ["level", "touched"] as const) {
+      // The host loads the off-area inputs of a level's junctions. That report equals the one from a full read.
+      expect(report({ scope, level: "L1", types: ["junctions"] })).not.toHaveProperty("warning");
+      expect(report({ scope, level: "L1", onlyRules: ["clash-hard"] })).not.toHaveProperty("warning");
+      expect(report({ scope, level: "L1", onlyRules: ["clash-hard", seam] })).toMatchObject({ total: 0, warning, not_run: notRun });
+      const complete = evaluateClashReport(model, { scope, level: "L1", onlyRules: [seam] }, ["L1"], model);
+      expect(complete).not.toHaveProperty("warning");
+      expect(complete).not.toHaveProperty("not_run");
+    }
+    expect(report({ scope: "all", onlyRules: [seam] })).toMatchObject({ total: 0, warning, not_run: notRun });
   });
 
   it("documents linked clash options and discovery topics in reference search and kitDeclarations()", () => {

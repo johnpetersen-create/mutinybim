@@ -7,7 +7,7 @@ import type { ModelStore } from '../model-store'
 import { useChangeKindSlot } from './ChangeKind'
 import type { VersionsState } from './useVersions'
 import { VersionsList } from './VersionsList'
-import { WallRevisionPlayback, type WallRevisionPlaybackProps } from './WallRevisionPlayback'
+import { SavedRevisionPlayback, type SavedRevisionPlaybackProps } from './SavedRevisionPlayback'
 
 export interface VersionsDialogProps {
   readonly onOpenChange: (open: boolean) => void
@@ -20,7 +20,7 @@ export interface VersionsDialogProps {
   readonly onNewBranchFrom: (entry: VersionEntry) => void
   readonly channel: BranchChannel | null
   readonly store: ModelStore
-  readonly playback?: Omit<WallRevisionPlaybackProps, 'entries' | 'modelId' | 'channel'>
+  readonly playback?: Omit<SavedRevisionPlaybackProps, 'entries' | 'modelId' | 'channel'>
 }
 
 /** Building Model › Manage › Versions, with what kind of change each version was. */
@@ -35,7 +35,7 @@ export function VersionsDialog({ onOpenChange, projectId, modelId, state, onRetr
           <DialogDescription>Saved versions and issued sets of this model. Start a branch from one, or say what kind of change it was.</DialogDescription>
         </DialogHeader>
         {playback && modelId && entries ? (
-          <WallRevisionPlayback key={JSON.stringify([modelId, playback.wallId, playback.connected, playback.historySupported])} modelId={modelId} channel={channel} entries={entries} {...playback} />
+          <SavedRevisionPlayback key={JSON.stringify([modelId, playback.wallId, playback.connected, playback.historySupported])} modelId={modelId} channel={channel} entries={entries} {...playback} />
         ) : null}
         <VersionsList state={state} onRetry={onRetry} cantEditReason={cantEditReason} onSaveVersion={onSaveVersion} onNewBranchFrom={onNewBranchFrom} renderExtra={changeKind} />
       </DialogContent>

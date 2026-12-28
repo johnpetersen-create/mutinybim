@@ -22,7 +22,7 @@ export interface NotchedPrismFace {
  * every corner is over that outline or within `MESH_NOTCH_WIDTH_MM` of its edge, and the shell's own volume
  * (origin-shifted for georeferenced coordinates) is within `MESH_NOTCH_VOLUME` of the prism's.
  */
-export function notchedPrismFromFaces(faces: readonly NotchedPrismFace[]): ImportExtrusion | string {
+export function notchedPrismFromFaces(faces: readonly NotchedPrismFace[], volumeFaces: readonly NotchedPrismFace[] = faces): ImportExtrusion | string {
   const all = faces.flatMap((f) => f.loops.flat());
   if (all.length === 0) return "a face that couldn't be read";
   const zMin = Math.min(...all.map((p) => p.z));
@@ -67,7 +67,7 @@ export function notchedPrismFromFaces(faces: readonly NotchedPrismFace[]): Impor
   // The divergence theorem (shifted to the first corner so far-from-origin georeferenced coordinates keep precision).
   const origin = all[0] as ImportPoint;
   const volume = Math.abs(
-    faces.reduce((v, f) => {
+    volumeFaces.reduce((v, f) => {
       const p = f.loops[0]?.[0] as ImportPoint;
       return v + (f.normal.x * (p.x - origin.x) + f.normal.y * (p.y - origin.y) + f.normal.z * (p.z - origin.z)) / 3;
     }, 0),

@@ -54,6 +54,7 @@ export function productOption(base: LibraryEntry, option: ProductOption): Librar
   const key = (manufacturer + "-" + model).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
   return {
     id: base.id.replace(/@\d+$/, "-" + key + "@" + (option.version ?? 1)),
+    ...(base.hosting ? { hosting: base.hosting } : {}),
     definition: {
       ...d, typeName: manufacturer + " " + model, typeParams, typeValues, geometry,
       connectors: option.connectors ?? d.connectors,

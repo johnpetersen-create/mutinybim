@@ -13,8 +13,6 @@ import { Spinner } from '../../ui/spinner'
 import { newId, type SubmitCommand } from './types'
 import { usePictureTarget, type SheetImages } from './use-sheet-images'
 
-// Chart kinds are registered when the Building Model installs its add-ons (`lib/building-model/add-ons.ts`).
-
 const CHART_SIZE: Vec2 = { x: 200, y: 140 }
 const PICTURE_WIDTH = 120
 
@@ -56,7 +54,7 @@ function pictureSize(file: File): Promise<Vec2> {
  */
 export function SheetFigureDialog({ mode, sheet, model, images, canEdit = true, submit, onClose, onPlaced }: { mode: 'chart' | 'picture'; sheet: Sheet; model: ModelState; images: SheetImages; canEdit?: boolean; submit: SubmitCommand; onClose: () => void; onPlaced: (itemId: string) => void }) {
   const stillOpen = usePictureTarget(images, sheet.id, canEdit)
-  const kinds = chartKinds()
+  const kinds = useMemo(() => chartKinds(model), [model])
   const [chart, setChart] = useState(kinds[0]?.id ?? '')
   const [title, setTitle] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -65,7 +63,7 @@ export function SheetFigureDialog({ mode, sheet, model, images, canEdit = true, 
   const preview = useMemo(() => (mode === 'chart' && chart ? evaluateFigure(model, { kind: 'chart', chart }) : null), [mode, chart, model])
   const paper = sheetPaper(sheet)
   const fileProblem = mode === 'picture' && file && !isMime(file.type) ? `${file.name} is not a PNG or JPEG picture; sheets print those two.` : null
-  const blocked = mode === 'chart' ? (chart ? null : 'This MutinyBIM has no charts to place.') : !file ? 'Choose a PNG or JPEG picture first.' : fileProblem
+  const blocked = mode === 'chart' ? (chart ? null : 'None of the add-ons on this model has a chart to place.') : !file ? 'Choose a PNG or JPEG picture first.' : fileProblem
 
   const place = async (e: React.FormEvent) => {
     e.preventDefault()

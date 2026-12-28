@@ -1,15 +1,20 @@
 import {
   DEFAULT_SETTINGS,
+  drawDimension,
   enlargedPlanCommands,
+  modelToPaper,
+  paperToModel,
+  turnedFrame,
   planCommit,
   withUpgradePolicy,
   type Command,
   type DrawingItem,
   type ModelState,
+  type Primitive,
   type Vec2,
   type ViewElement,
 } from '@permitzip/bim-kernel'
-import { buildGraphicsSnapIndex, snapToGraphics } from '../src/editor/views-sheets/annotation-tools'
+import { annotationBox, buildGraphicsSnapIndex, dimensionFromDrag, movedDimension, snapToGraphics } from '../src/editor/views-sheets/annotation-tools'
 import { annotationGrips, gripCommand } from '../src/editor/views-sheets/draft/grips'
 
 let seq = 0
@@ -160,4 +165,81 @@ describe('Revit-style callout grips, live crop sync, and graphics snapping', () 
     expect(faceHit!.label).toBe('wall face')
     expect(toStored(faceHit!.at).y).toBeCloseTo(100, 0)
   })
+})
+
+test('classifies a drag by the plan axes after snapping on a turned view', () => {
+  const frame = turnedFrame({ x: 100, y: 100 }, { min: pt(-2, -2), max: pt(16, 16) }, 48, -30)
+  const a = { at: modelToPaper(frame, { x: 0, y: 0 }), snap: null }
+  const drag = (at: Vec2) => dimensionFromDrag(a, { at: a.at, snap: { at, ref: { elementId: 'grid', anchor: 'end' }, label: 'Grid end' } }, p => paperToModel(frame, p)).dim
+  expect(drag({ x: a.at.x + 2500 / 48, y: a.at.y }).kind).toBe('aligned')
+  expect(drag(modelToPaper(frame, { x: 2500, y: 0 }))).toMatchObject({ kind: 'linear', direction: 'horizontal' })
+  expect(drag(modelToPaper(frame, { x: 0, y: 2500 }))).toMatchObject({ kind: 'linear', direction: 'vertical' })
+})
+
+test.each(['horizontal', 'vertical'] as const)('selects and drags a turned dimension along its printed normal (%s)', direction => {
+  const crop = { min: pt(-2, -2), max: pt(16, 16) }
+  const end = direction === 'horizontal' ? { x: 2500, y: 0 } : { x: 0, y: 2500 }
+  const model = runAll(emptyModel(), [
+    { type: 'create_level', levelId: 'L1', name: 'Level 1', elevationMm: 0 },
+    { type: 'create_view', viewId: 'plan', name: 'Plan', viewType: 'floor_plan', crop, props: { level: 'Level 1', scale: 48, orientation: 'working_angle', workingAngleDeg: 30 } },
+    { type: 'add_drawing_item', itemId: 'dim', ownerId: 'plan', shape: 'dimension', points: [pt(0, 0), end], dim: { kind: 'linear', direction, offsetMm: 8 } },
+  ])
+  const { plan, dim } = model.elements
+  if (plan?.kind !== 'view' || dim?.kind !== 'drawing_item') throw new Error('Missing plan dimension')
+  const frame = turnedFrame({ x: 100, y: 100 }, crop, 48, -30)
+  const project = (p: Vec2) => modelToPaper(frame, p)
+  const prims: Primitive[] = []
+  drawDimension({ model, view: plan, toPaper: project, scale: 48, prims }, dim)
+  const line = prims.find(p => p.kind === 'line' && Math.abs(Math.hypot(p.a.x - p.b.x, p.a.y - p.b.y) * 48 - 2500) < 0.01)
+  const grip = annotationGrips(model, plan, dim, project).find(g => g.kind === 'dim-offset')
+  const box = annotationBox(model, plan, dim, project)
+  if (line?.kind !== 'line' || !grip || !box) throw new Error('Missing line, offset handle or click target')
+  expect(grip.at.x).toBeCloseTo((line.a.x + line.b.x) / 2)
+  expect(grip.at.y).toBeCloseTo((line.a.y + line.b.y) / 2)
+  for (const p of [line.a, line.b]) {
+    expect(p.x).toBeGreaterThanOrEqual(box.x)
+    expect(p.x).toBeLessThanOrEqual(box.x + box.w)
+    expect(p.y).toBeGreaterThanOrEqual(box.y)
+    expect(p.y).toBeLessThanOrEqual(box.y + box.h)
+  }
+  const normal = direction === 'horizontal' ? { x: -0.5, y: Math.sqrt(3) / 2 } : { x: -Math.sqrt(3) / 2, y: -0.5 }
+  const to = { x: grip.at.x + 4 * normal.x, y: grip.at.y + 4 * normal.y }
+  expect(movedDimension(model, plan, dim, project, grip.at, to)?.offsetMm).toBe(12)
+  const cmd = gripCommand({ model, view: plan, item: dim, grip, to, snap: null, toPaper: project, toStored: p => paperToModel(frame, p) })
+  expect(cmd).toMatchObject({ type: 'update_drawing_item', dim: { offsetMm: 12 } })
+})
+
+test('a wide label clears a short sloping dimension without rising past its high end', () => {
+  const model = runAll(emptyModel(), [
+    { type: 'create_view', viewId: 's', name: 'Detail', viewType: 'detail' },
+    { type: 'add_drawing_item', itemId: 'dim', ownerId: 's', shape: 'dimension', points: [{ x: 40, y: 50 }, { x: 44, y: 43 }], dim: { kind: 'aligned', offsetMm: 0, textOverride: 'MINIMUM CLEAR' } },
+  ])
+  const { dim: item, s: view } = model.elements
+  if (item?.kind !== 'drawing_item' || view?.kind !== 'view') throw new Error('Missing dimension')
+  const prims: Primitive[] = []
+  drawDimension({ model, view, scale: 1, toPaper: p => p, prims }, item)
+  const label = prims.find(p => p.kind === 'text')
+  expect(label?.at.y).toBeCloseTo(43 - 1.2)
+})
+
+test.each([
+  { kind: 'radial', points: [{ x: 90, y: 50 }, { x: 40, y: 50 }], offsetMm: 0 },
+  { kind: 'diameter', points: [{ x: 90, y: 50 }, { x: 40, y: 50 }], offsetMm: 0 },
+  { kind: 'aligned', points: [{ x: 40, y: 50 }, { x: 48, y: 30 }], offsetMm: 0 },
+  { kind: 'angular', points: [{ x: 90, y: 50 }, { x: 82, y: 44 }, { x: 82, y: 56 }], offsetMm: 12 },
+  { kind: 'arc_length', points: [{ x: 90, y: 50 }, { x: 50, y: 20 }, { x: 50, y: 80 }], offsetMm: 0 },
+] as const)('the selection target contains the printed $kind label', ({ kind, points, offsetMm }) => {
+  const model = runAll(emptyModel(), [
+    { type: 'create_view', viewId: 's', name: 'Detail', viewType: 'detail' },
+    { type: 'add_drawing_item', itemId: 'dim', ownerId: 's', shape: 'dimension', points: [...points], dim: { kind, offsetMm, textOverride: 'MINIMUM CLEAR', style: { textSizeMm: 4 } } },
+  ])
+  const { dim: item, s: view } = model.elements
+  if (item?.kind !== 'drawing_item' || view?.kind !== 'view') throw new Error('Missing dimension')
+  const [label] = drawDimension({ model, view, scale: 1, toPaper: p => p, prims: [] }, item)
+  const box = annotationBox(model, view, item, p => p)
+  if (!label || !box) throw new Error('Missing dimension label or selection target')
+  expect(box.x).toBeLessThanOrEqual(label.min.x)
+  expect(box.y).toBeLessThanOrEqual(label.min.y)
+  expect(box.x + box.w).toBeGreaterThanOrEqual(label.max.x - 1e-6)
+  expect(box.y + box.h).toBeGreaterThanOrEqual(label.max.y - 1e-6)
 })

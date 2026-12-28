@@ -81,9 +81,9 @@ export function resolveRulePeriods(rule: OperatingScheduleRule): readonly Schedu
   if (rule.periods && rule.periods.length > 0) return rule.periods;
   if (rule.hourly && rule.hourly.length === 24) {
     const out: SchedulePeriod[] = [];
-    for (let h = 0; h < 24; h += 1) {
-      const val = rule.hourly[h]!;
-      if (out.length > 0 && out[out.length - 1]!.value === val) {
+    for (const [h, val] of rule.hourly.entries()) {
+      const last = out.at(-1);
+      if (last && last.value === val) {
         out[out.length - 1] = { untilHour: h + 1, untilMinute: 0, value: val };
       } else {
         out.push({ untilHour: h + 1, untilMinute: 0, value: val });
@@ -163,7 +163,8 @@ export function evaluateOperatingSchedule(
       return p.value;
     }
   }
-  return periods[periods.length - 1]!.value;
+  const last = periods.at(-1);
+  return last ? last.value : null;
 }
 
 /** Validates an `OperatingSchedule` for missing periods, non-monotonic times, and value bounds. */

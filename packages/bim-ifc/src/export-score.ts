@@ -124,6 +124,67 @@ export function representedRoofAssemblies(step: StepFile): ReadonlySet<number> {
   return complete;
 }
 
+/**
+ * The exporter places flights relative to the stair and draws all treads
+ * once in the parent's Body. Confirm each stated tread against a distinct
+ * solid in that body. A parent id or an overall bounding box isn't evidence.
+ */
+export function representedStairFlights(step: StepFile): ReadonlySet<number> {
+  const geo = new GeometryReader(step, 1);
+  const seen = new Set<number>();
+  const hosts = new Map<number, ReadEntity>();
+  for (const rel of step.entities.values()) {
+    if (rel.type !== "IFCRELAGGREGATES") continue;
+    const owner = geo.entity(rel.args[4]);
+    for (const id of refIds(rel.args[5])) {
+      if (!seen.has(id) && owner?.type === "IFCSTAIR" && step.entities.get(id)?.type === "IFCSTAIRFLIGHT") hosts.set(id, owner);
+      else hosts.delete(id);
+      seen.add(id);
+    }
+  }
+  const complete = new Set<number>();
+  const bodies = new Map<number, ReturnType<GeometryReader["readShape"]>>();
+  for (const [id, owner] of hosts) {
+    const flight = step.entities.get(id);
+    if (!flight || flight.args[6]?.kind !== "null") continue;
+    const place = geo.entity(flight.args[5]);
+    if (!place || geo.entity(place.args[0]) !== geo.entity(owner.args[5]) || !geo.readsLocalPlacement(flight.args[5]) || !geo.readsLocalPlacement(owner.args[5])) continue;
+    const count = flight.args[9];
+    const risers = flight.args[8];
+    const height = flight.args[10];
+    const depth = flight.args[11];
+    if (count?.kind !== "number" || !Number.isInteger(count.value) || count.value < 1 || risers?.kind !== "number" || risers.value !== count.value + 1 ||
+      height?.kind !== "number" || !(height.value > 0) || depth?.kind !== "number" || !(depth.value > 0)) continue;
+    let body = bodies.get(owner.id);
+    if (!body) {
+      body = geo.readShape(owner.args[6], geo.placement(owner.args[5]));
+      bodies.set(owner.id, body);
+    }
+    if (body.unread || body.extrusions.length < count.value) continue;
+    const { o, x, y } = geo.placement(flight.args[5]);
+    const found = new Set<number>();
+    for (const { base, along, holes } of body.extrusions) {
+      if (holes?.length || along.z <= 0 || along.x !== 0 || along.y !== 0) continue;
+      // STEP polylines repeat the first point to close the loop.
+      if (base.length !== 4 && !(base.length === 5 && base[0]?.x === base[4]?.x && base[0]?.y === base[4]?.y && base[0]?.z === base[4]?.z)) continue;
+      const points = base.map(p => ({
+        run: (p.x - o.x) * x.x + (p.y - o.y) * x.y,
+        side: (p.x - o.x) * y.x + (p.y - o.y) * y.y,
+        top: p.z + along.z - o.z,
+      }));
+      const n = Math.round(Math.min(...points.map(p => p.run)) / depth.value);
+      if (n < 0 || n >= count.value) continue;
+      const half = Math.abs(points[0]?.side ?? 0);
+      // STEP writes lengths and directions to finite precision. Coordinates here are mm.
+      const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.01;
+      if (half > 0.01 && [n, n + 1].every(i => [-half, half].every(side => points.some(p =>
+        near(p.run, i * depth.value) && near(p.side, side) && near(p.top, (n + 1) * height.value))))) found.add(n);
+    }
+    if (found.size === count.value) complete.add(id);
+  }
+  return complete;
+}
+
 function activeCountsByKind(model: ModelState): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const el of Object.values(model.elements)) {
@@ -236,6 +297,7 @@ export function scoreIfcExport(model: ModelState, opts: ScoreIfcExportOptions): 
   const warnings = warningsBySource(exported.report);
   const hostByCovering = coveringHosts(step, guidToElementId);
   const roofBodies = representedRoofAssemblies(step);
+  const stairBodies = representedStairFlights(step);
   const findings: IfcScoreFinding[] = [];
   const bodilessSilentByEntity: Record<string, number> = {};
   let bodilessSilent = 0;
@@ -266,7 +328,7 @@ export function scoreIfcExport(model: ModelState, opts: ScoreIfcExportOptions): 
       });
     }
 
-    if (e.args[6]?.kind !== "ref" && !roofBodies.has(e.id)) {
+    if (e.args[6]?.kind !== "ref" && !roofBodies.has(e.id) && !stairBodies.has(e.id)) {
       const warned = elementId !== undefined && (insulation
         ? (srcEl?.kind === "run_segment" && warnings.runInsulation.has(elementId)) ||
           (srcEl?.kind === "run_fitting" && warnings.fittingInsulation)

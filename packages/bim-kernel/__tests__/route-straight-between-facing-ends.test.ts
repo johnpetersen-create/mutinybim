@@ -12,7 +12,7 @@
  * gap too short for the shortest straight piece or for the reducer's length.
  * An end that is off to the side in plan still takes the elbow path.
  */
-import { DEFAULT_SETTINGS, executeCommand, validateModel, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type RunFitting, type RunSegment, type RunSize } from "../src";
+import { DEFAULT_SETTINGS, executeCommand, sliceModel, validateModel, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type RunFitting, type RunSegment, type RunSize } from "../src";
 
 const IN = 25.4;
 const FT = 304.8;
@@ -83,6 +83,30 @@ describe("a run straight between two vertical ends that face each other", () => 
     expect(s.links).toEqual({ start: { elementId: "riser-s1", port: "end" }, end: { elementId: "aav-1", port: "vent_in" } });
     expect((m.elements["riser-s1"] as RunSegment).links.end).toEqual({ elementId: "v-s1", port: "start" });
     expect(validateModel(m)).toEqual([]);
+  });
+
+  it("checks the return link on a visible run even when the valve type is upstairs", () => {
+    const m = commit(riserAndValve(1.5, TOP + 4 * IN), upIntoValve());
+    const valve = m.elements["aav-1"], type = m.elements["pt-valve"], segment = m.elements["v-s1"];
+    if (valve?.kind !== "part" || type?.kind !== "part_type" || segment?.kind !== "run_segment") throw new Error("Missing vent assembly");
+    const complete: ModelState = { ...m, elements: { ...m.elements,
+      [valve.id]: { ...valve, provenance: { source: "import" } },
+      [type.id]: { ...type, partition: { level: "Level 2", zone: "West", discipline: "architecture" } },
+    } };
+    const slice = sliceModel(complete, { areas: [{ level: "Level 1" }] });
+    expect(slice.elements[type.id]).toBeUndefined();
+    expect(slice.elements[valve.id]).toBeDefined();
+    expect(slice.elements[segment.id]).toBeDefined();
+    expect(validateModel(slice, "visible-slice")).toEqual([]);
+    const links = { ...segment.links };
+    delete links.end;
+    const broken = (model: ModelState): ModelState => ({ ...model, elements: { ...model.elements, [segment.id]: { ...segment, links } } });
+    const disconnected = expect.objectContaining({ code: "disconnected", elementIds: [valve.id, segment.id] });
+    expect(validateModel(broken(complete))).toEqual([disconnected]);
+    expect(validateModel(broken(slice), "visible-slice")).toEqual([disconnected]);
+    const elements = { ...slice.elements };
+    delete elements[segment.id];
+    expect(validateModel({ ...slice, elements }, "visible-slice")).toEqual([]);
   });
 
   it("goes through a reducer when the riser is larger than the run (2 in. to 1½ in.)", () => {

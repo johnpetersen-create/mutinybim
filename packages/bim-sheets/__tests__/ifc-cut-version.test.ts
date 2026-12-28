@@ -28,6 +28,8 @@ const GOLDEN: Record<number, string> = {
   4: "7986d273d69ec2ad",
   // 5: preserve wall cut segments by GlobalId.
   5: "01dd6eea124648d7",
+  // 6: a section that looks to the right draws from its right end. This fixture looks left, so it cuts the same.
+  6: "01dd6eea124648d7",
 };
 
 describe("IFC cut version", () => {

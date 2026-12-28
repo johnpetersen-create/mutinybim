@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { setPriority } from "node:os";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { ensureFirstPartyAddOns } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
-import { buildCategoryRegistry, builtinCategoryRegistry, builtinRegistry, elementsFromRows, meshFileBodies, type BimElement, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ObjectClass, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { buildCategoryRegistry, builtinCategoryRegistry, builtinRegistry, elementsFromRows, meshFileBodies, meshFileDigestsOf, type BimElement, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ObjectClass, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
+import { mergeProposalChecksAsync, type MergeProposalChecks, type ProposalCheckInput } from "@permitzip/bim-lint";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
 import type { RenderedSheetPdf, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import type { ScriptRenderedImage } from "../host";
@@ -37,9 +38,19 @@ export type RenderTask =
   | { readonly viewPdf: ViewPdfDrawing; readonly classes?: readonly ObjectClass[] }
   | { readonly sheetPdf: SheetPdfDrawing; readonly classes?: readonly ObjectClass[] }
   | { readonly drawingSet: SetDrawing }
-  | { readonly digests: SheetDigestsDrawing };
+  | { readonly digests: SheetDigestsDrawing }
+  /** The automated checks of a merge proposal: nothing is drawn for a reader, but every changed sheet is laid out. */
+  | { readonly checks: ProposalCheckInput };
 
-/** Server to renderer. A model comes as `job`, any number of pieces, then `draw`. */
+/** A model as a server keeps it on disk. */
+export interface SavedModelFile {
+  /** A JSON file, replaced whole and never written in place. */
+  readonly file: string;
+  /** The keys that lead to the model in it. A file without the first of them is the model itself. */
+  readonly inside: readonly string[];
+}
+
+/** Server to renderer. A model comes as `job`, any number of pieces, then `draw`; or as `saved`, then `draw` once `meshFiles` is answered. */
 export type ViewRenderInput =
   | {
       readonly job: {
@@ -54,6 +65,7 @@ export type ViewRenderInput =
         readonly loadsPictures: boolean;
       };
     }
+  | { readonly saved: SavedModelFile; readonly task: RenderTask }
   | { readonly elements: readonly BimElement[] }
   | { readonly linkedElements: readonly LinkedSurfaceElement[]; readonly source: number }
   /** A mesh file the model names and the server has loaded: it lives beside the model, not in it. */
@@ -74,8 +86,11 @@ export type ViewRenderAnswer =
   | { readonly drawnSet: DrawnSet; readonly index: number }
   | { readonly sheetFile: RenderedSheetPdf; readonly index: number }
   | { readonly digests: readonly SheetDigest[]; readonly index: number }
+  | { readonly checks: MergeProposalChecks; readonly index: number }
   /** A picture placed on a sheet, by its file id: only the server may read it, as its caller. */
   | { readonly picture: number; readonly fileId: string }
+  /** The mesh files a `saved` model names: the server sends those it has loaded, then `draw`. */
+  | { readonly modelId: string; readonly meshFiles: readonly string[] }
   /** This part was refused, or there is nothing of that id to draw (no words). */
   | { readonly index: number; readonly refused?: string }
   | { readonly done: true }
@@ -95,7 +110,6 @@ try {
 }
 
 ensureFirstPartyAddOns();
-ensureBimChartKinds();
 await installLocalOptInAddOns();
 
 let job: Extract<ViewRenderInput, { job: unknown }>["job"] | undefined;
@@ -124,6 +138,22 @@ function categoriesOf(classes: readonly ObjectClass[] | undefined): CategoryRegi
   return buildCategoryRegistry({ classes: layered.build() });
 }
 
+/** Reads a saved model as `job` and its pieces would have brought it. */
+async function open({ file, inside }: SavedModelFile, task: RenderTask): Promise<void> {
+  const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+  const [first] = inside;
+  let found = parsed;
+  if (first !== undefined && isRecord(parsed) && first in parsed) for (const key of inside) found = isRecord(found) ? found[key] : undefined;
+  if (!isModel(found)) throw new Error("The saved file is not a model.");
+  const { elements, ...model } = found;
+  job = { model, keys: Object.keys(found), task, linked: [], addOns: [], loadsPictures: false };
+  rows = Object.values(elements);
+  await answer({ modelId: model.modelId, meshFiles: meshFileDigestsOf(elements) });
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
+const isModel = (value: unknown): value is ModelState => isRecord(value) && typeof value.modelId === "string" && typeof value.revision === "number" && isRecord(value.elements);
+
 async function draw(): Promise<void> {
   if (!job) return;
   const { task, addOns, keys } = job;
@@ -138,7 +168,19 @@ async function draw(): Promise<void> {
   const here = new Set(modelStatePackSet(model)?.packs.map((p) => `${p.manifest.id}@${p.manifest.version}`));
   const missing = addOns.filter((id) => !here.has(id));
   if (missing.length > 0) return answer({ failed: `This model draws with add-ons the view renderer doesn't have (${missing.join(", ")}). List them in MUTINYBIM_OPT_IN_ADDONS and restart the server.` });
-  await solidEngineFor(model);
+  const noSolids = await solidEngineFor(model);
+  if ("checks" in task) {
+    // A picture without an add-on or the solids is still worth seeing. A check without them would miss findings.
+    const extra = [...here].filter((id) => !addOns.includes(id));
+    if (extra.length > 0) return answer({ failed: `This model is checked with add-ons the server doesn't use for it (${extra.join(", ")}).` });
+    if (noSolids) return answer({ failed: "The solid geometry engine didn't load, so modeled parts couldn't be checked." });
+    const { changedIds, ...options } = task.checks;
+    // In steps, so this process hears at the next one that the server has gone. An error's own words can name parts of the model, and the server logs why checks stopped.
+    const checks = await mergeProposalChecksAsync(model, changedIds, options).catch(() => null);
+    if (!checks) return answer({ failed: "The checks stopped on an error." });
+    await answer({ checks, index: 0 });
+    return answer({ done: true });
+  }
   if ("pictures" in task) {
     for (const [index, request] of task.pictures.entries()) {
       try {
@@ -184,13 +226,16 @@ process.on("message", (message: ViewRenderInput) => {
     rows = [];
     linked = message.job.linked.map(() => []);
     meshFileBodies.clear();
+  } else if ("saved" in message) {
+    meshFileBodies.clear();
+    open(message.saved, message.task).catch((err: unknown) => answer({ failed: words(err) }));
   } else if ("elements" in message) {
     for (const el of message.elements) rows.push(el);
   } else if ("linkedElements" in message) {
     for (const el of message.linkedElements) linked[message.source]?.push(el);
   } else if ("meshFile" in message) {
     // One it can't read is drawn as any other that isn't loaded: the part says so.
-    const why = meshFileBodies.add(message.digest, message.meshFile);
+    const why = job ? meshFileBodies.add(job.model.modelId, message.digest, message.meshFile) : "no drawing was asked for";
     if (why) console.error(`[bim-mcp] the view renderer can't read mesh file ${message.digest}: ${why}`);
   } else if ("picture" in message) {
     const waiting = pictures.get(message.picture);

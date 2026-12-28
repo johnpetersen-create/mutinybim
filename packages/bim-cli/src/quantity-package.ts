@@ -5,9 +5,10 @@ import {
 } from "@permitzip/bim-kernel";
 import { installedFirstPartyPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { modelPrintOptions, renderSheetPdf } from "@permitzip/bim-sheets";
+import { PlainError } from "./options";
 import { artifactZip, staticWorkbook } from "./workbook";
 
-export class QuantityPackageError extends Error {}
+export class QuantityPackageError extends PlainError {}
 
 const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const asJson = (data: unknown) => new TextEncoder().encode(canonicalJson(data) + "\n");
@@ -91,7 +92,7 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
       !def.columns.some((column) => column.kind === "field" && column.path.startsWith("qto.") && column.total)) {
     throw new QuantityPackageError("The selected view must be a native class list takeoff with a totalled quantity column and no linked models.");
   }
-  const paper = scheduleV2Paper(model, def);
+  const paper = scheduleV2Paper(model, def, undefined, { phase: view.props });
   if (paper.kind !== "list") throw new QuantityPackageError("The selected schedule is not a printable list.");
   const table = paper.table.evaluated;
   const members = new Set(table.elementIds.flatMap((ids, i) => (table.rowStyles?.[i] ?? "item") === "item" ? ids : []));
@@ -132,7 +133,7 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
     excludes: ["Non-model reference measurements", "Procurement-only entries and pricing", "Native measurements outside the selected schedule"],
     drawingScope: "Whole selected sheet, including any other placed views. Workbook scope is not a drawing visibility filter.",
   };
-  const scene = buildSheetSceneFor(model, sheet.id, { projectName: model.modelId, projectNumber: "", firmName: "" });
+  const scene = buildSheetSceneFor(model, sheet.id, { projectName: "" });
   // A picture kept in the model prints from its own bytes; any other needs its host.
   if (scene.images?.some((im) => !im.uri?.startsWith("data:"))) throw new QuantityPackageError("The sheet needs host-supplied image bytes. Print on that host instead of exporting an incomplete drawing.");
   return { identity, scope, lines, table, scene, sheet, view, print: modelPrintOptions(model) };

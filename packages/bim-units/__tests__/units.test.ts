@@ -13,6 +13,7 @@ import {
   KINDS,
   measure,
   measureIn,
+  numberIn,
   parseQuantity,
   PROFILE_METRIC_MM,
   PROFILE_US_DECIMAL_FEET,
@@ -42,6 +43,12 @@ function refusal(fn: () => unknown): UnitError {
 const ft = (v: number) => qty("length", v, "ft");
 
 describe("registry", () => {
+  it("converts linear stiffness separately from force and distributed load", () => {
+    expect(convert(1, "lbf/in", "N/mm")).toBeCloseTo(4.4482216152605 / 25.4, 10);
+    expect(refusal(() => convert(1, "lbf/in", "lbf")).code).toBe("dimension_mismatch");
+    expect(refusal(() => convert(1, "lbf/in", "plf")).code).toBe("kind_mismatch");
+  });
+
   it("defines every kind and unit code", () => {
     for (const k of KIND_IDS) expect(KINDS[k]?.id).toBe(k);
     for (const u of UNIT_CODES) expect(UNITS[u]?.code).toBe(u);
@@ -212,6 +219,23 @@ describe("parsing", () => {
     }
     expect(() => parseQuantity("1 219 mm", "length", PROFILE_US_FEET_INCHES)).toThrow(UnitError);
     expect(() => parseQuantity(`1,25'-6"`, "length", PROFILE_US_FEET_INCHES)).toThrow(UnitError);
+  });
+
+  it("reads a decimal comma where the profile doesn't group with commas", () => {
+    for (const [text, mm] of [["12,5", 12.5], ["-12,5 mm", -12.5], ["0,250 m", 250], ["1 250,5", 1250.5], ["2,75 m", 2750]] as const) {
+      expect(to(parseQuantity(text, "length", PROFILE_METRIC_MM), "mm")).toBeCloseTo(mm, 9);
+    }
+    expect(to(parseQuantity("4,57 kW", "power_real", PROFILE_METRIC_MM), "kW")).toBeCloseTo(4.57, 9);
+    // Three digits after the comma stay the thousands they were, and feet and inches keep their own rules.
+    expect(to(parseQuantity("1,250", "length", PROFILE_METRIC_MM), "mm")).toBeCloseTo(1250, 9);
+    expect(to(parseQuantity("1,250.5", "length", PROFILE_METRIC_MM), "mm")).toBeCloseTo(1250.5, 9);
+    for (const text of ["12,5,5", "1.250,5", `1,25'-6"`]) expect(() => parseQuantity(text, "length", PROFILE_METRIC_MM)).toThrow(UnitError);
+    expect(() => parseQuantity("12,5", "length", PROFILE_US_FEET_INCHES)).toThrow(UnitError);
+  });
+
+  it("finds the first number in a cell, with either decimal mark", () => {
+    const read = { "1,320 W": 1320, "4,57 kW": 4.57, "0,750": 0.75, "12,5": 12.5, "1,234,567": 1234567, "1,320.5": 1320.5, "-3,5": -3.5, "TBD": null };
+    for (const [text, n] of Object.entries(read)) expect(numberIn(text)).toBe(n);
   });
 
   it("reads station 12+50.00 as 1,250 ft", () => {

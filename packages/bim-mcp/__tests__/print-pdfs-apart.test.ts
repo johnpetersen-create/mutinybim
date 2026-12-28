@@ -213,6 +213,7 @@ describe("limits, with a stand-in for the renderer", () => {
     await until(() => renderers.stats().waiting === 1);
     queued.abort();
     await expect(second).rejects.toThrow("nobody was waiting");
+    await until(() => children.length === 1);
     printing.abort();
     await expect(first).rejects.toThrow("nobody was waiting");
     await gone(children[0]!);
@@ -421,7 +422,8 @@ describe("the renderer itself", () => {
     const here = await run({});
     const apart = await run({ pdfPrinter });
     expect(here.files).toHaveLength(3);
-    expect(here.files[0]!.metadata).toMatchObject({ counts: { linkedPlans: 1 } });
+    // The fixture supplies a linked background to both M-101 plans, Level 1 and the VAV detail.
+    expect(here.files[0]!.metadata).toMatchObject({ counts: { linkedPlans: 2 } });
     expect(apart.files).toEqual(here.files);
     expect(apart.rows).toEqual(here.rows);
     for (const [i, bytes] of here.bytes.entries()) expect(apart.bytes[i]!.equals(bytes)).toBe(true);

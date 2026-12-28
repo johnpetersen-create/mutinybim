@@ -52,6 +52,22 @@ describe("ScheduleBuilder", () => {
     expect(within(within(sheet).getByRole("list", { name: "Columns in this schedule" })).getByText("{own.mbh} * 1000")).toBeInTheDocument();
   });
 
+  it("saves where a column's text sits, and stores nothing when it is centered", () => {
+    const { sheet, onSave } = openBuilder();
+    pickWaterHeaters(sheet);
+    for (const field of ["Add Gas input", "Add Serves load"]) fireEvent.click(within(sheet).getByRole("button", { name: field }));
+    const [first, second] = within(sheet).getAllByRole("combobox", { name: /^Text of .* on paper$/ });
+    if (!first || !second) throw new Error("no alignment controls");
+    fireEvent.change(first, { target: { value: "left" } });
+    fireEvent.change(second, { target: { value: "right" } });
+    fireEvent.change(second, { target: { value: "center" } });
+    fireEvent.change(within(sheet).getByRole("textbox", { name: /name/i }), { target: { value: "Heaters" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Save schedule" }));
+    const saved = onSave.mock.calls[0]?.[0] as { readonly columns: readonly { readonly align?: string }[] };
+    expect(saved.columns[0]?.align).toBe("left");
+    expect("align" in (saved.columns[1] ?? { align: "" })).toBe(false);
+  });
+
   it("refuses a total on served loads with the reason, and allows it on the heater's own input", () => {
     const { sheet } = openBuilder();
     pickWaterHeaters(sheet);

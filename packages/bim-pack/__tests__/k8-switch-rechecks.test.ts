@@ -115,6 +115,22 @@ describe("k8-switch-rechecks", () => {
     expect(off.open.map((i) => i.message)).toEqual(before.map((i) => i.message));
   });
 
+  it("a merge that turns the add-on on with other work leaves its issues open, for old and new pipes, and the next edit reports them", () => {
+    const head = sampleMarketModel("k8-merge");
+    const on = commit(commit(head, switchCheck(true)), newLevel(4));
+    const small = Object.values(head.elements).find((el) => el.kind === "run_segment" && ours(fullOf(on)).some((i) => i.elementIds.includes(el.id)));
+    if (small?.kind !== "run_segment") throw new Error("no small pipe");
+    // The branch changed a small pipe before it turned the check on, so the pipe is one of the landing's own records.
+    const note = commit(head, { type: "set_element_values", elementIds: [small.id], values: { zz_note: "kept" } });
+    const writes = [...["setup-addon:" + CHECK_ADDON_ID, "lvl-k8-4"].map((id) => on.elements[id]), note.elements[small.id]].flatMap((record) => (record ? [{ elementId: record.id, record }] : []));
+    expect(writes).toHaveLength(3);
+    const d = withUpgradePolicy(() => true, () => planCommit(head, [], { idempotencyKey: "k8-merge-landing", baseRevision: head.revision, actor: { id: "avery", name: "Avery", kind: "human" }, command: { type: "merge_branch_part", branchModelId: "k8-merge~b", discipline: "architecture", label: "Merge" } }, NOW, [], { mergeLanding: { writes, add: [], remove: [] } }));
+    if (!d.ok) throw new Error(d.error.message);
+    expect(ours(fullOf(d.model)).length).toBeGreaterThan(0);
+    expect(JSON.stringify(issuesOf(d.model))).toBe(JSON.stringify(fullOf(d.model)));
+    expect(ours(edit(d.model, newLevel(5)).open)).toEqual(ours(fullOf(d.model)));
+  });
+
   it("an edit chained on an uncommitted switch (a preview) re-checks too, and the head's facts are left alone", () => {
     const head = sampleMarketModel("k8-preview");
     expect(issuesOf(head)).toHaveLength(0);

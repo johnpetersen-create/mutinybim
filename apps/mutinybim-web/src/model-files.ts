@@ -228,6 +228,8 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
   "application/pdf": "pdf",
   "application/json": "json",
   "image/png": "png",
+  "image/vnd.dwg": "dwg",
+  "image/vnd.dxf": "dxf",
   "model/gltf-binary": "glb",
   "model/obj": "obj",
   "model/stl": "stl",

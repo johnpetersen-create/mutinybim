@@ -66,6 +66,8 @@ export interface ServiceLineStyle {
 }
 
 export interface ServiceDef {
+  /** Straight pipe reaches may follow a surveyed bearing. Elbow angles still apply. */
+  readonly arbitraryPipeHeadings?: boolean;
   readonly id: ServiceId;
   /** What a person reads in pickers and schedules ("Grease waste"). */
   readonly label: string;

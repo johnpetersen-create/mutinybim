@@ -19,6 +19,7 @@ import {
   evaluatePerformanceCurve1D,
   evaluatePerformanceCurve2D,
   executeCommand,
+  gridToPerformanceCurve,
   hourlyScheduleMeans,
   isLockableCategory,
   nearestLockableCategory,
@@ -37,6 +38,7 @@ import {
   partTypeProtocolFeatures,
   performanceCurveIssues,
   performanceCurveSchema,
+  performanceCurveToGrid,
   resolveRulePeriods,
   withUpgradePolicy,
   type ModelState,
@@ -141,6 +143,37 @@ describe("kernel PerformanceCurve primitives (#308)", () => {
     // Extrapolating below 0 with first segment slope (-10 / 50 = -0.2): 60 + (-10) * (-0.2) = 62
     expect(evaluatePerformanceCurve(extrapCurve, -10)).toBeCloseTo(62, 6);
     expect(evaluatePerformanceCurve1D(extrapCurve, Number.NaN)).toBeNull();
+  });
+
+  it("curves a cubic table by hand-worked tangents at its ends, inside and at a step", () => {
+    const at = (points: { x: number; y: number }[], x: number) =>
+      evaluatePerformanceCurve1D({ kind: "table_lookup", independentVar: "x", dependentVar: "y", interpolation: "cubic", points }, x);
+    const bend = [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 3, y: 5 }];
+    // Slopes 1 and 2: the end tangents are 1 and 2, the middle one (5 + 4) / (5 / 1 + 4 / 2) = 9 / 7.
+    expect(at(bend, 0.5)).toBeCloseTo(0.5 + (1 - 9 / 7) / 8, 12);
+    expect(at(bend, 2)).toBeCloseTo(3 + (2 * (9 / 7 - 2)) / 8, 12);
+    // A repeated x is a step, and the curve is level on both sides of it.
+    const step = [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 1, y: 3 }, { x: 2, y: 4 }];
+    expect(at(step, 1)).toBe(3);
+    expect(at(step, 0.5)).toBeCloseTo(0.5 + 1 / 8, 12);
+    expect(at(step, 1.5)).toBeCloseTo(3.5 - 1 / 8, 12);
+  });
+
+  it("takes polynomial coefficients back from a grid, and refuses the wrong number of them", () => {
+    const shared = { dependentVar: "z", minX: 0 };
+    const curves: PerformanceCurve[] = [
+      { ...shared, kind: "quadratic", independentVar: "x", coefficients: [1, 2, 3] },
+      { ...shared, kind: "cubic", independentVar: "x", coefficients: [1, 2, 3, 4] },
+      { ...shared, kind: "biquadratic", independentVars: ["x", "y"], coefficients: [1, 2, 3, 4, 5, 6] },
+    ];
+    for (const curve of curves) {
+      const grid = performanceCurveToGrid(curve);
+      expect(gridToPerformanceCurve(grid)).toEqual({ ok: true, curve });
+      if (!("coefficients" in grid)) throw new Error("expected coefficients");
+      for (const coefficients of [grid.coefficients.slice(1), [...grid.coefficients, 7]]) {
+        expect(gridToPerformanceCurve({ ...grid, coefficients })).toMatchObject({ ok: false, issues: [expect.stringMatching(/requires exactly/)] });
+      }
+    }
   });
 
   it("evaluates 1D table_lookup with Fritsch-Carlson monotone cubic interpolation", () => {

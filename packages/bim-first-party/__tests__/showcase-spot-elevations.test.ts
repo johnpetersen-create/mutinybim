@@ -44,4 +44,8 @@ describe("Showcase spot-elevation tie-in surface", () => {
     expect(svg).toContain("The west lawn tie-in TIN is built from");
     for (const code of ["ME ", "FG ", "TC "]) expect(svg).toMatch(new RegExp(`>${code}-?\\d+\\.\\d\\d'<`));
   });
+
+  it("prints Level 2's height at the base of the east parapet on A-102", () => {
+    expect(sceneToSvg(buildSheetSceneFor(model, "sheet-a102", { projectName: "Showcase" })).replace(/\u00a0/g, " ")).toMatch(/EL\. \+12'-0(&quot;|")/);
+  });
 });

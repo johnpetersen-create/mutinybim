@@ -4,6 +4,8 @@
  *   node --import tsx apps/mutinybim-web/src/server.ts      # http://127.0.0.1:3100
  */
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
+import { OfferedFigures } from "@permitzip/bim-script/offered-figures";
+import { offeredLists, openFigureStore } from "./offered-figures";
 import { createLocalWebStorage } from "./web-storage";
 import { createApp } from "./app";
 import { startWebApp } from "./host-adapter";
@@ -50,25 +52,29 @@ async function hostedStorage() {
   return { uploads, library, catalog: postgresLibrary(db) };
 }
 const hosted = await hostedStorage();
+// Says in the log when the database isn't ready for imported shapes. The app starts either way.
+void hosted?.uploads.contentReady().catch((err: unknown) => console.error("[mutinybim-web] couldn't check whether imported shapes can be stored", err));
 let cleanup: Promise<void> | undefined;
 const timer = hosted && setInterval(() => {
   cleanup ??= hosted.uploads.reap().then(() => hosted.ifc?.reap()).catch(() => console.error("Upload cleanup failed. Will retry."))
     .finally(() => { cleanup = undefined; });
 }, 60_000).unref();
+// The people and other figures scripts may place by name, and where their files are.
+const figures = new OfferedFigures(offeredLists(process.env.MUTINYBIM_WEB_FIGURE_LISTS), await openFigureStore(config, bucket, process.env.MUTINYBIM_WEB_UPLOAD_BACKEND));
 const app = await startWebApp(createApp, config, {
-  storage: (context) => createLocalWebStorage(context, bucket, hosted),
+  storage: (context) => createLocalWebStorage(context, bucket, hosted, undefined, undefined, figures),
   reviews: configuredReviews(config.origin),
 });
 
 let stopping = false;
-let loopTimer: NodeJS.Timeout | undefined;
+let stopWatchingLoop: (() => void) | undefined;
 async function stop(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   console.log(`[mutinybim-web] ${signal}: saving open models and stopping`);
   try {
     clearInterval(timer);
-    clearInterval(loopTimer);
+    stopWatchingLoop?.();
     await cleanup;
     await app.close();
     process.exit(0);
@@ -80,15 +86,16 @@ async function stop(signal: string): Promise<void> {
 process.on("SIGINT", () => void stop("SIGINT"));
 process.on("SIGTERM", () => void stop("SIGTERM"));
 
-// Build the sample starter before listening: the first model made from it is
+// Get the sample starter ready before listening: the first model made from it is
 // then a copy, not a full Showcase build that would hold up every other request.
+// The image keeps one already built; without it, this takes most of the start.
 // Starter cards never need it (they read the outline the seed declares).
-const starterTemplatesMs = prepareStarterTemplates();
+const starterTemplatesMs = prepareStarterTemplates(process.env.MUTINYBIM_WEB_STARTER_TEMPLATE);
 
 app
   .listen()
   .then(() => {
-    if (!stopping) loopTimer = watchLoopDelay();
+    if (!stopping) stopWatchingLoop = watchLoopDelay();
     console.log(`[mutinybim-web] MutinyBIM at ${config.origin} (listening on ${config.host}:${config.port})`, {
       data: config.dataDir,
       storage: settings ? { bucket: settings.bucket, host: settings.endpoint.host, downloads: settings.downloads } : "disk",

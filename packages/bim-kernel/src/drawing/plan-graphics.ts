@@ -2,6 +2,7 @@ import { PATTERN_DASH, type LinePattern } from "../annotation/detailing";
 import { unitSystemOf } from "../display-units";
 import { kindRowOf } from "../kinds/rows";
 import { activeClassRegistry, classPlanGraphicsOf } from "../registry";
+import { greyOfColor, parseHexColor } from "../materials/luminance";
 import { connectionAt, otherEnd } from "../model";
 import type { ViewGraphicsHints } from "../layout/view-graphics-point";
 import type { PhaseStanding } from "../organization/standing";
@@ -52,13 +53,8 @@ export function penOf(pen: PlanPen | "none", cut: Pen = "heavy"): Pen {
 
 /** Convert a #rrggbb fill string into a paper greyscale value in [0, 1] (0 = black, 1 = white). */
 export function fillHexToGrey(fill: string): number {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(fill.trim());
-  if (!m) return 0.85;
-  const rgb = parseInt(m[1]!, 16);
-  const r = (rgb >> 16) & 0xff;
-  const g = (rgb >> 8) & 0xff;
-  const b = rgb & 0xff;
-  return Math.max(0, Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 255));
+  const rgb = parseHexColor(fill.trim());
+  return rgb === null ? 0.85 : greyOfColor(rgb);
 }
 
 const isPattern = (name: string): name is LinePattern => Object.prototype.hasOwnProperty.call(PATTERN_DASH, name);
@@ -185,14 +181,11 @@ export function detectSquareJunctionDot(
     if (s.pen !== "heavy" || (s.dash && s.dash.length > 0)) return null;
     if (s.tone !== p0.tone || s.color !== p0.color || s.widthMm !== p0.widthMm || s.noteId !== p0.noteId) return null;
   }
-  const a0 = p0.a!;
-  const b0 = p0.b!;
-  const a1 = p1.a!;
-  const b1 = p1.b!;
-  const a2 = p2.a!;
-  const b2 = p2.b!;
-  const a3 = p3.a!;
-  const b3 = p3.b!;
+  const { a: a0, b: b0 } = p0;
+  const { a: a1, b: b1 } = p1;
+  const { a: a2, b: b2 } = p2;
+  const { a: a3, b: b3 } = p3;
+  if (!a0 || !b0 || !a1 || !b1 || !a2 || !b2 || !a3 || !b3) return null;
   if (
     ptDist(b0, a1) > DOT_LOOP_TOL_MM ||
     ptDist(b1, a2) > DOT_LOOP_TOL_MM ||
@@ -233,14 +226,15 @@ export function detectSquareJunctionDot(
  */
 export function detectCircularFill(points: readonly Vec2[]): { readonly center: Vec2; readonly radius: number } | null {
   if (points.length < 8) return null;
-  const last = points[points.length - 1]!;
-  const first = points[0]!;
-  const n = ptDist(first, last) < 1e-4 ? points.length - 1 : points.length;
+  const last = points[points.length - 1];
+  const first = points[0];
+  if (!first || !last) return null;
+  const ring = ptDist(first, last) < 1e-4 ? points.slice(0, -1) : points;
+  const n = ring.length;
   if (n < 8) return null;
   let cx = 0;
   let cy = 0;
-  for (let i = 0; i < n; i++) {
-    const q = points[i]!;
+  for (const q of ring) {
     cx += q.x;
     cy += q.y;
   }
@@ -248,8 +242,7 @@ export function detectCircularFill(points: readonly Vec2[]): { readonly center: 
   cy /= n;
   let rSum = 0;
   const radii: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const q = points[i]!;
+  for (const q of ring) {
     const r = Math.hypot(q.x - cx, q.y - cy);
     radii.push(r);
     rSum += r;
@@ -262,10 +255,11 @@ export function detectCircularFill(points: readonly Vec2[]): { readonly center: 
   }
   // Verify full 2π monotonic angular wrap with no large gap (excludes pie slices/arcs/quadrants).
   let totalSweep = 0;
-  let prevAngle = Math.atan2(points[0]!.y - cy, points[0]!.x - cx);
+  let prevAngle = Math.atan2(first.y - cy, first.x - cx);
   let sign = 0;
   for (let i = 1; i <= n; i++) {
-    const q = points[i % n]!;
+    const q = ring[i % n];
+    if (!q) return null;
     const angle = Math.atan2(q.y - cy, q.x - cx);
     let delta = angle - prevAngle;
     while (delta > Math.PI) delta -= Math.PI * 2;

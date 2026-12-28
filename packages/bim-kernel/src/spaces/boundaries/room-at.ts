@@ -2,6 +2,7 @@ import type { BimElement, ElementId, Vec2 } from "../../types";
 import { boxOf, type Box } from "../space-geometry";
 import { boundaryExtent, boundarySegmentsNear, BOUNDARY_GRID_MM } from "./boundary-index";
 import { faceAround, SAME_POINT_MM, type FaceFound, type NoFace } from "./face-walk";
+import type { BoundarySegment } from "./rows";
 
 /**
  * The closed room around a plan point on a level, from the boundary index.
@@ -28,12 +29,17 @@ export function roomAt(elements: Elements, levelId: ElementId, seed: Vec2, ignor
   roomAtStats.traces += 1;
   const extent = boundaryExtent(elements, levelId);
   if (!extent) return { ok: false, segmentsRead: 0 };
+  const read = (box: Box): BoundarySegment[] => {
+    const near = boundarySegmentsNear(elements, levelId, box);
+    return ignore.size === 0 && !accept ? near : near.filter((s) => !ignore.has(s.elementId) && (!accept || accept(s.elementId)));
+  };
+  // A point without real coordinates (from a damaged slab corner, say) is in no room, and widening would never end.
+  if (!Number.isFinite(seed.x) || !Number.isFinite(seed.y)) return { ok: false, segmentsRead: read(extent).length };
   const cx = Math.floor(seed.x / BOUNDARY_GRID_MM);
   const cy = Math.floor(seed.y / BOUNDARY_GRID_MM);
   for (let ring = 1; ; ring *= 2) {
     const box: Box = { minX: (cx - ring) * BOUNDARY_GRID_MM, minY: (cy - ring) * BOUNDARY_GRID_MM, maxX: (cx + ring + 1) * BOUNDARY_GRID_MM, maxY: (cy + ring + 1) * BOUNDARY_GRID_MM };
-    const near = boundarySegmentsNear(elements, levelId, box);
-    const segments = ignore.size === 0 && !accept ? near : near.filter((s) => !ignore.has(s.elementId) && (!accept || accept(s.elementId)));
+    const segments = read(box);
     const found = faceAround(segments, seed);
     const all = covers(box, extent);
     if (found.ok && (all || within(boxOf(found.outline), box))) return found;

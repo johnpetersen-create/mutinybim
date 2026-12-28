@@ -188,15 +188,23 @@ function elevationOnTri(p: PlanPt, t: SurfaceTri): number {
   return u * a.z + v * b.z + w * c.z;
 }
 
+/** Read a list at an index this file worked out itself. A miss is a fault here, and must not drop earth from a total. */
+function at<T>(list: readonly T[], i: number): T {
+  const item = list[i];
+  if (item === undefined) throw new Error(`The earthwork overlay has no item ${i} in a list of ${list.length}.`);
+  return item;
+}
+
 /** Clip a convex valued polygon to scalar range `[lo, hi]` (inclusive) on linear field `h`. */
 function clipValuedByHeightRange(poly: readonly ValuedPt[], lo: number, hi: number, lenEps: number): ValuedPt[] {
   const clipBound = (pts: readonly ValuedPt[], bound: number, keepAbove: boolean): ValuedPt[] => {
-    if (pts.length < 3) return [];
+    const [first] = pts;
+    if (!first || pts.length < 3) return [];
     const out: ValuedPt[] = [];
     const ok = (h: number): boolean => (keepAbove ? h >= bound - HEIGHT_EPS_M : h <= bound + HEIGHT_EPS_M);
     for (let i = 0; i < pts.length; i++) {
-      const s = pts[i]!;
-      const e = pts[(i + 1) % pts.length]!;
+      const s = at(pts, i);
+      const e = pts[i + 1] ?? first;
       const sIn = ok(s.h);
       const eIn = ok(e.h);
       const lerpBound = (): ValuedPt => {
@@ -229,80 +237,64 @@ function triangulateSimplePolygonMm(outline: readonly Vec2[]): PlanTri[] {
     if (prev && Math.hypot(prev.x - pt.x, prev.y - pt.y) < 1e-6) continue;
     raw.push(pt);
   }
-  if (raw.length > 1) {
-    const first = raw[0]!;
-    const last = raw[raw.length - 1]!;
-    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-6) raw.pop();
-  }
-  if (raw.length < 3) return [];
+  const first = raw[0];
+  const last = raw.at(-1);
+  if (first && last && raw.length > 1 && Math.hypot(first.x - last.x, first.y - last.y) < 1e-6) raw.pop();
+  if (!first || raw.length < 3) return [];
 
   // Ensure CCW winding.
   let signed2 = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const a = raw[i]!;
-    const b = raw[(i + 1) % raw.length]!;
+  for (const [i, a] of raw.entries()) {
+    const b = raw[i + 1] ?? first;
     signed2 += a.x * b.y - b.x * a.y;
   }
   if (signed2 < 0) raw.reverse();
 
-  const indices = raw.map((_, i) => i);
+  // The corners not cut off yet, in order round the outline.
+  const ring = [...raw];
   const tris: PlanTri[] = [];
   const ptInTri = (p: PlanPt, a: PlanPt, b: PlanPt, c: PlanPt): boolean =>
     leftOf(p, a, b) >= -1e-10 && leftOf(p, b, c) >= -1e-10 && leftOf(p, c, a) >= -1e-10;
 
-  let guard = indices.length * indices.length + 10;
-  while (indices.length > 3 && guard > 0) {
+  let guard = ring.length * ring.length + 10;
+  while (ring.length > 3 && guard > 0) {
     guard -= 1;
     let clipped = false;
-    for (let i = 0; i < indices.length; i++) {
-      const iPrev = indices[(i + indices.length - 1) % indices.length]!;
-      const iCurr = indices[i]!;
-      const iNext = indices[(i + 1) % indices.length]!;
-      const a = raw[iPrev]!;
-      const b = raw[iCurr]!;
-      const c = raw[iNext]!;
-      if (leftOf(c, a, b) <= 1e-10) continue;
-      let containsOther = false;
-      for (let j = 0; j < indices.length; j++) {
-        const idx = indices[j]!;
-        if (idx === iPrev || idx === iCurr || idx === iNext) continue;
-        if (ptInTri(raw[idx]!, a, b, c)) {
-          containsOther = true;
-          break;
-        }
-      }
-      if (containsOther) continue;
+    for (let i = 0; i < ring.length; i++) {
+      const b = at(ring, i);
+      const a = ring.at(i - 1);
+      const c = ring[i + 1] ?? ring[0];
+      if (!a || !c || leftOf(c, a, b) <= 1e-10) continue;
+      if (ring.some((p) => p !== a && p !== b && p !== c && ptInTri(p, a, b, c))) continue;
       if (triAreaM2(a, b, c) > AREA_EPS_M2) tris.push(makePlanTri(a, b, c));
-      indices.splice(i, 1);
+      ring.splice(i, 1);
       clipped = true;
       break;
     }
     if (!clipped) break;
   }
-  if (indices.length === 3) {
-    const a = raw[indices[0]!]!;
-    const b = raw[indices[1]!]!;
-    const c = raw[indices[2]!]!;
-    if (triAreaM2(a, b, c) > AREA_EPS_M2) tris.push(makePlanTri(a, b, c));
-  }
+  const [a, b, c] = ring;
+  if (ring.length === 3 && a && b && c && triAreaM2(a, b, c) > AREA_EPS_M2) tris.push(makePlanTri(a, b, c));
   return tris;
 }
 
 function polySignedAreaAndVolume(poly: readonly ValuedPt[]): { readonly areaM2: number; readonly cutM3: number; readonly fillM3: number } {
-  if (poly.length < 3) return { areaM2: 0, cutM3: 0, fillM3: 0 };
+  const p0 = poly[0];
+  let p1 = poly[1];
+  if (!p0 || !p1 || poly.length < 3) return { areaM2: 0, cutM3: 0, fillM3: 0 };
   let areaM2 = 0;
   let cutM3 = 0;
   let fillM3 = 0;
-  const p0 = poly[0]!;
-  for (let i = 1; i < poly.length - 1; i++) {
-    const p1 = poly[i]!;
-    const p2 = poly[i + 1]!;
+  for (let i = 2; i < poly.length; i++) {
+    const p2 = at(poly, i);
     const a = triAreaM2(p0, p1, p2);
-    if (a <= AREA_EPS_M2) continue;
-    areaM2 += a;
-    const v = (a * (p0.h + p1.h + p2.h)) / 3;
-    if (v > 0) fillM3 += v;
-    else cutM3 += -v;
+    if (!(a <= AREA_EPS_M2)) {
+      areaM2 += a;
+      const v = (a * (p0.h + p1.h + p2.h)) / 3;
+      if (v > 0) fillM3 += v;
+      else cutM3 += -v;
+    }
+    p1 = p2;
   }
   return { areaM2, cutM3, fillM3 };
 }
@@ -470,14 +462,14 @@ export function computeEarthworkBalance(
     const buckets: number[][] = Array.from({ length: gridN * gridN }, () => []);
     const clampG = (v: number): number => Math.max(0, Math.min(gridN - 1, v));
     for (let i = 0; i < prTris.length; i++) {
-      const t = prTris[i]!;
+      const t = at(prTris, i);
       const x0 = clampG(Math.floor(((t.minX - prMinX) / prW) * gridN));
       const x1 = clampG(Math.floor(((t.maxX - prMinX) / prW) * gridN));
       const y0 = clampG(Math.floor(((t.minY - prMinY) / prH) * gridN));
       const y1 = clampG(Math.floor(((t.maxY - prMinY) / prH) * gridN));
       for (let gy = y0; gy <= y1; gy++) {
         for (let gx = x0; gx <= x1; gx++) {
-          buckets[gy * gridN + gx]!.push(i);
+          at(buckets, gy * gridN + gx).push(i);
         }
       }
     }
@@ -538,11 +530,11 @@ export function computeEarthworkBalance(
 
       for (let gy = y0; gy <= y1; gy++) {
         for (let gx = x0; gx <= x1; gx++) {
-          const bucket = buckets[gy * gridN + gx]!;
+          const bucket = at(buckets, gy * gridN + gx);
           for (const prIdx of bucket) {
             if (seen[prIdx] === stamp) continue;
             seen[prIdx] = stamp;
-            const pr = prTris[prIdx]!;
+            const pr = at(prTris, prIdx);
             if (!boxesOverlap(ex, pr, lenEps)) continue;
 
             // Clip ex triangle against pr triangle, computing stripped Δz = (pr.z - (ex.z - topsoilDepthM)).
@@ -729,7 +721,7 @@ export const EARTHWORK_BALANCE_EXAMPLE: z.input<typeof earthworkBalanceInput> = 
 };
 
 const REVIEW_NOTICE =
-  "A licensed civil engineer has not reviewed this earthwork takeoff. Do not use it for a permit or bid until one has.";
+  "Preliminary earthwork takeoff. Not for permit or bid: check the surfaces, the overlap area and the volumes first.";
 
 function fmt(n: number, digits = 2): string {
   return n.toFixed(digits);

@@ -2,10 +2,14 @@ import { defineExtensionPoint } from "../packs/contract";
 import type { PackRefusal } from "../packs/points";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { ElementId, ModelState } from "../types";
+import type { BimElement, ElementId, ModelState } from "../types";
 import type { DesignLimitSources } from "../policy/design-limits";
 import { evaluateSheet } from "./evaluate";
 import type { CalcSheetEvaluation, CalcSheetSpec, CalcTableSource } from "./types";
+import { QUANTITY_CHANGE_SHEET } from "./quantity-change";
+import { INSTALL_PROGRESS_SHEET } from "./install-progress";
+import { STAGE_MEMBERSHIP_SHEET } from "./stage-membership";
+import { INSTALL_SEQUENCE_SHEET } from "./install-sequence";
 
 /**
  * Calculation sheet templates (contract 1.10.0, `kernel.calc_sheet` v1).
@@ -30,6 +34,18 @@ export interface CalcSheetTemplateRow {
   /** The subject kinds it can be placed for; absent: project-wide. */
   readonly subjectKinds?: readonly string[];
   build(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | PackRefusal;
+  /**
+   * Whether the sheet reads the whole model rather than its bound inputs and
+   * subject (a comparison of design options over every space and window).
+   * A sheet placing it then redraws on any change, as one with a live chart does.
+   */
+  readonly readsWholeModel?: boolean;
+  /**
+   * For a calculation with a bounded read set, build the test for edits that
+   * can add a dependency beyond the IDs in the rendered block. Without one,
+   * a calculation with no subject continues to watch the project.
+   */
+  additionalReads?(model: ModelState, request: CalcSheetBuildRequest): (element: BimElement) => boolean;
   /** Optional fallback table source used only when the request opts in (`options.useBuiltinFallback === true`) and the host provides no table for a slot. */
   fallbackTables?(model: ModelState, request: CalcSheetBuildRequest): CalcTableSource | undefined;
 }
@@ -72,8 +88,16 @@ export function calcSheetSpecProblems(spec: CalcSheetSpec): string[] {
 
 const tableOf = (set: PackSet): ReadonlyMap<string, CalcSheetTemplateRow> => new Map(set.items(CALC_SHEET_POINT).map((r) => [r.id, r] as const));
 
+/** The kernel's own templates (every trade's), found without an add-on. Placed by scripts with their options, so not listed in Insert › Calculation. */
+const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
+  [QUANTITY_CHANGE_SHEET.id, QUANTITY_CHANGE_SHEET],
+  [INSTALL_PROGRESS_SHEET.id, INSTALL_PROGRESS_SHEET],
+  [INSTALL_SEQUENCE_SHEET.id, INSTALL_SEQUENCE_SHEET],
+  [STAGE_MEMBERSHIP_SHEET.id, STAGE_MEMBERSHIP_SHEET],
+]);
+
 export function calcSheetTemplate(id: string): CalcSheetTemplateRow | null {
-  return activePackSet().memo("kernel.calc_sheet#table", tableOf).get(id) ?? null;
+  return activePackSet().memo("kernel.calc_sheet#table", tableOf).get(id) ?? KERNEL_CALC_SHEETS.get(id) ?? null;
 }
 
 export function calcSheetTemplates(): readonly CalcSheetTemplateRow[] {

@@ -463,6 +463,35 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect([hours("sp-104"), hours("sp-218")]).toEqual(["always_on", undefined]);
   });
 
+  it("checks partial heat shares against saved and staged values before editing any room", async () => {
+    const model = applyCommands(buildWave3TestModel(), [
+      { type: "create_space", spaces: [{ spaceId: "sp-102", levelId: "L1", number: "102", name: "Storage" }] },
+      { type: "set_element_values", elementIds: ["sp-101"], values: { "mechanical.equipment_latent_pct": 70 } },
+    ]);
+    const script = defineScript({
+      kind: "layout", reads: { kinds: ["space"] }, parameters: {},
+      run(ctx) {
+        ctx.note({ publicNote: "Check lighting and equipment shares in two rooms." });
+        const spaceId = "sp-101";
+        expect(() => mechanical.setSpaceThermalLoads(ctx, {
+          spaceIds: ["sp-102", spaceId], equipment: { ventedPct: 40 },
+        })).toThrow(/sp-101.*more than 100%/);
+        mechanical.setSpaceThermalLoads(ctx, { spaceId, lights: { radiantPct: 80 } });
+        expect(() => mechanical.setSpaceThermalLoads(ctx, { spaceId, lights: { visiblePct: 30 } })).toThrow(/sp-101.*more than 100%/);
+        mechanical.setSpaceThermalLoads(ctx, { spaceId, lights: { visiblePct: 20 }, equipment: { latentPct: null, ventedPct: 40 } });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], WAVE3_SCRIPT_FEATURES), values: {}, scriptHash: "partial-heat-shares" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const after = applyCommands(model, out.batches);
+    expect(after.elements["sp-102"]).toEqual(model.elements["sp-102"]);
+    const room = after.elements["sp-101"];
+    const saved = room?.kind === "space" ? room.values : undefined;
+    expect(saved).toMatchObject({ "mechanical.lighting_radiant_pct": 80, "mechanical.lighting_visible_pct": 20, "mechanical.equipment_vented_pct": 40 });
+    expect(saved).not.toHaveProperty("mechanical.equipment_latent_pct");
+  });
+
   it("sets, clears and refuses the heat of a room's people, lights and equipment", async () => {
     const model = createShowcaseDemoModel();
     const script = defineScript({
@@ -487,6 +516,43 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect(values("sp-104")).toMatchObject({ "mechanical.people_heat_w": 95, "mechanical.equipment_vented_pct": 20, "mechanical.equipment_schedule": "always_on" });
     expect(values("sp-104")).not.toHaveProperty("mechanical.gain_schedule");
     expect(Object.keys(values("sp-201")!).filter((k) => /people_activity|light_mounting/.test(k))).toEqual([]);
+  });
+
+  it.each([15, undefined])("checks each room's retained lighting shares before drawing a return plenum (retry with %p)", async (pct) => {
+    const model = createShowcaseDemoModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        ctx.label("Return plenum lighting");
+        ctx.note({ publicNote: "Check the lighting shares before changing either ceiling." });
+        mechanical.setSpaceThermalLoads(ctx, { spaceId: "sp-102", lights: { radiantPct: 65, visiblePct: 20, toReturnPct: 5 } });
+        const point = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+        const spec = {
+          rooms: ["sp-101", "sp-102"],
+          outline: [point(0, 0), point(18, 0), point(18, 28), point(0, 28)],
+          ceilingHeight: units.ft(8), depth: units.ft(1),
+        };
+        const rooms = () => spec.rooms.map(id => ctx.model.get(id));
+        const before = { levels: ctx.model.levels(), rooms: rooms(), spaces: ctx.model.ofKind("space").length };
+        expect(() => thermal.returnPlenum(ctx, { ...spec, number: "Rejected", lightingToReturnPct: 30 })).toThrow(/sp-102.*100%/);
+        expect(ctx.model.levels()).toEqual(before.levels);
+        expect(rooms()).toEqual(before.rooms);
+        expect(ctx.model.ofKind("space")).toHaveLength(before.spaces);
+        thermal.returnPlenum(ctx, { ...spec, number: "PL-1", lightingToReturnPct: pct });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], WAVE3_SCRIPT_FEATURES), values: {}, scriptHash: "plenum-lighting" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const after = applyCommands(model, out.batches);
+    const room = after.elements[asElementId("sp-102")];
+    expect(room?.kind === "space" && room.values).toMatchObject({
+      "mechanical.lighting_radiant_pct": 65,
+      "mechanical.lighting_visible_pct": 20,
+      "mechanical.lighting_to_return_pct": pct ?? 5,
+    });
   });
 
   it("compares pure-model ScenarioOverlay alternatives synchronously and applies the winner undoably via ctx.edit", async () => {

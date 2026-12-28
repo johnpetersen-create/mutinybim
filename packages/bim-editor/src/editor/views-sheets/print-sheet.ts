@@ -33,8 +33,6 @@ export async function printSheetPdf(
   opts?: { readonly includeMarkups?: boolean; readonly includeResolvedMarkups?: boolean },
 ): Promise<{ fileName: string; revision: number; sha256: string }> {
   const kernel = await import('@permitzip/bim-kernel')
-  const { ensureBimChartKinds } = await import('../../contracts/bim/chart-kinds')
-  ensureBimChartKinds()
   const sheet = model.elements[sheetId]
   if (!sheet || sheet.kind !== 'sheet') throw new Error('That sheet no longer exists.')
   const backgrounds = typeof source === 'function' ? await source(model, sheet) : source

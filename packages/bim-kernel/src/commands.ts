@@ -19,7 +19,7 @@ export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on
 export function branchApprovalsWords(rule: BranchApprovals): string {
   return rule === "none" ? "allow unattended agent edits, deletes, merges and rebases on eligible development branches" : "ask a person to approve each agent step";
 }
-import { directTouchedIdsOf, finish, guard, recordDirectTouched, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
+import { directEdits, finish, guard, registerCommandParser, withReportingSettings, type AuthoredWrite, type ExecuteResult, type SlideLimit } from "./command-core";
 import { executePartCommand, partCommandSchemas, type CommandContext, type PartCommand } from "./part-commands";
 import { executeViewCommand, isViewCommand, viewCommandSchemas } from "./commands/views";
 import { executeRoutingCommand, isRoutingCommand, resizeRoutedRun, routingCommandSchemas, slideRoutedBranch } from "./routing/commands";
@@ -34,6 +34,8 @@ import { executeOrganizationCommand, isOrganizationCommand, organizationCommandS
 import { executeSiteCommand, isSiteCommand, siteCommandSchemas } from "./commands/site";
 import { storedViewportOverhangs } from "./layout/sheet-layout";
 import { batchCommandSchemas, executeBatchCommand, executeSteps, isBatchCommand, type StepRuns } from "./commands/batch";
+import { withBroughtFiles } from "./part-model/brought-files";
+import { refuseWrittenMeshFiles } from "./part-model/mesh-file";
 import { executePartModelCommand, isPartModelCommand, partModelCommandSchemas } from "./part-model/commands";
 import { executeLevelCommand, isLevelCommand, levelCommandSchemas } from "./commands/levels";
 import { executeServiceLinkCommand, isServiceLinkCommand, serviceLinkCommandSchemas } from "./connections/commands";
@@ -42,7 +44,8 @@ import { executeServiceBatchCommand, isServiceBatchCommand, serviceBatchCommandS
 import { executeProposeCommand, isProposeCommand, proposeCommandSchemas } from "./propose/commands";
 import { architectureCommandSchemas, executeArchitectureCommand, isArchitectureCommand } from "./commands/architecture";
 import { elementCommandSchemas, executeElementCommand, isElementCommand } from "./elements/commands";
-import { executeSystemGraphicsCommand, isSystemGraphicsCommand, systemGraphicsCommandSchemas } from "./routing/system-graphics";
+import { executeSystemGraphicsCommand } from "./routing/set-system-graphics";
+import { isSystemGraphicsCommand, systemGraphicsCommandSchemas } from "./routing/system-graphics";
 import { executeLoadPointCommand, isLoadPointCommand, loadPointCommandSchemas } from "./load-points/commands";
 import { executeSpatialCommand, isSpatialCommand, spatialCommandSchemas } from "./commands/spatial";
 import { executeSpaceCommand, isSpaceCommand, spaceCommandSchemas } from "./spaces/commands";
@@ -418,6 +421,11 @@ export const serverCommandSchemas = strictCommands([
     label: z.string().trim().min(1).max(160),
     /** Branch-to-branch merges (#1339): the source branch's head this landing carried, so the next merge between the two starts from it. */
     sourceRevision: z.number().int().min(0).optional(),
+    /** A rebase can reuse a source revision number on a different line. Older receipts lack this pin. */
+    sourceFork: z.strictObject({
+      baseRevision: z.number().int().min(0),
+      parentBranchId: z.string().min(1).max(64).optional(),
+    }).optional(),
   }),
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({
@@ -573,10 +581,7 @@ function withViewportWarnings(result: ExecuteResult): ExecuteResult {
   if (!result.ok) return result;
   const found = storedViewportOverhangs(result.model, result.changedIds);
   if (found.length === 0) return result;
-  const wrapped = { ...result, summary: [...(result.summary ?? []), ...found.map((o) => o.message)] };
-  const direct = directTouchedIdsOf(result);
-  if (direct) recordDirectTouched(wrapped, direct);
-  return wrapped;
+  return { ...result, summary: [...(result.summary ?? []), ...found.map((o) => o.message)] };
 }
 
 registerConnectIntoExecutor((model, command) => executeCommand(model, command));
@@ -588,7 +593,10 @@ registerConnectIntoExecutor((model, command) => executeCommand(model, command));
  * when the host bound none.
  */
 export function executeCommand(model: ModelState, command: Command | PackCommand, context: CommandContext = {}): ExecuteResult {
-  return executeCommandInternal(model, command, context, true, true);
+  const result = executeCommandInternal(model, command, context, true, true);
+  const refused = result.ok ? refuseWrittenMeshFiles(model, command.type, result.model, result.changedIds) : null;
+  if (refused) return { ok: false, error: { code: "forbidden", message: refused, elementIds: [] } };
+  return result.ok && context.storedFiles ? withBroughtFiles(result, context.storedFiles) : result;
 }
 
 function executeCommandInternal(
@@ -670,7 +678,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
       ok: true as const,
       model: { ...model, settings: { ...model.settings, branchApprovals: command.approvals } },
       changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
-      readSet: {}, authored: [], intents: [],
+      readSet: {}, authored: [], intents: [], [directEdits]: [],
       summary: [`Branches now ${branchApprovalsWords(command.approvals)}`],
     }));
   }

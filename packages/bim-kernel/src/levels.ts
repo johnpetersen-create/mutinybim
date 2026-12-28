@@ -1,3 +1,4 @@
+import { readingKinds } from "./elements/reads";
 import { round } from "./geometry";
 import { GLOBAL_LEVEL, hasPartitionLevel, partitionMembers } from "./partition";
 import { elementValues } from "./store";
@@ -27,10 +28,26 @@ export function normalizeLevelName(name: string): string {
 
 type LevelSource = Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>;
 
-/** The model's level elements. They live in the global partition, read through the shared partition index when the model has one. */
+/** Per elements record (one per revision, as the partition index is keyed): its levels, found once. */
+const levelsByElements = new WeakMap<object, readonly Level[]>();
+
+/**
+ * The model's level elements, as a new array the caller may sort. They live in the global partition, read through
+ * the shared partition index when the model has one; the global partition also holds every sheet, view and record,
+ * so the levels are picked out once per elements record.
+ */
 export function modelLevels(model: LevelSource): Level[] {
-  const all = model.connections ? partitionMembers({ elements: model.elements, connections: model.connections }, (p) => p.level === GLOBAL_LEVEL) : elementValues(model.elements);
-  return all.filter((el): el is Level => el.kind === "level");
+  const known = levelsByElements.get(model.elements);
+  if (known) return [...known];
+  // Asked of a view that notes what is read: it notes the kind, and the model's own answer serves.
+  const elements = readingKinds(model.elements, ["level"]);
+  let levels = levelsByElements.get(elements);
+  if (!levels) {
+    const all = model.connections ? partitionMembers({ elements, connections: model.connections }, (p) => p.level === GLOBAL_LEVEL) : elementValues(elements);
+    levels = all.filter((el): el is Level => el.kind === "level");
+    levelsByElements.set(elements, levels);
+  }
+  return [...levels];
 }
 
 /** Does a model level name the same floor as a view's level? */
@@ -45,8 +62,11 @@ export function sameFloor(level: Pick<Level, "name" | "elevationMm">, viewLevel:
  * shows every level).
  */
 export function viewLevelNames(model: LevelSource, level: string | undefined, elevationMm?: number): ReadonlySet<string> | null {
-  if (!level) return null;
-  const levels = modelLevels(model);
+  return level ? viewLevelNamesIn(modelLevels(model), level, elevationMm) : null;
+}
+
+/** `viewLevelNames` from levels already read, so a loop over many views reads them once. */
+export function viewLevelNamesIn(levels: readonly Level[], level: string, elevationMm?: number): ReadonlySet<string> {
   const byId = levelById(levels, level);
   const name = byId?.name ?? level;
   const floorMm = elevationMm ?? byId?.elevationMm;

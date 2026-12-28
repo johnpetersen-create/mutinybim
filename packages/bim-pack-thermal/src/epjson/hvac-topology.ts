@@ -16,6 +16,7 @@ import {
   performanceCurveIssues,
   pointInPolygon,
   runNeighbours,
+  spaceLabel,
   spaceOutlines,
   zoneSpaceIds,
   zonesServedBy,
@@ -44,7 +45,6 @@ import {
   W_PER_TON,
   CFM_TO_M3S,
   HEATING_TYPE_HOW_TO,
-  HVAC_RATING_PARAMS,
   btuhText,
   cfmPerTon,
   cfmText,
@@ -58,14 +58,19 @@ import {
   type HvacRatingConfiguration,
   type Sourced,
 } from "./hvac-product-data";
+import { equipmentEvidence, namesEquipment, type EquipmentEvidence } from "./equipment-evidence";
+import { carriesAirOrWater, CONTROLS_LINK_ADAPTER, isRoomSensorType, mayCarrySignal, sensorEquipmentReader } from "../room-sensors";
 import {
-  COOLING_MODE_LABELS,
   DEHUMIDIFICATION_MODES,
-  DEHUMIDIFICATION_SETPOINT_PARAM,
+  coolingModeTables,
+  coolingTableCoverage,
+  coolingTableCautions,
+  coolingTableNotes,
   fitCoolingStage,
   readCoolingCapacityTables,
   topCoolingStage,
   type CoilFitStage,
+  type CoolingTableCoverage,
   type CoolingCapacityTables,
   type DehumidificationMode,
 } from "./cooling-capacity-table";
@@ -73,8 +78,23 @@ import { known } from "./known";
 import type { HvacReportSystem } from "./hvac-report";
 import { unitSimulationMap, type EpJsonObjects } from "./unit-parts";
 import { createReturnPathWriter, type CompiledReturnPlenum, type ReturnPlenumInput, type ReturnZone } from "./return-plenum";
-import { measureIn } from "@permitzip/bim-units";
-import { economizerControlText, economizerControllerFields, economizerHighLimit, sectionEconomizer, sectionFanPosition, unitSections, type EconomizerHighLimit, type UnitSections } from "./unit-sections";
+import { measureIn, qty } from "@permitzip/bim-units";
+import type { UnitControlId } from "../unit-controls";
+import { readUnitOperation, type UnitOperation, type UnitOperationInput } from "../unit-operating-model";
+import { writeStagedDxCoil } from "./staged-dx-coil";
+import {
+  conflictWarnings,
+  DEHUMIDIFICATION_CONTROLS,
+  ECONOMIZER_CONTROLS,
+  planCoolingStages,
+  planDehumidification,
+  plannedOutdoorAirflow,
+  heatingOutdoorAirflowWarnings,
+  planEconomizer,
+  planRecordIds,
+  type Planned,
+} from "./unit-operation-plan";
+import { economizerControllerFields, sectionFanPosition } from "./unit-sections";
 
 /**
  * Real EnergyPlus 26.1.0 `AirLoopHVAC`, `PlantLoop` (CHW, HW, CW, storage/buffer
@@ -126,6 +146,8 @@ export interface HvacTopologyScope {
   readonly indoorRelativeHumidity?: number;
   /** Ceiling return plenums and the rooms under each. */
   readonly returnPlenums?: readonly ReturnPlenumInput[];
+  /** The units run in whole stages, by mark or id. Their own control holds the heating outdoor airflow, so nothing is said of it. */
+  readonly stagedUnits?: readonly string[];
 }
 
 export type AirLoopKind = "ahu" | "rtu" | "doas" | "vav_ahu";
@@ -136,6 +158,8 @@ export type ZoneHvacKind =
   | "four_pipe_fan_coil"
   | "packaged_terminal_heat_pump"
   | "packaged_terminal_air_conditioner"
+  /** Exhausted, with no supply air from the unit whose zone it is in: no equipment, no thermostat, no ideal loads. */
+  | "exhaust_only"
   | "ideal_loads";
 
 export interface HvacTopologyAirLoopSummary {
@@ -145,8 +169,8 @@ export interface HvacTopologyAirLoopSummary {
   readonly kind: AirLoopKind;
   readonly servedZoneNames: readonly string[];
   readonly cascadeFromAirLoop?: string;
-  /** `Coil:Cooling:DX` holds a unit whose part type carries published capacity tables, one `CurveFit` speed per stage. */
-  readonly coolingCoilType?: "Coil:Cooling:Water" | "Coil:Cooling:DX" | "Coil:Cooling:DX:TwoSpeed" | "Coil:Cooling:DX:SingleSpeed";
+  /** `Coil:Cooling:DX` holds a unit whose part type carries published capacity tables, one `CurveFit` speed per stage. `Coil:UserDefined` holds one in a staged run (`staged-unit-export.ts`). */
+  readonly coolingCoilType?: "Coil:UserDefined" | "Coil:Cooling:Water" | "Coil:Cooling:DX" | "Coil:Cooling:DX:TwoSpeed" | "Coil:Cooling:DX:SingleSpeed";
   readonly heatingCoilType?: "Coil:Heating:Water" | "Coil:Heating:Electric" | "Coil:Heating:Fuel" | "Coil:Heating:DX:SingleSpeed";
   /** A heat pump's supplemental (strip) heater. */
   readonly supplementalHeatingCoilType?: "Coil:Heating:Electric";
@@ -216,6 +240,8 @@ export interface HvacCoolingTableSummary {
   readonly basis: "gross" | "net";
   /** Normal cooling, then each dehumidification mode published for the stage. */
   readonly stages: readonly Omit<CoilFitStage, "curves">[];
+  /** How much of each table is the maker's own. Present when some of a table isn't printed by the maker, or two airflows repeat. */
+  readonly coverage?: readonly CoolingTableCoverage[];
   /** Present when the part type publishes subcooling or hot gas reheat capacity. */
   readonly dehumidification?: HvacDehumidificationSummary;
 }
@@ -237,12 +263,16 @@ export interface HvacTerminalSummary {
   readonly object: "AirTerminal:SingleDuct:ConstantVolume:NoReheat" | "AirTerminal:SingleDuct:VAV:Reheat";
   readonly name: string;
   readonly airflow: HvacSizingRow;
+  /** On a packaged or split DX unit: it reaches no supply diffuser in the zone, which it has by zone or link alone. */
+  readonly withoutDiffuser?: true;
 }
 
 /**
- * How the zone that runs a shared unit was chosen: the thermostat linked to
- * it (or the only one in its zones), the largest design cooling load from
- * the model's load points, the largest floor area, or its only zone.
+ * How the zone that runs a shared unit was chosen: the thermostat or room
+ * temperature sensor linked to it (or the only unlinked one in its zones), the
+ * largest design cooling load from the model's load points, the largest floor
+ * area, or its only zone. When sensors in several rooms are linked to it, the
+ * load and then the floor area choose among those rooms only.
  */
 export type HvacControlZoneBasis = "thermostat" | "largest_design_cooling_load" | "largest_floor_area" | "only_zone";
 
@@ -250,8 +280,11 @@ export type HvacControlZoneBasis = "thermostat" | "largest_design_cooling_load" 
 export interface HvacTopologyEquipmentSummary {
   readonly equipmentId: ElementId;
   readonly equipmentMark: string;
-  /** `ptac` / `pthp`: a packaged terminal or ductless unit by its stated heating; `ptu`: one whose heating is not stated; `dehumidifier`: never compiled. */
-  readonly kind: "ahu" | "rtu" | "doas" | "fcu" | "pthp" | "ptac" | "ptu" | "dehumidifier";
+  /**
+   * `ptac` / `pthp`: a packaged terminal or ductless unit by its stated heating; `ptu`: one whose heating is not stated; `dehumidifier`: never compiled.
+   * `other`: named or filed like a unit, but its data doesn't show one. `unmapped` says why, and how to make it one.
+   */
+  readonly kind: "ahu" | "rtu" | "doas" | "fcu" | "pthp" | "ptac" | "ptu" | "dehumidifier" | "other";
   /** Zones it conditions in the document. Empty: it is not in the simulation, and `unmapped` says why. */
   readonly zoneNames: readonly string[];
   readonly mappedBy?: HvacEquipmentMappedBy;
@@ -263,9 +296,13 @@ export interface HvacTopologyEquipmentSummary {
   readonly airLoopName?: string;
   /** A shared air loop's terminal in each zone it serves. */
   readonly terminals?: readonly HvacTerminalSummary[];
+  /** Rooms in the unit's zones that it gives no supply air: exhausted, with no supply diffuser, while its diffusers are in other rooms. Never among `zoneNames`. */
+  readonly exhaustOnlyZoneNames?: readonly string[];
+  /** The supply airflow the model states for a zone on the unit's air loop, m³/s: its diffusers there, or a one-zone unit's rated airflow. A zone with none stated is left out. */
+  readonly zoneSupplyM3PerS?: Readonly<Record<string, number>>;
   readonly controlZone?: string;
   readonly controlZoneBasis?: HvacControlZoneBasis;
-  /** Why that zone: "TSTAT-1 is linked to it", "largest design cooling load (2,872 W)". */
+  /** Why that zone: "room temperature sensor TS-1 is linked to it", "largest design cooling load (2,872 W from its load points)". */
   readonly controlZoneDetail?: string;
   /** The heating the product data states, and where it says so. */
   readonly heating?: { readonly type: HvacHeatingType; readonly from: string };
@@ -309,6 +346,10 @@ export interface HvacTopologyCompileResult {
   /** The packaged units whose coils, airflows and nodes a run can report. */
   readonly reportSystems: readonly HvacReportSystem[];
   readonly warnings: readonly string[];
+  /** Those of `warnings` that name estimated cells in a unit's capacity tables, or a stage that runs outside them. A reader who sees only the first few warnings must see these. */
+  readonly estimateWarnings: readonly string[];
+  /** Those that name rooms with exhaust and no supply air: a load the simulation leaves out, so they must be seen too. */
+  readonly exhaustOnlyWarnings: readonly string[];
   /** Element ids read while compiling HVAC topology (parts, part types, links, zones, runs, org curves/schedules). */
   readonly watchedElementIds: readonly ElementId[];
 }
@@ -595,7 +636,41 @@ const DOMESTIC_OR_NON_HVAC_SYSTEMS: ReadonlySet<string> = new Set([
 
 const PACKAGED_TERMINAL = /\bptac\b|\bpthp\b|\bvpak\b|\bvtac\b|\bvertical[ _-]?packaged\b|\bpackaged[ _-]?vertical\b|\bpackaged[ _-]?terminal\b/;
 
-function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): ClassifiedEquipKind {
+/** What a part is. `leftOut`: it is named or filed like a unit and its data doesn't show one, with why. */
+interface EquipmentClass {
+  readonly kind: ClassifiedEquipKind;
+  readonly leftOut?: string;
+}
+
+const NOT_A_UNIT: Record<Exclude<EquipmentEvidence, "works">, string> = {
+  passes:
+    "it only carries air another unit moves. Nothing in its data heats, cools or moves air. If it is a unit, give its type sections, or ratings with PartBuilder.hvacRatings",
+  exhausts: "it carries only exhaust or relief air, so it supplies no room",
+  other_curve:
+    "its only performance data is a curve that isn't read as heating or cooling, such as a fan power curve. If it is a unit, give its type ratings with PartBuilder.hvacRatings, or set the zone's servedBy",
+  none: "nothing in its data says it heats, cools or moves air or water. If it is a unit, give its type ratings with PartBuilder.hvacRatings, or set the zone's servedBy",
+};
+
+/**
+ * Its data decides first: sections, connectors, ratings and curves
+ * (`equipmentEvidence`). Its name and mark only tell apart parts that
+ * condition or move air or water, serve a zone, or are of a type that is
+ * itself named as equipment.
+ */
+function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition, servesZone: boolean): EquipmentClass {
+  const named = equipmentKind(part, def, true);
+  if (named === "other") return { kind: named };
+  const evidence = equipmentEvidence(part, def);
+  if (evidence === "works" || (evidence !== "exhausts" && (servesZone || namesEquipment(def.familyName)))) return { kind: named };
+  const kind = equipmentKind(part, def, false);
+  if (kind !== "other") return { kind };
+  // A hanger or a valve that only shares a unit's name would flood the list.
+  const accessory = def.category === "duct_accessory" || def.category === "pipe_accessory";
+  return evidence === "none" && accessory ? { kind } : { kind, leftOut: NOT_A_UNIT[evidence] };
+}
+
+/** `isEquipment`: whether its name may count. Without it, only its sections and category do. */
+function equipmentKind(part: PartInstance, def: PartTypeDefinition, isEquipment: boolean): ClassifiedEquipKind {
   // Category/trade guard before regex matching so plumbing/domestic/electrical parts are never hijacked.
   const cat = String(def.category ?? "").toLowerCase();
   if (
@@ -624,18 +699,21 @@ function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): Cla
   const hasAirSideSupply =
     sysKinds.has("supply_air") ||
     def.connectors.some((c) => c.domain === "duct" && String(c.systemKind ?? "").toLowerCase() === "supply_air");
+  const named = (words: RegExp): boolean => isEquipment && words.test(sig);
+  // A unit that supplies air is no plant equipment, whatever room or plant its name mentions.
+  const plantNamed = (words: RegExp): boolean => !hasAirSideSupply && !roles.has("supply_fan") && named(words);
 
-  if (/\bchiller\b/.test(sig) || roles.has("chiller") || (roles.has("evaporator") && !hasAirSideSupply)) {
+  if (plantNamed(/\bchiller\b/) || roles.has("chiller") || (roles.has("evaporator") && !hasAirSideSupply)) {
     return "chiller";
   }
-  if (/\bboiler\b/.test(sig) || roles.has("boiler")) {
+  if (plantNamed(/\bboiler\b/) || roles.has("boiler")) {
     return "boiler";
   }
-  if (/\bcooling[ _-]?tower\b|\bfluid[ _-]?cooler\b|\bcondenser[ _-]?tower\b/.test(sig) || roles.has("cooling_tower")) {
+  if (plantNamed(/\bcooling[ _-]?tower\b|\bfluid[ _-]?cooler\b|\bcondenser[ _-]?tower\b/) || roles.has("cooling_tower")) {
     return "cooling_tower";
   }
   if (
-    /\bbuffer[ _-]?tank\b|\bstorage[ _-]?tank\b|\bthermal[ _-]?storage\b|\bchilled[ _-]?water[ _-]?tank\b/.test(sig) ||
+    plantNamed(/\bbuffer[ _-]?tank\b|\bstorage[ _-]?tank\b|\bthermal[ _-]?storage\b|\bchilled[ _-]?water[ _-]?tank\b/) ||
     roles.has("buffer_tank") ||
     roles.has("storage_tank") ||
     roles.has("thermal_storage")
@@ -643,7 +721,7 @@ function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): Cla
     return "buffer_tank";
   }
   if (
-    (/\bpump\b/.test(sig) || roles.has("pump")) &&
+    (plantNamed(/\bpump\b/) || roles.has("pump")) &&
     !/\bheat[ _-]?pump\b|\bpthp\b|\bptac\b/.test(sig) &&
     !roles.has("cooling_coil") &&
     !roles.has("heating_coil") &&
@@ -651,29 +729,29 @@ function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): Cla
   ) {
     return "pump";
   }
-  if (/\bdehumidif/.test(sig)) return "dehumidifier";
-  if (/\bdoas\b|\bdedicated[ _-]?outdoor\b|\berv\b|\bhrv\b|\bmakeup[ _-]?air\b|\bmau\b/.test(sig)) {
+  if (named(/\bdehumidif/)) return "dehumidifier";
+  if (named(/\bdoas\b|\bdedicated[ _-]?outdoor\b|\berv\b|\bhrv\b|\bmakeup[ _-]?air\b|\bmau\b/)) {
     return "doas";
   }
   // "Packaged terminal unit" is more specific than "terminal unit". Its heating comes from its data, not this class.
-  if (PACKAGED_TERMINAL.test(sig)) return "ptu";
-  if (/\bvav\b|\bvariable[ _-]?air[ _-]?volume\b|\bterminal[ _-]?unit\b/.test(sig) && !/\bahu\b|\brtu\b/.test(sig)) {
+  if (named(PACKAGED_TERMINAL)) return "ptu";
+  if (named(/\bvav\b|\bvariable[ _-]?air[ _-]?volume\b|\bterminal[ _-]?unit\b/) && !/\bahu\b|\brtu\b/.test(sig)) {
     return "vav_box";
   }
-  if (/\bfcu\b|\bfan[ _-]?coil\b|\bfour[ _-]?pipe\b/.test(sig)) {
+  if (named(/\bfcu\b|\bfan[ _-]?coil\b|\bfour[ _-]?pipe\b/)) {
     return "fcu";
   }
-  if (/\bheat[ _-]?pump\b|\bmini[ _-]?split\b|\bvrf[ _-]?indoor\b/.test(sig)) {
+  if (named(/\bheat[ _-]?pump\b|\bmini[ _-]?split\b|\bvrf[ _-]?indoor\b/)) {
     // A ducted split (an air handler with a supply duct) is an air system serving every room on its ducts,
     // not a zone unit; a ductless head stays in its zone.
     if (!hasAirSideSupply || /\bductless\b|\bwall[ _-]?mount/.test(sig)) return "pthp";
     return /\brtu\b|\brooftop\b/.test(sig) ? "rtu" : "ahu";
   }
-  if (/\brtu\b|\brooftop\b/.test(sig)) {
+  if (named(/\brtu\b|\brooftop\b/)) {
     return "rtu";
   }
   if (
-    /\bahu\b|\bair[ _-]?handl|\bair[ _-]?unit\b/.test(sig) ||
+    named(/\bahu\b|\bair[ _-]?handl|\bair[ _-]?unit\b/) ||
     roles.has("supply_fan") ||
     roles.has("cooling_coil") ||
     roles.has("dx_cooling_coil")
@@ -684,6 +762,7 @@ function classifyEquipmentPart(part: PartInstance, def: PartTypeDefinition): Cla
     return "air_terminal";
   }
   if (
+    isEquipment &&
     def.category === "mechanical_equipment" &&
     (sysKinds.has("supply_air") || sysKinds.has("outside_air"))
   ) {
@@ -758,7 +837,7 @@ function resolveScheduleFromModel(
   }
 
   const compiled = compileOperatingScheduleToEpJson(sched);
-  mergeFragmentInto(ctx.objects, compiled.epJson as unknown as Readonly<Record<string, unknown>>);
+  mergeFragmentInto(ctx.objects, { ...compiled.epJson });
   for (const w of compiled.warnings) {
     ctx.warnings.push(`Schedule ${compiled.scheduleName}: ${w}`);
   }
@@ -791,8 +870,7 @@ function resolveAndCompileCurve(
   section: PartSection | undefined,
   defaultCurve: PerformanceCurve,
 ): string {
-  let chosen: PerformanceCurve | undefined;
-  let cacheKey: string | undefined;
+  let found: { readonly curve: PerformanceCurve; readonly cacheKey: string } | undefined;
 
   // 1. Check part-type-scoped overrides and explicit section/part curve refs
   const sources: Array<Readonly<Record<string, PartSectionCurveRef>> | undefined> = [
@@ -808,8 +886,9 @@ function resolveAndCompileCurve(
         if (!partScopedRec.builtIn && ctx.model.elements[partScopedRec.id]) {
           ctx.watchedIds.add(partScopedRec.id);
         }
-        chosen = partScopedRec.entry.curve;
-        cacheKey = `org:${partScopedKey}`;
+        // A damaged record can lack its curve: the default curve is used, as with no record.
+        const { curve } = partScopedRec.entry;
+        if (curve) found = { curve, cacheKey: `org:${partScopedKey}` };
         break;
       }
     }
@@ -821,35 +900,30 @@ function resolveAndCompileCurve(
       if (typeof ref === "string") {
         const resolved = lookupCurveByKey(ctx, ref);
         if (resolved) {
-          chosen = resolved;
-          cacheKey = `lib:${ref}`;
+          found = { curve: resolved, cacheKey: `lib:${ref}` };
           break;
         }
         ctx.warnings.push(`PerformanceCurve key "${ref}" (for ${preferredName}) not found in model organization or curveLibrary; using default curve.`);
       } else {
-        chosen = ref;
-        cacheKey = `inline:${preferredName}:${candKey}`;
+        found = { curve: ref, cacheKey: `inline:${preferredName}:${candKey}` };
         break;
       }
     }
-    if (chosen) break;
+    if (found) break;
   }
 
-  if (!chosen) {
-    chosen = defaultCurve;
-    cacheKey = `default:${preferredName}`;
-  }
+  const { curve, cacheKey } = found ?? { curve: defaultCurve, cacheKey: `default:${preferredName}` };
 
-  const existing = ctx.compiledCurves.get(cacheKey!);
+  const existing = ctx.compiledCurves.get(cacheKey);
   if (existing) return existing.name;
 
   const epName = makeUnique(preferredName, ctx.usedNames);
-  const compiled = compilePerformanceCurveToEpJson(epName, chosen);
+  const compiled = compilePerformanceCurveToEpJson(epName, curve);
   mergeFragmentInto(ctx.objects, compiled.epJson as Readonly<Record<string, unknown>>);
   for (const w of compiled.warnings) {
     ctx.warnings.push(`Curve ${compiled.objectName}: ${w}`);
   }
-  ctx.compiledCurves.set(cacheKey!, { name: compiled.objectName, type: compiled.objectType });
+  ctx.compiledCurves.set(cacheKey, { name: compiled.objectName, type: compiled.objectType });
   return compiled.objectName;
 }
 
@@ -876,8 +950,8 @@ function walkConnectedParts(
     queue.push(node);
   }
 
-  for (let head = 0; head < queue.length; head += 1) {
-    const cur = queue[head]!;
+  // The queue grows while it is read, so each part reached is read in turn.
+  for (const cur of queue) {
     for (const next of runNeighbours(model.elements, cur)) {
       if (visited.has(next)) continue;
       visited.add(next);
@@ -918,7 +992,8 @@ function findSpaceContainingPart(
   let within: ReadonlySet<ElementId> | undefined;
   if (typeof explicitSpace === "string" && model.elements[explicitSpace]?.kind === "space") {
     const leaves = leavesOf(explicitSpace as ElementId);
-    if (leaves.length === 1) return leaves[0]!;
+    const [only] = leaves;
+    if (only !== undefined && leaves.length === 1) return only;
     within = new Set(leaves);
   }
 
@@ -973,6 +1048,8 @@ export function compileHvacTopologyToEpJson(
 ): HvacTopologyCompileResult {
   const zones = normalizeZoneInputs(zonesInput);
   const warnings: string[] = [];
+  const estimateWarnings: string[] = [];
+  const exhaustOnlyWarnings: string[] = [];
   const objects: Record<string, Record<string, Record<string, unknown>>> = {};
   const usedNames = new Set<string>();
   const compiledCurves = new Map<string, { readonly name: string; readonly type: string }>();
@@ -1028,6 +1105,8 @@ export function compileHvacTopologyToEpJson(
         },
       },
       warnings,
+      estimateWarnings,
+      exhaustOnlyWarnings,
       reportSystems: [],
       watchedElementIds: [],
     };
@@ -1036,12 +1115,16 @@ export function compileHvacTopologyToEpJson(
   // 1. Inventory all placed mechanical parts and mechanical ServiceLinks
   const resolvedParts = new Map<ElementId, ResolvedPart>();
   const allParts = [...elementsOfKind(model.elements, "part")].sort((a, b) => byLex(a.id, b.id));
+  const servers = new Set([...elementsOfKind(model.elements, "zone")].map((z) => z.servedBy));
+  /** Parts named or filed like a unit whose data doesn't show one, with why. */
+  const leftOutParts: Array<{ readonly part: PartInstance; readonly reason: string }> = [];
   for (const part of allParts) {
     const typeEl = model.elements[part.typeId];
     if (!typeEl || typeEl.kind !== "part_type") continue;
     watchedIds.add(part.id);
     watchedIds.add(typeEl.id);
-    const kind = classifyEquipmentPart(part, typeEl.definition);
+    const { kind, leftOut } = classifyEquipmentPart(part, typeEl.definition, servers.has(part.id));
+    if (leftOut !== undefined) leftOutParts.push({ part, reason: leftOut });
     if (kind === "other") continue;
     resolvedParts.set(part.id, {
       part,
@@ -1207,30 +1290,71 @@ export function compileHvacTopologyToEpJson(
     return zs;
   };
 
-  // Map every part to the space/zone it sits in or serves
-  const directSpaceOfPart = (rp: ResolvedPart): ElementId | undefined => {
+  // Prefer an exported room, but keep evidence of a real room beyond the selected level.
+  const servedSpaceOfPart = (rp: ResolvedPart): ElementId | undefined => {
     const served = zonesServedByPart(rp.part.id);
+    let other: ElementId | undefined;
     for (const z of served) {
       for (const sid of zoneSpacesOf(zoneSpaceIds(z))) {
         if (zoneBySpaceId.has(sid)) return sid;
+        other ??= sid;
       }
     }
-    if (served.length > 0) return undefined;
-    const located = findSpaceContainingPart(model, rp.part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
-    if (located && zoneBySpaceId.has(located)) return located;
-    return undefined;
+    return served.length ? other : findSpaceContainingPart(model, rp.part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
+  };
+  const directSpaceOfPart = (rp: ResolvedPart): ElementId | undefined => {
+    const sid = servedSpaceOfPart(rp);
+    return sid && zoneBySpaceId.has(sid) ? sid : undefined;
   };
 
+  const hasSupply = (rp: ResolvedPart): boolean =>
+    rp.def.connectors.some((c) => c.systemKind?.toLowerCase() === "supply_air");
+  // A shared link or duct can also reach the return path and outdoor intake.
+  // An outdoor-air diffuser can serve a room, but a hood feeding the duct cannot.
+  // Keep legacy terminals of unknown stream and mixed terminals with a supply.
+  const nonSupplyTerminal = (rp: ResolvedPart): boolean =>
+    rp.kind === "air_terminal" && !hasSupply(rp) && rp.def.connectors.some((c) => {
+      const stream = c.systemKind?.toLowerCase();
+      return stream === "return_air" || stream === "exhaust_air" || stream === "relief_air" ||
+        (stream === "outside_air" && (c.role === "source" || c.endType === "mechanical.atmosphere"));
+    });
+
+  interface UnitReach {
+    /** Rooms of the zones it serves. */
+    readonly byZone: ReadonlySet<ElementId>;
+    /** Rooms it reaches by a link, a terminal box or a diffuser. */
+    readonly direct: ReadonlySet<ElementId>;
+    /** Includes supply terminals outside the export scope. */
+    readonly reachesSupplyDiffuser: boolean;
+    /** Supply diffusers in the exported rooms, by space. */
+    readonly diffusers: ReadonlyMap<ElementId, ReadonlySet<ElementId>>;
+    readonly linked: boolean;
+    readonly terminalCfm: ReadonlyMap<ElementId, number>;
+  }
+  const reachCache = new Map<ElementId, UnitReach>();
   // Keep evidence of authored service even when its targets are missing or
   // filtered out. A level export must never reassign those units by location.
   // `terminalCfm`: the design airflow of the diffusers on its ducts, by space; a space with a diffuser that states none is left out.
-  const spacesServedByEquipment = (rp: ResolvedPart): { spaces: Set<ElementId>; linked: boolean; terminalCfm: Map<ElementId, number> } => {
-    const result = new Set<ElementId>();
+  const reachOf = (rp: ResolvedPart): UnitReach => {
+    const cached = reachCache.get(rp.part.id);
+    if (cached) return cached;
+    const byZone = new Set<ElementId>();
+    const direct = new Set<ElementId>();
     const terminalCfm = new Map<ElementId, number>();
     const terminalCfmMissing = new Set<ElementId>();
-    // Supply diffusers only: a return grille's airflow is not supply.
-    const noteTerminal = (childRp: ResolvedPart, sp: ElementId): void => {
-      if (childRp.kind !== "air_terminal" || !childRp.def.connectors.some((c) => String(c.systemKind ?? "").toLowerCase() === "supply_air")) return;
+    const diffusers = new Map<ElementId, Set<ElementId>>();
+    let reachesSupplyDiffuser = false;
+    // The export scope limits the rooms and airflow we emit. It does not
+    // change which diffusers the unit reaches through links or ducts.
+    const noteTerminal = (childRp: ResolvedPart): void => {
+      const sp = servedSpaceOfPart(childRp);
+      if (!sp) return;
+      const supply = childRp.kind === "air_terminal" && hasSupply(childRp);
+      if (supply) reachesSupplyDiffuser = true;
+      if (!zoneBySpaceId.has(sp)) return;
+      direct.add(sp);
+      if (!supply) return;
+      diffusers.set(sp, (diffusers.get(sp) ?? new Set<ElementId>()).add(childRp.part.id));
       const cfm = readNum(childRp.part.values.airflow) ?? readNum(paramValue(childRp.def, childRp.part.values, "airflow"));
       if (cfm !== undefined && cfm > 0) terminalCfm.set(sp, (terminalCfm.get(sp) ?? 0) + cfm);
       else terminalCfmMissing.add(sp);
@@ -1239,7 +1363,7 @@ export function compileHvacTopologyToEpJson(
     // 1. Explicit Zone.servedBy
     for (const z of zonesServedByPart(rp.part.id)) {
       for (const sid of zoneSpacesOf(zoneSpaceIds(z))) {
-        if (zoneBySpaceId.has(sid)) result.add(sid);
+        if (zoneBySpaceId.has(sid)) byZone.add(sid);
       }
     }
     // 2. Logical air/zone-serving ServiceLink members (direct spaces, zones, VAV boxes, terminals, or cascaded AHUs)
@@ -1254,20 +1378,16 @@ export function compileHvacTopologyToEpJson(
         if (!el) continue;
         if (el.kind === "space") {
           for (const sid of zoneSpacesOf([el.id])) {
-            if (zoneBySpaceId.has(sid)) result.add(sid);
+            if (zoneBySpaceId.has(sid)) direct.add(sid);
           }
         } else if (el.kind === "zone") {
           for (const sid of zoneSpacesOf(zoneSpaceIds(el))) {
-            if (zoneBySpaceId.has(sid)) result.add(sid);
+            if (zoneBySpaceId.has(sid)) byZone.add(sid);
           }
         } else if (el.kind === "part") {
           const childRp = resolvedParts.get(el.id);
-          if (childRp && !PLANT_EQUIP_KINDS.has(childRp.kind)) {
-            const sp = directSpaceOfPart(childRp);
-            if (sp) {
-              result.add(sp);
-              noteTerminal(childRp, sp);
-            }
+          if (childRp && !PLANT_EQUIP_KINDS.has(childRp.kind) && !nonSupplyTerminal(childRp)) {
+            noteTerminal(childRp);
             walkLogical(el.id, depth + 1);
           }
         }
@@ -1288,18 +1408,63 @@ export function compileHvacTopologyToEpJson(
       if (!childRp) continue;
       if (childRp.kind === "air_terminal" || childRp.kind === "vav_box") {
         linked = true;
-        const sp = directSpaceOfPart(childRp);
-        if (sp) {
-          result.add(sp);
-          // A diffuser both linked and on the ducts counts once.
-          if (!visited.has(pid)) noteTerminal(childRp, sp);
-        }
+        if (nonSupplyTerminal(childRp)) continue;
+        // A diffuser both linked and on the ducts counts once.
+        if (!visited.has(pid)) noteTerminal(childRp);
         visited.add(pid);
         walkLogical(pid, 1);
       }
     }
     for (const sp of terminalCfmMissing) terminalCfm.delete(sp);
-    return { spaces: result, linked, terminalCfm };
+    const reach: UnitReach = { byZone, direct, reachesSupplyDiffuser, diffusers, linked, terminalCfm };
+    reachCache.set(rp.part.id, reach);
+    return reach;
+  };
+
+  /** What stands in each room: an exhaust grille, and the terminals that can supply it. */
+  let terminalsBySpace: ReadonlyMap<ElementId, { exhausted: boolean; readonly supplies: ElementId[] }> | undefined;
+  const terminalsIn = (spaceId: ElementId): { readonly exhausted: boolean; readonly supplies: readonly ElementId[] } | undefined => {
+    if (!terminalsBySpace) {
+      const rooms = new Map<ElementId, { exhausted: boolean; readonly supplies: ElementId[] }>();
+      for (const rp of resolvedParts.values()) {
+        const supplies = rp.kind === "vav_box" || (rp.kind === "air_terminal" && !nonSupplyTerminal(rp));
+        // A cap or hood open to the outdoors is where exhaust leaves the building, not a room's grille.
+        const exhausts = rp.kind === "air_terminal" && rp.def.connectors.some((c) => c.systemKind?.toLowerCase() === "exhaust_air") && !rp.def.connectors.some((c) => c.endType === "mechanical.atmosphere");
+        if (!supplies && !exhausts) continue;
+        const sp = directSpaceOfPart(rp);
+        if (!sp) continue;
+        const room = rooms.get(sp) ?? { exhausted: false, supplies: [] };
+        if (supplies) room.supplies.push(rp.part.id);
+        else room.exhausted = true;
+        rooms.set(sp, room);
+      }
+      terminalsBySpace = rooms;
+    }
+    return terminalsBySpace.get(spaceId);
+  };
+  let suppliedDiffusers: ReadonlySet<ElementId> | undefined;
+  /** Every supply diffuser some unit reaches. */
+  const reachedDiffusers = (): ReadonlySet<ElementId> =>
+    (suppliedDiffusers ??= new Set([...doasUnits, ...ahuUnits, ...fcuUnits, ...pthpUnits].flatMap((unit) => [...reachOf(unit).diffusers.values()].flatMap((ids) => [...ids]))));
+
+  /**
+   * The rooms a unit supplies. A zone can hold a room the unit gives no air: a
+   * restroom with an exhaust grille, whose air comes in from the next room. When
+   * the unit's diffusers are in other rooms, a room it has by its zone alone is
+   * `exhaustOnly` if it is exhausted and nothing in it could be the unit's
+   * supply. A room without an exhaust grille, or with a diffuser no unit reaches,
+   * may only be unfinished, so the unit keeps it.
+   */
+  const spacesServedByEquipment = (rp: ResolvedPart): { spaces: Set<ElementId>; exhaustOnly: readonly ElementId[]; linked: boolean; terminalCfm: ReadonlyMap<ElementId, number> } => {
+    const { byZone, direct, reachesSupplyDiffuser, linked, terminalCfm } = reachOf(rp);
+    const exhaustOnly = !reachesSupplyDiffuser ? [] : [...byZone].filter((sid) => {
+      if (direct.has(sid)) return false;
+      const inRoom = terminalsIn(sid);
+      return inRoom !== undefined && inRoom.exhausted && inRoom.supplies.every((id) => reachedDiffusers().has(id));
+    });
+    const spaces = new Set([...byZone, ...direct]);
+    for (const sid of exhaustOnly) spaces.delete(sid);
+    return { spaces, exhaustOnly, linked, terminalCfm };
   };
 
   // Detect VAV box associations per AHU/DOAS
@@ -1393,6 +1558,7 @@ export function compileHvacTopologyToEpJson(
   };
 
   // Track per-zone equipment entries so multi-system (e.g. DOAS + VAV/FCU/PTHP) composes cleanly
+  const diffuserCfmByAdu = new Map<string, number>();
   const zoneEquipmentRecords = new Map<
     string,
     Array<{
@@ -1439,12 +1605,30 @@ export function compileHvacTopologyToEpJson(
     ptac: "Packaged terminal air conditioner",
     ptu: "Packaged terminal unit",
     dehumidifier: "Dehumidifier",
+    other: "Part",
   };
   // Grouped into one warning per reason after every unit is mapped, so a large model gets a few lines, not one per unit.
   const assumedByLocation: string[] = [];
   const splitZoneUnits: string[] = [];
+  /** Rooms a simulated unit has in its zones and gives no supply air, with the units' marks. */
+  const exhaustOnlyRooms = new Map<ElementId, readonly string[]>();
   const unmappedByReason = new Map<string, string[]>();
+  const zoneSupplyOf = (zonesOn: readonly HvacTopologyZoneInput[], terminalCfm: ReadonlyMap<ElementId, number>, ratedM3s?: number): Pick<HvacTopologyEquipmentSummary, "zoneSupplyM3PerS"> => {
+    const rows = zonesOn.flatMap((z) => {
+      const cfm = terminalCfm.get(z.spaceId);
+      const m3s = cfm !== undefined ? cfm * CFM_TO_M3S : zonesOn.length === 1 ? ratedM3s : undefined;
+      return m3s !== undefined && m3s > 0 ? [[z.zoneName, roundN(m3s, 6)] as const] : [];
+    });
+    return rows.length > 0 ? { zoneSupplyM3PerS: Object.fromEntries(rows) } : {};
+  };
   type EquipmentDetail = Omit<HvacTopologyEquipmentSummary, "equipmentId" | "equipmentMark" | "kind" | "zoneNames" | "mappedBy" | "unmapped">;
+  const noteExhaustOnly = (rp: ResolvedPart): EquipmentDetail => {
+    const { exhaustOnly } = spacesServedByEquipment(rp);
+    if (exhaustOnly.length === 0) return {};
+    const mark = rp.part.mark || rp.part.id;
+    for (const sid of exhaustOnly) exhaustOnlyRooms.set(sid, [...(exhaustOnlyRooms.get(sid) ?? []), mark]);
+    return { exhaustOnlyZoneNames: exhaustOnly.flatMap((sid) => zoneBySpaceId.get(sid)?.zoneName ?? []).sort(byLex) };
+  };
   const recordMapped = (
     rp: ResolvedPart,
     kind: HvacTopologyEquipmentSummary["kind"],
@@ -1452,24 +1636,36 @@ export function compileHvacTopologyToEpJson(
     mappedBy: HvacEquipmentMappedBy,
     detail: EquipmentDetail = {},
   ): void => {
-    equipmentSummaries.push({ equipmentId: rp.part.id, equipmentMark: rp.part.mark, kind, zoneNames: [...zoneNames].sort(byLex), mappedBy, ...detail });
     const mark = rp.part.mark || rp.part.id;
+    equipmentSummaries.push({
+      equipmentId: rp.part.id, equipmentMark: rp.part.mark, kind, zoneNames: [...zoneNames].sort(byLex), mappedBy, ...detail,
+      ...(mappedBy === "served" ? noteExhaustOnly(rp) : {}),
+    });
     if ((kind === "pthp" || kind === "ptac" || kind === "fcu") && zoneNames.length > 1) splitZoneUnits.push(`${mark} (${zoneNames.length} zones)`);
     if (mappedBy === "location" && rp.def.connectors.some((c) => String(c.systemKind ?? "").toLowerCase() === "supply_air")) {
       assumedByLocation.push(`${rp.part.mark || rp.part.id} (${zoneNames.join(", ")})`);
     }
   };
-  const inScope = (rp: ResolvedPart): boolean =>
+  const inScope = (rp: Pick<ResolvedPart, "part">): boolean =>
     scope.levelId === undefined || rp.part.levelId === undefined || rp.part.levelId === scope.levelId;
   const NO_EXPORTED_TARGET = "its service connections or assigned zones reach no thermal zone in this export. Check missing targets and the selected level";
   const recordUnmapped = (rp: ResolvedPart, kind: HvacTopologyEquipmentSummary["kind"], reason: string, detail: EquipmentDetail = {}): void => {
-    // A one-level compile leaves units on other levels out of scope.
+    // A level can contain only the exhaust side of a served zone. Keep
+    // that evidence even if the unit itself is off level, so an ideal-loads
+    // fallback cannot invent supply to the room.
+    const exhausted = reason === NO_EXPORTED_TARGET ? noteExhaustOnly(rp) : {};
     if (!inScope(rp)) return;
-    equipmentSummaries.push({ equipmentId: rp.part.id, equipmentMark: rp.part.mark, kind, zoneNames: [], unmapped: reason, ...detail });
+    equipmentSummaries.push({ equipmentId: rp.part.id, equipmentMark: rp.part.mark, kind, zoneNames: [], unmapped: reason, ...detail, ...exhausted });
     const list = unmappedByReason.get(reason) ?? [];
     list.push(`${unitWords[kind].toLowerCase()} ${rp.part.mark || rp.part.id}`);
     unmappedByReason.set(reason, list);
   };
+  const notUnits = new Map<string, string[]>();
+  for (const { part, reason } of leftOutParts) {
+    if (!inScope({ part })) continue;
+    equipmentSummaries.push({ equipmentId: part.id, equipmentMark: part.mark, kind: "other", zoneNames: [], unmapped: reason });
+    notUnits.set(reason, [...(notUnits.get(reason) ?? []), part.mark || part.id]);
+  }
   const NOT_LINKED =
     "no service link, zone servedBy or connected diffuser reaches a thermal zone. Connect the diffusers (mechanical.connectDiffusers), link what the unit serves (mechanical.linkSystems) or set the zone's servedBy";
 
@@ -1492,23 +1688,24 @@ export function compileHvacTopologyToEpJson(
     }
     return d;
   };
-  /** The unit's stated economizer limit. None is made up: without one, humid air can still open the damper, and the warning says so. */
-  const economizerOf = (rp: ResolvedPart, sections: UnitSections): { from: string; limit: EconomizerHighLimit } | undefined => {
-    const section = sectionEconomizer(sections);
-    const product = productDataOf(rp).economizer;
-    const from = section === true ? "outdoor air section" : section === undefined && product?.value ? product.from : undefined;
-    if (from === undefined) return undefined;
-    const limit = economizerHighLimit(sections, (name) => paramValue(rp.def, rp.part.values, name));
-    if ("invalid" in limit) {
-      warnings.push(`${rp.part.mark || rp.part.id}: invalid ${limit.invalid}. Economizer disabled for simulation. Correct the stated control limit.`);
-      return undefined;
-    }
-    if (limit.dryBulbF === undefined && limit.enthalpyBtuLb === undefined) {
-      warnings.push(
-        `${rp.part.mark || rp.part.id}: no economizer high limit is stated, so the simulation compares outdoor and return dry bulb only, with no humidity limit. It can bring in too much outdoor air in humid weather. Set ${HVAC_RATING_PARAMS.economizerHighLimitF} or ${HVAC_RATING_PARAMS.economizerHighLimitBtuLb} on the outdoor air damper section or the part type.`,
-      );
-    }
-    return { from, limit };
+  /** The unit's modes and control settings, from its data, its sequence and this run (`unit-operating-model.ts`). */
+  const operationOf = (rp: ResolvedPart, connected: Pick<UnitOperationInput, "heatingType" | "deliveredOutdoorAir"> = {}): UnitOperation =>
+    readUnitOperation({
+      elements: model.elements,
+      unitId: rp.part.id,
+      unitMark: rp.part.mark || String(rp.part.id),
+      def: rp.def,
+      values: rp.part.values,
+      data: productDataOf(rp),
+      ...connected,
+      ...(scope.indoorRelativeHumidity !== undefined ? { run: { indoorRelativeHumidity: qty("ratio", scope.indoorRelativeHumidity, "1") } } : {}),
+    });
+  /** Takes a decision from the plan with its warnings, and watches the sequence's records it rests on. */
+  const use = <T>({ plan, warnings: said }: Planned<T>, { model: unit }: UnitOperation, controls: readonly UnitControlId[]): T => {
+    // A setting of something the unit doesn't have changes nothing in the run, unless the missing thing is what they disagree on.
+    warnings.push(...said, ...conflictWarnings(unit, controls, plan !== undefined));
+    for (const id of planRecordIds(unit, controls)) watchedIds.add(id);
+    return plan;
   };
 
   /** The heating the data states; a unit piped to a modelled boiler states hot water by that connection. */
@@ -1553,18 +1750,43 @@ export function compileHvacTopologyToEpJson(
   }
 
   // The zone that runs a shared unit.
-  let thermostatParts: { readonly part: PartInstance; readonly mark: string }[] | undefined;
-  const thermostats = (): readonly { readonly part: PartInstance; readonly mark: string }[] => {
-    if (!thermostatParts) {
-      thermostatParts = [];
-      for (const part of allParts) {
-        const t = model.elements[part.typeId];
-        if (t?.kind !== "part_type") continue;
-        const text = `${t.definition.familyName} ${t.definition.typeName} ${t.definition.typeMark ?? ""}`.toLowerCase();
-        if (/\bthermostat\b|\bt-?stat\b/.test(text)) thermostatParts.push({ part, mark: part.mark || part.id });
-      }
+  interface PlacedStat {
+    readonly part: PartInstance;
+    readonly mark: string;
+    /** "thermostat" by its type's name, or "room temperature sensor" by its sections. */
+    readonly what: "thermostat" | "room temperature sensor";
+    readonly spaceId: ElementId | undefined;
+  }
+  let placedStats: readonly PlacedStat[] | undefined;
+  const isNamedThermostat = (def: PartTypeDefinition): boolean =>
+    /\bthermostat\b|\bt-?stat\b/.test(`${def.familyName} ${def.typeName} ${def.typeMark ?? ""}`.toLowerCase()) &&
+    // A thermostat in a duct doesn't read a room. A heater with its own thermostat is not one that runs this unit.
+    !carriesAirOrWater(def) &&
+    (def.sections ?? []).every((s) => s.role === "sensor" || s.role === "controls");
+  /** Every thermostat and room temperature sensor. */
+  const stats = (): readonly PlacedStat[] =>
+    (placedStats ??= allParts.flatMap((part): PlacedStat[] => {
+      const t = model.elements[part.typeId];
+      if (t?.kind !== "part_type") return [];
+      const what = isNamedThermostat(t.definition) ? "thermostat" : isRoomSensorType(t.definition, "temperature") ? "room temperature sensor" : undefined;
+      if (!what) return [];
+      watchedIds.add(part.id);
+      return [{ part, mark: part.mark || part.id, what, spaceId: findSpaceContainingPart(model, part, allSpaces, spaceOutlinesBySpaceId, leavesOf) }];
+    }));
+  let equipmentReader: ReturnType<typeof sensorEquipmentReader> | undefined;
+  /** What a thermostat or sensor runs, by its control links. */
+  const runBy = (stat: PlacedStat, unitId: ElementId): ReadonlyMap<ElementId, readonly ElementId[]> => {
+    if (!equipmentReader) {
+      // `controls.link` writes its own adapter, so these are not among the airflow links above.
+      const controlLinks = elementsOfKind(model.elements, "service_link").filter((l) => l.adapter === CONTROLS_LINK_ADAPTER);
+      for (const link of controlLinks) watchedIds.add(link.id);
+      equipmentReader = sensorEquipmentReader(model.elements, [...mechLinks.filter(mayCarrySignal), ...controlLinks].sort((a, b) => byLex(a.id, b.id)), (part) => {
+        const type = model.elements[part.typeId];
+        if (type?.kind === "part_type" && isNamedThermostat(type.definition)) return "sensor";
+        return resolvedParts.has(part.id) ? "equipment" : undefined;
+      });
     }
-    return thermostatParts;
+    return equipmentReader(stat.part.id, unitId);
   };
   const designCoolingW = (spaceId: ElementId): number | undefined => {
     let total = 0;
@@ -1584,29 +1806,60 @@ export function compileHvacTopologyToEpJson(
     rp: ResolvedPart,
     servedZones: readonly HvacTopologyZoneInput[],
   ): { readonly zone: HvacTopologyZoneInput; readonly basis: HvacControlZoneBasis; readonly detail: string } => {
-    if (servedZones.length === 1) return { zone: servedZones[0]!, basis: "only_zone", detail: "its only zone" };
+    const [onlyZone] = servedZones;
+    if (onlyZone && servedZones.length === 1) return { zone: onlyZone, basis: "only_zone", detail: "its only zone" };
     const bySpace = new Map(servedZones.map((z) => [z.spaceId, z] as const));
-    const linkedTo = new Set([...(logicalChildren.get(rp.part.id) ?? []), ...(logicalParents.get(rp.part.id) ?? [])]);
-    const placed = thermostats()
-      .map((t) => {
-        watchedIds.add(t.part.id);
-        const sid = findSpaceContainingPart(model, t.part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
-        return { ...t, zone: sid ? bySpace.get(sid) : undefined, linked: linkedTo.has(t.part.id) };
-      })
-      .filter((t) => t.zone !== undefined);
-    const linked = placed.filter((t) => t.linked);
-    if (linked.length === 1) return { zone: linked[0]!.zone!, basis: "thermostat", detail: `thermostat ${linked[0]!.mark} is linked to it` };
-    if (linked.length === 0 && placed.length === 1) return { zone: placed[0]!.zone!, basis: "thermostat", detail: `thermostat ${placed[0]!.mark} is in it` };
-    const loads = servedZones.map((z) => ({ z, w: designCoolingW(z.spaceId) }));
-    if (loads.every((l) => l.w !== undefined)) {
-      const top = [...loads].sort((a, b) => b.w! - a.w! || byLex(a.z.zoneName, b.z.zoneName))[0]!;
-      return { zone: top.z, basis: "largest_design_cooling_load", detail: `largest design cooling load (${Math.round(top.w!).toLocaleString("en-US")} W from its load points); no thermostat modelled` };
+    const inRooms = stats().flatMap((stat) => {
+      const zone = stat.spaceId ? bySpace.get(stat.spaceId) : undefined;
+      if (!zone) return [];
+      const runs = runBy(stat, rp.part.id);
+      return [{ ...stat, zone, via: runs.get(rp.part.id), runsOther: runs.size > 0 && !runs.has(rp.part.id) }];
+    });
+    const named = (list: readonly PlacedStat[]): string => {
+      const kinds = [...new Set(list.map((t) => t.what))];
+      const marks = list.map((t) => t.mark).join(", ");
+      return kinds.length === 1 ? `${kinds.join("")}${list.length > 1 ? "s" : ""} ${marks}` : `sensors ${marks}`;
+    };
+    // Wired to the unit's own controller comes before sharing a panel with it.
+    const wired = inRooms.flatMap((t) => (t.via ? [{ ...t, via: t.via }] : []));
+    const nearest = Math.min(...wired.map((t) => t.via.length));
+    const linked = wired.filter((t) => t.via.length === nearest);
+    const linkedZones = [...new Set(linked.map((t) => t.zone))];
+    const [linkedZone] = linkedZones;
+    if (linkedZone && linkedZones.length === 1) {
+      const through = [...new Set(linked.flatMap((t) => t.via))].map((id) => {
+        const panel = model.elements[id];
+        return (panel?.kind === "part" && panel.mark) || id;
+      });
+      return { zone: linkedZone, basis: "thermostat", detail: `${named(linked)} ${linked.length === 1 ? "is" : "are"} linked to it${through.length > 0 ? ` through ${through.join(", ")}` : ""}` };
     }
-    const top = [...servedZones].sort((a, b) => (b.floorAreaM2 ?? 0) - (a.floorAreaM2 ?? 0) || byLex(a.zoneName, b.zoneName))[0]!;
+    if (linked.length === 0) {
+      const free = inRooms.filter((t) => !t.runsOther);
+      const thermostats = free.filter((t) => t.what === "thermostat");
+      const lone = thermostats.length > 0 ? thermostats : free;
+      const [sensor] = lone;
+      if (sensor && lone.length === 1) return { zone: sensor.zone, basis: "thermostat", detail: `${named(lone)} is in it` };
+    }
+    // Sensors in several rooms are linked to it: only those rooms can run it.
+    const among = linkedZones.length > 0 ? linkedZones : servedZones;
+    const ofRooms = linkedZones.length > 0 ? ` of the ${linkedZones.length} rooms with linked sensors (${linked.map((t) => t.mark).join(", ")})` : "";
+    const noSensor = linkedZones.length > 0 ? "" : inRooms.length === 0 ? "no thermostat or room temperature sensor modelled in its rooms" : `${named(inRooms)} ${inRooms.length === 1 ? "is" : "are"} in its rooms but not linked to it`;
+    const because = (...reasons: readonly string[]): string => reasons.filter(Boolean).map((r) => `; ${r}`).join("");
+    const byArea = (a: HvacTopologyZoneInput, b: HvacTopologyZoneInput): number => (b.floorAreaM2 ?? 0) - (a.floorAreaM2 ?? 0) || byLex(a.zoneName, b.zoneName);
+    const loads = among.flatMap((z) => {
+      const w = designCoolingW(z.spaceId);
+      return w === undefined ? [] : [{ z, w }];
+    });
+    const [heaviest] = loads.length === among.length ? loads.sort((a, b) => b.w - a.w || byArea(a.z, b.z)) : [];
+    if (heaviest) {
+      return { zone: heaviest.z, basis: "largest_design_cooling_load", detail: `largest design cooling load${ofRooms} (${Math.round(heaviest.w).toLocaleString("en-US")} W from its load points)${because(noSensor)}` };
+    }
+    const [top] = [...among].sort(byArea);
+    if (!top) throw new Error(`${rp.part.mark || rp.part.id} serves no zone, so no zone can control it.`);
     return {
       zone: top,
       basis: "largest_floor_area",
-      detail: `largest floor area (${roundN(top.floorAreaM2 ?? 0, 1)} m²); no thermostat or design cooling loads modelled`,
+      detail: `largest floor area${ofRooms} (${roundN(top.floorAreaM2 ?? 0, 1)} m²)${because(noSensor, "not every room has a design cooling load")}`,
     };
   };
 
@@ -1629,41 +1882,6 @@ export function compileHvacTopologyToEpJson(
     readonly heatCop?: number;
     readonly rows: HvacUnitSizing;
   }
-  /** A unit's dehumidification modes and the humidity that calls for them. A string is why the unit can't be compiled. */
-  const dehumidificationOf = (rp: ResolvedPart, stages: readonly CoilFitStage[], fits: readonly CoilFitStage[]): HvacDehumidificationSummary | string | undefined => {
-    const modes = DEHUMIDIFICATION_MODES.filter((m) => fits.some((f) => f.mode === m));
-    if (modes.length === 0) return undefined;
-    const own = paramValue(rp.def, rp.part.values, DEHUMIDIFICATION_SETPOINT_PARAM);
-    const stated = own !== undefined && own !== null && own !== "";
-    if (stated && !(typeof own === "number" && own > 0 && own < 100)) return `${DEHUMIDIFICATION_SETPOINT_PARAM} must be a relative humidity between 0 and 100 %`;
-    const setpointRhPct = stated ? (own as number) : scope.indoorRelativeHumidity !== undefined ? scope.indoorRelativeHumidity * 100 : null;
-    const names = modes.map((m) => COOLING_MODE_LABELS[m]).join(" and ");
-    const top = Math.max(...stages.map((s) => s.stage));
-    const atTop = fits.filter((f) => f.stage === top);
-    const missing =
-      setpointRhPct === null
-        ? `no humidity setpoint is stated. Set ${DEHUMIDIFICATION_SETPOINT_PARAM} on the unit, or indoorRelativeHumidity on the run`
-        : atTop.length === 0
-          ? `the part type publishes them only below stage ${top}, and EnergyPlus runs this coil at one stage`
-          : undefined;
-    if (missing) warnings.push(`${rp.part.mark || rp.part.id}: ${names} left out of the simulation because ${missing}.`);
-    const below = atTop.reduce((sum, f) => sum + f.pointsBelowZeroSensible, 0);
-    return {
-      modes: missing ? modes : modes.filter((m) => atTop.some((f) => f.mode === m)),
-      simulated: missing === undefined,
-      setpointRhPct,
-      setpointFrom: stated ? DEHUMIDIFICATION_SETPOINT_PARAM : setpointRhPct === null ? "not stated" : "the run's indoorRelativeHumidity",
-      limits: missing ? [`Not simulated: ${missing}.`] : [
-        ...(stages.length > 1 ? [`The coil runs at stage ${top} only. EnergyPlus 26.1 does not converge a reheat coil with more than one stage, so the drier part load of the lower stage${stages.length > 2 ? "s" : ""} is left out.`] : []),
-        "EnergyPlus runs the reheat coil only while the control zone calls for cooling. A humid hour with the thermostat satisfied is not dried in the simulation, though the unit would run hot gas reheat.",
-        "Within a timestep EnergyPlus blends normal cooling with one dehumidification mode in the share that meets the zone's sensible and latent load. The unit's controls switch between whole modes.",
-        "When the unit can't hold both the thermostat and the humidity setpoint, EnergyPlus keeps drying and the room drifts warmer. Read the zone temperatures and unmet hours with the coil results.",
-        "In EnergyPlus 26.1 this coil keeps reporting its last compressor power after it stops, so compressor energy totals are too high. Loads, capacities and air states are not affected.",
-        ...(below > 0 ? [`${below} published points have sensible capacity below zero, where the unit heats the air. EnergyPlus holds this coil's sensible heat ratio at zero or more, so it leaves that heating out.`] : []),
-      ],
-    };
-  };
-
   const dxSizing = (
     rp: ResolvedPart,
     opts: {
@@ -1835,34 +2053,38 @@ export function compileHvacTopologyToEpJson(
     const diffuserTotal = servedZones.every((z) => terminalCfm.has(z.spaceId))
       ? servedZones.reduce((sum, z) => sum + (terminalCfm.get(z.spaceId) ?? 0), 0)
       : undefined;
-    const sections = unitSections(rp.def);
+    const delivered = folded ? productDataOf(folded).airflowM3s : undefined;
+    const operation = operationOf(rp, { heatingType: heating, ...(folded && delivered ? { deliveredOutdoorAir: { value: delivered.value, from: `${folded.part.mark || folded.part.id} ${delivered.from}` } } : {}) });
+    const { sections } = operation;
     const fanSec = sections.fan;
     const supplyFan = { ...rp, sections: fanSec ? [fanSec] : [] };
     const fanEff = readPartOrSectionNum(supplyFan, ["fan_total_efficiency", "fan_efficiency"]) ?? 0.62;
     const fanDeltaP = readPartOrSectionNum(supplyFan, ["fan_pressure_rise_pa", "static_pressure_pa"]) ?? 600;
-    const foldedData = folded ? productDataOf(folded) : undefined;
     // A published capacity table on the part type drives the coil. One that can't be used stops the unit, with the reason: the single rating is not a stand-in for it.
-    const read = readCoolingCapacityTables({ def: rp.def, values: rp.part.values });
-    const fits = read.tables?.stages.map(fitCoolingStage) ?? [];
-    const modeFits = read.tables?.stages.flatMap((st) => DEHUMIDIFICATION_MODES.flatMap((m) => (st.modes[m] ? [fitCoolingStage(st.modes[m])] : []))) ?? [];
-    const tableProblem = read.issues[0] ?? [...fits, ...modeFits].find((f): f is string => typeof f === "string");
+    const fits = operation.tables?.stages.map(fitCoolingStage) ?? [];
+    const modeFits = operation.tables?.stages.flatMap((st) => DEHUMIDIFICATION_MODES.flatMap((m) => (st.modes[m] ? [fitCoolingStage(st.modes[m])] : []))) ?? [];
+    const tableProblem = operation.tableIssues[0] ?? [...fits, ...modeFits].find((f): f is string => typeof f === "string");
     if (tableProblem !== undefined) {
       recordUnmapped(rp, kind, `its cooling capacity table can't be used: ${tableProblem}`);
       if (folded) recordUnmapped(folded, "doas", `it feeds ${rp.part.mark || rp.part.id}'s outdoor air, and that unit is not in the simulation`);
       return;
     }
     const stageFits = fits as CoilFitStage[];
-    const dehumidification = dehumidificationOf(rp, stageFits, modeFits as CoilFitStage[]);
+    const dehumidification = use(planDehumidification(operation, stageFits, modeFits as CoilFitStage[]), operation, DEHUMIDIFICATION_CONTROLS);
     if (typeof dehumidification === "string") {
       recordUnmapped(rp, kind, dehumidification);
       if (folded) recordUnmapped(folded, "doas", `it feeds ${rp.part.mark || rp.part.id}'s outdoor air, and that unit is not in the simulation`);
       return;
     }
-    // EnergyPlus's reheat coil converges at one stage only.
-    const simulatedStages = dehumidification?.simulated ? stageFits.slice(-1) : stageFits;
+    const stagePlan = stageFits.length > 0 ? planCoolingStages(operation, stageFits, dehumidification?.simulated === true) : undefined;
+    const simulatedStages = stagePlan?.stages ?? [];
     const topFit = stageFits[stageFits.length - 1];
-    const table = read.tables && topFit ? { tables: read.tables, top: topFit } : undefined;
-    const oaFlow = data.outdoorAirM3s ?? (foldedData?.airflowM3s ? { value: foldedData.airflowM3s.value, from: `${folded!.part.mark || folded!.part.id} ${foldedData.airflowM3s.from}` } : undefined);
+    const modeTables = operation.tables ? coolingModeTables(operation.tables) : [];
+    const ofUnit = (note: string): string => `${rp.part.mark || rp.part.id} ${note}.`;
+    warnings.push(...modeTables.flatMap(coolingTableNotes).map(ofUnit));
+    estimateWarnings.push(...modeTables.flatMap((t) => coolingTableCautions(t)).map(ofUnit));
+    const table = operation.tables && topFit && stagePlan ? { tables: operation.tables, top: topFit, plan: stagePlan } : undefined;
+    const oaFlow = plannedOutdoorAirflow(operation);
     const sizing = dxSizing(rp, {
       heatPump,
       ...(oaFlow ? { outdoorAirM3s: oaFlow.value } : {}),
@@ -1878,6 +2100,8 @@ export function compileHvacTopologyToEpJson(
       if (folded) recordUnmapped(folded, "doas", `it feeds ${rp.part.mark || rp.part.id}'s outdoor air, and that unit is not in the simulation`);
       return;
     }
+    const staged = scope.stagedUnits?.some((name) => name === rp.part.id || name === rp.part.mark) ?? false;
+    if (!staged) warnings.push(...heatingOutdoorAirflowWarnings(operation.model.unitMark, productDataOf(rp).heatingOutdoorAirM3s, oaFlow));
     const loopName = makeUnique(`${rp.kind === "rtu" ? "RTU" : "AHU"}_${rp.part.mark || rp.part.id}`, usedNames);
     airLoopNameByPartId.set(rp.part.id, loopName);
     const usName = `${loopName}_UnitarySystem`;
@@ -1888,12 +2112,12 @@ export function compileHvacTopologyToEpJson(
     // Outdoor air: only what the model shows reaches the unit. Never invented.
     const ervSec = findSectionByRole(rp.sections, /heat_recovery|energy_recovery|\berv\b|\bhrv\b|enthalpy_wheel/);
     const oaConnector = rp.def.connectors.some((c) => /outside_air|outdoor_air/.test(String(c.systemKind ?? "").toLowerCase()));
-    const hasOa = oaConnector || oaFlow !== undefined || ervSec !== undefined || folded !== undefined;
+    const hasOa = oaConnector || oaFlow !== undefined || (productDataOf(rp).heatingOutdoorAirM3s?.value ?? 0) > 0 || ervSec !== undefined || folded !== undefined;
     // The outdoor air damper's own control decides; a part without one is read by its description.
-    const economizerControl = hasOa ? economizerOf(rp, sections) : undefined;
+    const economizerControl = hasOa ? use(planEconomizer(operation), operation, ECONOMIZER_CONTROLS) : undefined;
     const economizer = !!economizerControl;
     const highLimit = economizerControl?.limit;
-    if (hasOa && sectionEconomizer(sections) === undefined && !data.economizer && sections.outdoorDamper?.params?.control === "modulating") {
+    if (hasOa && operation.model.economizer.present === null && sections.outdoorDamper?.params?.control === "modulating") {
       warnings.push(`${rp.part.mark || rp.part.id}: the outdoor air damper modulates, but the part doesn't say whether it is an economizer, so the simulation has no free cooling. Set economizer to true or false on the damper section "${sections.outdoorDamper.id}".`);
     }
     /** The part's section order places the fan; a part without sections keeps it before the coil. */
@@ -1918,7 +2142,8 @@ export function compileHvacTopologyToEpJson(
       const oaEquipment: Array<Record<string, unknown>> = [];
       let oaToMixer = oaInletNode;
       let mixerRelief = reliefNode;
-      if (ervSec || folded) {
+      const recoveryUnit = folded ? folded.part.mark || folded.part.id : ervSec && (ervSec.name || ervSec.role);
+      if (recoveryUnit !== undefined) {
         const src = folded ?? rp;
         const params = (name: string): number | undefined =>
           readNum(ervSec?.params?.[name]) ?? readPartOrSectionNum(src, [name], /heat_recovery|energy_recovery|erv|hrv|wheel|core/);
@@ -1926,7 +2151,7 @@ export function compileHvacTopologyToEpJson(
         const lat = params("latent_effectiveness");
         const hxName = `${loopName}_HeatRecovery`;
         const hxOut = `${hxName}_SupplyOutNode`;
-        hxSource = `${folded ? `${folded.part.mark || folded.part.id}` : ervSec!.name || ervSec!.role}: sensible ${sens ?? 0.72}, latent ${lat ?? 0.65}${sens === undefined || lat === undefined ? " (assumed; the data states no effectiveness)" : ""}`;
+        hxSource = `${recoveryUnit}: sensible ${sens ?? 0.72}, latent ${lat ?? 0.65}${sens === undefined || lat === undefined ? " (assumed; the data states no effectiveness)" : ""}`;
         putObj(objects, "HeatExchanger:AirToAir:SensibleAndLatent", hxName, {
           availability_schedule_name: schedName,
           nominal_supply_air_flow_rate: flow(oaFlow?.value),
@@ -1986,7 +2211,7 @@ export function compileHvacTopologyToEpJson(
       });
       outdoorAir = [
         `Controller:OutdoorAir, minimum ${oaFlow ? `${cfmText(oaFlow.value)} (${oaFlow.from})` : "autosized from the zones' outdoor-air requirements (an outdoor-air connection, no stated airflow)"}`,
-        highLimit ? `economizer (${economizerControl?.from}), ${economizerControlText(highLimit)}` : "no economizer",
+        economizerControl ? `economizer (${economizerControl.from}), ${economizerControl.text}` : "no economizer",
         ...(hxSource ? [`HeatExchanger:AirToAir:SensibleAndLatent from ${hxSource}`] : []),
       ].join("; ");
     } else {
@@ -2029,89 +2254,31 @@ export function compileHvacTopologyToEpJson(
     loopCurves.push(...[capFt, capFf, eirFt, eirFf, plf].filter((c) => c !== ""));
     const coolSched = resolveScheduleFromModel(ctx, coolSec?.scheduleKey ?? rp.def.scheduleKey, schedName);
     const coolingCoilType = table ? ("Coil:Cooling:DX" as const) : ("Coil:Cooling:DX:SingleSpeed" as const);
-    const topCfm = table?.top.airflowCfm ?? 0;
     if (table) {
-      const inline = (name: string, curve: PerformanceCurve): string => {
+      const curve = (name: string, body: PerformanceCurve): string => {
         const epName = makeUnique(name, usedNames);
-        const compiled = compilePerformanceCurveToEpJson(epName, curve);
+        const compiled = compilePerformanceCurveToEpJson(epName, body);
         mergeFragmentInto(objects, compiled.epJson as Readonly<Record<string, unknown>>);
         compiledCurves.set(`table:${epName}`, { name: compiled.objectName, type: compiled.objectType });
         loopCurves.push(compiled.objectName);
         return compiled.objectName;
       };
-      const speedOf = (f: CoilFitStage): string => {
-        const speed = `${coolCoilName}_${f.mode === "cooling" ? "" : f.mode === "subcooling" ? "Subcooling_" : "HotGasReheat_"}Stage${f.stage}`;
-        putObj(objects, "Coil:Cooling:DX:CurveFit:Speed", speed, {
-          gross_total_cooling_capacity_fraction: roundN(f.referenceGrossTotalBtuh / table.top.referenceGrossTotalBtuh, 6),
-          evaporator_air_flow_rate_fraction: roundN(f.airflowCfm / topCfm, 6),
-          gross_sensible_heat_ratio: roundN(f.ratedSensibleHeatRatio, 6),
-          gross_cooling_cop: roundN(f.referenceCop ?? sizing.coolCop, 3),
-          active_fraction_of_coil_face_area: 1,
-          total_cooling_capacity_modifier_function_of_temperature_curve_name: inline(`${speed}_CapFT`, f.curves.capacityOfTemperature),
-          total_cooling_capacity_modifier_function_of_air_flow_fraction_curve_name: inline(`${speed}_CapFF`, f.curves.capacityOfFlow),
-          energy_input_ratio_modifier_function_of_temperature_curve_name: f.curves.eirOfTemperature ? inline(`${speed}_EIRFT`, f.curves.eirOfTemperature) : eirFt,
-          energy_input_ratio_modifier_function_of_air_flow_fraction_curve_name: f.curves.eirOfFlow ? inline(`${speed}_EIRFF`, f.curves.eirOfFlow) : eirFf,
-          part_load_fraction_correlation_curve_name: plf,
-          // EnergyPlus 26.1 checks this curve at 35 °C outdoors in place of the entering dry bulb and warns it is not 1; the simulation passes the entering dry bulb.
-          sensible_heat_ratio_modifier_function_of_temperature_curve_name: inline(`${speed}_SHRFT`, f.curves.shrOfTemperature),
-          sensible_heat_ratio_modifier_function_of_flow_fraction_curve_name: inline(`${speed}_SHRFF`, f.curves.shrOfFlow),
-        });
-        return speed;
-      };
-      const operatingMode = (name: string, speeds: readonly string[]): string => {
-        putObj(objects, "Coil:Cooling:DX:CurveFit:OperatingMode", name, {
-          rated_gross_total_cooling_capacity: roundN(table.top.referenceGrossTotalBtuh * BTUH_TO_W, 1),
-          rated_evaporator_air_flow_rate: flow(sizing.airflowM3s),
-          nominal_speed_number: speeds.length,
-          ...Object.fromEntries(speeds.map((speed, i) => [`speed_${i + 1}_name`, speed])),
-        });
-        return name;
-      };
-      const speedNames = simulatedStages.map(speedOf);
-      let alternatives: { readonly alternative_operating_mode_1: string; readonly alternative_operating_mode_2: string } | undefined;
-      if (dehumidification?.simulated) {
-        const compiled = Object.fromEntries(
-          dehumidification.modes.map((mode) => {
-            const fit = known((modeFits as CoilFitStage[]).find((f) => f.mode === mode && f.stage === table.top.stage), `the ${COOLING_MODE_LABELS[mode]} fit`);
-            return [mode, operatingMode(`${coolCoilName}_${mode === "subcooling" ? "Subcooling" : "HotGasReheat"}`, [speedOf(fit)])];
-          }),
-        );
-        // EnergyPlus's reheat coil wants both modes. A unit with one gives it twice, and the coil then blends normal cooling with that one.
-        const first = known(compiled.subcooling ?? compiled.hot_gas_reheat, "a dehumidification mode");
-        alternatives = { alternative_operating_mode_1: first, alternative_operating_mode_2: compiled.hot_gas_reheat ?? first };
-        const schedule = `${usName}_DehumidifySetpoint`;
-        putObj(objects, "ScheduleTypeLimits", "RelativeHumidity", { lower_limit_value: 0, upper_limit_value: 100, numeric_type: "Continuous", unit_type: "Percent" });
-        putObj(objects, "Schedule:Constant", schedule, { schedule_type_limits_name: "RelativeHumidity", hourly_value: roundN(known(dehumidification.setpointRhPct, "the humidity setpoint"), 2) });
-        putObj(objects, "Schedule:Constant", `${usName}_NoHumidify`, { schedule_type_limits_name: "RelativeHumidity", hourly_value: 0 });
-        putObj(objects, "ZoneControl:Humidistat", `Humidistat_${control.zone.zoneName}`, {
-          zone_name: control.zone.zoneName,
-          humidifying_relative_humidity_setpoint_schedule_name: `${usName}_NoHumidify`,
-          dehumidifying_relative_humidity_setpoint_schedule_name: schedule,
-        });
-      }
-      putObj(objects, "Coil:Cooling:DX:CurveFit:Performance", `${coolCoilName}_Performance`, {
-        base_operating_mode: operatingMode(`${coolCoilName}_Mode`, speedNames),
-        ...alternatives,
-        capacity_control_method: "Discrete",
-      });
-      const condenserIn = `${coolCoilName}_CondenserInNode`;
-      putObj(objects, "OutdoorAir:Node", condenserIn, {});
-      putObj(objects, "Coil:Cooling:DX", coolCoilName, {
-        availability_schedule_name: coolSched,
-        evaporator_inlet_node_name: coolIn,
-        evaporator_outlet_node_name: coolOut,
-        condenser_inlet_node_name: condenserIn,
-        condenser_outlet_node_name: `${coolCoilName}_CondenserOutNode`,
-        performance_object_name: `${coolCoilName}_Performance`,
-      });
-      const ratios = simulatedStages.map((f) => roundN(f.airflowCfm / topCfm, 6));
-      putObj(objects, "UnitarySystemPerformance:Multispeed", `${usName}_Stages`, {
-        number_of_speeds_for_heating: 1,
-        number_of_speeds_for_cooling: ratios.length,
-        single_mode_operation: "No",
-        no_load_supply_air_flow_rate_ratio: Math.min(...ratios),
-        flow_ratios: ratios.map((r) => ({ heating_speed_supply_air_flow_ratio: 1, cooling_speed_supply_air_flow_ratio: r })),
-      });
+      writeStagedDxCoil({
+        coilName: coolCoilName,
+        unitarySystemName: usName,
+        availabilitySchedule: coolSched,
+        inletNode: coolIn,
+        outletNode: coolOut,
+        plan: table.plan,
+        top: table.top,
+        modeFits: modeFits as CoilFitStage[],
+        ...(dehumidification ? { dehumidification } : {}),
+        controlZoneName: control.zone.zoneName,
+        ratedAirflow: flow(sizing.airflowM3s),
+        fallbackCop: sizing.coolCop,
+        fallbackEirCurves: { ofTemperature: eirFt, ofFlow: eirFf },
+        partLoadCurve: plf,
+      }, { put: (type, name, body) => putObj(objects, type, name, body), curve });
     } else {
       putObj(objects, "Coil:Cooling:DX:SingleSpeed", coolCoilName, {
         availability_schedule_name: coolSched,
@@ -2230,7 +2397,9 @@ export function compileHvacTopologyToEpJson(
     }
     if (lastOut !== supplyOutletNode) {
       // Cooling only: the cooling coil is the last component.
-      (objects[coolingCoilType]![coolCoilName] as Record<string, unknown>)[table ? "evaporator_outlet_node_name" : "air_outlet_node_name"] = supplyOutletNode;
+      const coil = objects[coolingCoilType]?.[coolCoilName];
+      if (!coil) throw new Error(`Missing cooling coil "${coolCoilName}" for "${loopName}".`);
+      coil[table ? "evaporator_outlet_node_name" : "air_outlet_node_name"] = supplyOutletNode;
     }
 
     putObj(objects, "AirLoopHVAC:UnitarySystem", usName, {
@@ -2268,7 +2437,7 @@ export function compileHvacTopologyToEpJson(
     putObj(objects, "BranchList", `${loopName}_BranchList`, { branches: [{ branch_name: `${loopName}_SupplyBranch` }] });
     putObj(objects, "AvailabilityManager:Scheduled", `${loopName}_AvailMgr`, { schedule_name: schedName });
     putObj(objects, "AvailabilityManagerAssignmentList", `${loopName}_AvailMgrList`, {
-      availability_managers: [{ availability_manager_object_type: "AvailabilityManager:Scheduled", availability_manager_name: `${loopName}_AvailMgr` }],
+      managers: [{ availability_manager_object_type: "AvailabilityManager:Scheduled", availability_manager_name: `${loopName}_AvailMgr` }],
     });
 
     // A constant-volume terminal in every zone, its airflow from the diffusers there, else a floor-area share of a stated system airflow, else autosized.
@@ -2277,6 +2446,7 @@ export function compileHvacTopologyToEpJson(
       const cfm = terminalCfm.get(z.spaceId);
       return cfm !== undefined && cfm > 0 ? cfm : undefined;
     };
+    const hasDiffuser = (z: HvacTopologyZoneInput): boolean => reachOf(rp).diffusers.has(z.spaceId);
     const unstatedZones = servedZones.filter((z) => statedCfm(z) === undefined);
     const statedM3s = servedZones.reduce((a, z) => a + (statedCfm(z) ?? 0) * CFM_TO_M3S, 0);
     const totalArea = unstatedZones.reduce((a, z) => a + (z.floorAreaM2 ?? 0), 0);
@@ -2306,7 +2476,7 @@ export function compileHvacTopologyToEpJson(
           : leftM3s !== undefined && leftM3s > 0 && areaKnown && totalArea > 0
             ? {
                 v: roundN((leftM3s * (z.floorAreaM2 ?? 0)) / totalArea, 5),
-                row: { source: "assumed", detail: `${cfmText((leftM3s * (z.floorAreaM2 ?? 0)) / totalArea)}, the zone's floor-area share of ${leftText}; its diffusers state no airflow` },
+                row: { source: "assumed", detail: `${cfmText((leftM3s * (z.floorAreaM2 ?? 0)) / totalArea)}, the zone's floor-area share of ${leftText}; ${hasDiffuser(z) ? "its diffusers state no airflow" : "the unit reaches no supply diffuser in it"}` },
               }
             : {
                 v: "Autosize",
@@ -2320,6 +2490,7 @@ export function compileHvacTopologyToEpJson(
               };
       const termName = `${loopName}_${z.zoneName}_CVTerminal`;
       const aduName = `${loopName}_${z.zoneName}_ADU`;
+      if (diffuserCfm !== undefined) diffuserCfmByAdu.set(aduName, diffuserCfm);
       putObj(objects, "AirTerminal:SingleDuct:ConstantVolume:NoReheat", termName, {
         availability_schedule_name: schedName,
         air_inlet_node_name: termIn,
@@ -2341,7 +2512,7 @@ export function compileHvacTopologyToEpJson(
         equipmentId: rp.part.id,
         equipmentMark: rp.part.mark,
       });
-      terminals.push({ zoneName: z.zoneName, object: "AirTerminal:SingleDuct:ConstantVolume:NoReheat", name: termName, airflow: termFlow.row });
+      terminals.push({ zoneName: z.zoneName, object: "AirTerminal:SingleDuct:ConstantVolume:NoReheat", name: termName, airflow: termFlow.row, ...(hasDiffuser(z) ? {} : { withoutDiffuser: true as const }) });
       primaryAirLoopServedSpaces.add(z.spaceId);
     }
     if (economizer) {
@@ -2411,6 +2582,7 @@ export function compileHvacTopologyToEpJson(
       systemName: usName,
       airLoopName: loopName,
       terminals,
+      ...zoneSupplyOf(servedZones, terminalCfm, sizing.rows.airflow.source === "product_data" ? sizing.airflowM3s : undefined),
       controlZone: control.zone.zoneName,
       controlZoneBasis: control.basis,
       controlZoneDetail: control.detail,
@@ -2422,6 +2594,7 @@ export function compileHvacTopologyToEpJson(
               source: table.tables.source,
               basis: topCoolingStage(table.tables).basis,
               stages: [...stageFits, ...(modeFits as CoilFitStage[])].map(({ curves: _curves, ...fit }) => fit),
+              ...(modeTables.some((t) => t.cells) ? { coverage: modeTables.map(coolingTableCoverage) } : {}),
               ...(dehumidification ? { dehumidification } : {}),
             },
           }
@@ -2524,6 +2697,7 @@ export function compileHvacTopologyToEpJson(
       return;
     }
 
+    warnings.push(...heatingOutdoorAirflowWarnings(rp.part.mark || String(rp.part.id), productDataOf(rp).heatingOutdoorAirM3s, undefined));
     const loopKind: AirLoopKind = isDoas
       ? "doas"
       : hasVavTerminals
@@ -2537,7 +2711,8 @@ export function compileHvacTopologyToEpJson(
       usedNames,
     );
     airLoopNameByPartId.set(rp.part.id, loopName);
-    const economizerControl = isDoas ? undefined : economizerOf(rp, unitSections(rp.def));
+    const operation = isDoas ? undefined : operationOf(rp);
+    const economizerControl = operation ? use(planEconomizer(operation), operation, ECONOMIZER_CONTROLS) : undefined;
     const highLimit = economizerControl?.limit;
 
     const schedName = resolveScheduleFromModel(ctx, rp.def.scheduleKey, "AlwaysOn");
@@ -2547,7 +2722,7 @@ export function compileHvacTopologyToEpJson(
       schedule_name: schedName,
     });
     putObj(objects, "AvailabilityManagerAssignmentList", availListName, {
-      availability_managers: [
+      managers: [
         {
           availability_manager_object_type: "AvailabilityManager:Scheduled",
           availability_manager_name: availMgrName,
@@ -2737,13 +2912,24 @@ export function compileHvacTopologyToEpJson(
         low_speed_gross_rated_total_cooling_capacity: "Autosize",
         low_speed_gross_rated_sensible_heat_ratio: "Autosize",
         low_speed_gross_rated_cooling_cop: roundN(cop * 1.08, 3),
-        rated_low_speed_air_flow_rate: "Autosize",
+        low_speed_rated_air_flow_rate: "Autosize",
         low_speed_total_cooling_capacity_function_of_temperature_curve_name: capFt,
         low_speed_energy_input_ratio_function_of_temperature_curve_name: eirFt,
       });
+      // EnergyPlus 26.1 accepts a DX coil system on an air branch. Its sensor
+      // reads the coil outlet where the mixed-air manager sets the temperature.
+      const systemName = `${coilName}_System`;
+      putObj(objects, "CoilSystem:Cooling:DX", systemName, {
+        availability_schedule_name: coolSchedName,
+        dx_cooling_coil_system_inlet_node_name: prevAirNode,
+        dx_cooling_coil_system_outlet_node_name: afterCoolNode,
+        dx_cooling_coil_system_sensor_node_name: afterCoolNode,
+        cooling_coil_object_type: coolingCoilType,
+        cooling_coil_name: coilName,
+      });
       branchComponents.push({
-        component_object_type: "Coil:Cooling:DX:TwoSpeed",
-        component_name: coilName,
+        component_object_type: "CoilSystem:Cooling:DX",
+        component_name: systemName,
         component_inlet_node_name: prevAirNode,
         component_outlet_node_name: afterCoolNode,
       });
@@ -3140,9 +3326,10 @@ export function compileHvacTopologyToEpJson(
       systemName: loopName,
       airLoopName: loopName,
       terminals: centralTerminals,
+      ...zoneSupplyOf(servedZones, terminalCfm),
       controlZoneDetail: `none: the supply air is held at ${roundN(satC, 1)} °C (SetpointManager:Scheduled); the terminals control each zone`,
       sizing: { coolingCapacity: central, heatingCapacity: central, airflow: central },
-      outdoorAir: `Controller:OutdoorAir, minimum autosized from the zones' outdoor-air requirements; ${highLimit ? `economizer (${economizerControl?.from}), ${economizerControlText(highLimit)}` : isDoas ? "100% outdoor air" : "no economizer"}${hasEnergyRecovery ? "; HeatExchanger:AirToAir:SensibleAndLatent" : ""}`,
+      outdoorAir: `Controller:OutdoorAir, minimum autosized from the zones' outdoor-air requirements; ${economizerControl ? `economizer (${economizerControl.from}), ${economizerControl.text}` : isDoas ? "100% outdoor air" : "no economizer"}${hasEnergyRecovery ? "; HeatExchanger:AirToAir:SensibleAndLatent" : ""}`,
     });
     airLoopSummaries.push({
       name: loopName,
@@ -3197,6 +3384,7 @@ export function compileHvacTopologyToEpJson(
       recordUnmapped(fcu, "fcu", targets);
       continue;
     }
+    warnings.push(...heatingOutdoorAirflowWarnings(fcu.part.mark || String(fcu.part.id), productDataOf(fcu).heatingOutdoorAirM3s, undefined));
     const fcuAutosized: HvacSizingRow = { source: "autosized", detail: "from the zone's design load; the fan coil's ratings are not read" };
     recordMapped(fcu, "fcu", targets.zones.map((z) => z.zoneName), targets.mappedBy, {
       systemObject: "ZoneHVAC:FourPipeFanCoil",
@@ -3343,7 +3531,7 @@ export function compileHvacTopologyToEpJson(
     const fanDeltaP = readPartOrSectionNum(pt, ["fan_pressure_rise_pa", "static_pressure_pa"], /fan/) ?? 125;
     const sizing = dxSizing(pt, {
       heatPump: isHp,
-      ...(data.outdoorAirM3s ? { outdoorAirM3s: data.outdoorAirM3s.value } : {}),
+      ...(data.outdoorAirM3s || data.heatingOutdoorAirM3s ? { outdoorAirM3s: Math.max(data.outdoorAirM3s?.value ?? 0, data.heatingOutdoorAirM3s?.value ?? 0) } : {}),
       fanPressurePa: fanDeltaP,
       fanEfficiency: fanEff,
       defaultCoolCop: 3.2,
@@ -3357,10 +3545,12 @@ export function compileHvacTopologyToEpJson(
     const flow = (v: number | undefined): number | "Autosize" => (v === undefined ? "Autosize" : roundN(v, 5));
     const oaConnector = pt.def.connectors.some((c) => /outside_air|outdoor_air/.test(String(c.systemKind ?? "").toLowerCase()));
     const oaFlow = shared ? undefined : data.outdoorAirM3s;
+    // This object has a rate for each, so it takes the heating one as stated.
+    const heatingOaFlow = shared ? undefined : (data.heatingOutdoorAirM3s ?? oaFlow);
     // A shared unit's outdoor-air rating proves the connection. Do not copy the full rating to every zone.
-    const hasOa = oaConnector || data.outdoorAirM3s !== undefined;
+    const hasOa = oaConnector || data.outdoorAirM3s !== undefined || (data.heatingOutdoorAirM3s?.value ?? 0) > 0;
     const outdoorAir = hasOa
-      ? `OutdoorAir:Mixer, ${oaFlow ? `${cfmText(oaFlow.value)} (${oaFlow.from})` : `autosized from the zone's outdoor-air requirement (${shared ?? "an outdoor-air connection, no stated airflow"})`}`
+      ? `OutdoorAir:Mixer, ${oaFlow ? `${cfmText(oaFlow.value)} (${oaFlow.from})` : `autosized from the zone's outdoor-air requirement (${shared ?? "an outdoor-air connection, no stated airflow"})`}${!shared && data.heatingOutdoorAirM3s ? `; heating ${cfmText(data.heatingOutdoorAirM3s.value)} (${data.heatingOutdoorAirM3s.from})` : ""}`
       : "not modelled: no outdoor-air connection or outdoor airflow in the product data";
     const objectType = isHp ? "ZoneHVAC:PackagedTerminalHeatPump" : "ZoneHVAC:PackagedTerminalAirConditioner";
     const prefix = isHp ? "PTHP" : "PTAC";
@@ -3418,7 +3608,7 @@ export function compileHvacTopologyToEpJson(
         heating_supply_air_flow_rate: flow(sizing.airflowM3s),
         no_load_supply_air_flow_rate: 0,
         cooling_outdoor_air_flow_rate: hasOa ? flow(oaFlow?.value) : 0,
-        heating_outdoor_air_flow_rate: hasOa ? flow(oaFlow?.value) : 0,
+        heating_outdoor_air_flow_rate: hasOa ? flow(heatingOaFlow?.value) : 0,
         no_load_outdoor_air_flow_rate: 0,
         supply_air_fan_object_type: "Fan:OnOff",
         supply_air_fan_name: fanName,
@@ -4175,6 +4365,9 @@ export function compileHvacTopologyToEpJson(
   for (const [reason, units] of unmappedByReason) {
     warnings.push(`${units.length} HVAC unit${units.length === 1 ? " is" : "s are"} not in the simulation (${listed(units)}): ${reason}.`);
   }
+  for (const [reason, marks] of notUnits) {
+    warnings.push(`${marks.length} part${marks.length === 1 ? " is" : "s are"} not read as an HVAC unit (${listed(marks)}): ${reason}.`);
+  }
   if (splitZoneUnits.length > 0) {
     warnings.push(`${listed(splitZoneUnits)}: one zone unit linked to several zones is represented by independently autosized equipment in each zone; its product data is not applied. Link it to the one room it conditions, or model a ducted unit as an air handler.`);
   }
@@ -4184,6 +4377,28 @@ export function compileHvacTopologyToEpJson(
     );
   }
 
+  // One warning for the rooms the same units leave out. What else conditions a room decides what it says.
+  const exhaustOnlyGroups = new Map<string, { readonly marks: readonly string[]; readonly otherEquipment: boolean; readonly rooms: string[] }>();
+  for (const z of zones) {
+    const marks = exhaustOnlyRooms.get(z.spaceId);
+    if (!marks) continue;
+    const space = model.elements[z.spaceId];
+    const otherEquipment = (zoneEquipmentRecords.get(z.zoneName)?.length ?? 0) > 0;
+    const key = JSON.stringify([marks, otherEquipment]);
+    const group = exhaustOnlyGroups.get(key) ?? { marks, otherEquipment, rooms: [] };
+    group.rooms.push(space?.kind === "space" ? spaceLabel(space) : z.zoneName);
+    exhaustOnlyGroups.set(key, group);
+  }
+  for (const { marks, otherEquipment, rooms } of exhaustOnlyGroups.values()) {
+    const [one, unit] = [rooms.length === 1, marks.length === 1 ? "that unit" : "those units"];
+    exhaustOnlyWarnings.push(
+      `${rooms.join(", ")} ${one ? "has" : "have"} an exhaust grille and no supply diffuser from ${marks.join(", ")}, so ${one ? "it gets" : "they get"} no supply air from ${unit} in the simulation. ` +
+      `${otherEquipment ? "Other equipment there is still simulated." : `${one ? "It keeps its" : "They keep their"} own people, lights, equipment and envelope, with no thermostat and nothing heating or cooling ${one ? "it" : "them"}, so EnergyPlus gives no design load there.`} ` +
+      `Left out: the exhaust, the transfer air that comes in from the next rooms, and any outdoor air ${one ? "this room needs" : "these rooms need"}. Don't take ${one ? "its" : "their"} simulated temperature as a prediction. If ${unit} should supply air there, connect a supply diffuser.`,
+    );
+  }
+  warnings.push(...exhaustOnlyWarnings);
+
   // 7. Emit ZoneHVAC:EquipmentList & ZoneHVAC:EquipmentConnections (plus IdealLoads fallback)
   const zoneEquipments: HvacTopologyZoneSummary[] = [];
   const idealLoadsFallbackZones: string[] = [];
@@ -4192,6 +4407,10 @@ export function compileHvacTopologyToEpJson(
   for (const z of zones) {
     const assigned = zoneEquipmentRecords.get(z.zoneName);
     if (!assigned || assigned.length === 0) {
+      if (exhaustOnlyRooms.has(z.spaceId)) {
+        zoneEquipments.push({ zoneName: z.zoneName, spaceId: z.spaceId, equipmentKind: "exhaust_only" });
+        continue;
+      }
       if (includeFallback) {
         emitIdealLoadsForZone(objects, z);
         idealLoadsFallbackZones.push(z.zoneName);
@@ -4207,6 +4426,41 @@ export function compileHvacTopologyToEpJson(
         }
       }
       continue;
+    }
+
+    // EnergyPlus 26.1 assigns the entire zone design load to each air terminal by
+    // default. Size parallel ducted units separately from their runtime sequence.
+    const terminals = assigned.filter((e) => e.epObjectType === "ZoneHVAC:AirDistributionUnit");
+    const primaryTerminals = terminals.filter((e) => !e.isDoas);
+    if (primaryTerminals.length > 1) {
+      const outdoor = terminals.filter((e) => e.isDoas);
+      const total = primaryTerminals.reduce((sum, e) => sum + (diffuserCfmByAdu.get(e.epObjectName) ?? 0), 0);
+      const complete = primaryTerminals.every((e) => diffuserCfmByAdu.has(e.epObjectName));
+      if (!complete || !Number.isFinite(total) || outdoor.length > 1 || assigned.length !== terminals.length) {
+        warnings.push(
+          `Zone "${z.zoneName}" has several air handlers with no reliable sizing split. Each may count the full zone load. Check the equipment connections and supply airflow at every diffuser before combining system sizes.`,
+        );
+      } else {
+        // As in the EnergyPlus House-2FurnaceAC and 5ZoneAirCooledWithDOASAirLoop
+        // examples, the split belongs to the ADU. A separate DOAS owns ventilation.
+        const shares: string[] = [];
+        for (const e of terminals) {
+          const fraction = (diffuserCfmByAdu.get(e.epObjectName) ?? 0) / total;
+          const name = `${e.epObjectName}_Sizing`;
+          putObj(objects, "DesignSpecification:AirTerminal:Sizing", name, {
+            fraction_of_design_cooling_load: fraction,
+            fraction_of_design_heating_load: fraction,
+            fraction_of_minimum_outdoor_air_flow: outdoor.length === 0 ? fraction : e.isDoas ? 1 : 0,
+          });
+          const adu = objects["ZoneHVAC:AirDistributionUnit"]?.[e.epObjectName];
+          if (!adu) throw new Error(`Missing air distribution unit "${e.epObjectName}" for zone "${z.zoneName}".`);
+          adu.design_specification_air_terminal_sizing_object_name = name;
+          if (!e.isDoas) shares.push(`${e.equipmentMark || e.airLoopName || e.epObjectName} ${roundN(100 * fraction, 1)}%`);
+        }
+        warnings.push(
+          `Zone "${z.zoneName}" shares its heating and cooling design loads by stated supply airflow (${shares.join(", ")}). This assumes equal supply temperature differences. Verify the split before selecting equipment. Operating sequences are unchanged.`,
+        );
+      }
     }
 
     // Order DOAS ventilation unit first (sequence 1), primary heating/cooling equipment second
@@ -4226,7 +4480,9 @@ export function compileHvacTopologyToEpJson(
       })),
     });
 
-    let inletNodeOrList = ordered[0]!.inletNode;
+    const [firstUnit] = ordered;
+    if (!firstUnit) throw new Error(`Zone "${z.zoneName}" has no equipment to list.`);
+    let inletNodeOrList = firstUnit.inletNode;
     if (ordered.length > 1) {
       inletNodeOrList = `${z.zoneName}_InletNodeList`;
       putObj(objects, "NodeList", inletNodeOrList, {
@@ -4235,11 +4491,9 @@ export function compileHvacTopologyToEpJson(
     }
 
     const exhaustNodes = ordered
-      .filter((e) => e.epObjectType !== "ZoneHVAC:AirDistributionUnit" && e.returnNode)
-      .map((e) => e.returnNode!);
+      .flatMap((e) => (e.epObjectType !== "ZoneHVAC:AirDistributionUnit" && e.returnNode ? [e.returnNode] : []));
     const airLoopReturns = ordered
-      .filter((e) => e.epObjectType === "ZoneHVAC:AirDistributionUnit" && e.returnNode)
-      .map((e) => e.returnNode!);
+      .flatMap((e) => (e.epObjectType === "ZoneHVAC:AirDistributionUnit" && e.returnNode ? [e.returnNode] : []));
 
     let exhaustNodeOrList: string | undefined;
     if (exhaustNodes.length === 1) {
@@ -4272,7 +4526,7 @@ export function compileHvacTopologyToEpJson(
       zone_return_air_node_or_nodelist_name: returnNodeOrList,
     });
 
-    const primary = ordered.find((e) => !e.isDoas) ?? ordered[0]!;
+    const primary = ordered.find((e) => !e.isDoas) ?? firstUnit;
     const doasRec = ordered.find((e) => e.isDoas);
     zoneEquipments.push({
       zoneName: z.zoneName,
@@ -4284,6 +4538,20 @@ export function compileHvacTopologyToEpJson(
       ...(primary.equipmentMark ? { equipmentMark: primary.equipmentMark } : {}),
     });
   }
+
+  // A diffuser that two air handlers reach is neither one's alone, so that zone's airflow isn't stated for either.
+  const loopOfUnit = new Map(airLoopSummaries.map((l) => [l.equipmentId, l] as const));
+  const spaceOfZone = new Map(zones.map((z) => [z.zoneName, z.spaceId] as const));
+  equipmentSummaries.forEach((e, at) => {
+    if (!e.zoneSupplyM3PerS || loopOfUnit.get(e.equipmentId)?.name !== e.airLoopName) return;
+    const own = Object.entries(e.zoneSupplyM3PerS).filter(([zoneName]) => {
+      const spaceId = spaceOfZone.get(zoneName);
+      const mine = spaceId ? reachCache.get(e.equipmentId)?.diffusers.get(spaceId) : undefined;
+      return !mine || ![...loopOfUnit.keys()].some((id) => id !== e.equipmentId && spaceId && [...(reachCache.get(id)?.diffusers.get(spaceId) ?? [])].some((d) => mine.has(d)));
+    });
+    const { zoneSupplyM3PerS: _all, ...rest } = e;
+    equipmentSummaries[at] = own.length > 0 ? { ...rest, zoneSupplyM3PerS: Object.fromEntries(own) } : rest;
+  });
 
   // Published tables on a unit whose EnergyPlus object can't take them are never dropped quietly.
   const tablesUnused = equipmentSummaries.filter((e) => {
@@ -4335,6 +4603,8 @@ export function compileHvacTopologyToEpJson(
       },
     },
     warnings,
+    estimateWarnings,
+    exhaustOnlyWarnings,
     // Read from the finished objects, so the map can't differ from what is exported.
     reportSystems: reportSystems.map((system) => {
       const def = resolvedParts.get(system.equipmentId)?.def;
@@ -4355,6 +4625,8 @@ function emitIdealLoadsForZone(
   const equipListName = `EquipList_${z.zoneName}`;
   const dsoaName = z.dsoaName ?? `DSOA_${z.zoneName}`;
 
+  const outdoorAirInlet = `${z.zoneName}_OANode`;
+  putObj(objects, "OutdoorAir:Node", outdoorAirInlet, {});
   putObj(objects, "ZoneHVAC:IdealLoadsAirSystem", idealName, {
     zone_supply_air_node_name: supplyNode,
     maximum_heating_supply_air_temperature: 40.0,
@@ -4367,7 +4639,7 @@ function emitIdealLoadsForZone(
     cooling_sensible_heat_ratio: 0.7,
     humidification_control_type: "None",
     design_specification_outdoor_air_object_name: dsoaName,
-    outdoor_air_inlet_node_name: `${z.zoneName}_OANode`,
+    outdoor_air_inlet_node_name: outdoorAirInlet,
     demand_controlled_ventilation_type: "None",
     outdoor_air_economizer_type: "NoEconomizer",
     heat_recovery_type: "None",
@@ -4507,8 +4779,9 @@ function classifyMonotonicity(values: readonly number[]): "non_decreasing" | "no
   let nonInc = true;
   const eps = 1e-6;
   for (let i = 1; i < values.length; i += 1) {
-    const prev = values[i - 1]!;
-    const cur = values[i]!;
+    const prev = values[i - 1];
+    const cur = values[i];
+    if (prev === undefined || cur === undefined) continue;
     if (cur < prev - eps) nonDec = false;
     if (cur > prev + eps) nonInc = false;
   }
@@ -4569,14 +4842,14 @@ export function verifyEquipmentCutSheet(
 
   const entries: Array<{ readonly scope: string; readonly curveKey: string; readonly ref: PartSectionCurveRef }> = [];
   if (def.curves) {
-    for (const key of Object.keys(def.curves).sort(byLex)) {
-      entries.push({ scope: `curves.${key}`, curveKey: key, ref: def.curves[key]! });
+    for (const [key, ref] of Object.entries(def.curves).sort(([a], [b]) => byLex(a, b))) {
+      entries.push({ scope: `curves.${key}`, curveKey: key, ref });
     }
   }
   for (const sec of orderedPartSections(def.sections)) {
     if (!sec.curves) continue;
-    for (const key of Object.keys(sec.curves).sort(byLex)) {
-      entries.push({ scope: `sections.${sec.id}.curves.${key}`, curveKey: key, ref: sec.curves[key]! });
+    for (const [key, ref] of Object.entries(sec.curves).sort(([a], [b]) => byLex(a, b))) {
+      entries.push({ scope: `sections.${sec.id}.curves.${key}`, curveKey: key, ref });
     }
   }
 

@@ -301,7 +301,7 @@ export class PointZoomControls extends CameraControls {
     return true;
   }
 
-  /** Forget the pass-through (the view was reframed or the person dismissed the notice). */
+  /** Forget the pass-through (the view was reframed, or stays where it is). */
   clearPassThrough() {
     this.beforePassThrough = null;
     this.lastSurface = null;

@@ -5,6 +5,7 @@ import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { ElementId, ModelState } from "../types";
 import type { MeshArtifactManifest } from "./mesh-manifest";
+import type { ExportRecordEvidence } from "./record-evidence";
 
 /**
  * Where a model is written out (contract 1.9.0, `kernel.export_target` v1):
@@ -57,10 +58,14 @@ export interface ExportTargetOutput {
   readonly warnings: readonly string[];
   /** What it wrote, counted, for the artifact row. */
   readonly counts?: Readonly<Record<string, number>>;
+  /** Optional: what it wrote by the file's own entity names ("IfcWall": 12), so a reader can check `counts` against the file. */
+  readonly byEntity?: Readonly<Record<string, number>>;
   /** Present for built-in mesh targets, measured during that writer's own extraction. */
   readonly meshManifest?: MeshArtifactManifest;
   /** Optional: records of the model the writer did not put in the file, by kind, with the reason. */
   readonly skipped?: readonly ExportSkippedKind[];
+  /** Optional, writer-derived evidence of named source records in these bytes. */
+  readonly recordEvidence?: ExportRecordEvidence;
 }
 
 export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOutput> {
@@ -72,6 +77,9 @@ export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOu
   readonly mediaType: string;
   /** The scopes it can write; asked for another, `exportTo` refuses in words. */
   readonly scopes: readonly ExportScopeKind[];
+  /** Optional cheap check of chosen elements on the proposed shared model. Throw ExportTargetError to refuse.
+   * The writer must still validate the saved records when it builds the file. */
+  checkSelection?(input: Pick<ExportTargetInput, "model" | "scope">): void;
   write(input: ExportTargetInput): Out;
 }
 
@@ -90,9 +98,12 @@ export interface ExportArtifactRow {
   readonly summary: string;
   readonly warnings: readonly string[];
   readonly counts: Readonly<Record<string, number>>;
+  /** What the writer wrote by the file's own entity names, when it says. */
+  readonly byEntity?: Readonly<Record<string, number>>;
   readonly meshManifest?: MeshArtifactManifest;
   /** What the writer left out of the file and why, when it says. */
   readonly skipped?: readonly ExportSkippedKind[];
+  readonly recordEvidence?: ExportRecordEvidence;
 }
 
 // PackSet caches combined rows by the builtin array identity. Lazy imports
@@ -181,8 +192,10 @@ export function describeExport(
       summary: out.summary,
       warnings: out.warnings,
       counts: out.counts ?? {},
+      ...(out.byEntity ? { byEntity: out.byEntity } : {}),
       ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
       ...(out.skipped ? { skipped: out.skipped } : {}),
+      ...(out.recordEvidence ? { recordEvidence: out.recordEvidence } : {}),
     },
   };
 }

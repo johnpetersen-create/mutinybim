@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementsOfKind, orderedPartSections, type BimElement, type ElementId, type PartInstance, type PartSection, type ServiceLink } from "@permitzip/bim-kernel";
+import { linkControllerId } from "@permitzip/bim-pack-thermal";
 import { mechanicalLogicalLinks } from "../connections/couplings";
 import { olderRtuPoints } from "./older-record";
 import { isHardwarePoint, networkObject, readControlPoints, type ControlPoint } from "./points";
@@ -99,16 +100,9 @@ export function controlLinks(elements: Elements): ReadonlyMap<ElementId, Control
     entry.ids.add(l.targetId);
     members.set(l.link.id, entry);
   }
-  const sectionsAt = (id: string): readonly PartSection[] => {
-    const el = elements[id];
-    return el?.kind === "part" ? sectionsOf(elements, el) : [];
-  };
   const out = new Map<ElementId, ControlLink>();
   for (const [id, { link, ids }] of members) {
-    // A link may run either way: a controller out to its devices, or a sensor in to the one controller it reports to.
-    const from = sectionsAt(link.source.elementId);
-    const controllers = from.length > 0 && from.every((s) => s.role === "sensor") ? [...ids].filter((m) => sectionsAt(m).some((s) => s.role === "controls")) : [];
-    const controllerId = (controllers.length === 1 ? controllers[0] : undefined) ?? link.source.elementId;
+    const controllerId = linkControllerId(elements, link);
     out.set(id, { link, controllerId, deviceIds: new Set([link.source.elementId, ...ids].filter((m) => m !== controllerId)) });
   }
   return out;

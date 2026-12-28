@@ -408,8 +408,8 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
       const features = model.features.map((f) => (f.id === "body" ? { ...f, material: "testfixture.lens" } : f));
       const { scene, json } = glbOf(withPart({ ...rtu, model: { ...model, features } } as PartTypeDefinition));
       expect(scene.warnings.some((w) => w.includes("solid geometry engine is not loaded"))).toBe(true);
-      // The cabinet's box glows in its own finish; the unnamed curb keeps the part's.
-      expect(json.meshes[0]!.primitives.map((p) => json.materials[p.material]!.name)).toEqual(["Part default", "Fixture Lens"]);
+      // The cabinet's box glows in its own finish; the unnamed curb looks as equipment does in the editor.
+      expect(json.meshes[0]!.primitives.map((p) => json.materials[p.material]!.name)).toEqual(["Equipment default", "Fixture Lens"]);
     });
 
     it("keeps the source finish through a pattern and a mirror of that pattern with either geometry provider", async () => {
@@ -433,7 +433,7 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
         const { scene } = glbOf(model);
         const groups = scene.nodes[0]!.materialGroups!;
         expect(groups.map(g => [scene.materials[g.materialIndex]!.name, g.indexCount])).toEqual([
-          ["Part default", 36], ["Fixture Lens", 108],
+          ["Equipment default", 36], ["Fixture Lens", 108],
         ]);
       }
     });
@@ -486,9 +486,9 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
       expect(counts.reduce((a, b) => a + b, 0)).toBe(scene.triangleCount * 3);
       expect(glbOf(withPart(twoMaterials)).bytes).toEqual(bytes);
 
-      // The stock unit names one finish on its cabinet; its unnamed curb keeps the part's own.
+      // The stock unit names one finish on its cabinet; its unnamed curb looks as equipment does in the editor.
       const plain = glbOf(withPart(rtu));
-      expect(plain.json.meshes[0]!.primitives.map((p) => plain.json.materials[p.material]!.name)).toEqual(["Part default", "Galvanized Steel"]);
+      expect(plain.json.meshes[0]!.primitives.map((p) => plain.json.materials[p.material]!.name)).toEqual(["Equipment default", "Galvanized Steel"]);
     });
   });
 

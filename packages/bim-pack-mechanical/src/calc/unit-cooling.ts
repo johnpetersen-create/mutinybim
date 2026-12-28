@@ -27,7 +27,7 @@ import { DEFAULT_SUPPLY_FAN, supplyFanHeatW, unitCoolingPeak, type AnalyticalSpa
 import { convert } from "@permitzip/bim-units";
 import { designAirState } from "./psychrometrics/design-state";
 import { mechanicalLogicalLinks } from "../connections/couplings";
-import { UNIT_OUTDOOR_AIR_PARAMS } from "./ventilation/engine";
+import { UNIT_OUTDOOR_AIR_PARAMS } from "./ventilation/multi-zone";
 import { evaluateMultiZoneSystemFromModel, type MultiZoneVentilationResult } from "./ventilation/multi-zone";
 
 /**
@@ -342,6 +342,42 @@ export interface UnitCoolingInput {
   /** Ventilation requirements are reported separately. They do not establish flow through the coil. */
   readonly multiZone: MultiZoneVentilationResult | null;
   readonly dependsOn?: Set<ElementId>;
+}
+
+/**
+ * Each zone's Vpz at the room-sum scenario, and each room's. Missing or overlapping zones
+ * invalidate that scenario. A fallback to terminal or unit flow would mix
+ * different operating points in the same intake calculation.
+ */
+export function zoneAirflowsFromRooms(
+  elements: Elements,
+  zones: readonly Zone[],
+  supplyCfm: (room: ElementId) => number | null | undefined,
+  expectedRooms?: number,
+): Record<string, number> | null {
+  const out: Record<string, number> = {};
+  const counted = new Set<ElementId>();
+  const leaves = leafSpaceIndex(elements);
+  for (const z of zones) {
+    let zoneCfm = 0;
+    for (const space of spacesOfZone(elements, z.id)) {
+      let roomCfm = 0;
+      for (const id of leaves(space.id)) {
+        const cfm = supplyCfm(id);
+        if (counted.has(id) || cfm == null || !Number.isFinite(cfm) || cfm <= 0) return null;
+        counted.add(id);
+        roomCfm += cfm;
+      }
+      if (roomCfm <= 0) return null;
+      // Rooms of different uses can themselves be ventilation zones.
+      out[space.id] = roomCfm;
+      zoneCfm += roomCfm;
+    }
+    if (zoneCfm <= 0) return null;
+    out[z.id] = zoneCfm;
+  }
+  if (expectedRooms !== undefined && counted.size !== expectedRooms) return null;
+  return counted.size > 0 ? out : null;
 }
 
 /** The ASHRAE 62.1 system check for a unit, or null when it serves no zone. */

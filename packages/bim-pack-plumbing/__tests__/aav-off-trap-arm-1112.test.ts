@@ -409,7 +409,7 @@ describe("a vent run's open end joins a named drain with connect_into (#1112)", 
   });
 });
 
-describe("licensed review probes on the merged tree (#1112)", () => {
+describe("probes on the merged tree (#1112)", () => {
   /** The sink and its trap arm with no valve: the trap is vented only by what a test routes. */
   function sinkOnly(): ModelState {
     let m = sinkAndValve();

@@ -4,7 +4,8 @@ import { modelStatePackSet } from '@permitzip/bim-kernel/packs'
 export interface FileSnapshot {
   readonly model: ModelState
   readonly packs: string
-  readonly meshes: readonly { readonly digest: string; readonly mesh: MeshFileMesh }[]
+  /** A solid's numbers, or any other stored file as it is. */
+  readonly meshes: readonly { readonly digest: string; readonly mesh: MeshFileMesh | Uint8Array }[]
 }
 
 /** Only the outside-audience snapshot and its available, referenced mesh assets.
@@ -12,7 +13,7 @@ export interface FileSnapshot {
 export function fileSnapshot(source: ModelState): FileSnapshot {
   const model = projectModelForAudience(source)
   const meshes = meshFileDigestsOf(model.elements).flatMap((digest) => {
-    const mesh = meshFileBodies.exactMesh(digest)
+    const mesh = meshFileBodies.exactMesh(source.modelId, digest) ?? meshFileBodies.file(source.modelId, digest)
     return mesh ? [{ digest, mesh }] : []
   })
   // The committed element store is a Proxy. Materialize only the public record

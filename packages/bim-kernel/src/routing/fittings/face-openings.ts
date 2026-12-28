@@ -8,8 +8,14 @@ import { ringPoint, segmentRings, type FittingMesh, type Ring } from "./geometry
 const QUARTER = Math.PI / 2;
 const EPS = 1e-8;
 
+/** A quarter of the ring, and one value for each of the four. */
+type Quarter = 0 | 1 | 2 | 3;
+type PerQuarter = [number, number, number, number];
+/** Each quarter with the one after it. */
+const QUARTERS: readonly (readonly [Quarter, Quarter])[] = [[0, 1], [1, 2], [2, 3], [3, 0]];
+
 interface Opening {
-  face: number; // ring quadrants start on the left, top, right and bottom axes
+  face: Quarter; // ring quadrants start on the left, top, right and bottom axes
   s: number;
   along: number;
   across: number;
@@ -36,8 +42,8 @@ interface Section {
   s: number;
   center: RunPoint;
   vertices: Map<number, number>;
-  cuts: number[];
-  after: number[];
+  cuts: PerQuarter;
+  after: PerQuarter;
 }
 
 /**
@@ -54,7 +60,9 @@ export function faceOpeningMesh(elements: ModelState["elements"], seg: RunSegmen
     const tap = elements[id];
     if (tap?.kind !== "run_fitting" || tap.host?.segmentId !== seg.id || !isFaceConnection(elements, tap)) continue;
     const { face, s, side } = tap.host;
-    const size = tap.ports[0]!.size;
+    const [port] = tap.ports;
+    if (!port) continue;
+    const { size } = port;
     if (size.shape !== "rect" && size.shape !== "round") continue;
     const width = size.shape === "rect" ? size.width : size.diameter;
     const height = size.shape === "rect" ? size.height : size.diameter;
@@ -97,34 +105,36 @@ export function faceOpeningMesh(elements: ModelState["elements"], seg: RunSegmen
 
   // A quarter of the ring can be cut from either end. Include the rim
   // vertices of *both* adjoining strips so that no T junctions remain.
-  function arc(section: Section, q: number, cuts: number[]) {
-    const lo = q * QUARTER + cuts[q]!;
-    const hi = (q + 1) * QUARTER - cuts[(q + 1) % 4]!;
+  function arc(section: Section, q: Quarter, next: Quarter, cuts: PerQuarter) {
+    const lo = q * QUARTER + cuts[q];
+    const hi = (q + 1) * QUARTER - cuts[next];
     if (hi < lo - EPS) return [];
-    const angles = [lo, hi, q * QUARTER + section.cuts[q]!, (q + 1) * QUARTER - section.cuts[(q + 1) % 4]!];
+    const angles = [lo, hi, q * QUARTER + section.cuts[q], (q + 1) * QUARTER - section.cuts[next]];
     for (let i = 1; i < samples; i++) angles.push((q + i / samples) * QUARTER);
     return angles.filter(a => a >= lo - EPS && a <= hi + EPS).sort((a, b) => a - b)
-      .filter((a, i, all) => !i || a > all[i - 1]! + EPS)
+      .filter((a, i, all) => {
+        const before = i ? all[i - 1] : undefined;
+        return before === undefined || a > before + EPS;
+      })
       .map(a => ({ angle: a, index: vertex(section, a) }));
   }
-  const full = [0, 0, 0, 0];
+  const full: PerQuarter = [0, 0, 0, 0];
   function cap(section: Section, end: boolean) {
     // A viewer that averages incident normals needs an independent cap rim.
     const rim = options.splitCreases ? { ...section, vertices: new Map<number, number>() } : section;
     const center = point(section.center);
-    for (let q = 0; q < 4; q++) {
-      const edge = arc(rim, q, full);
-      for (let i = 1; i < edge.length; i++) {
-        const a = edge[i - 1]!.index;
-        const b = edge[i]!.index;
-        indices.push(center, end ? a : b, end ? b : a);
+    for (const [q, next] of QUARTERS) {
+      let a: number | undefined;
+      for (const { index: b } of arc(rim, q, next, full)) {
+        if (a !== undefined) indices.push(center, end ? a : b, end ? b : a);
+        a = b;
       }
     }
   }
   const active = new Set<Opening>();
   function cutsAt(s: number) {
-    const cuts = [...full];
-    for (const hole of active) cuts[hole.face] = Math.max(cuts[hole.face]!, angle(profile, hole, s));
+    const cuts: PerQuarter = [...full];
+    for (const hole of active) cuts[hole.face] = Math.max(cuts[hole.face], angle(profile, hole, s));
     return cuts;
   }
   let prev: Section | undefined;
@@ -133,25 +143,32 @@ export function faceOpeningMesh(elements: ModelState["elements"], seg: RunSegmen
     if (prev && s - prev.s < EPS) continue;
     const before = cutsAt(s);
     for (const hole of active) if (hole.s + hole.along <= s + EPS) active.delete(hole);
-    while (next < holes.length && holes[next]!.s - holes[next]!.along <= s + EPS) active.add(holes[next++]!);
+    for (let hole = holes[next]; hole && hole.s - hole.along <= s + EPS; hole = holes[next]) {
+      active.add(hole);
+      next++;
+    }
     const after = cutsAt(s);
-    const section: Section = { s, center: add3(seg.start, scale3(axis, s)), vertices: new Map(), after, cuts: before.map((v, i) => Math.max(v, after[i]!)) };
+    const cuts: PerQuarter = [Math.max(before[0], after[0]), Math.max(before[1], after[1]), Math.max(before[2], after[2]), Math.max(before[3], after[3])];
+    const section: Section = { s, center: add3(seg.start, scale3(axis, s)), vertices: new Map(), after, cuts };
     if (!prev) cap(section, false);
     else {
-      for (let q = 0; q < 4; q++) {
-        const a = arc(prev, q, prev.after);
-        const b = arc(section, q, before);
-        if (!a.length || !b.length) continue;
+      for (const [q, following] of QUARTERS) {
+        const a = arc(prev, q, following, prev.after);
+        const b = arc(section, q, following, before);
         // Stitch the two ordered arcs even when a curved rim passes a sample.
         let i = 0, j = 0;
-        while (i + 1 < a.length || j + 1 < b.length) {
-          if (j + 1 === b.length || (i + 1 < a.length && a[i + 1]!.angle <= b[j + 1]!.angle)) {
-            indices.push(a[i]!.index, a[i + 1]!.index, b[j]!.index);
+        let onA = a[0], onB = b[0];
+        while (onA && onB) {
+          const nextA = i + 1 < a.length ? a[i + 1] : undefined, nextB = j + 1 < b.length ? b[j + 1] : undefined;
+          if (nextA && (!nextB || nextA.angle <= nextB.angle)) {
+            indices.push(onA.index, nextA.index, onB.index);
+            onA = nextA;
             i++;
-          } else {
-            indices.push(a[i]!.index, b[j + 1]!.index, b[j]!.index);
+          } else if (nextB) {
+            indices.push(onA.index, nextB.index, onB.index);
+            onB = nextB;
             j++;
-          }
+          } else break;
         }
       }
     }
@@ -161,7 +178,11 @@ export function faceOpeningMesh(elements: ModelState["elements"], seg: RunSegmen
   if (options.splitCreases && profile.shape === "rect") {
     // Every triangle is planar with its neighbours up to a sharp corner.
     const flat: number[] = [];
-    for (const i of indices) flat.push(positions[3 * i]!, positions[3 * i + 1]!, positions[3 * i + 2]!);
+    for (const i of indices) {
+      const x = positions[3 * i], y = positions[3 * i + 1], z = positions[3 * i + 2];
+      if (x === undefined || y === undefined || z === undefined) throw new RangeError(`The run face has no corner ${i}.`);
+      flat.push(x, y, z);
+    }
     return { positions: flat, indices: indices.map((_, i) => i) };
   }
   return { positions, indices };

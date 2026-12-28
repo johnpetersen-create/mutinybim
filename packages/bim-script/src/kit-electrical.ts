@@ -1,4 +1,5 @@
-import { isReadonlyArray, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { partMountState, isReadonlyArray, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
@@ -246,7 +247,11 @@ export interface InsertDisconnectSpec {
   readonly sourceId?: string;
   /** Optional breaker positions on `sourceId` when creating a new upstream link. */
   readonly positions?: readonly number[];
-  /** Downstream circuit rating in amps (defaults to existing circuit rating or 30 A). The switch must also cover any retained upstream breaker. */
+  /**
+   * Amps the switch must carry (defaults to the existing circuit's rating or 30 A). An existing
+   * circuit keeps its own breaker rating, and the switch covers that too. With `sourceId` and no
+   * circuit yet, this is also the new circuit's breaker.
+   */
   readonly ratingA?: number;
   /** Optional downstream link ID (defaults to `ckt-<disconnectId>-to-<equipmentId>`). */
   readonly downstreamLinkId?: string;
@@ -258,6 +263,8 @@ export interface InsertDisconnectResult {
   readonly typeId: string;
   readonly upstreamLinkId: string | null;
   readonly downstreamLinkId: string;
+  /** What to check: the unit moved off a shared circuit, or the switch's fuses or breaker differ from the rating. */
+  readonly notes: readonly string[];
 }
 
 function asFt(value: Measure | number | undefined): number | undefined {
@@ -329,7 +336,63 @@ export interface NodeDemandProfileSpec {
   readonly facts?: Readonly<Record<string, number>> | null;
 }
 
+/** What is in one outlet, device or junction box, for `electrical.boxFill`. Give 0 or an empty list for a part that isn't there. */
+export interface BoxFillSpec {
+  readonly box?: string;
+  /** The volume of this one space, as marked on the box or listed for a standard one. */
+  readonly boxVolume?: Measure;
+  readonly volumeSource?: string;
+  /** Insulated conductors that enter, end in or pass through. `longLoop` marks an uncut loop at least twice the free length 300.14 asks for. */
+  readonly conductors?: readonly { readonly size: string; readonly count: number; readonly longLoop?: boolean }[];
+  /** One for each yoke or strap, with the largest conductor connected to it. */
+  readonly devices?: readonly { readonly label: string; readonly largestConductor?: string; readonly gangs: number }[];
+  readonly internalClamps?: number;
+  readonly luminaireStuds?: number;
+  readonly luminaireHickeys?: number;
+  readonly equipmentGrounds?: readonly { readonly size: string; readonly count: number }[];
+  readonly terminalBlocks?: readonly { readonly label: string; readonly largestConductor?: string }[];
+  /** Left out, the project's recorded electrical code decides. */
+  readonly necEdition?: "2020" | "2023";
+}
+
+const BOX_FILL_OPTIONS = knownOptionKeys<BoxFillSpec>({
+  box: true, boxVolume: true, volumeSource: true, conductors: true, devices: true,
+  internalClamps: true, luminaireStuds: true, luminaireHickeys: true, equipmentGrounds: true,
+  terminalBlocks: true, necEdition: true,
+});
+
+const BOX_WIRE_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["conductors"]>[number]>({ size: true, count: true, longLoop: true });
+const BOX_DEVICE_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["devices"]>[number]>({ label: true, largestConductor: true, gangs: true });
+const BOX_GROUND_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["equipmentGrounds"]>[number]>({ size: true, count: true });
+const BOX_BLOCK_KEYS = knownOptionKeys<NonNullable<BoxFillSpec["terminalBlocks"]>[number]>({ label: true, largestConductor: true });
+
 export const electrical = {
+  /** Checks one box's volume against what NEC 314.16(B) asks for its contents (`nec.box_fill`). Reads nothing from the model and edits nothing. */
+  boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult {
+    assertKnownOptions(spec, BOX_FILL_OPTIONS, "electrical.boxFill");
+    for (const row of spec.conductors ?? []) assertKnownOptions(row, BOX_WIRE_KEYS, "electrical.boxFill.conductors");
+    for (const row of spec.devices ?? []) assertKnownOptions(row, BOX_DEVICE_KEYS, "electrical.boxFill.devices");
+    for (const row of spec.equipmentGrounds ?? []) assertKnownOptions(row, BOX_GROUND_KEYS, "electrical.boxFill.equipmentGrounds");
+    for (const row of spec.terminalBlocks ?? []) assertKnownOptions(row, BOX_BLOCK_KEYS, "electrical.boxFill.terminalBlocks");
+    if (spec.boxVolume !== undefined && spec.boxVolume.kind !== "volume") throw new ScriptRunError(`electrical.boxFill: boxVolume must be a volume, such as units.of("volume", 21, "in3"), not a ${spec.boxVolume.kind}.`);
+    const connected = <T extends { readonly largestConductor?: string }>({ largestConductor, ...rest }: T) => ({ ...rest, largest_conductor: largestConductor });
+    return ctx.calc({
+      calc: "nec.box_fill",
+      ...(spec.necEdition ? { necEdition: spec.necEdition } : {}),
+      inputs: {
+        box: spec.box,
+        box_volume_in3: spec.boxVolume === undefined ? undefined : measureIn(spec.boxVolume, "in3"),
+        volume_source: spec.volumeSource,
+        conductors: spec.conductors?.map(({ longLoop, ...c }) => ({ ...c, long_loop: longLoop })),
+        devices: spec.devices?.map(connected),
+        internal_clamps: spec.internalClamps,
+        luminaire_studs: spec.luminaireStuds,
+        luminaire_hickeys: spec.luminaireHickeys,
+        equipment_grounds: spec.equipmentGrounds,
+        terminal_blocks: spec.terminalBlocks?.map(connected),
+      },
+    });
+  },
   schoolLightingMinimum2020,
   powerScenario,
   comparePowerVariants,
@@ -415,6 +478,11 @@ export const electrical = {
     }
     ctx.edit({ type: "set_element_values", elementIds: [id], values });
   },
+  /** Apparent power on the first device connector, as shown in Properties and schedules. */
+  deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null {
+    return ctx.read<Measure | null>("electrical.device_load", { partId });
+  },
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to
@@ -648,7 +716,8 @@ export const electrical = {
   /**
    * Places a local disconnect switch within sight of a piece of HVAC/motor equipment
    * (NEC 440.14 / 430.102) and routes power inline (`panel -> disconnect -> equipment`),
-   * preserving the existing upstream circuit's breaker positions and ratings.
+   * preserving the existing upstream circuit's breaker positions and ratings. A unit on a shared
+   * circuit moves to its own circuit with the same breaker rating.
    */
   insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec: InsertDisconnectSpec = {}): InsertDisconnectResult {
     const { offset, height, ...options } = spec;
@@ -660,6 +729,31 @@ export const electrical = {
     });
     ctx.editSteps(plan.command);
     return plan.result;
+  },
+
+  /**
+   * Says that parts mounted on another part (`equipment.place({ onPart })`: heads on a
+   * powered track rail, a fixture on a busway plug) take their supply from it
+   * (`electrical.supply_from_host`): they are then on the circuit that feeds the part they
+   * hang on, have none of their own, and their load counts there. `on: false` clears it.
+   */
+  supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on = true): readonly string[] {
+    const refs = isReadonlyArray(parts) ? parts : [parts];
+    const elementIds = onWorking(ctx, "electrical.supplyFromHost", (m) => refs.map((r) => {
+      const id = typeof r === "string" ? r : r.id;
+      const el = m.elements[id];
+      if (el?.kind !== "part") throw new Error(`No placed part "${id}" in the working model.`);
+      if (on && el.host?.kind === "part") {
+        const carrier = m.elements[el.host.elementId];
+        if (carrier?.kind !== "part" || carrier.planned !== undefined) throw new Error(`${el.mark || el.id} needs a placed supply host. Restore or replace ${el.host.elementId} first.`);
+        if (partMountState(m, el)?.status !== "seated") throw new Error(`Seat ${el.mark || el.id} on ${carrier.mark || carrier.id} before supplying it from that part.`);
+      }
+      if (on && el.host?.kind !== "part") throw new Error(`${el.mark || el.id} isn't mounted on another part, so it has no part to take its supply from. Place it with equipment.place({ onPart }) first.`);
+      return el.id;
+    }));
+    if (elementIds.length === 0) return [];
+    ctx.edit({ type: "set_element_values", elementIds, values: { "electrical.supply_from_host": on } });
+    return elementIds;
   },
 
   /**

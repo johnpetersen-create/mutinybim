@@ -138,7 +138,7 @@ function findUses(elements: Elements, key: string): readonly CatalogEntryUse[] {
 }
 
 const field = (entry: object, name: string): string => {
-  const v = Reflect.get(entry, name);
+  const v: unknown = Reflect.get(entry, name);
   return typeof v === "string" ? v : "";
 };
 

@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   activeClassRegistry, areaPlacementMatchesOutline, planRings, classSolidsFace, elementsOfKind, flatSlabTopOffsetMm, hostedIds, HOST_VOID_POINT,
-  isLiveElement, kindRowOf, normalizeLevelName, resolveLevelRef, tiltedZ,
+  isLiveElement, isReadonlyArray, kindRowOf, normalizeLevelName, resolveLevelRef, tiltedZ,
   type Beam, type BimElement, type Level, type ModelState, type Slab,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { convexBoundary, elementShape, penetration, planarGap, plateSolid, plateSolids, type Convex, type PlanarGap, type CutPlate } from "@permitzip/bim-lint";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { asRoof, roofPlane } from "./kinds";
+import { asRoof, roofFacets } from "./kinds";
+import { MAX_PLATE_CORNERS, singlePlaneRoof } from "./single-plane-roof";
 
 type Elements = ModelState["elements"];
 type HoldsAll = (kind: string) => boolean;
 const EPS_MM = 1e-6; // Projection noise, independent of the requested tolerance.
-// Bound the per-pair edge cross products on an explicit, interactive check.
-const MAX_CORNERS = 64;
 const positive = (n: number | undefined) => n !== undefined && Number.isFinite(n) && n > 0;
 const mm = (m?: Measure) => m?.kind === "length" && Number.isFinite(m.value) ? measureIn(m, "mm") : NaN;
 
@@ -66,7 +65,7 @@ function typeIssue(elements: Elements, el: BimElement): string | null {
   return `Include the referenced type ${el.typeId} for ${el.id}.`;
 }
 
-function readIssue(elements: Elements, el: BimElement | undefined, holdsAll: HoldsAll): string | null {
+export function solidReadIssue(elements: Elements, el: BimElement | undefined, holdsAll: HoldsAll): string | null {
   if (!isLiveElement(el)) return "Read both selected elements.";
   const issue = typeIssue(elements, el);
   if (issue) return issue;
@@ -135,30 +134,14 @@ function plate(elements: Elements, el: BimElement): CutPlate | null {
     const p = el.placement;
     if (p && (p.kind !== "area" || p.slope || !Number.isFinite(p.offsetMm) || !areaPlacementMatchesOutline(el.outline, p))) return null;
     const rings = planRings(el);
-    if (!rings || rings.holes.some(h => h.length > MAX_CORNERS)) return null;
+    if (!rings || rings.holes.some(h => h.length > MAX_PLATE_CORNERS)) return null;
     const level = verifiedLevel(elements, el);
-    const outline = el.outline.length <= MAX_CORNERS && convexBoundary(el.outline);
+    const outline = el.outline.length <= MAX_PLATE_CORNERS && convexBoundary(el.outline);
     if (!level || !outline || !positive(el.thickness)) return null;
     const z1 = level.elevationMm + flatSlabTopOffsetMm(el);
     return Number.isFinite(z1) ? { outline, holes: rings.holes, z0: z1 - el.thickness, z1 } : null;
   }
-  const roof = asRoof(el);
-  if (!roof || !kindRowOf(el.kind)?.solid || !positive(roof.thicknessMm) || roof.form === "gable" || roof.form === "hip") return null;
-  // The tolerant renderer ignores unrecognised fields. A verifier must not flatten them.
-  if ((roof.form === "shed" && !roof.slope?.rise) || (roof.form === "flat" && roof.slope?.rise)
-    || ("form" in el && el.form !== undefined && !roof.form)
-    || ("slope" in el && el.slope !== undefined && !roof.slope)
-    || ("baseOffsetMm" in el && el.baseOffsetMm !== undefined && !Number.isFinite(el.baseOffsetMm))) return null;
-  if (roof.holes?.some(h => h.length > MAX_CORNERS)) return null;
-  const level = elements[roof.levelId];
-  const outline = roof.outline.length <= MAX_CORNERS && convexBoundary(roof.outline);
-  if (!usableLevel(level) || !outline) return null;
-  const plane = roofPlane(roof);
-  const tilt = plane ? { at: plane.low, rise: plane.rise } : undefined;
-  const z0 = level.elevationMm + roof.baseOffsetMm;
-  const z1 = z0 + roof.thicknessMm;
-  if (!outline.every(p => Number.isFinite(tiltedZ(z0, tilt, p)) && Number.isFinite(tiltedZ(z1, tilt, p)))) return null;
-  return { outline, holes: roof.holes, z0, z1, tilt };
+  return singlePlaneRoof(elements, el);
 }
 
 function beamPieces(elements: Elements, el: Beam): readonly Convex[] | null {
@@ -176,6 +159,24 @@ function beamPieces(elements: Elements, el: Beam): readonly Convex[] | null {
   return pieces?.every(c => c.points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))) ? pieces : null;
 }
 
+/** The lowest underside of a piecewise planar roof occurs at a facet corner.
+ * A plate entirely below it cannot penetrate, even if either solid has openings.
+ * This bound says nothing about contact or about overlap above the low point. */
+function belowZones(elements: Elements, el: BimElement, other: CutPlate): boolean {
+  const roof = asRoof(el);
+  if (!roof?.zones || roof.form || roof.slope || !positive(roof.thicknessMm) ||
+    !kindRowOf(el.kind)?.solid || classSolidsFace(el, elements, activeClassRegistry()) ||
+    ("baseOffsetMm" in el && el.baseOffsetMm !== undefined && !Number.isFinite(el.baseOffsetMm))) return false;
+  const level = elements[roof.levelId];
+  if (!usableLevel(level) || !plateSolids(other)?.length) return false;
+  const datum = level.elevationMm + roof.baseOffsetMm;
+  const top = Math.max(...other.outline.map(p => tiltedZ(other.z1, other.tilt, p)));
+  return roofFacets(roof).every(face => face.outline.every(p => {
+    const bottom = tiltedZ(datum, { at: face.low, rise: face.rise }, p);
+    return Number.isFinite(bottom) && top <= bottom + EPS_MM;
+  }));
+}
+
 /** A positive minimum separating-axis overlap proves volume for these nondegenerate convex solids. */
 export function checkInsulationPenetration(elements: Elements, spec: InsulationPenetrationSpec, holdsAll: HoldsAll): InsulationPenetrationResult {
   const { insulationId, counterpartId } = spec;
@@ -183,10 +184,14 @@ export function checkInsulationPenetration(elements: Elements, spec: InsulationP
   const toleranceMm = spec.tolerance === undefined ? 1 : mm(spec.tolerance);
   if (!Number.isFinite(toleranceMm) || toleranceMm < 0) return { ...ids, status: "not_verified", reason: "Give a nonnegative length tolerance." };
   const a = elements[insulationId], b = elements[counterpartId];
-  const issue = readIssue(elements, a, holdsAll) ?? readIssue(elements, b, holdsAll);
+  const issue = solidReadIssue(elements, a, holdsAll) ?? solidReadIssue(elements, b, holdsAll);
   if (issue) return { ...ids, status: "not_verified", reason: issue };
   const first = a && plate(elements, a);
   const second = b && b.kind !== "beam" ? plate(elements, b) : null;
+  if (a && b && a !== b && ((!first && second && belowZones(elements, a, second)) ||
+    (!second && first && belowZones(elements, b, first)))) {
+    return { ...ids, toleranceMm, penetrationMm: 0, status: "clear" };
+  }
   const pieces = b?.kind === "beam" ? beamPieces(elements, b) : second && plateSolids(second);
   if (a === b || !first || !pieces || !pieces.length) {
     return { ...ids, status: "not_verified", reason: "Check that each solid has one unambiguous level. Use distinct convex flat or shed roofs or flat slabs (up to 64 outer corners and 64 per opening). A dimensioned rectangular beam can also be the counterpart." };
@@ -212,13 +217,13 @@ export function checkInsulationFit(elements: Elements, spec: InsulationFitSpec, 
   const { insulationId, liningId, interface: patch } = spec;
   const ids = { insulationId, liningId };
   const expectedGapMm = mm(spec.expectedGap), toleranceMm = mm(spec.tolerance);
-  const outline = Array.isArray(patch?.outline) && patch.outline.length <= MAX_CORNERS
+  const outline = isReadonlyArray(patch?.outline) && patch.outline.length <= MAX_PLATE_CORNERS
     && convexBoundary(patch.outline.map(p => ({ x: mm(p?.x), y: mm(p?.y) })));
   if (!outline || (patch.face !== "top" && patch.face !== "underside")) {
     return { ...ids, status: "not_verified", reason: "Specify the insulation face and a convex plan outline with 3 to 64 corners in order." };
   }
   const a = elements[insulationId], b = elements[liningId];
-  const issue = readIssue(elements, a, holdsAll) ?? readIssue(elements, b, holdsAll);
+  const issue = solidReadIssue(elements, a, holdsAll) ?? solidReadIssue(elements, b, holdsAll);
   if (issue) return { ...ids, status: "not_verified", reason: issue };
   const first = a && plate(elements, a);
   const second = b && plate(elements, b);

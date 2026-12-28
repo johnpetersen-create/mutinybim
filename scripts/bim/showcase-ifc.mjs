@@ -13,7 +13,7 @@ import { LINKED_ROOMS_SHOWCASE_PLACEMENT, LINKED_ROOMS_SHOWCASE_SOURCE } from "@
 import { DEFAULT_CUT_HEIGHT_MM, linkedPlanDisplay, parseBranchModelId } from "@permitzip/bim-kernel";
 import { parseArgs, remoteModelServer, startCli } from "@permitzip/bim-mcp/local";
 import { cutIfcPlan, IDENTITY4 } from "@permitzip/bim-sheets/ifc-plan";
-import { fragmentReader } from "../../apps/mutinybim-web/src/ifc-surfaces.ts";
+import { fragmentReader } from "@permitzip/bim-mcp/linked-ifc";
 
 const port = process.env.BIM_DEV_PORT ?? "3095";
 if (!/^\d{1,5}$/.test(port)) throw new Error("Expected a local demo port.");

@@ -17,7 +17,7 @@ import { hostedPipeLayout, hostedSlidePlan } from "./pipe/run-checks";
 import { pipeTurnAngles } from "./pipe/turn-angles";
 import { anyAngleTurnLimit, elbowTurnFor } from "./route-angles";
 import { fittingLabel, sameSize, sizeLabel, systemRules, transitionReason } from "./rules";
-import { ELBOW_FITTING, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
+import { ELBOW_FITTING, type HostedOn, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
 import { PIPE_TURN_TOLERANCE_DEG, branchClearance, runLabel } from "./validate";
 
 /**
@@ -93,7 +93,10 @@ function smallerThan(branch: RunSize, run: RunSize): boolean {
   const b = across(branch);
   const r = across(run);
   if (!b || !r || b.length !== r.length || sameSize(branch, run)) return false;
-  return b.every((v, i) => v <= r[i]! + 1e-6);
+  return b.every((v, i) => {
+    const w = r[i];
+    return w !== undefined && v <= w + 1e-6;
+  });
 }
 
 const other = (end: End): End => (end === "start" ? "end" : "start");
@@ -175,7 +178,8 @@ function checkHosted(model: ModelState, working: Record<string, BimElement>, bef
   if (!now.ok) {
     refuse("min_straight_length", `The ${name} would be too short for its takeoffs: they need ${lengthText(now.needMm, units, { round: "up" })} of straight pipe and it would have ${lengthText(now.haveMm, units)}`, [before.id, ...before.branches]);
   }
-  const first = now.slides[0]!;
+  const [first] = now.slides;
+  if (!first) throw new Error(`The slide plan for the ${name} names no fitting to move.`);
   // What the takeoff's body needs past its centre, and the straight pipe the trim leaves there.
   const layout = hostedPipeLayout(working, after);
   const span = layout.spans.find((sp) => sp.id === first.id);
@@ -197,6 +201,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
   if (seg.flex) refuse("unsupported_geometry", `Cannot trim or extend flexible run ${name}`, [seg.id]);
 
   let fitting: RunFitting | null = null;
+  let takeoffAt: HostedOn | null = null;
   if (cmd.toFittingId !== undefined) {
     const f = model.elements[asElementId(cmd.toFittingId)];
     if (!f) refuse("element_not_found", `Fitting ${cmd.toFittingId} does not exist`, [asElementId(cmd.toFittingId)]);
@@ -204,6 +209,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
       refuse("invalid_value", `${cmd.toFittingId} is not a takeoff (tap, tee or wye) on the ${name}`, [f.id, seg.id]);
     }
     fitting = f;
+    takeoffAt = f.host;
   }
 
   const units = unitSystemOf(model);
@@ -230,7 +236,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
   const summary: string[] = [];
 
   // Where the moved end goes, as a station from seg.start.
-  const station = fitting ? fitting.host!.s : targetStation(model, seg, end, cmd, length);
+  const station = takeoffAt ? takeoffAt.s : targetStation(model, seg, end, cmd, length);
   const keptLength = end === "end" ? station : length - station;
   if (keptLength <= tol) {
     refuse("invalid_value", `That ${cmd.byMm !== undefined && cmd.byMm < 0 ? "trim" : "height"} passes the other end of the ${name}; delete the run instead`, [seg.id]);
@@ -292,7 +298,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
     return linked;
   };
 
-  if (!fitting) {
+  if (!fitting || !takeoffAt) {
     if (inPlace) {
       // An open end capped where it is: the run keeps its length and its takeoffs.
       addCap(seg);
@@ -315,6 +321,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
 
   // ---- Trim back to a takeoff.
   const f = fitting;
+  const offset = takeoffAt.t;
   const branchPort = f.ports[0];
   if (!branchPort?.link) refuse("unsupported_geometry", `Nothing joins the ${runLabel(model.elements, f)}; trim to a height instead`, [f.id]);
   const branchLink = branchPort.link;
@@ -336,7 +343,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
       if (why) return `${sizes}: ${why.charAt(0).toLowerCase()}${why.slice(1)}`;
       if (!exec) return `${sizes}, and this caller can't place a reducer`;
     }
-    if (f.host!.t !== undefined && Math.abs(f.host!.t) > 0.5) return "its branch leaves off the run's centreline";
+    if (offset !== undefined && Math.abs(offset) > 0.5) return "its branch leaves off the run's centreline";
     const turn = Math.round((180 - angleBetween(dirIntoRun, dirIntoBranch)) * 100) / 100;
     const isPipe = seg.domain === "pipe";
     const pipeAngles = isPipe && seg.size.shape === "pipe" ? pipeTurnAngles(sys.systemKind, seg.size) : undefined;
@@ -364,7 +371,8 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
     const choice = chooseFitting(sys, ELBOW_FITTING, seg.domain, [seg.size, branchEl.size], elbowDeg, undefined, orientation);
     // No reducing elbow in the system's library: the branch's first stretch takes the run's size, then the takeoff becomes a plain elbow.
     if (plan.reducing && fittingFamily(choice.fields.family ?? "")?.reducing !== true) {
-      return reduceBranchThenElbow(model, cmd, exec!, seg, f, branchEl, branchLink.port as End, units);
+      if (!exec) refuse("unsupported_geometry", `The ${runLabel(model.elements, f)} can't become an elbow: this caller can't place a reducer. Trim with closeWith: "cap" to plug the run past it`, [seg.id, f.id]);
+      return reduceBranchThenElbow(model, cmd, exec, seg, f, branchEl, branchLink.port as End, units);
     }
     const next0 = moved(station);
     const elbowId = uniqueId(working, `${cmd.idPrefix}-f1`);

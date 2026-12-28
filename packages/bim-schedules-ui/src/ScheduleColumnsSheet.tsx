@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { Checkbox, Input, NativeSelect, NativeSelectOption } from "./components/ui/fields";
 import type { ScheduleColumnDef, ScheduleColumnStep, ScheduleDefinitionV2 } from "./contracts";
+import { alignToStore, ColumnAlignSelect, columnAlignWords, printedAlign } from "./ColumnAlignSelect";
 import { filterWords, isListFilter } from "./filter-ops";
 import type { CatalogField } from "./ports";
 import { Sheet } from "./ui/overlays";
@@ -151,6 +152,12 @@ export function ScheduleColumnsSheet({ open, onOpenChange, definition, fields, o
                 >
                   Group
                 </Button>
+                <ColumnAlignSelect
+                  column={label(c)}
+                  value={printedAlign(definition.source, c)}
+                  disabled={blocked !== null}
+                  onChange={(align) => send({ op: "align_column", columnId: c.id, align: alignToStore(definition.source, c, align) }, `${label(c)}: ${columnAlignWords(align)} on paper`)}
+                />
                 <label className="mutiny-sched-columns-check" title={why ?? "Add this column up in each group and at the bottom"}>
                   <Checkbox checked={Boolean(c.total)} disabled={(why !== null && !c.total) || blocked !== null} onChange={(e) => send({ op: "totals", columnId: c.id, show: e.target.checked }, e.target.checked ? `${label(c)} totalled` : `${label(c)} not totalled`)} /> Total
                 </label>
