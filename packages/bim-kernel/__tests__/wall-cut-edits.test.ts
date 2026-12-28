@@ -738,6 +738,29 @@ describe("a door and a recess in each other's way", () => {
   });
 });
 
+describe("a recess beside a step in the wall's height", () => {
+  const beside = (bodyProfile: Wall["bodyProfile"], cut: Partial<WallRecess>) => {
+    const m = room([recess(cut)]);
+    m.head = { ...m.head, elements: { ...m.head.elements, "w-1": { ...wallOf(m.head), bodyProfile } } } as ModelState;
+    return recessProblems(m.head.elements, wallOf(m.head)).map((p) => p.problem);
+  };
+  // The top drops from 3000 to 1000 at 1800; or the foot rises to 1200 there.
+  const top = [{ atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 1800, baseMm: 0, topMm: 3000 }, { atMm: 1800, baseMm: 0, topMm: 1000 }, { atMm: 6000, baseMm: 0, topMm: 1000 }];
+  const foot = [{ atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 1800, baseMm: 0, topMm: 3000 }, { atMm: 1800, baseMm: 1200, topMm: 3000 }, { atMm: 6000, baseMm: 1200, topMm: 3000 }];
+
+  it("isn't cut off when it ends a hair past the step, on either side, and is from there on", () => {
+    for (const profile of [top, foot]) {
+      expect(beside(profile, { toMm: 1800 })).toEqual([]);
+      expect(beside(profile, { toMm: 1800.02 })).toEqual([]);
+      expect(beside(profile, { toMm: 1800.9 })).toEqual([]);
+      expect(beside(profile, { toMm: 1802 })).toEqual(["cut_off"]);
+    }
+    const rises = [{ atMm: 0, baseMm: 0, topMm: 1000 }, { atMm: 1800, baseMm: 0, topMm: 1000 }, { atMm: 1800, baseMm: 0, topMm: 3000 }, { atMm: 6000, baseMm: 0, topMm: 3000 }];
+    expect(beside(rises, { fromMm: 1799.98, toMm: 2500 })).toEqual([]);
+    expect(beside(rises, { fromMm: 1798, toMm: 2500 })).toEqual(["cut_off"]);
+  });
+});
+
 describe("two recesses in one face", () => {
   const SAYS = "Recess r in Wall w-1 now overlaps recess s on the same face";
   const second = (over: Partial<WallRecess> = {}): WallRecess => recess({ id: "s", fromMm: 1900, toMm: 2700, ...over });

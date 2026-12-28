@@ -6,7 +6,7 @@ import { lineMeetingsOf } from "../joins/solve";
 import { wallBaseAtMm, wallBodyProfile, wallProfileCoversBand, wallProfileStretch, wallSpan } from "../placement/wall-span";
 import { hostedIds } from "../qto/hosted";
 import { elementsOfKind } from "../store";
-import type { BimElement, ElementId, ModelState, Wall, WallRecess } from "../types";
+import type { BimElement, ElementId, ModelState, Wall, WallBodyPoint, WallRecess } from "../types";
 import { intersectsWallProfile, isCut, recessProfile, WALL_CUTS_MAX, wallCutsOf, type CutRecess, type UnfitCut, type WallCutsRead } from "./wall-cuts";
 import { hostVoidsOf } from "./voids";
 
@@ -18,6 +18,8 @@ type Elements = Readonly<Record<string, BimElement>>;
 const TOUCHING_MM = 0.1;
 /** An overlap no wider than this is rounding: a dragged wall's doors go to the whole millimetre and its recesses don't, mm. */
 const DOOR_ROUNDING_MM = 1;
+/** A strip of a recess past a step in the wall's height that is no wider than this is rounding, mm. */
+const PAST_STEP_MM = 1;
 /** An overlap that grew by less is the same one, worked out again, mm2. */
 const SAME_AREA_MM2 = 1e-3;
 /** Most recesses an answer names one by one: a type edit can reach hundreds of walls. */
@@ -40,7 +42,13 @@ function cutOff(wall: Wall, r: CutRecess): boolean {
   const stored = wall.cuts?.find((c): c is WallRecess => isCut(c) && c.id === r.id && c.kind === "recess");
   if (!stored) return false;
   if (r.a - (stored.fromMm ?? r.a) > TOUCHING_MM || (stored.toMm ?? r.b) - r.b > TOUCHING_MM || stored.topMm - stored.bottomMm - (r.hi - r.lo) > TOUCHING_MM) return true;
-  return wallBodyProfile(wall) !== null && !wallProfileCoversBand(wallProfileStretch(wall, r.a, r.b, wall.height), r.footMm + r.lo, r.footMm + r.hi);
+  return wallBodyProfile(wall) !== null && !wallProfileCoversBand(wallBesideRecess(wall, r.a, r.b), r.footMm + r.lo, r.footMm + r.hi);
+}
+
+/** The wall's base and top along a recess, less a hair at each end: one that stops that far past a step in the height is beside it. */
+export function wallBesideRecess(wall: Wall, a: number, b: number): readonly WallBodyPoint[] {
+  const hair = Math.min(PAST_STEP_MM, (b - a) / 4);
+  return wallProfileStretch(wall, a + hair, b - hair, wall.height);
 }
 
 /** Each same-face pair once, comparing absolute heights even on a sloping foot. */
