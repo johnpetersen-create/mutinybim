@@ -23,6 +23,7 @@ export { PART_VIEWS, partViewEdges, partViewLinework, partViewProjector, partVie
 export { partSymbolLines } from "./symbols";
 export { firstRigidContact, type RigidContactMotion, type RigidContactObstacle, type RigidContactResult } from "./rigid-contact";
 export { unloadedMeshBoundsMm } from "./travel-obstacles";
+export { meshLineReader, placedMeshLine, type LineSpan, type MeshLineReader } from "./mesh-line";
 export { MESH_FILE_FORMAT, MESH_FILE_KIND, MESH_FILE_LIMITS, MESH_FILE_MAX_BYTES, MESH_SEVERAL_PIECES, MeshFileBodies, checkMesh, decodeMeshFile, encodeMeshFile, faceTriangles, isStoredFile, loadMeshFiles, memoryMeshFileStore, meshFileBodies, meshFileBodyOf, meshFileDigestsIn, meshFileDigestsOf, meshFileExact, meshFileId, meshFileKey, meshFileIdsOf, meshFileInfoOf, meshFileLoaded, meshFileNamed, meshFileOf, meshFilePartModel, meshFileRecord, shapeFileDigestsIn, skinFileInfoOf, storedFileInfoOf, visualFileInfoOf, visualFileNamed, type CheckedMesh, type MeshFileBounds, type MeshFileInfo, type MeshFileMesh, type MeshFileRecord, type MeshFileStore, type MeshFilesLoaded, type StoredFileInfo } from "./mesh-file";
 export { VISUAL_FILE_FORMAT, VISUAL_FILE_LIMITS, isVisualFile, outsideAddress, readVisualFile, visualFileIn, type VisualFileInfo } from "./visual-file";
 export { filesNamedIn, filesToBring, lookAddressesIn } from "./brought-files";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementLevel, faceExtent, partIsSlab, planAreaCoverage, recordsOfKinds, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, faceExtent, partIsSlab, planAreaCoverage, recordsOfKinds, type BimElement, type MeshLineReader, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { convexHull2, pointsInBand, pointInPolygon, type Aabb } from "@permitzip/bim-lint";
 import { scanEdgeStations, type EdgeStation } from "./building-code";
 import { modelScene, ringEdges, slabRings, slabTop, type CodeScene, type RingEdge } from "./building-code-geometry";
@@ -189,6 +189,40 @@ function segmentBoxDistance(a: Vec2, b: Vec2, box: { readonly min: Vec2; readonl
   let best = Infinity;
   for (let i = 0; i <= n; i++) best = Math.min(best, pointBox({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }));
   return best;
+}
+
+/** Ids of the solids that cover the whole of `hole` with their pieces clipped to the walking band; none when any of it is open. */
+function wholeCover(hole: readonly Vec2[], pieces: readonly { outline: Vec2[] }[], contributors: ReadonlySet<string>): string[] {
+  const coverage = pieces.length ? planAreaCoverage({ outline: [...hole] }, [], [...pieces]) : null;
+  return coverage && typeof coverage !== "string" && !coverage.regions.length ? [...contributors].sort() : [];
+}
+
+/** Points across an opening, per side, where a cover read along vertical lines is asked: about 2 cm apart in a 470 mm shaft. */
+const COVER_SAMPLES = 24;
+
+/**
+ * As `wholeCover`, where some solids are read along vertical lines (`exact`): the opening is sampled on a grid, and each
+ * point inside it must have a piece over it or a solid with material in the walking band there.
+ */
+function sampledCover(hole: readonly Vec2[], z: number, pieces: readonly { outline: Vec2[] }[], exact: readonly { id: string; line: MeshLineReader }[], contributors: ReadonlySet<string>): string[] {
+  const b = bounds(hole);
+  const used = new Set<string>();
+  const ids = [...contributors];
+  for (let i = 0; i < COVER_SAMPLES; i++) {
+    for (let j = 0; j < COVER_SAMPLES; j++) {
+      const x = b.min.x + ((i + 0.5) * (b.max.x - b.min.x)) / COVER_SAMPLES, y = b.min.y + ((j + 0.5) * (b.max.y - b.min.y)) / COVER_SAMPLES;
+      if (!pointInPolygon(x, y, hole)) continue;
+      const piece = pieces.findIndex(({ outline }) => pointInPolygon(x, y, outline));
+      if (piece >= 0) {
+        ids.forEach((id) => used.add(id));
+        continue;
+      }
+      const by = exact.find(({ line }) => (line(x, y) ?? []).some((s) => s.hi > z - STAND_MM && s.lo < z + STAND_MM));
+      if (!by) return [];
+      used.add(by.id);
+    }
+  }
+  return [...used].sort();
 }
 
 /** Why a slab brought in from IFC as a part is left out: listed, so the review never says nothing of it. */
@@ -415,9 +449,16 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
       // to the walking band and require the union to cover the entire opening.
       const pieces: { outline: Vec2[] }[] = [];
       const contributors = new Set<string>();
+      // A slab part kept as a mesh file is read from its own triangles: its hulls would cover a hole it has there too.
+      const exact: { id: string; line: MeshLineReader }[] = [];
       if (Number.isFinite(z)) {
         for (const solid of scene.near({ min: { ...b.min, z: z - STAND_MM }, max: { ...b.max, z: z + STAND_MM } })) {
           if (self.has(solid.id) || solid.airy || solid.wall?.holes.length) continue;
+          const line = solid.line?.();
+          if (line) {
+            exact.push({ id: solid.id, line });
+            continue;
+          }
           for (const piece of solid.pieces()) {
             if (!piece.topology) continue;
             const outline = convexHull2(pointsInBand(piece, p => p.z - z, STAND_MM, 0));
@@ -429,8 +470,7 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
           }
         }
       }
-      const coverage = pieces.length ? planAreaCoverage({ outline: hole }, [], pieces) : null;
-      const coverIds = coverage && typeof coverage !== "string" && !coverage.regions.length ? [...contributors].sort() : [];
+      const coverIds = exact.length ? sampledCover(hole, z, pieces, exact, contributors) : wholeCover(hole, pieces, contributors);
       const guarded = needed.length === 0 ? "not_needed" : ok.length === needed.length ? "all" : ok.length > 0 ? "partly" : "none";
       openings.push({
         tag: "",

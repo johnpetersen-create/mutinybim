@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { inspectPlanRings, elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, unloadedMeshBoundsMm, type BimElement, type ModelState, type Slab, type Vec2, partIsSlab } from "@permitzip/bim-kernel";
+import { inspectPlanRings, elementsOfKind, flatSlabTopOffsetMm, openingSillMm, recordsOfKinds, slabIsSloped, unloadedMeshBoundsMm, type BimElement, type MeshLineReader, type ModelState, type Slab, type Vec2, partIsSlab } from "@permitzip/bim-kernel";
 import { elementShape, loftConvex, pointInPolygon, prismConvex, verticalSpan, type Aabb, type BodyRecord, type Convex, type P3 } from "@permitzip/bim-lint";
 import { asStair, ROOF_KIND, stairGeometry, stairLayout, STAIR_KIND, type StairLayout, type StairRecord } from "./kinds";
 import { asRailing, railingSpec, RAILING_KIND } from "./railing";
@@ -33,6 +33,12 @@ export interface CodeSolid {
   readonly kind: string;
   readonly box: Aabb;
   pieces(): readonly Convex[];
+  /**
+   * A slab part kept as a mesh file: where a vertical line runs through it, from the file's own triangles, so its holes
+   * and inside corners stay open (its convex pieces fill them). Built when first asked; null (file not loaded) or null
+   * at a point, and the pieces answer there instead.
+   */
+  line?(): MeshLineReader | null;
   /** Guard infill that lets air through (cable, picket or bar railing): open for ventilation, still a guard. */
   readonly airy?: boolean;
   /** Guard run in plan. Its ends divide the edge into intervals of distinct coverage. */
@@ -284,7 +290,8 @@ export function modelScene(model: ModelState, mode: "review" | "absence" = "revi
     }
     const pieces = shape.pieces;
     let cached: readonly Convex[] | null = null;
-    grid.add(withHoles({ id: el.id, ...sceneKind(elements, el), box: shape.box, pieces: () => (cached ??= pieces()) }, el, holes));
+    const line = shape.line;
+    grid.add(withHoles({ id: el.id, ...sceneKind(elements, el), box: shape.box, pieces: () => (cached ??= pieces()), ...(line ? { line } : {}) }, el, holes));
   }
   return { scene: sceneOf(model, (box) => grid.query(box), absence ? skipped : undefined), unread };
 }
@@ -306,7 +313,7 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
     const el = b.elementId ? elements[b.elementId] : undefined;
     const kind = el ? sceneKind(elements, el) : { kind: b.linkedKind ?? "other" };
     let cached: readonly Convex[] | null = null;
-    const base: CodeSolid = { id, ...kind, box: b.box, pieces: () => (cached ??= b.pieces()) };
+    const base: CodeSolid = { id, ...kind, box: b.box, pieces: () => (cached ??= b.pieces()), ...(b.line ? { line: () => b.line?.() ?? null } : {}) };
     const solid = el?.kind === "wall" ? withHoles(base, el, (holes ??= wallHoles(elements))) : base;
     solids.set(id, solid);
     return [solid];
@@ -315,6 +322,8 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
 
 /** Where a vertical line at (x, y) passes through a solid, as intervals (a wall's opening splits its span). */
 export function solidSpans(solid: CodeSolid, x: number, y: number): { lo: number; hi: number }[] {
+  const exact = solid.line?.()?.(x, y);
+  if (exact) return exact.map(({ lo, hi }) => ({ lo, hi }));
   const out: { lo: number; hi: number }[] = [];
   for (const piece of solid.pieces()) {
     const s = verticalSpan(piece, x, y, 0.5);

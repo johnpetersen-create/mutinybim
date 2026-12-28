@@ -35,6 +35,9 @@ import {
   tradeSizeEnvelope,
   mountedGeometry,
   meshFileBodyOf,
+  partIsSlab,
+  placedMeshLine,
+  type MeshLineReader,
   mountedPositions,
   mountPoint,
   lyingConvexPieces,
@@ -116,6 +119,12 @@ export interface ElementShape {
   readonly box: Aabb;
   /** Built lazily; may throw for a part whose geometry doesn't resolve (callers report it). */
   readonly pieces: () => readonly Convex[];
+  /**
+   * A part that stands for a slab, its whole shape one mesh file: where a vertical line runs through it, read from the
+   * file's own triangles (holes and inside corners stay open, as the convex pieces can't keep them). Null from it: the
+   * file isn't loaded, or the mesh gives no clear answer at that point. Unset for any other element.
+   */
+  readonly line?: () => MeshLineReader | null;
 }
 
 const sub3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -1240,7 +1249,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const box = primsBox(el, prims, z);
       if (!box) return null;
       const role = partBodyRole(elements, el, type);
-      return { role, box, pieces: () => {
+      const line = meshFileBodyOf(type.definition) && partIsSlab(elements, el) ? () => placedMeshLine(type.definition, el, z) : undefined;
+      return { role, box, ...(line ? { line } : {}), pieces: () => {
         if (type.definition.model) {
           const geometry = partClashGeometry(type.definition, el.values);
           const cells = geometry?.kind === "prisms" ? null : partClashCells(type.definition, el.values);

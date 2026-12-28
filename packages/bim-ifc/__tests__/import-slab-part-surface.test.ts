@@ -201,9 +201,9 @@ describe("equipment on a slab imported as a part", () => {
     ]);
     // Main reads a linked slab by its plan hull, which covers the corner and the hole: the body is the true answer.
     expect(got.linked).toEqual([]);
-    // Before the engine is loaded, a mesh part is read by its plan hull, which covers the corner and the hole as main's does.
+    // Before the engine is loaded, the same: a mesh part's surface is read from its file's own triangles, not its hull.
     setPartMeshProvider(null);
-    expect(both(model, ["floating-equipment"]).part).toEqual([]);
+    expect(both(model, ["floating-equipment"]).part).toEqual(got.part);
   });
 });
 
@@ -358,7 +358,7 @@ describe("a slab part with no plan area", () => {
 
 describe("parts' shapes arriving after the checks have read the model", () => {
   const deck: Command = { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
-  /** A C-shaped plate beside the deck's east edge, open towards it: its hull covers the edge, its body only the edge's two ends. */
+  /** A C-shaped plate beside the deck's east edge, open towards it: its hull would cover the edge, its body covers only the edge's two ends. */
   const ring: Plate = { outline: [[6000, -10], [12_000, -10], [12_000, 4010], [6000, 4010], [6000, 3500], [11_000, 3500], [11_000, 500], [6000, 500]], zb: 2800, th: 200 };
   const edge2 = (engine: LintEngine) => withPackSet(packs, () => engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE] }))
     .filter((f) => /edge 2/.test(f.subject ?? "") && f.elementIds.includes("deck")).map((f) => `${f.rule} ${f.subject}`);
@@ -368,8 +368,8 @@ describe("parts' shapes arriving after the checks have read the model", () => {
     const model = landed(file([ring]), [deck]);
     const kept = new LintEngine();
     withPackSet(packs, () => kept.build(model, []));
-    // Read by its plan hull, the plate closes the deck's edge.
-    expect(edge2(kept)).toEqual([]);
+    // Before the engine loads, the plate is read from its mesh file's own triangles: the edge is open already.
+    expect(edge2(kept)).not.toEqual([]);
     setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
     const fresh = new LintEngine();
     withPackSet(packs, () => fresh.build(model, []));
@@ -597,5 +597,103 @@ describe("the fall-hazard review and a slab part", () => {
       { id: "u", reason: "A part: only slabs and roofs are walked." },
       { id: plate.id, reason: SLAB_PART_NOT_WALKED },
     ]);
+  });
+});
+
+describe("a slab part's openings and inside corners are read from its own triangles", () => {
+  // A native floor finish 60 thick (top at 3 m) lying on a plate 240 thick brought in as a part, both with the same
+  // opening, and a ground slab 3 m below. The plate's convex pieces fill the opening; its triangles don't.
+  const finishOn = (outline: readonly P[], holes: readonly (readonly P[])[]): Command => ({ type: "create_element", kind: "slab", elementId: "fin", levelId: "L2", size: { thicknessMm: 60 }, placement: { kind: "area", outline: outline.map(([x, y]) => ({ x, y })), holes: holes.map((h) => h.map(([x, y]) => ({ x, y }))) } });
+  const ground = (w: number, d: number): Command => ({ type: "create_element", kind: "slab", elementId: "gnd", levelId: "L1", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(-2000, -2000, w + 2000, d + 2000).map(([x, y]) => ({ x, y })) } });
+  const holedFloor = (w: number, d: number, hole: readonly P[]) => landed(file([{ outline: rect(0, 0, w, d), holes: [hole], zb: 2700, th: 240 }]), [finishOn(rect(100, 100, w - 100, d - 100), [hole]), ground(w, d)]);
+  const review = (model: ModelState) => withModelInForce(model.modelId, () => withPackSet(packs, () => fallHazards(model, { guardHeightMm: 1067, minDropMm: 760 })));
+  const guardsAtFinish = (model: ModelState) => check(model, [], [GUARD_HEIGHT_RULE, BUILDING_CODE_UNVERIFIED_RULE]).filter((f) => /\[(.*,)?fin(,.*)?\]$/.test(f));
+  const engine = async (on: boolean) => setPartMeshProvider(on ? new MeshCache(await nodeManifoldEngine()) : null);
+
+  it.each([
+    ["8 x 6 m, a 1 m opening, the engine loaded", 8000, 6000, rect(3500, 2500, 4500, 3500), true],
+    ["8 x 6 m, a 1 m opening, before the engine loads", 8000, 6000, rect(3500, 2500, 4500, 3500), false],
+    ["16 x 15 m, a 3 x 2 m opening", 16_000, 15_000, rect(6500, 6500, 9500, 8500), true],
+    ["16 x 15 m, a 600 mm opening off centre", 16_000, 15_000, rect(3000, 10_000, 3600, 10_600), true],
+  ] as const)("the drop through the finish's opening is found: %s", async (_, w, d, hole, on) => {
+    await engine(on);
+    const model = holedFloor(w, d, hole);
+    const opening = review(model).openings.find((o) => o.surfaceId === "fin");
+    expect(opening).toMatchObject({ hazard: true, covered: false, coverIds: [] });
+    expect(opening!.dropMm).toBeGreaterThanOrEqual(2900);
+    expect(guardsAtFinish(model).filter((f) => f.includes("opening"))).not.toEqual([]);
+  });
+
+  it("the finish's own outer edges, with the plate reaching 1.5 m past them, are no drop", async () => {
+    await engine(true);
+    const hole = rect(3500, 2500, 4500, 3500);
+    const model = landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [hole], zb: 2700, th: 240 }]), [finishOn(rect(1500, 1500, 6500, 4500), [hole]), ground(8000, 6000)]);
+    expect(review(model).edges.filter((e) => e.surfaceId === "fin")).toEqual([]);
+    expect(guardsAtFinish(model).filter((f) => !f.includes("opening"))).toEqual([]);
+  });
+
+  it.each([true, false])("the drop at an L's inside corner is found, where the plate is L-shaped too (engine loaded: %s)", async (on) => {
+    // Loaded, the engine splits a plain L into its two legs exactly; before, the plate's one hull fills the corner.
+    await engine(on);
+    const l: P[] = [[0, 0], [8000, 0], [8000, 3000], [3000, 3000], [3000, 8000], [0, 8000]];
+    // Its outer edges 1.5 m in from the plate's, its inside corner on the plate's.
+    const inset: P[] = [[1500, 1500], [6500, 1500], [6500, 3000], [3000, 3000], [3000, 6500], [1500, 6500]];
+    const model = landed(file([{ outline: l, zb: 2700, th: 240 }]), [finishOn(inset, []), ground(8000, 8000)]);
+    const edges = review(model).edges.filter((e) => e.surfaceId === "fin");
+    // The finish's two edges along the plate's inside corner (its third and fourth) drop to the ground; its others
+    // stand on the plate.
+    expect(edges.map((e) => e.edge).sort()).toEqual([3, 4]);
+    expect(Math.min(...edges.map((e) => e.dropMm))).toBeGreaterThanOrEqual(2900);
+  });
+
+  it("an opening over solid plate, its top level with the finish's, is covered by it", async () => {
+    await engine(true);
+    // The plate's own hole is elsewhere, so it is kept as a mesh file; its top is at 3 m, in the finish's walking band.
+    const model = landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(6000, 4000, 7000, 5000)], zb: 2760, th: 240 }]), [finishOn(rect(1500, 1500, 5500, 4500), [rect(3500, 2500, 4500, 3500)]), ground(8000, 6000)]);
+    const [plate] = slabParts(model);
+    expect(review(model).openings.find((o) => o.surfaceId === "fin")).toMatchObject({ hazard: false, covered: true, coverIds: [plate!.id] });
+  });
+
+  it("a unit over a small opening in the plate has nothing under it, with the engine loaded or not", async () => {
+    const at = () => landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(3700, 2700, 4300, 3300)], zb: 2760, th: 240 }]), [unit("over", 4000, 3000, 3000, true), unit("on", 1000, 1000, 3000, false)]);
+    for (const on of [true, false]) {
+      await engine(on);
+      expect(check(at(), [], ["floating-equipment"])).toEqual([expect.stringMatching(/^floating-equipment warning .*\[over\]$/)]);
+    }
+  });
+
+  it("a plate whose mesh file is missing hides no drop: it is unread, and the opening stays a hazard", async () => {
+    await engine(true);
+    const model = holedFloor(8000, 6000, rect(3500, 2500, 4500, 3500));
+    meshFileBodies.clear();
+    const got = review(model);
+    expect(got.openings.find((o) => o.surfaceId === "fin")).toMatchObject({ hazard: true, covered: false });
+  });
+
+  it("a turned plate, and one turned over, is read where it stands", async () => {
+    await engine(true);
+    const model = holedFloor(8000, 6000, rect(3500, 2500, 4500, 3500));
+    const [plate] = slabParts(model);
+    const lineOf = (part: PartInstance) => {
+      const elements = { ...model.elements, [part.id]: part };
+      const shape = withModelInForce(model.modelId, () => elementShape(elements, part, (n) => (n === "Level 2" ? 3000 : 0)))!;
+      return withModelInForce(model.modelId, () => shape.line!())!;
+    };
+    // Turned a quarter, counter-clockwise, about the opening's centre: the opening stays where it is, the ends move.
+    const c = { x: 4000, y: 3000 };
+    const p = { x: plate!.position.x - c.x, y: plate!.position.y - c.y };
+    const turned = lineOf({ ...plate!, rotationDeg: (plate!.rotationDeg + 90) % 360, position: { x: c.x - p.y, y: c.y + p.x } });
+    expect(turned(4000, 3000)).toEqual([]);
+    // 3.5 m north of the opening's centre: past the plate's old north edge, under its turned east end.
+    expect(turned(4000, 6500)).toHaveLength(1);
+    // 3.5 m east of it: on the plate before, past its turned south side now.
+    expect(lineOf(plate!)(7500, 3000)).toHaveLength(1);
+    expect(turned(7500, 3000)).toEqual([]);
+    // Turned over about its own x axis (y and z change sign), its top is now its underside, below where it was set.
+    const over = lineOf({ ...plate!, mount: "turned_over" })(1000, -1000);
+    const upright = lineOf(plate!)(1000, 1000);
+    expect(over).toHaveLength(1);
+    expect(upright).toHaveLength(1);
+    expect(over![0]!.hi).toBeLessThan(upright![0]!.lo);
   });
 });
