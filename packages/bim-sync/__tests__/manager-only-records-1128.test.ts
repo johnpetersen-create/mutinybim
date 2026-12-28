@@ -8,7 +8,7 @@
  * command they send (a save, a delete, an undo). Everyone who may read the
  * model still reads the settings, and editors' other edits still land.
  */
-import { DEFAULT_SETTINGS, LINT_SETTINGS_PROJECT_ID, type Actor, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, LINT_SETTINGS_PROJECT_ID, previewCreationPhase, type Actor, type Command, type ModelState } from "@permitzip/bim-kernel";
 import {
   InMemoryCommitStore,
   InMemoryModelMemberStore,
@@ -94,6 +94,31 @@ describe("check rule settings are a model manager's to change (#1128)", () => {
     await settle();
     expect(manager.outcomes[0]?.status).toBe("committed");
     expect((await env.sequencer.head()).elements[LINT_SETTINGS_PROJECT_ID]).toBeDefined();
+  });
+
+  it("keeps the manager's settings out of a mixed phase review and enforces the caller's role at apply", async () => {
+    const env = await setup();
+    const manager = await page(env, human(MANAGER, "Manager"), MANAGER, "manager");
+    const editor = await page(env, human(EDITOR, "Editor"), EDITOR, "editor");
+    const viewer = await page(env, human(VIEWER, "Viewer"), VIEWER, "viewer");
+    await settle();
+    for (const command of [
+      SAVE,
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_element", elementId: "wall", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 } } },
+    ] as Command[]) {
+      expect((await manager.sendRaw(command, (await env.sequencer.head()).revision))?.status).toBe("committed");
+    }
+    const prior = await env.sequencer.head();
+    const review = previewCreationPhase(prior, [LINT_SETTINGS_PROJECT_ID, "wall"], "phase-existing");
+    if (!review.ok || !review.command) throw new Error("Expected a phase command for the wall");
+    expect(review).toMatchObject({ unavailable: 1, eligible: 1, command: { ids: ["wall"] } });
+    expect((await viewer.sendRaw(review.command, prior.revision))?.status).toBe("rejected");
+    expect((await env.sequencer.head()).revision).toBe(prior.revision);
+    expect((await editor.sendRaw(review.command, prior.revision))?.status).toBe("committed");
+    const after = await env.sequencer.head();
+    expect(after.elements.wall?.phaseCreated).toBe("phase-existing");
+    expect(after.elements[LINT_SETTINGS_PROJECT_ID]).toEqual(prior.elements[LINT_SETTINGS_PROJECT_ID]);
   });
 
   it("an editor is refused in words that name the role, and an editor's other edits still land", async () => {

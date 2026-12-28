@@ -9,12 +9,17 @@ const point = (x: number, y: number) => ({ x: measure("length", x, "mm"), y: mea
 export interface FloorRoomCoverageRegion {
   readonly min: { readonly x: Measure; readonly y: Measure };
   readonly max: { readonly x: Measure; readonly y: Measure };
+  /** Horizontal plan area, even on a sloped slab. */
   readonly area: Measure;
+  /** This region's area on the slab's own sloped face. Present only for a sloped slab. */
+  readonly surfaceArea?: Measure;
   readonly roomIds: readonly string[];
+  /** The region's true plan outline when it is not the box from min to max. */
+  readonly outline?: readonly { readonly x: Measure; readonly y: Measure }[];
 }
 export interface FloorRoomCoverageAreas {
   readonly area: Measure;
-  /** Exact number of sweep rectangles, even if only some fit in the report. */
+  /** Exact number of sweep regions, even if only some fit in the report. */
   readonly regionCount: number;
   readonly regions: readonly FloorRoomCoverageRegion[];
 }

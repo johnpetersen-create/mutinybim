@@ -5,7 +5,8 @@
  * then save "Issue 2". This script reads the quantity change between them:
  * the host resolves both names through the model's saved versions and reads
  * only the elements that changed, before the script runs. Each line names
- * the elements behind it. Nothing is priced: pass `change.lines` to
+ * the elements behind it, and the changed elements are counted per kind as
+ * added, modified or removed. Nothing is priced: pass `change.lines` to
  * `cost.priceDelta` with your own book when you want money. Saves nothing.
  *
  * On a model server without saved versions (or before both are saved) the
@@ -33,6 +34,8 @@ export default defineScript({
       from: `${change.fromName} (version ${change.fromRevision})`,
       to: `${change.toName} (version ${change.toRevision})`,
       changedElements: change.changedCount,
+      elements: { added: change.elements.added, modified: change.elements.modified, removed: change.elements.removed },
+      byKind: change.elements.byKind.map((row) => `${row.kind}: ${row.added} added, ${row.modified} modified, ${row.removed} removed`),
       lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
       digest: change.digest,
     });

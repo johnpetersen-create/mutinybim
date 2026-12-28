@@ -102,6 +102,8 @@ it("reads the change between two saved versions by name and prices the lines unc
   expect(run.ok).toBe(true);
   const change = report["Change"] as { fromVersion: string; toVersion: string; changedCount: number; lines: { label: string; measure: string; delta: number; contributors: { elementId: string }[] }[]; digest: string };
   expect(change).toMatchObject({ fromVersion: versions.first, toVersion: versions.second, fromName: "Issue 1", toName: "Issue 2", changedCount: 2 });
+  // The same two changed walls, counted from the model diff through the slice.
+  expect(change).toMatchObject({ elements: { added: 1, modified: 0, removed: 1, byKind: [{ kind: "wall", added: 1, modified: 0, removed: 1 }] } });
   expect(change.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   expect(change.lines.length).toBeGreaterThan(0);
   expect(change.lines.flatMap((l) => l.contributors.map((c) => c.elementId)).sort()).toEqual(["w-gone", "w-new"]);
@@ -144,4 +146,24 @@ it("keeps the saved-version read and shared-only scope together through the runn
 
 it("never hands a script more quantity lines than its slice carries", () => {
   expect(SAVED_VERSION_DELTA_MAX_LINES).toBe(MAX_SLICE_VERSION_DELTA_LINES);
+});
+
+it("accepts reverted edits but refuses inconsistent totals and duplicate kinds in a host reply", () => {
+  const reads = { versionDelta: { from: "Issue 1", to: "Issue 2" } };
+  const slice = sliceModel(starterModel(MODEL), reads);
+  const row = { kind: "wall", added: 1, modified: 0, removed: 0 };
+  const parse = (added: number, byKind: typeof row[]) => modelSliceSchema.safeParse({
+    ...slice, versionDelta: {
+      modelId: MODEL, from: { versionId: "v1", name: "Issue 1", revision: 1 },
+      to: { versionId: "v2", name: "Issue 2", revision: 2 }, changedCount: 2, lines: [], digest: "sample",
+      elements: { added, modified: 0, removed: 0, byKind, source: "issued" },
+    },
+  });
+  const extended = { ...row, sourceUnits: "count" };
+  expect(parse(1, [extended])).toMatchObject({
+    success: true, data: { versionDelta: { elements: { source: "issued", byKind: [extended] } } },
+  });
+  expect(parse(2, [row]).success).toBe(false);
+  expect(parse(2, [row, row]).success).toBe(false);
+  expect(parse(3, [{ ...row, added: 3 }]).success).toBe(false);
 });

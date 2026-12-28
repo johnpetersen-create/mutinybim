@@ -1,6 +1,12 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { checks, searchReference, type HeldTrackInput, type LoadHandoverInput, type RoutedTensionFixture, type TierFixture } from "../src";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DEFAULT_SETTINGS, asRevision, type ModelState } from "@permitzip/bim-kernel";
+import { LIFT_REPORT, MOMENT_REPORT } from "../../bim-first-party/src/seed/showcase-motion.recorded";
+import momentExample from "../examples/check-moment-balance";
+import liftExample from "../examples/check-scissor-lift";
+import { checks, runScript, sliceModel, searchReference, type ScriptDefinition, type ScissorLiftInput, type HeldTrackInput, type LoadHandoverInput, type RoutedTensionFixture, type TierFixture } from "../src";
 
 /** Neither the replay wrapper nor stored receipt fields may run user code during a check. */
 async function checkReplayData(
@@ -108,4 +114,46 @@ it("replays a declared cord from stored data without invoking a receipt getter",
     expect(await checks.routedTension(fixture, replay)).toMatchObject({ receipt: null, verdict: "rejected" });
   }
   expect(read).not.toHaveBeenCalled();
+});
+
+async function comparisonRows(script: ScriptDefinition) {
+  const model: ModelState = { modelId: "g446", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const answer = await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "sha256:g446" });
+  if (answer.kind !== "edits") throw new Error("Expected a declared comparison");
+  expect(answer.steps).toBe(0);
+  return answer.report;
+}
+
+it("replays the G-446 lift and hinge comparisons without reading or editing any vehicles", async () => {
+  const rows = await comparisonRows(liftExample);
+  const hinge = await comparisonRows(momentExample);
+  if (process.env.RECORD_MOTION === "1") {
+    writeFileSync(join(__dirname, "../../bim-first-party/src/seed/showcase-motion.recorded.ts"), [
+      "// SPDX-License-Identifier: Apache-2.0",
+      "// Recorded by packages/bim-script/__tests__/declared-motion.test.ts with RECORD_MOTION=1.",
+      "export const LIFT_REPORT = " + JSON.stringify(rows, null, 2) + " as const;",
+      "export const MOMENT_REPORT = " + JSON.stringify(hinge, null, 2) + " as const;",
+      "",
+    ].join("\n"));
+  }
+  expect(rows).toEqual(LIFT_REPORT);
+  expect(hinge).toEqual(MOMENT_REPORT);
+});
+
+it("checks the scissor lift against the retained section and rejects altered or dynamic receipts", async () => {
+  expect(searchReference("scissor lift", 3).map(hit => hit.name)).toContain("checks.scissorLift");
+  const input: ScissorLiftInput = {
+    stages: 1, armLengthM: 1, baseHeightM: 0, deckOffsetM: 0, atM: 0, angleRad: [Math.PI / 9, 7 * Math.PI / 18],
+    ram: { baseM: [0.5, 0.5], alongM: 1, offM: 0, lengthM: [0.4, 1] }, deck: [], obstacles: [],
+  };
+  const answer = await checks.scissorLift(input);
+  expect(answer.check).toMatchObject({ status: "ok", verdict: "blocked" });
+  await checkReplayData(replay => checks.scissorLift(input, replay), answer, "request", { status: "rejected" });
+  const replay = { witness: answer.witness };
+  expect((await checks.scissorLift({ ...input, angleRad: [Math.PI / 6, Math.PI / 3] }, replay)).check.status).toBe("rejected");
+  const changed = { ...input };
+  const pending = checks.scissorLift(changed, replay);
+  changed.angleRad = [Math.PI / 6, Math.PI / 3];
+  replay.witness = null;
+  expect(await pending).toEqual(answer);
 });

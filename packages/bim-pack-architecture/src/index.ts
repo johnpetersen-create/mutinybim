@@ -79,6 +79,7 @@ export { ROOM_FINISHES_SHEET, ROOM_FINISHES_SHEET_ID, roomFinishesSheetSpec } fr
 export { roomFinishSchedule, type RoomCeilingFinish, type RoomFinish, type RoomFinishProblem, type RoomFinishProblemKind, type RoomFinishRow, type RoomFinishSchedule } from "./finish-schedule";
 export { compartmentReport, type Compartment, type CompartmentBeyond, type CompartmentIssue, type CompartmentOpening, type CompartmentOptions, type CompartmentProblemKind, type CompartmentRating, type CompartmentReport, type CompartmentSide } from "./compartments";
 export { COMPARTMENT_SHEET, COMPARTMENT_SHEET_ID, compartmentSheetSpec } from "./compartments-sheet";
+export { assemblyFireEvidenceReport, assemblyFireInputProblem, ASSEMBLY_FIRE_MAX_EVIDENCE, ASSEMBLY_FIRE_MAX_PARTICIPANTS, ASSEMBLY_FIRE_MAX_ROWS, ASSEMBLY_FIRE_ROLES, type AssemblyFireEvidenceInput, type AssemblyFireEvidenceItem, type AssemblyFireEvidenceReport, type AssemblyFireEvidenceRow, type AssemblyFireParticipant, type AssemblyRole, type FirePerformance, type RecordedFirePerformance } from "./assembly-fire-evidence";
 export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING, stcClass, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ARCHITECTURE_FIELD_PROVIDER } from "./fields";

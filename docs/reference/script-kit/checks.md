@@ -7,8 +7,12 @@ Checks a script runs on its own output before a person sees it.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`checks.sprinklered`](#checkssprinklered): Read the model sprinklered decision and inherit its evidence state on dependent code notes.
+- [`checks.articulatedYard`](#checksarticulatedyard): Check a caller-declared articulated chassis with changing hinge and signed front-axle speed.
+- [`checks.assemblyFireEvidence`](#checksassemblyfireevidence): Fire evidence for an engineering handoff, one row per assembly (wall, floor, roof, penetration, glazing, protection or join).
 - [`checks.heldTrack`](#checksheldtrack): Check the pin, slot, stroke and spring torque of a declared centred Scotch yoke over a quarter turn.
 - [`checks.loadedHandover`](#checksloadedhandover): Check declared holder intervals and capacities in newtons.
+- [`checks.scissorLift`](#checksscissorlift): Check a declared symmetric scissor lift over the entire angle interval.
+- [`checks.momentBalance`](#checksmomentbalance): Check the opening moment of a hinged deck with a constrained lip over the declared angle and load ranges.
 - [`checks.drivenMotion`](#checksdrivenmotion): Check a declared tree of rotating, sliding or plumb frames over ranges in metres and degrees.
 - [`checks.move`](#checksmove): Check the whole straight translation of one placed part, built of boxes or upright convex solids, in its local axes.
 - [`checks.routedTension`](#checksroutedtension): Check a cord through eyes or rollers, or an open belt, over declared motion.
@@ -108,6 +112,105 @@ export default defineScript({
 
 </details>
 
+## checks.articulatedYard
+
+Check a caller-declared articulated chassis with changing hinge and signed front-axle speed. Coordinates and axle spans in mm, hinge controls in milliradians, leg duration in ms, speed controls in mm/s. Quadratic Bernstein controls are not interpolated samples. Front axle starts at (0,0), +X; rectangles are relative to the hinge, each in its own frame. Both lateral midpoint guards constrain the independent steady turning-circle proof. Pass { witness } to replay the stored SHA-384 receipt against the same declaration; an invalid/stale receipt is rejected and never freshly solved. Reports the checked prefix and witnessed contact, not first contact or actual site clearance, load, traction, equipment safety or steering actuator limits. No model/terrain/link read.
+
+```ts
+articulatedYard(input: ArticulatedYardInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: ArticulatedYardCheck }>
+```
+
+Topics: articulated loader, unequal axle spans, changing hinge, yard vehicle, swept clearance, turning circle, checks.articulatedYard, G-473, replay
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** G-473: caller-declared rectangles, not inferred model clearance. */
+import { checks, defineScript, type ArticulatedYardInput } from "@permitzip/bim-script";
+
+const chassis = {
+  frontMm: 600, rearMm: 900, front: [140, 950, -150, 150], rear: [-1160, -160, -155, 155],
+  limitMrad: 600, maxDiameterMm: 6000, budget: 256,
+  legs: [
+    { ms: 1500, mrad: [0, 600, 600], mmPerSec: [350, 900, 750] },
+    { ms: 2000, mrad: [600, 600, 600], mmPerSec: [750, 800, 650] },
+    { ms: 1500, mrad: [600, 50, -350], mmPerSec: [650, 450, 0] },
+    { ms: 1000, mrad: [-350, -200, 0], mmPerSec: [0, -600, -450] },
+  ], posts: [],
+} satisfies ArticulatedYardInput;
+export const ARTICULATED_YARD_CASES = [
+  { label: "Left: remote bollard", input: { ...chassis, posts: [{ id: "remote", rect: [-820, -780, 580, 620] }] } },
+  { label: "Right: rear sweep bollard", input: { ...chassis, posts: [{ id: "strike", rect: [-700, -660, -220, -180] }] } },
+] as const satisfies readonly { label: string; input: ArticulatedYardInput }[];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Replay changing articulation in the declared yard." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    for (const { label, input } of ARTICULATED_YARD_CASES) {
+      const { witness } = await checks.articulatedYard(input);
+      const { check } = await checks.articulatedYard(input, { witness });
+      ctx.report(label, check);
+    }
+  },
+});
+```
+
+</details>
+
+## checks.assemblyFireEvidence
+
+Fire evidence for an engineering handoff, one row per assembly (wall, floor, roof, penetration, glazing, protection or join). Keeps apart the ratings written on the modeled members, the stated requirement and its source pin, the declared assembly performance and the evidence pins. Pins are checked against the digest saved on a drawing underlay (sha256, sha384 or sha512). Runs on a saved revision and edits nothing. A row with anything missing stays unverified and lists what is missing; no row ever passes. Include the members, their types and the source underlays in reads.
+
+```ts
+assemblyFireEvidence(ctx: ScriptContext, spec: AssemblyFireEvidenceSpec): AssemblyFireEvidenceReport
+```
+
+Topics: fire resistance, fire rating evidence, assembly evidence, engineering handoff, reaction to fire, fire separation, missing evidence, source pin
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Fire evidence for a handoff to a fire engineer (Showcase sheet G-942). Read-only: nothing is edited, so there is
+ * nothing to approve. Each row keeps apart what the model says, what a pinned source says and what is still missing.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: ["w-l2-para-e", "type-wall-concrete", "roof-east-flat", "type-roof-flat-concrete", "slab-l2-main", "type-slab-oak",
+      "underlay-g942-fire-basis", "underlay-g942-fire-basis-rev-b"],
+  },
+  parameters: {},
+  run(ctx) {
+    // The linked page's saved digest. A pin is checked against it; the file itself is not opened.
+    const page = "underlay-g942-fire-basis", digest = "sha256:" + "4f1c".repeat(16);
+    const hour = { kind: "resistance" as const, duration: units.of("time", 60, "min"), criteria: "Example standard fire test" };
+    const report = checks.assemblyFireEvidence(ctx, { rows: [
+      { id: "W-1", role: "wall", participants: ["w-l2-para-e"],
+        requirement: { fire: hour, basis: { underlayId: page, digest, locator: "Fire basis, row W-1" } },
+        declaration: { fire: hour, assemblyReference: "Listed design EX-W60" },
+        // This listing pin names an earlier issue of the page, so it reads as stale.
+        evidence: [{ source: { underlayId: page, digest: "sha256:" + "9b2e".repeat(16), locator: "Listing EX-W60" },
+          coverage: "assembly", assemblyReference: "Listed design EX-W60", performanceKind: "resistance" }] },
+      { id: "W-R1", role: "assembly_join", participants: ["w-l2-para-e", "roof-east-flat"],
+        requirement: { fire: hour, basis: { underlayId: page, digest, locator: "Fire basis, row W-R1" } } },
+      { id: "F-2", role: "floor", participants: ["slab-l2-main"],
+        requirement: { fire: hour, basis: { underlayId: "underlay-g942-fire-basis-rev-b", digest, locator: "Fire basis rev B, row F-2" } } },
+    ] });
+    ctx.report("Fire evidence by assembly", report.rows.map((r) => ({ id: r.id, state: r.state, missing: r.missing })));
+    ctx.report("Full fire evidence report", report);
+  },
+});
+```
+
+</details>
+
 ## checks.heldTrack
 
 Check the pin, slot, stroke and spring torque of a declared centred Scotch yoke over a quarter turn. The range is tan(angle / 2) between 0 and 1. Use millimetres, newtons and newton-metres. Pass { witness } to independently replay a stored receipt against the same declaration. No model search, friction, impact or external loads.
@@ -182,6 +285,94 @@ export default defineScript({
       const { witness } = await checks.loadedHandover(input);
       const { check } = await checks.loadedHandover(input, { witness });
       ctx.report("Forks engage at " + start + " s", check.accepted ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+</details>
+
+## checks.scissorLift
+
+Check a declared symmetric scissor lift over the entire angle interval. Give 1 to 8 identical stages, angles in radians above horizontal (strictly increasing from above 0 to at most 89 degrees), and lengths in metres. Deck rectangles are local to the platform, obstacle rectangles are in the fixed x-z section. Supply both lists empty for a ram-only check. Pass { witness } to replay against the declaration. An accepted check can still be blocked or not_proven. This does not check the model, arm sweep, forces, or equipment capacity.
+
+```ts
+scissorLift(input: ScissorLiftInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: DeclaredGraphCheck }>
+```
+
+Topics: scissor lift, ram limits, deck clearance, checks.scissorLift, G-446
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** A synthetic section on G-446. These checks do not measure the playable lift. */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check the platform and ram of a declared scissor lift." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const rad = (degrees: number) => units.in_(units.of("angle", degrees, "deg"), "rad");
+    // With a 400 mm minimum the ram fits at both endpoints but is too short near 45 degrees.
+    for (const [label, minLength, beamX] of [
+      ["200 mm minimum", 0.2, 0.8],
+      ["400 mm minimum", 0.4, 0.8],
+      ["Beam over deck", 0.2, 0.2],
+    ] as const) {
+      const input = {
+        stages: 1, armLengthM: 1, baseHeightM: 0, deckOffsetM: 0, atM: 0, angleRad: [rad(20), rad(70)],
+        ram: { baseM: [0.5, 0.5], alongM: 1, offM: 0, lengthM: [minLength, 1] },
+        deck: [{ id: "deck", centerM: [0, 0], halfM: [0.5, 0.05] }],
+        obstacles: [{ id: "beam", centerM: [beamX, 0.8], halfM: [0.1, 0.05] }],
+      } as const;
+      const { witness } = await checks.scissorLift(input);
+      const { check } = await checks.scissorLift(input, { witness });
+      ctx.report(label, check.status === "ok" ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+</details>
+
+## checks.momentBalance
+
+Check the opening moment of a hinged deck with a constrained lip over the declared angle and load ranges. Use radians for nonnegative deck and relative lip angles, with their sum at most 72 degrees. Use metres, newtons, newton metres, and newton metres per radian. Pass { witness } to replay. A clear result applies only to this static margin and does not establish stability, actuator capacity or safety.
+
+```ts
+momentBalance(input: MomentBalanceInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: DeclaredGraphCheck }>
+```
+
+Topics: moment balance, deck hinge, torsion spring, checks.momentBalance, G-446
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Static moment at a hinged deck. The lip is held at a declared relative angle. */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare opening moment margins for a hinged deck with a spring." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const angle = units.in_(units.of("angle", 60, "deg"), "rad");
+    for (const limitNm of [5, 6]) {
+      // Isolate the spring by declaring no external load. Its stiffness is 100 N·m per radian.
+      const input = {
+        deckAngleRad: [angle, angle], lipAngleRad: [0, 0], lipDirection: "up",
+        deckLengthM: 1, deckComM: 0.5, lipComM: 0.2, payloadOffsetM: 0.75,
+        deckWeightN: [0, 0], lipWeightN: [0, 0], payloadN: [0, 0],
+        preloadNm: [110, 110], stiffnessNmPerRad: [100, 100], resistanceNm: [0, 0], limitNm, maxDepth: 5,
+      } as const;
+      const { witness } = await checks.momentBalance(input);
+      const { check } = await checks.momentBalance(input, { witness });
+      ctx.report("Margin of " + limitNm + " N.m", check.status === "ok" ? check.verdict : check.reason);
     }
   },
 });

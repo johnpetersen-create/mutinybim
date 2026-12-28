@@ -8,6 +8,7 @@ import {
   formatMeasure,
   formatQuantity,
   fromSI,
+  isBareMeasure,
   KIND_IDS,
   KIND_UNITS,
   KINDS,
@@ -282,4 +283,10 @@ describe("parsing", () => {
     expect(refusal(() => parseQuantity("", "length")).code).toBe("parse");
     expect(refusal(() => parseQuantity("abc", "length")).message).toContain("Start with a number");
   });
+});
+
+it("distinguishes quantities that need a default unit using the measurement grammar", () => {
+  for (const value of ["1e0/2", "1e0 1/2", "1,234+50", "-2.0e-3", ".5", "1 1/2"]) expect(isBareMeasure(value, "length")).toBe(true);
+  for (const value of ["1e0/2 m", "3 ft", "2 1/2 in", "10'-6\""]) expect(isBareMeasure(value, "length")).toBe(false);
+  expect(isBareMeasure("$25", "money")).toBe(false);
 });

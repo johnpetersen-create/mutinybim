@@ -425,9 +425,10 @@ export type EditHook = (base: ModelState, working: Record<string, BimElement>, t
 interface CommandHandlerTable {
   parser: CommandParser | null;
   readonly editHooks: Map<string, EditHook>;
+  readonly finalChecks: Map<string, EditHook>;
 }
 
-const handlers: CommandHandlerTable = { parser: null, editHooks: new Map() };
+const handlers: CommandHandlerTable = { parser: null, editHooks: new Map(), finalChecks: new Map() };
 
 /** Register the intent-command parser (`commands.ts` does, once, when it loads). */
 export function registerCommandParser(parser: CommandParser): void {
@@ -441,11 +442,15 @@ export function parseCommand(raw: unknown): ReturnType<CommandParser> {
 }
 
 /** Register an edit hook under `id` (registering the same id again replaces it, in its original place). */
-export function registerEditHook(id: string, hook: EditHook): void {
-  handlers.editHooks.set(id, hook);
+export function registerEditHook(id: string, hook: EditHook, phase: "edit" | "check" = "edit"): void {
+  const check = phase === "check";
+  (check ? handlers.editHooks : handlers.finalChecks).delete(id);
+  (check ? handlers.finalChecks : handlers.editHooks).set(id, hook);
 }
 
-/** Run every registered edit hook, in registration order. */
+/** Finish all dependent edits before enforcing final checks, regardless of module load order.
+ * Checks must leave the working copy and touched IDs unchanged. Each phase keeps registration order. */
 export function runEditHooks(base: ModelState, working: Record<string, BimElement>, touchedIds: ElementId[]): void {
   for (const hook of handlers.editHooks.values()) hook(base, working, touchedIds);
+  for (const check of handlers.finalChecks.values()) check(base, working, touchedIds);
 }

@@ -7,7 +7,7 @@
  *
  * A zone, space or slab is a site safety zone when its value
  * `site_safety.zone` says which kind (civil.markSafetyZone sets it, with an
- * optional time window). Each zone carries its floor range: an outline zone's
+ * optional time window or a construction stage to follow). Each zone carries its floor range: an outline zone's
  * own bottom and top, otherwise its level's floor up to the next storey.
  *
  * The coordinates are easting and northing in the saved projected coordinate
@@ -23,7 +23,7 @@ import { civil, defineScript, documents } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab"] },
+  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] },
   parameters: {},
   run(ctx) {
     const zones = civil.safetyZones(ctx);

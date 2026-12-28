@@ -8,6 +8,18 @@ Prepare structured records for the two reports. Keep the approved original and t
 
 For each additive line, supply a stable `category` and `line` key, a precise original `sourceLine` such as `Budget!B12:F12`, and an amount in whole currency minor units. One approved budget line can match many detailed object rows. Include their exact source rows and any available native `objectIds`. Don't pass spreadsheet subtotals as leaves or match two scopes by similar labels. This workflow does not parse a spreadsheet, verify that a named object still has the same geometry, or fetch prices from a model.
 
+## Check the supplied estimate's own arithmetic first
+
+Before you pin a report from someone else, run `cost.checkReport(report, { roundingTolerance, subtotals })`. Try `npm run example -- estimate-arithmetic`, and open General sheet **G-906, Estimate arithmetic check** in the Showcase. A line may carry an optional `quantity`, `unit` (a bim-units code such as `m3`, `ft` or `ea`) and `unitRate` in the report's currency, and `deduction: true` when it is meant to be negative. A report without them pins with the same digest as before. The check reports, each finding citing its `sourceLine`:
+
+- `amount_mismatch`: quantity times unit rate differs from the amount by more than the tolerance. Checked only when the line has all three.
+- `unit_missing`: a quantity with no unit, or a unit bim-units does not know.
+- `negative_not_deduction`: a negative amount or quantity on a line not marked as a deduction.
+- `possible_subtotal`: a warning. The line equals the sum of two or more other lines in its category, which it names. This can happen by chance.
+- `subtotal_mismatch`: a printed subtotal you pass in `subtotals` (a category's, or the whole report's when `category` is left out) differs from the sum of its lines. Keep printed subtotals out of `lines`; a source row used as both is refused.
+
+It never changes, approves or fixes the report, and `cost.reconcile` still trusts the report's own sums. Run the check first when you want it.
+
 Retain the digest of each structured source when you make the copy. `cost.reportDigest(report)` returns SHA-256 over the canonical structured content. It does not prove a PDF or spreadsheet was approved, and doesn't authenticate a signer. The caller must be allowed to read both sources and supply the approved copy. When comparing later, give `cost.reconcile` the structured inputs and their separately retained digests. A different amount, source reference, or revision does not match the pin.
 
 Choose an explicit `roundingTolerance` in the same currency. For USD, `minor: 1` is one cent. Use zero if even one cent should be treated as a disagreement. A nonzero difference inside this threshold is `within_rounding`, which does not establish that rounding caused it. `material_difference` means the estimate minus budget exceeds the tolerance in either direction. A missing side has no delta, even when the amount on the other side is zero.

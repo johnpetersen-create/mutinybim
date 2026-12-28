@@ -72,6 +72,12 @@ it.each([
   expect(lint("packages/bim-kernel/src/model.ts", expression)).toEqual([[rule, 2]]);
 });
 
+it("rejects casts to never in Civil alongside the other packs", () => {
+  expect(lint("packages/bim-pack-civil/src/checks.ts", "read(item as never)")).toEqual([
+    ["permitzip-mutinybim-data/no-cast-to-never", 2],
+  ]);
+});
+
 it("allows never where it isn't a cast to it", () => {
   expect(lint("packages/bim-kernel/src/model.ts", `
     const none = [] as readonly never[];

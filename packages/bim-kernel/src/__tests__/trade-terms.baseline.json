@@ -303,7 +303,7 @@
       "duct": 1
     },
     "packages/bim-kernel/src/drawing/runs.ts": {
-      "duct": 16,
+      "duct": 19,
       "conduit": 1,
       "vent": 1,
       "gas": 1
@@ -316,7 +316,7 @@
       "duct": 10
     },
     "packages/bim-kernel/src/drawing/views.ts": {
-      "duct": 10,
+      "duct": 7,
       "circuit": 1
     },
     "packages/bim-kernel/src/fields/params.ts": {
@@ -477,8 +477,7 @@
       "airflow": 8
     },
     "packages/bim-kernel/src/organization/commands.ts": {
-      "feeder": 1,
-      "duct": 1
+      "feeder": 1
     },
     "packages/bim-kernel/src/organization/model.ts": {
       "feeder": 2,

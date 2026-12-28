@@ -69,9 +69,9 @@ describe("door_rating_mismatch", () => {
 
 describe("door_rating_unreadable", () => {
   it("text that doesn't read as a time warns, and the mismatch stays quiet", () => {
-    const m = oneDoor({ "arch.fire_resistance": 1 }, "45-minute");
+    const m = oneDoor({ "arch.fire_resistance": 1 }, "45 mn");
     expect(rulesOn(m)).toEqual([R.doorRatingUnreadable]);
-    expect(findings(m)[0]?.message).toBe('D-1: fire rating "45-minute" (arch.fire_rating) doesn\'t read as a time; write it like 45 min or 1-1/2 hr.');
+    expect(findings(m)[0]?.message).toBe('D-1: fire rating "45 mn" (arch.fire_rating) doesn\'t read as a time; write it like 45 min or 1-1/2 hr.');
     expect(findings(m)[0]?.severity).toBe("warning");
   });
   it("a bare 90 reads as 90 hours and asks about minutes", () => {

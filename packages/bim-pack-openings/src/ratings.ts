@@ -8,6 +8,7 @@
  */
 import { elementTypeValue, elementValueSource, type BimElement } from "@permitzip/bim-kernel";
 import { ratingKindRow, ratingOf, type RatingKindRow } from "@permitzip/bim-kernel/rated-routes";
+import { readDurationText } from "@permitzip/bim-units";
 import { FIRE_RESISTANCE_KIND } from "./ids";
 
 export type RatingState =
@@ -72,6 +73,18 @@ export function ratingState(elements: Elements, el: BimElement): RatingState {
       return { s: "implausible", key: from?.key ?? row.parameterKeys[0] ?? "", raw: from?.raw ?? String(hours), hours };
     }
     return { s: "rated", hours };
+  }
+  // Preserve the diagnostic and its exact source even though an ambiguous bare
+  // number no longer supplies a usable duration to the model or its schedules.
+  const levels = row.levels ?? [];
+  if (levels.length) {
+    const top = Math.max(...levels);
+    for (const key of row.parameterKeys) {
+      const raw = elementTypeValue(elements, el, key);
+      if (typeof raw !== "string") continue;
+      const parsed = readDurationText(raw);
+      if (parsed.s === "no_unit" && parsed.number > top + 1e-9) return { s: "implausible", key, raw, hours: parsed.number };
+    }
   }
   let marked: { readonly key: string; readonly raw: string } | undefined;
   for (const key of row.parameterKeys) {

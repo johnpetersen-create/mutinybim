@@ -28,6 +28,9 @@ export interface SiteZoneFileFeature<ZoneKind extends string = SiteZoneKind> {
     readonly top: number | null;
     readonly from?: string;
     readonly to?: string;
+    /** The construction stage whose planned dates are the window, when it follows one. */
+    readonly stage?: string;
+    readonly stage_id?: string;
     readonly source_ids: readonly string[];
   };
 }
@@ -78,7 +81,7 @@ function crsMember(basis: LayoutBasis): { readonly type: "name"; readonly proper
  * The zone file: a GeoJSON FeatureCollection in the saved projected CRS
  * ([easting, northing] in its unit), polygons for zones and level boundaries,
  * a point for each muster zone, and per feature its name, kind, level, floor
- * range and time window. `mutinybim` records the basis and the model revision.
+ * range and time window (with the construction stage it follows, if any). `mutinybim` records the basis and the model revision.
  */
 export function writeSiteZonesGeoJson(basis: LayoutBasis, features: readonly SiteZoneFeature[], meta: { readonly name: string; readonly revision?: number }): SiteZonesGeoJson {
   const problems = siteZoneProblems(features);
@@ -95,6 +98,7 @@ export function writeSiteZonesGeoJson(basis: LayoutBasis, features: readonly Sit
       top: f.topMm === null ? null : elevation(basis, f.topMm),
       ...(f.window?.from ? { from: f.window.from } : {}),
       ...(f.window?.to ? { to: f.window.to } : {}),
+      ...(f.stage ? { stage: f.stage.name, stage_id: f.stage.id } : {}),
       source_ids: [...f.sourceIds],
     },
   }));
@@ -139,7 +143,7 @@ const zoneFileSchema: z.ZodType<ZoneFile> = z.looseObject({
     ]),
     properties: z.looseObject({
       name: z.string(), kind: z.string().min(1), level: z.string(), bottom: z.number(), top: z.number().nullable(),
-      from: z.string().optional(), to: z.string().optional(), source_ids: z.array(z.string()),
+      from: z.string().optional(), to: z.string().optional(), stage: z.string().optional(), stage_id: z.string().optional(), source_ids: z.array(z.string()),
     }),
   })),
 });

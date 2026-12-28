@@ -38,6 +38,8 @@ const inputSchema = z.strictObject({
 });
 
 export type MassingFitInput = z.input<typeof inputSchema>;
+/** The same fields with nothing checked yet, as a sheet block stores them. */
+export type UncheckedMassingFitInput = { readonly [K in keyof MassingFitInput]: unknown };
 export type MassingFitControl = "setbacks" | "height" | "coverage" | "far";
 
 export interface MassingFitBreach {
@@ -120,6 +122,11 @@ const over = (value: number, limit: number) => value - limit > 4 * Number.EPSILO
 
 /** Checks one massing option (a group of slabs) against a parcel's zoning envelope. Pure: reads, writes nothing. */
 export function evaluateMassingFit(model: ModelState, input: MassingFitInput, scope?: PackReadScope): MassingFitResult | { readonly refused: string } {
+  return evaluateUncheckedMassingFit(model, input, scope);
+}
+
+/** `evaluateMassingFit` for input nothing has checked yet, from a script or a sheet. Refuses a wrong field by name. */
+export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, scope?: PackReadScope): MassingFitResult | { readonly refused: string } {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -354,6 +361,6 @@ export const CIVIL_MASSING_FIT_READ = {
   id: MASSING_FIT_READ_ID,
   label: "Check one massing option (a group of slabs) against a parcel's zoning envelope: setbacks, height, coverage and FAR",
   run(model: ModelState, input: unknown, scope?: PackReadScope) {
-    return evaluateMassingFit(model, input as MassingFitInput, scope);
+    return evaluateUncheckedMassingFit(model, input, scope);
   },
 } satisfies PackReadDef;

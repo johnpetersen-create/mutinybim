@@ -162,7 +162,7 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
           display: { textSizeMm: 2.2, emptyText: "—" },
-          footerNotes: ["Read from the wall's kept sets (ifc.keptSets in a script). Its type's sets are merged under its own.", "Quantities in the unit the file settles. Once the wall is edited, an IFC export leaves its quantity set out."],
+          footerNotes: ["Read from the wall's kept sets (ifc.keptSets in a script). Its type's sets are merged under its own.", "Quantities in the unit the file settles. Once the wall is edited, an IFC export leaves its quantity set out. Renaming its level, or changing its group, phase or construction stage, is no edit of it."],
         },
       },
     },

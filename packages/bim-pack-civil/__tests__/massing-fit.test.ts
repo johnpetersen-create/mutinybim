@@ -10,7 +10,7 @@
 import { DEFAULT_SETTINGS, renderCalcBlock, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { WHOLE_MODEL_READ_SCOPE, bindModelPacks } from "@permitzip/bim-pack";
-import { evaluateMassingFit, type MassingFitInput, type MassingFitResult } from "../src/massing-fit";
+import { evaluateMassingFit, evaluateUncheckedMassingFit, type MassingFitInput, type MassingFitResult, type UncheckedMassingFitInput } from "../src/massing-fit";
 import { MASSING_FIT_SHEET, MASSING_FIT_SHEET_ID, massingFitInputFromSheet, massingFitSheetOptions } from "../src/massing-fit-sheet";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "../src/site-layout";
 import { CIVIL_SET, FT, commit } from "./fixtures/synthetic-site";
@@ -61,8 +61,8 @@ const BAR = [
   ...floor("opt", rect(20, 10, 120, 90), 36, "struct.roof_ordinary"),
 ];
 
-function fit(model: ModelState, input: MassingFitInput = INPUT, scope = WHOLE_MODEL_READ_SCOPE): MassingFitResult {
-  const out = evaluateMassingFit(model, input, scope);
+function fit(model: ModelState, input: MassingFitInput | UncheckedMassingFitInput = INPUT, scope = WHOLE_MODEL_READ_SCOPE): MassingFitResult {
+  const out = evaluateUncheckedMassingFit(model, input, scope);
   if ("refused" in out) throw new Error(out.refused);
   return out;
 }

@@ -11,7 +11,9 @@ import { QUANTITY_CHANGE_SHEET_ID, quantityChangeOf, quantityChangeSheetOptions,
  * each time the sheet draws or prints, with the kernel measure
  * `cost.versionDelta` runs between saved versions. Issue 1 is this model
  * without those elements, so an edit to one of them (or its undo) changes the
- * printed lines. Saved versions live in a model server's history, which a
+ * printed lines. Beside the lines it counts the elements per kind, added,
+ * modified and removed, from the kernel model diff of the same two sides
+ * (`elements.byKind` on `cost.versionDelta`). Saved versions live in a model server's history, which a
  * sheet can't read while it draws; the sheet says so, and the version-delta
  * example reads them. Quantities only: no amounts print, money stays in each
  * party's own book.
@@ -39,7 +41,7 @@ export function showcaseVersionDeltaSheet(): Command[] {
       paragraphs: [
         { runs: [{ text: `QUANTITY CHANGE FROM ${VERSION_DELTA_ISSUES.from.toUpperCase()} TO ${VERSION_DELTA_ISSUES.to.toUpperCase()}`, bold: true }] },
         { runs: [{ text: "Issue 2 added the C-101 storm network: inlets CI-1 and CI-2, manhole SMH-1, outfall OF-1 and three storm pipes. Issue 1 is this model without those seven elements. The table is worked again from them each time the sheet draws or prints, so an edit to one of them, or its undo, changes the lines." }] },
-        { runs: [{ text: "Each line is one measure of one group, with the elements behind it. Quantities only: no amounts are printed, and no price is stored in the model." }] },
+        { runs: [{ text: "Each line is one measure of one group, with the elements behind it. Below the lines, the same elements are counted per kind as added, modified or removed, from the model diff of the two sides. Quantities only: no amounts are printed, and no price is stored in the model." }] },
         { runs: [{ text: "It is not read from saved versions: those are kept in a model server's history, which a sheet can't read while it draws. A script reads the change between two saved versions with cost.versionDelta (the version-delta example) and can price its lines with cost.priceDelta and your own book." }] },
       ],
     },

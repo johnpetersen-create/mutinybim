@@ -27,6 +27,16 @@ it("reports and excludes incompatible, missing, locked and already assigned reco
   const reviewed = previewGroupAssignment(model, ["eligible", "held", "already", "element-lock", "L1", "missing", "eligible"], "target");
   if (!reviewed.ok || !reviewed.command) throw new Error("Expected an eligible subset");
   expect(reviewed).toMatchObject({ total: 6, unchanged: 1, locked: 2, unavailable: 2, command: { ids: ["eligible"], groupId: "target" } });
+  expect(reviewed.rows.map((r) => [r.id, r.status])).toEqual([
+    ["eligible", "eligible"],
+    ["held", "locked"],
+    ["already", "already_set"],
+    ["element-lock", "locked"],
+    ["L1", "unavailable"],
+    ["missing", "unavailable"],
+  ]);
+  expect(reviewed.rows.find((r) => r.id === "already")?.reason).toBe('It is already in "Target".');
+  expect(reviewed.rows.find((r) => r.id === "eligible")).not.toHaveProperty("reason");
   const before = model.elements.eligible;
   expect(before).toMatchObject({ phaseCreated: "phase-existing" });
   expect(before?.groupId).toBeUndefined();

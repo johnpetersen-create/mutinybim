@@ -7,6 +7,7 @@ import {
   type BidPackageOptions,
   type BidPackageSplit,
   capturePricingBaseline,
+  checkCostReport,
   coatingQuantities,
   compareCostSources,
   convertPinnedAmount,
@@ -22,6 +23,9 @@ import {
   procurementPlanDigest,
   reviewProcurementLedger,
   reviewProcurementScopeSet,
+  type CostReport,
+  type CostReportCheck,
+  type CostReportCheckOptions,
   type PinnedCostReport,
   type PinnedProcurementPlan,
   type ProcurementLedger,
@@ -63,6 +67,7 @@ import {
   type QuantityDelta,
   type QuantityDeltaEvidence,
   deltaDigest,
+  modelDiffElementCounts,
   roomWallFinishes,
   wallFinishBands,
   type WallBandFace,
@@ -89,7 +94,7 @@ import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@per
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf, workingSlice } from "./working";
-import type { ScriptVersionDelta } from "./slice";
+import type { ScriptVersionDelta, ScriptVersionElementCounts } from "./slice";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 export type { RoofEdge, RoofEdgeKind, RoofEdgeSet, RoofEdgeTakeoff, RoofEdgeUnclassifiedReason, RoofNotMeasuredReason } from "@permitzip/bim-pack-architecture";
@@ -147,9 +152,15 @@ export type {
   CostLineComparison,
   CostRate,
   CostRateBreakdown,
+  CheckedCostSubtotal,
   CostReconciliation,
   CostReport,
+  CostReportCheck,
+  CostReportCheckOptions,
+  CostReportFinding,
+  CostReportFindingKind,
   CostReportLine,
+  PrintedCostSubtotal,
   CostReportScope,
   CostRollup,
   CostSourceDef,
@@ -250,6 +261,8 @@ export interface QuantityChangeRead {
   readonly missing: readonly string[];
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
   readonly lines: readonly QuantityDeltaEvidence[];
+  /** The present elements counted per kind (`byKind`), all `added`: what the block prints beside the lines. */
+  readonly elements: ScriptVersionElementCounts;
   /** `sha256:<hex>` of the lines without contributors, as a change order signs them. */
   readonly digest: string;
 }
@@ -301,6 +314,11 @@ export interface VersionDelta {
   readonly toRevision: number;
   /** Elements that changed between the two revisions. */
   readonly changedCount: number;
+  /**
+   * Those elements counted as `added`, `modified` and `removed`, in all and per kind (`byKind`), from the model
+   * diff of the same records. An element edited and then put back as it was counts in `changedCount` only.
+   */
+  readonly elements: ScriptVersionElementCounts;
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
   readonly lines: readonly QuantityDeltaEvidence[];
   /** `sha256:<hex>` of the lines without contributors, as a change order signs them. */
@@ -726,8 +744,8 @@ export const cost = {
   /**
    * The quantity change between two saved versions of this model (#2274), read by the host before the
    * script runs: declare `reads: { versionDelta: { from, to } }` with each version's id or exact name from
-   * the Versions panel, earlier first. Returns the versions it resolved, how many elements changed, one
-   * line per measure and group (`"+98 ft of 15\" reinforced concrete pipe"`, with the elements that account
+   * the Versions panel, earlier first. Returns the versions it resolved, how many elements changed (and
+   * `elements`: how many of each kind were added, modified and removed), one line per measure and group (`"+98 ft of 15\" reinforced concrete pipe"`, with the elements that account
    * for it) and the lines' digest. Quantities only: pass `lines` to `cost.priceDelta` with your own book.
    * A version of another model, a backwards pair or more changed elements than one comparison reads
    * (20,000) is refused in words.
@@ -757,6 +775,7 @@ export const cost = {
       fromRevision: read.from.revision,
       toRevision: read.to.revision,
       changedCount: read.changedCount,
+      elements: read.elements,
       lines: read.lines,
       digest: read.digest,
     };
@@ -776,7 +795,7 @@ export const cost = {
     return onCompleteWorking(ctx, helper, (model) =>
       withPackSet(modelPackSet(model.modelId), () => {
         const change = quantityChangeOf(model, added);
-        return { present: change.present, missing: change.missing, lines: change.lines, digest: deltaDigest(change.lines) };
+        return { present: change.present, missing: change.missing, lines: change.lines, elements: modelDiffElementCounts(change.elementCounts), digest: deltaDigest(change.lines) };
       }),
     );
   },
@@ -907,6 +926,17 @@ export const cost = {
   reportDigest: costReportDigest,
   /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
   reconcile: reconcileCostReports,
+  /**
+   * Check a supplied report's own arithmetic before it is pinned: quantity × unit rate against the amount,
+   * units, unmarked negative rows, rows that look like subtotals, and the sheet's printed subtotals. Reports only.
+   */
+  checkReport(report: CostReport, options: CostReportCheckOptions): CostReportCheck {
+    try {
+      return checkCostReport(structuredClone(report), structuredClone(options));
+    } catch (err) {
+      throw new ScriptRunError(`cost.checkReport: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  },
   /** Pin a retained classification map. A digest neither verifies the cited source nor grants eligibility. */
   fundingMapDigest,
   /** Read the saved model ID and revision to retain alongside exact quantity evidence. */

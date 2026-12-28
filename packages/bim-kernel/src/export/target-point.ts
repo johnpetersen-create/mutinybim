@@ -79,8 +79,10 @@ export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOu
   /** The scopes it can write; asked for another, `exportTo` refuses in words. */
   readonly scopes: readonly ExportScopeKind[];
   /** Optional cheap check of chosen elements on the proposed shared model. Throw ExportTargetError to refuse.
+   * `project` is the ID of the one the host's writer will be given, when known: a writer whose IDs depend on it
+   * (IFC's generated GlobalIds) can then refuse a clash before approval (#2786).
    * The writer must still validate the saved records when it builds the file. */
-  checkSelection?(input: Pick<ExportTargetInput, "model" | "scope">): void;
+  checkSelection?(input: Pick<ExportTargetInput, "model" | "scope"> & { readonly project?: Pick<ExportTargetInput["project"], "id"> }): void;
   write(input: ExportTargetInput): Out;
 }
 

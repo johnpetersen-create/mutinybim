@@ -78,6 +78,7 @@ import {
   type HvacTopologySummary,
   type HvacTopologyZoneInput,
 } from "./hvac-topology";
+import { doasControlIds } from "./doas-controls";
 import {
   applyAnnualRunPeriodToEpJson,
   type AnnualRunPeriodOptions,
@@ -1923,6 +1924,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const buildingNorthAxisDeg = roundN(normalizeAzimuthDeg(-site.trueNorthDeg), 4);
 
   const useDetailedHvac = opts.hvacMode === "auto" || opts.hvacMode === "detailed";
+  if (!useDetailedHvac && doasControlIds(opts.hvacOptions?.doasControls).length) {
+    throw new Error("DOAS controls require auto or detailed HVAC mode.");
+  }
   const hvacCompiled = useDetailedHvac
     ? compileHvacTopologyToEpJson(model, hvacZoneInputs, {
         ...(opts.hvacOptions ?? {}),

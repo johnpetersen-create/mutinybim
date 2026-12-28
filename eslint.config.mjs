@@ -43,12 +43,6 @@ export default [
     },
   },
   {
-    // Civil still has three casts to never. They go in their own pull request, because
-    // Civil and kernel source can't change together. Then delete this block.
-    files: ["packages/bim-pack-civil/src/**/*.{ts,tsx,mts,cts}"],
-    rules: { "permitzip-mutinybim-data/no-cast-to-never": "off" },
-  },
-  {
     // A model check that crashes says so, in bim-lint and in the add-ons' rules.
     files: ["packages/bim-{lint,pack-*}/src/**/*.{ts,tsx}"],
     ignores: nonProductFiles,

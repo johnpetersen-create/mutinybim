@@ -772,6 +772,17 @@ function drawPonding(ctx: ViewGraphicsContext, surfaceId: string): void {
     if (!pockets.length) {
       labels.push(result.pockets.length ? "NO UNINTENDED POCKET ABOVE LIMIT" : "NO MODELLED POCKET",
         "Drafting limit: " + length(result.thresholdMm), "Downstream drainage not checked.");
+      const pocket = result.pockets.length === 1 ? result.pockets[0] : undefined;
+      const ids = pocket?.coveringBasinIds;
+      if (pocket?.classification === "intended-basin" && ids && ids.length > 1) {
+        labels.push("One pocket: " + volume(pocket.volumeMm3));
+        // A hidden basin still affects intent, but its id must not print through a view restriction.
+        const visible = ids.every(id => {
+          const basin = ctx.model.elements[id];
+          return isLiveElement(basin) && display(basin).visible && elementLook(ctx.model, ctx.view, basin).visible;
+        });
+        labels.push(visible ? "Covering basins: " + ids.join(", ") : "See grading diagnostics.");
+      }
     } else {
       const single = pockets.length === 1 ? pockets[0] : undefined;
       labels.push("PONDING  /  " + pockets.length + (pockets.length === 1 ? " pocket" : " pockets"),

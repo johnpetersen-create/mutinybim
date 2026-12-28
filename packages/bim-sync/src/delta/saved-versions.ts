@@ -1,6 +1,7 @@
 import {
-  deltaDigest, quantityDeltaFromReads, readForQuantityDelta,
-  type BimElement, type QuantityDeltaEvidence, type SavedVersion,
+  compareModelSnapshots, deltaDigest, modelDiffCountsByKind, modelDiffElementCounts, quantityDeltaFromReads, readForQuantityDelta,
+  VERSION_DELTA_MAX_KINDS, VERSION_DELTA_MAX_KIND_LENGTH,
+  type BimElement, type ModelDiffElementCounts, type QuantityDeltaEvidence, type SavedVersion,
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks, type ModelPackState } from "@permitzip/bim-kernel/packs";
 import { z } from "zod";
@@ -39,11 +40,20 @@ export interface SavedVersionDelta {
   readonly to: SavedVersionEnd;
   /** Elements that changed between the two revisions. */
   readonly changedCount: number;
+  /** Those elements counted per kind as added, modified or removed. */
+  readonly elements: SavedVersionElementCounts;
   /** One line per measure and group, with the elements that account for it. */
   readonly lines: readonly QuantityDeltaEvidence[];
   /** `sha256:<hex>` of the lines without their contributors (kernel `deltaDigest`), as a change order signs it. */
   readonly digest: string;
 }
+
+/**
+ * Elements added, modified and removed between the two versions, from the
+ * kernel's model diff of the same records the quantity lines read. An element
+ * edited and then put back as it was is in `changedCount` but in no count here.
+ */
+export type SavedVersionElementCounts = ModelDiffElementCounts;
 
 export type SavedVersionDeltaRead = SavedVersionDelta | { readonly refused: string };
 
@@ -89,7 +99,7 @@ export const SAVED_VERSION_DELTA_WORDS = {
 const stateAtReplySchema = z.object({
   type: z.literal("state_at_result"),
   revision: z.number().int().min(0),
-  elements: z.record(z.string(), z.union([z.null(), z.looseObject({ id: z.string().min(1), kind: z.string().min(1) })])),
+  elements: z.record(z.string(), z.union([z.null(), z.looseObject({ id: z.string().min(1), kind: z.string().min(1).max(VERSION_DELTA_MAX_KIND_LENGTH) })])),
 });
 
 export function stateAtRecords(answer: BranchServerMessage, revision: number, ids: readonly string[]): Readonly<Record<string, BimElement | null>> {
@@ -153,7 +163,7 @@ export async function readSavedVersionDelta(reader: SavedVersionDeltaReader, spe
   if (typeof b === "string") return { refused: b };
   if (a.revision > b.revision) return { refused: SAVED_VERSION_DELTA_WORDS.backwards(spec.from, spec.to) };
   const end = (v: ListedVersion): SavedVersionEnd => ({ versionId: v.versionId, name: v.name, revision: v.revision });
-  if (a.revision === b.revision) return { modelId, from: end(a), to: end(b), changedCount: 0, lines: [], digest: deltaDigest([]) };
+  if (a.revision === b.revision) return { modelId, from: end(a), to: end(b), changedCount: 0, elements: modelDiffElementCounts([]), lines: [], digest: deltaDigest([]) };
 
   const changedIn = async (from: number, to: number | "head"): Promise<readonly string[] | string> => {
     const answer = await reader.request({ type: "changed_between", from, to });
@@ -186,7 +196,11 @@ export async function readSavedVersionDelta(reader: SavedVersionDeltaReader, spe
     // Measured with the model's add-ons in force (their measure rules and classifications); the scope is gone after each await.
     const lines = withModelStatePacks(model, () => quantityDeltaFromReads(reads, changed, { ...measure, explain: true }));
     if (lines.length > maxLines) return { refused: SAVED_VERSION_DELTA_WORDS.tooManyLines(lines.length, maxLines) };
-    return { modelId, from: end(a), to: end(b), changedCount: changed.length, lines, digest: deltaDigest(lines) };
+    const counts = modelDiffElementCounts(modelDiffCountsByKind(compareModelSnapshots(reads.from, reads.to, { ids: changed, maxFieldsPerElement: 1 })));
+    if (counts.byKind.length > VERSION_DELTA_MAX_KINDS) {
+      return { refused: `More than ${VERSION_DELTA_MAX_KINDS} element kinds changed. Pick two versions closer together.` };
+    }
+    return { modelId, from: end(a), to: end(b), changedCount: changed.length, elements: counts, lines, digest: deltaDigest(lines) };
   } catch (err) {
     return { refused: err instanceof Error ? err.message : String(err) };
   }

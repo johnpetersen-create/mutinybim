@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+import { checkCostReport, type Command, type CostReport, type CostReportCheck, type CostReportFinding } from "@permitzip/bim-kernel";
+
+/**
+ * G-906: a supplied estimate's own arithmetic, checked before it is pinned (#2302).
+ *
+ * The synthetic bill of quantities below is the one the estimate-arithmetic example
+ * checks: one line whose quantity times rate doesn't match its amount (two digits
+ * transposed), one negative line not marked as a deduction, one subtotal passed as a
+ * line, and a printed concrete subtotal with a typo. The sheet prints finding kinds
+ * and source rows only. No amount prints and no money is stored in the model; the
+ * report stays the caller's own data, as on G-901.
+ */
+export const ESTIMATE_ARITHMETIC_SHEET = "sheet-g906-estimate-arithmetic";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+
+/** The synthetic estimate G-906 checks, as structured lines. */
+export const ESTIMATE_ARITHMETIC_REPORT: CostReport = {
+  id: "est-07", revision: "B", kind: "detail_estimate",
+  scope: { projectId: "sample-building", scopeId: "phase-1", basis: "direct-costs-before-tax", currency: "USD" },
+  lines: [
+    { category: "03 Concrete", line: "slab-on-grade", sourceLine: "BOQ!A12:F12", quantity: 412, unit: "m3", unitRate: usd(18_500), amount: usd(7_262_000) },
+    { category: "03 Concrete", line: "footings", sourceLine: "BOQ!A13:F13", quantity: 38, unit: "m3", unitRate: usd(21_000), amount: usd(798_000) },
+    { category: "03 Concrete", line: "credit-rebar", sourceLine: "BOQ!A14:F14", amount: usd(-150_000), deduction: true },
+    { category: "03 Concrete", line: "formwork", sourceLine: "BOQ!A15:F15", quantity: 120, unit: "m2", unitRate: usd(-2_500), amount: usd(-300_000) },
+    { category: "05 Metals", line: "columns", sourceLine: "BOQ!A21:F21", quantity: 640, unit: "ft", unitRate: usd(14_500), amount: usd(9_280_000) },
+    { category: "05 Metals", line: "girders", sourceLine: "BOQ!A22:F22", quantity: 410, unit: "ft", unitRate: usd(16_000), amount: usd(6_560_000) },
+    { category: "05 Metals", line: "metals-total", sourceLine: "BOQ!A23:F23", amount: usd(15_840_000) },
+  ],
+};
+
+/** The sheet's own printed subtotals, passed apart from the lines. */
+export const ESTIMATE_ARITHMETIC_SUBTOTALS = [
+  { category: "03 Concrete", sourceLine: "BOQ!F16", amount: usd(7_160_000) },
+  { category: "05 Metals", sourceLine: "BOQ!F24", amount: usd(15_840_000) },
+] as const;
+
+/** What G-906 prints: the check of the synthetic estimate, worked when the Showcase is built. */
+export function showcaseEstimateArithmetic(): CostReportCheck {
+  return checkCostReport(ESTIMATE_ARITHMETIC_REPORT, { roundingTolerance: usd(100), subtotals: ESTIMATE_ARITHMETIC_SUBTOTALS });
+}
+
+function lineOf(finding: CostReportFinding): string {
+  if (finding.kind === "subtotal_mismatch") return `${finding.category ?? "whole report"} subtotal`;
+  return `${finding.category} / ${finding.line}`;
+}
+
+/** What the check saw, in words, without any amount. */
+function sawOf(finding: CostReportFinding): string {
+  switch (finding.kind) {
+    case "amount_mismatch": return "quantity x unit rate is not the amount";
+    case "unit_missing": return finding.reason === "no_unit" ? "quantity with no unit" : `unit ${finding.unit ?? ""} is not known`;
+    case "negative_not_deduction": return `negative ${finding.fields.join(" and ")}, not marked as a deduction`;
+    case "possible_subtotal": return "categoryIndex" in finding.matches
+      ? `equals all other rows in ${finding.category} (warning)`
+      : `equals ${finding.matches.join(" + ")} (warning)`;
+    case "subtotal_mismatch": return "printed subtotal is not the sum of its rows";
+  }
+}
+
+/** Sheet G-906: the check's findings by source row, and the printed subtotals' standings. */
+export function showcaseEstimateArithmeticSheet(): Command[] {
+  const check = showcaseEstimateArithmetic();
+  return [
+    { type: "create_sheet", sheetId: ESTIMATE_ARITHMETIC_SHEET, number: "G-906", name: "ESTIMATE ARITHMETIC CHECK", discipline: "general", group: "General", sortOrder: 906, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g906-estimate-arithmetic", ownerId: ESTIMATE_ARITHMETIC_SHEET, at: { x: 19, y: 21 }, width: 300, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: `DOES THE SUPPLIED ESTIMATE ADD UP?   ${check.report.id} REV ${check.report.revision}   (SYNTHETIC)`, bold: true }] },
+        { runs: [{ text: "A bill of quantities from someone else, checked before it is pinned and compared with the budget on G-901. Each line may carry a quantity, a unit and a unit rate; a negative line may be marked as a deduction. The sheet's printed subtotals are passed apart from its lines." }] },
+        { runs: [{ text: `${check.checked.lines} lines checked, ${check.checked.withRateAndQuantity} with a quantity and a rate. ${check.findings.length} findings. The check reports only: it does not change, approve or fix the estimate. Kinds and source rows only; no amount is printed.` }] },
+        { runs: [{ text: "A script runs the same check with cost.checkReport (the estimate-arithmetic example)." }] },
+      ],
+    },
+    {
+      type: "add_field_block", itemId: "block-g906-findings", sheetId: ESTIMATE_ARITHMETIC_SHEET, at: { x: 19, y: 62 }, textSize: 2.4,
+      block: {
+        title: "FINDINGS BY SOURCE ROW", graphics: { maxWidthMm: 300 },
+        template: [
+          "Source row | Line | Finding | What the check saw",
+          ...check.findings.map((finding) => `${finding.sourceLine} | ${lineOf(finding)} | ${finding.kind} | ${sawOf(finding)}`),
+          "Section: The sheet's printed subtotals against the sum of their rows",
+          "Printed subtotal | Category | Rows | Standing",
+          ...check.subtotals.map((subtotal) => `${subtotal.sourceLine} | ${subtotal.category ?? "whole report"} | ${subtotal.rows} | ${subtotal.status.replace(/_/g, " ")}`),
+        ].join("\n"),
+      },
+    },
+  ];
+}
