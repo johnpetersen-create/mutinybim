@@ -217,6 +217,14 @@ describe("a model where a sync already added a second level for the storey", () 
     expect(planLevelSync(m, REF, renumbered).rows.map((r) => [r.action, r.levelId])).toEqual([["match", "lvl-s1"], ["match", "lvl-s2"]]);
   });
 
+  it("keeps a synced height match ahead of a legacy name match, and claims each only once", () => {
+    const stated = level("synced", "Lobby", 0, "former", false);
+    const legacy = level("old", "Entry", 700, "old");
+    const m = landed(empty, legacy, stated);
+    const incoming = STOREYS.map((s, i) => ({ ...s, name: "Entry", elevationMm: i * 700 }));
+    expect(planLevelSync(m, REF, incoming).rows.map(r => r.levelId)).toEqual(["synced", "old"]);
+  });
+
   it("takes the first in the model when both state one, or neither does", () => {
     const stated = landed(empty, level("imp-entry", "Entry", 0, "s1", false), level("imp-upper", "Upper", 3600, "s2", false), ...synced(false));
     expect(moves(stated)).toEqual([["update", "imp-entry"], ["update", "imp-upper"]]);

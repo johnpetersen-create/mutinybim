@@ -164,9 +164,6 @@ export interface LevelSyncPlan {
   readonly changes: boolean;
 }
 
-const fromStorey = (level: Level, referenceId: string, storeyId: string): boolean =>
-  level.source?.referenceId === referenceId && level.source.storeyId === storeyId;
-
 /**
  * What syncing these storeys would do. Matching, in order, for each storey:
  * the level already made from it; else a level a person drew (or one of this
@@ -184,9 +181,20 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
   const wanted = new Set(storeys.map((s) => s.storeyId));
   const sorted = [...storeys].sort((a, b) => a.elevationMm - b.elevationMm);
   // Levels tied to a storey of this linked model that is still there are that storey's, not up for matching.
-  for (const s of sorted) {
-    const own = levels.find((l) => fromStorey(l, referenceId, s.storeyId));
-    if (own) claimed.add(own.id);
+  // Index once per plan. Preserve the first match in model order for duplicate source records.
+  const byStorey = new Map<string, Level>();
+  const stated: Level[] = [];
+  const legacy: Level[] = [];
+  for (const level of levels) {
+    const source = level.source;
+    if (source?.referenceId === referenceId && wanted.has(source.storeyId)) {
+      if (!byStorey.has(source.storeyId)) {
+        byStorey.set(source.storeyId, level);
+        claimed.add(level.id);
+      }
+    } else if (!source || source.referenceId === referenceId) {
+      (level.partition ? stated : legacy).push(level);
+    }
   }
   // Up for matching: levels a person drew, and this linked model's levels whose storey is gone (the architect re-made it).
   // Another linked model's levels are that model's.
@@ -205,7 +213,7 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
   const rows: LevelSyncRow[] = [];
   for (const s of sorted) {
     const elevationMm = round(s.elevationMm);
-    const own = levels.find((l) => fromStorey(l, referenceId, s.storeyId));
+    const own = byStorey.get(s.storeyId);
     if (own) {
       const moved = Math.abs(own.elevationMm - elevationMm) >= MOVE_EPS_MM;
       // A storey renamed by the architect renames a level still called what the storey was; a name a person gave stays.
@@ -222,12 +230,21 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
       continue;
     }
     const wantedName = normalizeLevelName(s.name);
-    const matchAmong = (some: readonly Level[]) =>
-      some.find((l) => free(l) && normalizeLevelName(l.name) === wantedName) ??
-      some
-        .filter((l) => free(l) && Math.abs(l.elevationMm - elevationMm) < SAME_FLOOR_MM)
-        .sort((a, b) => Math.abs(a.elevationMm - elevationMm) - Math.abs(b.elevationMm - elevationMm))[0];
-    const match = matchAmong(levels.filter((l) => l.partition)) ?? matchAmong(levels.filter((l) => !l.partition));
+    const matchAmong = (some: readonly Level[]) => {
+      let nearest: Level | undefined;
+      let distance = SAME_FLOOR_MM;
+      for (const level of some) {
+        if (claimed.has(level.id)) continue;
+        if (normalizeLevelName(level.name) === wantedName) return level;
+        const gap = Math.abs(level.elevationMm - elevationMm);
+        if (gap < distance) {
+          nearest = level;
+          distance = gap;
+        }
+      }
+      return nearest;
+    };
+    const match = matchAmong(stated) ?? matchAmong(legacy);
     if (match && match === starter) {
       rows.push(replaceStarter(s, elevationMm));
       continue;
