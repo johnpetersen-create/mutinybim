@@ -205,7 +205,7 @@ import { axisLockHint, type AxisLock } from './route-axis'
 import { MM_PER_FT, describeElement, feetInches, newElementId } from './placement'
 import { routeChoicesForPartConnector, routeChoicesLike } from './route-like'
 import { isVerticalDirection, verticalStubElevationMm } from './plus-tee'
-import { templateHolds } from './views-sheets/template-lock'
+import { templateHolds, templateKeepsCategory } from './views-sheets/template-lock'
 import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin-commands'
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
@@ -4813,9 +4813,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const hideBlocked = authoredIds.length === 0 ? 'Select a model element to hide it.' : openView && !canEdit ? blockedReason : null
               const viewLike = openView ?? { props: freeCategoryProps }
               const catInfo = primaryEl && selectionModel ? resolve3dCategoryTarget(selectionModel, viewLike, primaryEl) : null
-              // A category the open view's template sets: a value saved on the view would show nowhere.
-              const categorySetting = catInfo?.patch.hiddenCategories ? 'hiddenCategories' : 'categoryOverrides'
-              const categoryHeld = openView && documentsModel ? templateHolds(documentsModel.elements, openView, categorySetting) : null
+              const categoryHeld = openView && documentsModel && selectionModel && primaryEl && catInfo ? templateKeepsCategory(documentsModel.elements, openView, selectionModel, primaryEl, catInfo.patch) : null
               const hideElementRun = () => {
                 if (authoredIds.length === 0) return
                 const existing = viewLike.props?.hiddenElementIds ?? []

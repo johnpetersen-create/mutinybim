@@ -7,10 +7,13 @@
  */
 import '@testing-library/jest-dom'
 import { act, render, renderHook, screen } from '@testing-library/react'
-import type { ModelState, ViewElement } from '@permitzip/bim-kernel'
+import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
+import { elementLook, resolveViewProps, type BimElement, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { useVisualStyle } from '../src/editor/use-visual-style'
-import { SelectionContextMenu } from '../src/editor/views-sheets/SelectionContextMenu'
-import { templateHolds } from '../src/editor/views-sheets/template-lock'
+import { resolve3dHideCategoryPatch, SelectionContextMenu } from '../src/editor/views-sheets/SelectionContextMenu'
+import { templateHolds, templateKeepsCategory } from '../src/editor/views-sheets/template-lock'
+
+installFirstPartyAddOns()
 
 const WHY = 'Controlled by view template "Frame only". Edit template or detach to change here.'
 const view = (props: object, id = 'v', name = 'Frame') => ({ id, kind: 'view', name, viewType: 'three_d', props }) as unknown as ViewElement
@@ -44,6 +47,52 @@ describe('which settings a template holds', () => {
     expect(screen.getByTestId('context-hide-category-in-view')).toHaveAttribute('data-disabled')
     expect(screen.getByTestId('context-hide-element-in-view')).not.toHaveAttribute('data-disabled')
     expect(screen.getByText(WHY)).toBeInTheDocument()
+  })
+})
+
+describe('Hide category under a template goes by what would still show', () => {
+  const WALL = { id: 'w', kind: 'wall' } as unknown as BimElement
+  const GRADE = { id: 'g', kind: 'civil.grading_surface', classId: 'civil.grading_surface' } as unknown as BimElement
+  const model = { elements: { w: WALL, g: GRADE } } as unknown as Pick<ModelState, 'elements'>
+  /** Why the item is greyed out, and whether the element would still show if the patch were saved. */
+  const hide = (el: BimElement, own: object, template: ModelState['elements'] = {}) => {
+    const shown = view(own)
+    const { patch } = resolve3dHideCategoryPatch(model, shown, el)
+    const { props } = resolveViewProps(template, { props: { ...shown.props, ...patch } as ViewElement['props'] })
+    return { through: Object.keys(patch), blocked: templateKeepsCategory(template, shown, model, el, patch), stillShows: elementLook(model, { props }, el).visible }
+  }
+  const locking = (props: object) => elements(['category_overrides'], props)
+  const HIDDEN = ['hiddenCategories']
+  const OVERRIDES = ['categoryOverrides']
+
+  it('is blocked when the template shows the category through an override', () => {
+    expect(hide(WALL, BOUND, locking({ categoryOverrides: { walls: { visible: true } } }))).toEqual({ through: HIDDEN, blocked: WHY, stillShows: true })
+    // The template's overrides replace the view's own, so it is the template that keeps the walls on.
+    expect(hide(WALL, { ...BOUND, categoryOverrides: { walls: { visible: true } } }, locking({ categoryOverrides: { walls: { visible: true } } })).blocked).toBe(WHY)
+  })
+
+  it('works, and hides, when the template overrides something else, or only how the category looks', () => {
+    for (const categoryOverrides of [{ grids: { visible: true } }, { walls: { halftone: true } }]) {
+      expect(hide(WALL, BOUND, locking({ categoryOverrides }))).toEqual({ through: HIDDEN, blocked: null, stillShows: false })
+    }
+    // An override the template doesn't lock counts for nothing.
+    expect(hide(WALL, BOUND, elements(['discipline'], { categoryOverrides: { walls: { visible: true } } }))).toEqual({ through: HIDDEN, blocked: null, stillShows: false })
+  })
+
+  it('is blocked when the template sets the hidden categories', () => {
+    expect(hide(WALL, BOUND, locking({ hiddenCategories: ['grids'] }))).toEqual({ through: HIDDEN, blocked: WHY, stillShows: true })
+  })
+
+  it("follows an add-on's category, which is hidden through the overrides", () => {
+    expect(hide(GRADE, BOUND, locking({ categoryOverrides: { walls: { halftone: true } } }))).toEqual({ through: OVERRIDES, blocked: WHY, stillShows: true })
+    expect(hide(GRADE, BOUND, locking({ hiddenCategories: ['walls'] }))).toEqual({ through: OVERRIDES, blocked: null, stillShows: false })
+    expect(hide(GRADE, {})).toEqual({ through: OVERRIDES, blocked: null, stillShows: false })
+  })
+
+  it("doesn't blame the template for the view's own override", () => {
+    const own = { categoryOverrides: { walls: { visible: true } } }
+    expect(hide(WALL, own)).toEqual({ through: HIDDEN, blocked: null, stillShows: true })
+    expect(hide(WALL, { ...BOUND, ...own }, elements(['category_overrides', 'discipline'], { discipline: 'structure' }))).toEqual({ through: HIDDEN, blocked: null, stillShows: true })
   })
 })
 
