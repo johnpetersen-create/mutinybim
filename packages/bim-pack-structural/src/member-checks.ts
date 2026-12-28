@@ -2,7 +2,7 @@ import { extendChain, PLATE_REACH_MM, sameStructureAs } from "./support-chain";
 import { clipPolygonToConvex, convexHullCcw, fineLengthText, isAnalyticalStandIn, lengthText, organizationOf, phaseCoversOverlap, signedPolygonArea, unitSystemOf, wallBaseAtMm, wallSpan, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement, Wall } from "@permitzip/bim-kernel/types";
 import { infer, nearly, reaches, reachTo, WALL_LAP_MM, type AnalyticalSupport, type Reach } from "./analytical";
-import { aabbOfPoints, aabbOverlap, deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementTypeReadIssue, elementTypeValue, engagedInterval, fitInStudSpace, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, piecesTouch, solidInWallOpening, stationRange, studOverrunWords, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef, type StudOverrun } from "@permitzip/bim-pack/runtime";
+import { aabbOfPoints, aabbOverlap, deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementShape, elementTypeReadIssue, elementTypeValue, engagedInterval, fitInStudSpace, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, piecesTouch, solidInWallOpening, stationRange, studOverrunWords, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef, type StudOverrun } from "@permitzip/bim-pack/runtime";
 import type { FrameSupportColumn } from "./frame";
 import { beamEndColumn, beamEndColumnFit, beamEndSupports, conflictingPlateStuds, BEARING_SLACK_MM, type ColumnFit } from "./load-path";
 import { endPieces, supportsThroughParts } from "./part-support";
@@ -99,6 +99,8 @@ interface Member {
   readonly endAxes: readonly MemberAxis[];
   /** The wall itself, whose top can slope or step along it. */
   readonly wall?: Wall;
+  /** A wall as it would stand without its recesses. Ends are judged against this: what a recess opens beside a member makes no joint of it. */
+  readonly uncut?: Pick<Member, "pieces" | "frame">;
 }
 
 const ft = (mm: number) => Math.round((mm / MM_PER_FT) * 10) / 10;
@@ -140,10 +142,21 @@ function memberOf(ctx: RuleContext, id: string): Member | null {
       frame = memberFrame(pieces, { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: 0 });
       endAxes = [0, 2];
     }
-    if (pieces.length > 0 && (frame || kind === "slab")) member = { id, kind, body, pieces, frame, endAxes, ...(el.kind === "wall" ? { wall: el } : {}) };
+    if (pieces.length > 0 && (frame || kind === "slab")) member = { id, kind, body, pieces, frame, endAxes, ...(el.kind === "wall" ? { wall: el, ...uncutWall(ctx, el, body) } : {}) };
   }
   cache.set(id, member);
   return member;
+}
+
+function uncutWall(ctx: RuleContext, wall: Wall, body: BodyRecord): Pick<Member, "uncut"> {
+  if (!wall.cuts) return {};
+  const { cuts: _recesses, ...whole } = wall;
+  const shape = elementShape(ctx.model.elements, whole, () => 0);
+  if (!shape) return {};
+  // A recess leaves the wall's box as it is, so the two boxes say how high the wall's level is.
+  const lift = body.box.min.z - shape.box.min.z;
+  const pieces = shape.pieces().map((piece) => ({ ...piece, points: piece.points.map((q) => ({ ...q, z: q.z + lift })) }));
+  return { uncut: { pieces, frame: memberFrame(pieces, { x: wall.end.x - wall.start.x, y: wall.end.y - wall.start.y, z: 0 }) } };
 }
 
 /** Bodies whose height is assumed from different level names can't be compared. */
@@ -228,7 +241,8 @@ function measurePair(ctx: RuleContext, a: Member, b: Member, tolMm: number, endZ
   }
   const depthMm = deepest(a.pieces, b.pieces);
   if (depthMm <= tolMm) return null;
-  if (jointAtEnd(a, b, endZoneMm) || jointAtEnd(b, a, endZoneMm)) return null;
+  const [wholeA, wholeB] = [{ ...a, ...a.uncut }, { ...b, ...b.uncut }];
+  if (jointAtEnd(wholeA, wholeB, endZoneMm) || jointAtEnd(wholeB, wholeA, endZoneMm)) return null;
   if (a.kind !== "wall" && b.kind !== "wall") return { kind: "through", depthMm };
   // A beam or column through an opening nothing fills (a beam pocket) never meets the wall's material.
   const [wall, member] = a.kind === "wall" ? [a, b] : [b, a];

@@ -1,5 +1,5 @@
 import { bodyJoint, coexist } from "./body-pairs";
-import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, timedSteps, timedWork, unitSystemOf, wallsOfMaterials, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, studSpaceChanges, timedSteps, timedWork, unitSystemOf, wallsOfMaterials, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
@@ -252,13 +252,15 @@ export class LintEngine {
   /**
    * `ids`, plus every indexed instance of any `part_type` or `element_type`
    * among them. Type records have no body: their placed instances are what an
-   * edit to the type moves or resizes, in O(instances of that type). Walls whose recesses or stud space a changed
-   * material or layer set decides are in it too: a layer set moves no body, but what stands in the studs can clash.
+   * edit to the type moves or resizes, in O(instances of that type). Walls whose stud space a material or layer
+   * set decides are in it too, once that answer changes: it moves no body, but what stands in the studs can clash.
+   * With one model for both sides nobody can say what changed, so every wall such a record decides for is in it.
    */
   withTypedInstances(ids: readonly string[], before: ModelState, after: ModelState): readonly string[] {
     const reached = this.withMovedBodies(ids, before, after);
     // Added last: what `advance` moves is worked out from the ids of the edit alone.
-    const walls = [...new Set([before, after])].flatMap((model) => withDefaultModelStatePacks(model, () => wallsOfMaterials(model.elements, ids)));
+    const changed = before === after ? ids : withDefaultModelStatePacks(after, () => studSpaceChanges(before.elements, after.elements, ids));
+    const walls = [...new Set([before, after])].flatMap((model) => withDefaultModelStatePacks(model, () => wallsOfMaterials(model.elements, changed)));
     return walls.length > 0 ? [...new Set([...reached, ...walls.map((wall) => wall.id)])] : reached;
   }
 

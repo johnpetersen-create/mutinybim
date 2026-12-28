@@ -321,7 +321,7 @@ describe("a part type edit touches its placed parts", () => {
     expect(reach).toMatchObject({ added: TYPE_INSTANCE_REACH_LIMIT, omitted: 2 });
     expect(reach.ids.slice(1, 3)).toEqual(["open", "zz-0"]);
     const report = evaluateClashReport(big, { scope: "touched", types: ["hard"], detail: "summary" }, [TYPE_ID]);
-    expect(report.warning).toContain(`reaches ${TYPE_INSTANCE_REACH_LIMIT + 2} placed elements`);
+    expect(report.warning).toContain(`This edit reaches ${TYPE_INSTANCE_REACH_LIMIT + 2} placed elements`);
     expect(report.warning).toContain("other 2");
     expect(report.total).toBe(0);
     expect(evaluateOpenEnds(big, { scope: "touched" }, [TYPE_ID]).summary).toContain("other 2");

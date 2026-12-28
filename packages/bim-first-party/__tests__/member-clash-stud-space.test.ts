@@ -76,6 +76,30 @@ describe("struct.member_clash and the studs of a layered wall", () => {
     expect(header.found()).toEqual([expect.stringMatching(OVERLAP)]);
   });
 
+  it("still finds one buried in solid wall beside a recess, which makes no joint of it", () => {
+    const solid = (over: object | null, put: (w: ReturnType<typeof wall>) => void) => {
+      const w = wall([["project.cmu", 200 / IN]], 200 / IN);
+      put(w);
+      const own = w.m.head.elements["wall"];
+      const cuts = over && [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 0, topMm: 500, depthMm: 100, ...over }];
+      w.m.head = { ...w.m.head, elements: { ...w.m.head.elements, wall: { ...own, ...(cuts ? { cuts } : {}) } } } as never;
+      return w.found();
+    };
+    const post = (w: ReturnType<typeof wall>) => w.post(80 / IN, 50 / IN);
+    const along = (from: number, to: number) => (w: ReturnType<typeof wall>) => w.beam(80 / IN, [from / FT, 50 / IN], [to / FT, 50 / IN], 4);
+    const around = { bottomMm: 500, topMm: 2000 };
+    // The recess reaches one end of the post, or the beam starts in it. The rest stands in solid wall.
+    for (const [over, put] of [[{}, post], [{ bottomMm: 2000, topMm: 10 * FT }, post], [around, along(1100, 5000)]] as const) {
+      expect(solid(null, put)).toEqual([expect.stringMatching(OVERLAP)]);
+      expect(solid(over, put)).toEqual([expect.stringMatching(OVERLAP)]);
+    }
+    expect(solid(around, along(1100, 1900))).toEqual([]);
+    // A beam that ends in the wall is a joint, also where it comes in through the recess.
+    const seated = (w: ReturnType<typeof wall>) => w.beam(80 / IN, [1500 / FT, 2000 / IN], [1500 / FT, -50 / IN], 4);
+    expect(solid(null, seated)).toEqual([]);
+    expect(solid(around, seated)).toEqual([]);
+  });
+
   it("finds it again when only the wall's project material or the recess changes, with the post untouched", () => {
     const w = wall(partition(3.5), 4.75);
     const finish = (pattern: string) => w.m.ok({ type: "save_catalog_entry", entry: { type: "material", id: "project.finish", name: "Finish", category: "finish", color: "#cccccc", pattern } });
