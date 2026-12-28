@@ -129,7 +129,7 @@ const NOT_PLACES: ReadonlySet<string> = new Set(["size"]);
 /** Whether `now` is `was` with every plan point in it shifted by `d`, give or take `off` mm, and nothing else different. */
 function shiftedBy(now: unknown, was: unknown, d: Vec2, off = ROUNDING_MM): boolean {
   const [a, b] = [vec(now), vec(was)];
-  if (a && b) return Math.abs(a.x - b.x - d.x) <= off && Math.abs(a.y - b.y - d.y) <= off && equal({ ...fields(now), x: 0, y: 0 }, { ...fields(was), x: 0, y: 0 });
+  if (a && b) return Math.abs(tidy(a.x - b.x - d.x)) <= off && Math.abs(tidy(a.y - b.y - d.y)) <= off && equal({ ...fields(now), x: 0, y: 0 }, { ...fields(was), x: 0, y: 0 });
   if (Array.isArray(now) && Array.isArray(was)) return now.length === was.length && now.every((v, i) => shiftedBy(v, was[i], d, off));
   if (isRecord(now) && isRecord(was)) return keysOf(now, was).every((k) => (NOT_PLACES.has(k) ? equal(now[k], was[k]) : shiftedBy(now[k], was[k], d, off)));
   return equal(now, was);

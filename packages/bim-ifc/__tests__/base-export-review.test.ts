@@ -507,6 +507,31 @@ describe("an object without property sets, up to a rounding away from where the 
     expect(back(put(moved, held, { offset: door.offset + 0.001 }), text).report.keptOriginal).toEqual([]);
   });
 
+  it.each([["without", "Plain wall"], ["with", "Kept wall"]])("exactly 0.1 mm, %s property sets: the option keeps the file's place, whatever the numbers are", (_sets, name) => {
+    // 0.1 - 0 is 0.1, and 6000.1 - 6000 a little more.
+    const grid = scene("mm", (t) => {
+      const wall = t.wall("Level 1", name, [0, 20000], 6000, 200, 3000);
+      if (name === "Kept wall") t.pset("Pset_Kept", [wall], { Kind: "x" });
+    });
+    const m = imported(grid);
+    const wall = byName(m, grid, name);
+    if (wall.kind !== "wall") throw new Error("not a wall");
+    expect([wall.start.x, wall.end.x]).toEqual([0, 6000]);
+    const at = (x0: number, x1: number): ModelState => {
+      const line = { start: { ...wall.start, x: x0 }, end: { ...wall.end, x: x1 } };
+      const fields = { ...line, ...(wall.placement?.kind === "line" ? { placement: { ...wall.placement, ...line } } : {}) };
+      // One with property sets has the mark an older importer gave it there.
+      return name === "Kept wall" ? as(m, wall, fields) : put(m, wall, fields);
+    };
+    for (const off of [at(0.1, 6000.1), at(0, 6000.1), at(0.1, 6000)]) {
+      expect(refusal(off, grid)).toMatch(/1 difference from the original file can't be told from an edit/);
+      const { bytes, report } = back(off, grid, true);
+      expect(textOfBytes(bytes)).toBe(grid);
+      expect(report.moved).toEqual([]);
+      expect(report.keptOriginal).toEqual([expect.stringContaining(name)]);
+    }
+  });
+
   it("further than that it is a move, and an object with property sets moved that little is one too", () => {
     expect(back(nudge(now, table, 0.2), text).report.moved.map((o) => o.name)).toEqual(["Table"]);
     const wall = byName(now, text, "Wall B");
