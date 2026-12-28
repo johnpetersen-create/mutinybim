@@ -126,6 +126,37 @@ it("storeys renamed together in the linked model keep theirs too", () => {
   expect(written(run(model, sync(up), moveB(model), sync(down)))).toEqual({ ...ALL, sets: WITHOUT_B, edited: true });
 });
 
+it("levels an import stored without a partition keep theirs through a rename and a sync, also beside a second copy", () => {
+  const now = landed();
+  const elements = Object.fromEntries(Object.entries(now.elements).map(([id, el]) => {
+    if (el.kind !== "level") return [id, el];
+    const { partition: _stated, ...bare } = el;
+    // Level 1 is the host model's own; here it came with the file too.
+    return [id, { ...bare, source: el.source ?? { referenceId: "ref", storeyId: `own-${id}`, storeyName: el.name } } as BimElement];
+  }));
+  const old: ModelState = { ...now, elements };
+  const floors = modelLevels(old).sort((a, b) => a.elevationMm - b.elevationMm);
+  expect(floors.map((l) => l.partition)).toEqual([undefined, undefined, undefined]);
+  const names = ["Entry", "Middle", "Top"];
+  const sync = (tag: string): Command => ({ type: "sync_levels", referenceId: "ref", storeys: floors.map((l, i) => ({ storeyId: tag ? `${tag}-${i}` : l.source?.storeyId ?? "", levelId: `new-${tag}${i}`, name: names[i] ?? "", elevationMm: l.elevationMm })) });
+  // The second copies a sync used to add beside them, with their partition stated.
+  const second = floors.map((l) => ({ ...l, id: `second-${l.id}` as ElementId, partition: GLOBAL_PARTITION }));
+  const both: ModelState = { ...old, elements: { ...old.elements, ...Object.fromEntries(second.map((l) => [l.id, l])) } };
+  for (const [model, ground] of [[old, floors[0]], [both, second[0]]] as const) {
+    if (!ground) throw new Error("no ground floor");
+    expect(written(model)).toEqual(ALL);
+    const renamed = run(model, { type: "update_level", levelId: ground.id, name: "Ground floor" });
+    expect(carrying(renamed, "Qto_A").partition?.level).toBe("Ground floor");
+    expect(written(renamed)).toEqual(ALL);
+    expect(written(run(renamed, sync("returned")))).toEqual(ALL);
+    const synced = run(model, sync(""));
+    expect(["Qto_A", "Qto_C", "Qto_D"].map((set) => carrying(synced, set).partition?.level)).toEqual(names);
+    expect(written(synced)).toEqual(ALL);
+    // One that was edited stays edited, alone.
+    expect(written(run(model, moveB(model), sync("")))).toEqual({ ...ALL, sets: WITHOUT_B, edited: true });
+  }
+});
+
 it("an object edited before or after the rename stays edited, alone", () => {
   const model = landed();
   const edited = { ...ALL, sets: WITHOUT_B, edited: true };

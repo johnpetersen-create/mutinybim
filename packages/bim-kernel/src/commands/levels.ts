@@ -315,11 +315,14 @@ interface LevelChange {
 /**
  * An older import's copy of a level (`withoutOldCopies`) is told by the level's storey, or by its name. A sync can give
  * the level a new storey id and a rename a new name, so the copy takes the level's storey then: without either it would
- * be listed again, at a height long out of date. Nothing else of it changes.
+ * be listed again, at a height long out of date. Nothing else of it changes. The name counts only for a copy whose own
+ * storey has no level: two buildings in one file can each have a "Ground".
  */
 function keepOldCopiesTied(reader: TrackedReader, working: Record<string, BimElement>, all: readonly BimElement[], changes: readonly LevelChange[]): ElementId[] {
   const oldCopies = all.filter((el): el is Level => el.kind === "level" && !el.partition && el.source !== undefined);
   if (oldCopies.length === 0) return [];
+  const storeyKey = (source: LevelSource) => JSON.stringify([source.referenceId, source.storeyId]);
+  const taken = new Set(all.flatMap((el) => (el.kind === "level" && el.partition && el.source ? [storeyKey(el.source)] : [])));
   const tied: ElementId[] = [];
   for (const c of changes) {
     const source = c.source ?? c.level.source;
@@ -328,7 +331,8 @@ function keepOldCopiesTied(reader: TrackedReader, working: Record<string, BimEle
     const name = c.level.name.toLowerCase();
     for (const old of oldCopies) {
       if (old.source?.referenceId !== source.referenceId || old.source.storeyId === source.storeyId) continue;
-      if (old.source.storeyId !== was && old.name.toLowerCase() !== name) continue;
+      const byName = old.name.toLowerCase() === name && !taken.has(storeyKey(old.source));
+      if (old.source.storeyId !== was && !byName) continue;
       reader.get(old.id);
       working[old.id] = { ...old, source };
       tied.push(old.id);

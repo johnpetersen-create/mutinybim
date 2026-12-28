@@ -312,6 +312,21 @@ describe("an old copy stays with its level through new storey ids and renames", 
     expect(listed(undone)).toEqual(ONLY_SYNCED);
   });
 
+  it("keeps the copies of two buildings with the same floor name apart", () => {
+    const m = landed(
+      empty,
+      level("old-a", "Ground", 0, "a"), level("old-b", "Ground", 300, "b"),
+      level("lvl-a", "Ground", 0, "a", false), level("lvl-b", "Ground (2)", 300, "b", false),
+    );
+    const listedIds = (x: ModelState) => ids(modelLevels(x));
+    expect(listedIds(m)).toEqual(["lvl-a", "lvl-b"]);
+    const renamed = ok(m, { type: "update_level", levelId: "lvl-a", name: "Lobby" }).model;
+    expect(renamed.elements["old-b"]).toBe(m.elements["old-b"]);
+    expect(listedIds(renamed)).toEqual(["lvl-a", "lvl-b"]);
+    const without = ok(renamed, { type: "delete_elements", ids: ["lvl-a"], policy: "refuse" }).model;
+    expect(listedIds(without)).toEqual(["lvl-b", "old-a"]);
+  });
+
   it("leaves alone another linked model's level, and an old level that is the storey's own", () => {
     const other = { ...level("other", "Upper", 3000, "o2"), source: { referenceId: "ref-other", storeyId: "s2", storeyName: "Upper" } };
     const m = landed(both(), other);
