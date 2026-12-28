@@ -173,14 +173,12 @@ const fromStorey = (level: Level, referenceId: string, storeyId: string): boolea
  * punctuation and leading zeros; else one at the same elevation; else a new
  * level. Each level is matched at most once.
  *
- * Older imports made levels without a stored partition, and a sync that didn't
- * see them added a second level for the same storey. Levels that state their
- * partition are tried first, so such a model's syncs keep to the level they
- * have been updating.
+ * Older imports made levels without a stored partition, which syncs didn't see.
+ * Levels that state theirs are tried first, by name and then by height, so a
+ * model's syncs keep to the levels they have been updating.
  */
 export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>, referenceId: string, storeys: readonly SyncStorey[]): LevelSyncPlan {
-  const all = modelLevels(model);
-  const levels = [...all.filter((l) => l.partition), ...all.filter((l) => !l.partition)];
+  const levels = modelLevels(model);
   const claimed = new Set<string>();
   const wanted = new Set(storeys.map((s) => s.storeyId));
   const sorted = [...storeys].sort((a, b) => a.elevationMm - b.elevationMm);
@@ -223,11 +221,12 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
       continue;
     }
     const wantedName = normalizeLevelName(s.name);
-    const match =
-      levels.find((l) => free(l) && normalizeLevelName(l.name) === wantedName) ??
-      levels
+    const matchAmong = (some: readonly Level[]) =>
+      some.find((l) => free(l) && normalizeLevelName(l.name) === wantedName) ??
+      some
         .filter((l) => free(l) && Math.abs(l.elevationMm - elevationMm) < SAME_FLOOR_MM)
         .sort((a, b) => Math.abs(a.elevationMm - elevationMm) - Math.abs(b.elevationMm - elevationMm))[0];
+    const match = matchAmong(levels.filter((l) => l.partition)) ?? matchAmong(levels.filter((l) => !l.partition));
     if (match && match === starter) {
       rows.push(replaceStarter(s, elevationMm));
       continue;

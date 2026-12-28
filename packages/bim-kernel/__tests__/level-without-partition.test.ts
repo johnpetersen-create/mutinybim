@@ -21,6 +21,9 @@ import {
   canonicalJson,
   changesetInInterest,
   coveringResponsibilities,
+  elementsAabb,
+  floorForPiece,
+  floorsBetween,
   landImportChunk,
   levelsByHeight,
   mergeParts,
@@ -35,6 +38,9 @@ import {
   sheetDependsOn,
   sliceModel,
   threeWayMerge,
+  viewFloorMm,
+  visibleViewLevelElements,
+  withUpgradePolicy,
   type BimElement,
   type Changeset,
   type Command,
@@ -44,7 +50,9 @@ import {
   type PartTypeElement,
   type Responsibility,
   type SyncStorey,
+  type ViewElement,
 } from "../src";
+import { planAutoTopLimit } from "../src/drawing/view-visibility";
 
 const REF = "ref-arch";
 const empty: ModelState = { modelId: "m", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -71,8 +79,8 @@ let n = 0;
 function submit(model: ModelState, command: Command, log: readonly Changeset[] = []) {
   return planCommit(model, [], { idempotencyKey: `lwp-${++n}`, baseRevision: model.revision, actor: { id: "a", name: "A", kind: "human" }, command }, () => "2026-12-23T00:00:00.000Z", log);
 }
-function ok(model: ModelState, command: Command) {
-  const d = submit(model, command);
+function ok(model: ModelState, command: Command, log: readonly Changeset[] = []) {
+  const d = submit(model, command, log);
   if (!d.ok) throw new Error(`${command.type}: ${d.error.message}`);
   return d;
 }
@@ -154,11 +162,46 @@ describe("a model where a sync already added a second level for the storey", () 
   const raised = STOREYS.map((s) => ({ ...s, elevationMm: s.elevationMm + 100 }));
   const moves = (m: ModelState) => planLevelSync(m, REF, raised).rows.map((r) => [r.action, r.levelId]);
 
-  it("lists both, adds none, and says the name means two levels", () => {
+  it("lists only the synced one, by id and by name, and adds none (as before)", () => {
     const m = landed(imported(), ...synced(false));
-    expect(ids(modelLevels(m))).toEqual(["imp-entry", "imp-upper", "lvl-s1", "lvl-s2"]);
+    expect(ids(modelLevels(m))).toEqual(["lvl-s1", "lvl-s2"]);
+    expect(levelsByHeight(m).map((l) => l.id)).toEqual(["lvl-s1", "lvl-s2"]);
+    expect(resolveModelLevel(m, "Upper")).toMatchObject({ ok: true, level: { id: "lvl-s2" } });
     expect(planLevelSync(m, REF, STOREYS).changes).toBe(false);
-    expect(resolveModelLevel(m, "Upper")).toMatchObject({ ok: false });
+    expect(m.elements["imp-upper"]).toMatchObject({ kind: "level", name: "Upper" });
+  });
+
+  it("stands a plan and a rising duct on the synced floors once the architect has raised them (as before)", () => {
+    const TOP = level("imp-top", "Top", 7200, "s3");
+    const now = [level("lvl-s1", "Entry", 0, "s1", false), level("lvl-s2", "Upper", 4300, "s2", false), level("lvl-s3", "Top", 8600, "s3", false)];
+    const m = landed(landed(imported(), TOP), ...now);
+    expect(viewFloorMm(m, "Upper")).toBe(4300);
+    expect(planAutoTopLimit(m, 4300)).toEqual({ elevationMm: 8600, levelName: "Top" });
+    const levels = levelsByHeight(m);
+    expect(floorsBetween(levels, { id: asElementId("lvl-s1") }, 0, 9500).map((l) => l.id)).toEqual(["lvl-s2", "lvl-s3"]);
+    expect(floorForPiece(levels, now[0]!, 7900).id).toBe("lvl-s2");
+  });
+
+  it("knows the synced one by its storey after a person renamed it, and frees the old name (as before)", () => {
+    const m = ok(landed(imported(), ...synced(false)), { type: "update_level", levelId: "lvl-s2", name: "Level 2" }).model;
+    expect(ids(modelLevels(m))).toEqual(["lvl-s1", "lvl-s2"]);
+    const back = ok(m, { type: "update_level", levelId: "lvl-s2", name: "Upper" }).model;
+    expect((back.elements["lvl-s2"] as Level).name).toBe("Upper");
+  });
+
+  it("matches the renamed one by height when the linked file also gives its storeys new ids, each time (as before)", () => {
+    let m = ok(landed(imported(), ...synced(false)), { type: "update_level", levelId: "lvl-s2", name: "Level 2" }).model;
+    for (const round of ["b", "c"]) {
+      const storeys = STOREYS.map((s) => ({ ...s, storeyId: `${round}-${s.storeyId}`, levelId: `lvl-${round}-${s.storeyId}` }));
+      expect(planLevelSync(m, REF, storeys).rows.map((r) => [r.action, r.levelId])).toEqual([["match", "lvl-s1"], ["match", "lvl-s2"]]);
+      m = ok(m, { type: "sync_levels", referenceId: REF, storeys }).model;
+    }
+  });
+
+  it("only a level for the same storey or of the same name stands in for an old one", () => {
+    const other = { ...level("drawn", "Level 01", 3600, "x", false), source: undefined } as Level;
+    const m = landed(landed(empty, level("imp-1", "Level 1", 0, "s1"), UPPER), other, level("lvl-s2", "Second floor", 3600, "s2", false));
+    expect(ids(modelLevels(m))).toEqual(["drawn", "imp-1", "lvl-s2"]);
   });
 
   it("keeps syncing the level it synced before: the one that states its partition", () => {
@@ -177,6 +220,40 @@ describe("a model where a sync already added a second level for the storey", () 
     const stated = landed(empty, level("imp-entry", "Entry", 0, "s1", false), level("imp-upper", "Upper", 3600, "s2", false), ...synced(false));
     expect(moves(stated)).toEqual([["update", "imp-entry"], ["update", "imp-upper"]]);
     expect(moves(landed(imported(), ...synced(true)))).toEqual([["update", "imp-entry"], ["update", "imp-upper"]]);
+  });
+});
+
+describe("an old copy that stays unlisted", () => {
+  const listed = (m: ModelState) => modelLevels(m).map((l) => String(l.id)).sort();
+  const both = () => landed(imported(), level("lvl-s1", "Entry", 0, "s1", false), level("lvl-s2", "Upper", 4300, "s2", false));
+  /** The change, then its undo: the levels listed after each. */
+  const thenUndone = (m: ModelState, command: Command) => {
+    const done = ok(m, command);
+    const undone = ok(done.model, { type: "undo", revision: done.changeset.revision } as Command, [done.changeset]);
+    return [listed(done.model), listed(undone.model)];
+  };
+
+  it("comes back when the synced level is deleted, and goes again on undo", () => {
+    expect(thenUndone(both(), { type: "delete_elements", ids: ["lvl-s2"], policy: "refuse" })).toEqual([["imp-upper", "lvl-s1"], ["lvl-s1", "lvl-s2"]]);
+  });
+
+  it("comes back when a drawn level that shares only its name is renamed, and goes again on undo", () => {
+    const drawn = { ...level("drawn", "Upper", 0, "x", false), source: undefined } as Level;
+    const m = landed(landed(empty, UPPER), drawn);
+    // Another floor, as on main: the drawn one is the only "Upper" listed.
+    expect(listed(m)).toEqual(["drawn"]);
+    expect(thenUndone(m, { type: "update_level", levelId: "drawn", name: "Ground" })).toEqual([["drawn", "imp-upper"], ["drawn"]]);
+  });
+
+  it("still holds up what stands on it, at its own height, and its plan still shows it", () => {
+    const wall = { type: "create_element", elementId: "w", kind: "wall", levelId: "imp-upper", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } } } as Command;
+    const view = { type: "create_view", viewId: "v", name: "Upper plan", viewType: "floor_plan", props: { level: "Upper", scale: 50 } } as Command;
+    const before = ok(withUpgradePolicy(() => true, () => ok(imported(), wall)).model, view).model;
+    const m = landed(before, level("lvl-s1", "Entry", 0, "s1", false), level("lvl-s2", "Upper", 4300, "s2", false));
+    expect(listed(m)).toEqual(["lvl-s1", "lvl-s2"]);
+    expect(m.elements.w).toEqual(before.elements.w);
+    expect(elementsAabb(m, ["w"])).toEqual(elementsAabb(before, ["w"]));
+    expect(visibleViewLevelElements(m, m.elements.v as ViewElement).map((el) => el.id)).toContain("w");
   });
 });
 
