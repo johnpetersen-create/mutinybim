@@ -616,6 +616,30 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(isolated.summary.idealLoadsFallbackZones).toHaveLength(2);
   });
 
+  it("keeps a planned fan coil in its assigned room when exporting just that level", () => {
+    const base = freshShowcase("hvac-planned-level");
+    const { zones } = zoneInputsFromShowcase(base, 1);
+    const zone = zones[0]!;
+    const room = base.elements[zone.spaceId];
+    if (room?.kind !== "space" || !room.levelId) throw new Error("Expected a room with a level");
+    const level = base.elements[room.levelId];
+    if (level?.kind !== "level") throw new Error("Expected a level for the room");
+    const other = asElementId("lower-level");
+    const lower = { ...level, id: other, name: "Lower level", elevationMm: level.elevationMm - 4000 };
+    const type = makePartType("pt-fcu", { familyName: "Fan coil", typeName: "Synthetic", category: "mechanical_equipment" });
+    const unit = makePart("eq-fcu", "pt-fcu", other, "FCU-1", { x: 0, y: 0 });
+    const planned = { ...unit, planned: { spaceHint: zone.spaceId } };
+    const compile = (part: PartInstance, levelId?: ElementId) =>
+      compileHvacTopologyToEpJson(withAddedElements(withoutExistingHvac(base), [lower, type, part]), zones, {}, levelId ? { levelId } : {});
+    for (const result of [compile(planned), compile(planned, room.levelId)]) {
+      expect(result.summary.equipment[0]).toMatchObject({ equipmentMark: "FCU-1", zoneNames: [zone.zoneName] });
+      expect(Object.keys(result.objects["ZoneHVAC:FourPipeFanCoil"] ?? {})).toHaveLength(1);
+      expect(result.summary.idealLoadsFallbackZones).toEqual([]);
+    }
+    // A placed unit on another level stays out of scope, even with a room parameter.
+    expect(compile({ ...unit, values: { space_id: zone.spaceId } }, room.levelId).summary.equipment).toEqual([]);
+  });
+
   it("retains service evidence across level filters and discloses independently autosized zone units", () => {
     const base = freshShowcase("hvac-scoped-service");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);

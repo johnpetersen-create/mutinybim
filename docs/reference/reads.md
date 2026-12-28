@@ -57,6 +57,8 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `fire_alarm.loads` | Fire-alarm circuit and panel loads from the currents each part declares; incomplete where a part states none |
 | `fire_alarm.notification` | Notification appliances by space with the visual and audible outputs each declares; coverage always unverified |
 | `fire_alarm.voltage_drop` | DC voltage drop to the far end of one fire-alarm circuit, from a stated supply voltage, length and conductor resistance |
+| `fire_protection.hydraulic_pin` | Pin a wet study on the complete working model. Pass systemId. Returns the request for fire_protection.hydraulic_schedule. |
+| `fire_protection.hydraulic_schedule` | Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, hosted tees only and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Tee losses omitted. No supply or compliance assessment. |
 | `mechanical.control_points` | Control points |
 | `mechanical.control_points_list` | Points list schedule |
 | `mechanical.control_starter_points` | Starter control points |

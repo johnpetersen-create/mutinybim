@@ -100,6 +100,16 @@ describe("a return grille on a link from a unit's supply port", () => {
     expect([...reads]).toEqual(expect.arrayContaining(["lk-1", "rg-1", "t-return", "wm-1"]));
   });
 
+  it("keeps watching a planned diffuser on a service link without attributing supply to a room", () => {
+    const diffuser = part("sd-9", "t-diffuser", 24, { airflow: 400 });
+    const supply = link("lk-9", "rtu-1", [["sd-9", "neck"]]);
+    const planned = model({ ...diffuser, planned: {} }, supply);
+    const { outlets, reads } = supplyOutletsOf(planned.elements, "rtu-1");
+    expect(reads.has(diffuser.id)).toBe(true);
+    expect(outlets.map(o => o.id)).toEqual(["sd-1", "sd-2"]);
+    expect(supplyOutletsOf(model(diffuser, supply).elements, "rtu-1").outlets).toContainEqual(expect.objectContaining({ id: "sd-9", spaceId: "conf" }));
+  });
+
   it("credits only the neck a link names", () => {
     const flowOf = (typeId: string, ...at: string[]) => {
       const m = model(part("sd-9", typeId, 24, { airflow: 400 }), link("lk-9", "rtu-1", at.map((c) => ["sd-9", c] as const)));

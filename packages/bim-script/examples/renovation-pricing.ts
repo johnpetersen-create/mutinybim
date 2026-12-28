@@ -37,7 +37,7 @@ export default defineScript({
     ctx.label("Price a renovation: demolition in Phase 1, new walls in Phase 2");
     ctx.note({ publicNote: "Draw two existing walls, take a partition out in Phase 1, build a new wall in Phase 2, and price the work by phase." });
     const level = building.level(ctx, { name: "Renovation pricing L1", elevation: ft(0) });
-    const wall = (id: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+    const wall = (id: string, from: ReturnType<typeof xy>, to: ReturnType<typeof xy>) =>
       building.wall(ctx, { id, level, from, to, thickness: units.in(6), height: ft(10) });
     const existing = [wall("price-south", xy(0, 0), xy(40, 0)), wall("price-north", xy(0, 30), xy(40, 30))];
     const partition = wall("price-partition", xy(0, 10), xy(20, 10));

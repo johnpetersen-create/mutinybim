@@ -10,6 +10,7 @@ import { partPlanOutline } from "../drawing/runs";
 import { hull2 } from "../drawing/solids";
 import { openingDirection } from "../hosting/rows";
 import { projectSolidOutline } from "./body";
+import { cellRange, firstCells } from "../spaces/cell-range";
 import { spaceOutlines, outlineAreaMm2 } from "../spaces/space-geometry";
 import { modelLevels, viewLevelNames, viewModelLevel } from "../levels";
 import { displayContextOf, displayResolver } from "../organization/model";
@@ -63,6 +64,8 @@ const CELL_MM = 2000;
 const ARC_PICK_SAG_MM = 2;
 /** Footprints spanning more cells than this are checked on every query instead of filling the grid. */
 const MAX_CELLS = 256;
+/** A pointer whose tolerance covers more cells than this (about 500 m square) reads only the cells where a footprint starts. */
+const POINTER_MAX_CELLS = 65_536;
 
 export interface Footprint {
   readonly id: string;
@@ -113,9 +116,7 @@ function cellKey(i: number, j: number): string {
   return `${i},${j}`;
 }
 
-function cellRange(f: Footprint): { i0: number; i1: number; j0: number; j1: number } {
-  return { i0: Math.floor(f.min.x / CELL_MM), i1: Math.floor(f.max.x / CELL_MM), j0: Math.floor(f.min.y / CELL_MM), j1: Math.floor(f.max.y / CELL_MM) };
-}
+const boxOf = ({ min, max }: { readonly min: Vec2; readonly max: Vec2 }) => ({ minX: min.x, minY: min.y, maxX: max.x, maxY: max.y });
 
 function boundsOf(points: readonly Vec2[], pad = 0): { min: Vec2; max: Vec2 } {
   let minX = Infinity;
@@ -458,13 +459,13 @@ function levelElevations(model: ModelState): Map<string, number> {
 }
 
 function addTo(index: { cells: Map<string, Set<string>>; big: Set<string> }, f: Footprint): void {
-  const r = cellRange(f);
-  if ((r.i1 - r.i0 + 1) * (r.j1 - r.j0 + 1) > MAX_CELLS) {
+  const { x0, x1, y0, y1, count } = cellRange(boxOf(f), CELL_MM);
+  if (count > MAX_CELLS) {
     index.big.add(f.id);
     return;
   }
-  for (let i = r.i0; i <= r.i1; i++) {
-    for (let j = r.j0; j <= r.j1; j++) {
+  for (let i = x0; i <= x1; i++) {
+    for (let j = y0; j <= y1; j++) {
       const k = cellKey(i, j);
       let set = index.cells.get(k);
       if (!set) index.cells.set(k, (set = new Set()));
@@ -474,9 +475,12 @@ function addTo(index: { cells: Map<string, Set<string>>; big: Set<string> }, f: 
 }
 
 function removeFrom(index: { cells: Map<string, Set<string>>; big: Set<string> }, f: Footprint): void {
-  if (index.big.delete(f.id)) return;
-  const r = cellRange(f);
-  for (let i = r.i0; i <= r.i1; i++) for (let j = r.j0; j <= r.j1; j++) index.cells.get(cellKey(i, j))?.delete(f.id);
+  const { x0, x1, y0, y1, count } = cellRange(boxOf(f), CELL_MM);
+  if (count > MAX_CELLS) {
+    index.big.delete(f.id);
+    return;
+  }
+  for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) index.cells.get(cellKey(i, j))?.delete(f.id);
 }
 
 /** Ids whose record differs between two models; null when something changed that every footprint depends on (a level, a part type, groups and phases). */
@@ -673,11 +677,11 @@ export function pickAt(index: ViewPickIndex, p: Vec2, toleranceMm: number, print
     const d = footprintDistance(f, p);
     if (d <= toleranceMm) hits.push({ f, d, over: d === 0 && over(id) });
   };
-  const i0 = Math.floor((p.x - toleranceMm) / CELL_MM);
-  const i1 = Math.floor((p.x + toleranceMm) / CELL_MM);
-  const j0 = Math.floor((p.y - toleranceMm) / CELL_MM);
-  const j1 = Math.floor((p.y + toleranceMm) / CELL_MM);
-  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const id of index.cells.get(cellKey(i, j)) ?? []) consider(id);
+  const under = cellRange(boxOf({ min: p, max: p }), CELL_MM, toleranceMm);
+  const { x0, x1, y0, y1, count } = under;
+  if (count > POINTER_MAX_CELLS) {
+    for (const [i, j] of firstCells(under, Array.from(index.footprints.values(), boxOf), CELL_MM)) for (const id of index.cells.get(cellKey(i, j)) ?? []) consider(id);
+  } else for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) for (const id of index.cells.get(cellKey(i, j)) ?? []) consider(id);
   for (const id of index.big) consider(id);
   hits.sort((a, b) => Number(a.f.background) - Number(b.f.background) || Number(a.d > 0) - Number(b.d > 0) || Number(b.over) - Number(a.over) || b.f.depth - a.f.depth || area(a.f.poly) - area(b.f.poly) || a.d - b.d);
   return hits.map((h) => h.f.id);

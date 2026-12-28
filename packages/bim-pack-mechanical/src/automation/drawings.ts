@@ -38,7 +38,8 @@ export const RTU_GRAPHS: DiagramGraphDef[] = RTU_DRAWING_KINDS.map(kind => ({
     const ctx = id && controlContext(elements,id);
     if (!ctx) return { roots: [], warnings: [], reads: [] };
     const part = ctx.unit.part;
-    const { reads } = traceAirflow(elements, part, ctx.unit.def);
+    const { reads, returnAir } = traceAirflow(elements, part, ctx.unit.def);
+    for (const id of returnAir.placementReads ?? []) reads.add(id);
     for (const n of hints.sheetNumbers ?? []) {
       const sheet = elements[sheetKey(n)];
       if (sheet?.kind === "sheet") reads.add(sheet.id);

@@ -6,7 +6,7 @@
  * own values, never past the hole. A hole to outdoors with nothing in it is not glass, and is named.
  */
 import { asElementId, DEFAULT_SETTINGS, type BimElement, type ModelState, type Opening, type Space, type Vec2, type Wall } from "../src";
-import { extractModelAnalyticalBoundaries, unfilledExteriorOpenings } from "../src/spaces/analytical-boundaries";
+import { extractModelAnalyticalBoundaries, sharedSpaceBoundaries, unfilledExteriorOpenings } from "../src/spaces/analytical-boundaries";
 
 const core = { version: 1, authoredRev: {} };
 const L1 = asElementId("L1");
@@ -165,6 +165,19 @@ it("gives a storefront between two rooms the same glass on both faces, and none 
   const got = read(model([mid, hole, front], [south, room("a", 0, 3000, ["south", "mid", "north", "west"]), room("b", 3000, 6000, ["south", "east", "north", "mid"])]));
   expect(got.subs).toEqual([["storefront", "curtain_wall", "fill", 6], ["storefront", "curtain_wall", "fill", 6]]);
   expect([got.windowM2, got.empty]).toEqual([0, []]);
+});
+
+it("keeps the walk-through part beside a storefront even when the same opening has another part over the glass", () => {
+  const mid = wall("mid", at(3000), at(3000, 4000));
+  const front = wall("storefront", at(3000, 1500), at(3000, 3500), { thickness: 120, values: GLASS, height: 1800 });
+  const hole = { ...opening("hole", mid, "opening", 2000, 3000, 2200), position: at(3000, 2000) };
+  const m = model([mid, hole, front], [south, room("a", 0, 3000, ["south", "mid", "north", "west"]), room("b", 3000, 6000, ["south", "east", "north", "mid"])]);
+  const [a, b] = extractModelAnalyticalBoundaries(m).spaces;
+  if (!a || !b) throw new Error("Expected two rooms");
+  for (const shared of [sharedSpaceBoundaries(m.elements, a, b), sharedSpaceBoundaries(m.elements, b, a)]) {
+    const open = shared.flatMap(f => f.openings).filter(o => o.elementId === "hole");
+    expect(open.map(o => [o.sillMm, o.widthMm, o.heightMm])).toEqual([[0, 1000, 2200], [1800, 2000, 400]]);
+  }
 });
 
 it("gives each storey's hole its own part of a storefront that rises through both", () => {

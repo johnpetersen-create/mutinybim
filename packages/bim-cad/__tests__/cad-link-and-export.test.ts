@@ -607,9 +607,10 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(Math.min(copySource.start.x, copySource.end.x) - copySource.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     expect(Math.min(copySource.start.y, copySource.end.y) - copySource.thickness / 2).toBeGreaterThan(extents.max.y + searchRadiusMm);
     offCampus.push(copySource.id);
+    // The G-035 door-tag study stands 1,020 m north of the origin.
     // G-443's walk game and G-448's chase are each played in a shell north of the plan, and G-447's powered room and G-460’s door frame and G-461’s three walk study walls stand further north.
     // A-1260's walls read from a vector PDF stand at (-240 m, 600 m), north and west of the plan.
-    for (const [groupId, count] of [["group-g443-walk-game", 1], ["group-g447-powered-room", 4], ["group-g448-chase-game", 2], ["group-g455-door-hardware", 1], ["group-a1260-plan-read", 11], ["group-g460-hollow-metal", 1], ["group-g461-inside", 3]] as const) {
+    for (const [groupId, count] of [["group-g443-walk-game", 1], ["group-g447-powered-room", 4], ["group-g448-chase-game", 2], ["group-g455-door-hardware", 1], ["group-a1260-plan-read", 11], ["group-g460-hollow-metal", 1], ["group-g461-inside", 3], ["group-g035-tag-audit", 1]] as const) {
       const northWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
       expect(northWalls).toHaveLength(count);
       for (const wall of northWalls) {
@@ -648,6 +649,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       if (leaf?.kind !== "wall") throw new Error(`Missing G-914 imported leaf ${id}`);
       expect(Math.max(leaf.start.x, leaf.end.x) + leaf.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
       offCampus.push(leaf.id);
+    }
+    // The two G-934 imported walls are west of the survey, including both faces.
+    for (const id of ["imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2"]) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall" || wall.groupId !== "group-g934-ifc-import-checks") throw new Error(`Missing G-934 wall ${id}`);
+      expect(Math.max(wall.start.x, wall.end.x) + wall.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(wall.id);
     }
     // G-451's door stands in its own two walls, drawn twice, far north of the building.
     for (const id of ["hinge", "strike", "hinge-stopped", "strike-stopped"].map((name) => `showcase-moves-wall-${name}`)) {

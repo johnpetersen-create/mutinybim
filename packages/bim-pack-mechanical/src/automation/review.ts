@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
-import { asElementId, paramValue, spaceAt, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, paramValue, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadDef } from "@permitzip/bim-kernel/packs";
-import { controlContext, controlsVersion, missingRtuReads } from "./controls";
+import { controlContext, controlsVersion, missingRtuReads, placedSensorSpace } from "./controls";
 import { csvRows, pointKey, rtuMap } from "./bacnet";
 import { FAN_PROOF_SIGNAL } from "../controls/older-record";
 import { unitControlsOf, wiredPointsOf, type UnitControls, type UnitPoint } from "../controls/unit-controls";
@@ -42,14 +42,17 @@ function reviewContext(elements: ModelState["elements"], context: NonNullable<Re
   const controls = unitControlsOf(elements, equipmentId);
   const wired = controls ? wiredPointsOf(controls) : [];
   const recorded = wired.some(p => p.id !== null && !p.older);
-  // The unit's own room temperature point says which sensor it has; an older record names one.
-  const placed = wired.find(p => p.purpose === "space.temperature" && !p.older && p.hostId !== equipmentId);
-  const roomPart = placed ? elements[placed.hostId] : undefined;
-  const at = roomPart?.kind === "part" ? spaceAt(elements, roomPart.levelId, roomPart.position)?.id : undefined;
-  const room = placed && at && spaces.has(at) ? { sensorId: placed.hostId, spaceId: at as string } : null;
-  const confirmed = room !== null || (!!active && context.confirmed);
-  const sensorId = active?.sensorId || room?.sensorId || null;
-  const spaceId = active?.spaceId || room?.spaceId || null;
+  // A live temperature point confirms only the room its sensor occupies.
+  // An older assignment counts only while its own sensor still confirms it.
+  const rooms = new Map<string, string>();
+  for (const point of wired) {
+    if (point.purpose !== "space.temperature" || point.older || !point.controllerId || point.hostId === equipmentId) continue;
+    const at = placedSensorSpace(elements, elements[point.hostId]);
+    if (at && spaces.has(at)) rooms.set(point.hostId, at);
+  }
+  if (active && context.confirmed) rooms.set(active.sensorId, active.spaceId);
+  const [sensorId, spaceId] = rooms.entries().next().value ?? [null, null];
+  const confirmed = rooms.size > 0;
   const spaceName = (id: string) => {
     const s = elements[id];
     return s?.kind === "space" ? [s.number, s.name].filter(Boolean).join(" ") : id;
@@ -98,10 +101,14 @@ function reviewContext(elements: ModelState["elements"], context: NonNullable<Re
   const label = unit.part.mark || equipmentId;
   const controllerMark = controller?.part.mark || controller?.part.id || "";
   const network = active?.network || "";
+  const sensorSpace = (sourceId: string) => {
+    const id = rooms.get(sourceId);
+    return id ? spaceName(id) : "";
+  };
   const csv = csvRows([
     ["Point ID", "Equipment", "Controller", "Network", "Tag", "Function", "I/O", "Channel", "Source ID", "Space", "Unit", "Trend", "Check", "Status"],
     ...points.map(p => [p.id, label, controllerMark, network, p.tag, p.name, p.io, p.channel, p.sourceId,
-      p.sourceId === sensorId && spaceId ? spaceName(spaceId) : "", p.unit, p.trend, p.check, p.mapped ? "Assigned" : "Review"]),
+      sensorSpace(p.sourceId), p.unit, p.trend, p.check, p.mapped ? "Assigned" : "Review"]),
   ]);
   const operation = rtuOperation();
   if (unit.def.sections?.some(s => s.role === "reheat") && !wired.some(p => p.type === "AI" && /RH/.test(p.units))) issues.push("Add a humidity sensor and its point before enabling dehumidification.");

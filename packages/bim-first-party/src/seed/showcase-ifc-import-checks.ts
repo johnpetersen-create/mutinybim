@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+import { importObjectCheckRows, landImport, lengthText, planIfcImport, type Command, type ImportExtrusion, type ImportFieldValue, type ImportGroup, type ImportPoint, type ImportProduct, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+
+/**
+ * G-934 (#2339): the import report's object checks. Five objects come in through the kernel's own import path
+ * (`planIfcImport` → `landImport`), as the IFC reader hands them over with its object receipt on, and the sheet lists
+ * what the receipt compares for each: its IFC class, its storey, its distribution system (a duct), and a plain flat
+ * slab's bottom and thickness. Each check is Preserved, Changed, Unread or Not carried.
+ *
+ * - W-CHK-1, a wall in one explicit storey: the class is Preserved. Its storey is Not carried: the file's "Level 1"
+ *   lands on the Showcase's own Level 1, matched by name and height, which carries no storey GlobalId.
+ * - W-CHK-2, an IFC2X3 IfcWallStandardCase the file puts in two storeys: its class is Changed (a wall here is
+ *   registered to IfcWall, which an export writes) and its storey stays Unread.
+ * - F-CHK-1, a 200 slab with its top on Level 1: bottom and thickness Preserved.
+ * - F-CHK-2, a slab sunk 300 below Level 1: it keeps that offset, so its bottom and thickness are Preserved.
+ * - D-CHK-1, a duct in one supply system: its system is Preserved.
+ *
+ * Synthetic, in its own hidden group, west of the campus and clear of every other sheet's demo.
+ */
+const SHEET = "sheet-g934-ifc-import-checks";
+const TABLE = "view-g934-ifc-import-checks";
+const PLAN = "view-g934-ifc-import-checks-plan";
+const GROUP = "group-g934-ifc-import-checks";
+export const IFC_IMPORT_CHECKS_SHOWCASE_SHEET = SHEET;
+export const IFC_IMPORT_CHECKS_SHOWCASE_GROUP = GROUP;
+/** The import's source key: each record lands as `imp.<key>.<GlobalId>`. */
+const SOURCE_KEY = "showcase-ifc-checks";
+/** The file's storeys and system, by GlobalId. */
+export const IFC_IMPORT_CHECKS_STOREY = "0cHeCkStOrEyL1dQX3x8v1";
+const STOREY_2 = "0cHeCkStOrEyL2dQX3x8v2";
+export const IFC_IMPORT_CHECKS_SYSTEM = "0cHeCkSuPpLyAiRdQX3x81";
+
+const G = {
+  wall: "0cHeCkWaLlOnE0dQX3x8v1",
+  wallTwice: "0cHeCkWaLlTwIcE0dQX3x2",
+  floor: "0cHeCkFlOoRsLaB0dQX3x3",
+  sunken: "0cHeCkSuNkEnSlAb0dQX34",
+  duct: "0cHeCkDuCtSuPpLy0dQX35",
+} as const;
+const id = (g: string) => `imp.${SOURCE_KEY}.${g}`;
+/** The five landed objects, by name on the sheet. */
+export const IFC_IMPORT_CHECKS_IDS = { wall: id(G.wall), wallTwice: id(G.wallTwice), floor: id(G.floor), sunken: id(G.sunken), duct: id(G.duct) } as const;
+/** The supply system the duct lands in: kept off the Showcase's air schematics, as other demo systems are. */
+export const IFC_IMPORT_CHECKS_SYSTEM_ID = id(IFC_IMPORT_CHECKS_SYSTEM);
+
+/** Where it all is: 80 m north of G-916's rooms (clear of their 30 m margin), well west of the campus. */
+export const IFC_IMPORT_CHECKS_ORIGIN = { x: -300_000, y: 400_000 } as const;
+const X0 = IFC_IMPORT_CHECKS_ORIGIN.x;
+const Y0 = IFC_IMPORT_CHECKS_ORIGIN.y;
+// 203 (8"), the same thickness as the plain walls on campus. The study group stays out of campus quantities.
+const THICK = 203;
+
+const pt = (x: number, y: number, z: number): ImportPoint => ({ x: X0 + x, y: Y0 + y, z });
+
+function boundsOf(points: readonly ImportPoint[]) {
+  const min = { x: Math.min(...points.map((p) => p.x)), y: Math.min(...points.map((p) => p.y)), z: Math.min(...points.map((p) => p.z)) };
+  const max = { x: Math.max(...points.map((p) => p.x)), y: Math.max(...points.map((p) => p.y)), z: Math.max(...points.map((p) => p.z)) };
+  return { min, max };
+}
+
+/** An upright box over the plan rectangle `x0..x1` by `y0..y1` (local mm), from `z0` up to `z1`. */
+function upright(x0: number, y0: number, x1: number, y1: number, z0: number, z1: number): ImportExtrusion {
+  return { base: [pt(x0, y0, z0), pt(x1, y0, z0), pt(x1, y1, z0), pt(x0, y1, z0)], along: { x: 0, y: 0, z: z1 - z0 } };
+}
+
+type Extra = Partial<Pick<ImportProduct, "verifiedStoreyId" | "verifiedSystemId" | "measuredSlabBody" | "groupIds" | "typeName" | "generalEntities">>;
+
+function product(globalId: string, entity: string, name: string, predefinedType: string | null, body: ImportExtrusion, extra: Extra = {}): ImportProduct {
+  const points = body.base.flatMap((p) => [p, { x: p.x + body.along.x, y: p.y + body.along.y, z: p.z + body.along.z }]);
+  const bounds = boundsOf(points);
+  const [origin] = body.base;
+  if (!origin) throw new Error(`G-934: ${name} needs a body`);
+  return {
+    sourceId: globalId, entity, physical: true, predefinedType, objectType: null, name, longName: null, tag: name,
+    storeyId: IFC_IMPORT_CHECKS_STOREY, typeId: null, typeName: null, hostId: null, groupIds: [],
+    geometry: { extrusions: [body], bounds, unread: null },
+    placement: { origin, xAxis: { x: 1, y: 0, z: 0 }, zAxis: { x: 0, y: 0, z: 1 }, bounds },
+    properties: {}, overall: { width: null, height: null }, material: null, ports: [],
+    ...extra,
+  };
+}
+
+/** The five objects as the IFC reader hands them over with its object receipt on (`collectObjectEvidence`). */
+export function ifcImportChecksSource(): ImportSource {
+  const products = [
+    // Contained in Level 1 by one relationship: the reader states that storey.
+    product(G.wall, "IfcWall", "W-CHK-1", "STANDARD", upright(0, -THICK / 2, 6000, THICK / 2, 0, 2800), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, typeName: "Wall" }),
+    // An IFC2X3 IfcWallStandardCase, contained in Level 1 and in Level 2: two containments, so the reader states no storey.
+    product(G.wallTwice, "IfcWallStandardCase", "W-CHK-2", "STANDARD", upright(0, 1500 - THICK / 2, 6000, 1500 + THICK / 2, 0, 2800), { typeName: "Wall", generalEntities: ["IfcWall"] }),
+    // 200 thick, its top on Level 1.
+    product(G.floor, "IfcSlab", "F-CHK-1", "FLOOR", upright(0, 3000, 4000, 6000, -200, 0), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, measuredSlabBody: true }),
+    // 200 thick, its top 300 below Level 1.
+    product(G.sunken, "IfcSlab", "F-CHK-2", "FLOOR", upright(4500, 3000, 6500, 5000, -500, -300), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, measuredSlabBody: true }),
+    // A 400 x 300 supply duct along x, 2.8 m up, assigned to one system.
+    product(G.duct, "IfcDuctSegment", "D-CHK-1", "RIGIDSEGMENT",
+      { base: [pt(0, 7800, 2650), pt(0, 8200, 2650), pt(0, 8200, 2950), pt(0, 7800, 2950)], along: { x: 6000, y: 0, z: 0 }, rectangle: { x: 300, y: 400 } },
+      { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, verifiedSystemId: IFC_IMPORT_CHECKS_SYSTEM, groupIds: [IFC_IMPORT_CHECKS_SYSTEM] }),
+  ];
+  const system: ImportGroup = { sourceId: IFC_IMPORT_CHECKS_SYSTEM, entity: "IfcDistributionSystem", name: "Check Supply Air", predefinedType: "AIRCONDITIONING", objectType: null, memberIds: [G.duct] };
+  return {
+    id: SOURCE_KEY, label: "G-934 import checks (synthetic IFC)", disciplines: ["architecture", "mechanical"],
+    storeys: [{ sourceId: IFC_IMPORT_CHECKS_STOREY, name: "Level 1", elevationMm: 0 }, { sourceId: STOREY_2, name: "Level 2", elevationMm: 3500 }],
+    groups: [system], products, unreadable: [],
+    // The reader's object receipt: on, with nothing unreadable.
+    unreadableObjects: [],
+  };
+}
+
+/** One row of G-934's table: one check of one object. */
+export interface IfcImportCheckRow {
+  readonly object: string;
+  readonly entity: string;
+  readonly check: string;
+  readonly file: string;
+  readonly landed: string;
+  readonly result: string;
+}
+
+const RESULT = { preserved: "Preserved", changed: "Changed", unread: "Unread", "not-carried": "Not carried" } as const;
+
+function shown(value: ImportFieldValue | null, missing: string): string {
+  if (value === null) return missing;
+  if (value.kind === "length") return lengthText(value.value, "metric");
+  return String(value.value);
+}
+
+/** The Showcase with the five objects landed, and the receipt's object checks for them. */
+export function showcaseIfcImportChecks(model: ModelState): { readonly model: ModelState; readonly rows: readonly IfcImportCheckRow[] } {
+  const plan = planIfcImport(ifcImportChecksSource(), { model, referenceId: "showcase-ifc-checks", sourceKey: SOURCE_KEY });
+  for (const elementId of [...Object.values(IFC_IMPORT_CHECKS_IDS), IFC_IMPORT_CHECKS_SYSTEM_ID]) {
+    if (!plan.records.some((r) => r.id === elementId)) throw new Error(`G-934: ${elementId} didn't convert (${JSON.stringify(plan.report.classes)})`);
+  }
+  const landed = landImport(model, plan.records);
+  if (landed.dropped.length > 0 || landed.dependents.length > 0) throw new Error(`G-934: the import set records aside: ${JSON.stringify([...landed.dropped, ...landed.dependents])}`);
+  const order = Object.values(G) as string[];
+  const rows = importObjectCheckRows(plan, landed.model)
+    .sort((a, b) => order.indexOf(a.sourceId) - order.indexOf(b.sourceId))
+    .flatMap((row) => (row.objectChecks ?? []).map((check) => ({
+      object: row.name ?? row.sourceId,
+      entity: row.entity,
+      check: check.label,
+      file: shown(check.sourceValue, "Not stated"),
+      landed: shown(check.branchValue, "None"),
+      result: RESULT[check.outcome],
+    })));
+  if (rows.length === 0) throw new Error("G-934: the receipt made no object checks");
+  return { model: landed.model, rows };
+}
+
+/** Sheet G-934: the receipt's object checks for the five objects, a plan of them, and what the checks prove. */
+export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly IfcImportCheckRow[]): Command[] {
+  const landed = Object.values(IFC_IMPORT_CHECKS_IDS).filter((elementId) => model.elements[elementId]);
+  const columns = [
+    { key: "object", label: "OBJECT" },
+    { key: "entity", label: "IFC ENTITY" },
+    { key: "check", label: "CHECK" },
+    { key: "file", label: "THE FILE SAYS" },
+    { key: "landed", label: "LANDED" },
+    { key: "result", label: "RESULT" },
+  ];
+  const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
+  return [
+    { type: "create_group", groupId: GROUP, name: "G-934 IFC Import Checks", description: "Two walls, two slabs and a duct from a synthetic IFC file; shown only on G-934.", defaultVisibility: "hide" },
+    { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
+    {
+      type: "create_view", viewId: TABLE, name: "IFC import report: object checks", viewType: "schedule",
+      props: {
+        discipline: "general",
+        scheduleV2: {
+          name: "IFC import report: object checks",
+          source: { kind: "static", columns: columns.map((c) => ({ ...c })), rows: rows.map((r) => ({ ...r })) },
+          columns: columns.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.2, emptyText: "—" },
+          footerNotes: ["Read from the import receipt's object checks; ifc.importChecks in a script makes the same comparison for one record."],
+        },
+      },
+    },
+    {
+      type: "create_view", viewId: PLAN, name: "IFC import checks: plan", viewType: "floor_plan",
+      crop: { min: at(-500, -1000), max: at(7000, 9000) },
+      // Mechanical shows the supply run with the walls and slabs beneath it. A general plan omits the run.
+      props: { level: "Level 1", scale: 100, discipline: "mechanical", groupDisplay: { [GROUP]: "show" } },
+    },
+    { type: "create_sheet", sheetId: SHEET, number: "G-934", name: "IFC IMPORT CHECKS", discipline: "general", group: "Coordination", sortOrder: 934, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g934-ifc-import-checks", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "DID EACH OBJECT KEEP ITS IFC CLASS, STOREY AND SYSTEM ON IMPORT?", bold: true }] },
+        { runs: [{ text: "For each sampled object, the import receipt compares the file's IFC entity with the landed class's registered entity, the storey of one explicit containment with the level used, the one directly assigned system with a run's system, and a plain flat slab's bottom and thickness." }] },
+        { runs: [{ text: "Preserved: kept. Changed: another value. Unread: the file doesn't say it unambiguously (two storeys, two systems, a sloped or cut slab), so nothing is guessed from height or name. Not carried: a level matched to the storey only by name and height carries no storey GlobalId." }] },
+        { runs: [{ text: "The receipt samples up to 60 objects per outcome. It is not a whole-file fidelity check. Run ifc-import-checks to make the same comparison with ifc.importChecks(ctx, id, file)." }] },
+      ],
+    },
+    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks", sheetId: SHEET, viewId: TABLE, center: { x: 122, y: 168 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks-plan", sheetId: SHEET, viewId: PLAN, center: { x: 276, y: 152 }, scale: 100, title: "none" },
+  ];
+}

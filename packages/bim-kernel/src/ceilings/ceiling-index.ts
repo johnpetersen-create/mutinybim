@@ -1,4 +1,5 @@
 import { registerRevisionCarry } from "../revision-carry";
+import { cellRange } from "../spaces/cell-range";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Vec2 } from "../types";
 import { ceilingCovers, ceilingForm, ceilingHeightAtPoint, ceilingRoleId, ceilingSlope, isCeiling } from "./read";
@@ -50,13 +51,10 @@ function cellsOf(c: Ceiling): number[] | null {
     y1 = Math.max(y1, p.y);
   }
   if (!Number.isFinite(x0)) return [];
-  const i0 = Math.floor(x0 / GRID_MM);
-  const i1 = Math.floor(x1 / GRID_MM);
-  const j0 = Math.floor(y0 / GRID_MM);
-  const j1 = Math.floor(y1 / GRID_MM);
-  if ((i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS) return null;
+  const cells = cellRange({ minX: x0, minY: y0, maxX: x1, maxY: y1 }, GRID_MM);
+  if (cells.count > MAX_CELLS) return null;
   const out: number[] = [];
-  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) out.push(cellKey(i, j));
+  for (let i = cells.x0; i <= cells.x1; i++) for (let j = cells.y0; j <= cells.y1; j++) out.push(cellKey(i, j));
   return out;
 }
 
@@ -236,15 +234,19 @@ const MAX_LINE_CELLS = 2048;
 export function ceilingsAlong(elements: Elements, levelId: ElementId, start: Vec2, end: Vec2, halfWidthMm: number): Ceiling[] {
   const lvl = indexOf(elements).levels.get(levelId);
   if (!lvl) return [];
-  const steps = Math.max(1, Math.ceil(Math.hypot(end.x - start.x, end.y - start.y) / GRID_MM));
-  const cell = (v: number) => Math.floor(v / GRID_MM);
-  if (steps * (2 + (2 * halfWidthMm) / GRID_MM) ** 2 > MAX_LINE_CELLS) return ceilingsOnLevel(elements, levelId);
+  // A width that isn't a number is near nothing, however long the line.
+  const steps = Number.isNaN(halfWidthMm) ? 0 : Math.max(1, Math.ceil(Math.hypot(end.x - start.x, end.y - start.y) / GRID_MM));
+  // Counted without the width too: a negative one can bring the cells to none, however many steps there are.
+  if (steps > MAX_LINE_CELLS || steps * (2 + (2 * halfWidthMm) / GRID_MM) ** 2 > MAX_LINE_CELLS) return ceilingsOnLevel(elements, levelId);
   const ids = new Set<ElementId>(lvl.wide);
   for (let i = 0; i < steps; i++) {
     const a = { x: start.x + ((end.x - start.x) * i) / steps, y: start.y + ((end.y - start.y) * i) / steps };
     const b = { x: start.x + ((end.x - start.x) * (i + 1)) / steps, y: start.y + ((end.y - start.y) * (i + 1)) / steps };
-    for (let x = cell(Math.min(a.x, b.x) - halfWidthMm); x <= cell(Math.max(a.x, b.x) + halfWidthMm); x++) {
-      for (let y = cell(Math.min(a.y, b.y) - halfWidthMm); y <= cell(Math.max(a.y, b.y) + halfWidthMm); y++) {
+    const cells = cellRange({ minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) }, GRID_MM, halfWidthMm);
+    // `steps` keeps the number of cells down, but not how far off they are.
+    if (cells.count === Infinity) return ceilingsOnLevel(elements, levelId);
+    for (let x = cells.x0; x <= cells.x1; x++) {
+      for (let y = cells.y0; y <= cells.y1; y++) {
         for (const id of lvl.cells.get(cellKey(x, y)) ?? []) ids.add(id);
       }
     }

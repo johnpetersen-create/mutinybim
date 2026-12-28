@@ -18,6 +18,7 @@ function fromExisting(row: Row): Outcome {
   if (row.outcome === 'linked') return 'reference_only'
   if (row.outcome === 'unreadable') return 'source_unreadable'
   return row.fieldChecks?.some((check) => difference(check.outcome)) || row.openingGeometryChecks?.some((check) => difference(check.outcome))
+    || row.objectChecks?.some((check) => difference(check.outcome))
     ? 'native_with_differences' : 'native'
 }
 

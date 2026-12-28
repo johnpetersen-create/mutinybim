@@ -1,8 +1,9 @@
-import { asElementId, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, checkImportedObject, elementLevel, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 export interface IfcProfileRunRead {
   readonly runId: string;
@@ -134,6 +135,52 @@ export interface IfcImportChoicesRead {
    */
   readonly choices: readonly ImportDecision[];
 }
+
+/**
+ * What an IFC file says of one object, as `ifc.importChecks` compares it. Leave out (or null) anything the file
+ * doesn't say unambiguously: that check is then `unread`, never guessed.
+ */
+export interface IfcImportFileReads {
+  /** Its IFC entity, as the file writes it ("IfcWall", "IfcSlab", "IfcDuctSegment"). */
+  readonly entity?: string | null;
+  /** The GlobalId of the storey that one explicit containment relationship puts it in; not one reached through a parent or a space. */
+  readonly storeyId?: string | null;
+  /** The GlobalId of the one distribution system the file assigns it to directly. */
+  readonly systemId?: string | null;
+  /** A plain flat slab's bottom, mm, in the model's coordinates (the same frame as its level elevations). */
+  readonly slabBottomMm?: number | null;
+  /** A plain flat slab's thickness, mm. */
+  readonly slabThicknessMm?: number | null;
+}
+
+/** One comparison `ifc.importChecks` makes between the file and the landed record. */
+export interface IfcImportCheck {
+  /** `class` and `storey` for every object, `system` for a pipe or duct run or fitting, `slab_bottom` and `slab_thickness` for a slab. */
+  readonly field: "class" | "storey" | "system" | "slab_bottom" | "slab_thickness";
+  readonly label: string;
+  /**
+   * `preserved`: the record keeps the file's value. `changed`: it has another. `unread`: the file didn't say it
+   * unambiguously, so nothing is concluded. `not_carried`: the file says it, the record doesn't (a level matched to
+   * the storey by name or height only carries no storey).
+   */
+  readonly status: "preserved" | "changed" | "unread" | "not_carried";
+  /** The file's value: an IFC entity, a GlobalId, or a length in mm. Null when unread. */
+  readonly file: string | number | null;
+  /** The landed record's value, in the same form. Null when it carries none. */
+  readonly landed: string | number | null;
+  /** Where the file's value comes from, in words. */
+  readonly sourceField: string;
+}
+
+/** What `ifc.importChecks` reads of one imported element. */
+export interface IfcImportChecksRead {
+  readonly elementId: string;
+  /** Its GlobalId in the file it came from. */
+  readonly ifcGlobalId: string;
+  readonly checks: readonly IfcImportCheck[];
+}
+
+const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, storeyId: true, systemId: true, slabBottomMm: true, slabThicknessMm: true });
 
 export const ifc = {
   /**
@@ -288,6 +335,50 @@ export const ifc = {
       widthMm: run.size.width, heightMm: run.size.height, openWallMm: run.size.openWallMm ?? null,
       start: { ...run.start }, end: { ...run.end },
     };
+  },
+
+  /**
+   * Whether an element brought in from an IFC file kept what the file says of it: its IFC class (against the IFC
+   * entity its landed class is registered to), its storey (only a level made from or synced to that storey carries
+   * one), its distribution system (a run or fitting, against a system that came from the same file version) and a
+   * plain flat slab's bottom and thickness. Each check is `preserved`, `changed`, `unread` or `not_carried`. `file`
+   * holds what the file says, as the import report reads it; leave out what it doesn't say unambiguously. This
+   * compares one record with values you state; it is not a whole-file fidelity check. Reads the model only.
+   */
+  importChecks(ctx: ScriptContext, elementId: string, file: IfcImportFileReads): IfcImportChecksRead {
+    const el = elementOf(ctx, "ifc.importChecks", elementId);
+    if (!file || typeof file !== "object" || Array.isArray(file)) throw new ScriptRunError("ifc.importChecks needs what the file says of the element, such as { entity: \"IfcWall\" }.");
+    assertKnownOptions(file, IMPORT_READ_KEYS, "ifc.importChecks file");
+    const text = (key: "entity" | "storeyId" | "systemId") => {
+      const v = file[key];
+      if (v !== undefined && v !== null && typeof v !== "string") throw new ScriptRunError(`ifc.importChecks: file.${key} must be a string or null.`);
+      return v ?? null;
+    };
+    const mm = (key: "slabBottomMm" | "slabThicknessMm") => {
+      const v = file[key];
+      if (v !== undefined && v !== null && (typeof v !== "number" || !Number.isFinite(v))) throw new ScriptRunError(`ifc.importChecks: file.${key} must be a number of mm or null.`);
+      return v ?? null;
+    };
+    const reads = { entity: text("entity"), storeyId: text("storeyId"), systemId: text("systemId"), slabBottomMm: mm("slabBottomMm"), slabThicknessMm: mm("slabThicknessMm") };
+    const ifcGlobalId = globalIdOf(el);
+    if (!ifcGlobalId) throw new ScriptRunError(`ifc.importChecks compares an element brought in from an IFC file; ${elementId} was drawn here.`);
+    return onWorking(ctx, "ifc.importChecks", (model) => {
+      // A record the slice left out would read as "not carried". Refuse instead of concluding.
+      const slice = sliceOf(ctx);
+      if (slice && !elementLevel(model.elements, el) && !sliceHoldsAll(slice, "level")) {
+        throw new ScriptReadError('To check the storey with ifc.importChecks, include "level" in reads.kinds or set reads.all to true.');
+      }
+      const systemId = (el.kind === "run_segment" || el.kind === "run_fitting") ? el.systemId : undefined;
+      if (systemId && !model.elements[systemId]) {
+        throw new ScriptReadError(`To check the system with ifc.importChecks, read ${systemId} too (reads: { ids: ["${elementId}", "${systemId}"] }).`);
+      }
+      const value = (v: { readonly value: string | number | boolean } | null) => (v === null || typeof v.value === "boolean" ? null : v.value);
+      const checks = (checkImportedObject(reads, el, model) ?? []).map((c): IfcImportCheck => ({
+        field: c.field, label: c.label, status: c.outcome === "not-carried" ? "not_carried" : c.outcome,
+        file: value(c.sourceValue), landed: value(c.branchValue), sourceField: c.sourceField,
+      }));
+      return { elementId, ifcGlobalId, checks };
+    });
   },
 
   /** A room's floor offset from its level and its stated height: the body an IFC export writes for it. Reads the model only. */

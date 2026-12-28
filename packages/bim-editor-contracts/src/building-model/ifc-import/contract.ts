@@ -74,11 +74,23 @@ const openingGeometryCheckSchema = fieldCheckSchema.extend({
   sourceValue: openingGeometryValueSchema.nullable(),
   branchValue: openingGeometryValueSchema.nullable(),
 })
+const objectCheckValueSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("length"), value: z.number(), unit: z.literal("mm") }),
+  z.object({ kind: z.literal("global-id"), value: z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/) }),
+  z.object({ kind: z.literal("ifc-entity"), value: z.string().regex(/^Ifc[A-Za-z0-9]{1,92}$/) }),
+])
+/** Class, storey, system and slab checks (#2339), kept apart so a reader of the older groups never meets the new value kind. */
+const objectCheckSchema = fieldCheckSchema.extend({
+  field: z.enum(["class", "storey", "system", "slab_bottom", "slab_thickness"]),
+  sourceValue: objectCheckValueSchema.nullable(),
+  branchValue: objectCheckValueSchema.nullable(),
+})
 const objectEvidenceRowSchema = z.discriminatedUnion("outcome", [
   z.object({
     ...objectIdentity, outcome: z.literal("converted"), elementId: z.string(), classLabel: z.string(),
     ambiguousSource: z.literal(true).optional(),
     fieldChecks: z.array(fieldCheckSchema).optional(), openingGeometryChecks: z.array(openingGeometryCheckSchema).optional(),
+    objectChecks: z.array(objectCheckSchema).optional(),
   }),
   z.object({ ...objectIdentity, outcome: z.literal("linked"), reason: z.string() }),
   z.object({ ...objectIdentity, outcome: z.literal("unreadable"), reason: z.string() }),

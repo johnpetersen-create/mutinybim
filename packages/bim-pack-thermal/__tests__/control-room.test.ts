@@ -109,6 +109,25 @@ describe("the room that runs a unit serving several", () => {
     }
   });
 
+  it("uses a planned thermostat's room hint until it is placed, never its placeholder coordinates", () => {
+    const placed = place("T-1", "thermostat", "B");
+    const wire = link("rtu-1", "t-1");
+    const planned = { ...placed, planned: { spaceHint: id("C") } };
+    expect(control(planned, wire)).toMatchObject({ room: "C", basis: "thermostat", detail: expect.stringContaining("planned, room assigned") });
+    expect(control(planned)).toMatchObject({ room: "C", basis: "thermostat", detail: expect.stringContaining("assigned to it") });
+    expect(control(placed, wire).detail).not.toContain("planned");
+    expect(control(placed, wire)).toMatchObject({ room: "B", basis: "thermostat" });
+  });
+
+  it("falls back to room area when a planned sensor has no usable room hint", () => {
+    const sensor = place("TS-1", "sensor", "B");
+    const wire = link("rtu-1", "ts-1");
+    for (const planned of [{ levelHint: id("L1") }, { spaceHint: id("missing") }]) {
+      const unplaced = { ...sensor, planned };
+      expect(control(unplaced, wire)).toMatchObject({ room: "A", basis: "largest_floor_area" });
+    }
+  });
+
   it("puts the unit's own sensor before one that shares a panel with it, and before an unlinked thermostat", () => {
     const got = control(place("CP-1", "panel", 30), place("TS-1", "sensor", "A"), place("TS-2", "sensor", "C"), place("T-1", "thermostat", "B"), link("cp-1", "rtu-1", "ts-1"), link("rtu-1", "ts-2"));
     expect(got).toMatchObject({ room: "C", detail: "room temperature sensor TS-2 is linked to it" });

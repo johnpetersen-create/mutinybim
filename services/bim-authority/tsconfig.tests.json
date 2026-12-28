@@ -1,0 +1,7 @@
+{
+  "//": "The model server's tests. Its own tsconfig.json leaves them out, because it is also checked where Jest isn't installed.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["node", "jest"] },
+  "include": ["src/**/__tests__/**/*.ts", "__tests__/**/*.ts"],
+  "exclude": ["node_modules"]
+}

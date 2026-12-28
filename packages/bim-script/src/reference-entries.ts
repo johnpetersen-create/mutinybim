@@ -2963,6 +2963,22 @@ export default defineScript({
     example: kitExampleSource("countertop"),
   },
   {
+    name: "building.spaceAdjacency",
+    summary: "Read only. For 1 to 64 named pairs of spaces { a, b, relation }, with relation \"required\", \"preferred\" or \"prohibited\", says what lies between them on plan (nothing, a wall, or a room separator line) and lists the doors and empty openings from the floor up in a shared wall. Windows and small or high openings such as duct holes don't count, and a shared wall alone is not a connection. A room separator counts as a connection. Each pair gets outcome met, not_met or violated, and a blocker in words when it fails, naming the wall. Built on the analytical space boundaries (building.spaceBoundaries). Read levels and the kinds space, wall, opening, space_separator, ceiling, slab and roof (or reads.all); otherwise, or for a space with no closed outline, the report is not_checked with the reason, never a guess. A modeled connection is not an egress or passability finding.",
+    signature: "spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport",
+    example: kitExampleSource("space-adjacency"),
+    searchPhrases: ["do these rooms connect", "check required adjacencies", "which rooms must not open onto each other", "is there a door between two rooms"],
+    topics: ["adjacency", "space adjacency", "room relationships", "door between rooms", "shared wall", "required", "preferred", "prohibited", "brief", "program", "A-1165"],
+  },
+  {
+    name: "building.roomProgramComparison",
+    summary: "Read only. Compares a named brief of up to 16 targets { use: { libraryId, useId }, requiredCount?, targetAreaPerSpace? } with up to 64 supplied space IDs. Matches by space use (library and ID), never by room name. Each row counts and measures the supplied spaces of that use and gives the count difference; each space is measured (with its area against the target), outside_program, or not_checked with a reason (unread, not_a_space, no_use, unplaced, unreviewed_detection, open_boundary, unsupported_bounds, invalid_outline). A row's actualCount is null when a space not checked could change it, so a partial count never looks complete. Only the supplied spaces are counted, not the whole model. Space uses from the built-in catalog have libraryId \"builtin:space-uses\".",
+    signature: "roomProgramComparison(ctx: ScriptContext, spec: RoomProgramSpec): RoomProgramComparison",
+    example: kitExampleSource("room-program"),
+    searchPhrases: ["compare rooms with the brief", "check the room program", "how many offices does the brief need", "room areas against targets"],
+    topics: ["room program", "space program", "brief", "room counts", "target area", "planned versus modeled", "space use", "A-1165"],
+  },
+  {
     name: "building.furnitureList",
     summary: "Counts the furniture and casework placed in the model by mark, name, size and product, with their ids and rooms, and says what doesn't add up. problems names pieces with no mark or product, pieces in no room, one mark on different pieces, two marks on the same piece, and two pieces on one spot. Give `expected`, the lines of a supplier's or owner's list, to find counts and products that differ and lines on one side only. Give `schedule`, a schedule view's id, to find placed pieces it leaves out. Product is the manufacturer and model on the piece or its type. A blank stays blank and is never guessed. `rooms` or `ids` narrow it, and ids can name placed library parts, which aren't counted otherwise. It checks and edits nothing: print the schedule itself with documents.schedule and classes: [\"arch.component\"]. For a live sheet: documents.placeCalcBlock(ctx, sheet, \"architecture.furniture_list\", at, { options: { spaceIds, expected: \"T-1 = 1; C-1 = 4 = Sample Co. C100\" } }). Set reads: { all: true }.",
     signature: "furnitureList(ctx: ScriptContext, spec?: FurnitureListSpec): FurnitureListResult",
@@ -4504,6 +4520,13 @@ export default defineScript({
     topics: ["fire resistance", "fire rating evidence", "assembly evidence", "engineering handoff", "reaction to fire", "fire separation", "missing evidence", "source pin"],
   },
   {
+    name: "checks.steerSlew",
+    summary: "Check an articulated vehicle that steers its hinge while its front axle stays put, such as a loader folding on the spot. It starts straight and both axles are the same distance from the hinge. Bodies are [back, front, right, left] millimetres from the hinge, x forward and y left. Obstacles are [min x, max x, min y, max y] from the front axle, x along its first heading. Each leg turns the hinge to an angle in radians, at most 1.25. Clear covers every angle on the way, blocked names one contact, and anything it can't settle reads not proven. Pass { witness } to replay a receipt against the current declaration. No model search, rolling axles, tire slip, loads or contact between its own bodies.",
+    signature: "steerSlew(input: SteerSlewInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: SteerSlewCheck }>",
+    example: kitExampleSource("check-steer-slew"),
+    topics: ["articulated steering", "hinge slew", "loader", "center pivot", "steer in place", "checks.steerSlew", "G-474"],
+  },
+  {
     name: "checks.heldTrack",
     summary: "Check the pin, slot, stroke and spring torque of a declared centred Scotch yoke over a quarter turn. The range is tan(angle / 2) between 0 and 1. Use millimetres, newtons and newton-metres. Pass { witness } to independently replay a stored receipt against the same declaration. No model search, friction, impact or external loads.",
     signature: "heldTrack(input: HeldTrackInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: HeldTrackCheck }>",
@@ -5335,6 +5358,14 @@ export default defineScript({
     signature: "proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; kinds?: readonly SheetProofKind[]; maxFindings?: number }): ProofSheetReport",
     example: kitExampleSource("print-proof"),
     topics: ["sheets", "print proof", "labels", "collisions", "missing part marks", "review label overlap", "markup covers text", "hidden schedule values", "swapped schedule values", "schedule row mismatch", "units", "checks", "title block overflow", "long project name", "text fit", "sheet note margin", "note overhang", "keynote list past the border", "table runs off the sheet", "viewport overhang", "viewport overlap", "schedule footer notes", "drawing area", "issuable", "print hash", "reissue", "shaded 3d order"],
+  },
+  {
+    name: "documents.tagAudit",
+    summary: "Tag audit across the set: reads each row of a schedule (or several) against the marks that print on floor and ceiling plans placed on sheets. Returns each row's mark and every sheet, plan and tag that prints it; scheduledNotTagged (rows whose mark prints on no placed plan: a tag the plan hides, or one only in a plan on no sheet, does not count); markedByPlanOnly (doors and windows whose mark prints only as the plan's own mark, where no tag labels them; such a placement has tagId null); taggedNotScheduled (printed marks on elements of the schedule's kind, its source before its filters, that are no row of it); duplicateMarks (one mark on more than one row of the same schedule; a type schedule, whose rows each stand for several elements, reports none); and noMark (rows with no mark, whose tag prints \"?\"). Every count lists its element ids. `sheets` limits the set to those sheets. Automatic part marks and older model-level tags do not count yet. Reports only: documents.autoTag adds tags. Needs reads: { all: true }. Read-only.",
+    signature: "tagAudit(ctx: ScriptContext, spec: { schedule: string | readonly string[]; sheets?: readonly string[]; maxRows?: number }): TagAuditReport",
+    example: kitExampleSource("tag-audit"),
+    topics: ["tag audit", "door tags", "untagged doors", "tags not in schedule", "duplicate marks", "door schedule", "window schedule", "sheet set", "print proof", "set check", "missing tags", "mark", "QA before issue"],
+    searchPhrases: ["which doors are not tagged", "is every scheduled door tagged on a plan", "find duplicate door marks", "tag with no schedule row"],
   },
   {
     name: "documents.siteSummarySheet",
@@ -6848,6 +6879,15 @@ export default defineScript({
     example: kitExampleSource("indirect-waste-open-end"),
   },
   {
+    name: "plumbing.wetTree",
+    summary: "Use reads: { all: true } on a complete model. Pins the working snapshot with fire_protection.hydraulic_pin and runs fire_protection.hydraulic_schedule on the same system. Returns entry psi, total gpm, governing sprinkler paths and tagged receipt digests. Requires rated wet sprinklers, listed straight pipe and authored Hazen-Williams C. Tee losses omitted. No supply or compliance assessment. Rerun after edits or saving.",
+    signature: "wetTree(ctx: ScriptContext, systemId: string): WetTreeReport",
+    // Exact read IDs stay in the summary for search. As topic aliases they
+    // would shadow the native reads on models with the fire protection add-on.
+    topics: ["fire protection", "sprinkler", "wet tree", "hydraulic schedule", "hydraulic pin", "FP-602"],
+    example: kitExampleSource("fp-wet-tree"),
+  },
+  {
     name: "plumbing.reviewIndirectWaste",
     summary: "Compare an open indirect waste or condensate pipe end with the clear rectangular opening centred on a selected receptor. Width and depth follow local axes. Supply rimOffset above the part insertion point. Reports the bare outlet’s lowest edge above the rim and projected edge margin (negative outside), both as lengths. Optional minimumGap and maximumGap are project limits. Missing receptor or dimensions are unverified. For unlisted pipe, supply the bare outlet outsideDiameter as a positive length for this review only. Otherwise a downward vertical outlet gives only the elevation gap, without a margin or limit check. Omit outsideDiameter for listed sizes. A full projection reports outsideDiameter and diameterSource (catalog or supplied). A review (not measured) lists its reasons: outside_opening (the pipe\u2019s outer edge crosses the opening), at_or_below_rim (the lowest edge is not above the rim), below_minimum and above_maximum (the gap is outside your limits), and verify_direction (the selected end is not a plumb drop: it is level, rises or leans, so the end face is not at one elevation and the projection does not show where it discharges; check that outlet by hand or redraw it as a vertical drop). verify_direction never clears a review and no option waives it. Check angled discharge, capture, splashing and applicable rules separately. Include levels, run_segment, mep_system, part, part_type and all load_point rows. See indirect-waste-review.",
     signature: "reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview",
@@ -6990,7 +7030,8 @@ export default defineScript({
   },
   {
     name: "automation.review",
-    summary: "Trace connected supply outlets and return grilles by level in airflow. Review integration.fanProof, exhaust airflow, DDC and equipment responsibilities, wired I/O and BACnet point ownership with CSV. `operation` is the offline simulation's own case, for automation.simulate; the unit's sequence, alarms and field tests are in sequence.review. No device access.",
+    searchPhrases: ["rooftop sensor assignment"],
+    summary: "Check the rooftop sensor assignment. `confirmed` is true only when the sensor is placed in its assigned room and the unit serves that room. Trace supply outlets and return grilles by level in airflow. Review integration.fanProof, exhaust airflow, DDC and equipment responsibilities, wired I/O and BACnet point ownership with CSV. `operation` is the offline simulation's own case, for automation.simulate; the unit's sequence, alarms and field tests are in sequence.review. No device access.",
     signature: "review(ctx: ScriptContext, spec: RtuReviewSpec): RtuReview",
     example: kitExampleSource("rtu-controls"),
     topics: ["building automation", "BAS", "HVAC controls", "DDC", "RTU", "points list", "fan proof", "mechanical.rtu_controls", "commissioning", "CSV", "BACnet points", "point mapping", "sequence of operations", "alarm matrix", "trends", "trend logs"],
@@ -8179,6 +8220,14 @@ export default defineScript({
     example: kitExampleSource("ifc-classification"),
     searchPhrases: ["what cost code does this wall have", "classification codes in the IFC export", "does the IFC file carry our CSI codes", "type code or instance code", "IfcClassificationReference for an element", "group by classification in another tool"],
     topics: ["classification", "cost code", "CSI", "MasterFormat", "UniFormat", "ifc", "export", "IfcClassification", "IfcClassificationReference", "IfcRelAssociatesClassification", "element type", "qto", "estimating"],
+  },
+  {
+    name: "ifc.importChecks",
+    summary: "Whether an element brought in from an IFC file kept what the file says of it. Pass what the file states (`{ entity, storeyId, systemId, slabBottomMm, slabThicknessMm }`; leave out anything it doesn't say unambiguously). Returns `{ elementId, ifcGlobalId, checks }`, each check `{ field, label, status, file, landed, sourceField }` with status `preserved`, `changed`, `unread` or `not_carried`. Class is checked against the landed class's registered IFC entity; storey only against a level made from that storey (a level matched by name or height carries none); system for a pipe or duct run or fitting; bottom and thickness for a flat slab. Compares one record, not a whole file. Read the level (`levels: true`) and a run's system.",
+    signature: "importChecks(ctx: ScriptContext, elementId: string, file: IfcImportFileReads): IfcImportChecksRead",
+    example: kitExampleSource("ifc-import-checks"),
+    searchPhrases: ["did the import keep the IFC class", "check the storey of an imported object", "is the imported duct still in its system", "import report object checks", "slab bottom after IFC import"],
+    topics: ["ifc", "import", "import report", "receipt", "fidelity", "class", "storey", "system", "slab", "IfcBuildingStorey", "IfcDistributionSystem", "round trip"],
   },
   {
     name: "ifc.roomBody",

@@ -4,9 +4,9 @@
  *
  * A part type's simple geometry can hold several solids, each pushed along
  * its own direction (`parts.pieceAlong`): upright posts, a level or sloped
- * rail, balusters. An IFC railing the file draws as separate solids comes in
- * the same way, one part of all its exact pieces (or stays linked, saying
- * which piece isn't one). The 3D view, sections, clash, mesh export and IFC
+ * rail, balusters. An IFC railing the file draws as up to 64 separate solids
+ * comes in the same way, one part of all its exact pieces (or stays linked,
+ * saying why). The 3D view, sections, clash, mesh export and IFC
  * export all read each piece where it is, never the box around the railing.
  *
  * This script saves a stair railing that climbs 30° over 3 m (two posts, a

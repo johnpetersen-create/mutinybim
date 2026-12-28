@@ -231,3 +231,28 @@ it.each(['light', 'dark'] as const)('shows separate relationship, coordinates an
   expect(screen.getByRole('row', { name: /Bottom elevation.*75 mm.*0 mm.*Changed/ })).toBeVisible()
   expect(screen.getByRole('row', { name: /Width axis in plan.*45°.*0°.*Changed/ })).toBeVisible()
 })
+
+it.each(['light', 'dark'] as const)('shows object checks before legacy fields and clears selection on a new receipt in %s', (colorScheme) => {
+  const row = {
+    ...rows[0], entity: 'IfcWallStandardCase',
+    objectChecks: [
+      { field: 'class', label: 'IFC class', sourceField: 'Written entity', outcome: 'changed',
+        sourceValue: { kind: 'ifc-entity', value: 'IfcWallStandardCase' }, branchValue: { kind: 'ifc-entity', value: 'IfcWall' } },
+      { field: 'storey', label: 'Building storey', sourceField: 'Explicit containment', outcome: 'not-carried',
+        sourceValue: { kind: 'global-id', value: rows[1].sourceId }, branchValue: null },
+    ],
+    fieldChecks: [{ label: 'Wall thickness', sourceField: 'Profile', outcome: 'preserved',
+      sourceValue: { kind: 'length', value: 200, unit: 'mm' }, branchValue: { kind: 'length', value: 200, unit: 'mm' } }],
+  }
+  const view = (entry: unknown) => <MutinyThemeProvider colorScheme={colorScheme}>
+    <ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows: [entry], total: 1 } })} />
+  </MutinyThemeProvider>
+  const { rerender } = render(view(row))
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${row.sourceId} Converted` }))
+  expect(screen.getByRole('row', { name: /IFC class.*IfcWallStandardCase.*IfcWall.*Changed/ })).toBeVisible()
+  expect(screen.getByRole('row', { name: /Building storey.*Not stored.*Not carried/ })).toBeVisible()
+  expect(screen.getAllByRole('rowheader').map((cell) => cell.textContent?.split(' ')[0])).toEqual(['IFC', 'Building', 'Wall'])
+  rerender(view(rows[1]))
+  expect(screen.queryByRole('table', { name: 'Fields checked at import' })).toBeNull()
+})

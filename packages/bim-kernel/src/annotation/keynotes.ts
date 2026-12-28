@@ -129,7 +129,7 @@ export function placedTagFilter(model: ModelState, view: ViewElement, window: An
 }
 
 /** The filter for a view drawn at `scale`, on its own crop. */
-function placedTagsAt(model: ModelState, view: ViewElement, scale: number): (item: DrawingItem) => boolean {
+export function placedTagsAt(model: ModelState, view: ViewElement, scale: number): (item: DrawingItem) => boolean {
   return placedTagFilter(model, view, annotationWindow(view, effectiveCrop(model, view, viewContentItems(model, view)), scale));
 }
 

@@ -83,10 +83,12 @@ import { MASSING_OPTIONS } from "./showcase-massing-options";
 import { OWN_SECTION_GROUP } from "./showcase-own-sections";
 import { SHOWCASE_STEEL_GROUP } from "./showcase-steel-connectivity";
 import { EXCLUDE_SECONDARY_GIRDER } from "./showcase-secondary-girder";
+import { IFC_IMPORT_CHECKS_SHOWCASE_GROUP } from "./showcase-ifc-import-checks";
 import { EXCLUDE_GENERIC_IMPORT_STUDY } from "./showcase-generic-import-category";
 import { BUILDING_STARTER_GROUP } from "./showcase-building-starter";
 import { PLAN_READ_GROUP } from "./showcase-plan-read";
 import { DOOR_CLEARANCE_GROUP } from "./showcase-door-clearance";
+import { EXCLUDE_TAG_AUDIT } from "./showcase-tag-audit";
 import { GATE_COMPARE_GROUP } from "./showcase-gate-compare";
 
 export const SEAM_REVIEW_GROUP = "group-a103-seam";
@@ -174,6 +176,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     FOOTING_STEP_GROUP,
     EXCLUDE_ANCHORAGE.value,
     EXCLUDE_GENERIC_IMPORT_STUDY.value,
+    IFC_IMPORT_CHECKS_SHOWCASE_GROUP,
     EXCLUDE_RENOVATION_PHASES.value,
     EXCLUDE_STOREFRONT.value,
     PLAN_READ_GROUP,
@@ -183,6 +186,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     EXCLUDE_AVATARS.value,
     GIVEN_STAIR_GROUP,
     EXCLUDE_WALK_GAME.value,
+    EXCLUDE_TAG_AUDIT.value,
     EXCLUDE_CHASE_GAME.value,
     EXCLUDE_FINDING_GAME.value,
     EXCLUDE_DRIVABLE_PARTS.value,

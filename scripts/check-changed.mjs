@@ -67,7 +67,7 @@ const reachesEveryTest = file => /(^|\/)(package(-lock)?\.json|\.npmrc|__mocks__
 // Checks that always run cover all of these.
 const hasOwnCheck = file => file.startsWith("docs/reference/") || file === "llms.txt" // docs:check
   || /^(eslint-suppressions|typed-lint-suppressions|\.oxlintrc)\.json$/.test(file) // check-suppressions and lint
-  || /^(packages\/tsconfig[^/]*|(services|apps)\/[^/]+\/tsconfig)\.json$/.test(file); // typecheck
+  || /^(packages\/tsconfig[^/]*|(services|apps)\/[^/]+\/tsconfig|services\/bim-authority\/tsconfig\.tests)\.json$/.test(file); // typecheck
 
 const changesLint = file => /^(eslint\/|eslint\.config\.|eslint-suppressions\.json$|package(-lock)?\.json$)/.test(file);
 const isCode = file => /\.[cm]?[jt]sx?$/.test(file);

@@ -139,5 +139,9 @@
       "@permitzip/bim-editor/*": ["./bim-editor/src/*"]
     }
   },
-  "include": ["bim-*/src/**/*.ts", "bim-*/src/**/*.tsx", "bim-*/__tests__/**/*.ts", "bim-*/__tests__/**/*.tsx", "bim-*/scripts/**/*.ts", "../scripts/bim/check-ifc-ids.mts", "../scripts/bim/__tests__/**/*.ts"]
+  "include": [
+    "bim-*/src/**/*.ts", "bim-*/src/**/*.tsx", "bim-*/__tests__/**/*.ts", "bim-*/__tests__/**/*.tsx", "bim-*/testing/**/*.ts", "bim-*/testing/**/*.tsx",
+    "bim-*/scripts/**/*.ts", "bim-*/scripts/**/*.mts", "bim-*/examples/**/*.ts", "bim-*/examples/**/*.mts", "bim-editor/demo/**/*.ts", "bim-editor/demo/**/*.tsx",
+    "bim-ifc-witness/**/*.ts", "../scripts/**/*.ts", "../scripts/**/*.mts"
+  ]
 }

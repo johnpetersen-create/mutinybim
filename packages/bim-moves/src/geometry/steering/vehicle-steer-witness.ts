@@ -107,6 +107,9 @@ function rotate(p: V2, heading: Iv): V2 {
 }
 const pointI = (p: Pt): V2 => [pt(p[0]), pt(p[1])];
 
+/** Internal independent arithmetic for continuous hinge-transition replay. */
+export const steerReplayMath = Object.freeze({ pt, add, sub, mul, div, neg, trig, rotate, apart, ZERO });
+
 
 type Rect = readonly [number, number, number, number];
 type Wheels = readonly [number, number, number, number];

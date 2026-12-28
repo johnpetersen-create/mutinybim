@@ -572,6 +572,34 @@ function decomposeEnthalpyKJPerKg(
   return { totalKJPerKg, sensibleKJPerKg, latentKJPerKg };
 }
 
+/** Invert the same minimum-humidity sensible load used by coilProcess. */
+function leavingTemperatureForSensibleLoad(entering: PsychrometricState, loadKJPerKg: number): number {
+  const { dryBulbC, humidityRatioKgPerKg, barometricPressurePa } = entering;
+  const dryOutlet = dryBulbC + loadKJPerKg / (CP_DRY_AIR + CP_VAPOR * humidityRatioKgPerKg);
+  assertTempInRange(dryOutlet, "Resulting leaving dry-bulb temperature");
+  if (dryOutlet >= entering.dewPointC - 1e-9) return dryOutlet;
+
+  // Condensation lowers the specific heat, so the same cooling load must
+  // leave colder air than the constant-humidity estimate.
+  const loadAt = (tempC: number) => {
+    const w = humidityRatioFromVaporPressure(saturationVaporPressurePa(tempC), barometricPressurePa);
+    return (CP_DRY_AIR + CP_VAPOR * w) * (tempC - dryBulbC);
+  };
+  let lo = MIN_PSYCHROMETRIC_TEMP_C;
+  let hi = dryOutlet;
+  if (loadKJPerKg < loadAt(lo) - 1e-12) {
+    throw new RangeError(`Sensible cooling requires a leaving temperature below ${lo} °C.`);
+  }
+  // At exactly 0 °C the saturation equation uses liquid water, not ice.
+  if (hi >= 0 && loadKJPerKg >= loadAt(0) - 1e-12) lo = 0;
+  while (hi - lo > 1e-11) {
+    const mid = (lo + hi) / 2;
+    if (loadAt(mid) < loadKJPerKg) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
 /**
  * Sensible heating or cooling process. When cooled below the entering dew point,
  * air saturates along RH = 1 at the leaving dry-bulb temperature and reports
@@ -601,9 +629,7 @@ export function sensibleProcess(entering: PsychrometricState, spec: SensibleProc
       throw new RangeError(`Airflow must be positive, got ${spec.airflowM3PerS} m³/s.`);
     }
     dryAirMassFlowKgPerS = spec.airflowM3PerS / entering.specificVolumeM3PerKg;
-    const cpMoistKJPerKgK = CP_DRY_AIR + CP_VAPOR * entering.humidityRatioKgPerKg;
-    leavingDryBulbC = entering.dryBulbC + spec.sensibleWatts / 1000 / (dryAirMassFlowKgPerS * cpMoistKJPerKgK);
-    assertTempInRange(leavingDryBulbC, "Resulting leaving dry-bulb temperature");
+    leavingDryBulbC = leavingTemperatureForSensibleLoad(entering, spec.sensibleWatts / 1000 / dryAirMassFlowKgPerS);
   }
 
   const belowDewPoint = leavingDryBulbC < entering.dewPointC - 1e-9;
