@@ -5,7 +5,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { MESH_FILE_KIND, OPENING_CUT_KEYS, executeCommand, landImport, meshFileBodies, withUpgradePolicy, type BimElement, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
-import { IfcBaseRefusal, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
+import { IfcBaseRefusal, exportIfc, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
 import type { BasePlacement } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostedCuts, keptSetsCurrent, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
@@ -588,5 +588,25 @@ describe("a wall with doors, marked before marks held the margins cut around the
       expect(was.report).toEqual(today.report);
     }
     expect(refusal(run(readOtherwise, edits[0]!), text, true)).toMatch(/Wall A.*no longer as it was imported/);
+  });
+});
+
+describe("a construction stage of the model's own", () => {
+  const text = scene();
+  const m = run(imported(text), { type: "add_construction_stage", stageId: "shell", name: "Shell" });
+
+  it("isn't written, and the report says so, though an export with the work schedule writes it", () => {
+    const { bytes, report } = back(m, text);
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report.notIncluded).toEqual({ construction_stage: 1 });
+    expect(report.warnings.join("\n")).toMatch(/Not in the file, as in an ordinary IFC export: 1 construction stage\.\nOnly an export that asks for the work schedule writes construction stages/);
+    const ordinary = { model: m, project: { id: m.modelId, name: "Stages" }, timeStamp: "2026-01-01T00:00:00Z" };
+    expect([exportIfc(ordinary).text, exportIfc({ ...ordinary, include4d: true }).text].map((t) => t.includes("=IFCTASK("))).toEqual([false, true]);
+  });
+
+  it("with an imported object put in it: stops and names the object", () => {
+    const wall = byName(m, text, "Wall B");
+    const staged = run(m, { type: "set_construction_stage", elementIds: [wall.id], stageId: "shell" });
+    for (const keep of [false, true]) expect(refusal(staged, text, keep)).toMatch(/Wall B.*changed: constructionStageId/);
   });
 });

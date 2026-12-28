@@ -57,7 +57,7 @@ export interface IfcBaseExportReport {
   readonly linked: number;
   readonly changedRecords: number;
   readonly addedRecords: number;
-  /** Records of the model, by kind, that aren't from the file and that an IFC export doesn't write either. */
+  /** Records of the model, by kind, that aren't from the file and that an ordinary IFC export doesn't write either. */
   readonly notIncluded: Readonly<Record<string, number>>;
   readonly warnings: readonly string[];
 }
@@ -816,7 +816,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
         ...(otherLevels.length > 0 ? [`No object of the import stands on ${count(otherLevels.length, "level")} of the model, so ${otherLevels.length === 1 ? "it wasn't" : "they weren't"} compared with the file: ${listed(otherLevels)}.`] : []),
         ...(noted > 0 || locksSet(mine) ? ["Locks and notes on how settled the values are aren't in the file; IFC files don't carry them."] : []),
         ...(model.settings.packs?.length ? [`The file was read again with the model's add-ons as they are now (${listed(model.settings.packs.map((p) => p.id))}), so a change to those since the import can't be seen.`] : []),
-        ...(Object.keys(notIncluded).length > 0 ? [`Not in the file, as in any IFC export: ${listed(Object.entries(notIncluded).map(([kind, n]) => `${n} ${kind.replace(/_/g, " ")}`))}.`] : []),
+        ...(Object.keys(notIncluded).length > 0 ? [`Not in the file, as in an ordinary IFC export: ${listed(Object.entries(notIncluded).map(([kind, n]) => `${n} ${kind.replace(/_/g, " ")}`))}.`] : []),
+        ...(notIncluded.construction_stage ? ["Only an export that asks for the work schedule writes construction stages, and that can't be done onto the original file."] : []),
         "Changes to the project's settings aren't checked and aren't in the file.",
       ],
     },
