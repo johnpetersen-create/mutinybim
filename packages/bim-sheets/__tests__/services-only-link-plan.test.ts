@@ -140,8 +140,29 @@ describe("a linked file the reader puts in the wrong place", () => {
   });
 });
 
-it("reads a fixed number of objects, however large the file", () => {
-  const meshes = jest.spyOn(api, "GetFlatMesh");
-  open({ bodies: Array.from({ length: 500 }, () => "faceted" as const) }, (id) => deriveModelFrame(api, id));
-  expect(meshes.mock.calls.length).toBeLessThanOrEqual(60);
+describe("a large file", () => {
+  it("reads a fixed number of objects", () => {
+    const meshes = jest.spyOn(api, "GetFlatMesh");
+    open({ bodies: Array.from({ length: 500 }, () => "faceted" as const) }, (id) => deriveModelFrame(api, id));
+    expect(meshes.mock.calls.length).toBeLessThanOrEqual(60);
+  });
+
+  it("passes over ports without looking at them, and stops at a fixed number of openings", () => {
+    const lookups = jest.spyOn(api, "GetLineType");
+    open({ bodies: ["extruded"], shapeless: { kind: "IFCDISTRIBUTIONPORT", count: 60_000 } }, (id) => {
+      expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 1, bodiesInPlace: 1 });
+    });
+    expect(lookups.mock.calls.length).toBeLessThan(100);
+    lookups.mockClear();
+    open({ bodies: ["extruded"], shapeless: { kind: "IFCOPENINGELEMENT", count: 60_000 } }, (id) => {
+      expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 1, bodiesInPlace: 1 });
+    });
+    expect(lookups.mock.calls.length).toBeLessThan(50_100);
+  });
+
+  it("gives an empty plan when none of its objects has a shape, and refuses when it can't find the ones that do", () => {
+    const shapeless = { kind: "IFCFLOWSEGMENT", count: 3000 } as const;
+    expect(cut({ bodies: ["none"], shapeless }).stats.elementsWithGeometry).toBe(0);
+    expect(refusal({ bodies: ["unreadable"], shapeless }).reason).toBe("no geometry");
+  });
 });

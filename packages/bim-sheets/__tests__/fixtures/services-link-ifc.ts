@@ -31,6 +31,8 @@ export interface ServicesIfcOptions {
   /** The site's place and turn. */
   readonly site?: { readonly x: number; readonly y: number; readonly z: number; readonly rotationDeg: number };
   readonly storeys?: boolean;
+  /** This many more objects with no shape, of one kind. */
+  readonly shapeless?: { readonly kind: "IFCDISTRIBUTIONPORT" | "IFCOPENINGELEMENT" | "IFCFLOWSEGMENT"; readonly count: number };
 }
 
 type P3 = readonly [number, number, number];
@@ -130,6 +132,10 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
     const own = place(holderPlace, [DUCT_MM.minX / 1000, DUCT_MM.minY / 1000, DUCT_MM.z0 / 1000]);
     return add(`${kind}(${guid()},${owner},'Duct',$,$,${own},${definition},$${schema === "IFC4" ? ",$" : ""})`);
   });
+  for (let i = 0; i < (opts.shapeless?.count ?? 0); i++) {
+    const name = opts.shapeless?.kind ?? kind;
+    add(`${name}(${guid()},${owner},'Extra',$,$,$,$,${name === "IFCDISTRIBUTIONPORT" ? ".SOURCE." : "$"})`);
+  }
   if (elements.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},${owner},$,$,(${elements.join(",")}),${holder})`);
   return new TextEncoder().encode(`ISO-10303-21;
 HEADER;

@@ -457,6 +457,8 @@ const CHECKED_BODIES = 60;
 const CHECKED_PER_OBJECT = 4;
 /** Objects it reads to find them, and body items it follows in one object. */
 const CHECKED_OBJECTS = 2000;
+/** Entries it passes over to find those: an opening costs a type lookup though it is never read. */
+const CHECKED_ENTRIES = 50_000;
 const ITEMS_PER_OBJECT = 200;
 /** How far a mesh may sit from the file's own points, metres. */
 const IN_PLACE = 0.005;
@@ -477,17 +479,21 @@ function unitFrame(api: IfcApi, modelId: number): IfcModelFrame {
   const u = unit.metres;
   const meshToIfcMetres = multiply(scaleMat(u), invertAffine([u, 0, 0, 0, 0, 0, -u, 0, 0, u, 0, 0, 0, 0, 0, 1]));
   const rawToMetres = scaleMat(u);
-  const products = api.GetLineIDsWithType(modelId, WebIFC.IFCPRODUCT, true);
-  const count = products.size();
   let samples = 0;
   let bodyChecks = 0;
   let bodiesInPlace = 0;
   let unsure = 0;
   let withBody = 0;
   let read = 0;
-  for (const i of spread(count)) {
-    if (samples >= CHECKED_BODIES || read >= CHECKED_OBJECTS) break;
-    const id = products.get(i);
+  let entries = 0;
+  let gaveUp = false;
+  for (const id of sampledProducts(api, modelId, () => samples > 0)) {
+    if (samples >= CHECKED_BODIES) break;
+    if (read >= CHECKED_OBJECTS || entries >= CHECKED_ENTRIES) {
+      gaveUp = true;
+      break;
+    }
+    entries++;
     if (NOT_SAMPLED.has(typeName(api, modelId, id))) continue;
     read++;
     const product = line(api, modelId, id);
@@ -517,7 +523,7 @@ function unitFrame(api: IfcApi, modelId: number): IfcModelFrame {
       if (verdicts.has("in place") || (verdicts.has("moved") && !verdicts.has("unsure") && !verdicts.has("not comparable"))) bodyChecks++;
     }
   }
-  if (samples === 0 && (withBody > 0 || read >= CHECKED_OBJECTS)) {
+  if (samples === 0 && (withBody > 0 || gaveUp)) {
     throw new IfcFrameError("no geometry", "The file has shapes, but none of those sampled could be read to check their place");
   }
   // web-ifc fills this in as it reads meshes, so it says nothing before then.
@@ -537,6 +543,16 @@ function unitFrame(api: IfcApi, modelId: number): IfcModelFrame {
     meshToIfcMetres,
     derivation: { method: "length unit", samples, agreeing: bodiesInPlace, originChecks: 0, originsContained: 0, meshScale: u, bodyChecks, bodiesInPlace },
   };
+}
+
+/** Building elements first: they leave out ports, spaces and grids, which can outnumber them. Anything else only if those gave no shape. */
+function* sampledProducts(api: IfcApi, modelId: number, found: () => boolean): Generator<number> {
+  if (api.GetLineIDsWithType(modelId, WebIFC.IFCPRODUCTDEFINITIONSHAPE).size() === 0) return;
+  for (const type of [WebIFC.IFCELEMENT, WebIFC.IFCPRODUCT]) {
+    const ids = api.GetLineIDsWithType(modelId, type, true);
+    for (const i of spread(ids.size())) yield ids.get(i);
+    if (found()) return;
+  }
 }
 
 /** 0..count-1, evenly spread first: a file lists one kind after another, so its first objects are all alike. */
