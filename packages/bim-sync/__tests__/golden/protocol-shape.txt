@@ -87,6 +87,7 @@ packsOutsidePins = packs:outside_pins
 packsPins = packs:pins
 pagedBoot = boot:paged
 partitionClassDisciplines = partition:class_disciplines
+partsBeamFollowXY = parts:beam_follow_xy
 partsBehaviors = parts:behaviors_1
 partsClassSolids = parts:class_solids
 partsConnectorDispositions = parts:connector_dispositions
@@ -295,6 +296,7 @@ organization:project_publication
 organization:setup
 packs:pins
 partition:class_disciplines
+parts:beam_follow_xy
 parts:behaviors_1
 parts:connector_dispositions
 parts:connector_end_types
@@ -490,6 +492,7 @@ organization:project_publication
 organization:setup
 packs:pins
 partition:class_disciplines
+parts:beam_follow_xy
 parts:behaviors_1
 parts:connector_dispositions
 parts:connector_end_types

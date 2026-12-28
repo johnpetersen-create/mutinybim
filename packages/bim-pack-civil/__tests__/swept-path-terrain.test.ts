@@ -398,6 +398,9 @@ test.each([
   { ...su, frontOverhangFt: 101 }, { ...su, rearOverhangFt: -1 }, { ...su, maxSteerAngleDeg: 80.01 },
   { ...su, maxSteerAngleDeg: 0 }, { ...su, maxSteerAngleDeg: 2.86 }, { ...su, trailer: { wheelbaseFt: 20 } }, { ...su, mysteryFt: 17 },
   { ...su, approachAngleDeg: NaN }, { ...su, id: " " },
+  { ...su, trackWidthFt: 0 }, { ...su, trackWidthFt: NaN }, { ...su, trackWidthFt: "7" },
+  { ...su, trackWidthFt: su.widthFt + 0.01 },
+  { ...su, trailer: { widthFt: 8, trackWidthFt: 8.01, wheelbaseFt: 20, frontOverhangFt: 0, rearOverhangFt: 0, kingpinOffsetFt: 0 } },
 ])("invalid custom geometry is refused by the registered calc: %j", vehicle => {
   const r = runPackCalc(set, { calc: "civil.swept_path", inputs: {
     vehicle, centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 2, yFt: 0 }],
@@ -491,7 +494,7 @@ test("a coarse plan step cannot skip a trench caught at the default terrain spac
     const inputs = { vehicle: "su_30", centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 20, yFt: 0 }], ...extra };
     const r = runPackCalc(set, { calc: "civil.swept_path", model, inputs });
     if (!r.ok) throw new Error(r.reason);
-    expect(r.run.calc.version).toBe("1.4.1");
+    expect(r.run.calc.version).toBe("1.5.0");
     return r.run.detail;
   };
   const terrain = { surfaceId, maxGradePct: 6 };

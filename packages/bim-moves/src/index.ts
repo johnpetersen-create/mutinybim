@@ -26,6 +26,9 @@ export {
   type TierFixture, type TierJoint, type TierMeasure, type TierObstacle, type TierProof, type TierRequirement,
   type TierResult, type TierRow, type TierStop, type TierSummary, type TierTravel, type TierVerdict, type TierWitness,
 } from "./geometry/tier-pave-witness";
+// Declared centered-hitch scalar angle enclosure; no vehicle clearance claim.
+export { proveTrailerHitch, type TrailerHitchAnswer } from "./geometry/trailer-hitch";
+export { readTrailerHitchWitness, type TrailerHitchInput, type TrailerHitchSegment, type TrailerHitchWitness, type TrailerHitchRead, type TrailerHitchVerdict } from "./geometry/trailer-hitch-witness";
 export { checkDeclaredHeldTrackWitness, proveHeldTrack, type HeldTrackInput, type HeldTrackWitness } from "./geometry/held-track";
 export {
   proveLoadedHandover, type LoadHandoverInput, type Holder as LoadHandoverHolder, type Status as LoadedHandoverStatus,

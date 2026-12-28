@@ -7910,6 +7910,10 @@ export interface VerticalViewSpec {
   crop?: { from: PlanPoint; to: PlanPoint };
   headExt?: Measure; tailExt?: Measure; splitGap?: boolean;
   levelLeftExtMm?: number; levelRightExtMm?: number;
+  /** Parent plan ID. By default other eligible plans also show the mark. */
+  referencingView?: string;
+  /** Show the mark only on the parent plan. Requires referencingView. */
+  markOnSourceOnly?: boolean;
   showInDisciplines?: readonly string[];
   level?: string; markerLevelId?: string; discipline?: string; scale?: number; hide?: string[]; id?: string;
 }
@@ -8180,6 +8184,8 @@ export interface SiteLocationReport {
   readonly climate?: SiteClimateRef;
   readonly designConditions: readonly { readonly id: string; readonly label: string; readonly season: "summer" | "winter" | (string & {}); readonly dryBulbC: number; readonly wetBulbC?: number; readonly dailyRangeC?: number; readonly month?: number; readonly day?: number; readonly windSpeedMPerS?: number; readonly windDirectionDeg?: number; readonly skyClearness?: number }[];
 }
+/** Measure station along the beam in plan. Only followXY: true opts into plan translation. */
+export interface BeamMountSpec { readonly beam: string; readonly station: Measure; readonly followXY?: boolean }
 /** Wall-face placement. A type's wall_recess_offset shifts its pocket vertically, leaving the placement height unchanged. */
 export interface WallMountSpec { readonly wall: string; readonly along?: Measure; readonly side?: 1 | -1; readonly toward?: PlanPoint; readonly offset?: Measure }
 export interface CalloutBoundarySpec { readonly from?: PlanPoint; readonly to?: PlanPoint; readonly polygon?: readonly PlanPoint[]; readonly head?: PlanPoint; readonly showLabel?: boolean; readonly syncViewCrop?: boolean }
@@ -9843,6 +9849,15 @@ export interface LoadHandoverInput {
 export type LoadedHandoverCheck =
   | { readonly accepted: true; readonly verdict: "met" | "short" | "not_proven"; readonly stop: string | null }
   | { readonly accepted: false; readonly reason: string | null };
+export interface TrailerHitchInput {
+  readonly trailerAxleDistanceM: number;
+  readonly initialAngleRad: readonly [number, number];
+  readonly limitRad: number;
+  readonly segments: readonly { readonly signedLengthM: number; readonly curvaturePerM: number }[];
+}
+export type TrailerHitchCheck =
+  | { readonly status: "accepted"; readonly verdict: "within_declared_limit" | "outside_declared_limit" | "not_proven"; readonly endRad: readonly [number, number]; readonly rangeRad: readonly [number, number] }
+  | { readonly status: "rejected"; readonly reason: string };
 type TierRange = readonly [number, number];
 type TierPoint = readonly [number, number, number];
 type TierAxis = 0 | 1 | 2;
@@ -10178,6 +10193,15 @@ export interface RiskReportSpec {
   readonly units?: "imperial" | "metric";
   /** At most this many buckets (default 20, at most 200). */
   readonly maxBuckets?: number;
+  /** Where recent changes landed: what cost.versionDelta returns, or { label, elementIds }. Each bucket then counts the changed elements in it. */
+  readonly changes?: VersionDelta | RiskChangeInput;
+}
+export interface RiskChangeInput {
+  /** What changed, in words: "Issue 1 to Issue 2". */
+  readonly label: string;
+  readonly elementIds: readonly string[];
+  /** How many elements changed in all, when more than elementIds holds. */
+  readonly changedCount?: number;
 }
 export interface RiskBucket {
   /** "room:<id>" or "level:<id>". */
@@ -10186,6 +10210,8 @@ export interface RiskBucket {
   readonly levelName: string;
   readonly roomId?: string;
   readonly roomName?: string;
+  /** Current plan bounds of a changed room or space, in model millimetres. */
+  readonly changedBoundsMm?: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly roomNumber?: string;
   /** sf or m²; null for a level bucket in a room report (on the level, in no room) or a level with no rooms drawn. */
   readonly area: number | null;
@@ -10198,6 +10224,9 @@ export interface RiskBucket {
   readonly elementIds: readonly string[];
   readonly elementCount: number;
   readonly findingIds: readonly string[];
+  /** With changes: how many changed elements stand here (a bucket may hold changes and no findings), and at most 20 of their ids. */
+  readonly changed?: number;
+  readonly changedIds?: readonly string[];
 }
 export interface RiskReport {
   readonly bucket: "room" | "level";
@@ -10208,12 +10237,16 @@ export interface RiskReport {
   readonly totals: Readonly<Record<string, number>>;
   /** Most findings first: a sort, not a score. */
   readonly buckets: readonly RiskBucket[];
+  /** All locations with changes, including those below the ranked summary cutoff. Level-only changes have no room box. */
+  readonly changeLocations?: readonly Pick<RiskBucket, "key" | "levelId" | "levelName" | "roomId" | "roomNumber" | "changedBoundsMm">[];
   readonly omittedBuckets: number;
   readonly unlocated: { readonly total: number; readonly counts: Readonly<Record<string, number>>; readonly findingIds: readonly string[] };
   readonly locatedBy: Readonly<Record<"point" | "element" | "level", number>>;
   readonly outside: number;
   readonly repeated: number;
   readonly notChecked: number;
+  /** With changes: given counts distinct contributors, changedCount counts edited records when supplied. Contributors may be located in a bucket, unlocated (no room or level), removed (not in the model now, told only with reads.all), notRead (not in a partial read) or outside the filter. */
+  readonly changes?: { readonly label: string; readonly given: number; readonly changedCount?: number; readonly located: number; readonly unlocated: number; readonly removed: number; readonly notRead: number; readonly outside: number; readonly unlocatedIds: readonly string[]; readonly removedIds: readonly string[]; readonly notReadIds: readonly string[] };
 }
 export interface OpenEndDisposition {
   readonly status: ConnectorDispositionStatus;
@@ -14230,6 +14263,35 @@ export type CivilSiteZonePurpose =
   | "civil.esc_lod" | "civil.esc_stockpile" | "civil.esc_seeding_zone" | "civil.landscape_bed";
 /** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
 export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
+/** What civil.utilityGroundProfile samples: one grading surface above 1 to 16 straight pipes, at most 512 stations. */
+export interface CivilUtilityGroundProfileSpec {
+  readonly surface: string;
+  readonly segments: readonly string[];
+  /** Most distance between stations, 50 mm to 100 m; a bare number is mm. Stations fall evenly, both ends included. */
+  readonly spacing: Measure | number;
+  /** Stated vertical uncertainty of the ground, either side. Absent: unknown, and no cover range is given. */
+  readonly verticalUncertainty?: Measure | number;
+}
+/** One station. Elevations in mm; ground and cover are null where the surface has no face. */
+export interface CivilGroundProfileStation {
+  /** Start a new ground line here when the interval crosses missing or conflicting terrain. */
+  readonly breakBefore?: true;
+  readonly stationMm: number; readonly pointMm: { readonly x: number; readonly y: number };
+  readonly groundMm: number | null; readonly crownMm: number; readonly invertMm: number;
+  readonly coverMm: number | null; readonly coverRangeMm: { readonly low: number; readonly high: number } | null;
+}
+export type CivilGroundProfileSegment =
+  | { readonly id: string; readonly state: "not_read"; readonly reason: "not_found" | "not_a_straight_pipe" | "no_level" | "outer_diameter_unknown" | "half_recorded_inverts" | "no_plan_length"; readonly message: string }
+  | { readonly id: string; readonly state: "read"; readonly lengthMm: number; readonly outerDiameterMm: number;
+      readonly diameterBasis: "recorded_outer_diameter" | "pipe_table"; readonly invertBasis: "recorded_inverts" | "pipe_geometry";
+      readonly samples: readonly CivilGroundProfileStation[];
+      readonly coverage: { readonly requested: number; readonly known: number; readonly missingStationsMm: readonly number[] } };
+export interface CivilUtilityGroundProfile {
+  readonly surfaceId: string; readonly spacingMm: number; readonly verticalUncertaintyMm: number | null;
+  readonly segments: readonly CivilGroundProfileSegment[];
+  /** Sampled stations are not continuous ground and not a minimum-cover decision. */
+  readonly note: string;
+}
 
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
@@ -14817,11 +14879,14 @@ export interface CivilSweptPathTerrain extends CivilSweptPathLimits {
 }
 /** Custom read-time vehicle dimensions in feet, steering angle in degrees.
  * Width and wheelbase: 0.1–100 ft. Overhangs: 0–100 ft. Steer: 3–80° inclusive.
- * Trailer kingpin offset is signed (positive forward), ±100 ft. */
+ * Trailer kingpin offset is signed (positive forward), ±100 ft.
+ * trackWidthFt is the wheel spacing, center to center, from 0.1 ft to the body width.
+ * It defaults to 0.88 of the body width. */
 export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
   readonly id: string;
   readonly name: string;
   readonly widthFt: number;
+  readonly trackWidthFt?: number;
   readonly wheelbaseFt: number;
   readonly frontOverhangFt: number;
   readonly rearOverhangFt: number;
@@ -14832,6 +14897,7 @@ export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
     readonly frontOverhangFt: number;
     readonly rearOverhangFt: number;
     readonly widthFt: number;
+    readonly trackWidthFt?: number;
   };
 }
 export interface CivilSweptPathSpec {
@@ -16079,6 +16145,31 @@ export interface CoordinationTraceWithFindings extends ElementCoordinationTrace 
   readonly unreadableDecisions: number;
   /** Why the findings are empty: the script read part of the model. */
   readonly findingsNotRead?: string;
+}
+/** documents.addSubmittal: what a submittal or one of its items is offered for. */
+export interface SubmittalBasisSpec { readonly elementIds?: readonly string[]; readonly typeIds?: readonly string[]; readonly requirementRefs?: readonly string[]; }
+/** documents.submittalCoverage scope: what should be submitted (#2303). Any mix; at least one list. Categories and classes read an element with a type by its type. A requirement is met only by a submittal naming the key itself. */
+export interface SubmittalCoverageScope { readonly typeIds?: readonly string[]; readonly elementIds?: readonly string[]; readonly categories?: readonly string[]; readonly classes?: readonly string[]; readonly requirementRefs?: readonly string[]; }
+export type SubmittalCoverageRef = { readonly typeId: string } | { readonly elementId: string } | { readonly requirementRef: string };
+/** One current submittal item naming an in-scope entry. itemId is absent when the submittal as a whole names it. */
+export interface SubmittalCoverageNaming { readonly submittalId: string; readonly title: string; readonly revision: string; readonly itemId?: string; readonly label: string; readonly state: string; readonly via: "type" | "element" | "requirement"; }
+/** One in-scope type, element or requirement. covered: named by a current submittal, only by an approved substitution, or null. approved: a naming item is approved (as noted), or a substitution names it. */
+export interface SubmittalCoverageEntry { readonly ref: SubmittalCoverageRef; readonly label: string; readonly elementIds: readonly string[]; readonly covered: "submittal" | "divergence" | null; readonly submittals: readonly SubmittalCoverageNaming[]; readonly divergenceIds: readonly string[]; readonly approved: boolean; }
+/** A submittal (no itemId) or item naming ids the model doesn't have, or nothing in scope. */
+export interface SubmittalNotInDesign { readonly submittalId: string; readonly revision: string; readonly itemId?: string; readonly label: string; readonly names: SubmittalBasisSpec; readonly missing: readonly string[]; readonly why: "not_in_model" | "not_in_scope"; readonly words: string; }
+export interface SubmittalNotReviewed { readonly submittalId: string; readonly title: string; readonly revision: string; readonly itemId: string; readonly label: string; readonly state: string; }
+/** Sent back (revise and resubmit, rejected) on one revision; no later revision of the chain has an item for the same design basis. */
+export interface SubmittalDroppedItem { readonly submittalId: string; readonly fromRevision: string; readonly itemId: string; readonly label: string; readonly lastState: string; readonly laterSubmittalIds: readonly string[]; readonly toRevision: string; readonly names: SubmittalBasisSpec; }
+/** A sent-back item matched on a later revision by a shared type or requirement only: a person checks the mapping. */
+export interface SubmittalResubmittalToCheck { readonly submittalId: string; readonly fromRevision: string; readonly itemId: string; readonly laterSubmittalId: string; readonly toRevision: string; readonly laterItemId: string; readonly matchedBy: "type" | "requirement"; }
+/** documents.submittalCoverage: which in-scope products and requirements have a submittal, and which items are open, out of the design or dropped. Reads only. */
+export interface SubmittalCoverage {
+  readonly totals: { readonly inScope: number; readonly submitted: number; readonly approved: number; readonly open: number; readonly notSubmitted: number };
+  readonly entries: readonly SubmittalCoverageEntry[]; readonly notSubmitted: readonly SubmittalCoverageEntry[];
+  readonly notInDesign: readonly SubmittalNotInDesign[]; readonly notReviewed: readonly SubmittalNotReviewed[];
+  readonly droppedOnResubmittal: readonly SubmittalDroppedItem[]; readonly resubmittalsToCheck: readonly SubmittalResubmittalToCheck[];
+  /** Submittals a later revision supersedes (a supersedes link). Their items count only while no later revision resends them. */
+  readonly supersededIds: readonly string[]; readonly scopeNotInModel: readonly string[];
 }
 /** A question or determination a finding links to: \`cited\` in its decision's reason, \`linked\` by a typed link, or a determination that \`answers\` a cited question. */
 export interface FindingRecordLink { readonly kind: "question" | "determination"; readonly id: string; readonly label: string; readonly status: string; readonly how: "cited" | "linked" | "answers"; }

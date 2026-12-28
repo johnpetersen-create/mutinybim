@@ -34,6 +34,8 @@ import {
 import { MECHANICAL_USABLES } from "./controls/usables";
 import { OCCUPANT_DIVERSITY_READER, SEQUENCE_VENTILATION_READER } from "./sequence/ventilation-settings";
 import {
+  ANNUAL_COMFORT_SOURCE,
+  ANNUAL_SERIES_SOURCE,
   MECHANICAL_THERMAL_PARAMETER_SET,
   THERMAL_SPACE_USE_RATE_TARGETS,
   THERMAL_SPACE_USE_RATE_VALUES,
@@ -289,7 +291,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(OCCUPANT_DIVERSITY_POINT, [OCCUPANT_DIVERSITY_READER]),
   contribute(CHART_KIND_POINT, [UNIT_VENTILATION_CHART, STAGED_UNIT_CHART]),
   contribute(CHART_SPACE_POINT, [PSYCHROMETRIC_CHART_SPACE]),
-  contribute(CHART_SOURCE_POINT, [UNIT_AIR_STATES_SOURCE, COOLING_HOURS_SOURCE]),
+  contribute(CHART_SOURCE_POINT, [UNIT_AIR_STATES_SOURCE, COOLING_HOURS_SOURCE, ANNUAL_COMFORT_SOURCE, ANNUAL_SERIES_SOURCE]),
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, damperPlaceholderRule, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, occupancyBelowTableRule, equipmentAirClearanceRule, serviceSpaceRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),

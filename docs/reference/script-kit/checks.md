@@ -13,6 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.loadedHandover`](#checksloadedhandover): Check declared holder intervals and capacities in newtons.
 - [`checks.scissorLift`](#checksscissorlift): Check a declared symmetric scissor lift over the entire angle interval.
 - [`checks.momentBalance`](#checksmomentbalance): Check the opening moment of a hinged deck with a constrained lip over the declared angle and load ranges.
+- [`checks.trailerHitch`](#checkstrailerhitch): Check how far a trailer folds at its hitch along a declared path, such as backing up to a dock.
 - [`checks.drivenMotion`](#checksdrivenmotion): Check a declared tree of rotating, sliding or plumb frames over ranges in metres and degrees.
 - [`checks.move`](#checksmove): Check the whole straight translation of one placed part, built of boxes or upright convex solids, in its local axes.
 - [`checks.routedTension`](#checksroutedtension): Check a cord through eyes or rollers, or an open belt, over declared motion.
@@ -373,6 +374,49 @@ export default defineScript({
       const { witness } = await checks.momentBalance(input);
       const { check } = await checks.momentBalance(input, { witness });
       ctx.report("Margin of " + limitNm + " N.m", check.status === "ok" ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+</details>
+
+## checks.trailerHitch
+
+Check how far a trailer folds at its hitch along a declared path, such as backing up to a dock. The trailer has one unsteered axle and its hitch is over the middle of the towing vehicle's rear axle. Give up to 8 segments: signed length in metres (negative reverses, 40 m in all) and curvature in 1/m (0 is straight). Angles are radians. The start angle is a range, and the answer holds for every angle in it. Outside means the limit is passed somewhere on the way, even if the trailer comes back. Exactly at the limit reads not_proven. Pass { witness } to replay a receipt against the current declaration. This is the angle only: no swept path, clearance, tire slip, offset hitch or equipment rating.
+
+```ts
+trailerHitch(input: TrailerHitchInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: TrailerHitchCheck }>
+```
+
+Topics: trailer, hitch angle, jackknife, reversing, back up a trailer, checks.trailerHitch, G-477
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The declared paths on G-477: how far a centered trailer folds at its hitch. The angle only, not what the trailer sweeps. */
+import { checks, defineScript, type TrailerHitchInput } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check how far a trailer folds at its hitch." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const forward: TrailerHitchInput = {
+      trailerAxleDistanceM: 8, initialAngleRad: [0.1, 0.1], limitRad: 0.3,
+      segments: [{ signedLengthM: 10, curvaturePerM: 0 }],
+    };
+    const cases: readonly (readonly [string, TrailerHitchInput])[] = [
+      ["Pull forward", forward],
+      ["Back up, then pull forward", { ...forward, segments: [{ signedLengthM: -12, curvaturePerM: 0 }, { signedLengthM: 12, curvaturePerM: 0 }] }],
+      ["Start at the limit", { ...forward, initialAngleRad: [0.3, 0.3] }],
+    ];
+    for (const [name, input] of cases) {
+      const { witness } = await checks.trailerHitch(input);
+      const { check } = await checks.trailerHitch(input, { witness });
+      ctx.report(name, check.status === "accepted" ? check.verdict : check.reason);
     }
   },
 });
@@ -2358,13 +2402,13 @@ export default defineScript({
 
 ## checks.riskReport
 
-Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"` or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named. No score: buckets come most findings first and ranking is the reader's call. A finding is placed by its own point (a clash's location, a question's pin), else the first element it names that is in a room or on a level, else the level it names; one with none of these is `unlocated`. On a level but in no room has no area, so no density. `levels` and `rooms` keep only those (the rest is counted in `outside`); `clashes` passes options to each lint source (`level`, `ids`, `types`, `onlyRules`). Draw the result on a plan with `drafting.region` (see the design-risk-report example). Read levels, rooms or spaces, questions and what the clash check reads.
+Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"` or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named. No score: buckets come most findings first and ranking is the reader's call. A finding is placed by its own point (a clash's location, a question's pin), else the first element it names that is in a room or on a level, else the level it names; one with none of these is `unlocated`. On a level but in no room has no area, so no density. `levels` and `rooms` keep only those (the rest is counted in `outside`); `clashes` passes options to each lint source (`level`, `ids`, `types`, `onlyRules`). Draw the result on a plan with `drafting.region` (see the design-risk-report example). Pass `changes` to see where recent changes landed beside the findings: what `cost.versionDelta` returns (the measured elements that changed between two saved versions), or `{ label, elementIds }`. Each bucket then has `changed` and `changedIds`, a bucket may hold changes and no findings, and `changes` counts the elements located, unlocated and removed since (`notRead` instead of removed on a partial read: use `reads.all` to tell a removed element from one the script didn't read; see the design-risk-changes example). Read levels, rooms or spaces, questions and what the clash check reads.
 
 ```ts
 riskReport(ctx: ScriptContext, spec?: RiskReportSpec): RiskReport
 ```
 
-Topics: risk report, design risk, where clashes cluster, finding density, heat map, findings by room, findings by level, open questions by room, weakest area, hot spots, coordination, go no-go
+Topics: risk report, design risk, where clashes cluster, finding density, heat map, findings by room, findings by level, open questions by room, weakest area, hot spots, coordination, go no-go, where changes landed, changes since last issue, recent changes by room, version delta by room
 
 <details><summary>Example script</summary>
 

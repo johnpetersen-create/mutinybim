@@ -1,3 +1,4 @@
+import Keyboard from 'lucide-react/icons/keyboard'
 import ALargeSmall from 'lucide-react/icons/a-large-small'
 import Check from 'lucide-react/icons/check'
 import Circle from 'lucide-react/icons/circle'
@@ -58,7 +59,12 @@ export function drawingReason(ctx: BuildingModelRibbonContext, tool: DrawingTool
   return 'A 3D view or schedule takes no annotation. Draw on the sheet, or in a plan, section or detail view.'
 }
 
+function binding(ctx: BuildingModelRibbonContext, action: string) {
+  return Object.keys(ctx.drawingAliases ?? {}).find(key => ctx.drawingAliases?.[key] === action)
+}
+
 export function drawingCommand(ctx: BuildingModelRibbonContext, tool: DrawingTool, label: string, icon: RibbonCommand['icon'], description: string, keywords: readonly string[], shortcut?: string): RibbonCommand {
+  shortcut = binding(ctx, tool) ?? shortcut
   return {
     id: `draw-${tool}`,
     label,
@@ -202,7 +208,7 @@ export function annotateTab(ctx: BuildingModelRibbonContext, leading: RibbonGrou
       id: 'text',
       label: 'Text',
       commands: [
-        drawingCommand(ctx, 'text', 'Text', Type, 'Add a note; drag its grips to re-wrap', ['note', 'label', 'leader']),
+        drawingCommand(ctx, 'text', 'Text', Type, 'Add a note; drag its grips to re-wrap', ['note', 'label', 'leader'], 'T'),
         {
           id: 'standard-notes',
           label: 'Standard notes',
@@ -242,6 +248,7 @@ export function annotateTab(ctx: BuildingModelRibbonContext, leading: RibbonGrou
         drawingCommand(ctx, 'callout', 'Callout', SquareDashed, 'Drag a box round part of a plan, then pick the enlarged view it refers to: its head shows that view’s number and sheet, and follows it to another sheet', ['enlarged plan', 'view reference', 'detail callout', 'reference bubble']),
         {
           id: 'tag-all',
+          shortcut: binding(ctx, 'tagAll'),
           label: 'Tag all',
           icon: Tags,
           description: 'Tag every untagged duct, pipe, terminal, fixture and piece of equipment here, each at a clear spot (undo removes them all)',
@@ -291,5 +298,6 @@ export function annotateTab(ctx: BuildingModelRibbonContext, leading: RibbonGrou
       ],
     },
   ]
+  if (ctx.openShortcuts) groups.push({ id: 'shortcuts', label: 'Keyboard', commands: [{ id: 'drawing-shortcuts', icon: Keyboard, label: 'Shortcuts', description: 'Customize or import personal drawing shortcuts', keywords: ['Revit', 'XML'], run: ctx.openShortcuts, testId: 'ribbon-drawing-shortcuts' }] })
   return { id: 'annotate', label: 'Annotate', groups }
 }

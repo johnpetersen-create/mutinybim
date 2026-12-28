@@ -1,13 +1,9 @@
 import { authoredFieldValue, refuse, type AuthoredWrite } from "../command-core";
-import { cross, dot, length, sub, unit } from "../geometry";
 import type { TrackedReader } from "../model";
 import { wallRecessOf } from "../parts";
 import { partsHostedOnWalls } from "../spatial";
 import { asElementId, type BimElement, type ElementId } from "../types";
-
-// The moved endpoint is stored on a 0.001 mm grid. Even an exact diagonal
-// trim can acquire half a grid step of rounding in each coordinate.
-const endpointRoundingMm = Math.SQRT2 * 0.0005 + 1e-9;
+import { slidLines } from "./slid-lines";
 
 /**
  * Keep face-mounted parts in place when a wall end slides along its line,
@@ -23,22 +19,7 @@ export function rebaseWallMounts(
   moved?: ReadonlyMap<string, unknown>,
 ): void {
   const base = reader.model.elements;
-  const trims = new Map<string, { shift: number; span: number; flipped: boolean }>();
-  for (const id of ids) {
-    const before = base[id];
-    const after = working[id];
-    if (before?.kind !== "wall" || after?.kind !== "wall" || moved?.has(id)) continue;
-    const start = sub(after.start, before.start);
-    const end = sub(after.end, before.end);
-    // No change or both ends moved together. Turns follow the usual face hook.
-    const startMoved = start.x !== 0 || start.y !== 0;
-    const endMoved = end.x !== 0 || end.y !== 0;
-    if (startMoved === endMoved) continue;
-    const axis = unit(sub(before.end, before.start));
-    if (Math.abs(cross(sub(start, end), axis)) > endpointRoundingMm) continue;
-    const line = sub(after.end, after.start);
-    trims.set(id, { shift: dot(start, axis), span: length(line), flipped: dot(line, axis) <= 0 });
-  }
+  const trims = slidLines(base, working, ids.filter((id) => base[id]?.kind === "wall"), moved);
   if (!trims.size) return;
   // A selected part may have snapped to a carried wall before the corner
   // followed. Rebase its requested position, not its original one.
