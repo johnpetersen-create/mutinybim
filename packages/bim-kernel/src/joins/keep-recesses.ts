@@ -47,10 +47,15 @@ function flipped(cut: WallRecess, { shift, was }: LineSlide): WallRecess {
   return otherWay(placedAt(cut, { fromMm: shift - to, toMm: shift - from }));
 }
 
-/** A drag turned the wall: the middle of a recess is measured along the new line, and one that runs to an end keeps its width there. */
+/**
+ * A drag turned the wall. The middle of a recess is measured along the new line. The other side of one that runs to an
+ * end of the wall keeps its distance from the end that stayed still, as when the end slides along the line.
+ */
 function turned(cut: WallRecess, was: Wall, now: Wall): WallRecess {
-  if (cut.fromMm === undefined) return cut;
-  if (cut.toMm === undefined) return placedAt(cut, { fromMm: lengthOf(now) - (lengthOf(was) - cut.fromMm) });
+  const still = (end: "start" | "end"): boolean => was[end].x === now[end].x && was[end].y === now[end].y;
+  const longer = lengthOf(now) - lengthOf(was);
+  if (cut.fromMm === undefined) return cut.toMm !== undefined && still("end") ? placedAt(cut, { toMm: cut.toMm + longer }) : cut;
+  if (cut.toMm === undefined) return still("start") ? cut : placedAt(cut, { fromMm: cut.fromMm + longer });
   const middle = (cut.fromMm + cut.toMm) / 2;
   const old = unit(sub(was.end, was.start));
   const at: Vec2 = { x: was.start.x + old.x * middle, y: was.start.y + old.y * middle };
@@ -62,7 +67,8 @@ function turned(cut: WallRecess, was: Wall, now: Wall): WallRecess {
  * A wall's recesses measured again after its line changed from `was` to `now`.
  *
  * - One end slid along the line (`slide`): they stay in plan, as doors do.
- * - `dragged`, and the wall turned: the middle of each is measured along the new line, as a dragged wall's doors are.
+ * - `dragged`, and the wall turned: the middle of each is measured along the new line, as a dragged wall's doors are. One that
+ *   runs to an end keeps its other side as far from the end that stayed still.
  * - Anything else: they keep their distance from the start.
  *
  * What is stored is never trimmed: a recess the end passes into is clipped when it is read, so dragging the end back

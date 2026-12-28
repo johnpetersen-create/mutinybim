@@ -224,19 +224,65 @@ describe("a recess when its wall turns or is placed again", () => {
     expect(offset(m)).toBe(Math.round(4000 * cos));
   });
 
-  it("keeps its width at the end it runs to, however often the wall is turned there and back", () => {
-    for (const cut of [atEnd(), atStart()]) {
-      const m = room([cut]);
-      for (let i = 0; i < 4; i++) {
-        m.ok(drag("end", { x: 6000, y: 3000 }, { disjoin: true }));
-        const length = Math.hypot(6000, 3000);
-        const [a, b] = cutAt(m)[0] as [number, number];
-        expect(b - a).toBeCloseTo(800, 2);
-        expect(cut.fromMm === undefined ? a : length - b).toBeCloseTo(0, 2);
-        m.ok(drag("end", { x: 6000, y: 0 }, { disjoin: true }));
+  it("keeps its other side as far from the end that stayed still, however often the wall is turned there and back", () => {
+    const longer = Math.hypot(6000, 3000) - 6000;
+    for (const [end, away, home] of [["end", { x: 6000, y: 3000 }, { x: 6000, y: 0 }], ["start", { x: 0, y: 3000 }, { x: 0, y: 0 }]] as const) {
+      for (const cut of [atEnd(), atStart()]) {
+        const m = room([cut]);
+        const side = (cut.fromMm ?? cut.toMm) as number;
+        for (let i = 0; i < 4; i++) {
+          m.ok(drag(end, away, { disjoin: true }));
+          const at = end === "end" ? side : side + longer;
+          const [a, b] = cutAt(m)[0] as [number, number];
+          expect(a).toBeCloseTo(cut.fromMm === undefined ? 0 : at, 2);
+          expect(b).toBeCloseTo(cut.toMm === undefined ? 6000 + longer : at, 2);
+          m.ok(drag(end, home, { disjoin: true }));
+        }
+        expect(stored(m)).toEqual(cut);
       }
-      expect(stored(m)).toEqual(cut);
     }
+  });
+
+  it("doesn't jump when a dragged end leaves the wall's line by a little", () => {
+    for (const cut of [atEnd(), atStart(), recess()]) for (const [end, x] of [["end", 7000], ["end", 5500], ["start", 500], ["start", -500]] as const) {
+      const after = (y: number): number[] => { const m = room([cut]); m.ok(drag(end, { x, y }, { disjoin: true })); return cutAt(m)[0] as number[]; };
+      const straight = after(0);
+      for (const y of [0.0005, 0.001, 1, -1]) after(y).forEach((v, i) => expect(Math.abs(v - (straight[i] as number))).toBeLessThan(0.01));
+    }
+  });
+
+  it("stays clear of a door that a straight drag leaves clear", () => {
+    for (const y of [0, 1]) {
+      const m = room([atStart()]);
+      m.ok(door(1300));
+      const before = m.head;
+      expect(said(m.ok(drag("start", { x: 500, y })), before, m)).toEqual([]);
+      expect(offset(m)).toBe(800);
+      expect(cutAt(m)[0]?.[0]).toBe(0);
+      expect(cutAt(m)[0]?.[1]).toBeCloseTo(300, 2);
+    }
+  });
+
+  it("ends in the same place whether its end is dragged or follows a neighbour", () => {
+    for (const cut of [atEnd(), atStart()]) for (const y of [0, 1]) {
+      const dragged = room([cut]);
+      dragged.ok(drag("end", { x: 7000, y }));
+      const followed = room([cut]);
+      followed.ok({ type: "move_wall", wallId: "w-2", delta: { x: 1000, y } });
+      expect(wallOf(followed.head).end).toEqual(wallOf(dragged.head).end);
+      expect(stored(followed)).toEqual(stored(dragged));
+      expect(stored(dragged)).toEqual(cut);
+    }
+  });
+
+  it("keeps its other side on a slanted wall dragged to whole millimetres", () => {
+    const m = twoLevels("slanted-end");
+    m.ok({ type: "create_element", elementId: "w-1", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 2500 } }, size: { thicknessMm: 200, heightMm: 3000 } });
+    store(m, [atEnd(5700)]);
+    m.ok(drag("end", { x: 7000, y: 2917 }));
+    expect(stored(m)).toEqual(atEnd(5700));
+    m.ok(drag("start", { x: 1000, y: 417 }));
+    expect(stored(m).fromMm).toBeCloseTo(5700 + Math.hypot(6000, 2500) - Math.hypot(7000, 2917), 2);
   });
 
   it("keeps its distance from the start when a neighbour turns the wall, as doors do", () => {
