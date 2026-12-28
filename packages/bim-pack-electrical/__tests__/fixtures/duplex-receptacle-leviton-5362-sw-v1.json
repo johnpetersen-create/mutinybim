@@ -1,0 +1,463 @@
+{
+  "familyName": "Receptacle, duplex",
+  "typeName": "Leviton 5362-SW",
+  "category": "electrical_device",
+  "hosting": "wall_face",
+  "typeParams": [
+    {
+      "name": "voltage",
+      "label": "Voltage",
+      "kind": "number",
+      "unit": "v",
+      "min": 0
+    },
+    {
+      "name": "rating",
+      "label": "Rating",
+      "kind": "number",
+      "unit": "a",
+      "min": 0
+    },
+    {
+      "name": "nema",
+      "label": "NEMA configuration",
+      "kind": "text"
+    },
+    {
+      "name": "manufacturer",
+      "label": "Manufacturer",
+      "kind": "text"
+    },
+    {
+      "name": "model_number",
+      "label": "Model / series",
+      "kind": "text"
+    },
+    {
+      "name": "cut_sheet",
+      "label": "Manufacturer literature",
+      "kind": "text"
+    },
+    {
+      "name": "reference_type",
+      "label": "Original library type",
+      "kind": "text"
+    },
+    {
+      "name": "reference_notes",
+      "label": "Dimensional basis",
+      "kind": "text"
+    },
+    {
+      "name": "material_id",
+      "label": "Primary material",
+      "kind": "text"
+    }
+  ],
+  "typeValues": {
+    "voltage": 120,
+    "rating": 20,
+    "nema": "5-20R",
+    "manufacturer": "Leviton",
+    "model_number": "5362-SW",
+    "cut_sheet": "https://ideadigitalcontent.com/files/10962/ID-SPE-v1-5362-SW.pdf",
+    "reference_type": "builtin:duplex-receptacle@1",
+    "reference_notes": "20 A, 125 V • NEMA 5-20R. Duplex strap and mounting centers per drawing, p. 2.",
+    "material_id": "electrical.luminaire_housing"
+  },
+  "instanceParams": [
+    {
+      "name": "circuit",
+      "label": "Circuit",
+      "kind": "text"
+    },
+    {
+      "name": "load",
+      "label": "Load",
+      "kind": "number",
+      "unit": "va",
+      "min": 0,
+      "default": 180
+    },
+    {
+      "name": "gfci",
+      "label": "GFCI",
+      "kind": "boolean",
+      "default": false
+    }
+  ],
+  "connectors": [
+    {
+      "id": "power",
+      "label": "Line",
+      "domain": "electrical",
+      "systemKind": "power",
+      "flowDirection": "in",
+      "position": [
+        0,
+        -21.1,
+        48
+      ],
+      "direction": [
+        0,
+        -1,
+        0
+      ],
+      "shape": "none",
+      "voltage": {
+        "param": "voltage"
+      },
+      "poles": 1,
+      "flow": {
+        "param": "load"
+      }
+    }
+  ],
+  "geometry": [
+    {
+      "kind": "box",
+      "center": [
+        0,
+        -10.55,
+        60
+      ],
+      "size": [
+        28.299999999999997,
+        21.1,
+        54
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "box",
+      "center": [
+        0,
+        -0.8,
+        60
+      ],
+      "size": [
+        33.3,
+        1.6,
+        103.2
+      ],
+      "material": "electrical.emt_conduit"
+    },
+    {
+      "kind": "box",
+      "center": [
+        0,
+        2,
+        60
+      ],
+      "size": [
+        69.85,
+        4,
+        114.3
+      ],
+      "material": "electrical.luminaire_housing"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        4.4,
+        18.35
+      ],
+      "radius": 3,
+      "height": 1.1,
+      "axis": "y",
+      "material": "electrical.emt_conduit"
+    },
+    {
+      "kind": "box",
+      "center": [
+        0,
+        5,
+        18.35
+      ],
+      "size": [
+        4,
+        0.25,
+        0.7
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        -14.649999999999999,
+        -10.55,
+        46
+      ],
+      "radius": 4,
+      "height": 3,
+      "axis": "x",
+      "material": "architecture.brass_brushed"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        -14.649999999999999,
+        -10.55,
+        74
+      ],
+      "radius": 4,
+      "height": 3,
+      "axis": "x",
+      "material": "architecture.brass_brushed"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        4.4,
+        101.65
+      ],
+      "radius": 3,
+      "height": 1.1,
+      "axis": "y",
+      "material": "electrical.emt_conduit"
+    },
+    {
+      "kind": "box",
+      "center": [
+        0,
+        5,
+        101.65
+      ],
+      "size": [
+        4,
+        0.25,
+        0.7
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        14.649999999999999,
+        -10.55,
+        46
+      ],
+      "radius": 4,
+      "height": 3,
+      "axis": "x",
+      "material": "architecture.brass_brushed"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        14.649999999999999,
+        -10.55,
+        74
+      ],
+      "radius": 4,
+      "height": 3,
+      "axis": "x",
+      "material": "architecture.brass_brushed"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        5,
+        41
+      ],
+      "radius": 16,
+      "height": 3,
+      "axis": "y",
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        6.1,
+        41
+      ],
+      "radius": 15,
+      "height": 2.8,
+      "axis": "y",
+      "material": "electrical.luminaire_housing"
+    },
+    {
+      "kind": "box",
+      "center": [
+        -6.35,
+        7.8,
+        44
+      ],
+      "size": [
+        2,
+        0.8,
+        7
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "box",
+      "center": [
+        6.35,
+        7.8,
+        44
+      ],
+      "size": [
+        2,
+        0.8,
+        7
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "box",
+      "center": [
+        -6.35,
+        7.8,
+        44
+      ],
+      "size": [
+        7,
+        0.8,
+        2
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        7.8,
+        34
+      ],
+      "radius": 2.8,
+      "height": 0.8,
+      "axis": "y",
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        5,
+        79
+      ],
+      "radius": 16,
+      "height": 3,
+      "axis": "y",
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        6.1,
+        79
+      ],
+      "radius": 15,
+      "height": 2.8,
+      "axis": "y",
+      "material": "electrical.luminaire_housing"
+    },
+    {
+      "kind": "box",
+      "center": [
+        -6.35,
+        7.8,
+        82
+      ],
+      "size": [
+        2,
+        0.8,
+        7
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "box",
+      "center": [
+        6.35,
+        7.8,
+        82
+      ],
+      "size": [
+        2,
+        0.8,
+        7
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "box",
+      "center": [
+        -6.35,
+        7.8,
+        82
+      ],
+      "size": [
+        7,
+        0.8,
+        2
+      ],
+      "material": "architecture.charcoal_metal"
+    },
+    {
+      "kind": "cylinder",
+      "center": [
+        0,
+        7.8,
+        72
+      ],
+      "radius": 2.8,
+      "height": 0.8,
+      "axis": "y",
+      "material": "architecture.charcoal_metal"
+    }
+  ],
+  "symbol": [
+    {
+      "kind": "circle",
+      "center": [
+        0,
+        2
+      ],
+      "radius": 1.5,
+      "fill": "mask",
+      "pen": "medium",
+      "units": "paper"
+    },
+    {
+      "kind": "line",
+      "from": [
+        -0.6,
+        0
+      ],
+      "to": [
+        -0.6,
+        3.35
+      ],
+      "pen": "medium",
+      "units": "paper"
+    },
+    {
+      "kind": "line",
+      "from": [
+        0.6,
+        0
+      ],
+      "to": [
+        0.6,
+        3.35
+      ],
+      "pen": "medium",
+      "units": "paper"
+    }
+  ],
+  "tagFields": [
+    "circuit"
+  ],
+  "source": {
+    "kind": "builtin",
+    "libraryVersion": "2026.10.1"
+  },
+  "description": "20 A, 125 V • NEMA 5-20R. Duplex strap and mounting centers per drawing, p. 2."
+}

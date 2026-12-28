@@ -50,11 +50,12 @@ export interface DecisionReview {
 
 /** An ordered log pins each decision to its own model snapshot. Several checks can follow one edit. */
 export const decisionLogSchema = z.array(checkDecisionSchema).min(1).superRefine((rows, ctx) => {
-  for (let i = 1; i < rows.length; i++) {
-    const prev = rows[i - 1]!, row = rows[i]!;
-    if (row.sequence <= prev.sequence || row.modelId !== prev.modelId || row.revision < prev.revision) {
+  let prev: CheckDecision | undefined;
+  for (const [i, row] of rows.entries()) {
+    if (prev && (row.sequence <= prev.sequence || row.modelId !== prev.modelId || row.revision < prev.revision)) {
       ctx.addIssue({ code: "custom", path: [i], message: "Expected ordered decisions on one model" });
     }
+    prev = row;
   }
 });
 

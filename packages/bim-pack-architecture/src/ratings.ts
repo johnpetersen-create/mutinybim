@@ -1,5 +1,5 @@
 import { type RatingKindRow } from "@permitzip/bim-kernel/rated-routes";
-import { SMOKE_BARRIER_KEY } from "./parameters";
+import { ACOUSTIC_RATING_KEY, SMOKE_BARRIER_KEY } from "./parameters";
 import { valueOf } from "./values";
 
 /**
@@ -50,4 +50,23 @@ export const SMOKE_BARRIER_RATING: RatingKindRow = {
   format: (v) => (v > 0 ? "Smoke barrier" : "Not a smoke barrier"),
 };
 
-export const ARCHITECTURE_RATINGS: readonly RatingKindRow[] = [FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING];
+/** "STC 50", "stc50", "50" or 50 as a sound transmission class; null for "NR", "No STC" and anything else that isn't one number. */
+export function stcClass(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : null;
+  if (typeof v !== "string") return null;
+  const m = /^\s*(?:STC\s*-?\s*)?(\d+(?:\.\d+)?)\s*$/i.exec(v);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Sound rating, read like fire and smoke (the element, then its type), so one type swap shows what it does to each. */
+export const ACOUSTIC_RATING: RatingKindRow = {
+  id: "acoustic",
+  label: "Sound transmission class",
+  unit: "STC",
+  parameterKeys: [ACOUSTIC_RATING_KEY],
+  read: (el, elements) => stcClass(valueOf(el, elements, ACOUSTIC_RATING_KEY)),
+  format: (v) => `STC ${v}`,
+};
+
+export const ARCHITECTURE_RATINGS: readonly RatingKindRow[] = [FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING];

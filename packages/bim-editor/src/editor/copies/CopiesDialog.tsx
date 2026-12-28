@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Copy, Plus, UserMinus } from 'lucide-react'
-import { REVIEW_OUTCOMES, REVIEW_OUTCOME_LABELS, lineageRoleWords, type Lineage } from '@permitzip/bim-kernel/lineages'
+import { REVIEW_OUTCOMES, REVIEW_OUTCOME_LABELS, lineageRoleWords, recordLabels, type Lineage } from '@permitzip/bim-kernel/lineages'
 import type { LineageRequest } from '@permitzip/bim-sync'
 import type { LineageServerMessage } from '@permitzip/bim-sync/lineages'
 import { useEditorHost } from '@permitzip/bim-editor/host'
@@ -83,7 +83,7 @@ export function CopiesDialog({ open, onOpenChange, projectId, ask }: CopiesDialo
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" data-testid="copies-dialog">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" data-testid="copies-dialog">
         <DialogHeader>
           <DialogTitle>Copies</DialogTitle>
           <DialogDescription>Contractors and shops work in their own copy of the model. Name who works in each, review what they changed, and accept chosen records back.</DialogDescription>
@@ -130,12 +130,12 @@ export function CopiesDialog({ open, onOpenChange, projectId, ask }: CopiesDialo
         )}
         {copies.state === 'ready' && copies.list.length > 0 && (
           <div className="grid gap-4 sm:grid-cols-[14rem_1fr]">
-            <ul className="flex flex-col gap-1" aria-label="Copies">
+            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto sm:max-h-[60vh]" aria-label="Copies">
               {copies.list.map((l) => (
                 <li key={l.id}>
-                  <Button variant={l.id === chosen ? 'secondary' : 'ghost'} className="h-auto w-full justify-start py-2 text-left" onClick={() => setChosen(l.id)} data-testid="copies-item">
+                  <Button variant={l.id === chosen ? 'secondary' : 'ghost'} className="h-auto w-full justify-start whitespace-normal py-2 text-left" onClick={() => setChosen(l.id)} data-testid="copies-item">
                     <Copy data-icon="inline-start" />
-                    <span className="flex flex-col">
+                    <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
                       <span>{l.name}</span>
                       <span className="text-xs text-muted-foreground">{[lineageRoleWords(l.role), l.owner?.party].filter(Boolean).join(' · ')}</span>
                     </span>
@@ -379,6 +379,7 @@ function AcceptBackTab({ ask, copy, parentName }: { readonly ask: CopiesDialogPr
   const [picked, setPicked] = useState<readonly string[]>([])
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
+  const names = useMemo(() => delta.state === 'ready' ? recordLabels(delta.value.changedIds, (id) => delta.value.names?.[id]) : null, [delta])
   if (delta.state === 'loading') return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> Loading what the copy changed…</p>
   if (delta.state === 'error') return <NoticeLine notice={{ tone: 'error', text: delta.text }} />
   const ids = delta.value.changedIds
@@ -408,7 +409,7 @@ function AcceptBackTab({ ask, copy, parentName }: { readonly ask: CopiesDialogPr
           <li key={id} className="flex items-center gap-2">
             <Checkbox id={`copies-rec-${id}`} checked={picked.includes(id)} onCheckedChange={(on) => setPicked((p) => (on === true ? [...p, id] : p.filter((x) => x !== id)))} data-testid="copies-record" />
             <label htmlFor={`copies-rec-${id}`} className="text-sm">
-              {id}
+              {names?.get(id) ?? id}
             </label>
           </li>
         ))}

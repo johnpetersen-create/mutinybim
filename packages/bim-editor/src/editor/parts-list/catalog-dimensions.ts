@@ -3,14 +3,16 @@ import { localBounds, resolveGeometry, type Dim, type PartTypeDefinition as Defi
 export type Axis = 0 | 1 | 2
 export const axes = [0, 1, 2] as const
 const round = (n: number) => +n.toFixed(6)
+const missingSolid = 'This solid is no longer in the part.'
 
 export function measure(def: Definition, index: number, axis: Axis) {
-  const original = def.geometry[index]!
-  const body = resolveGeometry(def)[index]!
+  const original = def.geometry[index]
+  const body = resolveGeometry(def)[index]
+  if (!original || !body) throw new Error(missingSolid)
   const { min, max } = localBounds([body])
   const mm = round(max[axis] - min[axis])
   const radial = original.kind === 'cylinder' && original.axis !== 'xyz'[axis]
-  const label = radial ? 'Diameter' : original.kind === 'cylinder' && axis !== 2 ? 'Length' : ['Length', 'Width', 'Height'][axis]!
+  const label = radial ? 'Diameter' : original.kind === 'cylinder' && axis !== 2 ? 'Length' : (['Length', 'Width', 'Height'] as const)[axis]
   let dim: Dim | undefined
   if (original.kind === 'box') dim = original.size[axis]
   else if (original.kind === 'cylinder') dim = radial ? original.radius : original.height
@@ -57,7 +59,8 @@ export function driveDimension(def: Definition, index: number, axis: Axis, growt
 // station along the measured span, including sloped edges and recesses.
 export function bindDimension(def: Definition, index: number, axis: Axis, param: string | null): Partial<Definition> {
   const geometry = def.geometry.slice()
-  const g = geometry[index]!
+  const g = geometry[index]
+  if (!g) throw new Error(missingSolid)
   const { mm, min, body, radial } = measure(def, index, axis)
   const value: Dim = param ? { param } : mm
   if (g.kind === 'box') {
@@ -70,7 +73,9 @@ export function bindDimension(def: Definition, index: number, axis: Axis, param:
     geometry[index] = { ...g, height: value }
   } else if (body.kind === 'extrusion' && mm > 0) {
     geometry[index] = { ...g, profile: g.profile.map((p, i) => {
-      const coordinate = body.profile[i]![axis === 0 ? 'x' : 'y']
+      const corner = body.profile[i]
+      if (!corner) throw new Error('This outline has a corner without a position.')
+      const coordinate = corner[axis === 0 ? 'x' : 'y']
       const next: [Dim, Dim] = [...p]
       next[axis] = param ? { param, scale: Math.min(1, Math.max(0, round((coordinate-min[axis])/mm))), add: min[axis] } : coordinate
       return next

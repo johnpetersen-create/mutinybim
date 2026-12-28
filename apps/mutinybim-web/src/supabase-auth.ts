@@ -7,6 +7,7 @@
  * - Continue with Google (OAuth 2.0 authorization code + PKCE S256)
  * - Self-service password reset emails + recovery token verification + password update
  */
+import { withinLimit } from "./answer-limit";
 import type { SupabaseConfig } from "./config";
 import type { Fetch } from "./oauth";
 
@@ -58,10 +59,11 @@ function parseUser(raw: unknown): SupabaseUser | null {
   const meta = isRecord(raw.user_metadata) ? raw.user_metadata : {};
   const displayName = (str(meta.display_name) ?? str(meta.full_name) ?? str(meta.name) ?? email.split("@")[0] ?? "You").slice(0, 80);
   const appMeta = isRecord(raw.app_metadata) ? raw.app_metadata : {};
+  const provider = str(appMeta.provider);
   const providers = Array.isArray(appMeta.providers)
     ? appMeta.providers.filter((p): p is string => typeof p === "string")
-    : str(appMeta.provider)
-      ? [str(appMeta.provider)!]
+    : provider
+      ? [provider]
       : [];
   // app_metadata.provider names only the first provider. Use the full list
   // and Google's identity data to establish which address Google verified.
@@ -122,18 +124,21 @@ async function authRequest(
   if (options.bearer) headers.authorization = `Bearer ${options.bearer}`;
   if (options.body !== undefined) headers["content-type"] = "application/json";
   let response: Response;
+  let text: string;
   try {
-    response = await fetchImpl(`${config.url}${endpoint}`, {
-      method: options.method ?? "POST",
-      headers,
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-    });
+    ({ response, text } = await withinLimit(AUTH_TIMEOUT_MS, async (signal) => {
+      const response = await fetchImpl(`${config.url}${endpoint}`, {
+        method: options.method ?? "POST",
+        headers,
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        signal,
+      });
+      return { response, text: await response.text() };
+    }));
   } catch (err) {
     console.error("[mutinybim-web supabase-auth] request failed", { endpoint, err });
     throw new SupabaseAuthError(502, "Our sign-in service can't be reached right now. Try again in a minute.", "network_error");
   }
-  const text = await response.text();
   let data: unknown = null;
   if (text) {
     try {

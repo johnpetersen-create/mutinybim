@@ -48,6 +48,13 @@ export function startProposalFrom(port: ProposePort, projectId: string, referenc
   return call(port, (p) => p.start({ projectId, referenceId, body }), proposeStartedSchema, 'Starting the proposal')
 }
 
+export function startPreviewFrom(port: ProposePort, projectId: string, referenceId: string, agreementVersion: string): Promise<ProposeStarted> {
+  return call(port, (p) => {
+    if (!p.preview) throw new EditorServiceUnavailableError('Previewing what a linked model converts')
+    return p.preview({ projectId, referenceId, body: { agreementVersion } })
+  }, proposeStartedSchema, 'Starting the preview')
+}
+
 export function fetchProposalProgressFrom(port: ProposePort, projectId: string, referenceId: string, runId: string, jobId: string): Promise<ProposeProgress> {
   return call(port, (p) => p.progress({ projectId, referenceId, runId, jobId }), proposeProgressSchema, 'Checking on the proposal')
 }

@@ -47,15 +47,16 @@ function validateConfig(cfg) {
     throw new Error("pr-governance.reviewers must include trusted and defaultReviewers arrays");
   }
   validateCaps(cfg.limits, "limits");
-  const extended = cfg.limits.extended;
-  if (extended !== undefined) {
+  for (const tier of ["extended", "mutinymaxx"]) {
+    const group = cfg.limits[tier];
+    if (group === undefined) continue;
     if (
-      !Array.isArray(extended?.logins) ||
-      extended.logins.some((login) => typeof login !== "string" || !normalizeLogin(login))
+      !Array.isArray(group?.logins) ||
+      group.logins.some((login) => typeof login !== "string" || !normalizeLogin(login))
     ) {
-      throw new Error("pr-governance.limits.extended.logins must be an array of nonempty logins");
+      throw new Error(`pr-governance.limits.${tier}.logins must be an array of nonempty logins`);
     }
-    validateCaps(extended, "limits.extended");
+    validateCaps(group, `limits.${tier}`);
   }
   if (cfg.limits && cfg.limits.grandfatherDraftsBefore != null) {
     const raw = cfg.limits.grandfatherDraftsBefore;
@@ -233,10 +234,38 @@ function isGrandfatheredDraft(pr, limits) {
   return Number.isFinite(cutoffMs) && Number.isFinite(createdMs) && createdMs < cutoffMs;
 }
 
+function loginInList(author, logins) {
+  const login = normalizeLogin(author);
+  if (!login || !Array.isArray(logins)) return false;
+  return logins.some((name) => normalizeLogin(name) === login);
+}
+
 // The Founding Contributors roster is independent of reviewer and maintainer permissions.
 function isFoundingContributor(author, config) {
-  const login = normalizeLogin(author);
-  return config.limits.extended?.logins.some((name) => normalizeLogin(name) === login) ?? false;
+  return loginInList(author, config.limits.extended?.logins);
+}
+
+function isMutinyMaxxContributor(author, config) {
+  return loginInList(author, config.limits.mutinymaxx?.logins);
+}
+
+/**
+ * Resolve per-contributor open-PR caps.
+ * Precedence: mutinymaxx > extended (Founding Contributors) > default.
+ * A login listed in more than one roster always gets the higher tier.
+ */
+function resolveLimitTier(author, config) {
+  if (isMutinyMaxxContributor(author, config)) {
+    return { tier: "mutinymaxx", limits: config.limits.mutinymaxx };
+  }
+  if (isFoundingContributor(author, config)) {
+    return { tier: "extended", limits: config.limits.extended };
+  }
+  return { tier: "default", limits: config.limits };
+}
+
+function hasPriorityReview(author, config) {
+  return isMutinyMaxxContributor(author, config) || isFoundingContributor(author, config);
 }
 
 /**
@@ -253,7 +282,7 @@ function evaluateWipLimits({
   openPrsByAuthor = [],
   config,
 }) {
-  const limits = isFoundingContributor(author, config) ? config.limits.extended : config.limits;
+  const { tier, limits } = resolveLimitTier(author, config);
   if (isMaintainer(author, config) || isBot(author, config)) {
     return {
       exempt: true,
@@ -261,6 +290,7 @@ function evaluateWipLimits({
       reasons: [],
       counts: { ready: 0, draft: 0, total: 0 },
       grandfatheredDrafts: 0,
+      tier,
       limits,
     };
   }
@@ -304,12 +334,19 @@ function evaluateWipLimits({
     reasons,
     counts: { ready, draft, total },
     grandfatheredDrafts,
+    tier,
     limits,
   };
 }
 
+function formatLimitTierLabel(tier) {
+  if (tier === "mutinymaxx") return "mutinymaxx";
+  if (tier === "extended") return "Founding Contributor";
+  return "default";
+}
+
 function buildWipLimitComment({ author, evaluation, closed }) {
-  const { counts, limits, reasons } = evaluation;
+  const { counts, limits, reasons, tier } = evaluation;
   const header = closed
     ? `@${author} thanks for working on MutinyBIM! We closed this new pull request automatically because your account is currently above the open pull request limit:`
     : `@${author} thanks for working on MutinyBIM! Reviewer routing is paused on this pull request because your account is currently above the open pull request limit:`;
@@ -319,7 +356,7 @@ function buildWipLimitComment({ author, evaluation, closed }) {
     header,
     "",
     `- **Current open PRs:** ${counts.ready} ready, ${counts.draft} draft (${counts.total} total)`,
-    `- **Per-contributor limits:** max **${limits.maxReadyOpenPrs}** ready, **${limits.maxDraftOpenPrs}** draft, **${limits.maxTotalOpenPrs}** total`,
+    `- **Per-contributor limits** (${formatLimitTierLabel(tier)}): max **${limits.maxReadyOpenPrs}** ready, **${limits.maxDraftOpenPrs}** draft, **${limits.maxTotalOpenPrs}** total`,
     `- **Exceeded:** ${reasons.join("; ")}`,
     "",
     "Please keep speculative or work-in-progress branches on your fork until earlier pull requests land or are closed. Once you are back within the limit, feel free to reopen this pull request or open a fresh one.",
@@ -606,7 +643,7 @@ function classifyOpenPrsForDigest({ prs = [], config, nowMs = Date.now() }) {
     } else if (changesReq || entry.ciState === "failure" || hasWipLimit) {
       waitingOnAuthor.push(entry);
     } else {
-      needsReview.push({ ...entry, priorityReview: isFoundingContributor(login, config) });
+      needsReview.push({ ...entry, priorityReview: hasPriorityReview(login, config) });
     }
   }
 
@@ -808,6 +845,10 @@ module.exports = {
   isEligibleReviewer,
   matchAreaRules,
   selectReviewers,
+  isFoundingContributor,
+  isMutinyMaxxContributor,
+  resolveLimitTier,
+  hasPriorityReview,
   evaluateWipLimits,
   buildWipLimitComment,
   summarizeEligibleReviewState,

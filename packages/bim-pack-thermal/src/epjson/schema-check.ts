@@ -9,7 +9,11 @@
  * broken cross-object references, or invalid design-day ranges.
  */
 
+import type { ElementId } from "@permitzip/bim-kernel";
+import type { EpJsonCompileResult } from "./compiler";
+
 export interface EpJsonValidationIssue {
+  readonly elementIds?: readonly ElementId[];
   readonly code: string;
   readonly path: string;
   readonly message: string;
@@ -68,20 +72,57 @@ function at<T>(values: ArrayLike<T>, i: number): T {
   return value;
 }
 
-/** 3D polygon area via Newell's method (m²). */
-function polygonArea3D(pts: readonly Point3[]): number {
-  if (pts.length < 3) return 0;
+/** EnergyPlus 26.1 Vectors::CalcCoPlanarNess uses the Newell normal
+ * through the mean vertex. A sloped plane is valid in any orientation. */
+function checkPolygonPlane(
+  pts: readonly Point3[],
+  path: string,
+  errors: EpJsonValidationIssue[],
+  warnings: EpJsonValidationIssue[],
+): number {
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
   let nx = 0;
   let ny = 0;
   let nz = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i]!;
-    const b = pts[(i + 1) % pts.length]!;
+  let a = at(pts, 0);
+  for (let i = 1; i <= pts.length; i++) {
+    const b = at(pts, i === pts.length ? 0 : i);
+    sx += a.x;
+    sy += a.y;
+    sz += a.z;
     nx += (a.y - b.y) * (a.z + b.z);
     ny += (a.z - b.z) * (a.x + b.x);
     nz += (a.x - b.x) * (a.y + b.y);
+    a = b;
   }
-  return 0.5 * Math.hypot(nx, ny, nz);
+  const length = Math.hypot(nx, ny, nz);
+  const area = 0.5 * length;
+  if (pts.length <= 3 || !Number.isFinite(area) || area < MIN_POLYGON_AREA_M2) return area;
+
+  let maxDistance = 0;
+  let vertex = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = at(pts, i);
+    const distance = Math.abs(
+      nx * (p.x - sx / pts.length) + ny * (p.y - sy / pts.length) + nz * (p.z - sz / pts.length)
+    ) / length;
+    if (distance > maxDistance) {
+      maxDistance = distance;
+      vertex = i + 1;
+    }
+  }
+  // DataGlobalConstants.hh SmallDistance and SurfaceGeometry::ProcessSurfaceVertices, in metres.
+  if (maxDistance > 0.0001) {
+    const target = maxDistance > 0.01 ? errors : warnings;
+    target.push({
+      code: "polygon_non_planar",
+      path,
+      message: `Vertex ${vertex} is ${maxDistance.toPrecision(5)} m off the surface plane in epJSON. Check the coordinates or split the surface into planar faces before simulation.`,
+    });
+  }
+  return area;
 }
 
 const COINCIDENT_M = 0.01;
@@ -195,7 +236,7 @@ function validateVerticesArray(
     pts.push({ x, y, z });
   }
   checkCoincidentVertices(pts, path, errors, warnings);
-  const area = polygonArea3D(pts);
+  const area = checkPolygonPlane(pts, path, errors, warnings);
   if (!Number.isFinite(area) || area < MIN_POLYGON_AREA_M2) {
     errors.push({
       code: "polygon_degenerate_area",
@@ -255,7 +296,7 @@ function validateFenestrationVertices(
     return;
   }
   checkCoincidentVertices(pts, path, errors, warnings);
-  const area = polygonArea3D(pts);
+  const area = checkPolygonPlane(pts, path, errors, warnings);
   if (!Number.isFinite(area) || area < MIN_POLYGON_AREA_M2) {
     errors.push({
       code: "polygon_degenerate_area",
@@ -534,4 +575,30 @@ export function validateEpJsonDocument(doc: Record<string, unknown>): EpJsonVali
     errors,
     warnings,
   };
+}
+
+/** Keep standalone document validation independent of the model. Only a compile knows the exact source IDs. */
+export function validateCompiledEpJson(compiled: EpJsonCompileResult): EpJsonValidationResult {
+  const validation = validateEpJsonDocument(compiled.epJson);
+  const trace = (issue: EpJsonValidationIssue): EpJsonValidationIssue => {
+    if (issue.code !== "polygon_short_edge") return issue;
+    const source = compiled.surfaceSources.get(issue.path);
+    if (!source) return issue;
+    const { spaceId, adjacentSpaceId, boundaryId, openingId } = source;
+    const ids = new Set<ElementId>([spaceId]);
+    if (adjacentSpaceId) ids.add(adjacentSpaceId);
+    if (boundaryId) ids.add(boundaryId);
+    if (openingId) ids.add(openingId);
+    const room = adjacentSpaceId ? `Spaces ${spaceId} and ${adjacentSpaceId}` : `Space ${spaceId}`;
+    const boundary = boundaryId ? `, boundary ${boundaryId}` : "";
+    const opening = openingId ? `Opening ${openingId}. ` : "";
+    return { ...issue, elementIds: [...ids], message: `${opening}${room}${boundary}. ${issue.message}` };
+  };
+  return { ok: validation.ok, errors: validation.errors.map(trace), warnings: validation.warnings.map(trace) };
+}
+
+/** Solver and API warning lists contain text. Keep compiler warnings first and identify each affected surface. */
+export function preflightEpJson(compiled: EpJsonCompileResult) {
+  const { ok, errors, warnings } = validateCompiledEpJson(compiled);
+  return { ok, errors, warnings: [...compiled.warnings, ...warnings.map((w) => `${w.path}: ${w.message}`)] };
 }

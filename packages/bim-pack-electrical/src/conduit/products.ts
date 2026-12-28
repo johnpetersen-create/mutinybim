@@ -7,8 +7,7 @@ import type { ConduitType, RunSize } from "@permitzip/bim-kernel";
  * much bending one run may have between pull points. Numbers only, no code
  * prose (NFPA 70 text is copyrighted).
  *
- * Built-in values that need checking for permit work (labelled
- * `needs licensed review`):
+ * Built-in values that need checking for permit work:
  * - Trade size ranges: NEC 2023 342.20 (IMC), 344.20 (RMC), 348.20 (FMC;
  *   3/8 is limited to special uses and isn't offered here), 352.20 (PVC),
  *   358.20 (EMT).
@@ -90,7 +89,7 @@ export interface ConduitProduct {
   readonly dimensions?: RacewayDimensions;
   /** True for cable assemblies routed on the conduit domain (Type SER/SEU service-entrance cable, NEC 338) rather than raceways. */
   readonly isCable?: boolean;
-  /** Centerline bend multiplier for the verified cable outside diameter, pending licensed review. */
+  /** Centerline bend multiplier for the verified cable outside diameter. Check it against the adopted edition. */
   readonly minBendMultiple?: number;
 }
 

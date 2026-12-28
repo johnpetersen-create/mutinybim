@@ -11,7 +11,7 @@ import { libraryPortFrom } from '../../contracts/bim/library/http-library-port'
 import type { SubmitCommand } from '../views-sheets/types'
 import { registryCatalog } from './registry-catalog'
 import { viewScheduleDefinition } from './schedule-planner'
-import { documentIndex, formScheduleRow, scheduleV2Form, unitSystemOf, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
+import { documentIndex, viewPlacement, formScheduleRow, scheduleV2Form, unitSystemOf, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Button } from '../../ui/button'
@@ -349,10 +349,11 @@ function commandStep(step: ScheduleColumnStep): EditStep {
  * how to place it, instead of a dead end.
  */
 export function FormScheduleOpens({ view, model, onOpenSheet, onOpenFormEditor }: { readonly view: ViewElement; readonly model: ModelState | null; readonly onOpenSheet?: (sheetId: string) => void; readonly onOpenFormEditor?: (kind: string, elementId: string) => boolean }) {
-  const viewport = model ? documentIndex(model).viewportByView.get(view.id) : undefined
+  const viewport = model ? viewPlacement(documentIndex(model), view.id) : undefined
   const sheet = viewport && model ? documentIndex(model).sheets.find((s) => s.id === viewport.sheetId) : undefined
   const form = view.props?.formSchedule
   const hint = form && formScheduleRow(form.kind)?.readOnlyHint
+  const elementId = form?.elementId
   const canEditForm = Boolean(!hint && form?.kind && form.elementId && onOpenFormEditor)
   return (
     <Empty data-testid="model-schedule-form-only">
@@ -369,8 +370,8 @@ export function FormScheduleOpens({ view, model, onOpenSheet, onOpenFormEditor }
       {(sheet && onOpenSheet) || canEditForm ? (
         <EmptyContent>
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {canEditForm && form?.kind && form.elementId && onOpenFormEditor && (
-              <Button onClick={() => onOpenFormEditor(form.kind, form.elementId!)} data-testid="model-schedule-open-form">
+            {canEditForm && form?.kind && elementId && onOpenFormEditor && (
+              <Button onClick={() => onOpenFormEditor(form.kind, elementId)} data-testid="model-schedule-open-form">
                 Edit interactive schedule
               </Button>
             )}

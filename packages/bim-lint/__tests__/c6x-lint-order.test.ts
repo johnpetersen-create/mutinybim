@@ -12,16 +12,18 @@ import { BATCH_5C, type Row } from "./c6x-batch-5c-rules";
 const ADDED_AFTER_5C = ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "drain-over-drainage-units", "sewer-walk"];
 
 /** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing checks (Structural became first-party, so it runs in every model, last). */
-const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.stem_wall_support", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required", "struct.footing_outline_invalid", "struct.footing_butt_inactive"];
+const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "duct-damper-placeholder", "struct.stem_wall_support", "struct.footing_step", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required", "struct.footing_outline_invalid", "struct.footing_butt_inactive"];
 const BEAM_SECTION = "struct.beam_section_unresolved";
-/** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs), then its energy code option check and its occupant count check. */
-const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang", "energy-code-option-missing", "occupancy-below-table"];
+/** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs), then its energy code option check, its occupant count check, its service space check and its check that equipment declares clearance for its air. */
+const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang", "energy-code-option-missing", "occupancy-below-table", "equipment-air-clearance-missing", "equipment-service-space"];
 
 /** Structural's structure-against-structure checks (#1226), its steel connectivity and its column on a beam (#1513): unranked, so they run after its footing check, in the order the add-on gives them. */
 const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.steel_connectivity", "struct.column_on_beam"];
 
 /** Structural's base plate and anchor rod assembly checks: an error rule and a warning rule under their own ids, unranked, after the column head contact check. */
 const ADDED_ANCHOR_ASSEMBLY = ["struct.anchor_assembly_geometry", "struct.anchor_assembly_review"];
+// Wood framing: the Structural pack's wall, floor and roof framing checks, then its load path, connector, fire blocking, wall bracing, framing cut, steel wall and deck framing, masonry and foundation layout checks, after the anchor assembly ones.
+const ADDED_WALL_FRAMING = ["struct.wall_framing_inputs", "struct.wall_framing_review", "struct.wood_design_review", "struct.wood_member_catalog_review", "struct.floor_framing_inputs", "struct.floor_framing_review", "struct.floor_framing_clash", "struct.roof_framing_inputs", "struct.roof_framing_review", "struct.roof_framing_clash", "struct.gravity_transfer_path", "struct.gravity_transfer_review", "struct.gravity_transfer_coordination", "struct.lateral_load_path", "struct.lateral_review", "struct.lateral_coordination", "struct.wood_connector_check", "struct.wood_connector_review", "struct.fire_blocking_inputs", "struct.fire_blocking_review", "struct.fire_blocking_services", "struct.wall_bracing_inputs", "struct.wall_bracing_length", "struct.lumber_order_open", "struct.wood_panels_open", "struct.wood_purchase_open", "struct.wood_fabrication_open", "struct.wood_engineering_review", "struct.framing_cut_limits", "struct.framing_cut_review", "struct.cfs_wall_inputs", "struct.cfs_wall_review", "struct.cfs_wall_clash", "struct.cfs_deck_inputs", "struct.cfs_deck_review", "struct.cfs_deck_clash", "struct.masonry_wall_inputs", "struct.masonry_wall_review", "struct.foundation_moved", "struct.foundation_depth_short", "struct.foundation_depth_review", "struct.foundation_check_stale", "struct.roof_uplift_path", "struct.roof_uplift_review"];
 
 /** Plumbing WS-2 (#206) clear-water, backflow taxonomy and code lint rules (IPC 604.8 / 607.3 / 608 / 803.2 / 903.5 / 1003.3, IFGC 402.4 / 408.4 / 501.2). */
 const ADDED_PLUMBING_WS2 = [
@@ -37,7 +39,7 @@ const ADDED_PLUMBING_WS2 = [
 ];
 
 /** Electrical photometrics, emergency egress & equipment disconnect rules (IES LM-63 / NFPA 101 / IBC §1008.3.5 / NEC 440.14). */
-const ADDED_PHOTOMETRICS = ["photometrics-normal-illuminance", "photometrics-egress-compliance", "equipment-missing-disconnect", "electrical.site_spill_light"];
+const ADDED_PHOTOMETRICS = ["photometrics-normal-illuminance", "photometrics-egress-compliance", "photometric-sheet-incomplete", "equipment-missing-disconnect", "electrical.site_spill_light"];
 
 /** Civil storm drainage & site grading rules (first-party Civil add-on, run last after Structural). */
 const ADDED_CIVIL = [
@@ -50,6 +52,9 @@ const ADDED_CIVIL = [
   "civil.ada_slope_violation",
   "civil.pad_drainage_toward_building",
   "civil.daylight_outside_parcel",
+  "civil.water_trapped",
+  "civil.road_not_drawn",
+  "civil.road_surface_out_of_date",
   "civil.terrain_wall_contact",
   "civil.terrain_wall_grade",
   "civil.hgl_surcharge",
@@ -73,6 +78,8 @@ const ADDED_CIVIL = [
 const ADDED_WS6 = ["linked-detail-stale", "equipment-requirements-drift"];
 /** Print Proof: printed labels that collide on a sheet (documents pack, after the viewport check). */
 const ADDED_PRINT_PROOF = ["labels-collide-on-sheet"];
+/** Phase 5B-2: note leaders that follow something. Appended after every older document rule, so it changes no earlier row. */
+const ADDED_LEADER_REFS = ["annotation-leader-unresolved"];
 const OPEN_RUN_END = "open-run-end";
 const OPEN_PART_CONNECTOR = "open-part-connector";
 const ORPHANED_FITTING = "orphaned-fitting";
@@ -80,6 +87,8 @@ const ORPHANED_FITTING = "orphaned-fitting";
 const PENETRATION = "penetration";
 /** Two slabs, or two parts of one category, built on one footprint (Mike's idea bank #256): runs after the clash rules. */
 const DUPLICATE_FOOTPRINT = "duplicate-footprint";
+/** What clash-hard says of a part measured on its outline box: a warning with an id of its own, straight after it. */
+const CLASH_OUTLINE = "clash-outline";
 /** #81: stored slabs whose openings the writers would now refuse; last of the placement rules. */
 const SLAB_OPENING_INVALID = "slab-opening-invalid";
 
@@ -96,11 +105,16 @@ const ADDED_ENVELOPE = [
 /** Coordination against linked CAD / vector PDF drawings: runs last in the coordination group. */
 const ADDED_DRAWINGS = ["off-linked-drawing"];
 
-/** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, wall end attachments (#715) and ceilings through a roof run immediately after the envelope rules. */
-const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "ceiling-through-roof", "architecture.stair_arrival", "architecture.wall_rating_metadata"];
+/** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, wall end attachments (#715) and ceilings through a roof run immediately after the envelope rules, and what passes through a ceiling runs after the last of the group. */
+const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "ceiling-through-roof", "architecture.stair_arrival", "architecture.wall_rating_metadata", "architecture.continuous_surface_split", "ceiling-no-opening", "ceiling-riser-opening"];
 
 /** The Architecture add-on's door clearance check (MEP and components in a door's swing or landing), in the coordination group after the stair arrival. */
-const ADDED_DOOR_CLEARANCE = ["architecture.door_clearance", "architecture.exterior_door_landing"];
+// A typed wall checked against its type's thickness: after the door clearance rules, before the 1300 add-on group.
+const ADDED_TYPE_SIZES = ["wall-thickness-differs-from-type"];
+const ADDED_DOOR_CLEARANCE = ["architecture.door_clearance", "architecture.exterior_door_landing", "architecture.door_landing_side"];
+
+/** The Architecture add-on's check that a hollow metal frame was worked for the wall it stands in, after the door clearance rules. */
+const HOLLOW_METAL_WALL = "architecture.hollow_metal_wall";
 
 /** IBC 2021 stair, guard and parking garage geometry rules (#1227), Architecture's add-on rules, run together in this order. */
 const ADDED_BUILDING_CODE = [
@@ -114,6 +128,20 @@ const ADDED_BUILDING_CODE = [
   "architecture.garage_vehicle_barrier",
   "architecture.garage_openness",
   "architecture.building_code_unverified",
+];
+
+/** Water, air, vapor and thermal barrier checks: Architecture's add-on rules, run together in this order in the coordination group. */
+const ADDED_BARRIERS = [
+  "barrier-reversed-lap",
+  "barrier-short-lap",
+  "barrier-gap",
+  "barrier-edge-no-end",
+  "barrier-open-edge-uphill",
+  "barrier-lap-not-sealed",
+  "barrier-drawn-other-way",
+  "barrier-not-compatible",
+  "barrier-install-loop",
+  "barrier-piece-missing",
 ];
 
 /** Plumbing DWV & venting rules added alongside WS-2/WS-3 (IPC 708, 901, 909, 910, 912, 913, 914, 916). */
@@ -138,6 +166,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
   "vent-drain-back",
   "air-admittance-valve-check",
   "vent-roof-terminal",
+  "vent-roof-review",
   "vent-header-sizing",
   "common-vent",
 ];
@@ -146,7 +175,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
 // so the new document rule follows edited-operator-view in the filtered rows.
 const LOST_ANCHOR: Row = [
   "annotation-lost-anchor", "warning", "documents", 1, undefined,
-  "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
+  "A dimension that stopped following its element, a tag in a section or elevation that shows none of it, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there",
 ];
 const PARALLEL_SUPPLY: Row = [
   "parallel-supply-flow", "warning", "systems", 1, undefined,
@@ -163,14 +192,20 @@ describe("c6x-lint-order", () => {
     const now = activeLintRules()
       .filter((r) => r.id !== "feeder-raceway" && r.id !== "fire-alarm-connectivity") // Project modeling threshold, after the load group (#1158); the fire-alarm model-integrity rule, after it.
       .filter((r) => r.id !== BEAM_SECTION)
-      .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_DRAWINGS.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_ANCHOR_ASSEMBLY.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
-      .filter((r) => r.id !== DUPLICATE_FOOTPRINT)
-      .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id))
+      .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_LEADER_REFS.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_DRAWINGS.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_ANCHOR_ASSEMBLY.includes(r.id) && !ADDED_WALL_FRAMING.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
+      .filter((r) => r.id !== "client-layout-drift")
+      .filter((r) => r.id !== DUPLICATE_FOOTPRINT && r.id !== CLASH_OUTLINE)
+      .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id) && r.id !== HOLLOW_METAL_WALL)
+      .filter((r) => !ADDED_TYPE_SIZES.includes(r.id))
+      .filter((r) => !ADDED_BARRIERS.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
     expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
     expect(activeLintRules().filter((r) => r.id === "fire-alarm-connectivity").map(lintRuleRank)).toEqual([720]);
     // Conduit checks are add-on rules between distribution and shared loads.
     // Keep every baseline row intact and check the new rows in place.
+    const activeIds = activeLintRules().map(r => r.id);
+    expect(activeIds.filter(id => id === "client-layout-drift")).toHaveLength(1);
+    expect(activeIds[activeIds.indexOf("load-unserved") - 1]).toBe("client-layout-drift");
     const firstLoad = WITH_LOST_ANCHOR.findIndex(([id]) => id === "load-unserved");
     expect(firstLoad).toBeGreaterThan(0);
     const conduit: readonly Row[] = [
@@ -181,14 +216,18 @@ describe("c6x-lint-order", () => {
     // Pin terminal demand, closed linked faces and the full dedicated footprint
     // without changing the historical fixture or relaxing the other fields.
     const expected = WITH_LOST_ANCHOR.map((row): Row => {
-      // A framing part through a roof or an exterior wall, and what stands in a wall's studs.
-      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 6, row[4], row[5]];
-      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 5, row[4], row[5]];
+      // A framing part through a roof or an exterior wall, any part through a roof, and what stands in a wall's studs.
+      // Then parts with cuts, slopes and bends measured as their real shape, and what lies along a slope inside a roof.
+      // Circular sections at square ends and parallel barrels use the actual outside radius.
+      // Round and oval sections near the clearance are read as a range between what holds them and their sampled corners.
+      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 12, row[4], row[5]];
+      if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
+      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 12, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 6, ["wall", "room", "space"], row[5]];
-      if (row[0] === "no-host") return [row[0], row[1], row[2], 2, ["ceiling"], row[5]];
-      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 4, ["space"], row[5]];
-      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 9, ["wall", "room", "space"], row[5]];
+      if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
+      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 7, ["space"], row[5]];
+      if (row[0] === "buried-equipment" || row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
       if (row[0] === "title-field-not-printing") return [row[0], row[1], row[2], row[3], row[4], "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked"];
@@ -224,6 +263,15 @@ describe("c6x-lint-order", () => {
     expect(ids.slice(at, at + ADDED_BUILDING_CODE.length)).toEqual(ADDED_BUILDING_CODE);
   });
 
+  it("runs the barrier checks together, in their order, each with its own version", () => {
+    const rules = activeLintRules();
+    const at = rules.findIndex((r) => r.id === ADDED_BARRIERS[0]);
+    expect(at).toBeGreaterThan(0);
+    const group = rules.slice(at, at + ADDED_BARRIERS.length);
+    expect(group.map((r) => r.id)).toEqual(ADDED_BARRIERS);
+    expect(group.map((r) => [r.pack, r.version])).toEqual(ADDED_BARRIERS.map(() => ["coordination", 1]));
+  });
+
   it("runs the rules added after 5c together, after the typicals' group", () => {
     const ids = activeLintRules().map((r) => r.id);
     const at = ids.indexOf(ADDED_AFTER_5C[0] as string);
@@ -236,7 +284,7 @@ describe("c6x-lint-order", () => {
     const anchor = ALL_RULES.findIndex((r) => r.id === LOST_ANCHOR[0]);
     expect(ALL_RULES[anchor - 1]?.id).toBe("linked-detail-stale");
     expect(ALL_RULES.filter((r) => r.id === LOST_ANCHOR[0]).map(lintRuleRank)).toEqual([500]);
-    expect(ALL_RULES.map((r) => r.id).filter((id) => !ADDED_AFTER_5C.includes(id) && !ADDED_WS6.includes(id) && !ADDED_PRINT_PROOF.includes(id) && id !== OPEN_RUN_END && id !== OPEN_PART_CONNECTOR && id !== ORPHANED_FITTING && id !== PENETRATION && id !== DUPLICATE_FOOTPRINT && id !== SLAB_OPENING_INVALID && !ADDED_ENVELOPE.includes(id) && !ADDED_JUNCTIONS.includes(id) && !ADDED_DRAWINGS.includes(id))).toEqual(WITH_LOST_ANCHOR.map(([id]) => id).filter((id) => builtin.has(id)));
+    expect(ALL_RULES.map((r) => r.id).filter((id) => id !== "client-layout-drift" && !ADDED_AFTER_5C.includes(id) && !ADDED_LEADER_REFS.includes(id) && !ADDED_WS6.includes(id) && !ADDED_PRINT_PROOF.includes(id) && id !== OPEN_RUN_END && id !== OPEN_PART_CONNECTOR && id !== ORPHANED_FITTING && id !== PENETRATION && id !== DUPLICATE_FOOTPRINT && id !== CLASH_OUTLINE && id !== SLAB_OPENING_INVALID && !ADDED_ENVELOPE.includes(id) && !ADDED_JUNCTIONS.includes(id) && !ADDED_DRAWINGS.includes(id) && !ADDED_TYPE_SIZES.includes(id))).toEqual(WITH_LOST_ANCHOR.map(([id]) => id).filter((id) => builtin.has(id)));
     expect(ALL_RULES.map((r) => r.id)).not.toContain("not-fed");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("sewer-floor-needs-pump");
     expect(ALL_RULES.map((r) => r.id)).not.toContain("zone-pressure-off-target");
@@ -250,7 +298,7 @@ describe("c6x-lint-order", () => {
     expect(ids.indexOf("backflow-protection-insufficient")).toBeLessThan(at);
     expect(ids.indexOf("unvented-fixture-trap")).toBeLessThan(at);
     for (const r of rules.slice(at, at + ADDED_PLUMBING_VENT_LAYOUT.length)) {
-      expect(r.version).toBe(1);
+      expect(r.version).toBe(({ "vent-roof-terminal": 3, "vent-roof-review": 2, "air-admittance-valve-check": 2 } as Record<string, number>)[r.id] ?? 1);
       expect(r.pack).toBe("systems");
       expect(lintRuleRank(r)).toBe(915);
     }
@@ -260,7 +308,8 @@ describe("c6x-lint-order", () => {
     const ids = activeLintRules().map((r) => r.id);
     const tempering = ids.indexOf("makeup-air-tempering-unknown");
     expect(ids.slice(tempering + 1, tempering + 3)).toEqual(["duct-rated-crossing", "duct-ceiling-clearance"]);
-    expect(ids.slice(-(7 + ADDED_STRUCTURE_1226.length + ADDED_ANCHOR_ASSEMBLY.length + ADDED_CIVIL.length))).toEqual(["struct.stem_wall_support", "struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", "struct.pile_length_required", ...ADDED_ANCHOR_ASSEMBLY, "struct.footing_outline_invalid", "struct.footing_butt_inactive", BEAM_SECTION, ...ADDED_CIVIL]);
+    const tail = ["struct.stem_wall_support", "struct.footing_step", "struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", "struct.pile_length_required", ...ADDED_ANCHOR_ASSEMBLY, ...ADDED_WALL_FRAMING, "struct.footing_outline_invalid", "struct.footing_butt_inactive", BEAM_SECTION, ...ADDED_CIVIL];
+    expect(ids.slice(-tail.length)).toEqual(tail);
   });
 
   it("runs the junction rules together after the envelope group", () => {
@@ -269,12 +318,22 @@ describe("c6x-lint-order", () => {
     expect(ids.slice(start, start + ADDED_JUNCTIONS.length)).toEqual(ADDED_JUNCTIONS);
   });
 
+  it("runs the wall type thickness rule on its own, after the door clearance rules", () => {
+    const rules = activeLintRules();
+    const at = rules.findIndex((r) => r.id === ADDED_TYPE_SIZES[0]);
+    expect(rules.filter((r) => ADDED_TYPE_SIZES.includes(r.id)).map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
+      ["wall-thickness-differs-from-type", "warning", "coordination", 1, 1297],
+    ]);
+    expect(rules.findIndex((r) => r.id === "architecture.exterior_door_landing")).toBeLessThan(at);
+  });
+
   it("runs the door clearance rules together, ranked after the stair arrival", () => {
     const rules = activeLintRules();
     const door = rules.filter((r) => ADDED_DOOR_CLEARANCE.includes(r.id));
     expect(door.map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
-      ["architecture.door_clearance", "warning", "architecture", 2, 1296],
-      ["architecture.exterior_door_landing", "error", "architecture", 2, 1296],
+      ["architecture.door_clearance", "warning", "architecture", 6, 1296],
+      ["architecture.exterior_door_landing", "error", "architecture", 6, 1296],
+      ["architecture.door_landing_side", "info", "architecture", 1, 1296],
     ]);
     expect(rules.findIndex((r) => r.id === "architecture.stair_arrival")).toBeLessThan(rules.indexOf(door[0]!));
   });

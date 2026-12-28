@@ -1,6 +1,7 @@
-import { anchorStatus, anchoredTo, foundationsOf, gridIntersection, supportedBy, type AnchorStatus, type ElementId, type PlacementAnchor } from "@permitzip/bim-kernel";
+import { anchorStatus, anchoredTo, foundationsOf, gridIntersection, supportedBy, unitSystemOf, type AnchorStatus, type ElementId, type PlacementAnchor } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking, onWorking } from "./working";
 
 /**
@@ -16,6 +17,8 @@ const mmOf = (m: Measure, what: string): number => {
 };
 const len = (mm: number): Measure => measure("length", mm, "mm");
 
+const GRID_INTERSECTION_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof foundationAnchors.gridIntersection>[3]>>({ near: true });
+
 /** Eccentric offset from the anchor point, in the model's x and y (east and north in plan). */
 interface Eccentric {
   readonly dx?: Measure;
@@ -28,8 +31,8 @@ interface Eccentric {
  * - `free`: deliberately followed by nothing (a combined footing placed by hand); the default of a combined footing.
  * - `element`: the plan point of one element of any class: a column, a pedestal, an imported member, by id.
  * - `centroid`: the middle of two or more elements, only when you choose it.
- * - `grid_intersection`: where two grid lines cross (infinite lines; parallel lines are refused).
- * - `grid_offset`: `along` from a grid line's start toward its end, `offset` to its left (negative: right).
+ * - `grid_intersection`: where two grid lines cross (straight ones as infinite lines, an arc as drawn; parallel lines are refused).
+ * - `grid_offset`: `along` from a grid line's start toward its end (round an arc), `offset` to its left (negative: right).
  */
 export type AnchorSpec =
   | { readonly kind: "free" }
@@ -118,10 +121,16 @@ export const foundationAnchors = {
       };
     });
   },
-  /** Where two grid lines cross, as infinite lines; throws, with the reason, for a missing, non-grid or parallel pair. */
-  gridIntersection(ctx: ScriptContext, a: string, b: string): { readonly x: Measure; readonly y: Measure } {
+  /**
+   * Where two grid lines cross: straight ones as infinite lines, an arc over the sweep it is drawn. A radial line meets a ring once, on
+   * its own side of the centre; where they cross twice, `near` picks the crossing nearest a point. Throws, with the reason, when they
+   * don't cross, cross twice with no `near`, or one isn't a grid line.
+   */
+  gridIntersection(ctx: ScriptContext, a: string, b: string, options: { readonly near?: { readonly x: Measure; readonly y: Measure } } = {}): { readonly x: Measure; readonly y: Measure } {
+    assertKnownOptions(options, GRID_INTERSECTION_OPTIONS, "gridIntersection");
+    const near = options.near ? { near: { x: mmOf(options.near.x, "Near x"), y: mmOf(options.near.y, "Near y") } } : {};
     return onWorking(ctx, "building.gridIntersection", (model) => {
-      const hit = gridIntersection(model.elements, a as ElementId, b as ElementId);
+      const hit = gridIntersection(model.elements, a as ElementId, b as ElementId, { ...near, units: unitSystemOf(model) });
       if (!hit.ok) throw new Error(`building.gridIntersection: ${hit.reason}`);
       return { x: len(hit.point.x), y: len(hit.point.y) };
     });

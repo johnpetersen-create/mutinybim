@@ -8,7 +8,7 @@ import { CIRCUIT_SYSTEM_SPEC, sizeCircuit, type CircuitSystem, type SizeCircuitD
  * A feeder type from a load: the circuit sizing every feeder uses (breaker,
  * conductors with voltage drop, parallel sets when one set won't do, EGC,
  * conduit), packaged as the catalog record the model stores ("F225"). The
- * engineer reviews and saves it; nothing here picks the equipment it feeds.
+ * person checks and saves it; nothing here picks the equipment it feeds.
  */
 
 export interface FeederSizingRequest {

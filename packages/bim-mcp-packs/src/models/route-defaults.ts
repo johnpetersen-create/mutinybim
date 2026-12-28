@@ -1,4 +1,4 @@
-import type { RouteDefaults } from "@permitzip/bim-editor/contracts/building-model/route-defaults";
+import type { RouteDefaults } from "@permitzip/bim-editor-contracts/building-model/route-defaults";
 
 /**
  * bim_route_run's `use_my_defaults`: the person's own saved Route defaults

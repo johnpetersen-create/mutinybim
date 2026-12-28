@@ -5,6 +5,9 @@
       "@permitzip/bim-kernel/audience": [
         "./bim-kernel/src/audience.ts"
       ],
+      "@permitzip/bim-kernel/external-plot": [
+        "./bim-kernel/src/drawing/external-plot.ts"
+      ],
       "@permitzip/bim-kernel": [
         "./bim-kernel/src/index.ts"
       ],
@@ -65,6 +68,9 @@
       "@permitzip/bim-kernel/lifecycle": [
         "./bim-kernel/src/lifecycle/index.ts"
       ],
+      "@permitzip/bim-kernel/walk-keys": [
+        "./bim-kernel/src/walk/keys.ts"
+      ],
       "@permitzip/bim-kernel/basis": [
         "./bim-kernel/src/basis/index.ts"
       ],
@@ -80,14 +86,26 @@
       "@permitzip/bim-kernel/intake": [
         "./bim-kernel/src/propose/intake.ts"
       ],
+      "@permitzip/bim-kernel/received-files": [
+        "./bim-kernel/src/received-files.ts"
+      ],
       "@permitzip/bim-kernel/rated-routes": [
         "./bim-kernel/src/routing/rated-routes.ts"
+      ],
+      "@permitzip/bim-kernel/stored-zip": [
+        "./bim-kernel/src/export/stored-zip.ts"
       ],
       "@permitzip/bim-kernel/typicals": [
         "./bim-kernel/src/organization/typicals-extras.ts"
       ],
       "@permitzip/bim-kernel/mesh-outline": [
         "./bim-kernel/src/reference-geometry/mesh-outline.ts"
+      ],
+      "@permitzip/bim-kernel/lookup": [
+        "./bim-kernel/src/lookup.ts"
+      ],
+      "@permitzip/bim-authorship": [
+        "./bim-authorship/src/index.ts"
       ],
       "@permitzip/bim-units": [
         "./bim-units/src/index.ts"
@@ -115,6 +133,7 @@
     "./bim-kernel/src/categories/index.ts",
     "./bim-kernel/src/commands.ts",
     "./bim-kernel/src/connections/index.ts",
+    "./bim-kernel/src/drawing/external-plot.ts",
     "./bim-kernel/src/elements/index.ts",
     "./bim-kernel/src/findings/api.ts",
     "./bim-kernel/src/formats.ts",
@@ -123,12 +142,14 @@
     "./bim-kernel/src/lifecycle/index.ts",
     "./bim-kernel/src/lineages/index.ts",
     "./bim-kernel/src/linked-authoring-tool.ts",
+    "./bim-kernel/src/lookup.ts",
     "./bim-kernel/src/organization/typicals-extras.ts",
     "./bim-kernel/src/packs/index.ts",
     "./bim-kernel/src/placement/index.ts",
     "./bim-kernel/src/policy/index.ts",
     "./bim-kernel/src/propose/intake.ts",
     "./bim-kernel/src/questions/index.ts",
+    "./bim-kernel/src/received-files.ts",
     "./bim-kernel/src/registry/index.ts",
     "./bim-kernel/src/routing/rated-routes.ts",
     "./bim-kernel/src/schedules/engine/index.ts",

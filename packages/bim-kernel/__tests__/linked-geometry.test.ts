@@ -1,6 +1,8 @@
 import {
   extractLinkedOpenings,
+  ifcOccurrenceKind,
   linkedIfcKind,
+  linkedServiceKind,
   summarizeLinkedModels,
   linkedPlanFrame,
   extractLinkedSpaces,
@@ -12,6 +14,11 @@ import {
   partHostSchema,
   type LinkedSurfaceSource,
 } from "../src";
+
+test("IFC distribution roles are recognized by occurrence only", () => {
+  const classes = ["IfcFlowSegment", "IFCCABLECARRIERSEGMENT", "IfcFlowFitting", "IfcJunctionBox", "IfcFlowTerminal", "IfcValve", "IfcFlowSegmentType", "IfcValveType"];
+  expect(classes.map(linkedServiceKind)).toEqual(["run", "run", "fitting", "fitting", "device", "device", null, null]);
+});
 
 test("IFC occurrence aliases match the walls and openings extracted from a class-only index", () => {
   const classes = ["IfcWallElementedCase", "IfcDoorStandardCase", "IfcOpeningStandardCase", "IfcWindowStandardCase", "IfcWallType", "IfcSpaceHeater"];
@@ -25,6 +32,19 @@ test("IFC occurrence aliases match the walls and openings extracted from a class
   expect(extractLinkedWalls(sources)).toHaveLength(1);
   expect(extractLinkedOpenings(sources)).toHaveLength(3);
   expect(summarizeLinkedModels(sources, {})).toMatchObject([{ wallCount: 1, openingCount: 3, spaceCount: 0 }]);
+});
+
+test("a slab the file gives as a roof is a roof; nothing else about it changes a kind", () => {
+  const kind = (ifcClass: string, predefinedType?: string | null, partOf?: string) => ifcOccurrenceKind({ ifcClass, predefinedType, partOf });
+  expect(kind("IfcSlab", "ROOF")).toBe("roof");
+  expect(kind("IFCSLABSTANDARDCASE", "roof")).toBe("roof");
+  expect(kind("IFCSLAB", null, "IFCROOF")).toBe("roof");
+  expect(kind("IFCROOF", "FLAT_ROOF")).toBe("roof");
+  expect(kind("IFCSLAB")).toBe("slab");
+  expect(kind("IFCSLAB", "FLOOR")).toBe("slab");
+  expect(kind("IFCSLAB", "LANDING", "IFCSTAIR")).toBe("slab");
+  expect(kind("IFCSLABTYPE", "ROOF")).toBe("other");
+  expect(kind("IFCBEAM", null, "IFCROOF")).toBe("beam");
 });
 
 function rotatedRectHull(

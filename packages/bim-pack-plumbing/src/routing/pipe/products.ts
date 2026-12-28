@@ -1,4 +1,7 @@
-import type { PipeHub, PipeProduct, PipeProductSize } from "@permitzip/bim-kernel";
+import {
+  pipeFamilyOf, pipeJointEndType, pipeSizeIssue,
+  type PipeHub, type PipeProduct, type PipeProductSize, type PipeRunCheckDef,
+} from "@permitzip/bim-kernel";
 
 /**
  * The Plumbing and gas add-on's pipe products (`PIPE_PRODUCT_POINT`, round 10
@@ -191,6 +194,7 @@ interface StoredSpec {
   readonly standard: string;
   readonly services: readonly string[];
   readonly sizes: readonly PipeProductSize[];
+  readonly nominalBodyReviewToleranceMm?: number;
   readonly roughnessMm: number;
   readonly hazenWilliamsC: number;
   readonly manningN: number;
@@ -218,6 +222,7 @@ function product(s: StoredSpec): PipeProduct {
     standard: s.standard,
     services: s.services,
     sizes: s.sizes,
+    ...(s.nominalBodyReviewToleranceMm === undefined ? {} : { nominalBodyReviewToleranceMm: s.nominalBodyReviewToleranceMm }),
     // PP-R stores the inch size it replaces, but is ordered by its metric OD.
     // CSST labels are approximate manufacturer EHDs, not nominal designations.
     ...(s.material === "csst" ? {} : { metricNominal: s.material === "pp_r" ? "label" : "dn" }),
@@ -232,6 +237,21 @@ function product(s: StoredSpec): PipeProduct {
   };
 }
 
+const STEEL: StoredSpec = {
+  id: "sch40",
+  material: "steel",
+  name: "Steel pipe, schedule 40",
+  standard: "ASTM A53 / ASME B36.10M",
+  services: ["gas", "water"],
+  sizes: sch40(0.5, 12),
+  roughnessMm: 0.045,
+  hazenWilliamsC: 120,
+  manningN: 0.012,
+  pressureClass: "Schedule 40",
+  joints: ["threaded"],
+  defaultJoint: "threaded",
+};
+
 const STORED_SPECS: readonly StoredSpec[] = [] = [
   ...(["type_k", "type_l", "type_m"] as const).map(
     (t): StoredSpec => ({
@@ -241,6 +261,8 @@ const STORED_SPECS: readonly StoredSpec[] = [] = [
       standard: "ASTM B88",
       services: ["water"],
       sizes: copperRows(t),
+      // Schematic exporter tolerance, not a manufacturing tolerance or an ASTM requirement.
+      nominalBodyReviewToleranceMm: 0.1,
       roughnessMm: 0.0015,
       hazenWilliamsC: 140,
       manningN: 0.011,
@@ -361,20 +383,7 @@ const STORED_SPECS: readonly StoredSpec[] = [] = [
     joints: ["threaded"],
     defaultJoint: "threaded",
   },
-  {
-    id: "sch40",
-    material: "steel",
-    name: "Steel pipe, schedule 40",
-    standard: "ASTM A53 / ASME B36.10M",
-    services: ["gas", "water"],
-    sizes: sch40(0.5, 12),
-    roughnessMm: 0.045,
-    hazenWilliamsC: 120,
-    manningN: 0.012,
-    pressureClass: "Schedule 40",
-    joints: ["threaded"],
-    defaultJoint: "threaded",
-  },
+  STEEL,
   {
     id: "sch40",
     material: "galvanized",
@@ -421,4 +430,58 @@ const STORED_SPECS: readonly StoredSpec[] = [] = [
   },
 ];
 
-export const PIPE_PRODUCTS: readonly PipeProduct[] = STORED_SPECS.map(product);
+// The ordinary Schedule 40 row also serves gas. Only an explicit water spec
+// selects grooved ends. No hub dimensions are supplied for this generic joint.
+const GROOVED = "plumbing_gas.steel_sch40_grooved";
+const GROOVED_END = "plumbing_gas.grooved";
+const groovedWater: PipeProduct = {
+  ...product(STEEL),
+  id: GROOVED,
+  spec: GROOVED,
+  specLabel: "Sch 40 grooved",
+  name: "Grooved steel water pipe, schedule 40",
+  defaultForMaterial: false,
+  services: ["water"],
+  sizes: sch40(2, 12),
+  endTypes: [GROOVED_END],
+  defaultEndType: GROOVED_END,
+  hubs: {},
+  note: "Generic fittings. Verify groove preparation, coupling dimensions, gasket and service rating with the manufacturer.",
+};
+export const PIPE_PRODUCTS: readonly PipeProduct[] = [...STORED_SPECS.map(product), groovedWater];
+
+export const GROOVED_WATER_CHECK: PipeRunCheckDef = {
+  id: GROOVED,
+  checkPumped: true,
+  segment(elements, seg) {
+    const size = seg.size;
+    if (size.shape !== "pipe") return [];
+    const grooved = size.spec === GROOVED;
+    if (grooved) {
+      const system = elements[seg.systemId];
+      const message = system?.kind !== "mep_system" || pipeFamilyOf(system.systemKind) !== "water"
+        ? "Grooved Schedule 40 steel is available for water piping only."
+        : size.materialId || size.material !== "steel"
+          ? "Grooved Schedule 40 water pipe requires steel."
+          : pipeSizeIssue(size);
+      if (message) return [{ code: "profile_incompatible", message, elementIds: [seg.id] }];
+    }
+    // Straight runs have no stored endType. Check each explicitly specified
+    // connection against this product, leaving unspecified ends alone.
+    for (const link of [seg.links.start, seg.links.end]) {
+      if (!link) continue;
+      const other = elements[link.elementId];
+      if (other?.kind !== "part" && other?.kind !== "run_fitting") continue;
+      const type = other.kind === "part" ? elements[other.typeId] : undefined;
+      const end = other.kind === "run_fitting" ? pipeJointEndType(other.params)
+        : type?.kind === "part_type" ? type.definition.connectors.find(c => c.id === link.port)?.endType : undefined;
+      if (end !== undefined && (end === GROOVED_END) !== grooved) {
+        return [{
+          code: "profile_incompatible", elementIds: [seg.id, other.id],
+          message: "A grooved water connection needs a matching grooved pipe end. Use matching ends or model an adapter.",
+        }];
+      }
+    }
+    return [];
+  },
+};

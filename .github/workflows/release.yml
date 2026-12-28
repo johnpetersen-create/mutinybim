@@ -99,6 +99,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          package-manager-cache: false
           registry-url: https://npm.pkg.github.com
           scope: "@permitzip"
       - name: Set the release version (not committed)
@@ -129,10 +130,21 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # The selected commit may predate the helper's build-contexts output.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts/pull-base-image.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
+          path: source
           persist-credentials: false
+      - name: Download the model server base image
+        id: base
+        run: bash .github/scripts/pull-base-image.sh source/services/bim-authority/Dockerfile
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -141,8 +153,9 @@ jobs:
       - id: build
         uses: docker/build-push-action@v7
         with:
-          context: .
-          file: services/bim-authority/Dockerfile
+          context: source
+          file: source/services/bim-authority/Dockerfile
+          build-contexts: ${{ steps.base.outputs.contexts }}
           push: true
           build-args: BIM_AUTHORITY_COMMIT=${{ needs.version.outputs.sha }}
           labels: |

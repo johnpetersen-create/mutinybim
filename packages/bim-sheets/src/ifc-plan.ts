@@ -29,6 +29,7 @@ import {
   type ReferenceLabel,
   type ReferenceLayer,
   type ReferencePlan,
+  seenCut,
 } from "@permitzip/bim-kernel";
 import {
   apply,
@@ -1264,7 +1265,7 @@ export interface SectionCutOptions {
 }
 
 export interface SectionCutResult {
-  /** Linework in the section's drawing frame: x = distance along the cut from its start, y = elevation (host mm). */
+  /** Linework in the section's drawing frame: x = distance along the cut from the end at the viewer's left (`seenCut`), y = elevation (host mm). */
   readonly plan: ReferencePlan;
   readonly stats: { readonly elementsWithGeometry: number; readonly cut: number; readonly beyond: number; readonly skipped: number; readonly small: number; readonly hiddenStretches: number; readonly ms: number };
 }
@@ -1281,20 +1282,19 @@ export function cutIfcSection(api: IfcApi, modelId: number, opts: SectionCutOpti
   const t0 = performance.now();
   const frame = deriveModelFrame(api, modelId);
   const meshToHostMm = multiply(scaleMat(1000), multiply(opts.ifcToHostMetres, frame.meshToIfcMetres));
-  const { start, end, direction, depthMm } = opts.cut;
+  const { start, end, depthMm } = seenCut(opts.cut);
   const len = Math.hypot(end.x - start.x, end.y - start.y);
   if (!(len > 0)) throw new Error("The section cut line has no length");
   const ax = (end.x - start.x) / len;
   const ay = (end.y - start.y) / len;
-  const lx = -ay * direction;
-  const ly = ax * direction;
-  // (u, v, -w): u along the cut, v up, w away from the viewer. A section that looks to the right mirrors the frame, so its triangles flip.
+  const lx = -ay;
+  const ly = ax;
+  // (u, v, -w): u along the cut from the viewer's left, v up, w away from the viewer.
   const toSection = (p: Vec3): Vec3 => {
     const dx = p[0] - start.x;
     const dy = p[1] - start.y;
     return [dx * ax + dy * ay, p[2], -(dx * lx + dy * ly)];
   };
-  const mirrored = direction === -1;
   const layers = new Map<string, { kind: "cut" | "projection"; category: string; segments: number[] }>();
   const push = (kind: "cut" | "projection", category: string, segs: readonly number[]) => {
     if (!segs.length) return;
@@ -1351,7 +1351,7 @@ export function cutIfcSection(api: IfcApi, modelId: number, opts: SectionCutOpti
         const a = pts[idx[k] ?? 0];
         const b = pts[idx[k + 1] ?? 0];
         const c = pts[idx[k + 2] ?? 0];
-        if (a && b && c) tris.push(mirrored ? [a, c, b] : [a, b, c]);
+        if (a && b && c) tris.push([a, b, c]);
       }
       geom.delete();
     }

@@ -25,10 +25,9 @@ let loaded: AddOns | null = null
 
 /** Download and install the add-ons once; a failed download can be retried. */
 export function loadAddOns(): Promise<AddOns> {
-  loading ??= Promise.all([import('./installed-packs'), import('@permitzip/bim-pack-electrical/host'), import('@permitzip/bim-pack-plumbing/host'), import('@permitzip/bim-calc'), import('../bim/chart-kinds')])
-    .then(([host, electrical, plumbing, calc, charts]) => {
+  loading ??= Promise.all([import('./installed-packs'), import('@permitzip/bim-pack-electrical/host'), import('@permitzip/bim-pack-plumbing/host'), import('@permitzip/bim-calc')])
+    .then(([host, electrical, plumbing, calc]) => {
       host.ensureFirstPartyAddOns()
-      charts.ensureBimChartKinds()
       loaded = { host, electrical, plumbing, calc }
       return loaded
     })

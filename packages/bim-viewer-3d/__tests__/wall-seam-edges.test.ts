@@ -9,7 +9,7 @@ import * as THREE from "three";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { elementSolids } from "../src/native-geometry";
-import { cleanEdgesGeometry } from "../src/procedural-textures";
+import { cleanEdgesGeometry } from "../src/feature-edges";
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 
@@ -54,4 +54,15 @@ test("a window's jambs draw between its sill and head, and nowhere else on the w
 
 test("a gable end draws no line down from its ridge", () => {
   expect(uprights(shed(), "east").filter((e) => e.y > 200 && e.y < 7800)).toEqual([]);
+});
+
+test("a box shows its twelve edges, joined or split into triangles, and a round one only its rims", () => {
+  const edgesOf = (g: THREE.BufferGeometry) => cleanEdgesGeometry(g, 30).getAttribute("position").count / 2;
+  const box = new THREE.BoxGeometry(2, 1, 0.5);
+  expect(edgesOf(box)).toBe(12);
+  expect(edgesOf(box.toNonIndexed())).toBe(12);
+  // 24 sides turn 15° each: two rims of 24, and no line up the side.
+  expect(edgesOf(new THREE.CylinderGeometry(0.5, 0.5, 2, 24))).toBe(48);
+  expect(edgesOf(new THREE.CylinderGeometry(0.5, 0.5, 2, 8))).toBe(24);
+  expect(edgesOf(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([], 3)))).toBe(0);
 });

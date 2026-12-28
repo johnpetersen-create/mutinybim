@@ -47,7 +47,7 @@ describe("Showcase E-106: tags and reference labels on discipline plans", () => 
       const visible = visibleViewLevelElements(model, view(id)).map((el) => el.id);
       expect(visible).toEqual(expect.arrayContaining(["bm-l2-b2", "bm-l2-b3"]));
     }
-    const sizes = (id: string) => words(model, view(id)).filter((w) => w.text.startsWith("W16×26")).length;
+    const sizes = (id: string) => words(model, view(id)).filter((w) => w.text.startsWith("W16X26") || w.text.startsWith("W16x26")).length;
     expect(sizes(DISCIPLINE_LABELS_VIEWS.power)).toBe(0);
     expect(sizes(DISCIPLINE_LABELS_VIEWS.mechanical)).toBe(0);
     expect(sizes(DISCIPLINE_LABELS_VIEWS.framing)).toBe(2);
@@ -62,6 +62,6 @@ describe("Showcase E-106: tags and reference labels on discipline plans", () => 
     expect(scene.primitives.filter((p) => "color" in p && p.color !== undefined)).toEqual([]);
     const svg = sceneToSvg(scene);
     expect(svg).toContain("E-106");
-    expect([...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).filter((t) => t?.startsWith("W16×26"))).toHaveLength(2);
+    expect([...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).filter((t) => t?.startsWith("W16x26"))).toHaveLength(2);
   });
 });

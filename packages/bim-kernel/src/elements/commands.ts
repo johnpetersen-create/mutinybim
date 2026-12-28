@@ -11,14 +11,15 @@ import { kindRowOf } from "../kinds/rows";
 import { sectionOutlineBox } from "./member-section";
 import { catalogueSectionOf, incompatibleSection, memberCatalogues } from "./member-catalogue";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm, storedComponentHeightMm } from "./component-box";
-import { withPackParameters } from "../fields/pack-parameters";
+import { fieldValueProblem, withPackParameters, yieldingValueRefusal } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
-import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
+import { glazingMaterialProblem, isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
 import { runLabel } from "../routing/run-label";
 import type { RunFitting } from "../routing/types";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
-import "../part-model/unit-gate";
+import { BEAMS_DEPTH_SQUARE_FEATURE, BEAM_DEPTH_MEASURES } from "./beam-depth";
+import { SQUARE_DEPTH_OLDER_PEER } from "./beam-depth-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
@@ -32,6 +33,8 @@ import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
 import "../placement/anchor-follow";
+// Edit hooks run in registration order. Mounted parts follow the final placement of their carriers.
+import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
@@ -42,15 +45,21 @@ import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
 import { voidAboveWallTop } from "../hosting/voids";
+import { DRIVE_USE_ID } from "../part-model/drive";
+import { isTieSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
+import { usablesOf } from "../use/usable";
 import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
+import { GRIDS_ARC_FEATURE } from "./create-feature";
+import { gridArcOf, gridArcOfPath, gridArcProblem } from "../datums/grid-curve";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, FITTING_FINISH_FEATURE, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
-import { checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
+import { ARC_GRID_OLDER_SERVER, checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
 import { ELEMENTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
+import { storedField, storedFields } from "../stored-record";
 
 /**
  * Typed-element commands: set an element's class, type, values or geometric
@@ -200,6 +209,15 @@ export const elementCommandSchemas = strictCommands([
     thicknessMm: z.number().positive().max(10_000),
   }),
   z.object({
+    type: z.literal("set_beam_depth"),
+    /** Beams that keep their id, line, width, mark, type and values. The placement line stays: a beam placed by its top grows down. */
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** How a sloped beam's depth is measured: `square` to the member, as its size is sold, or `vertical`. Absent: unchanged. */
+    measured: z.enum(BEAM_DEPTH_MEASURES).optional(),
+    /** The stated depth, mm, of a rectangular beam. A beam with a catalogue section or an outline takes its depth from that. Absent: unchanged. */
+    depthMm: z.number().positive().max(20_000).optional(),
+  }),
+  z.object({
     type: z.literal("set_opening_size"),
     /** Doors, windows and plain openings, resized in place: id, host, centre, sill, type and values stay. */
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
@@ -337,7 +355,29 @@ function partTypeParameterRefusal(model: ModelState, part: PartInstance, key: st
   if (def?.typeParams.some((p) => p.name === key)) {
     return `${key} is a type parameter of ${elementName(part)}: it changes every part of type ${def.typeName}. Set it with ${call("type")}`;
   }
-  return `${key} isn't a parameter of ${elementName(part)}'s type${def ? ` (${def.typeName})` : ""}, and isn't a pack parameter (<pack>.<name>); add it to the type, or name the pack parameter`;
+  return `${key} isn't a parameter of ${elementName(part)}'s type${def ? ` (${def.typeName})` : ""}, and isn't a pack parameter (<pack>.<name>); add it to the type as an instance parameter, save the type again and set it with set_parameters, or name the pack parameter`;
+}
+
+/**
+ * Why these `use.*` settings can't be saved here, in words: a setting nobody reads, a value it can't have, or an
+ * element with nothing to use, where it would be kept and do nothing. Clearing one is always allowed.
+ */
+function useSettingsRefusal(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null {
+  const set = Object.entries(incoming).filter(([key, value]) => key.startsWith(USE_SETTING_PREFIX) && value !== null);
+  if (set.length === 0) return null;
+  const why = useSettingsProblem(incoming);
+  if (why) return why;
+  if (el.kind === "element_type") return null;
+  // A part goes along with something else whether or not it does anything itself.
+  const wanted = el.kind === "part" ? set.filter(([key]) => !isTieSetting(key)) : set;
+  if (wanted.length === 0) return null;
+  const name = isCoreElement(el) || isClassifiedElement(el) ? elementName(el) : el.id;
+  const uses = usablesOf(elements, el.id, false);
+  if (settableUse(uses)) return null;
+  if (uses.length === 1 && uses[0]?.id === DRIVE_USE_ID) return `${name} is something to drive, which these settings don't change. Change how it drives on its part type`;
+  return uses.length === 0
+    ? `There is nothing to use on ${name} in a walk, so ${wanted.map(([key]) => key).join(", ")} would do nothing. A part does something once its type has interactions`
+    : `${name} has ${uses.length} things to use (${uses.map((u) => u.name).join(", ")}), and these settings are for something with one. Change them on its part type, in interactions`;
 }
 
 /**
@@ -356,25 +396,15 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
   if (isKernelMaterialValueKey(key)) {
     return validateKernelMaterialValue(key, value);
   }
+  // Checked with the rest of the edit (`useSettingsRefusal`).
+  if (key.startsWith(USE_SETTING_PREFIX)) return null;
   if (!PACK_PARAMETER_KEY.test(key)) return partTypeParameterRefusal(model, part, key);
   const registry = withPackParameters(builtinRegistry());
   const classes = part.classId !== undefined ? [part.classId] : registry.listClasses().filter((c) => recognizes(c, part, model.elements)).map((c) => c.id);
   const field = classes.map((c) => registry.field(c, key)).find((f) => f !== undefined);
   if (!field) return `${key} isn't a parameter of ${elementName(part)}'s class${classes.length > 0 ? ` (${classes.join(", ")})` : ""}; give the part a class the parameter's pack applies to, or add the pack that defines it`;
   if (value === null) return null;
-  switch (field.valueType) {
-    case "quantity":
-      return typeof value === "number" && Number.isFinite(value) ? null : `${field.label} is a number${field.unit ? ` in ${field.unit}` : ""}`;
-    case "boolean":
-      return typeof value === "boolean" ? null : `${field.label} is yes or no`;
-    case "choice":
-      return typeof value === "string" && (field.choices ?? []).includes(value) ? null : `${field.label} is one of ${(field.choices ?? []).join(", ")}`;
-    default: {
-      if (typeof value !== "string") return `${field.label} is text`;
-      const limit = field.maxLength ?? PARAM_TEXT_DEFAULT_MAX;
-      return value.length <= limit ? null : `${field.label} must be at most ${limit} characters`;
-    }
-  }
+  return fieldValueProblem(field, value);
 }
 
 const OPENING_WIDTH_KEYS = new Set(["width", "widthMm", "width_mm", "opening.width", "opening.width_mm"]);
@@ -470,7 +500,7 @@ function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: Placemen
   if (offAxis) refuse("invalid_value", `A ${what}'s height, offsets and slope are set by the add-on that defines it; give only its level and plan points here`, [el.id]);
   // As `checkPlacement` does for core kinds: an add-on may fall back to the id it was given, so check it is a level first.
   if (reader.find(asElementId(p.levelId))?.kind !== "level") refuse("element_not_found", `A ${what} can't be placed on ${p.levelId}: it isn't a level in this model`, [el.id]);
-  const savedLevel: unknown = (el as unknown as { readonly levelId?: unknown }).levelId;
+  const savedLevel = storedField(el, "levelId");
   if (savedLevel !== p.levelId) refuse("invalid_value", `A ${what} moves on its own level (${String(savedLevel)}); to put it on ${p.levelId}, delete it and draw it again there`, [el.id]);
   if (!face.relocate) refuse("invalid_value", `The add-on that defines ${what}s doesn't say how to move one; delete it and draw it again where you want it`, [el.id]);
   // Carry native openings through a translation. For a reshape there is
@@ -494,16 +524,16 @@ function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: Placemen
   const placement = checkedKindPlacement(next, el.id);
   const moved = face.relocate(el, placement, reader.model.elements, (id, span) => reader.trackPlacementRead(asElementId(id), span));
   if ("refused" in moved) refuse("invalid_value", moved.refused, [el.id]);
-  if (moved.kind !== el.kind || (moved as unknown as { readonly levelId?: unknown }).levelId !== savedLevel) {
+  if (moved.kind !== el.kind || storedField(moved, "levelId") !== savedLevel) {
     refuse("invalid_value", `The add-on that defines ${what}s returned a different kind or level for a move; nothing was moved`, [el.id]);
   }
-  const saved = el as unknown as Readonly<Record<string, unknown>>;
-  const out: Record<string, unknown> = { ...moved, id: el.id, version: el.version, authoredRev: el.authoredRev };
+  const saved = storedFields(el);
+  const out = { ...moved, id: el.id, version: el.version, authoredRev: el.authoredRev };
   for (const key of KEPT_ON_MOVE) {
-    if (saved[key] === undefined) delete out[key];
-    else out[key] = saved[key];
+    if (saved[key] === undefined) Reflect.deleteProperty(out, key);
+    else Reflect.set(out, key, saved[key]);
   }
-  return out as unknown as BimElement;
+  return out;
 }
 
 /** The command's placement with its level ids as element ids. */
@@ -878,6 +908,17 @@ function checkPlacement(reader: TrackedReader, el: CoreElement, p: GeometricPlac
   if ((p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined && reader.find(asElementId(p.topLevelId))?.kind !== "level") refuse("element_not_found", `${name}'s top level ${p.topLevelId} isn't a level in this model`, [el.id]);
   if (p.kind === "line") checkSurfaceBindings(reader, el.kind, name, el.id, p);
   if (p.kind === "line" && sameVec(p.start, p.end)) refuse("invalid_value", `${name} would start and end at the same point`, [el.id]);
+  if (p.kind === "path" && el.kind === "grid") {
+    const arc = gridArcOfPath(p);
+    if (arc) {
+      if (!peerReads(GRIDS_ARC_FEATURE)) refuse("invalid_value", ARC_GRID_OLDER_SERVER, [el.id]);
+      const problem = gridArcProblem({ center: arc.center, radiusMm: arc.radiusMm, startAngleDeg: arc.startAngle * 180 / Math.PI, sweepDeg: arc.sweep * 180 / Math.PI }, unitSystemOf(reader.model));
+      if (problem) refuse("invalid_value", problem, [el.id]);
+    } else {
+      if (p.segments.length !== 1 || p.segments[0]?.kind !== "line") refuse("unsupported_geometry", `${name} can't follow that path: a grid line is one straight line or one circular arc`, [el.id]);
+      if (sameVec(p.start, pathEnd(p))) refuse("invalid_value", `${name} would start and end at the same point`, [el.id]);
+    }
+  }
   if (p.kind === "path" && p.profile) {
     for (let i = 1; i < p.profile.length; i++) {
       const a = p.profile[i - 1];
@@ -986,6 +1027,8 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
     const why = classRefusal(command.classId, type);
     if (why) refuse("invalid_value", why);
   }
+  const why = useSettingsProblem(command.values) ?? glazingMaterialProblem(reader.model.elements, command.values);
+  if (why) refuse("invalid_value", why);
   working[id] = command.classId !== undefined ? { ...type, classId: command.classId } : type;
   return finish(reader, working, [id], [], () => [], { summary: [`Made the type ${command.name}`] });
 }
@@ -998,6 +1041,11 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     const write = (el: CoreElement | ClassifiedElement | RunFitting, next: CoreElement | ClassifiedElement | RunFitting): void => {
       working[el.id] = next;
       touched.push(el.id);
+    };
+    // Values set explicitly, one per key (`values.<key>`): a competing write to the same key conflicts, other keys merge.
+    const valueWrites: AuthoredWrite[] = [];
+    const authorValues = (id: string, changes: Readonly<Record<string, ParamValue | null>>): void => {
+      for (const [k, v] of Object.entries(changes)) valueWrites.push({ elementId: asElementId(id), field: `values.${k}`, value: v });
     };
     if (command.type === "create_element_type") return createElementType(reader, working, command);
     if (isCreateCommand(command)) return executeCreateCommand(reader, working, command);
@@ -1043,31 +1091,33 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const dims = { widthMm: roundDim(spec.widthMm), depthMm: roundDim(spec.depthMm), profile, ...(spec.bottomWidthMm !== undefined ? { bottomWidthMm: roundDim(spec.bottomWidthMm) } : {}) } as const;
         const problem = edgeThickeningDimensionProblem(dims, units);
         if (problem) refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId}: ${problem}`, [slab.id]);
-        let run = at >= 0 ? list[at]!.run : null;
+        let run = list[at]?.run ?? null;
         if (spec.edge !== undefined) {
           const bound = runFromStoredEdges(base.outline, spec.edge, spec.edgeCount ?? 1);
           if (typeof bound === "string") refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId}: ${bound}`, [slab.id]);
           run = bound;
         }
         if (!run) refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId} is new: say which edge it follows with edge`, [slab.id]);
-        next = { id: command.thickeningId, run, ...dims };
+        const changed: SlabEdgeThickening = { id: command.thickeningId, run, ...dims };
+        next = changed;
         if (at >= 0) list[at] = next;
         else if (list.length >= EDGE_THICKENINGS_MAX) refuse("invalid_value", `${name} already has ${EDGE_THICKENINGS_MAX} edge thickenings`, [slab.id]);
         else list.push(next);
         // It must fit: dormant at once means its edge is gone, it is too wide, or it overlaps another band.
         const after = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
-        const bad = after.dormant.find((d) => d.thickening.id === next!.id);
+        const bad = after.dormant.find((d) => d.thickening.id === changed.id);
         if (bad) refuse("invalid_value", `${name}'s edge thickening ${next.id} can't be drawn: ${bad.reason}`, [slab.id]);
       }
       // Whatever worked before still must: an edit may not quietly switch another thickening off.
       const was = readSlabEdgeThickenings(base, units).resolved;
       const now = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
-      const lost = was.find((r) => now.dormant.some((d) => d.thickening.id === r.thickening.id));
-      if (lost) refuse("invalid_value", `${name}'s edge thickening ${lost.thickening.id} would stop fitting after this change: ${now.dormant.find((d) => d.thickening.id === lost.thickening.id)!.reason}`, [slab.id]);
-      const out: Record<string, unknown> = { ...base };
-      if (list.length > 0) out.edgeThickenings = list;
-      else delete out.edgeThickenings;
-      write(slab, out as unknown as typeof base);
+      const lost = was.map((r) => now.dormant.find((d) => d.thickening.id === r.thickening.id)).find((d) => d !== undefined);
+      if (lost) refuse("invalid_value", `${name}'s edge thickening ${lost.thickening.id} would stop fitting after this change: ${lost.reason}`, [slab.id]);
+      if (list.length > 0) write(slab, { ...base, edgeThickenings: list });
+      else {
+        const { edgeThickenings: _was, ...plain } = base;
+        write(slab, plain);
+      }
       const summary = next
         ? `${at >= 0 ? "Changed" : "Added"} the ${next.profile} edge thickening ${next.id} on ${name}: ${fineLengthText(next.widthMm, unitSystemOf(model))} wide, ${fineLengthText(next.depthMm, unitSystemOf(model))} below its underside`
         : `Removed the edge thickening ${command.thickeningId} from ${name}`;
@@ -1105,7 +1155,19 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         break;
       }
       case "set_element_type": {
-        const targets = core();
+        // The building kinds, and add-on kinds whose row says how a type resizes them (a roof).
+        const addOn: BimElement[] = [];
+        const targets: CoreElement[] = [];
+        for (const id of ids) {
+          const el = reader.get(asElementId(id));
+          if (isCoreElement(el)) {
+            writable(el);
+            targets.push(el);
+          } else if (el.kind.includes(".") && kindRowOf(el.kind)?.applyTypeSize) {
+            if (!elementCoreWritable()) refuse("invalid_value", `${id} ${OLDER_SERVER}`, [el.id]);
+            addOn.push(el);
+          } else refuse("wrong_kind", `${id} is a ${el.kind.replace(/_/g, " ")}; types are for walls, slabs, openings, rooms, grids, columns, beams, components and add-on kinds that take a type, such as roofs`, [el.id]);
+        }
         let adopted: string | null = null;
         if (command.typeId !== null) {
           const existing = reader.find(asElementId(command.typeId));
@@ -1124,11 +1186,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           const type = found;
           if (!type) refuse("element_not_found", `${command.typeId} isn't a type in this model`);
+          const firstAddOn = addOn[0];
+          if (firstAddOn && type.kind !== "element_type") refuse("invalid_value", `${command.typeId} isn't a shared element type, so ${firstAddOn.id} can't take it`, [firstAddOn.id]);
           const self = targets.find((t) => t.id === type.id);
           if (self) refuse("invalid_value", `${coreElementName(self)} can't be its own type`, [type.id]);
           if (type.kind === "element_type" && type.forKinds) {
             const wrong = targets.find((t) => !type.forKinds?.includes(t.kind));
             if (wrong) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${coreElementName(wrong)} is a ${wrong.kind}`, [wrong.id]);
+            const wrongAddOn = addOn.find((t) => !type.forKinds?.includes(t.kind));
+            if (wrongAddOn) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${wrongAddOn.id} is a ${wrongAddOn.kind}`, [wrongAddOn.id]);
           }
         }
         // Every typed core kind takes its new type's name and stated drawn size (as creating an element of that type would).
@@ -1139,6 +1205,14 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         let resizedWalls = 0;
         let wallThicknessMm: number | undefined;
         let resizedOther = 0;
+        for (const el of addOn) {
+          const oldTypeId = (el as { readonly typeId?: string }).typeId;
+          const resized = command.typeId !== null && drawnSize && oldTypeId !== command.typeId ? kindRowOf(el.kind)?.applyTypeSize?.(el, drawnSize) : undefined;
+          if (resized && resized !== el) resizedOther++;
+          const { typeId: _old, ...rest } = (resized ?? el) as BimElement & { readonly typeId?: string };
+          working[el.id] = (command.typeId === null ? rest : { ...rest, typeId: command.typeId }) as BimElement;
+          touched.push(el.id);
+        }
         for (const el of targets) {
           const base = current(el);
           if (command.typeId === null) {
@@ -1169,7 +1243,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             : totalResized > 0
               ? `; resized ${plural(totalResized, "element")} to match`
               : "";
-        summary = command.typeId === null ? `Cleared the type of ${plural(targets.length, "element")}` : `Set the type of ${plural(targets.length, "element")}${resizedWords}${adopted ? `. ${adopted}` : ""}`;
+        summary = command.typeId === null ? `Cleared the type of ${plural(targets.length + addOn.length, "element")}` : `Set the type of ${plural(targets.length + addOn.length, "element")}${resizedWords}${adopted ? `. ${adopted}` : ""}`;
         break;
       }
       case "set_element_values": {
@@ -1200,6 +1274,10 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             merged[k] = applyTextReplaces(cur, ops, `${el.id}.${k}`, [el.id]);
           }
+          const useWhy = useSettingsRefusal(el, merged, model.elements) ?? glazingMaterialProblem(model.elements, merged);
+          if (useWhy) refuse("invalid_value", useWhy, [el.id]);
+          const why = yieldingValueRefusal(isCoreElement(el) || isClassifiedElement(el) ? elementName(el) : el.id, existingValues, merged);
+          if (why) refuse("invalid_value", why, [el.id]);
           return merged;
         };
         let redrawn = 0;
@@ -1227,6 +1305,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
               else values[k] = v;
             }
             write(el, { ...el, values });
+            authorValues(el.id, effValues);
             continue;
           }
           if (el.kind === "run_fitting") {
@@ -1240,6 +1319,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             const { values: _cleared, ...bare } = el;
             write(el, Object.keys(values).length === 0 ? bare : { ...el, values });
+            authorValues(el.id, effValues);
             continue;
           }
           if (!isCoreElement(el) && !isClassifiedElement(el)) {
@@ -1255,6 +1335,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             }
             const next = Object.keys(values).length === 0 ? without(raw as never, "values") : { ...raw, values };
             write(el as never, next as never);
+            authorValues(el.id, effValues);
             continue;
           }
           const base = current(el);
@@ -1297,6 +1378,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           } else if (next.kind === "element_type" && sill !== undefined && next.values?.[OPENING_SILL_KEY] !== base.values?.[OPENING_SILL_KEY]) {
             changedSillTypes.add(next.id);
           }
+          authorValues(el.id, effValues);
         }
         // Choosing a section on a type chooses it for the members that take it from the type: it replaces their own
         // outlines too, as the same edit on a member does (undo brings them back).
@@ -1388,6 +1470,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         if (!el) refuse("element_not_found", `${command.elementId} doesn't exist`);
         const base = current(el);
         if (command.placement === null) {
+          if (el.kind === "grid" && gridArcOf(el)) refuse("unsupported_geometry", `${coreElementName(el)} is drawn on an arc, and its placement is that arc; place it on another arc or on a line instead`, [el.id]);
           write(el, without(base, "placement"));
           summary = `Cleared the placement of ${coreElementName(el)}`;
           break;
@@ -1411,6 +1494,32 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           else refuse("wrong_kind", `${coreElementName(el)} has no thickness to set; floors and walls do`, [el.id]);
         }
         summary = `Set ${plural(targets.length, "element")} to ${fineLengthText(t, unitSystemOf(model))} thick`;
+        break;
+      }
+      case "set_beam_depth": {
+        const { measured } = command;
+        if (measured === undefined && command.depthMm === undefined) refuse("invalid_value", "Give how the depth is measured, the new depth, or both");
+        if (!peerReads(BEAMS_DEPTH_SQUARE_FEATURE)) refuse("invalid_value", SQUARE_DEPTH_OLDER_PEER);
+        // Kept as given, as when a beam is drawn: a 2x12 is 285.75 mm, not 285.8.
+        const { depthMm } = command;
+        const targets = core();
+        for (const el of targets) {
+          const base = current(el);
+          if (base.kind !== "beam") refuse("wrong_kind", `${coreElementName(el)} isn't a beam; set_beam_depth changes beams only`, [el.id]);
+          if (depthMm !== undefined) {
+            const type = base.typeId === undefined ? undefined : reader.find(base.typeId);
+            const inherited = type?.kind === "element_type" ? type.values : undefined;
+            if (base.sectionOutline !== undefined || memberSectionFields(base).some((field) => (base.values?.[field] ?? inherited?.[field]) !== undefined)) {
+              refuse("invalid_value", `${coreElementName(el)} takes its depth from its section. Change the section instead, and leave the depth out`, [el.id]);
+            }
+          }
+          const { depthMeasured: before, ...rest } = base;
+          const kept = measured === undefined ? before : measured === "square" ? "square" : undefined;
+          write(el, { ...rest, ...(depthMm !== undefined ? { depthMm } : {}), ...(kept !== undefined ? { depthMeasured: kept } : {}) });
+        }
+        const first = targets[0];
+        const what = [depthMm !== undefined ? `${fineLengthText(depthMm, unitSystemOf(model))} deep` : "", measured === "square" ? "measured square to it" : measured === "vertical" ? "measured vertically" : ""].filter(Boolean).join(", ");
+        summary = targets.length === 1 && first ? `${coreElementName(first)}'s depth: ${what}` : `Set the depth of ${plural(targets.length, "beam")}: ${what}`;
         break;
       }
       case "set_opening_size": {
@@ -1463,7 +1572,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         return withLockChange(touched, () => finish(reader, working, touched, [], () => [], { summary: [summary] }));
       }
     }
-    return finish(reader, working, touched, [], () => [], { summary: [summary] });
+    return finish(reader, working, touched, valueWrites, () => [], { summary: [summary] });
   });
 }
 

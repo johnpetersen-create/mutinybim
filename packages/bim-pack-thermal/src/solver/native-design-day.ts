@@ -3,7 +3,7 @@
 import { canonicalBytes, payloadDigest, siteOf, utf8Bytes, type ModelState } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Kind, type UnitFor } from "@permitzip/bim-units";
 import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
-import { validateEpJsonDocument } from "../epjson/schema-check";
+import { preflightEpJson } from "../epjson/schema-check";
 import { resolveSpaceDesignOutdoorAir, resolveSpaceInternalLoads, type DesignOutdoorAirSource, type LoadAssumptionSource } from "../internal-loads";
 
 export interface ThermalDesignDayBasis {
@@ -65,7 +65,10 @@ export function thermalDesignDayBasis(
   const missingFacts: { fact: string; spaceId?: string }[] = [];
   if (!site.location) missingFacts.push({ fact: "site_location" });
   if (designSource === "compiler_default") missingFacts.push({ fact: "site_design_conditions" });
-  const expectedZones = Array.from(compiled.zoneNameToSpaceId, ([zoneName, spaceId]) => ({ zoneName, spaceId }));
+  // EnergyPlus sizes no load for a room its unit only exhausts, so the receipt says so and expects none.
+  const unsized = new Set(compiled.hvacTopology?.zoneEquipments.flatMap((z) => (z.equipmentKind === "exhaust_only" ? [z.spaceId] : [])));
+  for (const spaceId of unsized) missingFacts.push({ fact: "exhaust_only_room", spaceId });
+  const expectedZones = Array.from(compiled.zoneNameToSpaceId, ([zoneName, spaceId]) => ({ zoneName, spaceId })).filter((z) => !unsized.has(z.spaceId));
   const zones: ThermalDesignDayBasis["zones"][number][] = [];
   const boundaryBySpaceId = new Map(compiled.boundaries.spaces.map((s) => [s.spaceId, s]));
   for (const { spaceId } of expectedZones) {
@@ -93,6 +96,7 @@ export function thermalDesignDayBasis(
     });
   }
   if (expectedZones.length === 0) missingFacts.push({ fact: "thermal_zones" });
+  const validation = preflightEpJson(compiled);
   return {
     schema: "thermal-design-day-basis/1", method: "energyplus_design_day_zone_sensible_sizing",
     modelId: model.modelId, modelRevision: model.revision, epJsonVersion, epJsonDigest: compiled.digest,
@@ -101,8 +105,8 @@ export function thermalDesignDayBasis(
       id: day.id, source: designSource, dryBulb: reading("temperature", day.dryBulbC, "degC"),
       ...(day.wetBulbC !== undefined ? { wetBulb: reading("temperature", day.wetBulbC, "degC") } : {}),
     })),
-    compileWarnings: compiled.warnings,
-    schemaErrors: validateEpJsonDocument(compiled.epJson).errors.map((e) => e.path + ": " + e.message),
+    compileWarnings: validation.warnings,
+    schemaErrors: validation.errors.map((e) => e.path + ": " + e.message),
   };
 }
 
@@ -169,27 +173,31 @@ function nativeSizingTable(csv: string, title: typeof COOLING | typeof HEATING, 
   const rows = new Map<string, NativeSizingRow>();
   const lines = csv.split(/\r?\n/);
   const starts = lines.flatMap((line, i) => line.trim() === title ? [i] : []);
-  if (starts.length !== 1) return { rows, problems: [title + ": expected exactly one native report table."] };
-  let at = starts[0]! + 1;
+  const [start, ...others] = starts;
+  if (start === undefined || others.length > 0) return { rows, problems: [title + ": expected exactly one native report table."] };
+  let at = start + 1;
   while (lines[at]?.trim() === "") at++;
   const header = csvCells(lines[at] ?? "");
   if (!header || REQUIRED_COLUMNS.some((label) => header.filter((h) => h === label).length !== 1)) {
     return { rows, problems: [title + ": required columns with units W and m3/s are missing or ambiguous."] };
   }
-  const [calculatedLoad, userLoad, calculatedFlow, userFlow, designDay] = REQUIRED_COLUMNS.map((h) => header.indexOf(h));
+  const columnOf = (label: (typeof REQUIRED_COLUMNS)[number]) => header.indexOf(label);
+  const calculatedLoad = columnOf("Calculated Design Load [W]"), userLoad = columnOf("User Design Load [W]");
+  const calculatedFlow = columnOf("Calculated Design Air Flow [m3/s]"), userFlow = columnOf("User Design Air Flow [m3/s]");
+  const designDay = columnOf("Design Day Name");
   for (let i = at + 1; i < lines.length; i++) {
-    const line = lines[i]!.trim();
-    if (!line.startsWith(",")) break;
+    const line = lines[i]?.trim();
+    if (!line?.startsWith(",")) break;
     const cols = csvCells(line);
     const key = cols?.[1]?.toUpperCase();
     if (!cols || !key || !known.has(key) || rows.has(key)) {
       problems.push(title + ": unknown, unreadable or duplicate zone row " + (key ?? "(unnamed)") + ".");
       continue;
     }
-    const watts = measuredNumber(cols[calculatedLoad!]);
-    const userWatts = measuredNumber(cols[userLoad!]);
-    const flow = measuredNumber(cols[calculatedFlow!]);
-    const userFlowValue = measuredNumber(cols[userFlow!]);
+    const watts = measuredNumber(cols[calculatedLoad]);
+    const userWatts = measuredNumber(cols[userLoad]);
+    const flow = measuredNumber(cols[calculatedFlow]);
+    const userFlowValue = measuredNumber(cols[userFlow]);
     if (watts === undefined || userWatts === undefined || flow === undefined || userFlowValue === undefined) {
       problems.push(title + ": missing numeric sizing values for " + key + ".");
       continue;
@@ -197,11 +205,32 @@ function nativeSizingTable(csv: string, title: typeof COOLING | typeof HEATING, 
     rows.set(key, {
       calculatedSensible: reading("thermal_power", watts, "W"), userSensible: reading("thermal_power", userWatts, "W"),
       calculatedAirflow: reading("flow_air", flow, "m3/s"), userAirflow: reading("flow_air", userFlowValue, "m3/s"),
-      designDayName: cols[designDay!] || null,
+      designDayName: cols[designDay] || null,
     });
   }
   for (const key of known) if (!rows.has(key)) problems.push(title + ": no sizing data for " + key + ".");
   return { rows, problems };
+}
+
+/** A version from one run and a success line from another cannot establish a sizing result. */
+function singleSuccessfulBuild(log: string): string | undefined {
+  let build: string | undefined;
+  let completed = false;
+  for (const [raw] of log.matchAll(/[^\r\n]+/g)) {
+    const line = raw.trim();
+    if (/^Program Version,/i.test(line)) {
+      if (build) return undefined;
+      build = /^Program Version,EnergyPlus,\s*Version\s+([^,\s]+),/.exec(line)?.[1];
+      if (!build) return undefined;
+    }
+    if (/^\*\*\s*(?:Severe|Fatal)\s*\*\*/i.test(line) || /\b[1-9]\d*\s+Severe Errors?\b/i.test(line)) return undefined;
+    const summary = line.replace(/^\*+\s*/, "");
+    if (/^EnergyPlus (?:Completed|Terminated)\b/i.test(summary)) {
+      if (!build || completed || !/^EnergyPlus Completed Successfully--\s*\d+ Warning;\s*0 Severe Errors;/i.test(summary)) return undefined;
+      completed = true;
+    }
+  }
+  return completed ? build : undefined;
 }
 
 /** Bind whole native sizing tables to the compiled zones, never substituting a zero or guessed component. */
@@ -212,11 +241,10 @@ export function nativeDesignDayReceipt(basis: ThermalDesignDayBasis, output: Nat
   if (output.inputDigest !== basis.epJsonDigest || output.runMode !== "design_day") {
     return missing(["The worker did not report this exact epJSON input and design-day mode."]);
   }
-  const build = /^Program Version,EnergyPlus,\s*Version\s+([^,\s]+),/m.exec(output.errText ?? "")?.[1];
+  const build = singleSuccessfulBuild(output.errText ?? "");
   const majorMinor = build?.split(".").slice(0, 2).join(".");
-  const completed = /EnergyPlus Completed Successfully--\s*\d+ Warning;\s*0 Severe Errors;/i.test(output.errText ?? "");
-  if (!build || majorMinor !== basis.epJsonVersion || !output.engineVersion || build.split("-")[0] !== output.engineVersion || !completed) {
-    return missing(["The exact EnergyPlus build or successful completion without severe errors was not confirmed."]);
+  if (!build || majorMinor !== basis.epJsonVersion || !output.engineVersion || build.split("-")[0] !== output.engineVersion) {
+    return missing(["Supply the log from one successful EnergyPlus run with the expected build and no severe errors."]);
   }
   if (!output.tabularCsv) return missing(["The worker did not return native EnergyPlus sizing tables."]);
   const known = new Set(basis.expectedZones.map((z) => z.zoneName.toUpperCase()));
@@ -224,9 +252,12 @@ export function nativeDesignDayReceipt(basis: ThermalDesignDayBasis, output: Nat
   const heat = nativeSizingTable(output.tabularCsv, HEATING, known);
   const cool = nativeSizingTable(output.tabularCsv, COOLING, known);
   if (heat.problems.length > 0 || cool.problems.length > 0) return missing([...heat.problems, ...cool.problems]);
-  const zones = basis.expectedZones.map(({ spaceId, zoneName }) => ({
-    spaceId, zoneName, heating: heat.rows.get(zoneName.toUpperCase())!, cooling: cool.rows.get(zoneName.toUpperCase())!,
-  }));
+  const zones = basis.expectedZones.map(({ spaceId, zoneName }) => {
+    const heating = heat.rows.get(zoneName.toUpperCase()), cooling = cool.rows.get(zoneName.toUpperCase());
+    // Both tables were read without a problem, so every known zone has a row in each.
+    if (!heating || !cooling) throw new Error("No sizing data was read for " + zoneName + ".");
+    return { spaceId, zoneName, heating, cooling };
+  });
   const result = { engine: "energyplus_native" as const, engineBuild: build, zones };
   return {
     ...header, state: "read_back", ...result,

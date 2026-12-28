@@ -53,6 +53,30 @@ function block(m: Log) {
   return shape.blocks[0]!;
 }
 
+it("fits a level bay below two drainage zones without treating either as a horizontal roof", async () => {
+  const make = (datum: number) => {
+    const m = twoLevels();
+    const strip = (left: number, right: number) => [{ x: left, y: 0 }, { x: right, y: 0 }, { x: right, y: 2400 }, { x: left, y: 2400 }];
+    m.ok({ type: "create_element", kind: "architecture.roof", levelId: "L2", elementId: "roof",
+      placement: { kind: "area", outline: strip(-200, 800) },
+      values: { "architecture.base_offset_mm": datum,
+        "architecture.slope_zone_1": JSON.stringify({ outline: strip(-200, 300), rise: 0.02, directionDeg: 180 }),
+        "architecture.slope_zone_2": JSON.stringify({ outline: strip(300, 800), rise: 0.02, directionDeg: 0 }) } });
+    for (const [elementId, x] of [["a", -40], ["b", 640]] as const) {
+      m.ok({ type: "create_element", kind: "beam", levelId: "L2", elementId, size: { widthMm: 80, depthMm: 250 },
+        placement: { kind: "line", start: { x, y: 0 }, end: { x, y: 2400 } } });
+    }
+    return m;
+  };
+  const add = (ctx: ScriptContext) => { building.rafterInsulation(ctx, bay); };
+  const clear = make(300);
+  clear.ok(await preview(clear, add));
+  const body = block(clear);
+  expect(body.z1 - body.z0).toBeCloseTo(160);
+  await expect(preview(make(-200), add)).rejects.toThrow(/lowest roof elevation/);
+  await expect(preview(make(300), ctx => { building.rafterInsulation(ctx, { ...bay, facetIndex: 1 }); })).rejects.toThrow(/inside one roof facet/);
+});
+
 it("keeps insulation out of a native opening without blocking other bays", async () => {
   const m = fixture();
   const draw = (y: number) => m.ok({ type: "set_element_placement", elementId: "roof", placement: {

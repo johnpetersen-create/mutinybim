@@ -1,4 +1,4 @@
-import { elementsOfKind, partsNear, partOffsetOnLevel, paramValue, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, instanceValueIssues, isLiveElement, partsNear, partOffsetOnLevel, paramValue, type ElementId, type PartInstance, type PartTypeDefinition, type ModelState } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import { DUCT_CEILING_CLEARANCE_LIMIT_ID } from "../design-limits";
 import { routeSpanFrame, type ClearanceRule, type CrossingPartMatch, type CrossingPlacement, type CrossingRule, type RouteConstraintHit, type RouteConstraintRow, type RouteSpan } from "@permitzip/bim-kernel/rated-routes";
@@ -28,14 +28,41 @@ const AT_CROSSING_MM = 600;
 
 const carriesAir = (span: RouteSpan): boolean => span.serviceId !== undefined && AIR_SERVICES.has(span.serviceId);
 
+function hasTextReference(def: PartTypeDefinition, values: PartInstance["values"]): boolean {
+  const ref = paramValue(def, values, "duct_ref");
+  return typeof ref === "string" && ref.trim().length > 0;
+}
+
 /** The model's damper part types by damper kind (types are few: this never walks placed parts). */
-function damperTypes(model: ModelState): ReadonlyMap<ElementId, string> {
+function damperTypes(model: ModelState, kinds: readonly string[]) {
+  let declared = false;
   const out = new Map<ElementId, string>();
   for (const type of elementsOfKind(model.elements, "part_type")) {
     const kind = type.definition.typeValues[DAMPER_KIND_PARAM] ?? type.definition.typeValues[LEGACY_DAMPER_KIND_PARAM];
-    if (typeof kind === "string") out.set(type.id, kind);
+    if (typeof kind !== "string" || !kinds.includes(kind)) continue;
+    declared = true;
+    // Finish supplies no instance values. Apply the same validation as place_part.
+    if (instanceValueIssues(type.definition, {}).length > 0) continue;
+    // Finish must not offer another unconnected frame as the correction.
+    if (type.definition.category === "duct_accessory" && !type.definition.connectors.some(port => port.domain === "duct")
+      && hasTextReference(type.definition, {})) continue;
+    out.set(type.id, kind);
   }
-  return out;
+  return { declared, candidates: out };
+}
+
+/** A wall host or a text reference can locate a coordination frame without connecting it. */
+export function isDamperPlaceholder(model: ModelState, part: PartInstance, def: PartTypeDefinition): boolean {
+  if (def.category !== "duct_accessory" || def.connectors.some(port => port.domain === "duct")) return false;
+  const cited = hasTextReference(def, part.values);
+  const kind = def.typeValues[DAMPER_KIND_PARAM] ?? def.typeValues[LEGACY_DAMPER_KIND_PARAM];
+  const label = `${def.familyName} ${def.typeName} ${part.mark ?? ""}`;
+  // Finish also places purpose-built portless dampers. A wall host alone
+  // does not turn those into placeholders.
+  if (!cited && (part.host?.kind !== "wall_face" || (kind && !/\b(?:frame|placeholder)\b/i.test(label)))) return false;
+  if (!kind && !/\b(?:damper|fsd|fd|sd)\b/i.test(label)) return false;
+  const run = part.supportedRunId && model.elements[part.supportedRunId];
+  return !(run && isLiveElement(run) && run.kind === "run_segment" && run.domain === "duct");
 }
 
 function damperAt(model: ModelState, hit: RouteConstraintHit, kinds: readonly string[], span?: RouteSpan, matches?: CrossingPartMatch): boolean {
@@ -45,9 +72,9 @@ function damperAt(model: ModelState, hit: RouteConstraintHit, kinds: readonly st
   const frame = routeSpanFrame(span);
   for (const part of partsNear(model.elements, null, hit.at, AT_CROSSING_MM)) {
     const type = model.elements[part.typeId];
-    if (type?.kind !== "part_type") continue;
+    if (!isLiveElement(type) || type.kind !== "part_type") continue;
     const declared = type.definition.typeValues[DAMPER_KIND_PARAM] ?? type.definition.typeValues[LEGACY_DAMPER_KIND_PARAM];
-    if (typeof declared !== "string") continue;
+    if (typeof declared !== "string" || isDamperPlaceholder(model, part, type.definition)) continue;
     if (part.host?.kind === "wall_face" && part.host.elementId !== hit.hostId) continue;
     if (part.supportedRunId && part.supportedRunId !== hit.routeId) continue;
     const runs = Object.values(part.links ?? {}).filter(link => model.elements[link.elementId]?.kind === "run_segment");
@@ -63,12 +90,14 @@ function damperAt(model: ModelState, hit: RouteConstraintHit, kinds: readonly st
 
 /** The damper type Finish places: the first (by id) of the preferred kind, else of an accepted one. */
 function placeDamper(model: ModelState, kinds: readonly string[], words: string): CrossingPlacement | PackRefusal {
-  const types = [...damperTypes(model)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const { declared, candidates } = damperTypes(model, kinds);
+  if (!declared) return { refused: `There's no ${words} type in this model yet: add one from the firm library (Parts), then Fix places it here` };
+  const types = [...candidates].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const want of kinds) {
     const hit = types.find(([, kind]) => kind === want);
     if (hit) return { typeId: hit[0] };
   }
-  return { refused: `There's no ${words} type in this model yet: add one from the firm library (Parts), then Fix places it here` };
+  return { refused: `There's no ${words} type Finish can place without extra values. Add a suitable type with defaults from the firm library (Parts), or place the damper manually.` };
 }
 
 export const FIRE_DAMPER_AT_RATED_WALL: CrossingRule = {

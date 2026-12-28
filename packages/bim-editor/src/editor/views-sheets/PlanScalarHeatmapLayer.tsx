@@ -37,16 +37,17 @@ function resolveViewLevel(
   }
   if (idx < 0) return null
 
-  const base = levels[idx]!.elevationMm
+  const level = levels[idx]
+  if (!level) return null
+  const base = level.elevationMm
   let nextTop = Number.POSITIVE_INFINITY
-  for (let i = idx + 1; i < levels.length; i++) {
-    const candidate = levels[i]!.elevationMm
+  for (const { elevationMm: candidate } of levels.slice(idx + 1)) {
     if (candidate - base > 2800) {
       nextTop = candidate - 50
       break
     }
   }
-  return { levelId: levels[idx]!.id, band: [base - 10, nextTop] }
+  return { levelId: level.id, band: [base - 10, nextTop] }
 }
 
 function cellCornersModel(cell: ScalarHeatmapCell): readonly [Vec2, Vec2, Vec2, Vec2] {

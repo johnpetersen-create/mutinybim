@@ -89,3 +89,17 @@ describe("a wall written as one solid per layer", () => {
     expect(linkedReasons(plan)).toEqual([`it is ${lengthText(68)} long, shorter than the ${lengthText(100, undefined, { round: "up" })} shortest wall the model takes`]);
   });
 });
+
+it("reports measured wall thickness for a single polygon without treating a material layer as the whole wall", () => {
+  const f = IfcText.start();
+  f.storey("Level 1", 0);
+  layered(f, "Concrete", strips(0, 3000, 0, [200]), 2680);
+  layered(f, "Composite", strips(0, 3000, 1000, [15,120,20]), 2680);
+  const plan = importIfc(f.text(), { ...opts, collectObjectEvidence: true });
+  const walls = plan.records.filter(r => r.kind === "wall");
+  expect(walls).toHaveLength(2);
+  const probes = walls.flatMap(w => plan.fieldProbes?.get(w.id) ?? []).filter(p => p.kind === "wall-thickness");
+  expect(probes).toHaveLength(1);
+  expect(probes[0]?.sourceField).toMatch(/long sides/);
+  expect(walls.map(w => w.thickness).sort()).toEqual([155,200]);
+});

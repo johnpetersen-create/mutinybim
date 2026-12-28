@@ -39,6 +39,16 @@ describe("auto-tag repair pass", () => {
     expect([...at]).toEqual([[0, 0]]);
   });
 
+  it("leaves a placed tag alone when it belongs to no slot of the run", () => {
+    const mark: RunSlot = { order: 1, boxes: [box(5), box(40)], clear: [true, true] };
+    const ours = new RunTags();
+    ours.add(7, box(0));
+    const at = new Map<number, number>();
+    expect(repairRun([mark], at, ours)).toBe(1);
+    expect([...at]).toEqual([[1, 1]]);
+    expect(ours.hits(box(0))).toEqual([7]);
+  });
+
   it("never moves a tag onto another placed tag, and pushes at most two aside", () => {
     // a's only other spot is where c sits: a can't move, so b stays out.
     const a: RunSlot = { order: 0, boxes: [box(0), box(30)], clear: [true, true] };

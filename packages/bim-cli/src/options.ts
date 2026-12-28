@@ -3,6 +3,9 @@ import type { ElementKind } from "@permitzip/bim-kernel";
 /** The command was not understood: the usage follows. */
 export class UsageError extends Error {}
 
+/** The message is the whole answer: it is shown as it stands, with nothing logged. */
+export class PlainError extends Error {}
+
 const list = (v: string | undefined) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : undefined);
 
 export function positiveInt(v: string | undefined, name: string, fallback: number): number {
@@ -22,7 +25,7 @@ export function queryOptions(named: ReadonlyMap<string, string>) {
   return { ...(kinds ? { kinds } : {}), ...(ids ? { ids } : {}), ...(level ? { level } : {}), limit };
 }
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "no-mesh-files", "keep-original"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "no-mesh-files", "keep-original", "probe-opt-in-addons"]);
 
 export interface Parsed {
   readonly positional: readonly string[];

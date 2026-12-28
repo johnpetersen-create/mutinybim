@@ -1,3 +1,4 @@
+import { phaseMembership, type SchedulePhase } from "./phase";
 import { emForCapHeight, textWidth } from "../annotation/text-layout";
 import { elementsOfKind, recordsOfKinds } from "../store";
 import { elementKindTable, type ElementKindTable } from "../registry/element-kind-point";
@@ -136,7 +137,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
   return built;
 }
 
-function records(model: RecordModel, def: ScheduleDefinition): Record_[] {
+function records(model: RecordModel, def: ScheduleDefinition, phase?: SchedulePhase): Record_[] {
   const index = scheduleIndex(model);
   const candidates = index.category(def.category);
   const out: Record_[] = [];
@@ -154,8 +155,9 @@ function records(model: RecordModel, def: ScheduleDefinition): Record_[] {
   }
   const wantedLevel = def.level?.trim().toLowerCase();
   const paths = relationshipPaths(def);
+  const inPhase = phaseMembership(model, phase);
   for (const el of candidates) {
-    if (isDeleted(el)) continue;
+    if (isDeleted(el) || (inPhase && !inPhase(el))) continue;
     const base = elementRecord(model, el, index.levels);
     if (!base) continue;
     if (wantedLevel && (base.values.level ?? "").trim().toLowerCase() !== wantedLevel) continue;
@@ -221,9 +223,9 @@ function headingFor(col: ScheduleColumn, fields: ReadonlyMap<string, string>): s
 }
 
 /** The schedule's rows as they print, at this model state. */
-export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition): EvaluatedSchedule {
+export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition, phase?: SchedulePhase): EvaluatedSchedule {
   const fields = new Map(scheduleFields(model, def.category).map((f) => [f.key, f.label]));
-  let recs = records(model, def).filter((r) => (def.filters ?? []).every((f) => passes(r, f)));
+  let recs = records(model, def, phase).filter((r) => (def.filters ?? []).every((f) => passes(r, f)));
   const sort = def.sort && def.sort.length > 0 ? def.sort : [{ field: def.category === "sheet_list" ? "number" : "mark" }];
   recs = [...recs].sort((a, b) => {
     for (const s of sort) {
@@ -347,8 +349,8 @@ export function scheduleHeadingsCut(model: RecordModel, def: ScheduleDefinition)
 }
 
 /** Column widths and the table's paper size (the smallest a viewport frame may be is 1 in a side). */
-export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl">): ScheduleTable {
-  return layoutScheduleTable(evaluateSchedule(model, def), {
+export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl"> & { readonly phase?: SchedulePhase }): ScheduleTable {
+  return layoutScheduleTable(evaluateSchedule(model, def, opts?.phase), {
     textSizeMm: def.textSizeMm,
     emptyText: def.emptyText,
     widthsMm: def.columns.map((c) => c.widthMm),
@@ -391,8 +393,7 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
   // Fast-path ordinary non-link cells without allocating per-cell options or wrapper objects.
   const formattedRows = new Array<readonly string[]>(evaluated.rows.length);
   let sparseHrefs: ((string | undefined)[] | undefined)[] | null = null;
-  for (let r = 0; r < evaluated.rows.length; r++) {
-    const cells = evaluated.rows[r]!;
+  for (const [r, cells] of evaluated.rows.entries()) {
     const style = evaluated.rowStyles?.[r];
     if (style === "group") {
       formattedRows[r] = [cells.join("")];
@@ -400,8 +401,9 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     }
     let rowTexts: string[] | null = null;
     let rowHrefs: (string | undefined)[] | null = null;
-    for (let j = 0; j < cells.length; j++) {
-      const cell = cells[j]!;
+    let column = 0;
+    for (const cell of cells) {
+      const j = column++;
       if (!cutSheetCols[j] && !cell.includes(":") && !cell.includes("|") && !cell.includes("](")) {
         continue;
       }
@@ -453,12 +455,12 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
   const headingHeight = rowHeight + (lineCount - 1) * textSize * 1.4;
   const lead = textSize * 1.38;
   const cellLines = new Array<string[][]>(formattedRows.length);
-  const cellHrefs: (string | undefined)[][] = sparseHrefs
-    ? formattedRows.map((_, r) => sparseHrefs![r] ?? [])
+  const linkedRows = sparseHrefs;
+  const cellHrefs: (string | undefined)[][] = linkedRows
+    ? formattedRows.map((_, r) => linkedRows[r] ?? [])
     : [];
   const rowHeights = new Array<number>(formattedRows.length);
-  for (let r = 0; r < formattedRows.length; r++) {
-    const formatted = formattedRows[r]!;
+  for (const [r, formatted] of formattedRows.entries()) {
     const style = evaluated.rowStyles?.[r];
     if (style === "group") {
       const wrapped = wrapCellText(formatted[0] ?? "", width, textSize, true, MAX_CELL_LINES, padMm);
@@ -469,8 +471,10 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     const bold = style === "footer" || style === "total";
     const rowWrapped = new Array<string[]>(formatted.length);
     let maxL = 1;
-    for (let j = 0; j < formatted.length; j++) {
-      const lines = wrapCellText(formatted[j]!, widths[j] ?? MIN_COL_MM, textSize, bold, MAX_CELL_LINES, padMm);
+    let cellIndex = 0;
+    for (const text of formatted) {
+      const j = cellIndex++;
+      const lines = wrapCellText(text, widths[j] ?? MIN_COL_MM, textSize, bold, MAX_CELL_LINES, padMm);
       rowWrapped[j] = lines;
       if (lines.length > maxL) maxL = lines.length;
     }

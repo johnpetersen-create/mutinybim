@@ -152,7 +152,7 @@ export function showcaseWaterFeaturesSheet(): readonly Command[] {
       group: "Architectural", sortOrder: 1095, titleBlock: "ansi_b_mutinybim",
     },
     {
-      type: "create_text_note", itemId: "note-a1095-water", ownerId: WATER_FEATURES_SHEET, at: { x: 242, y: 30 },
+      type: "create_text_note", itemId: "note-a1095-water", ownerId: WATER_FEATURES_SHEET, at: { x: 252, y: 90 },
       width: 90, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "WATER AS A MATERIAL", bold: true }] },
@@ -162,7 +162,7 @@ export function showcaseWaterFeaturesSheet(): readonly Command[] {
         { runs: [{ text: "Also: civil.water_fountain (agitated) and civil.water_retention (turbid). Script: water-features example; rendering.materials({ pattern: \"water\" })." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-a1095-plan", sheetId: WATER_FEATURES_SHEET, viewId: WATER_FEATURES_PLAN, center: { x: 127, y: 84 }, scale: 96, title: "none" },
-    { type: "place_viewport", viewportId: "vp-a1095-section", sheetId: WATER_FEATURES_SHEET, viewId: WATER_FEATURES_SECTION, center: { x: 127, y: 166 }, scale: 96, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1095-plan", sheetId: WATER_FEATURES_SHEET, viewId: WATER_FEATURES_PLAN, center: { x: 140, y: 76 }, scale: 96, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1095-section", sheetId: WATER_FEATURES_SHEET, viewId: WATER_FEATURES_SECTION, center: { x: 140, y: 166 }, scale: 96, title: "none" },
   ];
 }

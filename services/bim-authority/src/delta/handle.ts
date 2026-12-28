@@ -5,7 +5,8 @@ import { answerQuantityDelta, type QuantityDeltaDeps, type QuantityDeltaServerMe
  * One `quantity_delta` read on a session, answered (round 8b, lane O). Lane
  * B's session wiring (`server.ts` / `hub.ts`) calls this with the same
  * history readers it gives `BranchService` (this model's, Main's on a
- * branch, and the branch record) and sends the reply. Reading needs only
+ * branch, and the branch record) plus the head it holds, whose add-ons
+ * measure the change, and sends the reply. Reading needs only
  * the read access every connection already passed. Quantities only: no
  * price is read, computed or stored here.
  */

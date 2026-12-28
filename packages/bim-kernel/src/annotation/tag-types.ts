@@ -3,7 +3,7 @@ import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import { isResolvableFieldPath } from "../fields/resolver";
 import { parseFieldTemplate } from "../fields/template";
-import type { TagLeaderEnd, TagStyleArrow, TagStyleBox, TagStyleCategory, TagStyleOrientation, TagStyleUnits } from "../organization/model";
+import { setPackTagStyleDefaults, type PackTagStyleDefaults, type TagLeaderEnd, type TagStyleArrow, type TagStyleBox, type TagStyleCategory, type TagStyleEntry, type TagStyleOrientation, type TagStyleUnits } from "../organization/model";
 
 /**
  * Tag style presets: ready-made tag looks a trade contributes, that a person
@@ -40,6 +40,12 @@ export interface TagStylePreset {
   readonly prefix?: string;
   readonly suffix?: string;
   readonly appliesTo?: readonly TagStyleCategory[];
+  /**
+   * Kinds of element this preset is the default tag style for, in every model the pack is in force for: new tags on
+   * them take it with nothing to set up. It is built in, so nothing is stored; a style the model itself makes the
+   * default for a kind keeps that kind, and editing or deleting this one in the model overrides it.
+   */
+  readonly defaultFor?: readonly TagStyleCategory[];
   /** An arrow along the labelled run, towards its lower or higher end (`TagStyleEntry.arrow`). */
   readonly arrow?: TagStyleArrow;
   /** Optional side-by-side compartment templates (`TagStyleEntry.columns`), rendered with vertical dividers. */
@@ -111,6 +117,38 @@ function presetTable(): ReadonlyMap<string, TagStylePreset> {
     return out;
   });
 }
+
+/** The built-in styles the presets marked `defaultFor` make, one per preset, in picker order. */
+function packDefaultStyles(): PackTagStyleDefaults {
+  const set = activePackSet();
+  return set.memo("kernel.tag_style_preset#defaults", () => {
+    const styles = [...presetTable().values()]
+      .filter((p) => p.defaultFor !== undefined && p.defaultFor.length > 0)
+      .map((p, i): { id: string; entry: TagStyleEntry } => ({
+        id: `tst-pack-${p.id.replace(/[._]/g, "-")}`,
+        entry: {
+          type: "tag_style",
+          name: p.name,
+          lines: [...p.lines],
+          textSizeMm: p.textSizeMm ?? 2.4,
+          leader: p.leader ?? false,
+          box: p.box ?? "none",
+          defaultFor: [...(p.defaultFor ?? [])],
+          order: 1000 + i,
+          ...(p.appliesTo ? { appliesTo: [...p.appliesTo] } : {}),
+          ...(p.orientation ? { orientation: p.orientation } : {}),
+          ...(p.units ? { units: p.units } : {}),
+          ...(p.leaderEnd ? { leaderEnd: p.leaderEnd } : {}),
+          ...(p.prefix ? { prefix: p.prefix } : {}),
+          ...(p.suffix ? { suffix: p.suffix } : {}),
+          ...(p.arrow ? { arrow: p.arrow } : {}),
+          ...(p.columns ? { columns: [...p.columns] } : {}),
+        },
+      }));
+    return { key: {}, styles };
+  });
+}
+setPackTagStyleDefaults(packDefaultStyles);
 
 /** Every preset of the set in force, grouped by trade (by rank). */
 export function tagStylePresets(): readonly TagStylePreset[] {

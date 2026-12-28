@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { elementSolid, meshAabbCorners, planPointsOf } from "./drawing/solids";
 import { levelContentExtent, type Rect } from "./view-extents";
+import { canonicalJson } from "./canonical";
 import { round } from "./geometry";
 import { modelLevels, viewFloorMm } from "./levels";
 import { levelOf } from "./fields/providers/level-room";
@@ -11,9 +12,13 @@ import { elementSlots, elementValues, freezeElements } from "./store";
 import { activePackSet } from "./packs/scope";
 import type { PackSet } from "./packs/set";
 import type { RunPoint } from "./routing/types";
+import { VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE, VIEW_WALKER_FEATURE, walkProfileNeedsWalker, walkProfileSchema, type WalkProfile } from "./walk/body";
 import type { ViewProps } from "./documents";
+import { gridArcOf } from "./datums/grid-curve";
 import type { BimElement, ModelState, ViewElement } from "./types";
 import { workingAngleOf } from "./work-frame";
+import { walkGameSchema } from "./walk/game";
+import { walkLabelSchema, walkPointSchema, walkRadiusSchema } from "./walk/place";
 
 /**
  * Saved 3D views: a camera and a 3D crop box. The box is oriented (centre,
@@ -96,52 +101,59 @@ export const cropBox3dSchema = z
 
 export const aabb3Schema = z.object({ min: point3, max: point3 }).strict();
 
-/** Body dimensions for a saved walkthrough. Bound the work per frame for every client. */
-export const walkProfileSchema = z.object({
-  eyeHeightMm: z.number().finite().positive(),
-  bandsMm: z.array(z.number().finite().nonnegative()).min(1).max(16).readonly(),
-  maxStepMm: z.number().finite().nonnegative(),
-}).strict().refine(p => p.bandsMm.some(h => h > p.maxStepMm), {
-  message: "At least one walk probe must be above the step limit.",
-});
-export type WalkProfile = z.infer<typeof walkProfileSchema>;
-
 /** A saved route in world millimetres. Checkpoints are on the walking surface. */
 export const VIEW_WALK_COURSE_FEATURE = "views:walk-course";
-const courseLabel = z.string().trim().min(1).max(64);
 export const walkCourseSchema = z.object({
   version: z.literal(1),
-  radiusMm: z.number().finite().min(200).max(5000),
-  checkpoints: z.array(point3.extend({ label: courseLabel })).min(2).max(32).readonly(),
-  guide: z.object({ name: courseLabel, speedMmPerSec: z.number().finite().min(100).max(8000) }).strict().optional(),
+  radiusMm: walkRadiusSchema,
+  checkpoints: z.array(walkPointSchema.extend({ label: walkLabelSchema })).min(2).max(32).readonly(),
+  guide: z.object({
+    name: walkLabelSchema,
+    speedMmPerSec: z.number().finite().min(100).max(8000),
+    /** The part type it wears (`views:walker`). Absent, or one this model lacks: the default person. */
+    avatar: z.string().min(1).max(200).optional(),
+  }).strict().optional(),
 }).strict();
 export type WalkCourse = z.infer<typeof walkCourseSchema>;
 
-/** A large checkpoint can span a room in plan without reaching the storey above or below. */
-export function walkCheckpointReached(checkpoint: WalkCourse["checkpoints"][number], foot: Point3, radiusMm: number, previous: Point3 = foot): boolean {
-  const height = Math.min(radiusMm, 500);
-  const x = previous.x - checkpoint.x, y = previous.y - checkpoint.y, z = previous.z - checkpoint.z;
-  const dx = foot.x - previous.x, dy = foot.y - previous.y, dz = foot.z - previous.z;
-  // Clip the step to the checkpoint's vertical band, then find the closest plan point in it.
-  let start = 0, end = 1;
-  if (dz === 0) {
-    if (Math.abs(z) > height) return false;
-  } else {
-    const a = (-height - z) / dz, b = (height - z) / dz;
-    start = Math.max(start, Math.min(a, b));
-    end = Math.min(end, Math.max(a, b));
-    if (start > end) return false;
+/** Why these walk settings can't be saved while some open page or server is older. Null when they can: everyone reads them, or `before` has the same. */
+export function walkerWriteRefusal(next: { readonly walkProfile?: WalkProfile | null | undefined; readonly walkCourse?: WalkCourse | null | undefined }, before: { readonly walkProfile?: WalkProfile | undefined; readonly walkCourse?: WalkCourse | undefined } | undefined, reads: (feature: string) => boolean): string | null {
+  const { walkProfile: body, walkCourse: course } = next;
+  // Do not let a page receiving the older projection silently replace the saved preference.
+  if (body !== undefined && body?.startBehind !== before?.walkProfile?.startBehind && !reads(VIEW_WALK_BEHIND_FEATURE)) {
+    return "Update the model server and all open pages before changing how this view starts its walk.";
   }
-  const length2 = dx * dx + dy * dy;
-  const t = length2 === 0 ? start : Math.max(start, Math.min(end, -(x * dx + y * dy) / length2));
-  return Math.hypot(x + t * dx, y + t * dy) <= radiusMm;
+  if (body !== undefined && canonicalJson(body?.wear ?? null) !== canonicalJson(before?.walkProfile?.wear ?? null) && !reads(VIEW_WALK_WEAR_FEATURE)) {
+    return "Update the model server and all open pages before changing who people look like in this view's walk.";
+  }
+  const newBody = body && walkProfileNeedsWalker(body) && canonicalJson(body) !== canonicalJson(before?.walkProfile ?? null);
+  const newGuide = course?.guide?.avatar !== undefined && course.guide.avatar !== before?.walkCourse?.guide?.avatar;
+  return (newBody || newGuide) && !reads(VIEW_WALKER_FEATURE)
+    ? "Update the model server and all open pages before changing how people walk this view."
+    : null;
 }
+
+/** Everyone a view's walk dresses by name: who people look like, its guide and its game's roles. */
+export function walkLooks({ walkProfile, walkCourse, walkGame }: { readonly walkProfile?: WalkProfile | undefined; readonly walkCourse?: WalkCourse | undefined; readonly walkGame?: { readonly roles: readonly { readonly avatar?: string | undefined }[] } | undefined }): readonly string[] {
+  return [...walkProfile?.wear ?? [], walkCourse?.guide?.avatar, ...walkGame?.roles.map((role) => role.avatar) ?? []].filter((id) => id !== undefined);
+}
+
+function withoutWalkField(el: BimElement, field: "startBehind" | "wear"): BimElement {
+  if (el.kind !== "view" || el.props?.walkProfile?.[field] === undefined) return el;
+  const { walkProfile: { [field]: _left, ...body }, ...props } = el.props;
+  return { ...el, props: Object.keys(body).length ? { ...props, walkProfile: body } : props };
+}
+/** A page from before startBehind reads the same body and keeps its own camera choice. */
+export const lowerWalkBehindForOlderPeer = (el: BimElement): BimElement => withoutWalkField(el, "startBehind");
+/** A page from before `wear` reads the same body, and draws its own person for whoever chose none. */
+export const lowerWalkWearForOlderPeer = (el: BimElement): BimElement => withoutWalkField(el, "wear");
 
 /** The saved-3D-view fields a view record carries (restore and undo take them back). */
 export const view3dPropsShape = {
   camera3d: camera3dSchema,
   walkProfile: walkProfileSchema,
   walkCourse: walkCourseSchema,
+  walkGame: walkGameSchema,
   cropBox3d: cropBox3dSchema,
   /** A person's working 3D view (their "{3D}"): the user id it belongs to. Not placed on sheets. */
   workingFor: z.string().min(1).max(200),
@@ -538,7 +550,8 @@ function gridPositions(model: ModelState): { xs: number[]; ys: number[] } {
   const xs: number[] = [];
   const ys: number[] = [];
   for (const el of elementValues(model.elements)) {
-    if (el.kind !== "grid" || ("deleted" in el && el.deleted)) continue;
+    // An arc has no one position square to an axis; the straight grid lines and the planning module still do.
+    if (el.kind !== "grid" || ("deleted" in el && el.deleted) || gridArcOf(el)) continue;
     if (Math.abs(el.start.x - el.end.x) < 1) xs.push((el.start.x + el.end.x) / 2);
     else if (Math.abs(el.start.y - el.end.y) < 1) ys.push((el.start.y + el.end.y) / 2);
   }
@@ -699,6 +712,11 @@ function boxForPlanCrop(model: ModelState, crop: Rect): CropBox3d {
   return boxFromAabb({ min: p(crop.min.x, crop.min.y, z.min.z), max: p(crop.max.x, crop.max.y, z.max.z) });
 }
 
+/** A plan crop at every height there can be, for asking what one view keeps without measuring the whole model. */
+export function boxAtEveryHeight(crop: Rect): CropBox3d {
+  return boxFromAabb({ min: p(crop.min.x, crop.min.y, -MAX_MM), max: p(crop.max.x, crop.max.y, MAX_MM) });
+}
+
 /** The box a 3D view crops to: its own, or (legacy views) its plan crop at every height. Null for other view types. */
 export function viewCropBox3d(model: ModelState, view: Pick<ViewElement, "viewType" | "cropMin" | "cropMax" | "props">): CropBox3d | null {
   if (view.viewType !== "three_d") return null;
@@ -746,6 +764,7 @@ export function boxFollowingPlanCrop(box: CropBox3d, crop: Rect): CropBox3d {
 export function view3dPropsProblem(viewType: ViewElement["viewType"], props: ViewProps): string | null {
   if (viewType === "three_d") return null;
   if (props.walkCourse) return "Only a 3D view can carry a walk course.";
+  if (props.walkGame) return "Only a 3D view can carry a walk game.";
   if (props.walkProfile) return "Only a 3D view can carry a walk profile.";
   if (props.camera3d || props.cropBox3d) return "Only 3D views have a 3D camera and crop box.";
   if (props.workingFor) return "Only a 3D view can be someone's working 3D view.";

@@ -883,8 +883,10 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
     if (!report.calculable || report.criticalPath.length === 0) continue
     criticalIdsBySystem.set(sysId, new Set(report.criticalPath.map((step) => step.elementId)))
     for (let i = 0; i < report.criticalPath.length - 1; i++) {
-      const curr = model.elements[report.criticalPath[i]!.elementId]
-      const next = model.elements[report.criticalPath[i + 1]!.elementId]
+      const step = report.criticalPath[i], nextStep = report.criticalPath[i + 1]
+      if (!step || !nextStep) continue
+      const curr = model.elements[step.elementId]
+      const next = model.elements[nextStep.elementId]
       if (curr?.kind !== 'run_segment' || next?.kind !== 'run_fitting') continue
       const dx = curr.end.x - curr.start.x
       const dy = curr.end.y - curr.start.y
@@ -893,8 +895,9 @@ function buildDuctCriticalPathHeatmap(model: ModelState, levelId: ElementId | nu
       const tapT = ((next.position.x - curr.start.x) * dx + (next.position.y - curr.start.y) * dy) / lenSq
       if (tapT <= 0.03 || tapT >= 0.97) continue
       let upstreamAtStart = true
-      if (i > 0) {
-        const prev = model.elements[report.criticalPath[i - 1]!.elementId]
+      const prevStep = report.criticalPath[i - 1]
+      if (prevStep) {
+        const prev = model.elements[prevStep.elementId]
         const prevPt =
           prev?.kind === 'run_fitting'
             ? prev.position

@@ -21,6 +21,8 @@ export default defineScript({
       linkedModelId: wall.linkedModelId, globalId: wall.globalId,
       toward: { x: units.mm(toward.x), y: units.mm(toward.y) }, maxDistance: units.mm(500),
     });
+    // Seated on the face, its box is no clash with the wall it is recessed in. Preview with
+    // clashes: { scope: "touched", types: ["hard"] } to list anything else it meets.
     ctx.report("Linked wall", seats);
   },
 });

@@ -36,6 +36,8 @@ function space(globalId: string, number: string, name: string, outline: readonly
   const xs = outline.map((p) => p.x);
   const ys = outline.map((p) => p.y);
   const bounds = { min: pt(Math.min(...xs), Math.min(...ys), z), max: pt(Math.max(...xs), Math.max(...ys), z + height) };
+  const [origin] = base;
+  if (!origin) throw new Error(`showcase: G-916 room ${number} needs an outline`);
   return {
     sourceId: globalId,
     entity: "IfcSpace",
@@ -50,7 +52,7 @@ function space(globalId: string, number: string, name: string, outline: readonly
     hostId: null,
     groupIds: [],
     geometry: { extrusions: [{ base, along: pt(0, 0, height) }], bounds, unread: null },
-    placement: { origin: pt(outline[0]!.x, outline[0]!.y, z), xAxis: pt(1, 0, 0), zAxis: pt(0, 0, 1), bounds },
+    placement: { origin, xAxis: pt(1, 0, 0), zAxis: pt(0, 0, 1), bounds },
     properties: {},
     ...(statedHeightMm !== undefined ? { keptSets: [{ name: "Qto_SpaceBaseQuantities", kind: "quantities" as const, properties: [{ name: "Height", value: { kind: "quantity" as const, quantity: "length" as const, value: statedHeightMm, unit: "mm" } }] }] } : {}),
     overall: { width: null, height: null },

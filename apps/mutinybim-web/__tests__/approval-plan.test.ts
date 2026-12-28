@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { asElementId, asRevision, DEFAULT_SETTINGS, planCommit, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { approvalPlanEvidence, buildScriptApprovalPlan } from "../src/approval-plan";
+import { approvalPlanEvidence, approvalStanding, buildScriptApprovalPlan, outdatedWords } from "../src/approval-plan";
 
 function commit(model: ModelState, command: Command): ModelState {
   const result = planCommit(model, [], {
@@ -108,4 +108,24 @@ test.each(["rect", "oval"] as const)("a connected %s drop retains its own profil
 test("stored feedback coordinates must be numbers, even when a string would coerce to one", () => {
   const panel = { level: "Ground", before: "", after: "", unchanged: "", worldBasis: { centerXmm: "1", centerYmm: 2, mmPerUnit: 3 } };
   expect(approvalPlanEvidence({ format: "script-plan/v1", baseRevision: 0, plan: { omitted: 0, panels: [panel] } })).toBeUndefined();
+});
+
+test("an outdated request names what changed or counts it, and never shows an id", async () => {
+  const el = (id: string, fields: object) => ({ id, ...fields }) as unknown as ModelState["elements"][string];
+  const elements: ModelState["elements"] = {
+    "room-101": el("room-101", { kind: "room", name: "Office", number: "101" }),
+    "etype:material:PROJECT.FINISH": el("etype:material:PROJECT.FINISH", { kind: "service_catalog", entry: { type: "material", name: "Shared finish" } }),
+    "wall-1": el("wall-1", { kind: "wall" }),
+    "wall-2": el("wall-2", { kind: "wall", mark: "W-2" }),
+    "wall-3": el("wall-3", { kind: "wall", mark: "W-3" }),
+  };
+  const words = async (ids: readonly string[]) => outdatedWords(await approvalStanding(
+    { format: "script-plan/v1", baseRevision: 1, touchedIds: ids, plan: { panels: [], omitted: 0 } }, "review",
+    { modelId: "review", revision: 2, elements }, async () => [{ revision: 2, elements: ids.filter((id) => elements[id]).map((id) => ({ id })), removedIds: ids.filter((id) => !elements[id]) }]));
+  expect(await words(["room-101"])).toContain("touched the same item (Office 101), so this request can't be approved any more.");
+  expect(await words(["wall-1", "gone"])).toContain("touched the same 2 items, so");
+  expect(await words(["room-101", "wall-2"])).toContain("the same 2 items (Office 101 and W-2), so");
+  const many = await words([...Object.keys(elements), "gone"]);
+  expect(many).toContain("the same 6 items (Office 101, Shared finish, W-2 and 3 more), so");
+  for (const id of [...Object.keys(elements), "gone"]) expect(many).not.toContain(id);
 });

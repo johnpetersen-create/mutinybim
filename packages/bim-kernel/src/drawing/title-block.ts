@@ -467,8 +467,9 @@ function drawGraphicSlot(
     const strokeColor = poly.stroke ?? ink;
     const widthMm = poly.weightMm ?? def.lines.ruleMm;
     for (let i = 0; i < poly.points.length; i++) {
-      const a = poly.points[i]!;
-      const b = poly.points[(i + 1) % poly.points.length]!;
+      const a = poly.points[i];
+      const b = poly.points[(i + 1) % poly.points.length];
+      if (!a || !b) throw new Error("A title block shape is missing one of its corners.");
       prims.push({
         kind: "line",
         a: { x: ox + a.x, y: oy + a.y },

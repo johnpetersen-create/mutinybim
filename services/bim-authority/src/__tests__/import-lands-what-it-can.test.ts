@@ -18,7 +18,7 @@ import { landImportOnBranch, type ImportLandDeps } from "../import";
 
 const rao: Actor = { id: "user-rao", name: "J. Rao", kind: "human" };
 
-/** Walls, one level duct and six round ducts that each rise at an angle routing doesn't take (as a flex duct read back as one straight piece does). */
+/** Walls, one level duct and six round ducts that each rise at an angle routing doesn't take. These are explicit straight sweeps to exercise the lander, not marked flex that the planner now checks for an Axis. */
 function ductsAndWalls(): string {
   const t = IfcText.start("mm");
   t.storey("Level 1", 0);
@@ -28,7 +28,7 @@ function ductsAndWalls(): string {
   const sloped = Array.from({ length: 6 }, (_, i) => {
     const rise = 0.15 + i * 0.01;
     const n = Math.hypot(1, rise);
-    return t.product("Level 1", "IFCDUCTSEGMENT", `Flex ${i + 1}`, [i * 4000, 14_000, 2800], t.body([t.extrude(t.circle(100), 3000, t.axis3([0, 0, 0], [1 / n, 0, rise / n], [0, 1, 0]))]), ".FLEXIBLESEGMENT.");
+    return t.product("Level 1", "IFCDUCTSEGMENT", `Misaligned ${i + 1}`, [i * 4000, 14_000, 2800], t.body([t.extrude(t.circle(100), 3000, t.axis3([0, 0, 0], [1 / n, 0, rise / n], [0, 1, 0]))]), ".RIGIDSEGMENT.");
   });
   t.assign(supply, [level, ...sloped]);
   return t.text();
@@ -130,7 +130,7 @@ describe("import-lands-what-it-can on the model server", () => {
     // The six ducts stay on the linked model, with the branch's own reason.
     expect(result.report.notes).toContainEqual(expect.stringMatching(/^6 converted items didn't fit the model and stay on the linked model \(.*isn't level, straight up and down, or at a .* slope/));
     expect(result.report.summary).toMatch(/6 more stay linked because the model refused them\.$/);
-    const linked = result.report.objectEvidence?.rows.filter((row) => row.name?.startsWith("Flex")) ?? [];
+    const linked = result.report.objectEvidence?.rows.filter((row) => row.name?.startsWith("Misaligned")) ?? [];
     expect(linked).toHaveLength(6);
     for (const row of linked) {
       expect(row).toMatchObject({ outcome: "linked", reason: expect.stringMatching(/isn't level, straight up and down, or at a .* slope/) });

@@ -7,19 +7,25 @@ import type { UnitCatalog } from "../../registry/units";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { PackSet } from "../../packs/set";
+import { ASSET_FIELD_PROVIDER } from "./asset";
 import { LOADS_FIELD_PROVIDER } from "./loads";
-import { PLACEMENT_FIELD_PROVIDER } from "./placement";
+import { PART_CLASSES, PLACEMENT_FIELD_PROVIDER } from "./placement";
 import { SERVES_PROVIDER } from "./serves";
+import { SHEET_FIELD_PROVIDER } from "./sheets";
 import { baseFieldProvider, SPATIAL_FIELD_PROVIDER } from "./spatial";
 import { withQtoFieldProvider } from "../../qto/fields";
+import { useFieldProvider } from "../../use/settings";
+import { USABLE_SOURCE_POINT } from "../../use/usable";
 
 export * from "./support";
+export { ASSET_FIELD_PROVIDER } from "./asset";
 export { LOADS_FIELD_PROVIDER, estimateVsDevicesText } from "./loads";
 export { PLACEMENT_FIELD_PROVIDER, PLACEMENT_PLACED, PLACEMENT_PLANNED } from "./placement";
 export { RISER_FIELD_PROVIDER } from "./riser";
 export { SERVES_PROVIDER, SERVES_RULE_POINT, servesOf, sourceOf, type ServesRuleDef } from "./serves";
+export { SHEET_FIELD_PROVIDER } from "./sheets";
 export { SPATIAL_FIELD_PROVIDER, baseFieldProvider, levelOf, roomOf, roomText, withBaseFields } from "./spatial";
-export { PARAMETER_SET_POINT, packParameterField, withPackParameters, type PackParameter, type PackParameterSet } from "../pack-parameters";
+export { PARAMETER_SET_POINT, packParameterField, withPackParameters, yieldingValueRefusal, type PackParameter, type PackParameterSet } from "../pack-parameters";
 
 /**
  * The kernel's field providers on the kernel's classes: the registry every
@@ -51,7 +57,9 @@ const BUILTIN_PROVIDERS: readonly FieldProviderRow[] = [
   { id: "spatial", provider: SPATIAL_FIELD_PROVIDER, rank: 0 },
   { id: "serves", provider: SERVES_PROVIDER, rank: 50 },
   { id: "placement", provider: PLACEMENT_FIELD_PROVIDER, rank: 60 },
+  { id: "asset", provider: ASSET_FIELD_PROVIDER, rank: 65 },
   { id: "loads", provider: LOADS_FIELD_PROVIDER, rank: 70 },
+  { id: "sheets", provider: SHEET_FIELD_PROVIDER, rank: 75 },
 ];
 
 /** Field providers (v1). Built-in rows are the shared ones; each trade's are its pack's. */
@@ -76,6 +84,11 @@ export function fieldProviderRegistryBuilder(opts: RegistryOptions = { units: BI
   return b;
 }
 
+/** The `use.*` settings on parts and on the classes add-ons let people use. Add them after every class: an add-on names its own. */
+export function addUseFields(b: RegistryBuilder, set: PackSet): void {
+  b.addProvider(useFieldProvider([...PART_CLASSES, ...set.items(USABLE_SOURCE_POINT).flatMap((row) => row.classes ?? [])]));
+}
+
 /**
  * The kernel registry with every field provider of the set in force, unit-checked, plus that
  * set's classes and parameters (what `withPackParameters` joins). Built once per set, in one
@@ -86,6 +99,7 @@ export function fieldProviderRegistry(): Registry {
   return set.memo("kernel.field_provider#registry", () => {
     const b = fieldProviderRegistryBuilder();
     addPackClassesAndParameters(b, builtinRegistry(), set);
+    addUseFields(b, set);
     return b.build();
   });
 }

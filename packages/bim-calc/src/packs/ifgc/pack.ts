@@ -116,6 +116,40 @@ export function findGasTable(tables: readonly GasCapacityTable[], gas: GasKind, 
 
 const PSIA = 14.7;
 
+export interface GasPressureInput {
+  readonly value: number;
+  readonly unit: "psi" | "in_wc";
+}
+export type GasPressurePair =
+  | { readonly ok: true; readonly inletPsig: number; readonly outletPsig: number }
+  | { readonly ok: false; readonly input: "inlet" | "drop"; readonly reason: string };
+
+export function gasPressurePsi(p: GasPressureInput): number {
+  return p.unit === "psi" ? p.value : p.value / GAS_IN_WC_PER_PSI;
+}
+
+/** Check the pressure domain before squaring absolute pressures. No appliance minimum is assumed. */
+export function gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair {
+  for (const [input, p] of [["inlet", inlet], ["drop", drop]] as const) {
+    if (!p || (p.unit !== "psi" && p.unit !== "in_wc") || !Number.isFinite(p.value) || p.value <= 0) {
+      return { ok: false, input, reason: "Expected a positive finite pressure in psi or in_wc." };
+    }
+  }
+  const inletPsig = gasPressurePsi(inlet);
+  const inletPsia = inletPsig + PSIA;
+  const dropPsi = gasPressurePsi(drop);
+  const outletPsig = inletPsig - dropPsi;
+  // A zero outlet can look positive after decimal input, unit conversion and addition.
+  // Allow for rounding of both pressures before subtracting them.
+  if (inletPsia - dropPsi <= 4 * Number.EPSILON * inletPsia || outletPsig + PSIA <= 0) {
+    return { ok: false, input: "drop", reason: "The allowable drop leaves a non-positive absolute outlet pressure. Check inlet and drop, including their units." };
+  }
+  if (outletPsig + PSIA >= inletPsia) {
+    return { ok: false, input: "drop", reason: "The drop is too small to resolve a pressure difference at this inlet." };
+  }
+  return { ok: true, inletPsig, outletPsig };
+}
+
 /** Equation 4-1, solved for flow: cfh a pipe of inside diameter `d` (in.) carries over `lengthFt` with drop `dropInWc`. */
 export function lowPressureCfh(d: number, lengthFt: number, dropInWc: number, gas: GasKind): number {
   const { cr } = CR_Y[gas];

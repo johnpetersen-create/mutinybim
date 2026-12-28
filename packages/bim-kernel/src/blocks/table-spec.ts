@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { TrackedReader } from "../model";
 import { asElementId, type ElementId } from "../types";
 import type { KeynotesTableSpec } from "../annotation/keynotes";
+import { recordSetTableInputSchema, type RecordSetTableSpec } from "../drawing/record-set-format";
 import { cleanSheetTableGraphics, keynoteBadgeShapeSchema, sheetTableGraphicsSchema, type SheetTableGraphics } from "../drawing/table-graphics";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 /**
@@ -82,6 +83,8 @@ export interface LegendTableSpec {
   readonly discipline?: string;
   /** Include active routed systems: `true` (default), `false` (hide), or an array of system ids / service kinds to include. */
   readonly includeSystems?: boolean | readonly string[];
+  /** Keep these exact system IDs out of both the live line samples and the transition symbols. */
+  readonly excludeSystemIds?: readonly string[];
   /** Include vertical run rise/drop/tee transition symbols: `true` (default — auto-detected from active runs/fittings), `false` (hide), or an explicit list of symbol kinds. */
   readonly includeRiseDrop?: boolean | readonly LegendRiseDropKind[];
   /** Line representation for rise/drop symbols (`"auto"` detects single-line vs double-line and round vs rectangular from model runs). */
@@ -134,6 +137,23 @@ export interface SpecSheetTableSpec {
   readonly graphics?: SheetTableGraphics;
 }
 
+/** Characters of PCF text a stored block may hold (the reader itself takes more). */
+export const PCF_BLOCK_MAX_CHARS = 65_536;
+
+/**
+ * Straight pipes read from a PCF's text (#2388): the reader runs each time the
+ * block draws, through the frame of a calibrated linked drawing when one is
+ * named, so moving or recalibrating that drawing changes the table. The text is
+ * stored on the block as given; nothing is placed in the model.
+ */
+export interface PcfLineworkTableSpec {
+  readonly kind: "pcf_linework";
+  readonly title: string;
+  readonly text: string;
+  /** A calibrated linked drawing whose frame places the pipes. Absent: the file's own coordinates. */
+  readonly underlayId?: ElementId;
+}
+
 export type BlockTableSpec =
   | VentilationTableSpec
   | PressurizationTableSpec
@@ -145,7 +165,9 @@ export type BlockTableSpec =
   | GasTableSpec
   | KeynotesTableSpec
   | LegendTableSpec
-  | SpecSheetTableSpec;
+  | SpecSheetTableSpec
+  | PcfLineworkTableSpec
+  | RecordSetTableSpec;
 export type BlockTableKind = BlockTableSpec["kind"];
 
 /** Gas loads standing on devices have no zone to read, so a gas schedule lists the model or a level. */
@@ -154,13 +176,22 @@ export const GAS_TABLE_ZONE_REFUSAL = "A gas schedule lists the whole model or o
 const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const scope = z.discriminatedUnion("kind", [z.object({ kind: z.literal("model") }).strict(), z.object({ kind: z.literal("level"), levelId: id }).strict(), z.object({ kind: z.literal("zone"), zoneId: id }).strict()]);
 
+/** One row, whether supplied in a full table or edited by key. */
+export const keynoteEntrySchema = z
+  .object({
+    key: z.string().trim().min(1).max(24),
+    text: z.string().trim().min(1).max(1000),
+    group: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
 /** A table as commands take it and undo restores it (ids as plain strings). */
 const keynoteTable = z
   .object({
     id: z.string().trim().min(1).max(200),
     revision: z.number().int().min(1),
     name: z.string().trim().min(1).max(200),
-    keynotes: z.array(z.object({ key: z.string().trim().min(1).max(24), text: z.string().trim().min(1).max(1000), group: z.string().trim().min(1).max(120).optional() }).strict()).max(5000),
+    keynotes: z.array(keynoteEntrySchema).max(5000),
   })
   .strict();
 
@@ -175,7 +206,7 @@ const scopedTableKind = z.enum([
 ]);
 
 /** Every computed table kind a field block may hold. */
-export const blockTableKindSchema = z.enum([...scopedTableKind.options, "mech.load_report_table", "keynotes", "legend", "spec_sheet"]);
+export const blockTableKindSchema = z.enum([...scopedTableKind.options, "mech.load_report_table", "keynotes", "legend", "spec_sheet", "pcf_linework", "record_set"]);
 
 const specSheetSectionSchema = z
   .object({
@@ -198,6 +229,15 @@ export const specSheetTableInputSchema = z
   })
   .strict();
 
+export const pcfLineworkTableInputSchema = z
+  .object({
+    kind: z.literal("pcf_linework"),
+    title: z.string().trim().min(1).max(200),
+    text: z.string().min(1).max(PCF_BLOCK_MAX_CHARS),
+    underlayId: id.optional(),
+  })
+  .strict();
+
 export const blockTableInputSchema = z.union([
   z.object({ kind: scopedTableKind, scope }).strict(),
   /** One part of the load calculation report. */
@@ -215,6 +255,7 @@ export const blockTableInputSchema = z.union([
       kind: z.literal("keynotes"),
       sheetId: id,
       table: keynoteTable,
+      keyScope: z.enum(["visible", "visible_defined", "all_defined"]).optional(),
       keyBadge: keynoteBadgeShapeSchema.optional(),
       showGroups: z.boolean().optional(),
       showColumnHeaders: z.boolean().optional(),
@@ -227,6 +268,7 @@ export const blockTableInputSchema = z.union([
       kind: z.literal("legend"),
       discipline: z.string().trim().min(1).max(80).optional(),
       includeSystems: z.union([z.boolean(), z.array(z.string().trim().min(1).max(80)).max(60)]).optional(),
+      excludeSystemIds: z.array(id).max(60).optional(),
       includeRiseDrop: z
         .union([z.boolean(), z.array(z.enum(["elbow_up", "elbow_down", "tee_up", "tee_down", "up_and_down"])).max(10)])
         .optional(),
@@ -245,6 +287,9 @@ export const blockTableInputSchema = z.union([
     })
     .strict(),
   specSheetTableInputSchema,
+  pcfLineworkTableInputSchema,
+  /** A record set check (#2294): a planned or issued record set against how its sheets print now. */
+  recordSetTableInputSchema,
 ]);
 export type BlockTableInput = z.infer<typeof blockTableInputSchema>;
 
@@ -257,6 +302,7 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       kind: "keynotes",
       sheetId: asElementId(input.sheetId),
       table: input.table,
+      ...(input.keyScope !== undefined ? { keyScope: input.keyScope } : {}),
       ...(input.keyBadge !== undefined ? { keyBadge: input.keyBadge } : {}),
       ...(input.showGroups !== undefined ? { showGroups: input.showGroups } : {}),
       ...(input.showColumnHeaders !== undefined ? { showColumnHeaders: input.showColumnHeaders } : {}),
@@ -269,6 +315,7 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       kind: "legend",
       ...(input.discipline !== undefined ? { discipline: input.discipline } : {}),
       ...(input.includeSystems !== undefined ? { includeSystems: Array.isArray(input.includeSystems) ? [...input.includeSystems] : input.includeSystems } : {}),
+      ...(input.excludeSystemIds !== undefined ? { excludeSystemIds: [...input.excludeSystemIds] } : {}),
       ...(input.includeRiseDrop !== undefined ? { includeRiseDrop: Array.isArray(input.includeRiseDrop) ? [...input.includeRiseDrop] : input.includeRiseDrop } : {}),
       ...(input.riseDropDetail !== undefined ? { riseDropDetail: input.riseDropDetail } : {}),
       ...(input.includeParts !== undefined ? { includeParts: input.includeParts } : {}),
@@ -283,6 +330,12 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       ...(input.monochromeLines !== undefined ? { monochromeLines: input.monochromeLines } : {}),
       ...(graphics ? { graphics } : {}),
     };
+  }
+  if (input.kind === "record_set") {
+    // Store a detached copy of the entire JSON wire value in the model's
+    // realm. Host structuredClone may return foreign objects in an embedded editor.
+    const detached: unknown = JSON.parse(JSON.stringify(input));
+    return recordSetTableInputSchema.parse(detached);
   }
   if (input.kind === "spec_sheet") {
     const graphics = cleanSheetTableGraphics(input.graphics);
@@ -300,6 +353,9 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       })),
       ...(graphics ? { graphics } : {}),
     };
+  }
+  if (input.kind === "pcf_linework") {
+    return { kind: "pcf_linework", title: input.title, text: input.text, ...(input.underlayId !== undefined ? { underlayId: asElementId(input.underlayId) } : {}) };
   }
   const s = input.scope;
   const typed = s.kind === "model" ? ({ kind: "model" } as const) : s.kind === "level" ? ({ kind: "level", levelId: asElementId(s.levelId) } as const) : ({ kind: "zone", zoneId: asElementId(s.zoneId) } as const);
@@ -325,13 +381,19 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
 
 /** The element a table's scope names, if any (a level or a zone). */
 export function blockTableScopeId(table: BlockTableSpec): ElementId | null {
-  if (table.kind === "keynotes" || table.kind === "legend" || table.kind === "spec_sheet") return null;
+  if (table.kind === "keynotes" || table.kind === "legend" || table.kind === "spec_sheet" || table.kind === "record_set" || table.kind === "pcf_linework") return null;
   return table.scope.kind === "level" ? table.scope.levelId : table.scope.kind === "zone" ? table.scope.zoneId : null;
 }
 
 /** Why a table can't be placed, in words, or null. */
 export function blockTableProblem(reader: Pick<TrackedReader, "find">, table: BlockTableSpec): string | null {
-  if (table.kind === "legend" || table.kind === "spec_sheet") return null;
+  if (table.kind === "legend" || table.kind === "spec_sheet" || table.kind === "record_set") return null;
+  if (table.kind === "pcf_linework") {
+    if (table.underlayId === undefined) return null;
+    const drawing = reader.find(table.underlayId);
+    if (!drawing || ("deleted" in drawing && drawing.deleted)) return `Linked drawing ${table.underlayId} no longer exists. Pick another, or list the file's own coordinates.`;
+    return drawing.kind === "drawing_underlay" ? null : `${table.underlayId} is not a linked drawing.`;
+  }
   if (table.kind === "keynotes") {
     const sheet = reader.find(table.sheetId);
     return sheet?.kind === "sheet" && !sheet.deleted ? null : "A keynote list reads the sheet it is placed on. Place it on a sheet.";

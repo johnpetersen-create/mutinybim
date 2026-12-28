@@ -89,6 +89,14 @@ describe("move_elements on structural members", () => {
 describe("copy_elements on structural members", () => {
   const paste = { type: "copy_elements", ids: ["c1", "b1", "f1"], newIds: ["c2", "b2", "f2"], delta: { x: 0, y: 3000 } };
 
+  it("copies a frame without claiming its new members are already installed", () => {
+    const m = frame();
+    m.ok({ type: "set_install_status", elementIds: paste.ids, status: "installed", on: "2027-01-10" });
+    m.ok(paste);
+    for (const id of paste.ids) expect(m.head.elements[id]).toHaveProperty("installStatus.installed.on", "2027-01-10");
+    for (const id of paste.newIds) expect(m.head.elements[id]).not.toHaveProperty("installStatus");
+  });
+
   it("copies geometry and properties under new ids, with no mark and only the relationships copied with it", () => {
     const m = frame();
     const sources = ["c1", "b1", "f1"].map((id) => content(m, id));

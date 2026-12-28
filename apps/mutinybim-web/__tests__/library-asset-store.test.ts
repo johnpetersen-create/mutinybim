@@ -8,7 +8,7 @@
  */
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -294,6 +294,13 @@ describe("createLibraryAssetStore", () => {
     });
     expect(materialRowProblems([toMaterialDef(personalMat)])).toEqual([]);
 
+    // Saved fields of the wrong type are left out. The rest of the record still works.
+    const { textures } = toMaterialDef({ ...personalMat, metadata: { textures: { albedo: pngUpload.url, normal: 5, tileWidthMm: "600", tileHeightMm: 1200 } } });
+    expect(textures).toEqual({ albedo: pngUpload.url, tileHeightMm: 1200 });
+    const badSize = toVisualAssetDef({ ...personalAsset, metadata: { ...personalAsset.metadata, offsetMm: [1, "2"], boundsMm: { widthMm: 5 } } });
+    expect(badSize.offsetMm).toBeUndefined();
+    expect(badSize.boundsMm).toBeUndefined();
+
     await library.saveMaterial({
       id: "mat-firm-terrazzo",
       scope: "firm",
@@ -340,6 +347,30 @@ describe("createLibraryAssetStore", () => {
         pattern: "solid",
       }),
     ).rejects.toThrow(LibraryValidationError);
+  });
+
+  test("a failed index rename cannot poison a deduplicated GLB retry after restart", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "mutiny-index-retry-"));
+    const index = path.join(dir, "catalog.json");
+    const store = memoryObjectStore();
+    const repo = createJsonFileLibraryAssetRepository(index);
+    const library = createLibraryAssetStore({ store, repo });
+    const blob = { bytes: makeGlbBytes("retry"), contentType: "model/gltf-binary", uploadedBy: "owner" };
+    const hash = sha256Hex(blob.bytes);
+    try {
+      expect(await repo.getBlob(hash)).toBeNull();
+      await mkdir(index);
+      await expect(library.uploadBlob(blob)).rejects.toThrow();
+      expect(await repo.getBlob(hash)).toBeNull();
+      await rename(index, path.join(dir, "parked"));
+      expect((await library.uploadBlob(blob)).deduplicated).toBe(true);
+      const fresh = createLibraryAssetStore({ store, repo: createJsonFileLibraryAssetRepository(index) });
+      const asset = await fresh.saveVisualAsset({ id: "bench", scope: "community", name: "Bench", domain: "site",
+        category: "furniture", tags: [], blobSha256: hash, author: "Owner" });
+      expect(asset.blobSha256).toBe(hash);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("increments download counts and persists across JSON-file repository restarts", async () => {
@@ -782,6 +813,19 @@ describe.each(catalogs)("saving the editor's { scope, material } and { scope, as
     const asset = { ...input("asset", "Stool", "custom.stool"), catalogKind: "item", boundsMm: { widthMm: 400, depthMm: 400, heightMm: 650 } };
     expect((await save(ann, "material", { scope: "personal", material })).row).toMatchObject(surface);
     expect((await save(ann, "asset", { scope: "personal", asset })).row).toMatchObject({ catalogKind: "item", format: "glb", boundsMm: asset.boundsMm });
+  });
+
+  test("keeps what is drawn on a material and no picture file, however it is sent", async () => {
+    const picture = { kind: "picture", picture: { fileId: "private-file", contentHash: `sha384:${"0".repeat(96)}` }, x: 0, y: 0, width: 9, height: 9 };
+    const drawn = { kind: "rect", x: 0, y: 0, width: 9, height: 9, fill: "#ff0000" };
+    const textures = { tileWidthMm: 300, paint: { color: { width: 64, height: 64, marks: [picture, drawn] } } };
+    const wrapped = await save(ann, "material", { scope: "personal", material: { ...input("material", "Flag", "custom.flag"), textures } });
+    expect(wrapped).toMatchObject({ status: 201, row: { textures: { ...textures, paint: { color: { width: 64, height: 64, marks: [drawn] } } } } });
+    expect((await save(ann, "material", { scope: "personal", name: "Flat", color: "#ffffff", metadata: { textures } })).status).toBe(201);
+    expect((await save(ann, "asset", { scope: "personal", asset: { ...input("asset", "Stool", "custom.stool"), textures } })).status).toBe(201);
+    const kept = JSON.stringify([await stored("material"), await stored("asset")]);
+    expect(kept).toContain("#ff0000");
+    expect(kept).not.toContain("private-file");
   });
 
   test("refuses a definition it can't keep, in words", async () => {

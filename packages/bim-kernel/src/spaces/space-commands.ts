@@ -48,6 +48,7 @@ import { SPACES_SEPARATORS_FEATURE } from "./separators";
 import { SPACES_BOUNDED_FEATURE } from "./boundary-facts";
 import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
+import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "../placement/planned-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
@@ -716,6 +717,17 @@ function loadsOn(e: Edit, ids: ReadonlySet<string>): ElementId[] {
     .map((lp) => lp.id);
 }
 
+/** Parts planned for these rooms are planned for `to` instead, or for no room, so none names a room that is gone. */
+function replanParts(e: Edit, ids: ReadonlySet<string>, to?: ElementId): number {
+  const parts = plannedForSpaces(e.reader.model.elements, ids);
+  for (const part of parts) {
+    e.reader.find(part.id);
+    e.working[part.id] = withPlannedSpace(part, to);
+    e.touched.push(part.id);
+  }
+  return parts.length;
+}
+
 function deleteSpaces(model: ModelState, command: Extract<SpaceDesignCommand, { type: "delete_spaces" }>): ExecuteResult {
   const e = begin(model);
   const ids = new Set(command.spaceIds.map((sid) => current(e, sid, "space", "space").id));
@@ -732,7 +744,9 @@ function deleteSpaces(model: ModelState, command: Extract<SpaceDesignCommand, { 
     e.reader.find(z.id);
     put(e, withZoneSpaceIds(z, members.filter((s) => !ids.has(s))));
   }
+  const unplanned = replanParts(e, ids);
   e.summary.push(labels.length === 1 ? `Deleted space ${labels[0]}` : `Deleted ${plural(labels.length, "space")}`);
+  if (unplanned > 0) e.summary.push(plannedRoomGone(unplanned));
   return done(e);
 }
 
@@ -994,6 +1008,7 @@ function mergeSpaceChildren(model: ModelState, command: Extract<SpaceDesignComma
     e.reader.find(z.id);
     put(e, withZoneSpaceIds(z, members.filter((s) => !kidIds.has(s))));
   }
+  replanParts(e, kidIds, parent.id);
   for (const k of kids) drop(e, k.id);
   for (const l of lines) drop(e, l.id);
   e.summary.push(`Merged ${kids.map(shortWords).join(" and ")} back into ${room}; their loads are on ${room} again`);

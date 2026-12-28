@@ -15,6 +15,10 @@ export const VISUAL_ASSET_CATALOG_KINDS = [
 
 export type VisualAssetCatalogKind = (typeof VISUAL_ASSET_CATALOG_KINDS)[number];
 
+export const VISUAL_ASSET_DIMENSION_BASES = ["illustrative", "verified_product"] as const;
+
+export type VisualAssetDimensionBasis = (typeof VISUAL_ASSET_DIMENSION_BASES)[number];
+
 /** Optional physical bounding box of a visual asset in model millimetres. */
 export interface VisualAssetBoundsMm {
   readonly widthMm: number;
@@ -68,6 +72,18 @@ export interface VisualAssetDef {
   readonly author?: string;
   /** Optional catalog source identifier (e.g. "builtin", "community", "firm"). */
   readonly source?: string;
+  /** A mesh to picture in place of `uri` on a card: a short length of a long piece. */
+  readonly previewUri?: string | undefined;
+  /** What kind of piece it is, for a browser's filter ("Beam", "Hanger"). Narrower than `category`. */
+  readonly componentType?: string;
+  /** The built-in part type a browser places for this asset. That part has its own geometry; this is how it looks. */
+  readonly partTypeId?: string;
+  /** The `kernel.part_visual` row that draws this at a part's own size. Attaching such an asset names the row and never copies this mesh. */
+  readonly partVisualId?: string;
+  /** Where the asset's insertion point is and which way it runs, in plain words. */
+  readonly origin?: string;
+  /** What its sizes are: a generic picture, or a named product's own dimensions, used with permission. Left out: not said. */
+  readonly dimensionBasis?: VisualAssetDimensionBasis;
   /** Optional download/use counter populated by hosted community catalogs. */
   readonly downloadCount?: number;
 }
@@ -93,6 +109,9 @@ export function visualAssetRowProblems(items: readonly VisualAssetDef[]): string
     }
     if (typeof item.uri !== "string" || !SAFE_ASSET_URI_RE.test(item.uri)) {
       out.push(`visual asset ${item.id} uri must be an https://, /-relative, or base64 glTF data URI`);
+    }
+    if (item.previewUri !== undefined && !SAFE_ASSET_URI_RE.test(item.previewUri)) {
+      out.push(`visual asset ${item.id} previewUri must be an https://, /-relative, or base64 glTF data URI`);
     }
     if (item.format !== undefined && item.format !== "glb" && item.format !== "gltf") {
       out.push(`visual asset ${item.id} format "${String(item.format)}" must be "glb" or "gltf"`);
@@ -136,6 +155,13 @@ export function visualAssetRowProblems(items: readonly VisualAssetDef[]): string
     }
     if (item.thumbnailUri !== undefined && !SAFE_THUMBNAIL_URI_RE.test(item.thumbnailUri)) {
       out.push(`visual asset ${item.id} thumbnailUri must be an https://, /-relative, or base64 image data URI`);
+    }
+    if (item.dimensionBasis !== undefined && !(VISUAL_ASSET_DIMENSION_BASES as readonly string[]).includes(item.dimensionBasis)) {
+      out.push(`visual asset ${item.id} dimensionBasis "${String(item.dimensionBasis)}" must be "illustrative" or "verified_product"`);
+    }
+    for (const field of ["componentType", "partTypeId", "partVisualId", "origin"] as const) {
+      const said: unknown = item[field];
+      if (said !== undefined && (typeof said !== "string" || !said.trim())) out.push(`visual asset ${item.id} ${field} must be text`);
     }
     if (item.downloadCount !== undefined && (!Number.isFinite(item.downloadCount) || item.downloadCount < 0)) {
       out.push(`visual asset ${item.id} downloadCount must be >= 0`);

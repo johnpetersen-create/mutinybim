@@ -1,11 +1,14 @@
+import { selectedMergeInput, verifySelectedWrites } from "./merge-selection";
+export { MergeSelectionError } from "./merge-selection";
 import type { Changeset } from "../changeset";
 import { asElementId, type BimElement, type ElementId, type ModelSettings, type ModelState } from "../types";
-import { resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
+import { keptPlacementConflicts, resolveMergeConflicts, sameMergeContent, threeWayMerge, threeWayMergeSettings } from "./merge";
 import { mergeTargetLocks } from "./merge-locks";
 import { danglingReferenceConflicts, mergeElementName, requiredMergeIds, resolvedJointConflicts } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
-import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeIntoResolutionInput, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite } from "./merge-types";
+import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeConflict, type MergeIntoResolutionInput, type MergeResolution, type MergeResolutionOutcome, type MergeSideNames, type MergeWrite, type RecordNotDeleted } from "./merge-types";
 import type { Connection } from "../types";
+import type { BranchRef } from "./types";
 
 /**
  * Branch-to-branch merges (#1339): one hosted branch's changes land on
@@ -17,6 +20,8 @@ import type { Connection } from "../types";
  * - the source's head at the last merge from source into target, when the
  *   target's history since their common ancestor records one; else
  * - their common ancestor (the fork point), from the copies' parent pins.
+ * Work that reached the target through other branches moves the base of the
+ * records it brought (`receivedThrough`).
  *
  * The merge record is the landing changeset itself (`merge_branch_part`
  * with `sourceRevision`), so the next merge between the two reads it from
@@ -32,14 +37,18 @@ export interface MergeIntoRecord {
   readonly sourceModelId: string;
   readonly sourceRevision: number;
   readonly targetRevision: number;
+  readonly sourceFork?: Pick<BranchRef, "baseRevision" | "parentBranchId">;
 }
 
 /** The merge record a landing changeset carries, or null when it isn't a branch-to-branch landing. */
 export function mergeIntoRecordOf(cs: Changeset): MergeIntoRecord | null {
-  const cmd = cs.command as { readonly type?: unknown; readonly branchModelId?: unknown; readonly sourceRevision?: unknown };
+  const cmd = cs.command;
   if (cmd.type !== "merge_branch_part" || typeof cmd.branchModelId !== "string") return null;
   if (typeof cmd.sourceRevision !== "number" || !Number.isInteger(cmd.sourceRevision) || cmd.sourceRevision < 0) return null;
-  return { sourceModelId: cmd.branchModelId, sourceRevision: cmd.sourceRevision, targetRevision: Number(cs.revision) };
+  return {
+    sourceModelId: cmd.branchModelId, sourceRevision: cmd.sourceRevision, targetRevision: Number(cs.revision),
+    ...(cmd.sourceFork ? { sourceFork: cmd.sourceFork } : {}),
+  };
 }
 
 /** The newest merge from `sourceModelId` recorded in `targetChanges` (any order), or null. */
@@ -65,17 +74,26 @@ export interface MergeIntoBase {
 /**
  * The base of a merge from source into target. `ancestorRevision` is their
  * common ancestor's revision (the same revision names the same state on both
- * lines). A recorded merge older than that ancestor (the source was rebased
- * since) no longer names a state on the source's line, so the fork is used.
+ * lines). A rebase can shorten the source or reuse a revision on a new
+ * line. When planning against a live source, only trust a recorded head
+ * on that same fork. Older receipts without a pin get a full comparison.
  */
-export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | null): MergeIntoBase {
-  if (last && last.targetRevision > ancestorRevision && last.sourceRevision >= ancestorRevision) {
+export function mergeIntoBase(ancestorRevision: number, last: MergeIntoRecord | null, source?: {
+  readonly head: number;
+  readonly fork: Pick<BranchRef, "baseRevision" | "parentBranchId">;
+}): MergeIntoBase {
+  const sameLine = !source || (last?.sourceFork && last.sourceRevision <= source.head
+    && last.sourceFork.baseRevision === source.fork.baseRevision
+    && last.sourceFork.parentBranchId === source.fork.parentBranchId);
+  if (last && sameLine && last.targetRevision > ancestorRevision && last.sourceRevision >= ancestorRevision) {
     return { kind: "last_merge", sourceRevision: last.sourceRevision, targetFrom: last.targetRevision };
   }
   return { kind: "fork", sourceRevision: ancestorRevision, targetFrom: ancestorRevision };
 }
 
 export interface BranchMergeIntoInput {
+  /** Restrict the source changes to these element ids. The target retains its model settings. */
+  readonly includeIds?: readonly ElementId[];
   /** Records at the merge base. */
   readonly base: ElementAt;
   /** Records on the target now ("ours"). */
@@ -86,6 +104,12 @@ export interface BranchMergeIntoInput {
   readonly changedOnSource: readonly ElementId[];
   /** Ids the target changed since the base (or since the last merge). */
   readonly changedOnTarget: readonly ElementId[];
+  /** Records whose last source version provably reached the target, by any way (`receivedThrough`). */
+  readonly settled?: ReadonlySet<ElementId>;
+  /** A prior merge exists but its source line is no longer known. Do not restore reverted target work silently. */
+  readonly reviewReverts?: boolean;
+  /** Settings that differed from the fork at least once on the target. */
+  readonly targetSettingsTouched?: ReadonlySet<string>;
   readonly connections?: { readonly source: ConnectionChanges; readonly target: ConnectionChanges };
   /** The target's schedules, viewports and tables, so a new source document can't duplicate one. */
   readonly targetDocuments?: Iterable<BimElement>;
@@ -180,6 +204,11 @@ export interface BranchMergeIntoPlan {
   readonly edits: readonly ElementId[];
   /** Ids removed from the target. */
   readonly deletes: readonly ElementId[];
+  /**
+   * Records the source made and deleted that the target holds, where the history can't show the target got them from
+   * the source. The merge leaves them, so a person has to look: never a deletion on a guess, and never unsaid.
+   */
+  readonly notDeleted: readonly RecordNotDeleted[];
   readonly autoMergedIds: readonly ElementId[];
   readonly conflicts: readonly MergeConflict[];
   /** What became of each supplied resolution, in the order given (empty when none were supplied). */
@@ -190,6 +219,41 @@ export interface BranchMergeIntoPlan {
 
 function isLive(el: BimElement | null): el is BimElement {
   return el !== null && !("deleted" in el && el.deleted === true);
+}
+
+/**
+ * Records the source made and deleted since the base that the target holds, with no proof of where the target got them.
+ * A `settled` one doesn't count: the target kept it knowing the source had deleted it.
+ */
+export function recordsNotDeleted({ base, target, source, changedOnSource, settled }: Pick<BranchMergeIntoInput, "base" | "target" | "source" | "changedOnSource" | "settled">): readonly RecordNotDeleted[] {
+  return [...new Set(changedOnSource)].flatMap((id) => {
+    const held = target(id);
+    return isLive(held) && !settled?.has(id) && !isLive(base(id)) && !isLive(source(id)) ? [{ elementId: id, name: mergeElementName(held, id) }] : [];
+  });
+}
+
+/** Records named in full in one sentence; the answer lists them all. */
+const NOT_DELETED_IN_WORDS = 5;
+
+/** Says the check of where `on`'s records came from stopped at the number of branches one merge follows. */
+export function carryingCutShortWords(on: string): string {
+  return `Work reached ${on} through too many other branches to follow them all, so the check of where its records came from stopped early.`;
+}
+
+/**
+ * What a merge leaves in place, and what to do about it. `from` and `on` name the two sides as conflict words do.
+ * `act`: `"update"` when `from` takes `on`'s records in, so what it had deleted is back. `total`: all of them, when `records` was cut.
+ */
+export function notDeletedWords(records: readonly RecordNotDeleted[], from: string, on: string, act: "merge" | "update" = "merge", total = records.length): string {
+  if (records.length === 0) return "";
+  const one = total === 1;
+  const named = records.slice(0, NOT_DELETED_IN_WORDS).map((r) => (r.name.includes(r.elementId) ? r.name : `${r.name} (${r.elementId})`)).join(", ");
+  const more = total > Math.min(records.length, NOT_DELETED_IN_WORDS) ? ` and ${total - Math.min(records.length, NOT_DELETED_IN_WORDS)} more` : "";
+  const it = one ? "it" : "them";
+  const left = act === "update"
+    ? `so ${one ? "it is" : "they are"} back on ${from}. Delete ${it} there again if ${one ? "it" : "they"} should go.`
+    : `so this merge leaves ${it}. Delete ${it} on ${on} if ${one ? "it" : "they"} should go.`;
+  return `${from} deleted ${total} record${one ? "" : "s"} that ${on} still has: ${named}${more}. The history doesn't show that ${on} got ${it} from ${from}, ${left}`;
 }
 
 /** Whether `c` connects to any of `ids`. */
@@ -212,6 +276,11 @@ function touches(c: Connection, ids: ReadonlySet<ElementId>): boolean {
  * why) or unmatched.
  */
 export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeIntoPlan {
+  if (input.includeIds !== undefined) {
+    const plan = planBranchMergeInto(selectedMergeInput(input, input.includeIds));
+    if (plan.conflicts.length === 0) verifySelectedWrites(input, plan);
+    return plan;
+  }
   const onTarget = new Set<ElementId>(input.changedOnTarget);
   for (const id of input.changedOnSource) {
     if (!onTarget.has(id) && !sameMergeContent(input.target(id), input.base(id))) onTarget.add(id);
@@ -221,7 +290,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
   // Read twice when resolutions settle duplicates: never a one-shot iterator.
   const documents = input.targetDocuments && resolutions.length > 0 && !Array.isArray(input.targetDocuments) ? [...input.targetDocuments] : input.targetDocuments;
   const sides = input.sides ?? UNNAMED_SIDES;
-  const initial = threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, documents, sides);
+  const initial = threeWayMerge(input.base, input.target, input.source, input.changedOnSource, onTarget, connections, documents, sides, input.reviewReverts);
   const resolved = resolutions.length > 0
     ? resolveMergeConflicts(initial, { base: input.base, main: input.target, branch: input.source, changedOnMain: onTarget, resolutions, sides, ...(documents ? { mainElements: documents } : {}) })
     : initial;
@@ -279,6 +348,12 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
       conflicts.push(...refs.conflicts);
       for (const id of refs.blocked) stranded.add(id);
     }
+    // The target keeps a placed view the source took off or moved: the source's new placement can't go on top of it.
+    for (const c of keptPlacementConflicts([...kept, ...stranded], input.target, input.source, writes, sides)) {
+      if (stranded.has(c.elementId)) continue;
+      conflicts.push(c);
+      stranded.add(c.elementId);
+    }
     if (stranded.size > 0) {
       writes = writes.filter((w) => !stranded.has(w.elementId));
       autoMerged = autoMerged.filter((id) => !stranded.has(id));
@@ -295,10 +370,11 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
   }
 
   // Settings: `ours` on the whole of them keeps the target's when they don't conflict.
-  const settingsInitial = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, [], sides) : null;
+  const reviewRestoredKeys = input.reviewReverts ? input.targetSettingsTouched : undefined;
+  const settingsInitial = input.settings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, [], sides, reviewRestoredKeys) : null;
   const keepSettings = settingsInitial !== null && settingsInitial.conflict === null && settingsInitial.nextSettings !== null &&
     resolutions.some((r) => r.elementId === MODEL_SETTINGS_MERGE_ID && r.choose === "ours" && r.field === undefined);
-  const settings = input.settings && !keepSettings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides) : null;
+  const settings = input.settings && !keepSettings ? threeWayMergeSettings(input.settings.base, input.settings.target, input.settings.source, resolutions, sides, reviewRestoredKeys) : null;
 
   // Locks on the target refuse the landing: say so now, never at apply.
   if (input.targetModel) {
@@ -312,8 +388,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     // A conflict still open on a locked element: the source's record can't land there either.
     const open = conflicts.filter((c) => c.kind !== "connection" && c.elementId !== MODEL_SETTINGS_MERGE_ID);
     const onConflicts = new Map(mergeTargetLocks(target, open.map((c) => ({ elementId: c.elementId, record: input.source(c.elementId) }))).map((h) => [h.elementId, h] as const));
-    for (let i = 0; i < conflicts.length; i++) {
-      const c = conflicts[i]!;
+    for (const [i, c] of conflicts.entries()) {
       const hit = c.kind !== "connection" ? onConflicts.get(c.elementId) : undefined;
       if (hit) conflicts[i] = { ...c, words: `${c.words} ${hit.words}`, lock: hit.lock };
     }
@@ -340,6 +415,7 @@ export function planBranchMergeInto(input: BranchMergeIntoInput): BranchMergeInt
     creates,
     edits,
     deletes,
+    notDeleted: recordsNotDeleted(input),
     autoMergedIds: [...autoMerged, ...(settings && settings.autoMergedKeys.length > 0 ? [MODEL_SETTINGS_MERGE_ID] : [])],
     conflicts: identifyMergeConflicts([...conflicts, ...(settings?.conflict ? [settings.conflict] : [])].map(boundedConflict), (id) => input.source(id) ?? input.target(id) ?? input.base(id)),
     resolutions: outcomes,

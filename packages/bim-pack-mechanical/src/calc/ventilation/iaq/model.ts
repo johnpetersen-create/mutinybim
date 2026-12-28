@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, spacesOfZone, type BimElement } from "@permitzip/bim-kernel";
+import { asElementId, spacesOfZone, zonesServedBy, type BimElement } from "@permitzip/bim-kernel";
 import { convert, to } from "@permitzip/bim-units";
 import { pressurizationOf } from "../../../balance/pressurization";
 import { registeredVentilationReader, VENTILATION_NOT_LOADED } from "../kernel-seam";
-import { evaluateMultiZoneSystemFromModel } from "../multi-zone";
+import { evaluateMultiZoneSystemFromModel, modelZonesOf } from "../multi-zone";
 import type { IaqDesign } from "./design";
 import type { IaqIssue, IaqSystem } from "./evaluate";
 
@@ -28,7 +28,8 @@ export function iaqSystemOf(elements: Elements | null, design: IaqDesign): { rea
   issues.push(...rate.issues);
   if (rate.votCfm === null) return none(rate.systemLabel, rate.unitOutdoorAirCfm, `the 403.3 outdoor air of ${rate.systemLabel}, which can't be calculated from the model yet`);
 
-  const served = new Set(rate.zones.map((z) => z.zoneId));
+  const drawn = modelZonesOf(rate.zones, zonesServedBy(elements, asElementId(unitId)));
+  const served = new Set<string>(drawn.map((z) => z.zone.id));
   const exhaust = new Map<string, number>();
   for (const c of pressurizationOf(elements).contributors) {
     if (c.role !== "exhaust") continue;
@@ -42,10 +43,10 @@ export function iaqSystemOf(elements: Elements | null, design: IaqDesign): { rea
   const supply = rate.ezCases?.governing;
   const otherSupply = supply === "heating" ? "cooling" : "heating";
   const worseMixed: string[] = [];
-  const zones = rate.zones.map((z) => {
+  const zones = drawn.map(({ zone, supplyCfm, ez }) => {
     let people = 0;
     let areaFt2 = 0;
-    for (const space of spacesOfZone(elements, asElementId(z.zoneId))) {
+    for (const space of spacesOfZone(elements, zone.id)) {
       const read = reader.space(elements, space.id);
       // As the 403.3 rate counts them: a use with no rate per person, such as a restroom, needs no people count.
       const imc = read?.standards.imc;
@@ -60,7 +61,7 @@ export function iaqSystemOf(elements: Elements | null, design: IaqDesign): { rea
       people += read.occupants ?? 0;
       areaFt2 += convert(read.areaM2, "m2", "ft2");
     }
-    return { id: z.zoneId, name: z.name, people, areaFt2, supplyCfm: z.primaryAirflowVpzCfm, exhaustCfm: exhaust.get(z.zoneId) ?? 0, ez: z.ez };
+    return { id: zone.id, name: zone.name, people, areaFt2, supplyCfm, exhaustCfm: exhaust.get(zone.id) ?? 0, ez };
   });
   if (uncounted.length > 0) issues.push({ severity: "info", message: `No people are counted in ${uncounted.join(", ")}: 403.3 has no rate per person for ${uncounted.length === 1 ? "its use" : "their uses"} and no count is stated. Give the space a people count if people stay there.`, cite: [] });
   if (worseMixed.length > 0) issues.push({ severity: "warning", message: `The balance uses the Ez of ${supply} supply, which sets the 403.3 outdoor air. With ${otherSupply} supply, air mixes less well in ${worseMixed.join(", ")}: test that case too, with the zones given by hand.`, cite: [] });

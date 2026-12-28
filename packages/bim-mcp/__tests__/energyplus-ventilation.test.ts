@@ -31,6 +31,7 @@ import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { runExample } from "../src/examples";
 import { createEnergyPlusAnalysisHandler } from "../src/scripts/analysis-runner";
+import { withBothEz, withSecondUnit } from "./co2-control-models";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const REQUIRED = process.env.MUTINYBIM_ENERGYPLUS === "required";
@@ -82,8 +83,8 @@ describe("energyplus-ventilation", () => {
     };
     let count = 0;
     const simulate = (from: ModelState, ventilation: Partial<VentilationRunOptions> & { readonly control: UnitVentilationControlInput; readonly mark?: string }, changes: readonly ((doc: Doc) => void)[] = []): Ran => {
-      const { control, mark = UNIT, ...options } = ventilation;
-      const compiled = compileModelToEpJson(from, { hvacMode: "auto", infiltrationAch: 0, ventilation: { outdoorCo2Ppm: OUTDOOR, co2LimitPpm: 1000, ...options, units: { [mark]: control } } });
+      const { control, mark = UNIT, units, ...options } = ventilation;
+      const compiled = compileModelToEpJson(from, { hvacMode: "auto", infiltrationAch: 0, ventilation: { outdoorCo2Ppm: OUTDOOR, co2LimitPpm: 1000, ...options, units: { ...units, [mark]: control } } });
       const doc = structuredClone(compiled.epJson) as Doc;
       for (const change of changes) change(doc);
       const watch = [...compiled.zoneNameToSpaceId.keys()].flatMap((z) => [[z, "Zone Mean Air Temperature"], [z, "Zone Mean Air Humidity Ratio"]]);
@@ -236,6 +237,29 @@ describe("energyplus-ventilation", () => {
         expect(hour.outdoorAirM3PerS).toBeCloseTo(hour.requiredM3PerS ?? 0, 3);
         expect(unit.required?.hoursShort).toBe(0);
       }
+    }, 300_000);
+
+    it("brings in what a room's Ez for cool and for warm air each need, and splits a room two units share", () => {
+      const control: UnitVentilationControlInput = { control: "occupancy_schedule", maximumM3PerS: 0.6 };
+      const byDay = (r: VentilationResult, mark: string, day: RegExp): VentilationUnitResult => {
+        const unit = r.units.find((u) => u.equipmentMark === mark && day.test(u.designDay));
+        if (!unit) throw new Error(`no result for ${mark}`);
+        return unit;
+      };
+      const [plain, both] = [model, withBothEz(model, 1, 0.8)].map((from) => simulate(from, { control }, [share(0.5), noEconomizer]).result);
+      if (!plain || !both) throw new Error("no result");
+      for (const day of [/^SUMMER/i, /^WINTER/i]) {
+        for (const h of byDay(both, UNIT, day).hours) expect(h.outdoorAirM3PerS).toBeCloseTo(h.requiredM3PerS ?? 0, 3);
+        expect(byDay(both, UNIT, day).required?.hoursShort).toBe(0);
+      }
+      // Cool air on the cooling day: no more than at Ez 1.0. Warm air on the heating day: 1 / 0.8 = 1.25 times as much.
+      const last = (r: VentilationResult, day: RegExp, mark = UNIT): number => byDay(r, mark, day).hours.at(-1)?.outdoorAirM3PerS ?? 0;
+      expect(last(both, /^SUMMER/i)).toBeCloseTo(last(plain, /^SUMMER/i), 5);
+      expect(last(both, /^WINTER/i) / last(plain, /^WINTER/i)).toBeCloseTo(1.25, 3);
+
+      const two = simulate(withSecondUnit(model, 550), { control, units: { "RTU-G2": control } }, [share(0.5), noEconomizer]).result;
+      expect(last(two, /^SUMMER/i) + last(two, /^SUMMER/i, "RTU-G2")).toBeCloseTo(last(plain, /^SUMMER/i), 4);
+      for (const mark of [UNIT, "RTU-G2"]) expect(byDay(two, mark, /^SUMMER/i).required?.hoursShort).toBe(0);
     }, 300_000);
 
     it("holds CO2, then another contaminant, at a setpoint with the indoor air quality procedure", () => {

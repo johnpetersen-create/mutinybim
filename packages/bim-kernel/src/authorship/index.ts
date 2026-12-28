@@ -1,13 +1,5 @@
-export * from "./types";
-export * from "./canonical";
-export * from "./sha384";
-export * from "./content-digest";
-export * from "./author";
-export * from "./envelope";
-export * from "./unsigned";
-export * from "./registry";
-export * from "./licence";
-export * from "./test-provider";
-export * from "./webauthn";
-export * from "./key-log";
-export * from "./checkpoint";
+// Signatures, provenance and canonical digests live in the bim-authorship
+// package. The kernel re-exports all of it from its old paths, plus the
+// identity-provider extension point that needs the kernel's pack contract.
+export * from "@permitzip/bim-authorship";
+export { IDENTITY_PROVIDER_POINT, identityRegistryFor } from "./registry";

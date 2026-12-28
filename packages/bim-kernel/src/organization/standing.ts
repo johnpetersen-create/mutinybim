@@ -30,14 +30,16 @@ export interface PhaseStanding {
 export const phasePairKey = (el: BimElement): string => `${el.phaseCreated ?? ""}|${el.phaseDemolished ?? ""}`;
 
 /** What stands in the phase and phase filter a view asks for. Constant work per element, like `displayResolver`. */
-export function phaseStandingOf(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext): PhaseStanding {
+export function phaseStandingOf(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext, checkpoint = false): PhaseStanding {
   const org = organizationOf(model);
   const at = org.phaseIndex.get(viewPhaseId(org, ctx)) ?? Math.max(0, org.phases.length - 1);
   const statuses = org.filterById.get(viewPhaseFilterId(org, ctx))?.entry.statuses;
   const shown = {
-    new: statuses?.new !== "hide",
-    demolished: statuses?.demolished !== "hide",
-    temporary: statuses?.temporary !== "hide",
+    // A construction checkpoint is after demolition with the temporary works
+    // of this phase still present. Display filters never change physical standing.
+    new: checkpoint || statuses?.new !== "hide",
+    demolished: !checkpoint && statuses?.demolished !== "hide",
+    temporary: checkpoint || statuses?.temporary !== "hide",
   };
   const read = (el: BimElement): Standing => {
     const status = phaseStatusAt(org, el, at);

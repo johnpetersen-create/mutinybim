@@ -1,12 +1,20 @@
-import { type Command, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { massingFitReadInput, readMassingFit, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
+import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
+import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
+import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
 import { documents } from "./kit-documents";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { lengthOptionIn } from "./length-option";
 import { levelOf } from "./levels";
-import { onWorking } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { onWorking, sliceOf } from "./working";
+import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec } from "./kit-roads";
+import { markSafetyZone, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -22,31 +30,15 @@ import { onWorking } from "./working";
  * `civil.grading_diagnostics`), and sheet charts (`civil.inlet_capacity_curve`).
  */
 
-function lengthMm(value: Measure | number, what: string): number {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new ScriptRunError(`${what} must be a finite number.`);
-    return Math.round(value * 1000) / 1000;
-  }
-  if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
-  return Math.round(measureIn(value, "mm") * 1000) / 1000;
-}
+const lengthMm = (value: Measure | number, what: string) => Math.round(lengthOptionIn(value, "mm", what) * 1000) / 1000;
+const lengthFt = (value: Measure | number, what: string) => lengthOptionIn(value, "ft", what);
+const lengthIn = (value: Measure | number, what: string) => lengthOptionIn(value, "in", what);
 
-function lengthFt(value: Measure | number, what: string): number {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new ScriptRunError(`${what} must be a finite number.`);
-    return value;
-  }
-  if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
-  return measureIn(value, "ft");
-}
-
-function lengthIn(value: Measure | number, what: string): number {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new ScriptRunError(`${what} must be a finite number.`);
-    return value;
-  }
-  if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
-  return measureIn(value, "in");
+/** A minimum a check measures against. A damaged one must stop the script: read as zero, it would pass everything. */
+function minimumIn(value: Measure | number, unit: "ft" | "in", what: string): number {
+  const amount = lengthOptionIn(value, unit, what);
+  if (amount < 0) throw new ScriptRunError(`${what} must be a length of zero or more.`);
+  return amount;
 }
 
 function areaAcres(value: Measure | number, what: string): number {
@@ -115,6 +107,7 @@ export interface CivilSiteZoneSpec {
 }
 
 export interface CivilSiteStatisticsSpec {
+  readonly parcelId?: string;
   readonly maxFar?: number;
   readonly maxImperviousPct?: number;
   readonly minOpenSpacePct?: number;
@@ -199,10 +192,29 @@ export interface CivilGroundcoverSpec {
 }
 
 const SITE_PLACEMENT_KEYS = { level: true, at: true, rotationDeg: true, onSlab: true, mark: true, id: true } as const;
+const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
+const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
+const SITE_DIAGNOSTICS_OPTIONS = knownOptionKeys<CivilSiteDiagnosticsSpec>({ surfaceId: true, minCoverFt: true, minVerticalClearanceIn: true, minHorizontalClearanceFt: true });
+const SITE_UTILITIES_OPTIONS = knownOptionKeys<CivilSiteUtilitiesSpec>({ surfaceId: true, waterCover: true, sewerCover: true, stormCover: true, dryCover: true, minHorizontalSep: true, minVerticalSep: true });
+const PLANT_SPREAD_OPTIONS = knownOptionKeys<CivilPlantSpreadSpec>({ plantIds: true, parcelIds: true });
 const PLANT_OPTIONS = knownOptionKeys<CivilPlantSpec>({ ...SITE_PLACEMENT_KEYS, species: true, trunkHeight: true, frondLength: true, plantHeight: true, length: true, width: true });
+const CLEAR_VISION_OPTIONS = knownOptionKeys<CivilClearVisionSpec>({ corner: true, ends: true, band: true, above: true, basis: true, ignore: true });
 const AMENITY_OPTIONS = knownOptionKeys<CivilAmenitySpec>({ ...SITE_PLACEMENT_KEYS, item: true, open: true });
 const FIGURE_OPTIONS = knownOptionKeys<CivilScaleFigureSpec>({ ...SITE_PLACEMENT_KEYS, pose: true });
 const LIGHT_OPTIONS = knownOptionKeys<CivilSiteLightSpec>({ ...SITE_PLACEMENT_KEYS, item: true, onWall: true, height: true, span: true, hangHeight: true, sag: true });
+const BUCKET_CUT_OPTIONS = knownOptionKeys<CivilBucketCutSpec>({ surfaceId: true, at: true, width: true, length: true, depth: true, label: true, phaseId: true, haul: true });
+const BUCKET_HAUL_OPTIONS = knownOptionKeys<CivilBucketCutSpec["haul"]>({ swellLow: true, swellHigh: true, bankKgPerM3: true, payloadKg: true, bodyM3: true });
+const BUCKET_POINT_OPTIONS = knownOptionKeys<PlanPoint>({ x: true, y: true });
+const STORM_LAYOUT_OPTIONS = knownOptionKeys<CivilStormLayoutSpec>({ name: true, level: true, idPrefix: true, structures: true, pipes: true });
+const STORM_STRUCTURE_OPTIONS = knownOptionKeys<CivilStormLayoutSpec["structures"][number]>({ name: true, kind: true, x: true, y: true, rim: true, width: true, length: true, sump: true, orificeDiameter: true });
+const STORM_PIPE_OPTIONS = knownOptionKeys<CivilStormLayoutSpec["pipes"][number]>({ name: true, from: true, to: true, diameter: true, startInvert: true, endInvert: true });
+const FIRE_FLOW_OPTIONS = knownOptionKeys<CivilFireFlowSpec>({ areaFt2: true, constructionType: true, constructionFactor: true, sprinklerReductionPct: true, minFireFlowGpm: true });
+const UTILITY_USE_OPTIONS = knownOptionKeys<CivilUtilityDemandUseSpec>({ label: true, useType: true, areaFt2: true, occupancyCount: true, rateGpdPerUnit: true, sanitaryReturnFraction: true });
+const UTILITY_DEMAND_OPTIONS = knownOptionKeys<CivilUtilityDemandSpec>({ uses: true, readModelSpaces: true, defaultModelUseType: true, waterPeakDayFactor: true, waterPeakHourFactor: true, sanitaryPeakingFactor: true });
+const PRESSURE_HYDRAULICS_OPTIONS = knownOptionKeys<CivilPressureHydraulicsSpec>({
+  length: true, diameter: true, flowGpm: true, hazenWilliamsC: true, material: true, inletPressurePsi: true, elevationChange: true, fitting: true,
+  testPressurePsi: true, soilBearingPsf: true, safetyFactor: true, coverDepth: true, soilUnitWeightPcf: true, soilFrictionAngleDeg: true,
+});
 const GROUNDCOVER_OPTIONS = knownOptionKeys<CivilGroundcoverSpec>({ level: true, points: true, holes: true, depth: true, top: true, species: true, mark: true, id: true });
 
 /** The Civil add-on's landscape library ids (`landscape-library.ts`). Stored in models: never renamed. */
@@ -250,6 +262,142 @@ function sizeValues(helper: string, pairs: readonly (readonly [string, Measure |
   const out: Record<string, number> = {};
   for (const [param, value, label] of pairs) if (value !== undefined) out[param] = lengthMm(value, `${helper} ${label}`);
   return out;
+}
+
+export interface CivilClearVisionFinding {
+  readonly id: string;
+  readonly kind: string;
+  readonly mark: string | null;
+  /** `intrudes`: its modeled body is in the band inside the triangle. `may_intrude`: a plant's stored size is. */
+  readonly status: "intrudes" | "may_intrude";
+  readonly from: "body" | "plant_size" | "ground";
+  /** The lowest and highest of it found in the band, mm above the ground there. */
+  readonly inBandMm: { readonly bottom: number; readonly top: number };
+  /** True when it also stands partly outside the triangle. */
+  readonly crossesEdge: boolean;
+  /** A place inside the triangle where it is in the band, or the nearest one looked at. */
+  readonly at: { readonly xMm: number; readonly yMm: number };
+  /** A phase in the model takes it out. */
+  readonly demolished: boolean;
+}
+
+export type CivilClearVisionGap =
+  /** Its height isn't modeled or stored. */
+  | "no_height"
+  /** A plant tall enough to reach the band with no stored mature spread. */
+  | "no_spread"
+  /** One element stands for several plants tall enough to reach the band, and where each stands isn't known. */
+  | "several_plants"
+  /** The surface doesn't cover all of the ground under it. */
+  | "no_ground";
+
+export interface CivilClearVisionReview {
+  /** `clear` only when nothing was found in the band and nothing over the triangle was left undecided. */
+  readonly status: "clear" | "intrusions" | "unresolved";
+  readonly basis: string;
+  readonly triangleMm: readonly { readonly xMm: number; readonly yMm: number }[];
+  readonly bandMm: { readonly bottom: number; readonly top: number };
+  readonly findings: readonly CivilClearVisionFinding[];
+  readonly unassessed: readonly { readonly id: string; readonly kind: string; readonly mark: string | null; readonly reason: CivilClearVisionGap }[];
+  /** Elements whose body couldn't be read, wherever they stand. */
+  readonly unread: readonly string[];
+  /** Standard trees and shrubs standing outside the triangle with no stored spread, so whether they reach in isn't known. They don't change the status. */
+  readonly outsideNoSpread: readonly string[];
+  readonly ignored: readonly string[];
+}
+
+export interface CivilClearVisionSpec {
+  /** The corner the triangle is measured from. */
+  readonly corner: PlanPoint;
+  /** The far ends of its two legs. */
+  readonly ends: readonly [PlanPoint, PlanPoint];
+  /** Heights above the ground that must stay clear. */
+  readonly band: { readonly bottom: Measure; readonly top: Measure };
+  /** What heights are measured from: a grading surface's id, or one elevation above project zero. */
+  readonly above: { readonly surface: string } | { readonly elevation: Measure };
+  /** Where the triangle and the band come from: the ordinance section, the standard drawing, the engineer's note. */
+  readonly basis: string;
+  /** Element ids to leave out. They are listed in the result. */
+  readonly ignore?: readonly string[];
+}
+
+export type CivilPlantSpreadGap =
+  /** No "Mature spread" value. */
+  | "no_spread"
+  /** The value isn't a length greater than zero. */
+  | "bad_spread"
+  /** One element stands for several plants, so where each one stands isn't known. */
+  | "several_plants"
+  /** A clipped hedge is a run, not a circle. */
+  | "not_round"
+  /** Its phase takes it out. */
+  | "demolished";
+
+export interface CivilPlantSpreadPair {
+  readonly a: string;
+  readonly b: string;
+  readonly centresMm: number;
+  /** The two radii added. */
+  readonly radiiMm: number;
+  /** How far the spreads run into each other along the line between centres. Zero or slightly either side when touching. */
+  readonly overlapMm: number;
+}
+
+export interface CivilPlantBoundaryCrossing {
+  readonly plantId: string;
+  readonly parcelId: string;
+  /** False when the plant stands outside the parcel and its spread reaches in. */
+  readonly standsInside: boolean;
+  readonly radiusMm: number;
+  /** From the plant's centre to the nearest point of the parcel line. */
+  readonly toBoundaryMm: number;
+  /** How far the spread reaches past the line. */
+  readonly beyondMm: number;
+  /** The parcel's sides it crosses, counted from 1 at the outline's first corner. */
+  readonly sides: readonly number[];
+}
+
+export interface CivilPlantSpreadReview {
+  /** Plants looked at, assessed or not. */
+  readonly plants: number;
+  readonly assessed: readonly { readonly plantId: string; readonly mark: string | null; readonly spreadMm: number }[];
+  readonly unassessed: readonly { readonly plantId: string; readonly mark: string | null; readonly reason: CivilPlantSpreadGap }[];
+  /** Pairs on one level whose spreads overlap by more than `touchMm`, widest overlap first. */
+  readonly overlaps: readonly CivilPlantSpreadPair[];
+  readonly touching: readonly CivilPlantSpreadPair[];
+  /** `no_parcel`: the model has no parcel outline, so no crossing could be looked for. */
+  readonly boundary: { readonly status: "checked" | "no_parcel"; readonly parcelIds: readonly string[]; readonly crossings: readonly CivilPlantBoundaryCrossing[] };
+  readonly touchMm: number;
+}
+
+export interface CivilPlantSpreadSpec {
+  /** Only these plants. Default: every plant. */
+  readonly plantIds?: readonly string[];
+  /** Only these parcels. Default: every parcel with an outline. */
+  readonly parcelIds?: readonly string[];
+}
+
+const PLANT_SPECIES: readonly CivilPlantSpecies[] = ["royal_palm", "sabal_palm", "foxtail_palm", "date_palm", "clipped_hedge", "ornamental_grass", "tropical_shrub"];
+
+/** The plant's type id, or a refusal of an option it doesn't take. */
+function plantDefinition(helper: string, spec: Omit<CivilPlantSpec, "at">) {
+  assertKnownOptions(spec, PLANT_OPTIONS, helper);
+  const type = siteType(helper, "species", spec.species, PLANT_SPECIES);
+  const palm = spec.species.endsWith("_palm");
+  const notTaken: readonly Exclude<keyof CivilPlantSpec, "at">[] = palm ? ["plantHeight", "length", "width"] : spec.species === "clipped_hedge" ? ["trunkHeight", "frondLength"] : ["trunkHeight", "frondLength", "length", "width"];
+  const wrong = notTaken.filter((k) => spec[k] !== undefined);
+  if (wrong.length > 0) throw new ScriptRunError(`${helper}: a ${spec.species.replace(/_/g, " ")} doesn't take ${wrong.join(" or ")}. Palms take trunkHeight and frondLength; shrubs take plantHeight; the hedge also takes length and width.`);
+  const values = sizeValues(helper, [
+    ["trunk_height", spec.trunkHeight, "trunkHeight"], ["frond_length", spec.frondLength, "frondLength"],
+    ["plant_height", spec.plantHeight, "plantHeight"], ["length", spec.length, "length"], ["width", spec.width, "width"],
+  ]);
+  if (Object.values(values).some((n) => !Number.isFinite(n) || n <= 0)) throw new ScriptRunError(`${helper}: plant dimensions must be positive.`);
+  return { type, values };
+}
+
+function placePlant(ctx: ScriptContext, helper: string, spec: CivilPlantSpec, height?: Measure): PlacedPart {
+  const { type, values } = plantDefinition(helper, spec);
+  return placeSitePart(ctx, type, { ...spec, ...(height ? { height } : {}) }, values);
 }
 
 export interface CivilLandscapeSpec {
@@ -304,7 +452,8 @@ export interface CivilSiteComplianceSpec {
 export interface CivilImportLandXmlSpec {
   readonly landXml: string;
   readonly level?: string;
-  readonly roles?: Readonly<Record<string, "existing" | "proposed" | "unassigned">>;
+  /** A surface's role by its name. Leave one out and its role is read from its name. */
+  readonly roles?: Readonly<Record<string, "existing" | "proposed">>;
 }
 
 export interface CivilFeatureLineVertexSpec {
@@ -383,11 +532,47 @@ export interface CivilSpotElevationSpec {
   readonly level?: string;
 }
 
+export interface CivilBucketReplay {
+  readonly surfaceId: string;
+  /** Length unit for all returned coordinates. Face corners index points from zero. */
+  readonly linearUnit: string;
+  readonly points: readonly { readonly id: string; readonly easting: number; readonly northing: number; readonly elevation: number }[];
+  readonly faces: readonly { readonly a: number; readonly b: number; readonly c: number }[];
+}
+export interface CivilBucketCutSpec {
+  /** A grading surface with the role `proposed`. */
+  readonly surfaceId: string;
+  /** Centre of the bite. */
+  readonly at: PlanPoint;
+  /** Along model x. */
+  readonly width: Measure | number;
+  /** Along model y. */
+  readonly length: Measure | number;
+  /** At the centre, tapering to zero at the rim. */
+  readonly depth: Measure | number;
+  /** Your name for this work. Haul totals are grouped by it. */
+  readonly label: string;
+  /** Leave it out only while New construction is the active phase. */
+  readonly phaseId?: string;
+  /** Your site's figures. None are assumed. */
+  readonly haul: {
+    /** Loose volume per in-place volume, 1 to 2. */
+    readonly swellLow: number;
+    readonly swellHigh: number;
+    /** Density in place. */
+    readonly bankKgPerM3: number;
+    /** What one truck carries, by weight and by volume. */
+    readonly payloadKg: number;
+    readonly bodyM3: number;
+  };
+}
+
 export interface CivilBuildGradingSurfaceSpec {
   readonly id?: string;
   readonly name: string;
   readonly role?: "existing" | "proposed" | "unassigned";
   readonly linearUnit?: "ft" | "m" | "mm" | "in";
+  /** Omit to use all grading lines (read civil.feature_line), or pass [] for none. */
   readonly featureLineIds?: readonly string[];
   readonly spotPoints?: readonly CivilGradingSpotSpec[];
   /** Spot elevations placed with `civil.spotElevation`; each becomes a TIN vertex. */
@@ -476,6 +661,16 @@ export interface CivilInletCapacitySpec {
   readonly head?: Measure | number;
 }
 
+export interface CivilDesignStormSpec {
+  readonly durationMin: number;
+  /** Block length in whole minutes. Default 5. */
+  readonly stepMin?: number;
+  /** Reads the pack's synthetic rainfall table. Give this or `depths`. */
+  readonly returnPeriodYr?: number;
+  /** Published depths for one return period, such as NOAA Atlas 14 at the site. A plain number is inches. */
+  readonly depths?: readonly { readonly durationMin: number; readonly depth: Measure | number }[];
+}
+
 export interface CivilDetentionRoutingSpec {
   readonly area: Measure | number;
   readonly rainfallIn: number;
@@ -517,14 +712,12 @@ export interface CivilUtilityDemandUseSpec {
   readonly useType:
     | "office"
     | "warehouse"
+    | "industrial_flex"
     | "retail"
     | "restaurant"
     | "assembly"
-    | "school"
-    | "hotel"
-    | "medical"
     | "residential"
-    | "industrial";
+    | "medical";
   readonly areaFt2: number;
   readonly occupancyCount?: number;
   readonly rateGpdPerUnit?: number;
@@ -567,6 +760,13 @@ export interface CivilSanitaryHydraulicsSpec {
   readonly pipeRole?: "main" | "lateral";
 }
 
+export interface CivilSiteDiagnosticsSpec {
+  readonly surfaceId?: string;
+  readonly minCoverFt?: number;
+  readonly minVerticalClearanceIn?: number;
+  readonly minHorizontalClearanceFt?: number;
+}
+
 export interface CivilSiteUtilitiesSpec {
   readonly surfaceId?: string;
   readonly waterCover?: Measure | number;
@@ -575,6 +775,31 @@ export interface CivilSiteUtilitiesSpec {
   readonly dryCover?: Measure | number;
   readonly minHorizontalSep?: Measure | number;
   readonly minVerticalSep?: Measure | number;
+}
+
+export interface CivilStormLayoutSpec {
+  readonly name: string;
+  readonly level?: string;
+  readonly idPrefix?: string;
+  readonly structures: readonly {
+    readonly name: string;
+    readonly kind: "catchBasin" | "manhole" | "tee" | "chamber" | "outfall";
+    readonly x: Measure | number;
+    readonly y: Measure | number;
+    readonly rim: Measure | number;
+    readonly width: Measure | number;
+    readonly length?: Measure | number;
+    readonly sump?: Measure | number;
+    readonly orificeDiameter?: Measure | number;
+  }[];
+  readonly pipes: readonly {
+    readonly name: string;
+    readonly from: string;
+    readonly to: string;
+    readonly diameter: Measure | number;
+    readonly startInvert: Measure | number;
+    readonly endInvert: Measure | number;
+  }[];
 }
 
 export interface CivilImportLandXmlPipeNetworksSpec {
@@ -602,7 +827,11 @@ export interface CivilSitePlanGraphicsSpec {
    * `"photometrics"` (halftoned civil context), or `"off"`. Absent: keeps the view's current mode.
    */
   readonly mode?: CivilSitePlanMode;
-  /** Mask the building interior with a white fill and bold footprint, titled with the selected finished floor when given. Default true. */
+  /**
+   * Mask the building interior with a white fill and bold footprint, titled with the selected finished floor when given. Default true.
+   * On a site plan the title prints the gross floor area, as `civil.site_statistics` counts it: the floors in use, not a roof
+   * deck over them or a pad at a door. A slab with a room, a space or a storey of wall on it is always a floor.
+   */
   readonly maskBuildingInterior?: boolean;
   /** Draw parcel boundary bearing/distance labels (`L1..Ln`) on the plan (site_plan). Default true. */
   readonly showMetesAndBounds?: boolean;
@@ -610,6 +839,8 @@ export interface CivilSitePlanGraphicsSpec {
   readonly showParkingStriping?: boolean;
   /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
+  /** Grading plan: draw the live ponding result for this proposed surface; null clears it. */
+  readonly pondingSurfaceId?: string | null;
   /** E&SC: show only this construction stage's BMPs (`construction_stage` id). */
   readonly escStageId?: string;
   /** Draw the compact legend (and, on grading, the elevation datum note). Default true. */
@@ -621,9 +852,22 @@ export interface CivilSitePlanGraphicsSpec {
   readonly elevations?: "datum" | "project";
   /** Flat slab whose top is the finished floor. Omit to keep the current selection or pass null to clear it. */
   readonly finishedFloorSlabId?: string | null;
+  /** Draw zone fills and shading. Default true. */
+  readonly showFills?: boolean;
+  /** Draw zone outlines, the parcel boundary included. Default true. */
+  readonly showOutlines?: boolean;
+  /** Draw zone hatching (easements, planting beds, stockpiles). Default true. */
+  readonly showHatching?: boolean;
+  /** Draw the overlay's zone labels and bearings. Default true. */
+  readonly showZoneLabels?: boolean;
+  /**
+   * One zone's own colour (`#rrggbb`) and outline pen, by zone id. Beats the view's category colour and pen for
+   * its class. Replaces the view's whole map; `{}` clears it.
+   */
+  readonly zoneStyles?: Readonly<Record<string, { readonly colour?: string; readonly weight?: "thin" | "medium" | "wide" | "heavy" }>>;
 }
 
-const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "escStageId", "showLegend", "elevations", "finishedFloorSlabId"] as const;
+const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "pondingSurfaceId", "escStageId", "showLegend", "elevations", "finishedFloorSlabId", "showFills", "showOutlines", "showHatching", "showZoneLabels", "zoneStyles"] as const;
 
 /** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
 export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
@@ -662,6 +906,289 @@ export interface CivilSiteConstraintsReport {
   readonly sha256: string;
 }
 
+/** Where a stated control comes from. Only `verified: true` counts as checked against the code; anything else leaves the study `not_checked`. */
+export interface CivilYieldSource {
+  readonly source: string;
+  readonly verified?: boolean;
+}
+
+/** A stated control: its value, or `none: true` when the code has no such control. Both carry their source. */
+export type CivilYieldControl<T> = (CivilYieldSource & { readonly value: T }) | (CivilYieldSource & { readonly none: true });
+
+export interface CivilYieldStudySpec {
+  /** "imperial" (sf, ft) or "metric" (m², m) for the worked steps. Figures come back as measures either way. */
+  readonly display: "imperial" | "metric";
+  /** The zoning controls, each with its source. Each one is needed: a missing one gives `not_checked` naming it. */
+  readonly controls?: {
+    readonly maxHeight?: CivilYieldSource & { readonly value: Measure };
+    /** A FAR value, `{ none: true }`, or `{ fromParcel: true }` to use the FAR stored on the parcel by `civil.setZoningRequirements`. */
+    readonly maxFar?: CivilYieldControl<number> | (Partial<CivilYieldSource> & { readonly fromParcel: true });
+    /** Lot coverage limit in percent of the parcel area. */
+    readonly maxCoveragePct?: CivilYieldControl<number>;
+  };
+  /** Floor-to-floor heights: the ground storey and the typical storeys above it. */
+  readonly floorToFloor?: { readonly ground?: Measure; readonly typical?: Measure };
+  /** Net-to-gross efficiency, more than 0 and at most 1. */
+  readonly efficiency?: number;
+  /** Average unit size (an area measure). */
+  readonly unitSize?: Measure;
+  /** Parking stalls per unit. Optional: without it stalls are not worked (null), never zero. */
+  readonly parkingPerUnit?: number;
+  /** The setback zone to use as the buildable footprint, when the parcel holds more than one or the script doesn't read every zone. */
+  readonly buildableZone?: string;
+  /** Where the floor-to-floor, efficiency, unit size and parking assumptions come from, shown on each step. */
+  readonly basis?: string;
+}
+
+export type CivilYieldBindingControl = "far" | "height" | "coverage" | "setbacks";
+
+export interface CivilYieldStudy {
+  readonly schema: "civil-site-yield/1";
+  readonly parcelId: string;
+  readonly parcelName: string | null;
+  readonly buildableZoneId: string | null;
+  /** `computed`: all inputs given and every control verified. `not_checked`: an input is missing (no figures) or a control is unverified (figures shown). `blocked`: no parcel or buildable footprint in the model. */
+  readonly state: "computed" | "not_checked" | "blocked";
+  readonly reasons: readonly string[];
+  readonly missing: readonly string[];
+  readonly unverified: readonly string[];
+  readonly display: "imperial" | "metric";
+  readonly storeys: number | null;
+  readonly parcelArea: Measure | null;
+  readonly buildableFootprint: Measure | null;
+  readonly footprintPerStorey: Measure | null;
+  readonly envelopeGross: Measure | null;
+  readonly farCap: Measure | null;
+  readonly grossArea: Measure | null;
+  readonly netArea: Measure | null;
+  readonly units: number | null;
+  readonly stalls: number | null;
+  readonly binding: readonly CivilYieldBindingControl[] | null;
+  readonly bindingMessage: string | null;
+  readonly controls: readonly { readonly control: "height" | "far" | "coverage"; readonly label: string; readonly value: string; readonly source: string; readonly verified: boolean }[];
+  readonly steps: readonly { readonly label: string; readonly value: string; readonly source: string }[];
+}
+
+interface SiteYieldReadResult extends Omit<CivilYieldStudy, "parcelArea" | "buildableFootprint" | "footprintPerStorey" | "envelopeGross" | "farCap" | "grossArea" | "netArea"> {
+  readonly parcelAreaMm2: number | null;
+  readonly buildableFootprintMm2: number | null;
+  readonly footprintPerStoreyMm2: number | null;
+  readonly envelopeGrossMm2: number | null;
+  readonly farCapMm2: number | null;
+  readonly grossAreaMm2: number | null;
+  readonly netAreaMm2: number | null;
+}
+
+/** Where a street extract came from. All three are printed with the streets. */
+export interface CivilStreetSource {
+  /** The credit the source asks for. OpenStreetMap: "© OpenStreetMap contributors". */
+  readonly attribution: string;
+  /** Its license. OpenStreetMap: "ODbL 1.0". */
+  readonly license: string;
+  /** The day the data was exported, YYYY-MM-DD. */
+  readonly extractedOn: string;
+}
+
+export interface CivilStreetReferenceSpec {
+  readonly id: string;
+  readonly name: string;
+  /** An OpenStreetMap export as GeoJSON: its text, or the parsed object. Nothing is downloaded. */
+  readonly geoJson: string | object;
+  readonly source: CivilStreetSource;
+  /** Streets are cut to a circle this far around the site's base point. At most 2 km. */
+  readonly radius: Measure;
+  /** Only these `highway` values, such as "primary" or "residential". Leave out for every built one. */
+  readonly roadClasses?: readonly string[];
+  readonly level?: string;
+  /** Put this extract in place of the one with the same id. */
+  readonly replace?: boolean;
+}
+
+export interface CivilReferenceStreet {
+  /** The way in the source, such as "way/123". */
+  readonly sourceId: string;
+  /** Null when the source gives no name. */
+  readonly name: string | null;
+  /** The `highway` value in the source. */
+  readonly roadClass: string;
+  readonly length: Measure;
+  /** The parts inside the circle, as plan points. No elevations: the source has none for this site. */
+  readonly paths: readonly (readonly PlanPoint[])[];
+}
+
+export interface CivilStreetReference {
+  readonly id: string;
+  readonly name: string;
+  readonly source: CivilStreetSource;
+  readonly radius: Measure;
+  /** "site_changed": the site's location, true north or base point has changed since. Import the streets again. */
+  readonly status: "current" | "site_changed";
+  /** Always false. A street reference is someone else's map. */
+  readonly surveyed: false;
+  readonly placedWith: { readonly latitudeDeg: number; readonly longitudeDeg: number; readonly trueNorthDeg: number; readonly basePoint: PlanPoint };
+  /** The most the flat map can shift a point inside the circle. The source's own error is not known. */
+  readonly flatMapError: Measure;
+  readonly streets: readonly CivilReferenceStreet[];
+  /** What in the file was not placed, by reason. */
+  readonly leftOut: { readonly outside: number; readonly notBuilt: number; readonly otherClass: number; readonly noId: number; readonly unreadable: number };
+}
+
+interface StreetReferenceReadRow {
+  readonly id: string; readonly name: string; readonly source: CivilStreetSource; readonly radiusMm: number;
+  readonly status: "current" | "site_changed"; readonly flatMapErrorMm: number; readonly leftOut: CivilStreetReference["leftOut"];
+  readonly placedWith: { readonly latitudeDeg: number; readonly longitudeDeg: number; readonly trueNorthDeg: number; readonly basePointMm: { readonly x: number; readonly y: number } };
+  readonly streets: readonly { readonly sourceId: string; readonly name?: string; readonly roadClass: string; readonly paths: readonly (readonly { readonly x: number; readonly y: number }[])[] }[];
+}
+
+const STREET_REFERENCE_OPTIONS = knownOptionKeys<CivilStreetReferenceSpec>({
+  id: true, name: true, geoJson: true, source: true, radius: true, roadClasses: true, level: true, replace: true,
+});
+const STREET_REFERENCE_BLOCK_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof civil.placeStreetReference>[4]>>({ id: true, title: true, textSize: true });
+
+/** Which feature lines to read: omit for every feature line in the model, or pass [] for none. */
+export interface CivilFeatureLineExchangeSpec {
+  readonly featureLineIds?: readonly string[];
+}
+
+/** One feature line as an IFC file states it. Points are in project coordinates, z above project zero. */
+export type CivilFeatureLineExchangeLine =
+  | {
+    readonly id: string; readonly name: string; readonly role: string; readonly closed: boolean;
+    /** True: the file writes it as a 3D polyline (IfcPolyline, Axis / Curve3D), placed in its storey. */
+    readonly curve: true;
+    /** The curve's points in order, a closed line ending on its first point, repeated points left out. */
+    readonly points: readonly { readonly x: Measure; readonly y: Measure; readonly z: Measure }[];
+    readonly length: Measure; readonly low: Measure; readonly high: Measure;
+  }
+  | {
+    readonly id: string; readonly name: string | null; readonly role: string | null; readonly closed: boolean | null;
+    /** False for an omitted selection or a live feature line written without geometry. See reason. */
+    readonly curve: false;
+    readonly reason: string;
+  };
+
+export interface CivilFeatureLineExchange {
+  readonly lines: readonly CivilFeatureLineExchangeLine[];
+  readonly curves: number;
+  /** Live feature lines exported without curve geometry. */
+  readonly withoutCurve: number;
+  /** Distinct requested IDs that do not identify a live feature line. */
+  readonly notWritten: number;
+}
+
+interface FeatureLineExchangeReadRow {
+  readonly id: string; readonly name: string | null; readonly role: string | null; readonly closed: boolean | null; readonly curve: boolean;
+  readonly reason?: string; readonly pointsMm?: readonly { readonly x: number; readonly y: number; readonly z: number }[];
+  readonly lengthMm?: number; readonly lowMm?: number; readonly highMm?: number;
+}
+
+const FEATURE_LINE_EXCHANGE_OPTIONS = knownOptionKeys<CivilFeatureLineExchangeSpec>({ featureLineIds: true });
+const FEATURE_LINE_EXCHANGE_BLOCK_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof civil.placeFeatureLineExchange>[3]>>({ featureLineIds: true, id: true, title: true, textSize: true });
+
+function featureLineIdsIn(ids: unknown, fn: string): readonly string[] | undefined {
+  if (ids === undefined) return undefined;
+  const invalid = () => new ScriptRunError(`${fn}: featureLineIds must be a list of feature line ids, or [] for none.`);
+  if (!Array.isArray(ids)) throw invalid();
+  const normalized: string[] = [];
+  for (const id of ids) {
+    if (typeof id !== "string" || id.trim() === "") throw invalid();
+    normalized.push(id.trim());
+  }
+  return normalized;
+}
+
+const YIELD_BLOCK_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof civil.placeYieldStudy>[5]>>({ id: true, title: true, textSize: true });
+const YIELD_CONTROLS = knownOptionKeys<NonNullable<CivilYieldStudySpec["controls"]>>({ maxHeight: true, maxFar: true, maxCoveragePct: true });
+const YIELD_FLOORS = knownOptionKeys<NonNullable<CivilYieldStudySpec["floorToFloor"]>>({ ground: true, typical: true });
+const YIELD_OPTIONS = knownOptionKeys<CivilYieldStudySpec>({ display: true, controls: true, floorToFloor: true, efficiency: true, unitSize: true, parkingPerUnit: true, buildableZone: true, basis: true });
+
+function yieldLength(value: Measure, what: string, fn = "civil.yieldStudy"): number {
+  if (value?.kind !== "length") throw new ScriptRunError(`${fn}: ${what} must be a length measure such as units.ft(10.5).`);
+  return measureIn(value, "mm");
+}
+
+function yieldArea(mm2: number | null): Measure | null {
+  return mm2 === null ? null : measure("area", mm2, "mm2");
+}
+
+/** The `civil.site_yield_study` read's input, as `civil.yieldStudy` sends it and a yield sheet stores it (lengths in mm, areas in mm²). */
+interface YieldReadInput {
+  readonly parcelId: string;
+  readonly display: "imperial" | "metric";
+  readonly buildableZoneId?: string;
+  readonly basis?: string;
+  readonly controls: {
+    readonly maxHeightMm?: CivilYieldSource & { readonly value: number };
+    readonly maxFar?: NonNullable<CivilYieldStudySpec["controls"]>["maxFar"];
+    readonly maxCoveragePct?: CivilYieldControl<number>;
+  };
+  readonly floorToFloor: { readonly groundMm?: number; readonly typicalMm?: number };
+  readonly efficiency?: number;
+  readonly unitSizeMm2?: number;
+  readonly parkingPerUnit?: number;
+}
+
+function yieldReadInput(parcelId: string, spec: CivilYieldStudySpec, fn: string): YieldReadInput {
+  assertKnownOptions(spec, YIELD_OPTIONS, fn);
+  const c = spec.controls;
+  if (c) assertKnownOptions(c, YIELD_CONTROLS, `${fn} controls`);
+  if (spec.floorToFloor) assertKnownOptions(spec.floorToFloor, YIELD_FLOORS, `${fn} floorToFloor`);
+  const height = c?.maxHeight;
+  const length = (value: Measure, what: string) => yieldLength(value, what, fn);
+  const unitSize = spec.unitSize;
+  if (unitSize !== undefined && unitSize?.kind !== "area") throw new ScriptRunError(`${fn}: unitSize must be an area measure such as units.of("area", 850, "ft2").`);
+  return {
+    parcelId,
+    display: spec.display,
+    ...(spec.buildableZone !== undefined ? { buildableZoneId: spec.buildableZone } : {}),
+    ...(spec.basis !== undefined ? { basis: spec.basis } : {}),
+    controls: {
+      ...(height !== undefined ? { maxHeightMm: { ...height, value: length(height.value, "controls.maxHeight.value") } } : {}),
+      ...(c?.maxFar !== undefined ? { maxFar: c.maxFar } : {}),
+      ...(c?.maxCoveragePct !== undefined ? { maxCoveragePct: c.maxCoveragePct } : {}),
+    },
+    floorToFloor: {
+      ...(spec.floorToFloor?.ground !== undefined ? { groundMm: length(spec.floorToFloor.ground, "floorToFloor.ground") } : {}),
+      ...(spec.floorToFloor?.typical !== undefined ? { typicalMm: length(spec.floorToFloor.typical, "floorToFloor.typical") } : {}),
+    },
+    ...(spec.efficiency !== undefined ? { efficiency: spec.efficiency } : {}),
+    ...(unitSize !== undefined ? { unitSizeMm2: measureIn(unitSize, "mm2") } : {}),
+    ...(spec.parkingPerUnit !== undefined ? { parkingPerUnit: spec.parkingPerUnit } : {}),
+  };
+}
+
+/**
+ * The flat block options a live yield sheet (`civil.site_yield_study` calculation block) stores for a read input.
+ * Block options are flat strings, numbers and booleans; the civil add-on reads them back into the same input.
+ */
+function yieldSheetOptions(input: YieldReadInput): Record<string, string | number | boolean> {
+  const o: Record<string, string | number | boolean> = { display: input.display };
+  if (input.buildableZoneId !== undefined) o.buildableZoneId = input.buildableZoneId;
+  if (input.basis !== undefined) o.basis = input.basis;
+  const { maxHeightMm, maxFar, maxCoveragePct } = input.controls;
+  if (maxHeightMm) {
+    o.maxHeightMm = maxHeightMm.value;
+    o.maxHeightSource = maxHeightMm.source;
+    if (maxHeightMm.verified !== undefined) o.maxHeightVerified = maxHeightMm.verified;
+  }
+  if (maxFar) {
+    o.maxFar = "fromParcel" in maxFar ? "parcel" : "none" in maxFar ? "none" : maxFar.value;
+    if (maxFar.source !== undefined) o.maxFarSource = maxFar.source;
+    if (maxFar.verified !== undefined) o.maxFarVerified = maxFar.verified;
+  }
+  if (maxCoveragePct) {
+    o.maxCoveragePct = "none" in maxCoveragePct ? "none" : maxCoveragePct.value;
+    o.maxCoverageSource = maxCoveragePct.source;
+    if (maxCoveragePct.verified !== undefined) o.maxCoverageVerified = maxCoveragePct.verified;
+  }
+  if (input.floorToFloor.groundMm !== undefined) o.groundMm = input.floorToFloor.groundMm;
+  if (input.floorToFloor.typicalMm !== undefined) o.typicalMm = input.floorToFloor.typicalMm;
+  if (input.efficiency !== undefined) o.efficiency = input.efficiency;
+  if (input.unitSizeMm2 !== undefined) o.unitSizeMm2 = input.unitSizeMm2;
+  if (input.parkingPerUnit !== undefined) o.parkingPerUnit = input.parkingPerUnit;
+  return o;
+}
+
 function evidenceLength(value: Measure, what: string): number {
   if (value?.kind !== "length") throw new ScriptRunError(what + " must be a length measure.");
   return measureIn(value, "mm");
@@ -684,6 +1211,43 @@ function siteConstraintIn(rule: CivilSiteConstraint) {
 }
 
 export const civil = {
+  /**
+   * Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with
+   * `site_safety.zone` (restricted, hazard, muster, level_boundary), with its outlines, its floor range from its levels,
+   * its time window and where it is in the saved survey system. Write them with
+   * `documents.exportModel(ctx, { format: "site-zones-geojson", zones })`.
+   */
+  safetyZones(ctx: ScriptContext, spec: SafetyZonesSpec = {}): SafetyZoneSet {
+    return safetyZones(ctx, spec);
+  },
+  /** Mark zones, spaces or slabs as site safety zones, with an optional time window. A different kind or window already stored is refused unless `replace: true`. */
+  markSafetyZone(ctx: ScriptContext, spec: MarkSafetyZoneSpec): readonly string[] {
+    return markSafetyZone(ctx, spec);
+  },
+  /** Lay out straight RCP reaches at surveyed coordinates. Elevations use the model datum, bare lengths are mm. */
+  layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec): void {
+    assertKnownOptions(spec, STORM_LAYOUT_OPTIONS, "civil.layoutStorm");
+    for (const s of spec.structures) assertKnownOptions(s, STORM_STRUCTURE_OPTIONS, "civil.layoutStorm structure");
+    for (const p of spec.pipes) assertKnownOptions(p, STORM_PIPE_OPTIONS, "civil.layoutStorm pipe");
+    ctx.edit({
+      type: "civil.layout_storm",
+      name: spec.name,
+      ...(spec.level !== undefined ? { levelId: levelOf(ctx, spec.level) } : {}),
+      ...(spec.idPrefix !== undefined ? { idPrefix: spec.idPrefix } : {}),
+      structures: spec.structures.map(s => ({
+        name: s.name, kind: s.kind, x: lengthMm(s.x, "Easting"), y: lengthMm(s.y, "Northing"),
+        width: lengthMm(s.width, "Structure width"), rim: lengthMm(s.rim, "Rim elevation"),
+        ...(s.length !== undefined ? { length: lengthMm(s.length, "Structure length") } : {}),
+        ...(s.sump !== undefined ? { sump: lengthMm(s.sump, "Sump elevation") } : {}),
+        ...(s.orificeDiameter !== undefined ? { orificeDiameter: lengthMm(s.orificeDiameter, "Orifice diameter") } : {}),
+      })),
+      pipes: spec.pipes.map(p => ({
+        name: p.name, from: p.from, to: p.to, diameter: lengthMm(p.diameter, "Pipe diameter"),
+        startInvert: lengthMm(p.startInvert, "Upstream invert"), endInvert: lengthMm(p.endInvert, "Downstream invert"),
+      })),
+    } as PackCommand);
+  },
+
   /** Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements. */
   importLandXml(ctx: ScriptContext, spec: CivilImportLandXmlSpec): void {
     const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
@@ -692,7 +1256,7 @@ export const civil = {
       landXml: spec.landXml,
       ...(levelId !== undefined ? { levelId } : {}),
       ...(spec.roles !== undefined ? { roles: spec.roles } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Authors a 3D grading feature line (`civil.feature_line`) with elevation, grade-from-previous, or surface-relative vertices; returns its element id. */
@@ -723,7 +1287,7 @@ export const civil = {
       ...(spec.targetSurfaceId !== undefined ? { targetSurfaceId: spec.targetSurfaceId } : {}),
       ...(spec.stageId !== undefined ? { stageId: spec.stageId } : {}),
       ...(levelId !== undefined ? { levelId } : {}),
-    } as unknown as Command);
+    });
     return id;
   },
 
@@ -741,8 +1305,34 @@ export const civil = {
       basis: spec.basis,
       ...(spec.label !== undefined ? { label: spec.label } : {}),
       ...(levelId !== undefined ? { levelId } : {}),
-    } as unknown as Command);
+    });
     return id;
+  },
+
+  /** Rebuild the terrain from an uncut snapshot and the saved cuts on its current grading surface. */
+  replayBucketCuts(ctx: ScriptContext, original: object): CivilBucketReplay {
+    return ctx.read<CivilBucketReplay>("civil.replay_bucket_cuts", original);
+  },
+
+  /** Cuts one bucket bite out of a proposed grading surface (`civil.bucket_cut`). Refused over missing ground, a pipe, a pipe fitting or a part that takes a pipe. */
+  bucketCut(ctx: ScriptContext, spec: CivilBucketCutSpec): void {
+    assertKnownOptions(spec, BUCKET_CUT_OPTIONS, "civil.bucketCut");
+    if (spec.at) assertKnownOptions(spec.at, BUCKET_POINT_OPTIONS, "civil.bucketCut at");
+    if (spec.haul) assertKnownOptions(spec.haul, BUCKET_HAUL_OPTIONS, "civil.bucketCut haul");
+    const slice = sliceOf(ctx);
+    if (slice?.areaOnly) throw new ScriptReadError("civil.bucketCut stops at pipes, and only one level or zone was read. Run the script again without a level or zone.");
+    const unread = slice ? ["run_segment", "run_fitting", "part"].filter((kind) => !sliceHoldsAll(slice, kind)) : [];
+    if (unread.length > 0) throw new ScriptReadError(`civil.bucketCut stops at pipes, and this script doesn't read them all. Add ${unread.map((kind) => `"${kind}"`).join(", ")} to reads.kinds.`);
+    const ground = onWorking(ctx, "civil.bucketCut", (model) => model.elements[spec.surfaceId]);
+    if (!ground) throw new ScriptRunError(`There's no grading surface ${spec.surfaceId} in what this script reads.`);
+    ctx.edit({
+      type: "civil.bucket_cut",
+      surfaceId: spec.surfaceId, expectedVersion: ground.version, label: spec.label,
+      ...(spec.phaseId !== undefined ? { phaseId: spec.phaseId } : {}),
+      eastMm: lengthMm(spec.at.x, "Bucket cut x"), northMm: lengthMm(spec.at.y, "Bucket cut y"),
+      widthMm: lengthMm(spec.width, "Bucket cut width"), lengthMm: lengthMm(spec.length, "Bucket cut length"), depthMm: lengthMm(spec.depth, "Bucket cut depth"),
+      haul: spec.haul,
+    });
   },
 
   /** Names the terrain expected at one face of a wall, between two plan points along it. */
@@ -754,7 +1344,7 @@ export const civil = {
       id, wallId: spec.wallId, wallSide: spec.wallSide, terrainId: spec.terrainId,
       from: point(spec.from, "Wall contact start"), to: point(spec.to, "Wall contact end"),
       ...(spec.gradeLineId !== undefined ? { gradeLineId: spec.gradeLineId } : {}),
-    } as unknown as Command);
+    });
     return id;
   },
 
@@ -763,8 +1353,15 @@ export const civil = {
     return ctx.read("civil.terrain_wall_findings", { id, toleranceMm: lengthMm(tolerance, "Wall contact tolerance") });
   },
 
-  /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. An existing-ground surface (`role: "existing"`) is created in the first phase. */
+  /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. An existing-ground surface (`role: "existing"`) is created in the first phase. What is built flush with a surface shows over it in 3D views and stills. */
   buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string {
+    // An implicit selection is repeated against the full model at apply.
+    // A partial read cannot promise that the preview saw the same breaklines.
+    const slice = sliceOf(ctx);
+    if (spec.featureLineIds === undefined && slice && !sliceHoldsAll(slice, "civil.feature_line")) {
+      if (slice.areaOnly) throw new ScriptRunError("To grade from all feature lines, run without a level or zone filter. Otherwise supply featureLineIds, or [] for none.");
+      throw new ScriptRunError('To grade from all feature lines, add "civil.feature_line" to reads.kinds. Otherwise supply featureLineIds, or [] for none.');
+    }
     const id = spec.id ?? slugId("gs", spec.name);
     const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
     const mapPoly = (pts: readonly { readonly x: Measure | number; readonly y: Measure | number }[], label: string) =>
@@ -793,8 +1390,33 @@ export const civil = {
       ...(spec.hideBoundaries !== undefined ? { hideBoundaries: spec.hideBoundaries.map((poly, i) => mapPoly(poly, `Hide boundary ${i + 1}`)) } : {}),
       ...(spec.compositeBaseSurfaceId !== undefined ? { compositeBaseSurfaceId: spec.compositeBaseSurfaceId } : {}),
       ...(levelId !== undefined ? { levelId } : {}),
-    } as unknown as Command);
+    });
     return id;
+  },
+
+  /**
+   * Runs cut and fill slopes out from a graded edge to a surface and says where each one lands, how far out, and which
+   * never land. `draw: true` also draws the daylight line. It changes no surface: build one from the edge and the
+   * daylight line with `buildGradingSurface`, then compare it with the ground with `earthwork`.
+   */
+  slopeTieIn(ctx: ScriptContext, spec: CivilSlopeTieInSpec): CivilSlopeTieIn {
+    assertKnownOptions(spec, SLOPE_TIE_IN_OPTIONS, "civil.slopeTieIn");
+    const found = ctx.read<SlopeTieIn>("civil.slope_tie_in", {
+      lineId: spec.line, surfaceId: spec.surface, side: spec.side, cutRun: spec.cutSlope, fillRun: spec.fillSlope,
+      maxDistanceMm: lengthMm(spec.maxDistance, "Maximum distance"), ...(spec.spacing !== undefined ? { everyMm: lengthMm(spec.spacing, "Spacing") } : {}),
+    });
+    const result = { ...found, createdIds: [] };
+    if (!spec.draw) return result;
+    const stop = found.problems.find((p) => p.problem === "slopes_cross" || p.problem === "line_out_of_date");
+    if (stop) throw new ScriptRunError(`civil.slopeTieIn: no daylight line was drawn. ${stop.message}`);
+    if (found.drawnIds.length > 0) return result;
+    if (found.runs.length === 0) throw new ScriptRunError("civil.slopeTieIn: no daylight line was drawn, because no two slopes next to each other land.");
+    const name = spec.name ?? `${found.lineName} daylight`;
+    const createdIds = found.runs.map((run, i) => civil.featureLine(ctx, {
+      id: ctx.id("daylight"), name: found.runs.length > 1 ? `${name} ${i + 1}` : name, role: "daylight", closed: run.closed, parentFeatureLineId: found.lineId, targetSurfaceId: found.surfaceId,
+      vertices: run.points.map((p) => ({ x: measure("length", p.x, "mm"), y: measure("length", p.y, "mm"), elevation: measure("length", p.z, "mm") })), ...(spec.level !== undefined ? { level: spec.level } : {}),
+    }));
+    return { ...result, createdIds };
   },
 
   /** Computes prismoidal cut/fill earthwork balance (`civil.earthwork_balance`) with optional topsoil strip, shrink/swell factors, subgrade strata, and phase/zone breakdowns. */
@@ -834,8 +1456,9 @@ export const civil = {
    * grading/ADA compliance findings (`civil.grading_diagnostics`). Request `elevations: "datum"` to read
    * spots in a tied vertical datum. Existing reads use project elevations.
    */
-  gradingDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string; readonly elevations?: "datum" | "project" } = {}): unknown {
+  gradingDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string; readonly elevations?: "datum" | "project"; readonly minPondingDepthMm?: number } = {}): unknown {
     if (options.elevations !== undefined && options.elevations !== "datum" && options.elevations !== "project") throw new ScriptRunError('civil.gradingDiagnostics: elevations must be "datum" or "project".');
+    if (options.minPondingDepthMm !== undefined && (!Number.isFinite(options.minPondingDepthMm) || options.minPondingDepthMm < 0)) throw new ScriptRunError("civil.gradingDiagnostics: minPondingDepthMm must be a finite non-negative number.");
     return ctx.read("civil.grading_diagnostics", options);
   },
 
@@ -911,6 +1534,26 @@ export const civil = {
     });
   },
 
+  /**
+   * Builds an alternating-block design storm from rainfall depths by duration (`civil.design_storm`), so every
+   * shorter duration inside it holds its published depth. `total_depth_in` is the rainfall for `civil.detentionRouting`.
+   */
+  designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult {
+    assertKnownOptions(spec, DESIGN_STORM_OPTIONS, "civil.designStorm");
+    for (const d of spec.depths ?? []) assertKnownOptions(d, STORM_DEPTH_OPTIONS, "civil.designStorm rainfall depth");
+    return ctx.calc({
+      calc: "civil.design_storm",
+      inputs: {
+        duration_min: spec.durationMin,
+        ...(spec.stepMin !== undefined ? { step_min: spec.stepMin } : {}),
+        ...(spec.returnPeriodYr !== undefined ? { return_period_yr: spec.returnPeriodYr } : {}),
+        ...(spec.depths !== undefined
+          ? { depths: spec.depths.map((d) => ({ duration_min: d.durationMin, depth_in: lengthIn(d.depth, `${d.durationMin}-minute rainfall depth`) })) }
+          : {}),
+      },
+    });
+  },
+
   /** Runs TR-55 CN runoff and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). */
   detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult {
     return ctx.calc({
@@ -933,8 +1576,10 @@ export const civil = {
   },
 
   /** Reads pipe cover depths and 3D utility crossing clearances (`civil.site_diagnostics`). */
-  siteDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string } = {}): unknown {
-    return ctx.read("civil.site_diagnostics", options);
+  siteDiagnostics(ctx: ScriptContext, options: CivilSiteDiagnosticsSpec = {}): unknown {
+    assertKnownOptions(options, SITE_DIAGNOSTICS_OPTIONS, "civil.siteDiagnostics");
+    const { surfaceId, minCoverFt, minVerticalClearanceIn, minHorizontalClearanceFt } = options;
+    return ctx.read("civil.site_diagnostics", { surfaceId, minCoverFt, minVerticalClearanceIn, minHorizontalClearanceFt });
   },
 
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
@@ -945,6 +1590,246 @@ export const civil = {
   /** Compare native evidence to exact supplied site criteria. A match is not engineering sign-off. */
   siteConstraints(ctx: ScriptContext, spec: CivilSiteConstraintsSpec): CivilSiteConstraintsReport {
     return ctx.read("civil.site_constraints", { ...spec, rules: spec.rules.map(siteConstraintIn) });
+  },
+
+  /**
+   * Draws a stationed centreline (`civil.alignment`): straights and tangent curves on a level, with a height profile.
+   * `civil.road` lays strips along it. Returns its id.
+   */
+  alignment(ctx: ScriptContext, spec: AlignmentSpec): string {
+    return drawAlignment(ctx, spec);
+  },
+
+  /**
+   * Lays a road along a centreline from a list of strips on each side. Each strip is an element with its own material
+   * and quantities, and its shape is worked out from the centreline each time. Returns the road's id.
+   */
+  road(ctx: ScriptContext, spec: RoadSpec): string {
+    return layRoad(ctx, spec);
+  },
+
+  /** A road's lengths, areas, volumes and cross-section heights, and what is missing or can't be drawn. Edits nothing. */
+  roadReport(ctx: ScriptContext, spec: RoadReportSpec): RoadReport {
+    return reportRoad(ctx, spec);
+  },
+
+  /** A road's cut and fill against a grading surface, at each station and in all, with its side slopes if you give them. Edits nothing. */
+  roadGround(ctx: ScriptContext, spec: RoadGroundSpec): RoadGroundReport {
+    return compareRoadWithGround(ctx, spec);
+  },
+
+  /**
+   * Makes a proposed grading surface from a road: the underside of its layers, or its finished top, with side slopes out
+   * to the ground. It remembers its road and ground, and a model check says when it no longer fits them. Returns its id.
+   */
+  gradeRoad(ctx: ScriptContext, spec: GradeRoadSpec): string {
+    return gradeRoadSurface(ctx, spec);
+  },
+
+  /**
+   * Site yield study: the most gross floor area, net area, units and stalls the parcel's zoning envelope allows,
+   * with every step and its source. The buildable footprint is the setback zone drawn inside the parcel. Storeys fit
+   * under the height cap, each as large as the footprint or the coverage cap, whichever is smaller, then FAR caps the
+   * total. Every control is stated with its source; nothing is assumed. A missing input gives `not_checked` naming it,
+   * with no figures; a control not marked `verified: true` gives `not_checked` with the figures. Writes nothing.
+   */
+  yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy {
+    const out = ctx.read<SiteYieldReadResult>("civil.site_yield_study", yieldReadInput(parcelId, spec, "civil.yieldStudy"));
+    const { parcelAreaMm2, buildableFootprintMm2, footprintPerStoreyMm2, envelopeGrossMm2, farCapMm2, grossAreaMm2, netAreaMm2, ...rest } = out;
+    return {
+      ...rest,
+      parcelArea: yieldArea(parcelAreaMm2), buildableFootprint: yieldArea(buildableFootprintMm2), footprintPerStorey: yieldArea(footprintPerStoreyMm2),
+      envelopeGross: yieldArea(envelopeGrossMm2), farCap: yieldArea(farCapMm2), grossArea: yieldArea(grossAreaMm2), netArea: yieldArea(netAreaMm2),
+    };
+  },
+
+  /**
+   * Places the yield study on a sheet as a live calculation block (`civil.site_yield_study`): the controls with their
+   * sources, every step, the binding control and the result. The block stores the parcel and the stated controls and
+   * assumptions, never the figures: each time the sheet draws or prints it works the same read as `civil.yieldStudy`
+   * on the model as it is, so an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet.
+   * `at` is the block's top-left corner on the sheet. Returns the block's id.
+   */
+  placeYieldStudy(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    parcelId: string,
+    spec: CivilYieldStudySpec,
+    options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeYieldStudy");
+    const input = yieldReadInput(parcelId, spec, "civil.placeYieldStudy");
+    return documents.placeCalcBlock(ctx, sheet, "civil.site_yield_study", at, {
+      subjectId: parcelId,
+      title: options.title ?? "SITE YIELD STUDY",
+      caption: `Site yield study, ${parcelId}`,
+      options: yieldSheetOptions(input),
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
+  },
+
+  /**
+   * Massing fit: one massing option, the slabs in `spec.group`, against the parcel's zoning envelope, the same one
+   * `civil.yieldStudy` reads. Checks every floor is inside the setback zone, the top (lowest floor to highest slab)
+   * under the height cap, the footprint under the coverage cap and the gross area under the FAR cap, and reports each
+   * breach with by how much and where (the floor outside the setbacks as plan pieces). A slab with use
+   * `struct.roof*` is the roof: it sets the top and is not floor area. A control not stated leaves its check open, so
+   * the envelope is "unknown" unless another check fails; a slab that can't be measured is named, not dropped. Needs
+   * every slab and zone in the script's reads (a level- or zone-limited read is refused). Writes nothing.
+   */
+  massingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec): MassingFit {
+    return readMassingFit(ctx, parcelId, spec, "civil.massingFit");
+  },
+
+  /**
+   * Places one option's massing fit on a sheet as a live calculation block (`civil.massing_fit`): storeys, height,
+   * footprint, gross area against the target, each envelope check and every breach. The block stores the group, the
+   * parcel and the stated controls, never the figures: each time the sheet draws or prints it checks the option again,
+   * so moving, adding or deleting a floor, editing the parcel or setback zone, or an undo, shows on the sheet. Returns
+   * the block's id.
+   */
+  placeMassingFit(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    parcelId: string,
+    spec: MassingFitSpec,
+    options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeMassingFit");
+    const input = massingFitReadInput(ctx, parcelId, spec, "civil.placeMassingFit");
+    const flat = yieldSheetOptions({ parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {}, ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}) });
+    return documents.placeCalcBlock(ctx, sheet, "civil.massing_fit", at, {
+      subjectId: input.groupId,
+      title: options.title ?? "MASSING FIT",
+      caption: `Massing fit, ${input.groupId} on ${parcelId}`,
+      options: { ...flat, parcelId, ...(input.targetGrossMm2 !== undefined ? { targetGrossMm2: input.targetGrossMm2 } : {}) },
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
+  },
+
+  /**
+   * Which grading feature lines an IFC export writes as true 3D curves, with each curve's points, and why any line has
+   * none. It reads the same face the export writes from, so the answer and the file agree point for point. A line's
+   * points count only when each height is stated (an elevation, a grade from the point before, a height between two
+   * stated ones, or a surface that reaches it); a line with a point the plan only fills in to draw it, or with fewer
+   * than two distinct points, has no curve, and the reason names the point. Omit `featureLineIds` for every feature
+   * line (read "civil.feature_line" in reads.kinds, with no level or zone filter), or pass [] for none. A named id not
+   * in the model comes back without a curve, saying so. Writes nothing.
+   */
+  featureLineExchange(ctx: ScriptContext, spec: CivilFeatureLineExchangeSpec = {}): CivilFeatureLineExchange {
+    assertKnownOptions(spec, FEATURE_LINE_EXCHANGE_OPTIONS, "civil.featureLineExchange");
+    const ids = featureLineIdsIn(spec.featureLineIds, "civil.featureLineExchange");
+    const out = ctx.read<{ readonly lines: readonly FeatureLineExchangeReadRow[]; readonly curves: number; readonly withoutCurve: number; readonly notWritten: number }>(
+      "civil.feature_line_exchange", ids === undefined ? {} : { featureLineIds: ids });
+    const len = (mm: number) => measure("length", mm, "mm");
+    return {
+      curves: out.curves,
+      withoutCurve: out.withoutCurve,
+      notWritten: out.notWritten,
+      lines: out.lines.map((l): CivilFeatureLineExchangeLine => (l.curve && l.pointsMm && l.name !== null && l.role !== null && l.closed !== null
+        ? {
+          id: l.id, name: l.name, role: l.role, closed: l.closed, curve: true,
+          points: l.pointsMm.map((p) => ({ x: len(p.x), y: len(p.y), z: len(p.z) })),
+          length: len(l.lengthMm ?? 0), low: len(l.lowMm ?? 0), high: len(l.highMm ?? 0),
+        }
+        : { id: l.id, name: l.name, role: l.role, closed: l.closed, curve: false, reason: l.reason ?? "" })),
+    };
+  },
+
+  /**
+   * Places a live table of feature lines as an IFC file states them (`civil.feature_line_exchange`): each line written
+   * as a 3D curve with its points, low and high heights and 3D length, and each line without one with the reason. The
+   * block stores only which lines to list, never the figures: each time the sheet draws or prints it reads them again,
+   * so an edit to a line or a surface it sits on, a deletion, or an undo shows on the sheet. Omit `featureLineIds` for
+   * every feature line, or pass [] for none. `at` is the block's top-left corner on the sheet. Returns the block's id.
+   */
+  placeFeatureLineExchange(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    options: { readonly featureLineIds?: readonly string[]; readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, FEATURE_LINE_EXCHANGE_BLOCK_OPTIONS, "civil.placeFeatureLineExchange");
+    const ids = featureLineIdsIn(options.featureLineIds, "civil.placeFeatureLineExchange");
+    return documents.placeCalcBlock(ctx, sheet, "civil.feature_line_exchange", at, {
+      title: options.title ?? "FEATURE LINES IN AN IFC FILE",
+      caption: "Feature lines in an IFC file",
+      ...(ids !== undefined ? { options: optionPieces("featureLineIds", JSON.stringify(ids)) } : {}),
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
+  },
+
+  /**
+   * Places the street centerlines of an OpenStreetMap GeoJSON export as reference linework (`civil.street_reference`),
+   * laid out from the site's latitude, longitude and true north and cut to a circle about its base point. It keeps each
+   * way's number, name and class with the credit, license and date you give, and prints the credit on civil plans. It is
+   * never a survey: it has no widths or elevations, a grading surface can't use it, and an IFC file leaves it out. A
+   * street that is proposed, under construction or gone is left out and counted. Reads the file only. Nothing is
+   * downloaded. Returns its element id.
+   */
+  importStreetReference(ctx: ScriptContext, spec: CivilStreetReferenceSpec): string {
+    assertKnownOptions(spec, STREET_REFERENCE_OPTIONS, "civil.importStreetReference");
+    const id = spec.id.trim();
+    ctx.edit({
+      type: "civil.import_street_reference",
+      id, name: spec.name,
+      geoJson: typeof spec.geoJson === "string" ? spec.geoJson : JSON.stringify(spec.geoJson),
+      source: { attribution: spec.source.attribution, license: spec.source.license, extractedOn: spec.source.extractedOn },
+      radiusMm: lengthMm(spec.radius, "Street reference radius"),
+      ...(spec.roadClasses !== undefined ? { roadClasses: [...spec.roadClasses] } : {}),
+      ...(spec.level !== undefined ? { levelId: levelOf(ctx, spec.level) } : {}),
+      ...(spec.replace !== undefined ? { replace: spec.replace } : {}),
+    } as PackCommand);
+    return id;
+  },
+
+  /**
+   * Reads every street reference: its streets as plan points, where they came from, what was left out, and whether the
+   * site's location has changed since. Read "civil.street_reference" and "site" in reads.kinds. Writes nothing.
+   */
+  streetReferences(ctx: ScriptContext): readonly CivilStreetReference[] {
+    const len = (mm: number) => measure("length", mm, "mm");
+    const at = (p: { readonly x: number; readonly y: number }): PlanPoint => ({ x: len(p.x), y: len(p.y) });
+    return ctx.read<readonly StreetReferenceReadRow[]>("civil.street_references", {}).map((r) => ({
+      id: r.id, name: r.name, source: r.source, radius: len(r.radiusMm), status: r.status, surveyed: false,
+      placedWith: { latitudeDeg: r.placedWith.latitudeDeg, longitudeDeg: r.placedWith.longitudeDeg, trueNorthDeg: r.placedWith.trueNorthDeg, basePoint: at(r.placedWith.basePointMm) },
+      flatMapError: len(r.flatMapErrorMm),
+      streets: r.streets.map((s) => ({
+        sourceId: s.sourceId, name: s.name ?? null, roadClass: s.roadClass, paths: s.paths.map((path) => path.map(at)),
+        length: len(s.paths.reduce((sum, path) => path.reduce((n, p, i) => {
+          const q = path[i - 1];
+          return q ? n + Math.hypot(p.x - q.x, p.y - q.y) : n;
+        }, sum), 0)),
+      })),
+      leftOut: r.leftOut,
+    }));
+  },
+
+  /**
+   * Places a live table of one street reference on a sheet (`civil.street_reference`): the credit, license, date and
+   * placement, whether the site has moved since, and each street with its source number. `at` is the block's top-left
+   * corner on the sheet. Returns the block's id.
+   */
+  placeStreetReference(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    referenceId: string,
+    options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, STREET_REFERENCE_BLOCK_OPTIONS, "civil.placeStreetReference");
+    return documents.placeCalcBlock(ctx, sheet, "civil.street_reference", at, {
+      title: options.title ?? "STREET REFERENCE",
+      caption: "Street reference",
+      options: { referenceId },
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
   },
 
   /** Places the live HEC-22 Inlet Capacity Curve sheet chart (`civil.inlet_capacity_curve`) onto `sheet`. */
@@ -970,6 +1855,7 @@ export const civil = {
 
   /** Computes ISO / IFC Appendix B required fire flow, duration, and storage volume (`civil.fire_flow`). */
   fireFlow(ctx: ScriptContext, spec: CivilFireFlowSpec): RunResult {
+    assertKnownOptions(spec, FIRE_FLOW_OPTIONS, "civil.fireFlow");
     return ctx.calc({
       calc: "civil.fire_flow",
       inputs: {
@@ -984,21 +1870,22 @@ export const civil = {
 
   /** Computes potable water average/peak-day/peak-hour and sanitary average/peak GPD demand (`civil.utility_demand`). */
   utilityDemand(ctx: ScriptContext, spec: CivilUtilityDemandSpec): RunResult {
+    assertKnownOptions(spec, UTILITY_DEMAND_OPTIONS, "civil.utilityDemand");
+    const uses = spec.uses === undefined ? undefined : spec.uses.map((u) => {
+      assertKnownOptions(u, UTILITY_USE_OPTIONS, "civil.utilityDemand use");
+      return {
+        ...(u.label !== undefined ? { label: u.label } : {}),
+        use_type: u.useType,
+        area_ft2: u.areaFt2,
+        ...(u.occupancyCount !== undefined ? { occupancy_count: u.occupancyCount } : {}),
+        ...(u.rateGpdPerUnit !== undefined ? { rate_gpd_per_unit: u.rateGpdPerUnit } : {}),
+        ...(u.sanitaryReturnFraction !== undefined ? { sanitary_return_fraction: u.sanitaryReturnFraction } : {}),
+      };
+    });
     return ctx.calc({
       calc: "civil.utility_demand",
       inputs: {
-        ...(spec.uses !== undefined
-          ? {
-              uses: spec.uses.map((u) => ({
-                ...(u.label !== undefined ? { label: u.label } : {}),
-                use_type: u.useType,
-                area_ft2: u.areaFt2,
-                ...(u.occupancyCount !== undefined ? { occupancy_count: u.occupancyCount } : {}),
-                ...(u.rateGpdPerUnit !== undefined ? { rate_gpd_per_unit: u.rateGpdPerUnit } : {}),
-                ...(u.sanitaryReturnFraction !== undefined ? { sanitary_return_fraction: u.sanitaryReturnFraction } : {}),
-              })),
-            }
-          : {}),
+        ...(uses !== undefined ? { uses } : {}),
         ...(spec.readModelSpaces !== undefined ? { read_model_spaces: spec.readModelSpaces } : {}),
         ...(spec.defaultModelUseType !== undefined ? { default_model_use_type: spec.defaultModelUseType } : {}),
         ...(spec.waterPeakDayFactor !== undefined ? { water_peak_day_factor: spec.waterPeakDayFactor } : {}),
@@ -1010,6 +1897,7 @@ export const civil = {
 
   /** Computes Hazen-Williams pressurized main head loss, velocity, residual pressure, and AWWA M41 thrust restraint (`civil.pressure_hydraulics`). */
   pressureHydraulics(ctx: ScriptContext, spec: CivilPressureHydraulicsSpec): RunResult {
+    assertKnownOptions(spec, PRESSURE_HYDRAULICS_OPTIONS, "civil.pressureHydraulics");
     return ctx.calc({
       calc: "civil.pressure_hydraulics",
       inputs: {
@@ -1049,14 +1937,15 @@ export const civil = {
 
   /** Reads site utility pipes, appurtenances, cover checks, water-sewer separation crossings, building handoffs, and quantity takeoffs (`civil.site_utilities`). */
   siteUtilities(ctx: ScriptContext, options: CivilSiteUtilitiesSpec = {}): unknown {
+    assertKnownOptions(options, SITE_UTILITIES_OPTIONS, "civil.siteUtilities");
     return ctx.read("civil.site_utilities", {
       ...(options.surfaceId !== undefined ? { surfaceId: options.surfaceId } : {}),
-      ...(options.waterCover !== undefined ? { waterCoverFt: lengthFt(options.waterCover, "Water cover") } : {}),
-      ...(options.sewerCover !== undefined ? { sewerCoverFt: lengthFt(options.sewerCover, "Sewer cover") } : {}),
-      ...(options.stormCover !== undefined ? { stormCoverFt: lengthFt(options.stormCover, "Storm cover") } : {}),
-      ...(options.dryCover !== undefined ? { dryCoverFt: lengthFt(options.dryCover, "Dry utility cover") } : {}),
-      ...(options.minHorizontalSep !== undefined ? { minHorizontalSepFt: lengthFt(options.minHorizontalSep, "Min horizontal separation") } : {}),
-      ...(options.minVerticalSep !== undefined ? { minVerticalSepIn: lengthIn(options.minVerticalSep, "Min vertical separation") } : {}),
+      ...(options.waterCover !== undefined ? { minWaterCoverFt: minimumIn(options.waterCover, "ft", "civil.siteUtilities waterCover") } : {}),
+      ...(options.sewerCover !== undefined ? { minSanitaryCoverFt: minimumIn(options.sewerCover, "ft", "civil.siteUtilities sewerCover") } : {}),
+      ...(options.stormCover !== undefined ? { minStormCoverFt: minimumIn(options.stormCover, "ft", "civil.siteUtilities stormCover") } : {}),
+      ...(options.dryCover !== undefined ? { minDryUtilityCoverFt: minimumIn(options.dryCover, "ft", "civil.siteUtilities dryCover") } : {}),
+      ...(options.minHorizontalSep !== undefined ? { minHorizontalSeparationFt: minimumIn(options.minHorizontalSep, "ft", "civil.siteUtilities minHorizontalSep") } : {}),
+      ...(options.minVerticalSep !== undefined ? { minVerticalSeparationIn: minimumIn(options.minVerticalSep, "in", "civil.siteUtilities minVerticalSep") } : {}),
     });
   },
 
@@ -1069,7 +1958,7 @@ export const civil = {
       ...(levelId !== undefined ? { levelId } : {}),
       ...(spec.idPrefix !== undefined ? { idPrefix: spec.idPrefix } : {}),
       ...(spec.includeAlignments !== undefined ? { includeAlignments: spec.includeAlignments } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Exports native civil pipe networks, structures, grading TIN surfaces, and alignments to a LandXML 1.2 XML document (`civil.export_landxml`). */
@@ -1091,29 +1980,30 @@ export const civil = {
       name: spec.name,
       purpose: spec.purpose,
       outline: { levelId, outline },
-    } as unknown as Command);
+    } satisfies Command);
     if (spec.values && Object.keys(spec.values).length > 0) {
       ctx.edit({
         type: "set_element_values",
         elementIds: [zoneId],
         values: spec.values,
-      } as unknown as Command);
+      } satisfies Command);
     }
     if (spec.stageId) {
       ctx.edit({
         type: "set_construction_stage",
         elementIds: [zoneId],
         stageId: spec.stageId,
-      } as unknown as Command);
+      } satisfies Command);
     }
     return zoneId;
   },
 
-  /** Computes live Site Statistics, Zoning Compliance (FAR/impervious/open-space), Metes-and-Bounds, Parking/2010 ADA §208.2, and ITE Trip Generation (`civil.site_statistics`). */
+  /** Computes live Site Statistics, Zoning Compliance (FAR/impervious/open-space), Metes-and-Bounds, Parking/2010 ADA §208.2, and ITE Trip Generation (`civil.site_statistics`). A warning names each zoning limit nobody set, where a built-in value stands in. */
   siteStatistics(ctx: ScriptContext, options: CivilSiteStatisticsSpec = {}): RunResult {
     return ctx.calc({
       calc: "civil.site_statistics",
       inputs: {
+        ...(options.parcelId !== undefined ? { parcelId: options.parcelId } : {}),
         ...(options.maxFar !== undefined ? { maxFar: options.maxFar } : {}),
         ...(options.maxImperviousPct !== undefined ? { maxImperviousPct: options.maxImperviousPct } : {}),
         ...(options.minOpenSpacePct !== undefined ? { minOpenSpacePct: options.minOpenSpacePct } : {}),
@@ -1145,6 +2035,38 @@ export const civil = {
         ...(options.peripheralTreeSpacingFt !== undefined ? { peripheralTreeSpacingFt: options.peripheralTreeSpacingFt } : {}),
       },
     });
+  },
+
+  /**
+   * What stands in a clear-vision triangle at a corner, in the band of heights that must stay clear. You give the
+   * triangle, the band and where they come from: it knows no ordinance and works out no sight distance. A modeled
+   * body intrudes; a plant's stored height and spread may intrude. What can't be decided is listed, and the result
+   * is `clear` only when nothing is. Declare reads: { all: true }. Changes nothing.
+   */
+  clearVision(ctx: ScriptContext, spec: CivilClearVisionSpec): CivilClearVisionReview {
+    const helper = "civil.clearVision";
+    assertKnownOptions(spec, CLEAR_VISION_OPTIONS, helper);
+    if (!Array.isArray(spec.ends) || spec.ends.length !== 2) throw new ScriptRunError(`${helper} needs ends: the far end of each of the triangle's two legs.`);
+    if (typeof spec.basis !== "string" || spec.basis.trim() === "") throw new ScriptRunError(`${helper} needs basis: where the triangle and the band come from.`);
+    const at = (p: PlanPoint, what: string) => ({ xMm: lengthMm(p.x, `${helper} ${what} x`), yMm: lengthMm(p.y, `${helper} ${what} y`) });
+    return ctx.read<CivilClearVisionReview>("civil.clear_vision", {
+      corner: at(spec.corner, "corner"),
+      ends: spec.ends.map((p, i) => at(p, `end ${i + 1}`)),
+      band: { bottomMm: lengthMm(spec.band.bottom, `${helper} band bottom`), topMm: lengthMm(spec.band.top, `${helper} band top`) },
+      above: "surface" in spec.above ? { surfaceId: spec.above.surface } : { elevationMm: lengthMm(spec.above.elevation, `${helper} elevation`) },
+      basis: spec.basis,
+      ...(spec.ignore ? { ignore: spec.ignore } : {}),
+    });
+  },
+
+  /**
+   * Where plants' stored "Mature spread (ft)" circles overlap each other or cross a parcel line. A plant with no
+   * spread of its own is listed as unassessed, never guessed. It reports what the layout does; whether an overlap
+   * matters is the designer's call. Changes nothing.
+   */
+  plantSpread(ctx: ScriptContext, spec: CivilPlantSpreadSpec = {}): CivilPlantSpreadReview {
+    assertKnownOptions(spec, PLANT_SPREAD_OPTIONS, "civil.plantSpread");
+    return ctx.read<CivilPlantSpreadReview>("civil.plant_spread", spec);
   },
 
   /** Runs kinematic swept-path analysis for a preset or custom vehicle (`civil.swept_path`). */
@@ -1182,7 +2104,7 @@ export const civil = {
       type: "set_element_values",
       elementIds: [parcelId],
       values,
-    } as unknown as Command);
+    } satisfies Command);
   },
 
   /**
@@ -1226,17 +2148,30 @@ export const civil = {
    * tropical broadleaf shrub (`plantHeight`). True-size plan symbol; stands on the level or `onSlab`.
    */
   plant(ctx: ScriptContext, spec: CivilPlantSpec): PlacedPart {
-    const helper = "civil.plant";
-    assertKnownOptions(spec, PLANT_OPTIONS, helper);
-    const type = siteType(helper, "species", spec.species, ["royal_palm", "sabal_palm", "foxtail_palm", "date_palm", "clipped_hedge", "ornamental_grass", "tropical_shrub"]);
-    const palm = spec.species.endsWith("_palm");
-    const notTaken: readonly (keyof CivilPlantSpec)[] = palm ? ["plantHeight", "length", "width"] : spec.species === "clipped_hedge" ? ["trunkHeight", "frondLength"] : ["trunkHeight", "frondLength", "length", "width"];
-    const wrong = notTaken.filter((k) => spec[k] !== undefined);
-    if (wrong.length > 0) throw new ScriptRunError(`${helper}: a ${spec.species.replace(/_/g, " ")} doesn't take ${wrong.join(" or ")}. Palms take trunkHeight and frondLength; shrubs take plantHeight; the hedge also takes length and width.`);
-    return placeSitePart(ctx, type, spec, sizeValues(helper, [
-      ["trunk_height", spec.trunkHeight, "trunkHeight"], ["frond_length", spec.frondLength, "frondLength"],
-      ["plant_height", spec.plantHeight, "plantHeight"], ["length", spec.length, "length"], ["width", spec.width, "width"],
-    ]));
+    return placePlant(ctx, "civil.plant", spec);
+  },
+
+  /**
+   * Count the placed plants by key, species and size, with the plants and beds behind each count, and list what is
+   * missing, doubled or different from `expected`. Changes nothing. Needs every part, zone and slab in the reads.
+   */
+  plantList(ctx: ScriptContext, spec: CivilPlantListSpec = {}): CivilPlantList {
+    assertKnownOptions(spec, PLANT_LIST_OPTIONS, "civil.plantList");
+    return ctx.read<CivilPlantList>("civil.plant_list", { ...(spec.beds ? { bedIds: spec.beds } : {}), ...(spec.expected ? { expected: spec.expected } : {}) });
+  },
+
+  /**
+   * Fills one bed (a landscape bed zone, or a slab such as `groundcover`) with one plant, or a `mix` by weight, at a set spacing, on a
+   * square or triangular pattern, clear of the bed's edge, its holes and any `exclusions`. By default it only
+   * returns the places; `create: true` places them with `plant` and adds them to the plant schedule. Running it
+   * again places nothing twice: a place with a plant closer than one spacing is reported as taken.
+   */
+  plantingLayout(ctx: ScriptContext, spec: CivilPlantingLayoutSpec): CivilPlantingLayout {
+    return plantingLayout(ctx, spec, {
+      typeId: (plant) => plantDefinition("civil.plantingLayout", plant).type,
+      plantTypes: new Set(PLANT_SPECIES.map((s) => SITE_PART_TYPE[s])),
+      plant: (plant, height) => placePlant(ctx, "civil.plantingLayout", plant, height),
+    });
   },
 
   /** Places a built-in amenity: a sling chaise lounge, a 9 ft market umbrella (`open: false` furls it), a 10 ft freestanding cabana, or a round fire pit inside a curved bench (open toward −Y; its fire glows). */

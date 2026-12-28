@@ -12,18 +12,20 @@
  * store kept it, read only once that version is converted.
  *
  *   GET  /api/local/propose-changes/state?projectId=&referenceId=   the agreement, and why it can't run, if it can't
- *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName? }
+ *   POST /api/local/propose-changes/preview { projectId, referenceId, agreementVersion, userId? }   what start would convert, with no branch
+ *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName?, userId?, reviewPipeSizesFromRun?, choosePipeMaterialsFromRun? }
  *   GET  /api/local/propose-changes/run/<runId>?projectId=           progress and report
  *   POST /api/local/propose-changes/stop    { projectId, runId }
  */
 import { createHash, randomUUID } from "node:crypto";
 import { fork } from "node:child_process";
+import { createReadStream } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Actor, BranchRef, IfcImportReport, ImportSource, ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
-import { ImportRefusal, landImportOnBranch, type ImportLandDeps } from "@permitzip/bim-sync/import-land";
+import { ImportRefusal, importReviewScope, landImportOnBranch, pipeMaterialChoiceSchema, pipeSizeReviewSchema, previewImport, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "@permitzip/bim-sync/import-land";
 import { z } from "zod";
 import { localOnlyRefusal, requestJson, send, type LinkedProposalSource } from "./linked-models";
 
@@ -31,6 +33,8 @@ export const PROPOSALS_ROUTE = "/api/local/propose-changes/";
 /** A read that takes longer than this is stopped. */
 const READ_TIMEOUT_MS = 10 * 60 * 1000;
 const READ_HEAP_MB = 3072;
+/** How long a preview's read of the file is kept for the start that follows it, so the file is read once. */
+const KEEP_READING_MS = 10 * 60 * 1000;
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /**
@@ -59,6 +63,25 @@ export type LinkedReader = (input: {
   readonly read: { readonly sourceId: string; readonly label: string; readonly disciplines: readonly string[]; readonly collectObjectEvidence: boolean;
     readonly placement?: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } };
 }) => { readonly result: Promise<ImportSource>; cancel(): void };
+
+type ReadInput = Parameters<LinkedReader>[0];
+
+/** Use the same transform for reading the file and checking the review. */
+function readerPlacement({ x, y, z, rotationDeg }: LinkedProposalSource["adjustment"]) {
+  return { dx: x * 1000, dy: y * 1000, dz: z * 1000, rotationDeg };
+}
+
+/** The file's digest as it is on disk now, or null when it can't be read. */
+async function fileSha256(file: string): Promise<string | null> {
+  const hash = createHash("sha256");
+  try {
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  } catch (err) {
+    console.error("[bim-devserver/proposals] the linked file couldn't be checked", err);
+    return null;
+  }
+  return hash.digest("hex");
+}
 
 /** A refusal the person reads. */
 export class ReadFailed extends Error {}
@@ -137,6 +160,8 @@ export interface LocalProposalsOptions {
   readonly read?: LinkedReader;
   /** Records per revision (tests make it small). */
   readonly chunkSize?: number;
+  /** How long a preview's read is kept for the start after it (default 10 minutes). */
+  readonly keepReadingMs?: number;
   /** How many finished runs keep their report for the page (default 20). */
   readonly keepFinishedRuns?: number;
 }
@@ -145,6 +170,7 @@ interface Run {
   readonly id: string;
   readonly projectId: string;
   readonly referenceId: string;
+  readonly proposalVersion: string;
   cancelled: boolean;
   reading: { cancel(): void } | null;
   status: RunStatus;
@@ -158,6 +184,8 @@ interface Run {
 const NOT_FOUND = "That proposal isn't on this local server (it may have restarted). Start Propose changes again.";
 const CHANGED = "The agreement or linked model changed. Close this and open Propose changes again.";
 const STOPPED = "Stopped. Nothing was converted and Main didn't change.";
+const FAILED = "The branch couldn't be made on this local server. Try again; the dev server's log says why.";
+const PREVIEW_FAILED = "The preview couldn't be made on this local server. Try again; the dev server's log says why.";
 
 const projectIdSchema = z.string().min(1).max(200);
 // The page names the person, as the local linked models routes do (`byName`): this demo has one
@@ -169,7 +197,10 @@ const startSchema = z.object({
   name: z.string().trim().min(1).max(70),
   personName: z.string().trim().max(80).optional(),
   userId: z.string().trim().max(120).optional(),
+  reviewPipeSizesFromRun: pipeSizeReviewSchema,
+  choosePipeMaterialsFromRun: pipeMaterialChoiceSchema,
 }).strict();
+const previewSchema = startSchema.pick({ projectId: true, referenceId: true, agreementVersion: true, userId: true }).strict();
 const stopSchema = z.object({ projectId: projectIdSchema, runId: z.string().regex(ID_RE) }).strict();
 
 export class LocalProposals {
@@ -178,6 +209,8 @@ export class LocalProposals {
   /** When each person accepted the agreement's current version, on this server. */
   private readonly accepted = new Map<string, { readonly version: string; readonly at: string }>();
   private readonly read: LinkedReader;
+  /** The newest preview's read, for the start that follows it. One at a time: a large file takes much memory. */
+  private reading: { readonly proposalVersion: string; readonly source: ImportSource; readonly timer: NodeJS.Timeout } | null = null;
 
   constructor(private readonly options: LocalProposalsOptions) {
     this.read = options.read ?? childProcessReader;
@@ -205,11 +238,10 @@ export class LocalProposals {
   // editor echoes the version string on Start, so also bind that round trip
   // to the source and placement it displayed, without another checkbox.
   private proposalVersion(projectId: string, userId: string, source: LinkedProposalSource): string {
-    const { x, y, z, rotationDeg } = source.adjustment;
     const context = [
       this.sessionId, AGREEMENT.version, AGREEMENT.sha256, projectId, userId, source.referenceId,
-      source.version?.id, source.version?.sha256, source.label, source.disciplines, source.contributor,
-      x, y, z, rotationDeg,
+      source.version?.id, source.version?.sha256, source.label, source.contributor,
+      importReviewScope(source.disciplines, readerPlacement(source.adjustment)),
     ];
     return createHash("sha256").update(JSON.stringify(context)).digest("base64url").slice(0, 40);
   }
@@ -234,71 +266,199 @@ export class LocalProposals {
     return null;
   }
 
-  private busy(): Run | null {
-    return [...this.runs.values()].find((r) => r.status === "converting" || r.status === "landing") ?? null;
+  /**
+   * One read at a time: reading a large file takes much of a laptop's memory. Ask after the last await
+   * before `begin`, so two requests that arrive together can't both find nothing running.
+   */
+  private busyRefusal(): { status: number; body: unknown } | null {
+    const busy = [...this.runs.values()].some((r) => r.status === "converting" || r.status === "landing");
+    return busy ? { status: 409, body: { error: "Another proposal is still converting on this computer. Wait for it to finish, or stop it, then try again." } } : null;
   }
 
-  async start(input: z.infer<typeof startSchema>): Promise<{ status: number; body: unknown }> {
+  /** The linked file a run may read now, or why it can't. */
+  private async admit(input: z.infer<typeof previewSchema>): Promise<{ readonly refusal: { status: number; body: unknown } } | { readonly refusal: null; readonly userId: string; readonly request: ReadInput }> {
+    const refuse = (status: number, error: string) => ({ refusal: { status, body: { error } } });
     const source = await this.options.source(input.projectId, input.referenceId);
-    if (!source) return { status: 404, body: { error: "This linked model isn't in this project any more. Reload the page." } };
+    if (!source) return refuse(404, "This linked model isn't in this project any more. Reload the page.");
     const blocked = this.blockedReason(source);
-    if (blocked || !source.ifcPath || !source.version?.sha256) return { status: 409, body: { error: blocked ?? "This linked model can't be read yet." } };
+    if (blocked || !source.ifcPath || !source.version?.sha256) return refuse(409, blocked ?? "This linked model can't be read yet.");
     const userId = input.userId || "local-user";
-    if (input.agreementVersion !== this.proposalVersion(input.projectId, userId, source)) return { status: 409, body: { error: CHANGED } };
-    // One read at a time: reading a large file takes much of a laptop's memory.
-    if (this.busy()) return { status: 409, body: { error: "Another proposal is still converting on this computer. Wait for it to finish, or stop it, then try again." } };
+    if (input.agreementVersion !== this.proposalVersion(input.projectId, userId, source)) return refuse(409, CHANGED);
+    const placement = readerPlacement(source.adjustment);
+    const moved = placement.dx !== 0 || placement.dy !== 0 || placement.dz !== 0 || placement.rotationDeg !== 0;
+    return {
+      refusal: null, userId,
+      request: {
+        ifcPath: source.ifcPath, expectedSha256: source.version.sha256,
+        // Where the 3D view puts the file (metres there, millimetres here).
+        read: { sourceId: source.version.id, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
+          ...(moved ? { placement } : {}) },
+      },
+    };
+  }
+
+  /** Record the acceptance and the run, and answer for it. */
+  private begin(input: z.infer<typeof previewSchema>, userId: string, kind: "preview" | "proposal"): Run {
     if (this.accepted.get(userId)?.version !== AGREEMENT.version) this.accepted.set(userId, { version: AGREEMENT.version, at: new Date().toISOString() });
-    const run: Run = { id: randomUUID(), projectId: input.projectId, referenceId: input.referenceId, cancelled: false, reading: null, status: "converting", total: 0, landed: 0, branch: null, report: null, error: null };
+    const run: Run = { id: randomUUID(), projectId: input.projectId, referenceId: input.referenceId, proposalVersion: input.agreementVersion, cancelled: false, reading: null, status: "converting", total: 0, landed: 0, branch: null, report: null, error: null };
     this.forgetOldRuns();
     this.runs.set(run.id, run);
-    console.log("[bim-devserver/proposals] started", { runId: run.id, referenceId: run.referenceId, versionId: source.version.id });
-    const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
-    const a = source.adjustment;
-    const moved = a.x !== 0 || a.y !== 0 || a.z !== 0 || a.rotationDeg !== 0;
-    const request = {
-      ifcPath: source.ifcPath, expectedSha256: source.version.sha256,
-      // Where the 3D view puts the file (metres there, millimetres here).
-      read: { sourceId: source.version.id, label: source.label, disciplines: [...source.disciplines], collectObjectEvidence: true,
-        ...(moved ? { placement: { dx: a.x * 1000, dy: a.y * 1000, dz: a.z * 1000, rotationDeg: a.rotationDeg } } : {}) },
-    };
-    void this.run(run, request, input.agreementVersion, input.name, actor).catch((err: unknown) => {
-      console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });
-      run.status = "failed";
-      run.error = "The branch couldn't be made on this local server. Try again; the dev server's log says why.";
+    console.log("[bim-devserver/proposals] started", { runId: run.id, kind, referenceId: run.referenceId });
+    return run;
+  }
+
+  /** What Propose changes would convert now, checked against Main on a throwaway copy. Makes no branch. */
+  async preview(input: z.infer<typeof previewSchema>): Promise<{ status: number; body: unknown }> {
+    const admitted = await this.admit(input);
+    if (admitted.refusal) return admitted.refusal;
+    // From here to `begin` nothing may await.
+    const busy = this.busyRefusal();
+    if (busy) return busy;
+    const { request, userId } = admitted;
+    const run = this.begin(input, userId, "preview");
+    void this.runPreview(run, request, { id: userId, name: "You", kind: "human" }).catch((err: unknown) => {
+      console.error("[bim-devserver/proposals] the preview failed", { runId: run.id, err });
+      this.finish(run, { status: "failed", error: err instanceof ImportRefusal ? err.message : PREVIEW_FAILED });
     });
     return { status: 202, body: { jobId: run.id, runId: run.id, modelId: input.projectId } };
   }
 
-  private async run(run: Run, request: Parameters<LinkedReader>[0], proposalVersion: string, branchName: string, actor: Actor): Promise<void> {
-    const versionId = request.read.sourceId;
-    const finish = (patch: Partial<Pick<Run, "status" | "report" | "error">>) => {
-      Object.assign(run, patch);
-      console.log("[bim-devserver/proposals] finished", { runId: run.id, status: run.status, landed: run.landed, total: run.total, branch: run.branch?.modelId ?? null });
-    };
-    let imported: ImportSource;
+  async start(input: z.infer<typeof startSchema>): Promise<{ status: number; body: unknown }> {
+    const admitted = await this.admit(input);
+    if (admitted.refusal) return admitted.refusal;
+    // From here to `begin` nothing may await.
+    const busy = this.busyRefusal();
+    if (busy) return busy;
+    const { request, userId } = admitted;
+    const reviewed: { -readonly [K in keyof ReviewedPipeGroups]: ReviewedPipeGroups[K] } = {};
+    for (const [kind, review] of [["pipe size", input.reviewPipeSizesFromRun], ["pipe material", input.choosePipeMaterialsFromRun]] as const) {
+      if (!review) continue;
+      const prior = this.runs.get(review.runId);
+      // The proposal version also covers this session, user, project, link, file bytes and placement.
+      try {
+        const groups = reviewedImportGroups(kind, prior?.proposalVersion === input.agreementVersion ? prior : null, review.groupIds);
+        if (kind === "pipe size") reviewed.reviewedPipeSizeGroups = groups;
+        else reviewed.chosenPipeMaterialGroups = groups;
+      } catch (error) {
+        if (error instanceof ImportRefusal) return { status: 409, body: { error: error.message } };
+        throw error;
+      }
+    }
+    const run = this.begin(input, userId, "proposal");
+    const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
+    void this.run(run, request, input.name, actor, reviewed).catch((err: unknown) => {
+      console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });
+      run.status = "failed";
+      run.error = FAILED;
+    });
+    return { status: 202, body: { jobId: run.id, runId: run.id, modelId: input.projectId } };
+  }
+
+  private finish(run: Run, patch: Partial<Pick<Run, "status" | "report" | "error">>): void {
+    Object.assign(run, patch);
+    console.log("[bim-devserver/proposals] finished", { runId: run.id, status: run.status, landed: run.landed, total: run.total, branch: run.branch?.modelId ?? null });
+  }
+
+  /** Keep a preview's read for the start that follows it, and let it go after a while. */
+  private keepReading(proposalVersion: string, source: ImportSource): void {
+    this.dropReading();
+    const timer = setTimeout(() => this.dropReading(), this.options.keepReadingMs ?? KEEP_READING_MS);
+    timer.unref();
+    this.reading = { proposalVersion, source, timer };
+  }
+
+  private dropReading(): void {
+    if (this.reading) clearTimeout(this.reading.timer);
+    this.reading = null;
+  }
+
+  /** The file as the reader hands it over, or null once the run is finished with why not. */
+  private async readFor(run: Run, request: ReadInput): Promise<ImportSource | null> {
+    // The version covers the person, link, file bytes and placement, so a kept read of it is this read.
+    const kept = this.reading?.proposalVersion === run.proposalVersion ? this.reading.source : null;
+    // Whatever this run reads next, the kept read is used or out of date.
+    this.dropReading();
+    let imported: ImportSource | null = null;
     try {
-      const reading = this.read(request);
-      run.reading = reading;
-      if (run.cancelled) reading.cancel();
-      imported = await reading.result;
+      // The file may have been replaced on disk since. The reader then says so, as it does without a preview.
+      if (kept && await fileSha256(request.ifcPath) === request.expectedSha256) imported = kept;
+      if (!imported) {
+        const reading = this.read(request);
+        run.reading = reading;
+        if (run.cancelled) reading.cancel();
+        imported = await reading.result;
+      }
     } catch (err) {
-      if (run.cancelled) return finish({ status: "cancelled", error: STOPPED });
-      console.error("[bim-devserver/proposals] reading the linked model failed", { runId: run.id, err });
-      return finish({ status: "failed", error: err instanceof ReadFailed ? err.message : "The linked model couldn't be read. Try again; the dev server's log says why." });
+      if (run.cancelled) this.finish(run, { status: "cancelled", error: STOPPED });
+      else {
+        console.error("[bim-devserver/proposals] reading the linked model failed", { runId: run.id, err });
+        this.finish(run, { status: "failed", error: err instanceof ReadFailed ? err.message : "The linked model couldn't be read. Try again; the dev server's log says why." });
+      }
+      return null;
     } finally {
       run.reading = null;
     }
-    if (run.cancelled) return finish({ status: "cancelled", error: STOPPED });
+    if (!run.cancelled) return imported;
+    this.finish(run, { status: "cancelled", error: STOPPED });
+    return null;
+  }
+
+  /** Whether the link still is what the person was shown: the same file, placement, disciplines and words. */
+  private async unchanged(run: Run, userId: string): Promise<boolean> {
+    const latest = await this.options.source(run.projectId, run.referenceId);
+    return !!latest && !this.blockedReason(latest) && this.proposalVersion(run.projectId, userId, latest) === run.proposalVersion;
+  }
+
+  /** Main's head once the read is checked against the current link, or null once the run is finished with why not. */
+  private async mainFor(run: Run, imported: ImportSource, versionId: string, userId: string): Promise<ModelState | null> {
+    const main = await this.options.mainHead(run.projectId);
+    // Conversion can take minutes. Do not attach a previous file or placement to the current link.
+    const current = await this.unchanged(run, userId);
+    if (run.cancelled) this.finish(run, { status: "cancelled", error: STOPPED });
+    else if (main.modelId !== run.projectId || imported.id !== versionId || !current) this.finish(run, { status: "failed", error: CHANGED });
+    else return main;
+    return null;
+  }
+
+  private landingOf(run: Run, main: ModelState, source: ImportSource, actor: Actor) {
+    return {
+      main, source, actor,
+      referenceId: run.referenceId,
+      sourceKey: source.id.replace(/[^A-Za-z0-9]/g, "").slice(0, 8) || "src",
+      ...(this.options.chunkSize ? { chunkSize: this.options.chunkSize } : {}),
+    };
+  }
+
+  private async runPreview(run: Run, request: ReadInput, actor: Actor): Promise<void> {
+    const imported = await this.readFor(run, request);
+    if (!imported) return;
+    const main = await this.mainFor(run, imported, request.read.sourceId, actor.id);
+    if (!main) return;
+    const result = await previewImport({
+      ...this.landingOf(run, main, imported, actor),
+      meshFiles: !!this.options.landDeps(run.projectId).meshFiles,
+      isCancelled: async () => {
+        // Let HTTP Stop run between chunks, as the proposal does.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return run.cancelled;
+      },
+    });
+    const current = await this.unchanged(run, actor.id);
+    // After the last await, so a Stop during that check counts too.
+    if (result.status === "cancelled" || run.cancelled) return this.finish(run, { status: "cancelled", error: STOPPED });
+    if (!current) return this.finish(run, { status: "failed", error: CHANGED });
+    this.keepReading(run.proposalVersion, imported);
+    this.finish(run, { status: "done", report: result.report });
+  }
+
+  private async run(run: Run, request: ReadInput, branchName: string, actor: Actor, reviewed: ReviewedPipeGroups = {}): Promise<void> {
+    const finish = (patch: Partial<Pick<Run, "status" | "report" | "error">>) => this.finish(run, patch);
+    const imported = await this.readFor(run, request);
+    if (!imported) return;
     run.status = "landing";
     try {
-      const main = await this.options.mainHead(run.projectId);
-      // Conversion can take minutes. Do not attach a previous file or placement to the current link.
-      const current = await this.options.source(run.projectId, run.referenceId);
-      if (run.cancelled) return finish({ status: "cancelled", error: STOPPED });
-      if (main.modelId !== run.projectId || imported.id !== versionId || !current || this.blockedReason(current) ||
-        this.proposalVersion(run.projectId, actor.id, current) !== proposalVersion) {
-        return finish({ status: "failed", error: CHANGED });
-      }
+      const main = await this.mainFor(run, imported, request.read.sourceId, actor.id);
+      if (!main) return;
       const base = this.options.landDeps(run.projectId);
       const deps: ImportLandDeps = {
         ...base,
@@ -315,21 +475,16 @@ export class LocalProposals {
       };
       let changed = false;
       const result = await landImportOnBranch(deps, {
-        main,
-        source: imported,
-        referenceId: run.referenceId,
-        sourceKey: versionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8) || "src",
+        ...this.landingOf(run, main, imported, actor),
         branchName,
-        actor,
-        ...(this.options.chunkSize ? { chunkSize: this.options.chunkSize } : {}),
+        ...reviewed,
         // The in-memory sequencer can finish every chunk in one turn. Let HTTP
         // Stop and placement updates run, including on single-chunk imports.
         isCancelled: async () => {
           await new Promise<void>((resolve) => setImmediate(resolve));
           if (run.cancelled) return true;
           try {
-            const latest = await this.options.source(run.projectId, run.referenceId);
-            changed = !latest || !!this.blockedReason(latest) || this.proposalVersion(run.projectId, actor.id, latest) !== proposalVersion;
+            changed = !await this.unchanged(run, actor.id);
           } catch (err) {
             // Returning cancellation lets the landing service close only the provisional branch.
             console.error("[bim-devserver/proposals] couldn't recheck the linked model", { runId: run.id, err });
@@ -354,7 +509,7 @@ export class LocalProposals {
       return finish({ status: "done", report: result.report });
     } catch (err) {
       console.error("[bim-devserver/proposals] landing the import failed", { runId: run.id, err });
-      return finish({ status: "failed", error: err instanceof ImportRefusal || err instanceof BranchRefusal ? err.message : "The branch couldn't be made on this local server. Try again; the dev server's log says why." });
+      return finish({ status: "failed", error: err instanceof ImportRefusal || err instanceof BranchRefusal ? err.message : FAILED });
     }
   }
 
@@ -410,6 +565,13 @@ export class LocalProposals {
         if (!input.success) return send(res, 400, { error: "That request is missing what it needs (the linked model and the branch's name, up to 70 characters)." });
         if (!projectOk(input.data.projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
         const r = await this.start(input.data);
+        return send(res, r.status, r.body);
+      }
+      if (action === "preview") {
+        const input = previewSchema.safeParse(body);
+        if (!input.success) return send(res, 400, { error: "That request is missing the linked model to preview. Reload the page and try again." });
+        if (!projectOk(input.data.projectId)) return send(res, 404, { error: "This local server doesn't serve that project." });
+        const r = await this.preview(input.data);
         return send(res, r.status, r.body);
       }
       if (action === "stop") {

@@ -54,6 +54,21 @@ describe("m12 step ceiling clearance", () => {
     });
   });
 
+  it.each([{ form: "open_to_structure" as const }, { role: "open_to_structure" }])("ignores exposed areas (%j) but still checks the soffit over the same outdoor air route", (marker) => {
+    const m = twoLevels("exposed-area");
+    m.ok({
+      type: "create_ceiling",
+      ceilings: [
+        { ceilingId: "exposed", levelId: "L1", outline: rect(0, 6000), heightMm: 3000, ...marker },
+        { ceilingId: "step", levelId: "L1", outline: rect(2000, 3000), heightMm: 3140, form: "soffit" },
+      ],
+    });
+    withPackSet(SET, () => {
+      const found = hits(checkRouteSpan(m.head, { ...DUCT, serviceId: "outside_air" }));
+      expect(found.map(h => h.hostId)).toEqual(["step"]);
+    });
+  });
+
   it("dropped below the steps it passes; a pipe gets nothing from Mechanical's rule", () => {
     withPackSet(SET, () => {
       expect(hits(checkRouteSpan(ceilings(), { ...DUCT, bottomMm: 2400, topMm: 2640 }))).toEqual([]);

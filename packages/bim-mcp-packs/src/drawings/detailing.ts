@@ -27,9 +27,6 @@ import {
 import { explain, failure, target, text, baseRevision, type ResolveBimCaller } from "../runtime";
 import { advertisedVariant, commandFamily, parseFamilyArray, parseFamilyValue } from "../parts/describe-commands";
 import { editWithModel, findSheet, findView, stableId } from "../views/views";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
-
-ensureBimChartKinds();
 
 /**
  * Detailing tools for agents, on BIM drafting-view conventions: draw a whole
@@ -115,6 +112,8 @@ type StyledInput = Exclude<DrawInput, { shape: "figure" }>;
 
 interface Owner {
   readonly id: string;
+  /** The model it is in: its add-ons decide which charts there are. */
+  readonly model: ModelState;
   /** Agent point → stored. */
   readonly p: (v: Vec2) => Vec2;
   /** Agent length (feet in a view, inches on a sheet) → stored. */
@@ -127,12 +126,12 @@ interface Owner {
 
 function resolveOwner(model: ModelState, ref: string): Owner | string {
   const sheetId = findSheet(model, ref);
-  if (sheetId) return { id: sheetId, p: (v) => ({ x: v.x * IN, y: v.y * IN }), length: (v) => v * IN, size: (v) => v * IN, back: (v) => ({ x: v.x / IN, y: v.y / IN }), sheet: true };
+  if (sheetId) return { id: sheetId, model, p: (v) => ({ x: v.x * IN, y: v.y * IN }), length: (v) => v * IN, size: (v) => v * IN, back: (v) => ({ x: v.x / IN, y: v.y / IN }), sheet: true };
   const viewId = findView(model, ref);
   const view = viewId ? model.elements[viewId] : undefined;
   if (!viewId || view?.kind !== "view") return `No view or sheet "${ref}". List views and sheets first.`;
   if (view.viewType === "three_d" || view.viewType === "schedule") return `${view.name} takes no drafting; use a detail view, plan, section or sheet.`;
-  return { id: view.id, p: (v) => ({ x: v.x * FT, y: v.y * FT }), length: (v) => v * FT, size: (v) => v * IN, back: (v) => ({ x: v.x / FT, y: v.y / FT }), sheet: false };
+  return { id: view.id, model, p: (v) => ({ x: v.x * FT, y: v.y * FT }), length: (v) => v * FT, size: (v) => v * IN, back: (v) => ({ x: v.x / FT, y: v.y / FT }), sheet: false };
 }
 
 /** The stored line style: a named style, with weight / pattern overriding it. */
@@ -195,7 +194,7 @@ function figureCommand(owner: Owner, input: Extract<DrawInput, { shape: "figure"
   if (!input.chart === !input.file_id) return "Give chart (a chart kind, e.g. plumbing.hunter_curve) or file_id (a workspace PNG or JPEG), not both.";
   const points = [owner.p(input.corner), owner.p(input.opposite)];
   if (input.chart) {
-    if (!chartKind(input.chart)) return `No chart "${input.chart}"; charts: ${chartKinds().map((k) => k.id).join(", ")}.`;
+    if (!chartKind(input.chart, owner.model)) return `No chart "${input.chart}"; charts: ${chartKinds(owner.model).map((k) => k.id).join(", ")}.`;
     return { type: "add_drawing_item", itemId, ownerId: owner.id, shape: "figure", points, figure: { kind: "chart", chart: input.chart, } };
   }
   const name = (input.file_name ?? input.file_id ?? "").trim();

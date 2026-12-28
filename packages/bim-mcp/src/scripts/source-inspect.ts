@@ -117,7 +117,7 @@ export function isSafeRegexPattern(pattern: string): boolean {
     ch === "*" || ch === "+" || ch === "?" || ch === "{";
 
   for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]!;
+    const ch = pattern.charAt(i);
     if (ch === "\\") {
       i += 1;
       continue;
@@ -277,8 +277,8 @@ export function grepScriptSource(
   }
   const matcher = compileGrepMatcher(pattern);
   const matched: number[] = [];
-  for (let i = 0; i < total; i++) {
-    if (matcher.test(all[i]!)) matched.push(i + 1);
+  for (const [i, line] of all.entries()) {
+    if (matcher.test(line)) matched.push(i + 1);
   }
   const kept = matched.slice(0, MAX_GREP_MATCHES);
   const hunks = mergeMatchHunks(all, kept, ctx, false);
@@ -367,8 +367,8 @@ function bestCandidateLine(allLines: readonly string[], failedOld: string): numb
 
   let bestLine: number | null = null;
   let bestScore = 0;
-  for (let i = 0; i < allLines.length; i++) {
-    const lower = allLines[i]!.toLowerCase();
+  for (const [i, line] of allLines.entries()) {
+    const lower = line.toLowerCase();
     let score = 0;
     for (const tok of tokens) {
       if (lower.includes(tok)) score += tok.length;

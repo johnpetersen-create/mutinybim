@@ -68,7 +68,8 @@ describe("landing an import with mesh files", () => {
     const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: "site-1" });
     const store = memoryMeshFileStore();
     const order: string[] = [];
-    const watched: Pick<MeshFileStore, "put"> = { put: async (digest, bytes) => { order.push(`put ${digest.slice(0, 10)}`); await store.put(digest, bytes); } };
+    const keptFor = new Set<string>();
+    const watched: Pick<MeshFileStore, "put"> = { put: async (digest, bytes, modelId) => { order.push(`put ${digest.slice(0, 10)}`); keptFor.add(modelId); await store.put(digest, bytes, modelId); } };
     const main = await host.main.store.head();
     const deps = depsFor(host, watched);
     const logged: ImportLandDeps = {
@@ -89,6 +90,7 @@ describe("landing an import with mesh files", () => {
     expect(records).toHaveLength(1);
     const digest = meshFileInfoOf(records[0])?.digest ?? "";
     expect(store.files.has(digest)).toBe(true);
+    expect([...keptFor]).toEqual(["site-1"]);
     expect(elements.filter((e) => e.kind === "part")).toHaveLength(2);
     expect(result.report.stayLinked).toBe(0);
   });
@@ -109,7 +111,7 @@ describe("landing an import with mesh files", () => {
     const store = memoryMeshFileStore();
     let puts = 0;
     let submits = 0;
-    const halfway: Pick<MeshFileStore, "put"> = { put: async (digest, bytes) => { if (++puts === 2) throw new Error("disk full"); await store.put(digest, bytes); } };
+    const halfway: Pick<MeshFileStore, "put"> = { put: async (digest, bytes, modelId) => { if (++puts === 2) throw new Error("disk full"); await store.put(digest, bytes, modelId); } };
     const deps = depsFor(host, halfway);
     const counted: ImportLandDeps = { ...deps, openBranch: async (id) => { const seq = await deps.openBranch(id); return { ...seq, head: seq.head.bind(seq), submit: (...a: Parameters<typeof seq.submit>) => { submits++; return seq.submit(...a); } }; } };
     const twice = readIfcSource(twoShapes(), { sourceId: "mesh-2", label: "Meshes", disciplines: ["architecture"] });

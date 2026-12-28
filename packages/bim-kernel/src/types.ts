@@ -1,6 +1,6 @@
 import type { StraightSliderAttachment } from "./straight-slider";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
-import { readStoredPackPins } from "./packs/pin";
+import { readStoredPackPins, storedPackPin } from "./packs/pin";
 
 /**
  * MutinyBIM domain model. All lengths are millimetres in plan coordinates
@@ -30,6 +30,12 @@ import type { Ceiling } from "./ceilings/types";
 import type { ClassificationAssignment, ConstructionStageElement } from "./qto/types";
 import type { ValueBasis } from "./basis/types";
 import type { ReferencePlane } from "./datums/reference-plane";
+import type { FindingDispositionElement } from "./findings/record";
+import type { IfcSetRecord } from "./import/kept-sets";
+import type { GateElement, StagePlanElement } from "./lifecycle/records";
+import type { MeshFileRecord } from "./part-model/mesh-file";
+import type { QuestionAnswerElement, QuestionReplyElement } from "./questions/records";
+import type { DivergenceElement, SubmittalElement } from "./submittals/types";
 
 export type * from "./routing/types";
 
@@ -130,6 +136,13 @@ export interface ElementBase extends ModelElementBase {
  */
 export interface AddOnElementTypes {}
 
+/** An add-on's record as the model stores it: its own fields, with the ones every element keeps. For `AddOnElementTypes`. */
+export type StoredAddOnElement<R extends { readonly kind: string }> = ModelElementBase & Omit<R, "id" | "values"> & {
+  readonly classId?: string;
+  readonly typeId?: string;
+  readonly values?: Readonly<Record<string, ParamValue>>;
+};
+
 /** Any record of a kind an add-on in this build types (`AddOnElementTypes`); none in a bare kernel build. */
 export type AddOnElement = AddOnElementTypes[keyof AddOnElementTypes];
 
@@ -193,9 +206,20 @@ export interface LinkedCopyStamp {
   readonly fingerprint: string;
 }
 
+/**
+ * What a person chose when the file left it unclear, as the element came in: the product for a pipe whose material
+ * the file named by a word this model doesn't know, or a pipe's listed size where the file draws it at its nominal
+ * size. The file's own words stay in its kept sets; this says what was decided in their place.
+ */
+export type ImportDecision =
+  | { readonly kind: "pipe_material"; readonly fileMaterial: string | null; readonly productId: string; readonly product: string }
+  | { readonly kind: "pipe_size"; readonly product: string; readonly nominalMm: number; readonly outsideMm: number; readonly drawnMm: number };
+
 /** Source identity shared by imported records in every discipline. */
 export interface ImportProvenance {
   readonly ifcGlobalId?: string;
+  /** Standard IFC subtype of a converted occurrence, when its native class has no more specific mapping. */
+  readonly ifcSubtype?: { readonly entity: string; readonly predefinedType: string; readonly classId: string };
   /** Stable linked model id, even if the host omits the version history. */
   readonly ifcReferenceId?: string;
   /** Source parts folded into this one record by the import rule. Older imports only identify the whole. */
@@ -213,6 +237,8 @@ export interface ImportProvenance {
    * shape: once the element no longer matches it, they are no longer written to IFC (`keptQuantitiesHold`).
    */
   readonly ifcSetsOf?: string;
+  /** What the person chose at import where the file was unclear; absent when nothing was. */
+  readonly importChoices?: readonly ImportDecision[];
 }
 
 /** A text, number or truth value as a file gives it in a property. */
@@ -327,6 +353,20 @@ export interface ElementCore extends ClassifiedCore {
   readonly classification?: readonly ClassificationAssignment[];
   /** The construction stage it is built in (`construction_stage` record id). Written only to peers advertising `construction:stages`. */
   readonly constructionStageId?: string;
+  /** What site recorded about it (#2291): the day it was installed and inspected, and who said so. Not a design value. Written only to peers advertising `construction:install_status`. */
+  readonly installStatus?: InstallStatusRecord;
+}
+
+/** One step of an element's installed status: the day (YYYY-MM-DD) and, when given, who recorded it. */
+export interface InstallStepRecord {
+  readonly on: string;
+  readonly by?: string;
+}
+
+/** An element's installed status: each step keeps its own day, so recording the inspection never erases the install. No record: not started. */
+export interface InstallStatusRecord {
+  readonly installed?: InstallStepRecord;
+  readonly inspected?: InstallStepRecord;
 }
 
 /**
@@ -506,8 +546,14 @@ export interface Beam extends ModelElementBase, ElementCore {
   readonly end: Vec2;
   /** Rectangular cross-section width across the beam's line, mm. Absent on older records (falls back to type size or 200 mm). */
   readonly widthMm?: number;
-  /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
+  /** Cross-section depth, mm, in the measure `depthMeasured` names. Absent on older records (falls back to type size or 400 mm). */
   readonly depthMm?: number;
+  /**
+   * Which way the stated depth (and every height in its section: an outline's `y`, a flange's thickness) is measured on
+   * a sloped beam. `"square"`: square to the member, as its size is sold. Absent: vertically. The same thing on a level beam.
+   * `beamDepthScale` (`elements/beam-depth.ts`) turns either into the vertical depth.
+   */
+  readonly depthMeasured?: string;
   /**
    * Its own cross-section, one closed outer ring (an imported I, L or angle), across its line, y up. The
    * outline's top is placed at the beam's line, whatever height it was drawn at (`beamSectionFromTop`). `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
@@ -722,7 +768,13 @@ export type OrganizationElement = OrganizationElementRecord;
 /** The engineers' spaces, zones and the PDF / CAD pages they trace over (spaces/types.ts). */
 export type SpatialDesignElement = Space | Zone | DrawingUnderlay | SpaceSeparator;
 
-export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane;
+/**
+ * Records the kernel keeps through a kind row (`registerKernelKindRows`): never drawn, no shape, no ends. A saved
+ * analysis result is one too, but its `values` is a list, not an element's parameter values, so it stays out of the union.
+ */
+export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord;
+
+export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane | KernelRecordElement;
 export type ElementKind = BimElement["kind"];
 
 /** The connector end names stored models have used since round 1. */
@@ -762,6 +814,13 @@ export interface ModelState {
   readonly elements: Readonly<Record<string, BimElement>>;
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
+  /**
+   * Run segments whose saved flow an edit must keep, because this copy was not
+   * given everything on their systems (a script's partial read): a flow worked
+   * out from what is here would be too low. Set on a working copy only, never
+   * saved or sent. Absent: the copy holds the whole model.
+   */
+  readonly storedFlows?: ReadonlySet<string>;
 }
 
 export interface ModelSettings {
@@ -839,7 +898,8 @@ const SETTING_KEYS = ["minStraightMm", "tapEndClearanceMm", "minTapSpacingMm", "
  * Model settings as stored or sent. Models first opened before Oct 22 2026
  * hold them JSON-encoded a second time (a string); every comparison against
  * an undefined tolerance then fails, and each drag refused as "pulled back
- * past the elbow". Throws when the value isn't settings at all.
+ * past the elbow". Throws when the value isn't settings at all. Keys a newer
+ * release added are kept as they are; `writeModelSettings` is the way back.
  */
 export function readModelSettings(raw: unknown): ModelSettings {
   let value: unknown = raw;
@@ -857,15 +917,14 @@ export function readModelSettings(raw: unknown): ModelSettings {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Model setting ${key} must be a number of mm, got ${JSON.stringify(v)}`);
     out[key] = v;
   }
-  const packs = readPackPins((value as Record<string, unknown>).packs);
-  const requirementsSources = readRequirementsSourcePins((value as Record<string, unknown>).requirementsSources);
-  const rawStrictProvenance = (value as Record<string, unknown>).strictProvenance;
+  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, ...others } = value as Record<string, unknown>;
+  const packs = readPackPins(rawPacks);
+  const requirementsSources = readRequirementsSourcePins(rawRequirementsSources);
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
-  const rawUnitSystem = (value as Record<string, unknown>).unitSystem;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
-  const rawBranchApprovals = (value as Record<string, unknown>).branchApprovals;
   const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
   return {
+    ...others,
     ...out,
     ...(packs ? { packs } : {}),
     ...(requirementsSources ? { requirementsSources } : {}),
@@ -873,6 +932,11 @@ export function readModelSettings(raw: unknown): ModelSettings {
     ...(unitSystem !== undefined ? { unitSystem } : {}),
     ...(branchApprovals !== undefined ? { branchApprovals } : {}),
   };
+}
+
+/** Model settings as they are stored: what `readModelSettings` read, with each add-on pin's kept fields back on the pin. */
+export function writeModelSettings(settings: ModelSettings): Record<string, unknown> {
+  return { ...settings, ...(settings.packs ? { packs: settings.packs.map(storedPackPin) } : {}) };
 }
 
 /** Stored requirements-source pins, kept for sources this host lacks; a malformed list is reported and dropped, never half-read. */

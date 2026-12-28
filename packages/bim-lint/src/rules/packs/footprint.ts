@@ -1,11 +1,12 @@
-import { convexHullCcw, cross, distanceToOutline, dot, length, pointInOutline, pointSegmentDistanceMm, previewRoomFromWalls, sub, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
-import { growAabb, measurePair, type PairMeasure } from "../../geometry/convex";
+import { convexHullCcw, cross, distanceToOutline, dot, length, pointInOutline, pointSegmentDistanceMm, previewRoomFromWalls, sub, surfaceFaceRow, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
+import { boxConvex, growAabb, measurePair, type PairMeasure } from "../../geometry/convex";
+import { linkedClearanceMiss } from "../../geometry/linked-faces";
 import type { BodyRecord, Surface } from "../../index-state";
 import type { RuleContext } from "../registry";
 
 /**
  * Whether a part stands in the building's footprint, and when it does not,
- * whether a wall holds it up. The placement rules (outside-building,
+ * whether a wall or a roof's edge holds it up. The placement rules (outside-building,
  * floating-equipment) and the clash rules read the same answer, so a facade
  * part bolted to a wall is never "outside the building" by one rule and
  * "touching the wall" by another.
@@ -68,6 +69,13 @@ function isWallBody(ctx: RuleContext, b: BodyRecord): boolean {
   return b.linkedKind === "wall" && ctx.config.include_linked;
 }
 
+/** A roof body: one drawn with an add-on, or a linked model's (when linked models are read). */
+function isRoofBody(ctx: RuleContext, b: BodyRecord): boolean {
+  if (b.elementId === null) return b.linkedKind === "roof" && ctx.config.include_linked;
+  const kind = ctx.model.elements[b.elementId]?.kind;
+  return kind !== undefined && surfaceFaceRow(kind)?.role === "roof";
+}
+
 /** Touching or overlapping within `tolerance_in`: the solids meet. */
 function meets(m: PairMeasure, tolMm: number): boolean {
   return m.kind === "overlap" || m.gapMm <= tolMm;
@@ -88,28 +96,36 @@ function freeOutside(ctx: RuleContext, part: BimElement, body: BodyRecord): bool
 }
 
 /**
- * The wall that bears a free part outside the footprint: one of our walls,
+ * The wall or roof that bears a free part outside the footprint: one of ours,
  * or a linked model's, whose solid the part's solid touches or overlaps
  * within `tolerance_in` (default 1/2 in.). Our wall is its prism along its
  * centreline, its thickness across and its base to its top, turned as the
  * wall is (a facade a fraction of a degree off the grid is measured on its
  * face, not on its axis-aligned box); a linked wall is its plan hull (or
  * mesh) from its bottom to its top. The part's centre is outside the
- * footprint, so the face it bears on is the wall's outside face. A part
- * only near a wall, farther off than the tolerance, is borne by none.
+ * footprint, so the face it bears on is the wall's outside face, or the
+ * roof's edge (rake trim, a gutter, an end closure). A part only near one,
+ * farther off than the tolerance, is borne by none.
  */
-export function bearsOnWall(ctx: RuleContext, part: BimElement): BodyRecord | null {
+export function bearsOnShell(ctx: RuleContext, part: BimElement): BodyRecord | null {
   const body = ctx.body(part.id);
   if (!body) return null;
-  const tol = ctx.config.tolerance_in * MM_PER_IN;
+  // Include exact contact at the limit despite roundoff in the world
+  // coordinates and the face test's strict interior check.
+  const tol = ctx.config.tolerance_in * MM_PER_IN + 1e-6;
   let pieces: ReturnType<BodyRecord["pieces"]> | null = null;
   for (const other of ctx.bodiesNear(growAabb(body.box, tol))) {
-    if (other.key === body.key || !isWallBody(ctx, other)) continue;
+    if (other.key === body.key || !(isWallBody(ctx, other) || isRoofBody(ctx, other))) continue;
     // Two heights both assumed from different level names can't be compared.
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId !== null && !ctx.coexists(part.id, other.elementId)) continue;
     pieces ??= body.pieces();
-    if (meets(measurePair(pieces, other.pieces(), tol + 1), tol)) return other;
+    if (!meets(measurePair(pieces, other.pieces(), tol + 1, "intersection", tol), tol)) continue;
+    // A linked roof's prism spans its full rise. A closed mesh can prove even
+    // the expanded part box misses the slope.
+    if (other.linkedKind === "roof" && other.trianglesMm &&
+        linkedClearanceMiss(boxConvex(growAabb(body.box, tol)), other.box, other.trianglesMm)) continue;
+    return other;
   }
   return null;
 }

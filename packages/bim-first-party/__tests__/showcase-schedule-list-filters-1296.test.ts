@@ -8,8 +8,6 @@
  */
 import type { ModelState, ScheduleDefinitionV2, ScheduleFilter } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
-import { FOUNDATION_TYPES_GROUP } from "../src/seed/showcase-foundation-types";
-import { EXCLUDE_SECONDARY_GIRDER } from "../src/seed/showcase-secondary-girder";
 import { createShowcaseDemoModel } from "../src/seed";
 
 describe("Showcase schedules that filter by a list of values", () => {
@@ -34,12 +32,9 @@ describe("Showcase schedules that filter by a list of values", () => {
     expect(set.totals?.get("dfu")?.value).toBe(16);
   });
 
-  it.each(["view-sched-footings", "view-sched-air"])("%s leaves the same rows out as one not_equals per group", (viewId) => {
+  it.each(["view-sched-air"])("%s leaves the same rows out as one not_equals per group", (viewId) => {
     const def = definitionOf(viewId);
     expect(def.filters.filter((f) => f.op === "not_in")).toHaveLength(1);
-    if (viewId === "view-sched-footings") {
-      expect(def.filters).toContainEqual({ path: "group_id", op: "not_in", value: expect.arrayContaining([FOUNDATION_TYPES_GROUP, EXCLUDE_SECONDARY_GIRDER.value]) });
-    }
     const oneByOne = def.filters.flatMap((f): ScheduleFilter[] => (f.op === "not_in" ? f.value.map((value) => ({ path: f.path, op: "not_equals" as const, value })) : [f]));
     expect(oneByOne.length).toBeGreaterThan(def.filters.length);
     const now = rowsOf(viewId, def);

@@ -7,7 +7,7 @@ import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
 import { Spinner } from '../../ui/spinner'
-import { statusBadge, type BadgeTone, type ConnectionProblem } from '../operator-messages'
+import { MODEL_VIEW_ONLY, statusBadge, type BadgeTone, type ConnectionProblem } from '../operator-messages'
 
 const TONE_CLASS: Record<BadgeTone, string> = {
   ok: 'gap-1.5 border-transparent bg-transparent px-1 font-medium text-(--mutiny-muted)',
@@ -19,6 +19,7 @@ const TONE_CLASS: Record<BadgeTone, string> = {
 /** What the open chip explains, beyond its one-line label. */
 function details(label: string, status: ConnectionStatus | 'read_only', save: SaveState, problem: ConnectionProblem | null, editPaused: string | null): string {
   if (problem) return label === problem.title ? problem.message : `${problem.title}. ${problem.message}`
+  if (editPaused === MODEL_VIEW_ONLY) return 'You can look around, but not change anything here. The model’s owner can let you edit.'
   if (editPaused) return editPaused
   if (status === 'degraded') return save.message ?? 'The model server is up but can’t save right now. Your edits are kept and sent again.'
   if (save.pending > 0) return 'Your latest edit is on its way to the model server.'
@@ -47,7 +48,7 @@ export function ConnectionStatusChip({
   readonly onRetry: () => void
 }) {
   const badge = statusBadge(status, save, problem, editPaused)
-  const canRetry = status !== 'read_only' && (status !== 'live' || problem !== null || editPaused !== null) && problem?.kind !== 'no_model' && problem?.kind !== 'loading' && problem?.kind !== 'no_access' && status !== 'denied'
+  const canRetry = status !== 'read_only' && (status !== 'live' || problem !== null || (editPaused !== null && editPaused !== MODEL_VIEW_ONLY)) && problem?.kind !== 'no_model' && problem?.kind !== 'loading' && problem?.kind !== 'no_access' && status !== 'denied'
   return (
     <Popover>
       <PopoverTrigger asChild>

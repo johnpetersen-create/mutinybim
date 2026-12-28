@@ -1,6 +1,8 @@
 import type { BimElement, Vec2 } from "../types";
 import { polygonOverlapAreaMm2 } from "./analytical-boundaries";
 import { boxOf, MM2_PER_M2, outlineAreaMm2, outlineFault, spaceOutlines, type Box } from "./space-geometry";
+import { ancestorsOf } from "./nesting";
+import type { Space } from "./types";
 import { zoneBoundsOf } from "./zone-bounds";
 
 export interface ZoneSpaceArea {
@@ -48,47 +50,168 @@ export function measureZoneSpaceAreas(
     seen.add(id);
     const space = read(id);
     if (space?.kind !== "space") return fail(`Zone ${zoneId} is missing space ${id}.`);
-    if (space.bounds.kind === "bounded" && space.bounds.open) return fail(`Space ${id} has an open boundary.`);
-    if (space.origin.kind === "detected" && !space.origin.accepted) return fail(`Space ${id} has not been accepted.`);
-    const level = space.levelId ?? (space.bounds.kind === "bounded" ? space.bounds.levelId : undefined);
-    const storey = level ? read(level) : undefined;
-    if (!level || storey?.kind !== "level") return fail(`Space ${id} needs a level.`);
-    if (space.bounds.kind === "bounded" && space.bounds.levelId !== level) return fail(`Space ${id} has conflicting levels.`);
-    if (space.bounds.kind === "rooms") {
-      for (const roomId of space.bounds.roomIds) {
-        if (seen.has(roomId)) return fail(`Zone ${zoneId} counts room ${roomId} twice.`);
-        seen.add(roomId);
-        const room = read(roomId);
-        if (room?.kind !== "room") return fail(`Space ${id} is missing room ${roomId}.`);
-        const wrongLevel = room.placement?.kind === "area" ? room.placement.levelId !== level : room.partition?.level && room.partition.level !== storey.name;
-        if (wrongLevel) return fail(`Room ${roomId} and space ${id} are on different levels.`);
-      }
-    }
-    // Measure exactly the geometry used for overlap checks. A room's
-    // recorded area may be rounded, imported or from an earlier boundary.
-    let areaM2 = 0;
-    const floor = levels.get(level) ?? [];
-    levels.set(level, floor);
-    for (const outline of spaceOutlines(elements, space)) {
-      if (outlineFault(outline)) return fail(`Space ${id} has an invalid outline.`);
-      areaM2 += outlineAreaMm2(outline) / MM2_PER_M2;
-      floor.push({ id, box: boxOf(outline), outline });
-    }
-    if (!Number.isFinite(areaM2) || areaM2 <= 0) return fail(`Space ${id} has no measurable floor area.`);
+    const areaM2 = measureFloor(elements, space, levels, read, { seen, zoneId });
+    if (typeof areaM2 === "string") return fail(areaM2);
     spaces.push({ id, areaM2, category: space.use?.useId ?? "" });
     total += areaM2;
   }
+  for (const { a, b } of overlaps(levels)) return fail(`Zone ${zoneId} counts overlapping floor area in ${a} and ${b}.`);
+  return { zoneId, areaM2: total, spaces };
+}
+
+type Elements = Readonly<Record<string, BimElement>>;
+
+function measureFloor(
+  elements: Elements,
+  space: Space,
+  levels: Map<string, Footprint[]>,
+  read: (id: string) => BimElement | undefined,
+  scope?: { seen: Set<string>; zoneId: string },
+): number | string {
+  const { id } = space;
+  if (space.bounds.kind === "bounded" && space.bounds.open) return `Space ${id} has an open boundary.`;
+  if (space.origin.kind === "detected" && !space.origin.accepted) return `Space ${id} has not been accepted.`;
+  const level = space.levelId ?? (space.bounds.kind === "bounded" ? space.bounds.levelId : undefined);
+  const storey = level ? read(level) : undefined;
+  if (!level || storey?.kind !== "level") return `Space ${id} needs a level.`;
+  if (space.bounds.kind === "bounded" && space.bounds.levelId !== level) return `Space ${id} has conflicting levels.`;
+  if (space.bounds.kind === "rooms") {
+    for (const roomId of space.bounds.roomIds) {
+      if (scope?.seen.has(roomId)) return `Zone ${scope.zoneId} counts room ${roomId} twice.`;
+      scope?.seen.add(roomId);
+      const room = read(roomId);
+      if (room?.kind !== "room") return `Space ${id} is missing room ${roomId}.`;
+      const wrongLevel = room.placement?.kind === "area" ? room.placement.levelId !== level : room.partition?.level && room.partition.level !== storey.name;
+      if (wrongLevel) return `Room ${roomId} and space ${id} are on different levels.`;
+    }
+  }
+  // Measure exactly the geometry used for overlap checks. A room's
+  // recorded area may be rounded, imported or from an earlier boundary.
+  let areaM2 = 0;
+  const floor = levels.get(level) ?? [];
+  levels.set(level, floor);
+  for (const outline of spaceOutlines(elements, space)) {
+    if (outlineFault(outline)) return `Space ${id} has an invalid outline.`;
+    areaM2 += outlineAreaMm2(outline) / MM2_PER_M2;
+    floor.push({ id, box: boxOf(outline), outline });
+  }
+  if (!Number.isFinite(areaM2) || areaM2 <= 0) return `Space ${id} has no measurable floor area.`;
+  return areaM2;
+}
+
+function* overlaps(levels: Map<string, Footprint[]>, compare?: (a: string, b: string) => boolean) {
   // Sweep each level separately. Touching walls do not count as overlaps.
   for (const floor of levels.values()) {
     floor.sort((a, b) => a.box.minX - b.box.minX);
     for (const [i, a] of floor.entries()) {
       for (let j = i + 1; j < floor.length; j++) {
-        const b = floor[j]!;
-        if (b.box.minX >= a.box.maxX) break;
+        const b = floor[j];
+        if (!b || b.box.minX >= a.box.maxX) break;
         if (b.box.minY >= a.box.maxY || b.box.maxY <= a.box.minY) continue;
-        if (polygonOverlapAreaMm2(a.outline, b.outline) > 1e-6) return fail(`Zone ${zoneId} counts overlapping floor area in ${a.id} and ${b.id}.`);
+        if (compare && !compare(a.id, b.id)) continue;
+        const mm2 = polygonOverlapAreaMm2(a.outline, b.outline);
+        if (mm2 > 1e-6) yield { a: a.id, b: b.id, mm2 };
       }
     }
   }
-  return { zoneId, areaM2: total, spaces };
+}
+
+/** Measure each selected floor once. A parent link is organizational, never
+ * evidence of containment. Only a selected ancestor covering the whole
+ * measured footprint on its level can stand in for a descendant. */
+export function measureSelectedSpaceAreas(elements: Elements, spaces: readonly Space[]) {
+  return selectedFloors(elements, spaces, new Map());
+}
+
+function selectedFloors(elements: Elements, spaces: readonly Space[], levels: Map<string, Footprint[]>) {
+  const problems: string[] = [];
+  const read = (id: string) => elements[id];
+  const areas = new Map<string, number>();
+  for (const space of spaces) {
+    if (areas.has(space.id)) {
+      problems.push(`Space ${space.id} is listed twice.`);
+      continue;
+    }
+    const area = space.bounds.kind === "none" ? `Space ${space.id} isn't drawn yet.` : measureFloor(elements, space, levels, read);
+    if (typeof area === "string") problems.push(area);
+    else areas.set(space.id, area);
+  }
+
+  // Accumulate intersections across all room outlines. A self-overlap
+  // invalidates the measurement even when a parent covers both rooms.
+  const shared = new Map<string, Map<string, number>>();
+  function add(a: string, b: string, mm2: number) {
+    const neighbors = shared.get(a) ?? new Map<string, number>();
+    neighbors.set(b, (neighbors.get(b) ?? 0) + mm2);
+    shared.set(a, neighbors);
+  }
+  for (const { a, b, mm2 } of overlaps(levels)) {
+    if (a === b) problems.push(`Space ${a} contains overlapping rooms.`);
+    else {
+      add(a, b, mm2);
+      add(b, a, mm2);
+    }
+  }
+  const counted = new Set<string>();
+  const rows = spaces.map((space) => {
+    const areaM2 = areas.get(space.id) ?? null;
+    const neighbors = shared.get(space.id);
+    const parent = areaM2 !== null && neighbors ? ancestorsOf(elements, space).find((ancestor) => {
+      const overlap = neighbors.get(ancestor.id);
+      return overlap !== undefined && Math.abs(areaM2 * MM2_PER_M2 - overlap) <= 1e-6;
+    }) : undefined;
+    if (!parent) counted.add(space.id);
+    return { space, areaM2, insideId: parent?.id ?? null };
+  });
+  for (const a of counted) {
+    for (const b of shared.get(a)?.keys() ?? []) {
+      if (a < b && counted.has(b)) problems.push(`Spaces ${a} and ${b} cover the same floor. Check the boundaries or list only one.`);
+    }
+  }
+  return { rows, problems };
+}
+
+/** Sum floor prisms only when their interiors are disjoint. Different level
+ * IDs can share an elevation. A shared face alone has no volume. Reuse the
+ * exact floor outlines and skip polygon clipping for disjoint height ranges. */
+export function measureSelectedSpaceVolume(elements: Elements, spaces: readonly Space[]) {
+  const levels = new Map<string, Footprint[]>();
+  const { rows, problems } = selectedFloors(elements, spaces, levels);
+  const ranges = new Map<string, { level: string; bottom: number; top: number }>();
+  const missingHeight: Space[] = [];
+  let total = 0;
+  for (const { space, areaM2, insideId } of rows) {
+    if (insideId !== null) problems.push(`Space ${space.id} is inside ${insideId}. List only one for room volume.`);
+    const height = space.ceilingHeightMm;
+    if (height === undefined || !Number.isFinite(height) || height <= 0) {
+      missingHeight.push(space);
+      continue;
+    }
+    if (areaM2 === null) continue;
+    const level = space.levelId ?? (space.bounds.kind === "bounded" ? space.bounds.levelId : undefined);
+    const storey = level && elements[level];
+    if (!level || !storey || storey.kind !== "level" || !Number.isFinite(storey.elevationMm + height)) {
+      problems.push(`Space ${space.id} needs a level elevation.`);
+      continue;
+    }
+    ranges.set(space.id, { level, bottom: storey.elevationMm, top: storey.elevationMm + height });
+    total += areaM2 * (height / 1000);
+  }
+  if (levels.size > 1 && !problems.length && !missingHeight.length) {
+    const all = new Map([["all", [...levels.values()].flat()]]);
+    for (const { a, b } of overlaps(all, (i, j) => {
+      const x = ranges.get(i), y = ranges.get(j);
+      if (!x || !y || x.level === y.level) return false;
+      // A converted ceiling (9 * 304.8) and a stored level (2743.2) can
+      // differ by an ulp. Ignore only floating point noise at a shared face.
+      const lower = Math.max(x.bottom, y.bottom);
+      const upper = Math.min(x.top, y.top);
+      return upper - lower > Number.EPSILON * Math.max(1, Math.abs(lower), Math.abs(upper));
+    })) {
+      problems.push(`Spaces ${a} and ${b} overlap in height and plan. Check the level elevations and ceilings.`);
+      break;
+    }
+  }
+  if (!Number.isFinite(total)) problems.push("Space volume is outside the supported range.");
+  return { volumeM3: problems.length || missingHeight.length ? null : total, problems, missingHeight };
 }

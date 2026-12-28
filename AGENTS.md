@@ -17,7 +17,7 @@ lists what it left to CI.
 
 | If you change | Also |
 | --- | --- |
-| The script kit, an example, a command, calc, model check, pack read, add-on or tool | Run `npm run docs` (10 s) and commit what it writes. Never edit `docs/reference/`, `llms.txt` or `*.generated.ts` by hand. |
+| The script kit, an example, a command, calc, model check, pack read, add-on or tool | Run `npm run docs` (10 s) and commit what it writes. Never edit `docs/reference/`, `llms.txt`, the README's counts block or `*.generated.ts` by hand. |
 | The script kit | Run an example that uses the change: `npm run example -- <name>` (12 s) |
 | Which sheets or levels the Showcase has, or their names | Run `npm run showcase:outline` and commit the result |
 | A new model check | [Prove it finds the problem](CONTRIBUTING.md#add-a-check), and run `npx jest packages/bim-lint` (1 min) |
@@ -37,6 +37,13 @@ If the model server reports missing modules, run
   feature or opening a PR. Link the actual checks and report any gates still
   open. Use disposable local models, and leave production models and unrelated
   processes untouched.
+
+## Walk, meetings, avatars and games
+
+Read [the gaming room](docs/GAMING-ROOM.md) first. It is one room: people talk,
+play in and change the same building together, and anyone's agent can add to it
+with a script. Never build a second viewer, a simplified guest page, or a game
+that needs our code to change.
 
 ## Tools: script-first, ten at most
 
@@ -69,6 +76,11 @@ person's approval → `bim_apply_output`.
    `bim_script_reference`, then check, preview and apply as above. Read the
    result back from a fresh client.
 
+## Drawings: no line work in place of a feature
+
+Never draw lines, shapes or a typed table in place of something the model or a
+feature can show. If the feature is missing, build it or report it.
+
 ## Data from outside
 
 A server reply, a file, stored JSON or a child process can hold anything. Check
@@ -91,6 +103,15 @@ Data the same code just wrote needs no schema.
 Use the components and `--mutiny-*` variables from `packages/bim-ui`, never your
 own controls or colors, and check light and dark. Tests catch little of this, so
 read [the rules](CONTRIBUTING.md#one-look-the-shared-theme-and-components) first.
+
+## Engineering review is a courtesy
+
+Never write that anything needs, awaits or had a licensed review, and never
+name a professional as a reviewer. Git history is permanent, so that is a
+liability for a real person. Say what was checked, what wasn't and what to
+compare it with. The `requested licensed review` label asks for a courtesy look
+and never blocks a merge. See
+[the rule](CONTRIBUTING.md#engineering-review-is-a-courtesy).
 
 ## Cryptography
 

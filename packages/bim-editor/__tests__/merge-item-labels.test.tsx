@@ -41,3 +41,13 @@ it('compares saved values and labels a removed decision from its parent alone', 
   expect(items.textContent).toContain('Removed · Decision · 80 mm')
   expect(items.textContent).not.toMatch(/Internal note|Source reasoning/)
 })
+
+it('names a record the branch removed when no parent snapshot came, and only for the branch itself', () => {
+  const gone = asElementId('room-9')
+  const { rerender } = render(<MergeItems model={model} ids={[gone]} atBranchHead />)
+  const items = screen.getByRole('list', { name: 'Changed items' })
+  expect(items.textContent).toBe('room-9Removed on this branch')
+  // Another branch's model can lack a record for other reasons.
+  rerender(<MergeItems model={model} ids={[gone]} />)
+  expect(items.textContent).toContain('Item unavailable')
+})

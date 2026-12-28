@@ -111,6 +111,7 @@ function Comparison({ pull, comment, before, after, selection, select, mode, set
   const revision = pull.branchHead
   const openSheet = (s: typeof sheets[number]) => select({ kind: 'sheet', id: s.sheetId, revision, label: s.number })
   const index = sheet ? sheets.indexOf(sheet) : -1
+  const previousSheet = sheets[index - 1], nextSheet = sheets[index + 1]
   const anchor: PullAnchor | undefined = sheet ? { kind: 'sheet', id: sheet.sheetId, revision, label: sheet.number } :
     row ? { kind: 'element', id: row.id, label: row.label, revision } : undefined
   const surface = <section data-testid="pull-request-changes" className="@container flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background">
@@ -121,9 +122,9 @@ function Comparison({ pull, comment, before, after, selection, select, mode, set
       </Button>
       <span className="mr-auto text-muted-foreground tabular-nums">+{diff.counts.added} added · {diff.counts.modified} modified · −{diff.counts.removed} removed</span>
       {sheet && <div className="flex items-center gap-1">
-        <Button aria-label="Previous sheet" size="icon-xs" variant="ghost" disabled={!index} onClick={() => openSheet(sheets[index - 1]!)}><ChevronLeft /></Button>
+        <Button aria-label="Previous sheet" size="icon-xs" variant="ghost" disabled={!index} onClick={() => { if (previousSheet) openSheet(previousSheet) }}><ChevronLeft /></Button>
         <span className="tabular-nums">{index + 1} of {sheets.length}</span>
-        <Button aria-label="Next sheet" size="icon-xs" variant="ghost" disabled={index === sheets.length - 1} onClick={() => openSheet(sheets[index + 1]!)}><ChevronRight /></Button>
+        <Button aria-label="Next sheet" size="icon-xs" variant="ghost" disabled={index === sheets.length - 1} onClick={() => { if (nextSheet) openSheet(nextSheet) }}><ChevronRight /></Button>
       </div>}
       {pull.canComment && anchor && after.elements[anchor.id] &&
         <Button size="sm" variant="outline" onClick={() => comment(anchor)}><MessageSquarePlus />Comment</Button>}

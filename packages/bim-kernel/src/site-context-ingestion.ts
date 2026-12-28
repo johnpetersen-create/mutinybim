@@ -250,6 +250,20 @@ export function siteOriginFromElement(
   };
 }
 
+/** Signed longitude or displacement in degrees. Keep in-range values exact. */
+function wrapLongitude(degrees: number): number {
+  const turn = degrees % 360;
+  return turn > 180 ? turn - 360 : turn < -180 ? turn + 360 : turn;
+}
+
+/** A local chart breaks on the meridian opposite the site. Connecting across
+ * that break would draw a remote edge straight through the site. */
+export function crossesSiteProjectionSeam(fromLonDeg: number, toLonDeg: number, origin: SiteGeoOrigin): boolean {
+  const from = wrapLongitude(fromLonDeg - origin.longitudeDeg);
+  const to = wrapLongitude(toLonDeg - origin.longitudeDeg);
+  return Math.abs(to - from) >= 180;
+}
+
 /**
  * Convert a WGS84 `(latitudeDeg, longitudeDeg)` point into local model plan
  * coordinates `(x, y)` in millimetres using a local WGS84 tangent plane
@@ -259,7 +273,7 @@ export function siteOriginFromElement(
  */
 export function wgs84ToLocalSiteMm(latitudeDeg: number, longitudeDeg: number, origin: SiteGeoOrigin): Vec2 {
   const { metersPerDegLat, metersPerDegLon } = metersPerDegreeAtLat(origin.latitudeDeg);
-  const eastMm = (longitudeDeg - origin.longitudeDeg) * metersPerDegLon * 1000;
+  const eastMm = wrapLongitude(longitudeDeg - origin.longitudeDeg) * metersPerDegLon * 1000;
   const northMm = (latitudeDeg - origin.latitudeDeg) * metersPerDegLat * 1000;
 
   // Inverse of Rz(trueNorthDeg): rotate clockwise by trueNorthDeg (i.e. CCW by -trueNorthDeg)
@@ -297,7 +311,7 @@ export function localSiteMmToWgs84(
   const { metersPerDegLat, metersPerDegLon } = metersPerDegreeAtLat(origin.latitudeDeg);
   return {
     latitudeDeg: origin.latitudeDeg + northMm / 1000 / metersPerDegLat,
-    longitudeDeg: origin.longitudeDeg + eastMm / 1000 / metersPerDegLon,
+    longitudeDeg: wrapLongitude(origin.longitudeDeg + eastMm / 1000 / metersPerDegLon),
   };
 }
 
@@ -521,8 +535,9 @@ function leastRingRotation(vertices: readonly string[]): string {
   let b = 1;
   let k = 0;
   while (a < n && b < n && k < n) {
-    const left = vertices[(a + k) % n]!;
-    const right = vertices[(b + k) % n]!;
+    const left = vertices[(a + k) % n];
+    const right = vertices[(b + k) % n];
+    if (left === undefined || right === undefined) throw new Error("A footprint ring is missing a vertex.");
     if (left === right) {
       k++;
       continue;
@@ -552,24 +567,26 @@ function ringKey(vertices: readonly string[]): string {
 function extractRingLocalMm(rawRing: unknown, origin: SiteGeoOrigin, vertices?: string[]): Vec2[] | null {
   if (!Array.isArray(rawRing) || rawRing.length < 3) return null;
   const pts: Vec2[] = [];
+  let firstLon: number | undefined;
+  let previousLon: number | undefined;
   for (const coord of rawRing) {
     if (!Array.isArray(coord) || coord.length < 2) continue;
     const lon = Number(coord[0]);
     const lat = Number(coord[1]);
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    if (previousLon !== undefined && crossesSiteProjectionSeam(previousLon, lon, origin)) return null;
+    firstLon ??= lon;
+    previousLon = lon;
     vertices?.push(JSON.stringify([lon, lat]));
     const local = wgs84ToLocalSiteMm(lat, lon, origin);
     const prev = pts[pts.length - 1];
     if (prev && Math.hypot(local.x - prev.x, local.y - prev.y) < 10) continue;
     pts.push(local);
   }
-  if (pts.length >= 2) {
-    const first = pts[0]!;
-    const last = pts[pts.length - 1]!;
-    if (Math.hypot(first.x - last.x, first.y - last.y) < 10) {
-      pts.pop();
-    }
-  }
+  if (firstLon !== undefined && previousLon !== undefined && crossesSiteProjectionSeam(previousLon, firstLon, origin)) return null;
+  const first = pts[0];
+  const last = pts.at(-1);
+  if (pts.length >= 2 && first && last && Math.hypot(first.x - last.x, first.y - last.y) < 10) pts.pop();
   return pts.length >= 3 ? pts : null;
 }
 
@@ -710,15 +727,16 @@ export function prepareSiteMassingImport(
       };
     }
     for (let ri = 0; ri < exteriorRings.length; ri++) {
-      const vertices: string[] | undefined = sourceId === undefined ? [] : undefined;
-      const ring = extractRingLocalMm(exteriorRings[ri], origin, vertices);
+      // Only a footprint with no id of its own is named by its vertices.
+      const vertices: string[] = [];
+      const ring = extractRingLocalMm(exteriorRings[ri], origin, singleId === undefined ? vertices : undefined);
       if (!ring) continue;
       const c = polygonCentroid(ring);
       const distMm = Math.hypot(c.x - baseOriginX, c.y - baseOriginY);
       if (excludeRadiusMm > 0 && distMm < excludeRadiusMm) continue;
       const id = source && source.partCount > 1
         ? `${source.partPrefix.length + String(ri + 1).length > 120 ? source.overflowPrefix : source.partPrefix}${ri + 1}`
-        : singleId ?? footprintId(idPrefix, ringKey(vertices!));
+        : singleId ?? footprintId(idPrefix, ringKey(vertices));
       candidates.push({
         source,
         distMm,
@@ -869,15 +887,16 @@ export function generateSyntheticSiteContextBundle(
         const hd = (b.dM * 1000) / 2;
         const cx = b.cxM * 1000;
         const cy = b.cyM * 1000;
+        const southWest = localSiteMmToWgs84(cx - hw, cy - hd, origin);
         const corners = [
-          localSiteMmToWgs84(cx - hw, cy - hd, origin),
+          southWest,
           localSiteMmToWgs84(cx + hw, cy - hd, origin),
           localSiteMmToWgs84(cx + hw, cy + hd, origin),
           localSiteMmToWgs84(cx - hw, cy + hd, origin),
         ];
         const ring = [
           ...corners.map((c) => [c.longitudeDeg, c.latitudeDeg]),
-          [corners[0]!.longitudeDeg, corners[0]!.latitudeDeg],
+          [southWest.longitudeDeg, southWest.latitudeDeg],
         ];
         return {
           type: "Feature",

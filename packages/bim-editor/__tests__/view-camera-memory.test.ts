@@ -64,6 +64,26 @@ describe('camera placement gate', () => {
     expect(placing.inFlight).toBe(false)
   })
 
+  it('a pending walk can be abandoned while a new camera supersedes an issued move', () => {
+    const placing = new CameraPlacement()
+    const old = placing.startView()
+    old.beginMove()
+    const left = jest.fn()
+    const cancel = placing.whenPlaced(left)
+    old.cancel()
+    cancel()
+    const current = placing.startView()
+    const enter = jest.fn()
+    placing.whenPlaced(enter)
+    old.finish()
+    expect(enter).not.toHaveBeenCalled()
+    current.finish()
+    expect(left).not.toHaveBeenCalled()
+    expect(enter).toHaveBeenCalledTimes(1)
+    placing.whenPlaced(enter)
+    expect(enter).toHaveBeenCalledTimes(2)
+  })
+
   it('finishing an unknown token changes nothing', () => {
     const placing = new CameraPlacement()
     placing.start()

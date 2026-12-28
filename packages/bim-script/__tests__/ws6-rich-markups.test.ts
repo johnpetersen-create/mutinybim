@@ -14,7 +14,9 @@ import {
   type ModelState,
   type Revision,
 } from "@permitzip/bim-kernel";
-import { defineScript, markups, runScript, sliceModel } from "../src/index";
+import { defineScript, kitDeclarations, markups, runScript, sliceModel } from "../src/index";
+import { searchReference } from "../src/reference";
+import { typeCheck } from "./support/type-check";
 
 const FEATURES = [SHEET_MARKUPS_FEATURE] as const;
 
@@ -40,6 +42,36 @@ function makeSheetModel(): ModelState {
 }
 
 describe("bim-script WS-6 rich review markups & executable revisions", () => {
+  it.each(["comment", "callout"] as const)("rejects missing or blank %s text before adding ink", async (kind) => {
+    const model = makeSheetModel();
+    const script = defineScript({
+      kind: "layout",
+      reads: { kinds: ["sheet", "drawing_item"] },
+      parameters: {},
+      run(ctx) {
+        const at = { x: 120, y: 150 };
+        const message = `markups.${kind} requires non-empty text`;
+        expect(() => markups[kind](ctx, "P-101", { at, text: "" })).toThrow(message);
+        expect(() => markups[kind](ctx, "P-101", { at, text: " \t " })).toThrow(message);
+        // @ts-expect-error A JavaScript caller can omit the required text.
+        expect(() => markups[kind](ctx, "P-101", { at })).toThrow(message);
+
+        // A reviewer can still draw these marks without words.
+        const end = { x: 180, y: 180 };
+        markups.add(ctx, "P-101", { points: [at, end] });
+        markups.arrow(ctx, "P-101", { from: at, to: end });
+        markups.cloud(ctx, "P-101", { min: at, max: end });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "required-text" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const applied = runCmd(model, out.batches[0]!);
+    const marks = documentIndex(applied).markupsBySheet.get("sheet-1") ?? [];
+    expect(marks).toHaveLength(3);
+    expect(marks.every((item) => item.markup?.note === undefined)).toBe(true);
+  });
+
   it("creates callout, arrow, cloud, highlight, comment markups and attaches/updates executable revisions", async () => {
     const model = makeSheetModel();
     const script = defineScript({
@@ -154,5 +186,27 @@ describe("bim-script WS-6 rich review markups & executable revisions", () => {
     expect(updatedCallout?.markup?.revisionStatus).toBe("accepted");
     expect(updatedCallout?.markup?.revision?.appliedAtRevision).toBe(2);
     expect(updatedCallout?.markup?.status).toBe("addressed");
+  });
+
+  it.each(["markup kind", "revision status", "proposed revisions", "revision summary", "list markups"])(
+    "finds the sheet review reader for %s among the first three results",
+    (query) => {
+      expect(searchReference(query, 3).map((hit) => hit.name)).toContain("markups.list");
+    },
+  );
+
+  it("lets a typed review script read the kind and optional revision of each markup", () => {
+    const source = `
+      import { markups, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      for (const mark of markups.list(ctx, "P-101")) {
+        const kind: "stroke" | "callout" | "arrow" | "cloud" | "highlight" | "comment" | undefined = mark.markupKind;
+        const state: "proposed" | "accepted" | "dismissed" | undefined = mark.revisionStatus;
+        const summary: string | undefined = mark.revision?.summary;
+        // @ts-expect-error A comment can have no proposed change.
+        const required: string = mark.revision.summary;
+      }
+    `;
+    expect(typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/ex/review.ts", source]]))).toEqual([]);
   });
 });

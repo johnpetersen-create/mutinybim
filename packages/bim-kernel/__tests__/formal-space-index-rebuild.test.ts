@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS, asElementId, asRevision, plainElements, resetSpaceIndexes, spaceAt, spaceIndexStats, spaceMeasure, spacesOnLevel,
   type ModelState, type Vec2,
 } from "../src";
+import { advanceSpaceIndex } from "../src/spaces/space-index";
 import { run } from "./g7-fixtures";
 
 const levels = [asElementId("lower"), asElementId("upper")] as const;
@@ -102,4 +103,28 @@ test.each([5, 23, 71])("incremental level, area and grid reads agree with a cold
     expect(elements).not.toBe(snapshot.elements);
     expect(checkIndex(elements, wanted, probes)).toEqual(warm);
   }
+});
+
+test("a distant stored space cannot stall indexing, moving or restoring a nearby space", () => {
+  const level = levels[0];
+  const { elements } = run(freshHead(), { type: "create_space", spaces: [0, 1].map(slot => ({
+    spaceId: idOf(slot), number: String(slot + 1), name: `Space ${slot}`, levelId: level,
+    outline: outline({ x: slot * 8000, width: 4000, height: 3000, level }),
+  })) });
+  const id = idOf(1);
+  const space = elements[id];
+  if (space?.kind !== "space" || space.bounds.kind !== "outline") throw new Error("expected an outlined space");
+  // A single cell index beyond the safe integer range cannot be incremented by one.
+  const far = { ...plainElements(elements), [id]: { ...space, bounds: {
+    ...space.bounds, outline: outline({ x: 1e22, width: 4000, height: 3000, level }),
+  } } };
+  const near = { x: 1000, y: 1500 }, moved = { x: 9000, y: 1500 };
+  resetSpaceIndexes();
+  expect(spaceAt(far, level, near)?.id).toBe(idOf(0));
+  expect(spaceAt(far, level, moved)).toBeNull();
+  advanceSpaceIndex(far, elements, [id], []);
+  expect(spaceAt(elements, level, moved)?.id).toBe(id);
+  advanceSpaceIndex(elements, far, [id], []);
+  expect(spaceAt(far, level, near)?.id).toBe(idOf(0));
+  expect(spaceAt(far, level, moved)).toBeNull();
 });

@@ -13,6 +13,7 @@ import { textReplaceOpsSchema } from "../annotation/text-patch";
 import { executeViewCommand, scheduleV2ObjectSchema, scheduleV2Schema } from "./views";
 import { peerReads } from "../elements/feature";
 import { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM } from "../schedules/view";
+import { SCHEDULE_COLUMN_ALIGNMENTS } from "../schedules/definition";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -93,6 +94,8 @@ export const scheduleEditStepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("totals"), columnId: columnId.optional(), show: z.boolean() }).strict(),
   /** Its paper width, mm; null sizes it to its text again. */
   z.object({ op: z.literal("resize_column"), columnId, widthMm: z.number().finite().min(SCHEDULE_COLUMN_MIN_MM).max(SCHEDULE_COLUMN_MAX_MM).nullable() }).strict(),
+  /** Where its cells' text sits on paper; null centers it again. */
+  z.object({ op: z.literal("align_column"), columnId, align: z.enum(SCHEDULE_COLUMN_ALIGNMENTS).nullable() }).strict(),
   /** Form schedules: insert a footnote or update an existing footnote matching `mark`. */
   z.object({ op: z.literal("upsert_form_note"), note: formNoteStepSchema }).strict(),
   /** Form schedules: remove a footnote by `mark`. */

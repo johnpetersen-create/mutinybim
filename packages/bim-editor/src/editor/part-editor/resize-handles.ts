@@ -86,7 +86,7 @@ export function resizeHandles(draft: Draft, selectedFeatureId?: string | null): 
     const handle: ResizeHandle = {
       id, axis, radialAxis, mm, min, max, minMm, maxMm, moving: driver.moving,
       featureId, param: driver.param,
-      label: id[0]!.toUpperCase() + id.slice(1),
+      label: id.charAt(0).toUpperCase() + id.slice(1),
       resize(requested) {
         const next = resizeValue(handle, requested)
         return Math.abs(next - mm) < 1e-5 ? draft : driver.change(next)
@@ -137,17 +137,19 @@ export function resizeHandles(draft: Draft, selectedFeatureId?: string | null): 
     if (corners.size === 4 && fixed.length === 4 && fixed.length === constraints.length) {
       for (const axis of [u, v]) {
         const key = axis === u ? 'u' : 'v'
-        const ends: Dim[][] = [[], []]
+        const low: Dim[] = [], high: Dim[] = []
         for (const c of fixed) {
           if (c.kind !== 'fix') continue
           const dim = c[key]
           const value = sketch.solution.points.get(c.point)?.[key]
           if (dim === undefined || value === undefined) continue
-          if (Math.abs(value - min[axis]) < 0.001) ends[0]!.push(dim)
-          else if (Math.abs(value - max[axis]) < 0.001) ends[1]!.push(dim)
+          if (Math.abs(value - min[axis]) < 0.001) low.push(dim)
+          else if (Math.abs(value - max[axis]) < 0.001) high.push(dim)
         }
-        if (ends.every(pair => pair.length === 2 && JSON.stringify(pair[0]) === JSON.stringify(pair[1]))) {
-          add(axisIds[axis], axis, linked(ends[0]![0]!, ends[1]![0]!))
+        const [start] = low, [end] = high
+        if (start !== undefined && end !== undefined &&
+          [low, high].every(pair => pair.length === 2 && JSON.stringify(pair[0]) === JSON.stringify(pair[1]))) {
+          add(axisIds[axis], axis, linked(start, end))
         }
       }
     }

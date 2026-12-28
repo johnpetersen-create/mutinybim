@@ -173,14 +173,14 @@ export function GovernanceImpactBanner({
           </AlertTitle>
           <AlertDescription>
             <ul className="mt-1 flex flex-col gap-1 text-xs">
-              {selfClashes.slice(0, 6).map((clash, idx) => (
-                <li key={clash.id ?? `self-clash-${idx}`} className="flex flex-wrap items-center justify-between gap-2">
-                  <span>{clash.message}</span>
-                  {onSelectElements && clash.elementIds && clash.elementIds.length > 0 ? (
+              {selfClashes.slice(0, 6).map(({ id, message, elementIds }, idx) => (
+                <li key={id ?? `self-clash-${idx}`} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{message}</span>
+                  {onSelectElements && elementIds && elementIds.length > 0 ? (
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => onSelectElements(clash.elementIds!)}
+                      onClick={() => onSelectElements(elementIds)}
                       data-testid="governance-self-clash-select"
                     >
                       Select

@@ -1,9 +1,10 @@
-import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry } from "@permitzip/bim-kernel";
+import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
-import type { ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { OfferedPartTypes } from "@permitzip/bim-script/offered-figures";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
 import type { ApprovalGate } from "./approvals";
-import type { BranchActions } from "./branches";
+import type { BranchActions, BranchProposalPlan } from "./branches";
 import type { ApplyLedger } from "./scripts/apply-ledger";
 import type { ScriptPreviewStore } from "./scripts/previews";
 
@@ -50,6 +51,8 @@ export interface ScriptRenderedImage {
   readonly heightPx: number;
   readonly dpi: number;
   readonly regionMm: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+  /** Placed PDF pages shown as labeled frames inside this PNG crop. */
+  readonly pdfPlaceholderCount?: number;
   readonly png: Buffer;
 }
 
@@ -134,6 +137,8 @@ export type ModelArgs = {
   base_revision?: number;
   /** Where the branch's numbers started when `base_revision` was read (`branchStartOf`). `edit` saves nothing once a rebase moved it. */
   branch_start?: string | undefined;
+  /** The apply this edit belongs to (`applySaveKey`). It names the save in the model's history, so the same apply sent after a restart finds it. Left out when the apply also writes files or runs an analysis: the save is only part of it. */
+  save_key?: string | undefined;
 };
 
 export interface ModelAccess {
@@ -148,7 +153,8 @@ export interface ModelAccess {
   /**
    * Send a built command through the model server as the caller (the host
    * checks edit access first). `editArgs` with the run, model and base
-   * revision make the idempotency key, so a retried call lands once.
+   * revision make the idempotency key, so a retried call lands once. An apply's
+   * `args.save_key` makes it instead (`savedApplyKey`).
    */
   edit(
     tool: string,
@@ -220,6 +226,7 @@ export interface ScriptLibrary {
   scripts(): Promise<readonly StoredScriptItem[]>;
   partTypes(): Promise<readonly StoredPartTypeItem[]>;
   saveScript(scope: string, script: ScriptItem): Promise<LibrarySaveResult>;
+  /** `items` as `partTypeItemsFromRun` makes them, which leaves pictures in their project. */
   savePartTypesFromRun(scope: string, items: readonly PartTypeItem[]): Promise<readonly LibrarySaveResult[]>;
   readonly approvals: Pick<ScriptApprovalStore, "approvalOf">;
 }
@@ -262,11 +269,18 @@ export type ScriptAnalysisRunner = (args: {
 
 /** What the script tools need from a host. */
 export interface ScriptToolHost {
+  /** Authorized Files comparison for the selected hosted model, when available. */
+  issuedAgain?(modelId: string): Promise<IssuedAgainRow[]>;
   readonly withModel: ModelAccess["withModel"];
   readonly edit: ModelAccess["edit"];
   runner(extra: unknown): ScriptRunnerHost;
   scope(extra: unknown, projectId: string): ScriptRunScope;
   library(extra: unknown): Promise<ScriptLibrary>;
+  /**
+   * The part types of figures this host offers by name (`OfferedFigures.partTypes`), for the ids a script's
+   * `reads.partTypes` name. `has` says which the model holds already. Absent: it offers none.
+   */
+  offeredPartTypes?(extra: unknown, patterns: readonly string[], has: (id: string) => boolean): Promise<OfferedPartTypes>;
   /** Who asks for the run: the agent, on behalf of the person. */
   author(extra: unknown, callerId: string): AuthorRef;
   /** Asked right before a script runs. */
@@ -282,6 +296,8 @@ export interface ScriptToolHost {
    * is kept, and a preview returns the whole script in apply_with.args.
    */
   previews?(extra: unknown): ScriptPreviewStore;
+  /** Aborts when the client that made this call hangs up, so a preview nobody can read is not worked out to the end. */
+  callerLeft?(extra: unknown): AbortSignal | undefined;
   /** Loads the part geometry engine for part pictures and clash checks (default: the open engine). */
   drawingEngine?(): Promise<void>;
   /** Optional host-side rasterizer for `ctx.render` / `markups.renderSheet` requests (attaches PNG image blocks to `bim_run_script` responses). */
@@ -326,8 +342,21 @@ export interface ScriptToolHost {
     readonly verify?: () => Promise<boolean>;
     /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
     readonly currentRevisions?: readonly string[];
+    /**
+     * The host read its own list of links and it is empty. Never set it for a list that is unread, refused, failed or
+     * still loading: a travel check can only answer "clear" on this word.
+     */
+    readonly registrationEmpty?: true;
+    /** Registered links whose geometry isn't in `sources`: missing, still loading, unreadable or too large. The note names them too. */
+    readonly unread?: readonly { readonly linkId: string; readonly label: string; readonly revision: string }[];
     readonly sources: readonly LinkedSurfaceSource[]; readonly note: string | null; readonly samples?: readonly LinkedPointSample[];
   }>;
+  /**
+   * Optional host-side provider of linked point clouds for `reads.pointClouds` (#2272): `true` for every cloud the
+   * host links to this model, or the link ids. A host reads each file only after checking its bytes against the
+   * link's digest, and sends a bounded sample (`readScanCloud`); a link it can't read is left out and said in `note`.
+   */
+  pointClouds?(extra: unknown, projectId: string, modelId: string, wanted: true | readonly string[]): Promise<{ readonly clouds: readonly ScanCloud[]; readonly note: string | null }>;
   now?(): Date;
   /**
    * How long `bim_apply_output` works before it answers `pending` (default
@@ -335,10 +364,26 @@ export interface ScriptToolHost {
    * The apply carries on; the same call again reads its result.
    */
   readonly applyAnswerMs?: number;
+  /**
+   * How long the check after a save may look for findings: `findingsMs` in
+   * all (default `LANDED_FINDINGS_MS`), `clashStepMs` for the clash check of
+   * one side (default `LANDED_CLASH_STEP_MS`). Past either, the answer says in
+   * `findings.note` what was left out. A test of what the check finds passes
+   * wide ones, so it doesn't depend on how fast the machine is.
+   */
+  readonly landedCheckLimits?: { readonly findingsMs?: number; readonly clashStepMs?: number };
   /** Optional host-owned pending applies across transport reconnects. Bind the
    * scope to the authenticated grant. The ledger owns timing and settlement.
    * This does not share conversation history, approvals or branch checkouts. */
-  readonly applyResume?: { readonly ledger: ApplyLedger; readonly scopeId: string };
+  readonly applyResume?: {
+    readonly ledger: ApplyLedger;
+    readonly scopeId: string;
+    /** Only the host's branch comparison may outlive a conversation. The caller reruns the script and checks access again. */
+    readonly proposals?: {
+      readonly ledger: ApplyLedger;
+      current(modelId: string, plan: BranchProposalPlan): Promise<boolean>;
+    };
+  };
   /** Recheck a live connection grant after reading the model, before revealing an approval or cached result. */
   canReadApplyResult?(extra: unknown): Promise<boolean>;
   /**

@@ -1,3 +1,4 @@
+import ALargeSmall from 'lucide-react/icons/a-large-small'
 import Check from 'lucide-react/icons/check'
 import Circle from 'lucide-react/icons/circle'
 import Cloud from 'lucide-react/icons/cloud'
@@ -219,6 +220,16 @@ export function annotateTab(ctx: BuildingModelRibbonContext, leading: RibbonGrou
             testId: `ribbon-standard-notes-${set.id}`,
           })),
           testId: 'ribbon-standard-notes',
+        },
+        {
+          id: 'text-styles',
+          label: 'Text styles',
+          icon: ALargeSmall,
+          description: 'Named text looks: font, height, bold, capitals, background and colour, and which text each one is the default for (marks, tags, room names, view titles)',
+          keywords: ['text type', 'font', 'text size', 'view title', 'title style', 'typography'],
+          disabledReason: ctx.organization.openTextStyles ? null : 'Text styles aren’t available here.',
+          run: ctx.organization.openTextStyles,
+          testId: 'ribbon-text-styles',
         },
       ],
     },

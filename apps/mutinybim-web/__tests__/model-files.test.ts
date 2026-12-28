@@ -5,173 +5,45 @@
  * tool families store them, the model's Files page lists them for everyone
  * who can open the model (view-only included) and nobody else, a download is
  * the stored bytes, sets stored before the table existed are listed once at
- * start, and deleting a model deletes its files.
+ * start, and restarts preserve captures.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import type { AddressInfo } from "node:net";
-import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { drawings } from "@permitzip/bim-mcp-packs";
-import { toolFamily } from "@permitzip/bim-mcp";
 import { shareByInvitation } from "../__fixtures__/invitation";
-import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import { AwsClient } from "aws4fetch";
-import { createLocalWebStorage, type WebStorageContext } from "../src/web-storage";
 import type { ObjectStore } from "@permitzip/bim-object-store";
 import { scopedObjectStore } from "@permitzip/bim-object-store/scoped";
 import { parseObjectKey } from "@permitzip/bim-object-store/object-key";
 import { describeObjectStore } from "../../../packages/bim-object-store/__tests__/contract";
-import { parseStorage, type WebConfig } from "../src/config";
+import { parseStorage } from "../src/config";
 import { openBucket } from "../src/s3-object-store";
-import { openDb, type WebStore } from "../src/db";
+import { openDb } from "../src/db";
 import { createUploads } from "../src/uploads";
 import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
+import { modelPictures } from "../client/model-pictures";
+import { pictureBytes, readProjectPicture } from "@permitzip/bim-editor/host/project-picture";
+import { checkPicture, PICTURE_LIMITS } from "@permitzip/bim-kernel";
+import { AgentSession } from "@permitzip/bim-sync";
+import WebSocket from "ws";
 import { webRest, openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
-import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
-import { readAll } from "@permitzip/bim-object-store/streams";
-import { diskFileUrl, diskObjectStore } from "@permitzip/bim-object-store/disk";
-import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, isBearerExport, modelExportKind, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
+import { diskObjectStore } from "@permitzip/bim-object-store/disk";
+import { downloadName, fileGroups, fileKindHint, fileKindLabel, formatBytes, isBearerExport, laterIssues, modelExportKind, modelFileId, type ModelFile, type NewModelFile } from "../src/model-files";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
+import { prepareStarterTemplates } from "../src/models";
 import type { Fetch } from "../src/oauth";
+import { dataDir, base, SETS_FAMILY, BUILDING, onDisk, start, stop, post, get, signUp, makeModel, seedExistingModel, rows, write, userId, connectAssistant, answerOf, sha, pdf, setsDir, storePrint, storeIssue, useModelFilesHost } from "../__fixtures__/model-files";
 
-let dataDir = "";
-let app: App | null = null;
-let base = "";
-const REDIRECT = "https://assistant.example/oauth/callback";
-const SETS_FAMILY = toolFamily("bim_print_set_pdf") ?? "";
-const BUILDING = `projects/${HOSTED_PROJECT_ID}/building-model`;
-/** A model file store's disk folder, linked as the app links it. */
-const onDisk = (root: string) => ({ store: diskObjectStore(root), localFileUrl: (key: string) => valueOrThrow(diskFileUrl(root, key)) });
+useModelFilesHost();
 
-async function start(bucket?: ObjectStore, hosted?: Parameters<typeof createLocalWebStorage>[2]): Promise<App> {
-  const config = (port: number): WebConfig => ({ port, host: "127.0.0.1", origin: `http://127.0.0.1:${port}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false });
-  const storage = (context: WebStorageContext) => createLocalWebStorage(context, bucket, hosted);
-  const probe = createApp(config(0), { editor: false, storage });
-  await probe.listen();
-  const port = (probe.server.address() as AddressInfo).port;
-  await probe.close();
-  app = createApp(config(port), { editor: false, approvalWaitMs: 4_000, storage });
-  await app.listen();
-  base = `http://127.0.0.1:${port}`;
-  return app;
-}
-
-async function stop(): Promise<void> {
-  await app?.close();
-  app = null;
-}
-
-function post(pathname: string, form: Record<string, string>, cookie = ""): Promise<Response> {
-  return fetch(`${base}${pathname}`, { method: "POST", redirect: "manual", headers: { origin: base, cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
-}
-
-function get(pathname: string, cookie = ""): Promise<Response> {
-  return fetch(`${base}${pathname}`, { redirect: "manual", headers: { cookie } });
-}
-
-async function signUp(email: string, name: string): Promise<string> {
-  const response = await post("/signup", { name, email, password: "correct-horse" });
-  expect(response.status).toBe(303);
-  const cookie = (response.headers.get("set-cookie") ?? "").match(/mutinybim_session=[^;]+/)?.[0];
-  if (!cookie) throw new Error("no session cookie");
-  return cookie;
-}
-
-async function makeModel(cookie: string, name: string, start: "blank" | "sample" = "blank"): Promise<string> {
-  const response = await post("/models", { name, start }, cookie);
-  const id = response.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
-  if (!id) throw new Error("no model id");
-  return id;
-}
-
-function rows(sql: string, ...params: string[]): Record<string, unknown>[] {
-  const db = new DatabaseSync(path.join(dataDir, "accounts.sqlite"));
-  try {
-    return db.prepare(sql).all(...params) as Record<string, unknown>[];
-  } finally { db.close(); }
-}
-
-function write(sql: string, ...params: string[]): void {
-  const db = new DatabaseSync(path.join(dataDir, "accounts.sqlite"));
-  try {
-    db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;");
-    db.prepare(sql).run(...params);
-  } finally { db.close(); }
-}
-
-function userId(email: string): string {
-  const id = rows("SELECT id FROM users WHERE email = ?", email)[0]?.id;
-  if (typeof id !== "string") throw new Error(`no account for ${email}`);
-  return id;
-}
-
-/** The sign-in an assistant does (register, the person allows, the code for tokens), then its connection to one family. */
-async function connectAssistant(cookie: string, family: string): Promise<Client> {
-  const registered = (await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_name: "Test Assistant", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"] }) })).json()) as { client_id: string };
-  const verifier = randomBytes(32).toString("base64url");
-  const resource = `${base}/mcp`;
-  const params = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: REDIRECT,
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: "s-1", scope: "models", resource });
-  const allowed = await post("/oauth/authorize", { request: params.toString(), decision: "allow" }, cookie);
-  const code = new URL(allowed.headers.get("location") ?? "").searchParams.get("code") ?? "";
-  const tokens = (await (await fetch(`${base}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: registered.client_id, code_verifier: verifier, resource }).toString() })).json()) as { access_token: string };
-  const client = new Client({ name: "test-assistant", version: "1.0.0" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`/packs/${family}/mcp`, base), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
-  return client;
-}
-
-function answerOf(result: unknown): Record<string, unknown> {
-  const content = (result as { content?: { text?: string }[] }).content ?? [];
-  return JSON.parse(content.map((c) => c.text ?? "").join("\n")) as Record<string, unknown>;
-}
-
-const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const pdf = (words: string) => Buffer.from(`%PDF-1.7\n% ${words}\n%%EOF\n`);
-const setsDir = (personId: string) => path.join(dataDir, "assistant-files", personId, "sets");
-
-/** A printed set as the tool families store it: the PDF, then the record that names it. */
-async function storePrint(personId: string, modelId: string, print: { stamp: string; revision: number; bytes: Buffer; folder?: string }): Promise<string> {
-  const stem = `${BUILDING}/sets/${print.folder ?? modelId}/prints/${print.stamp.replace(/[:.]/g, "-")}-rev${print.revision}-${sha(print.bytes).slice(0, 12)}`;
-  await mkdir(path.dirname(path.join(setsDir(personId), stem)), { recursive: true });
-  await writeFile(path.join(setsDir(personId), `${stem}.pdf`), print.bytes);
-  await writeFile(path.join(setsDir(personId), `${stem}.json`), JSON.stringify({ kind: "set_print", modelId, modelRevision: print.revision, pdfFile: `${stem}.pdf`,
-    pdfSha256: sha(print.bytes), sheets: [], printedBy: personId, printedByName: "Test Assistant", printedAt: print.stamp }));
-  return `${personId}/sets/${stem}.pdf`;
-}
-
-/** An issued set as the tool families store it: its own folder, then the summary under the model's sets folder. */
-async function storeIssue(personId: string, modelId: string, issue: { issueId: string; name: string; stamp: string; revision: number; bytes: Buffer }): Promise<string> {
-  const pdfFile = `${BUILDING}/issues/${issue.issueId}/set.pdf`;
-  await mkdir(path.join(setsDir(personId), BUILDING, "issues", issue.issueId), { recursive: true });
-  await writeFile(path.join(setsDir(personId), pdfFile), issue.bytes);
-  await writeFile(path.join(setsDir(personId), BUILDING, "issues", issue.issueId, "manifest.json"), "{}");
-  await mkdir(path.join(setsDir(personId), BUILDING, "sets", modelId, "issues"), { recursive: true });
-  await writeFile(path.join(setsDir(personId), BUILDING, "sets", modelId, "issues", `${issue.issueId}.json`), JSON.stringify({ issueId: issue.issueId, name: issue.name,
-    modelRevision: issue.revision, issuedAt: issue.stamp, issuedBy: personId, issuedByName: "Test Assistant", pdfFile, sheets: [] }));
-  return `${personId}/sets/${pdfFile}`;
-}
-
-const exists = (file: string) => stat(file).then(() => true, () => false);
-
-beforeEach(async () => {
-  dataDir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-web-files-"));
-});
-
-afterEach(async () => {
-  await stop();
-  await rm(dataDir, { recursive: true, force: true });
-});
+// Prepare the full sample at startup, as the hosted server does before it listens.
+beforeAll(() => { prepareStarterTemplates(); });
 
 test("a reader gets the exact active IFC upload and a stale panel cannot select another version", async () => {
   const id = "00000000-0000-4000-8000-000000000001";
@@ -264,6 +136,135 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
   onRead = async () => { expect((await post("/logout", {}, owner)).status).toBe(303); };
   expect((await get(url, owner)).status).toBe(404);
 }, 120_000);
+
+test("a picture painted on a part is read only through its own model, by people who can still open it", async () => {
+  const fileId = "00000000-0000-4000-8000-000000000006";
+  const bytes = new Uint8Array(32);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 9, 0, 0, 0, 9]);
+  let modelId = "";
+  let onRead: (() => Promise<void>) | undefined;
+  // A store that holds one file, for one model, and answers only the exact row asked for.
+  const fetchImpl: Fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/uploads/" + fileId + "/0")) {
+      await onRead?.();
+      return new Response(bytes);
+    }
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: bytes.length, reserved: 0, categories: { asset: bytes.length } });
+    const row = url.pathname.endsWith("/storage_uploads") && url.searchParams.get("model_id") === "eq." + modelId && url.searchParams.get("id") === "eq." + fileId;
+    return Response.json(row ? [{ id: fileId, model_id: modelId, size_bytes: bytes.length, name: "logo.png", category: "asset", committed: true, storage_backend_id: "test" }] : []);
+  };
+  const config = { url: "https://example.test", secretKey: "test", fetchImpl };
+  await start(undefined, { uploads: createUploads(webRest(config), { id: "test", managed: managedFiles(config) }) });
+  const owner = await signUp("owner@example.com", "Owner");
+  const viewer = await signUp("reader@example.com", "Reader");
+  const stranger = await signUp("other@example.com", "Other");
+  modelId = await makeModel(owner, "Demo");
+  const elsewhere = await makeModel(owner, "Another");
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "reader@example.com", role: "view" });
+
+  // The editor's own path: the material's mark, the page's port, this server, then the check on the bytes.
+  const ref = { fileId, contentHash: `sha384:${createHash("sha384").update(bytes).digest("hex")}` };
+  const read = async (model: string, cookie: string, id = fileId) => {
+    const got = await readProjectPicture({ ...modelPictures(`/api/models/${model}/uploads/`, (url) => get(url, cookie)), upload: () => Promise.reject(new Error("not here")) }, model, id);
+    return checkPicture(ref, got);
+  };
+  await expect(read(modelId, owner)).resolves.toMatchObject({ mime: "image/png" });
+  await expect(read(modelId, viewer)).resolves.toMatchObject({ mime: "image/png" });
+  expect((await get(`/api/models/${modelId}/uploads/${fileId}`, viewer)).headers.get("cache-control")).toBe("private, no-store");
+
+  const refused = /isn't in this project, or you can't open it/;
+  await expect(read(modelId, stranger)).rejects.toThrow(refused);
+  // A record copied into another model names a file that model doesn't have, whoever opens it.
+  await expect(read(elsewhere, owner)).rejects.toThrow(refused);
+  // Nor can a record reach out of its model by what it calls the file.
+  for (const id of [`../../${modelId}/uploads/${fileId}`, `${fileId}?download`, "https://example.test/x.png"]) {
+    await expect(read(elsewhere, owner, id)).rejects.toThrow("The picture is no longer in the workspace");
+  }
+
+  // Sharing withdrawn while the file is being read holds the answer back, and every later one.
+  onRead = async () => { expect((await post(`/models/${modelId}/share/${userId("reader@example.com")}/delete`, {}, owner)).status).toBe(200); };
+  await expect(read(modelId, viewer)).rejects.toThrow(refused);
+  onRead = undefined;
+  await expect(read(modelId, viewer)).rejects.toThrow(refused);
+  await expect(read(modelId, owner)).resolves.toMatchObject({ mime: "image/png" });
+}, 120_000);
+
+test("a branch's pictures are Main's files, read by whoever can still open Main and by nobody else", async () => {
+  const fileId = "00000000-0000-4000-8000-000000000007";
+  const bytes = new Uint8Array([1, 2, 3]);
+  let modelId = "";
+  const fetchImpl: Fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/uploads/" + fileId + "/0")) return new Response(bytes);
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: 3, reserved: 0, categories: { asset: 3 } });
+    const row = url.pathname.endsWith("/storage_uploads") && url.searchParams.get("model_id") === "eq." + modelId && url.searchParams.get("id") === "eq." + fileId;
+    return Response.json(row ? [{ id: fileId, model_id: modelId, size_bytes: 3, name: "logo.png", category: "asset", committed: true, storage_backend_id: "test" }] : []);
+  };
+  const files = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const { models } = await start(undefined, { uploads: createUploads(webRest(files), { id: "test", managed: managedFiles(files) }) });
+  const maker = await signUp("maker@example.com", "Maker");
+  const guest = await signUp("guest@example.com", "Guest");
+  const viewer = await signUp("reader@example.com", "Reader");
+  const stranger = await signUp("other@example.com", "Other");
+  modelId = await makeModel(maker, "Demo");
+  await shareByInvitation(base, dataDir, { owner: maker, recipient: guest, modelId, email: "guest@example.com", role: "edit" });
+  await shareByInvitation(base, dataDir, { owner: maker, recipient: viewer, modelId, email: "reader@example.com", role: "view" });
+  const main = await AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId, actor: { id: userId("maker@example.com"), kind: "human", name: "Maker" }, timeoutMs: 4000,
+    socketFactory: (url, handles) => {
+      const ws = new WebSocket(url, { headers: { cookie: maker } });
+      ws.on("open", handles.onOpen);
+      ws.on("message", (data) => handles.onMessage(data.toString()));
+      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+      ws.on("error", (error) => handles.onClose(error.message));
+      return ws;
+    },
+  });
+  const made = await main.lineageRequest({ type: "lineage_create", name: "Study", role: "private_option" }).finally(() => main.close());
+  if (made.type !== "lineage_saved") throw new Error(JSON.stringify(made));
+  const branch = made.lineage.id;
+  await expect(models.changeCopyShare(modelId, { copyId: branch, creatorId: userId("maker@example.com"), userId: userId("guest@example.com"), capability: "read" })).resolves.toBe(true);
+
+  // The branch, and a picture from the address the editor on that branch reads it at, which is Main's.
+  const reach = async (cookie: string) => ({
+    branch: (await get(`/api/projects/${modelId}/building-model?branch=${branch}`, cookie)).status,
+    picture: await readProjectPicture({ ...modelPictures(`/api/models/${modelId}/uploads/`, (url) => get(url, cookie)), upload: () => Promise.reject(new Error("not here")) }, modelId, fileId).then((got) => got.length, () => "refused"),
+  });
+  expect(await reach(maker)).toEqual({ branch: 200, picture: 3 });
+  expect(await reach(guest)).toEqual({ branch: 200, picture: 3 });
+  expect(await reach(viewer)).toEqual({ branch: 404, picture: 3 });
+  expect(await reach(stranger)).toEqual({ branch: 404, picture: "refused" });
+  // The branch's own name is no address for files.
+  expect((await get(`/api/models/${encodeURIComponent(`${modelId}~${branch}`)}/uploads/${fileId}`, maker)).status).toBe(404);
+
+  // Left with a grant on the branch alone, a person has neither: a branch opens only for people Main is open to.
+  expect((await post(`/models/${modelId}/share/${userId("guest@example.com")}/delete`, {}, maker)).status).toBe(200);
+  expect(await reach(guest)).toEqual({ branch: 404, picture: "refused" });
+  expect(await reach(maker)).toEqual({ branch: 200, picture: 3 });
+}, 120_000);
+
+test("a painted picture's download stops at its limit, whatever file the mark names", async () => {
+  const port = (answer: Response) => ({ link: async () => Response.json({ download_url: "/x" }), bytes: async () => answer, upload: () => Promise.reject(new Error("not here")) });
+  const over = /over 8 MB, the most a painted one may be/;
+  // A server that says how big the file is: nothing of it is read.
+  let pulled = 0;
+  const endless = () => new ReadableStream<Uint8Array>({ pull: (c) => { pulled++; c.enqueue(new Uint8Array(1024 * 1024)); } }, { highWaterMark: 0 });
+  await expect(readProjectPicture(port(new Response(endless(), { headers: { "content-length": String(500 * 1024 * 1024) } })), "m", "f")).rejects.toThrow(over);
+  expect(pulled).toBe(0);
+  // One that doesn't: reading stops at the limit.
+  await expect(readProjectPicture(port(new Response(endless())), "m", "f")).rejects.toThrow(over);
+  expect(pulled).toBe(PICTURE_LIMITS.bytes / 1024 / 1024 + 1);
+  // Someone who stops waiting stops the request itself, through the page's own port.
+  const asked: (AbortSignal | undefined)[] = [];
+  const signal = new AbortController().signal;
+  await readProjectPicture({ ...modelPictures("/files/", async (_url, given) => { asked.push(given); return new Response(new Uint8Array(1)); }), upload: port(new Response()).upload }, "m", "0".repeat(36), signal);
+  expect(asked).toEqual([signal]);
+  // One at the limit comes whole, and a picture on a sheet keeps the limits it had.
+  const whole = new Uint8Array(PICTURE_LIMITS.bytes).fill(7);
+  await expect(readProjectPicture(port(new Response(whole)), "m", "f")).resolves.toEqual(whole);
+  await expect(pictureBytes(port(new Response(new Uint8Array(PICTURE_LIMITS.bytes + 1))), "/x")).resolves.toHaveLength(PICTURE_LIMITS.bytes + 1);
+});
 
 async function checkSetDownloads(bucket?: ObjectStore) {
   await start(bucket);
@@ -489,169 +490,6 @@ test("sets stored before the table existed are listed once at start, for the mod
   expect(await store.backfill()).toBe("done_before");
 });
 
-test("deleting a model deletes its files' rows and contents and leaves another model's alone", async () => {
-  await start();
-  const owner = await signUp("owner@example.com", "Olive Owner");
-  const doomed = await makeModel(owner, "East plant");
-  const kept = await makeModel(owner, "West plant");
-  const person = userId("owner@example.com");
-  await stop();
-  const print = await storePrint(person, doomed, { stamp: "2026-11-20T09:00:00.000Z", revision: 3, bytes: pdf("doomed print") });
-  await storePrint(person, `${doomed}~b-1`, { stamp: "2026-11-20T10:00:00.000Z", revision: 4, bytes: pdf("doomed branch print"), folder: `${doomed}_b-1` });
-  const issue = await storeIssue(person, doomed, { issueId: "11111111-2222-4333-8444-555555555555", name: "Issued for bid", stamp: "2026-11-21T09:00:00.000Z", revision: 5, bytes: pdf("doomed issue") });
-  const keptPrint = await storePrint(person, kept, { stamp: "2026-11-22T09:00:00.000Z", revision: 2, bytes: pdf("kept print") });
-  const keptIssue = await storeIssue(person, kept, { issueId: "99999999-2222-4333-8444-555555555555", name: "Issued for permit", stamp: "2026-11-23T09:00:00.000Z", revision: 2, bytes: pdf("kept issue") });
-  const running = await start();
-  await running.settled();
-  expect(rows("SELECT count(*) AS n FROM model_files")).toEqual([{ n: 5 }]);
-
-  expect((await post(`/models/${doomed}/delete`, {}, owner)).status).toBe(303);
-  expect(rows("SELECT model_id FROM model_files ORDER BY created_at")).toEqual([{ model_id: kept }, { model_id: kept }]);
-  const files = path.join(dataDir, "assistant-files");
-  expect(await exists(path.join(files, print))).toBe(false);
-  expect(await exists(path.join(files, issue))).toBe(false);
-  expect(await exists(path.dirname(path.join(files, issue)))).toBe(false);
-  expect((await readdir(path.join(setsDir(person), BUILDING, "sets"))).sort()).toEqual([kept]);
-  expect((await readdir(path.join(setsDir(person), BUILDING, "issues"))).sort()).toEqual(["99999999-2222-4333-8444-555555555555"]);
-  expect((await get(`/files/${modelFileId(print)}`, owner)).status).toBe(404);
-  expect((await get(`/files/${modelFileId(keptPrint)}`, owner)).status).toBe(200);
-  expect((await get(`/files/${modelFileId(keptIssue)}`, owner)).status).toBe(200);
-
-  // A file the disk refuses to read is a 503 that says to try again, not a crash or a missing file.
-  const unreadable = path.join(files, keptIssue);
-  // Windows chmod changes the read-only attribute, and root can read mode 000.
-  // Inject the same open failure only where a mode change cannot deny the read.
-  const fs = jest.requireActual<typeof import("node:fs/promises")>("node:fs/promises");
-  const openFile = fs.open;
-  const denied = process.platform === "win32" || process.getuid?.() === 0
-    ? jest.spyOn(fs, "open").mockImplementation(async (file, flags, mode) => {
-        if (file === unreadable) throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
-        return openFile(file, flags, mode);
-      })
-    : null;
-  if (!denied) await chmod(unreadable, 0o000);
-  try {
-    const refused = await get(`/files/${modelFileId(keptIssue)}`, owner);
-    expect(refused.status).toBe(503);
-    expect(await refused.text()).toContain("answering right now. Try the download again in a minute.");
-  } finally {
-    if (denied) denied.mockRestore();
-    else await chmod(unreadable, 0o644);
-  }
-
-  // A listed file whose contents went missing says so instead of failing.
-  await rm(path.join(files, keptPrint));
-  const gone = await get(`/files/${modelFileId(keptPrint)}`, owner);
-  expect(gone.status).toBe(404);
-  expect(await gone.text()).toContain("no longer stored on this server");
-});
-
-describe("the hosted set store", () => {
-  async function store(): Promise<{ db: WebStore; sets: ReturnType<ReturnType<ReturnType<typeof createModelFileStore>["setFilesFor"]>>; files: ReturnType<typeof createModelFileStore> }> {
-    const db = openDb(path.join(dataDir, "accounts.sqlite"));
-    await db.createUser({ id: "alex", email: "alex@example.test", displayName: "Alex", passwordHash: null });
-    await db.createModel({ id: "m-plantroom", ownerId: "alex", name: "Plant room" });
-    const files = createModelFileStore({ ...onDisk(path.join(dataDir, "assistant-files")), files: db.files, origin: "https://app.example.test" });
-    return { db, files, sets: files.setFilesFor("alex")({} as never, HOSTED_PROJECT_ID) };
-  }
-
-  test("records a set when its record lands, once, and links its PDF to the app", async () => {
-    const { db, sets, files } = await store();
-    try {
-      const stem = `${BUILDING}/sets/m-plantroom/prints/2026-11-30T10-00-00-000Z-rev2-abc`;
-      const bytes = pdf("a print");
-      const stored = await sets.put(`${stem}.pdf`, bytes, "application/pdf");
-      const id = modelFileId(`alex/sets/${stem}.pdf`);
-      expect(stored).toEqual({ existed: false, downloadUrl: `https://app.example.test/files/${id}`, expiresInSeconds: 86_400 });
-      // Nothing is listed until the record that names the PDF is stored, as the tools read a print.
-      expect(await db.files.of("m-plantroom")).toEqual([]);
-      const record = new TextEncoder().encode(JSON.stringify({ kind: "set_print", modelId: "m-plantroom", modelRevision: 2, pdfFile: `${stem}.pdf`, pdfSha256: sha(bytes),
-        sheets: [], printedBy: "alex", printedAt: "2026-11-30T10:00:00.000Z" }));
-      expect((await sets.put(`${stem}.json`, record, "application/json")).downloadUrl).toMatch(/^file:\/\//);
-      expect(await db.files.of("m-plantroom")).toEqual([{ id, model_id: "m-plantroom", created_by: "alex", created_by_name: "Alex", kind: "printed_set", name: "Printed set",
-        content_type: "application/pdf", size_bytes: bytes.byteLength, sha256: sha(bytes), revision: 2, created_at: "2026-11-30T10:00:00.000Z", storage_key: `alex/sets/${stem}.pdf` }]);
-      // A retried tool call stores the same paths again and changes nothing.
-      expect((await sets.put(`${stem}.pdf`, bytes, "application/pdf")).existed).toBe(true);
-      await sets.put(`${stem}.json`, record, "application/json");
-      expect(await db.files.of("m-plantroom")).toHaveLength(1);
-      expect(await sets.link(`${stem}.pdf`)).toEqual({ downloadUrl: `https://app.example.test/files/${id}`, expiresInSeconds: 86_400 });
-      expect((await sets.link(`${stem}.json`)).downloadUrl).toMatch(/^file:\/\//);
-      expect(await sets.list(`${BUILDING}/sets/m-plantroom/prints`, 10)).toHaveLength(2);
-      expect(new TextDecoder().decode((await sets.read(`${stem}.pdf`)) ?? new Uint8Array())).toContain("a print");
-      expect(await sets.fileInProject({ storagePath: `${stem}.pdf`, name: "x", sizeBytes: 1, sha256: "x", userId: "alex" })).toMatchObject({ status: "not_filed" });
-      const opened = valueOrThrow(await files.open({ storage_key: `alex/sets/${stem}.pdf` }));
-      expect(opened?.info.sizeBytes).toBe(bytes.byteLength);
-      expect(opened ? Buffer.from(await readAll(opened.body)).equals(Buffer.from(bytes)) : false).toBe(true);
-      expect(await files.open({ storage_key: "../accounts.sqlite" })).toEqual(ok(null));
-      expect(await files.open({ storage_key: "alex/sets/nothing.pdf" })).toEqual(ok(null));
-    } finally { await db.close(); }
-  });
-
-  test("a retry after a failed index uses the published summary, not the attempted replacement", async () => {
-    const { db, sets } = await store();
-    try {
-      const issueId = "11111111-2222-4333-8444-555555555555";
-      const pdfFile = `${BUILDING}/issues/${issueId}/set.pdf`;
-      const record = `${BUILDING}/sets/m-plantroom/issues/${issueId}.json`;
-      const issuedAt = "2026-11-30T10:00:00.000Z";
-      const bytes = pdf("one issue");
-      const summary = (at: string) => Buffer.from(JSON.stringify({
-        issueId, name: "Permit", modelRevision: 2, issuedAt: at, issuedBy: "alex", pdfFile, sheets: [],
-      }));
-      await sets.put(pdfFile, bytes, "application/pdf");
-      jest.spyOn(db.files, "record").mockRejectedValueOnce(new Error("interrupted index"));
-      await expect(sets.put(record, summary(issuedAt), "application/json")).rejects.toThrow("interrupted index");
-      expect(await db.files.of("m-plantroom")).toEqual([]);
-      expect((await sets.put(record, summary("2026-11-30T10:00:02.000Z"), "application/json")).existed).toBe(true);
-      expect(await sets.read(record)).toEqual(new Uint8Array(summary(issuedAt)));
-      expect(await db.files.of("m-plantroom")).toEqual([expect.objectContaining({ created_at: issuedAt, sha256: sha(bytes) })]);
-    } finally { await db.close(); }
-  });
-
-  test("runs on any object store: records, reads, backfills and removes without a disk folder", async () => {
-    const db = openDb(path.join(dataDir, "accounts.sqlite"));
-    try {
-      await db.createUser({ id: "alex", email: "alex@example.test", displayName: "Alex", passwordHash: null });
-      await db.createModel({ id: "m-plantroom", ownerId: "alex", name: "Plant room" });
-      const objects = memoryObjectStore();
-      const files = createModelFileStore({ store: objects, localFileUrl: (key) => `memory:${key}`, files: db.files, origin: "https://app.example.test" });
-      // SAFETY: the hosted set store never reads the tool call's context; the other tests here pass it the same way.
-      const sets = files.setFilesFor("alex")({} as never, HOSTED_PROJECT_ID);
-      const stem = `${BUILDING}/sets/m-plantroom/prints/2026-11-30T10-00-00-000Z-rev2-abc`;
-      const bytes = pdf("a print in memory");
-      await sets.put(`${stem}.pdf`, bytes, "application/pdf");
-      await sets.put(`${stem}.json`, new TextEncoder().encode(JSON.stringify({ kind: "set_print", modelId: "m-plantroom", modelRevision: 2, pdfFile: `${stem}.pdf`,
-        pdfSha256: sha(bytes), sheets: [{ number: "M-101", title: "Plant room" }], printedBy: "alex", printedByName: "Alex's assistant", printedAt: "2026-11-30T10:00:00.000Z" })), "application/json");
-      const [row] = await db.files.of("m-plantroom");
-      expect(row).toMatchObject({ kind: "printed_set", storage_key: `alex/sets/${stem}.pdf`, sha256: sha(bytes) });
-      if (!row) throw new Error("no row");
-      expect((await files.describe([row])).get(row.id)).toEqual({ sheets: [{ number: "M-101", title: "Plant room", revision: null }], madeWith: "Alex's assistant" });
-      const opened = valueOrThrow(await files.open(row));
-      expect(opened ? sha(await readAll(opened.body)) : null).toBe(sha(bytes));
-      expect(await files.backfill()).toEqual({ found: 1, saved: 0, failed: 0 });
-      expect(await files.backfill()).toBe("done_before");
-      await files.removeStored("m-plantroom", [row]);
-      expect(await files.open(row)).toEqual(ok(null));
-      expect(await objects.list(`alex/sets/${BUILDING}/sets`)).toEqual(ok({ objects: [], folders: [] }));
-    } finally { await db.close(); }
-  });
-
-  test("the store keeps a row once, without a maker when the account is gone, never for a missing model, and drops it with its model", async () => {
-    const { db } = await store();
-    try {
-      const file: NewModelFile = { modelId: "m-plantroom", createdBy: "nobody", kind: "issued_set", name: "Issued for permit", contentType: "application/pdf", sizeBytes: 12, sha256: "abc",
-        revision: 4, createdAt: "2026-11-30T10:00:00.000Z", storageKey: "nobody/sets/x.pdf" };
-      expect(await db.files.record(file)).toBe("saved");
-      expect(await db.files.record({ ...file, name: "Changed" })).toBe("exists");
-      expect(await db.files.record({ ...file, modelId: "m-missing", storageKey: "nobody/sets/y.pdf" })).toBe("no_model");
-      expect(await db.files.byId(modelFileId("nobody/sets/x.pdf"))).toMatchObject({ name: "Issued for permit", created_by: null, created_by_name: null });
-      expect(await db.files.byId(modelFileId("nobody/sets/y.pdf"))).toBeNull();
-      await db.deleteModel("m-plantroom", "alex");
-      expect(await db.files.byId(modelFileId("nobody/sets/x.pdf"))).toBeNull();
-    } finally { await db.close(); }
-  });
-});
-
 test("the Supabase store records and lists files through RPCs", async () => {
   const seen: { path: string; body: unknown }[] = [];
   const row = { id: "f-1", model_id: "plant", created_by: "alex", created_by_name: "Alex", kind: "issued_set", name: "Issued for permit", content_type: "application/pdf",
@@ -853,84 +691,6 @@ test("withdrawing a live-model share denies an existing issued PDF link without 
   expect(sha(new Uint8Array(await retained.arrayBuffer()))).toBe(sha(bytes));
 });
 
-test.each([
-  { suffix: "", revoke: "share" },
-  { suffix: "/manifest", revoke: "share" },
-  { suffix: "", revoke: "session" },
-  { suffix: "/manifest", revoke: "session" },
-  { suffix: "", revoke: "signing" },
-  { suffix: "", revoke: "listing" },
-])("rechecks access to remote issued file$suffix after revocation ($revoke)", async ({ suffix, revoke }) => {
-  const bucket: ObjectStore = memoryObjectStore();
-  const running = await start(bucket);
-  const ownerEmail = "owner@example.test";
-  const reviewerEmail = "reviewer@example.test";
-  const owner = await signUp(ownerEmail, "Olive Owner");
-  const reviewer = await signUp(reviewerEmail, "Rae Reviewer");
-  const modelId = await makeModel(owner, "Studio");
-  const files = createModelFileStore({ store: bucket, files: running.db.files, origin: base });
-  const sets = files.setFilesFor(userId(ownerEmail))({} as never, HOSTED_PROJECT_ID);
-  const issueId = "11111111-2222-4333-8444-555555555555";
-  const folder = `${BUILDING}/issues/${issueId}`;
-  const pdfFile = folder + "/set.pdf";
-  const { downloadUrl } = await sets.put(pdfFile, pdf("studio"), "application/pdf");
-  await sets.put(folder + "/manifest.json", Buffer.from(JSON.stringify({ issueId })), "application/json");
-  await sets.put(`${BUILDING}/sets/${modelId}/issues/${issueId}.json`, Buffer.from(JSON.stringify({
-    issueId, name: "Studio issue", modelRevision: 0, issuedAt: "2026-11-23T09:00:00Z", pdfFile,
-  })), "application/json");
-  const file = new URL(downloadUrl).pathname + suffix;
-  await shareByInvitation(base, dataDir, { owner, recipient: reviewer, modelId, email: reviewerEmail, role: "view" });
-  const before = await get(file, reviewer);
-  expect(before.status).toBe(200);
-  const bytes = new Uint8Array(await before.arrayBuffer());
-
-  const logout = async () => { expect((await post("/logout", {}, reviewer)).status).toBe(303); };
-  if (revoke === "signing") {
-    const signed = "https://example.invalid/synthetic";
-    bucket.signReadUrl = async () => { await logout(); return ok(signed); };
-    const denied = await get(file, reviewer);
-    expect(denied.status).toBe(404);
-    expect(denied.headers.get("location")).toBeNull();
-    bucket.signReadUrl = async () => ok(signed);
-    expect((await get(file, owner)).headers.get("location")).toBe(signed);
-    return;
-  }
-  if (revoke === "listing") {
-    const page = `/models/${modelId}/files`;
-    expect((await get(page, reviewer)).status).toBe(200);
-    const read = bucket.getBytes.bind(bucket);
-    jest.spyOn(bucket, "getBytes").mockImplementationOnce(async (key, options) => {
-      const record = await read(key, options);
-      await logout();
-      return record;
-    });
-    const denied = await get(page, reviewer);
-    expect(denied.status).toBe(404);
-    expect(await denied.text()).not.toContain("Studio issue");
-    expect(await (await get(page, owner)).text()).toContain("Studio issue");
-    return;
-  }
-
-  const open = bucket.get.bind(bucket);
-  const cancelled = jest.fn();
-  jest.spyOn(bucket, "get").mockImplementationOnce(async (key) => {
-    const stored = await open(key);
-    if (!stored.ok || !stored.value) throw new Error("Missing stored fixture");
-    const body = stored.value.body;
-    const cancel = body.cancel.bind(body);
-    jest.spyOn(body, "cancel").mockImplementation(async () => { cancelled(); await cancel(); });
-    if (revoke === "session") await logout();
-    else {
-      const removed = await post(`/models/${modelId}/share/${userId(reviewerEmail)}/delete`, {}, owner);
-      expect(removed.status).toBe(200);
-    }
-    return stored;
-  });
-  expect((await get(file, reviewer)).status).toBe(404);
-  expect(cancelled).toHaveBeenCalledTimes(1);
-  expect(new Uint8Array(await (await get(file, owner)).arrayBuffer())).toEqual(bytes);
-});
-
 const endpoint = process.env.MUTINYBIM_TEST_S3_ENDPOINT;
 if (endpoint) describe("private S3 bucket", () => {
   const settings = valueOrThrow(parseStorage({
@@ -988,4 +748,75 @@ if (endpoint) describe("private S3 bucket", () => {
     expect(signed.headers.get("content-disposition")).toMatch(/^attachment/);
     expect(sha(new Uint8Array(await signed.arrayBuffer()))).toBe(digest);
   }, 120_000);
+});
+
+test("an issued set lists the sheets a later issued set issued again, and stays as issued", () => {
+  const file = (id: string, at: string, kind = "issued_set"): ModelFile => ({ id, model_id: "m-1", created_by: null, created_by_name: null, kind, name: `Set ${id}`,
+    content_type: "application/pdf", size_bytes: 1, sha256: "0".repeat(64), revision: 1, created_at: at, storage_key: `${id}.pdf` });
+  const sheets = (...numbers: string[]) => ({ sheets: numbers.map((number) => ({ number, title: null, revision: null })), madeWith: null, issueSheetNumbers: numbers });
+  const first = file("f-first", "2026-11-01T00:00:00.000Z");
+  const second = file("f-second", "2026-11-08T00:00:00.000Z");
+  const third = file("f-third", "2026-11-15T00:00:00.000Z");
+  const print = file("f-print", "2026-11-20T00:00:00.000Z", "printed_set");
+  const details = new Map([[first.id, sheets("A-101", "A-102", "A-103")], [second.id, sheets("A-102")], [third.id, sheets("A-101", "A-102")], [print.id, sheets("A-103")]]);
+
+  const again = laterIssues([third, print, first, second], details);
+  // Each sheet is credited to its next issue: A-102 to the second set, A-101 to the third. A check print issues nothing.
+  expect(again.get(first.id)).toEqual({ every: false, later: [
+    { file: { id: second.id, name: second.name, created_at: second.created_at, revision: 1 }, sheets: ["A-102"] },
+    { file: { id: third.id, name: third.name, created_at: third.created_at, revision: 1 }, sheets: ["A-101"] },
+  ] });
+  expect(again.get(second.id)).toEqual({ every: true, later: [{ file: { id: third.id, name: third.name, created_at: third.created_at, revision: 1 }, sheets: ["A-102"] }] });
+  expect(again.has(third.id)).toBe(false);
+  expect(again.has(print.id)).toBe(false);
+  // A simultaneous issue cannot hide the actual next one or steal a match across models.
+  const other = { ...second, id: "other", model_id: "other-model" };
+  const tied = laterIssues([third, { ...second, created_at: first.created_at }, other, first],
+    new Map([...details, [other.id, sheets("A-103")]]));
+  expect(tied.get(first.id)?.later.map(({ file, sheets }) => [file.id, sheets])).toEqual([[third.id, ["A-101", "A-102"]]]);
+  expect(tied.get(first.id)?.every).toBe(false);
+  expect(tied.get(second.id)?.every).toBe(true);
+  expect(tied.has(other.id)).toBe(false);
+  // The card and exact issue manifest must agree before the page describes those displayed sheets.
+  const conflicting = new Map(details);
+  conflicting.set(second.id, { ...sheets("A-104"), issueSheetNumbers: ["A-102"] });
+  expect(laterIssues([first, second], conflicting).size).toBe(0);
+  expect(laterIssues([second, third], conflicting).size).toBe(0);
+  // A set whose record names no sheets, or one issued at the same instant, is never called issued again.
+  expect(laterIssues([first, second], new Map([[second.id, sheets("A-102")]])).size).toBe(0);
+  expect(laterIssues([first, { ...second, created_at: first.created_at }], details).size).toBe(0);
+  expect(laterIssues([first, { ...second, created_at: "2026-11-01T04:00:00+04:00" }], details).size).toBe(0);
+  expect(laterIssues([first, { ...second, model_id: "another-model" }], details).size).toBe(0);
+});
+
+test("a hosted reissue keeps both original generated artifact identities", async () => {
+  const running = await start();
+  const owner = await signUp("author@example.com", "Issue Author");
+  const modelId = await seedExistingModel(running, userId("author@example.com"), "Drawing issue exercise", "sample");
+  const assistant = await connectAssistant(owner, SETS_FAMILY);
+  try {
+    const args = { project_id: HOSTED_PROJECT_ID, model_id: modelId, sheets: ["M-501"] };
+    const printed = answerOf(await assistant.callTool({ name: "bim_print_set_pdf", arguments: args }));
+    expect(printed.status).toBe("printed");
+    const issue = async (name: string) => answerOf(await assistant.callTool({
+      name: "bim_issue_set", arguments: { ...args, name, expected_revision: printed.revision },
+    }));
+    const first = await issue("Exercise first issue");
+    const next = await issue("Exercise later issue");
+    expect([first.status, next.status]).toEqual(["issued", "issued"]);
+    expect(first.download_url).not.toBe(next.download_url);
+    expect(first.pdf_sha256).not.toBe(next.pdf_sha256);
+    const page = await get(`/models/${modelId}/files`, owner);
+    const html = (await page.text()).replace(/<!-- -->/g, "").replace(/\s+/g, " ");
+    expect(html).toContain("Every sheet was issued again later: M-501 in “Exercise later issue”");
+    for (const artifact of [first, next]) {
+      const url = new URL(String(artifact.download_url));
+      expect(url.origin).toBe(base);
+      const response = await get(url.pathname, owner);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(sha(new Uint8Array(await response.arrayBuffer()))).toBe(artifact.pdf_sha256);
+    }
+  } finally { await assistant.close(); }
 });

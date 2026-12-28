@@ -2,7 +2,7 @@
  * @jest-environment node
  * @mutinybim-bare-kernel
  */
-import { boxConvex, p3, prismConvex } from "../src/geometry/convex";
+import { boxConvex, p3, prismConvex, visitConvexEdges } from "../src/geometry/convex";
 
 test("an ordinary box normalizes only distinct face and edge directions", () => {
   const lengths = jest.spyOn(Math, "hypot");
@@ -29,4 +29,17 @@ test.each([
   const box = boxConvex({ min: p3(x, y, z), max: p3(a, b, c) });
   const outline = [{ x, y }, { x: a, y }, { x: a, y: b }, { x, y: b }];
   expect(box).toStrictEqual(prismConvex(outline, z, c));
+});
+
+test("section and depth checks can visit loft or mesh edges without guessing from the vertex count", () => {
+  const box = boxConvex({ min: p3(0, 0, 0), max: p3(400, 100, 100) });
+  const found = new Set<string>();
+  const remember = (i: number, j: number) => { found.add([i, j].join("-")); };
+  expect(visitConvexEdges(box, remember)).toBe(true);
+  expect(found.size).toBe(12);
+  found.clear();
+  expect(visitConvexEdges({ ...box, topology: [1, 4, 7] }, remember)).toBe(true);
+  expect([...found]).toEqual(["1-4", "4-7", "7-1"]);
+  expect(visitConvexEdges({ ...box, topology: [0, 1, 9] }, remember)).toBe(false);
+  expect(visitConvexEdges({ ...box, topology: [0, 1] }, remember)).toBe(false);
 });

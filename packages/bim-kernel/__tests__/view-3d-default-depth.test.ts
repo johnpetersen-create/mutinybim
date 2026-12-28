@@ -14,21 +14,27 @@
  */
 import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import {
+  ELEMENT_KIND_POINT,
   boxAabb,
+  buildViewScene,
   commandSchema,
   executeCommand,
   insideBox,
   isKind,
   modelAabb,
   viewCropBox3d,
+  view3dShows,
+  view3dShownElements,
   withUpgradePolicy,
   type Aabb3,
+  type BimElement,
   type CropBox3d,
+  type ElementKindItem,
   type ModelState,
   type Vec2,
 } from "../src";
-import { PackSet, withPackSet } from "../src/packs";
-import { twoLevels, type Log } from "./a13a-fixtures";
+import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "../src/packs";
+import { element, twoLevels, type Log } from "./a13a-fixtures";
 
 const ARCH = PackSet.create([ARCHITECTURE_PACK]);
 const arch = (fn: () => void) => () => withPackSet(ARCH, fn);
@@ -146,4 +152,71 @@ describe("the default 3D crop box reaches the model's geometry", () => {
     m.ok({ type: "delete_elements", ids: ["pool-floor"], policy: "refuse" });
     expectZ(modelAabb(m.head), TODAY_BOTTOM, TODAY_TOP);
   }));
+});
+
+describe("saved 3D close-ups clip bodies at their actual heights", () => {
+  test("an add-on solid without a plan footprint is clipped by its 3D body", () => {
+    const row: ElementKindItem = {
+      kind: "viewtest.volume", label: "Volume", nature: "physical",
+      solid: () => ({ form: "prisms", blocks: [{ outline: rect(0, 0, 2, 2), z0: 200, z1: 600 }], category: "structure", role: "architecture" }),
+    };
+    const pack = definePack({ id: "viewtest", name: "View test", version: "1.0.0", kernel: "^" + PACK_CONTRACT_VERSION }, [contribute(ELEMENT_KIND_POINT, [row])]);
+    withPackSet(PackSet.create([pack]), () => {
+      const m = twoLevels("volume");
+      const cropBox = { center: { x: 300, y: 300, z: 400 }, halfSize: { x: 800, y: 800, z: 500 }, rotationDeg: 33 };
+      m.ok({ type: "create_3d_view", viewId: "close", name: "Close", cropBox, lookFrom: "south_east" });
+      const body = { id: "body", kind: row.kind, version: 1, authoredRev: {}, partition: { level: "Level 1", zone: "*", discipline: "architecture" } } as unknown as BimElement;
+      const model = { ...m.head, elements: { ...m.head.elements, body } };
+      const { view } = view3d(model, "close");
+      expect(view3dShows(model, view)(body)).toBe(true);
+      expect(view3dShownElements(model, view)).toEqual([body]);
+      expect(buildViewScene(model, view.id).scene.primitives.length).toBeGreaterThan(0);
+    });
+  });
+
+  test("a rotated crop clips the face of a wide run even when its centre line misses by more than ten feet", arch(() => {
+    const m = twoLevels("wide-run");
+    m.ok({
+      type: "route_run", idPrefix: "air", levelId: "L1", domain: "duct", elevationMm: 25000,
+      size: { shape: "rect", width: 9000, height: 600 }, system: { id: "supply", kind: "supply_air", name: "Supply" },
+      points: [{ x: -6000, y: 0 }, { x: 6000, y: 0 }],
+    });
+    const run = element(m.head, "air-s1");
+    for (const y of [4500, 5400]) {
+      const cropBox = { center: { x: 0, y, z: 25000 }, halfSize: { x: 400, y: 240, z: 350 }, rotationDeg: 33 };
+      const id = "face-" + y;
+      m.ok({ type: "create_3d_view", viewId: id, name: id, cropBox, lookFrom: "south_east" });
+      const { view } = view3d(m.head, id);
+      expect(view3dShows(m.head, view)(run)).toBe(y === 4500);
+      expect(view3dShownElements(m.head, view).map(el => el.id)).toEqual(y === 4500 ? [run.id] : []);
+      expect(buildViewScene(m.head, id).scene.primitives.length > 0).toBe(y === 4500);
+    }
+  }));
+
+  for (const z of [-8000, 25000]) {
+    test(`a wall offset ${z} mm from its storey is drawn and available to tags`, arch(() => {
+      const m = twoLevels("offset-wall-" + z);
+      const x = 670000;
+      const y = -335000;
+      const wall = { type: "create_element", kind: "wall", classId: "arch.wall", levelId: "L1",
+        placement: { kind: "line", start: { x: x - 240, y }, end: { x: x + 240, y } },
+        size: { heightMm: 420, thicknessMm: 120 } } as const;
+      m.ok({ ...wall, elementId: "target", baseOffsetMm: z });
+      m.ok({ ...wall, elementId: "outside" });
+      const cropBox = { center: { x, y, z: z + 210 }, halfSize: { x: 350, y: 330, z: 250 }, rotationDeg: 33 };
+      m.ok({ type: "create_3d_view", viewId: "close", name: "Close", cropBox, lookFrom: "south_east" });
+      const { view } = view3d(m.head, "close");
+      const target = element(m.head, "target");
+      expect(target.partition?.level).toBe("Level 1");
+      expect(buildViewScene(m.head, view.id).scene.primitives.length).toBeGreaterThan(0);
+      expect(view3dShows(m.head, view)(target)).toBe(true);
+      expect(view3dShownElements(m.head, view).map(el => el.id)).toEqual(["target"]);
+
+      const limited = { ...view, props: { ...view.props, level: "Level 2" } };
+      expect(view3dShows(m.head, limited)(target)).toBe(false);
+      m.ok({ type: "set_view_properties", viewId: "close", props: { hiddenElementIds: ["target"] } });
+      expect(view3dShownElements(m.head, view3d(m.head, "close").view)).toEqual([]);
+      expect(buildViewScene(m.head, view.id).scene.primitives).toEqual([]);
+    }));
+  }
 });

@@ -194,8 +194,9 @@ function buildGanttVectorCommands(model: ModelState, sheetId: string): Command[]
           fill: { pattern, grey, spacingMm: 1.6, tone: "ink" },
           lineStyle: { weight: "medium" },
         });
-        if (sIdx > 0) {
-          const prevEnd = xAt(row.segments[sIdx - 1]!.finish);
+        const previous = row.segments[sIdx - 1];
+        if (previous) {
+          const prevEnd = xAt(previous.finish);
           cmds.push({
             type: "add_drawing_item",
             itemId: `gantt-gap-${row.id}-${sIdx}`,

@@ -37,6 +37,10 @@
  *   MUTINYBIM_WEB_SCRIPT_SECRET   the secret this app and its script machine share (at least 32 characters); a secret
  *   MUTINYBIM_WEB_SCRIPT_FALLBACK "refuse" (default): a script the script machine can't take is refused in words;
  *                                 "local": it runs in this machine's box instead
+ *   MUTINYBIM_WEB_MEETING_VOICE   "on" (default) or "off": project meetings without voice
+ *   MUTINYBIM_WEB_ICE_SERVERS     how meeting browsers find each other: a JSON list of STUN servers (default []; README "Meetings")
+ *   MUTINYBIM_WEB_TURN_URLS, MUTINYBIM_WEB_TURN_SHARED_SECRET  your own coturn relay, for networks that block direct calls
+ *   MUTINYBIM_WEB_CF_TURN_API_ORIGIN, _KEY_ID, _API_TOKEN, _TTL_SECONDS  or Cloudflare's relay instead
  *   MUTINYBIM_BUILD               this build's commit (a Docker build argument); the render and script machines refuse another build
  *
  * Provider and quote settings are addresses and labels only. No secret is
@@ -47,6 +51,7 @@
  */
 import path from "node:path";
 import { z } from "zod";
+import { iceProvider, type IceProvider } from "@permitzip/bim-meetings/ice";
 import { storageAddress } from "./upload-target";
 import { err, ok } from "@permitzip/bim-object-store/result";
 
@@ -130,6 +135,10 @@ export interface WebConfig {
   readonly render?: RenderMachineConfig | null;
   /** A script machine for sealed script runs (MUTINYBIM_WEB_SCRIPT_URL). Absent or null: they run in this machine's box. */
   readonly scriptMachine?: ScriptMachineConfig | null;
+  /** Makes each meeting guest's short-lived connection settings (MUTINYBIM_WEB_ICE_SERVERS and the relay settings). Absent: browsers connect directly where they can. */
+  readonly meetingIce?: IceProvider;
+  /** False: project meetings have no voice, and everything else in them works (MUTINYBIM_WEB_MEETING_VOICE=off). Default on. */
+  readonly meetingVoice?: boolean;
 }
 
 /** Where presentation renders run when not on this machine. */
@@ -397,7 +406,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
     mail: parseMail(env),
     render: parseRender(env),
     scriptMachine: parseScriptMachine(env),
+    meetingIce: parseMeetingIce(env, origin),
+    meetingVoice: env.MUTINYBIM_WEB_MEETING_VOICE !== "off",
   };
+}
+
+/** A mistake here costs meetings their relay, not the app: the start-up log names the setting, and people on open networks still connect. */
+function parseMeetingIce(env: NodeJS.ProcessEnv, origin: string): IceProvider | undefined {
+  try {
+    return iceProvider(env, { prefix: "MUTINYBIM_WEB", ...(origin.startsWith("https://") ? { publicOrigin: origin } : {}) });
+  } catch (err) {
+    console.error("[mutinybim-web] meetings have no relay:", err instanceof Error ? err.message : "the settings can't be read");
+    return undefined;
+  }
 }
 
 /** A machine of the app's own on the private network (render machine, script machine), as configured. */

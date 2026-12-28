@@ -281,7 +281,7 @@ describe("set_element_placement on an add-on kind", () => {
     expect(measuredPlanRings(element(m.head, roof.elementId))?.netAreaMm2).toBe(20_000_000);
   });
 
-  it.each(["gable", "hip"])("refuses unsupported %s roof holes and span directions without affecting slab placement", (form) => {
+  it.each(["gable", "hip"])("keeps holes in a %s roof, refuses a span direction and leaves slab placement alone", (form) => {
     const m = twoLevels();
     const outline = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }];
     const holes = [[{ x: 500, y: 500 }, { x: 1500, y: 500 }, { x: 1500, y: 1500 }, { x: 500, y: 1500 }]];
@@ -289,13 +289,14 @@ describe("set_element_placement on an add-on kind", () => {
     const withHole = { ...roof.placement, holes };
     const empty = m.head;
     const shaped = { ...roof, values: { "architecture.roof_form": form } };
-    expect(m.refused({ ...shaped, placement: withHole })).toMatch(/cannot cut holes/);
     expect(m.refused({ ...roof, placement: { ...roof.placement, spanDirectionDeg: 0 } })).toMatch(/omit the span direction/);
     expect(m.head).toBe(empty);
+    m.ok({ ...shaped, elementId: "roof-2", placement: withHole });
+    expect(asRoof(element(m.head, "roof-2"))).toMatchObject({ form, holes });
     m.ok(shaped);
-    const before = m.head;
-    expect(m.refused({ type: "set_element_placement", elementId: "roof-1", placement: { ...withHole, levelId: "L2", offsetMm: 0, vertical: "bottom" } })).toMatch(/cannot cut holes/);
-    expect(m.head).toBe(before);
+    m.ok({ type: "set_element_placement", elementId: "roof-1", placement: { ...withHole, levelId: "L2", offsetMm: 0, vertical: "bottom" } });
+    expect(asRoof(element(m.head, "roof-1"))).toMatchObject({ form, holes, slope: { rise: 0.5 } });
+    expect(measuredPlanRings(element(m.head, "roof-1"))?.netAreaMm2).toBe(19_000_000);
     m.ok({ ...roof, kind: "slab", elementId: "slab-1", placement: { ...withHole, spanDirectionDeg: 0 }, size: { thicknessMm: 150 } });
     expect(element(m.head, "slab-1")).toMatchObject({ placement: { holes, spanDirectionDeg: 0 } });
   });

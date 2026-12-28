@@ -16,8 +16,9 @@ function readConductors(entry: FeederTypeEntry, text: string): Conductors | stri
 
   const [first, ...extras] = text.split(",").map((part) => part.trim());
   const line = /^(?:(\d+)\s+sets?\s+of\s+)?(\d+)\s*#\s*([^#]+)$/i.exec(first ?? "");
-  if (!line) return WIRE_HINT;
-  const phaseSize = parseConductorSize(line[3]!);
+  const sizeText = line?.[3];
+  if (!line || sizeText === undefined) return WIRE_HINT;
+  const phaseSize = parseConductorSize(sizeText);
   if (!phaseSize) return "Enter a phase size such as 4/0 or 350.";
   const count = Number(line[2]);
   const folded = count === entry.poles + 1;
@@ -30,10 +31,10 @@ function readConductors(entry: FeederTypeEntry, text: string): Conductors | stri
   let neutral = false;
   let ground = false;
   for (const extra of extras) {
-    const part = /^#([^#]+?)\s+([NG])$/i.exec(extra);
-    const size = part && parseConductorSize(part[1]!);
-    if (!part || !size) return "Use #4/0 N for a separate neutral or #4 G for the ground.";
-    if (part[2]!.toUpperCase() === "N") {
+    const [, extraSize, role] = /^#([^#]+?)\s+([NG])$/i.exec(extra) ?? [];
+    const size = extraSize === undefined ? null : parseConductorSize(extraSize);
+    if (!role || !size) return "Use #4/0 N for a separate neutral or #4 G for the ground.";
+    if (role.toUpperCase() === "N") {
       if (neutral || folded) return "The conductor count already includes a neutral. Specify it only once.";
       neutral = true;
       next.neutralSize = size;
@@ -52,12 +53,12 @@ function readConductors(entry: FeederTypeEntry, text: string): Conductors | stri
 function readRaceway(text: string, old: FeederRaceway | null): FeederRaceway | null | string {
   if (!text) return null;
   if (old && text === racewayText(old)) return old;
-  const parts = /^(\d+(?:[- ]\d+\/[1-9]\d*|\/[1-9]\d*|\.\d+)?)(?:\s*["″]\s*|\s+in\.?\s+|\s+)(.+)$/i.exec(text);
-  if (!parts || !Number.parseFloat(parts[1]!) || /^in\.?$/i.test(parts[2]!)) return RACEWAY_HINT;
-  const name = parts[2]!.trim();
+  const [, tradeSize, raceway] = /^(\d+(?:[- ]\d+\/[1-9]\d*|\/[1-9]\d*|\.\d+)?)(?:\s*["″]\s*|\s+in\.?\s+|\s+)(.+)$/i.exec(text) ?? [];
+  if (!tradeSize || !raceway || !Number.parseFloat(tradeSize) || /^in\.?$/i.test(raceway)) return RACEWAY_HINT;
+  const name = raceway.trim();
   const pvc = /^pvc\s*(?:sch(?:edule)?\.?\s*)?(40|80)$/i.exec(name);
   const type = pvc ? `pvc${pvc[1]}` : /^emt$/i.test(name) ? "emt" : /^rmc$/i.test(name) ? "RMC" : name;
-  return { tradeSize: parts[1]!, type: old && old.type.toLowerCase() === type.toLowerCase() ? old.type : type };
+  return { tradeSize, type: old && old.type.toLowerCase() === type.toLowerCase() ? old.type : type };
 }
 
 /** Only saved types have cells to patch. Read one keyed record per cell and
@@ -73,8 +74,8 @@ export function feederCellEdit(elements: Readonly<Record<string, BimElement>>, m
   const save = (patch: Partial<FeederTypeEntry>): Command | string => {
     const parsed = feederTypeSchema.safeParse({ ...entry, ...patch });
     if (!parsed.success) {
-      const issue = parsed.error.issues[0]!;
-      return `${issue.path.join(".")}: ${issue.message}`;
+      const [issue] = parsed.error.issues;
+      return issue ? `${issue.path.join(".")}: ${issue.message}` : `Feeder type ${entry.mark} can't be saved with that value.`;
     }
     const renaming = catalogKey(parsed.data.mark) !== catalogKey(entry.mark);
     if (renaming && (feederTypeOf(elements, parsed.data.mark) || feederTypeByMark(elements, parsed.data.mark))) {

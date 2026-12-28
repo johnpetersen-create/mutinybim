@@ -72,6 +72,7 @@ export function DocumentTabBar({
                 <Button
                   type="button"
                   ref={on ? activeButton : undefined}
+                  data-sheet-link={tab.item.kind === 'sheet' ? '' : undefined}
                   aria-current={on ? 'page' : undefined}
                   variant="ghost"
                   size="sm"

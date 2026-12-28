@@ -43,7 +43,7 @@ export interface TagElbows {
   /** The right-click menu's Tags group. */
   readonly menu: TagMenuActions
   /** The command for a tag head dropped at `head` (stored model mm): pulled away, it gets an elbow leader. */
-  readonly moveCommand: (item: DrawingItem, head: Vec2) => TagCommand
+  readonly moveCommand: (item: DrawingItem, head: Vec2, perpendicular?: boolean) => TagCommand
 }
 
 /**
@@ -77,7 +77,7 @@ export function useTagElbows(input: TagElbowsInput): TagElbows {
     if (c) sendTag(c)
   }, [primary, sendTag])
 
-  const moveCommand = useCallback((item: DrawingItem, head: Vec2) => tagMoveCommand(model, view, item, head), [model, view])
+  const moveCommand = useCallback((item: DrawingItem, head: Vec2, perpendicular?: boolean) => tagMoveCommand(model, view, item, head, perpendicular), [model, view])
 
   const grip = view && primary?.tag && selectedIds.length === 1 ? <TagElbowGrip model={model} view={view} item={primary} toPaper={toPaper} toStored={toStored} paperOf={paperOf} paperMmPerPx={paperMmPerPx} editBlocked={editBlocked} send={sendTag} /> : null
 

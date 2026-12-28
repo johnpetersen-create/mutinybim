@@ -159,7 +159,7 @@ export function editableLinePlacement(el: BimElement, elements: Elements): LineP
 export type LineTop = { readonly topLevelId: ElementId; readonly offsetMm?: number } | { readonly surface: SurfaceBinding };
 
 /** A line's new base: on its level raised by an offset (both ends), or on a surface under it. */
-export type LineBase = { readonly offsetMm: number } | { readonly surface: SurfaceBinding };
+export type LineBase = { readonly offsetMm: number; readonly endOffsetMm?: number } | { readonly surface: SurfaceBinding };
 
 /** The line less its top: no level and no surface, so its height is the element's own. */
 export function withoutLineTop(p: LinePlacement): LinePlacement {
@@ -180,14 +180,14 @@ export function withLineTop(p: LinePlacement, top: LineTop): LinePlacement {
 
 /**
  * The line with its base replaced: an offset sets both ends' heights above
- * the level and drops a surface base; a surface base keeps the stored end
+ * the level (a second one, the end's own) and drops a surface base; a surface base keeps the stored end
  * offsets (the surface works them out). Its top, ends, justification and
  * roll stay. Shared by the editor's Base field and `building.setWallBase`.
  */
 export function withLineBase(p: LinePlacement, base: LineBase): LinePlacement {
   const { baseSurface: _surface, ...rest } = p;
   if ("surface" in base) return { ...rest, baseSurface: base.surface };
-  return { ...rest, startOffsetMm: base.offsetMm, endOffsetMm: base.offsetMm };
+  return { ...rest, startOffsetMm: base.offsetMm, endOffsetMm: base.endOffsetMm ?? base.offsetMm };
 }
 
 /** The level a tied element's top follows, or null when it isn't tied or the level is gone. */

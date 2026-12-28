@@ -17,7 +17,14 @@ function loopsToContours(loops: readonly Loop[]): Point[][] {
 
 /** manifold's binding converts `p instanceof Array ? {x: p[0], y: p[1]} : p`; its typings list only the array form. */
 function asPolygons(contours: Point[][]): Polygons {
+  // eslint-disable-next-line no-restricted-syntax -- manifold takes objects too; only its typings don't say so
   return contours as unknown as Polygons;
+}
+
+/** One vector as an object, for the same reason. */
+function asVec3(x: number, y: number, z: number): Vec3 {
+  // eslint-disable-next-line no-restricted-syntax -- manifold takes objects too; only its typings don't say so
+  return { x, y, z } as unknown as Vec3;
 }
 
 function frameMatrix(x: Vec3Tuple, y: Vec3Tuple, z: Vec3Tuple, origin: Vec3Tuple): Mat4 {
@@ -86,7 +93,7 @@ function revolve(wasm: ManifoldToplevel, scope: Scope, op: RevolveOp, circularSe
     .filter((l) => l.length >= 3)
     .map((l) => l.map((p) => ({ x: Math.max(0, (p[0] - au) * s[0] + (p[1] - av) * s[1]), y: (p[0] - au) * d[0] + (p[1] - av) * d[1] })));
   const cs = section(wasm, scope, contours, stepId);
-  const segments = Math.max(3, Math.round((circularSegments * sweep) / 360));
+  const segments = Math.max(3, Math.round(((op.segments ?? circularSegments) * sweep) / 360));
   // Manifold 4 interprets a numeric quality as a full circle. Preserve the divisions of this arc.
   const solid = scope.keep(cs.revolve(wasm.forDivisions(segments, sweep), sweep));
   const turned = Math.abs(op.startDeg) > EPS ? scope.keep(solid.rotate(0, 0, op.startDeg)) : solid;
@@ -402,7 +409,7 @@ function build(wasm: ManifoldToplevel, scope: Scope, step: SolidStep, circularSe
 }
 
 function placed(scope: Scope, solid: Manifold, step: SolidStep): Manifold {
-  return step.transform ? scope.keep(solid.transform(step.transform as unknown as Mat4)) : solid;
+  return step.transform ? scope.keep(solid.transform([...step.transform])) : solid;
 }
 
 /** An open imported body moved to where its step places it (drawn beside the solid, never cut). */
@@ -538,16 +545,33 @@ function buildProgram(wasm: ManifoldToplevel, scope: Scope, program: SolidProgra
 const DEFAULT_CELL_MM = 450;
 const DEFAULT_MAX_CELLS_PER_AXIS = 5;
 
-function hullPiece(solid: Manifold): { positions: Float32Array; indices: Uint32Array } {
-  const m = toMesh(solid);
-  return { positions: m.positions, indices: m.indices };
+/** Choose corners as if the piece filled a unit box, but keep their original coordinates. */
+function farthestPoints({ positions, bounds }: TriangleMesh, count: number): Float32Array {
+  // Divide each direction by the axis spans once. Otherwise a wide rim wins even
+  // near the pole and the clash shape can lose most of a shallow dome.
+  const span = (axis: 0 | 1 | 2) => bounds.max[axis] - bounds.min[axis] || 1;
+  const [width, depth, height] = [span(0), span(1), span(2)];
+  const directions: Vec3Tuple[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  for (let i = 0; i < count; i++) {
+    const z = 1 - (2 * i + 1) / count;
+    const [across, turn] = [Math.sqrt(1 - z * z), i * Math.PI * (3 - Math.sqrt(5))];
+    directions.push([across * Math.cos(turn) / width, across * Math.sin(turn) / depth, z / height]);
+  }
+  const kept = new Set(directions.map(([x, y, z]) => {
+    let [best, most] = [0, -Infinity];
+    for (let i = 0; i + 2 < positions.length; i += 3) {
+      const along = (positions[i] ?? 0) * x + (positions[i + 1] ?? 0) * y + (positions[i + 2] ?? 0) * z;
+      if (along > most) [best, most] = [i, along];
+    }
+    return best;
+  }));
+  return Float32Array.from([...kept].flatMap((i) => Array.from(positions.subarray(i, i + 3))));
 }
 
 /** Slice a solid along one axis into `n` equal slabs between `lo` and `hi`. */
 function slabs(scope: Scope, solid: Manifold, axis: 0 | 1 | 2, lo: number, hi: number, n: number): Manifold[] {
   if (n <= 1) return [solid];
-  // An object, not an array: manifold's binding tells the two apart with `instanceof Array`, which fails across realms.
-  const normal = { x: axis === 0 ? 1 : 0, y: axis === 1 ? 1 : 0, z: axis === 2 ? 1 : 0 } as unknown as Vec3;
+  const normal = asVec3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0);
   const out: Manifold[] = [];
   let rest = solid;
   for (let k = 1; k < n; k++) {
@@ -580,6 +604,13 @@ export function createManifoldEngine(wasm: ManifoldToplevel): SolidEngine {
       const maxCells = options.maxCellsPerAxis ?? DEFAULT_MAX_CELLS_PER_AXIS;
       if (program.steps.length === 0) return { pieces: [], cellMm };
       const scope = new Scope();
+      const { mostCorners = Infinity } = options;
+      const hullOf = (positions: Float32Array) => scope.keep(wasm.Manifold.hull(Array.from({ length: positions.length / 3 }, (_, i) => asVec3(positions[i * 3] ?? 0, positions[i * 3 + 1] ?? 0, positions[i * 3 + 2] ?? 0))));
+      const piece = (hull: Manifold) => {
+        const whole = toMesh(hull);
+        const { positions, indices } = whole.positions.length / 3 > mostCorners ? toMesh(hullOf(farthestPoints(whole, mostCorners))) : whole;
+        return { positions, indices };
+      };
       try {
         const { solid, open } = buildProgram(wasm, scope, program);
         const pieces: Array<{ positions: Float32Array; indices: Uint32Array }> = [];
@@ -593,12 +624,12 @@ export function createManifoldEngine(wasm: ManifoldToplevel): SolidEngine {
             for (const part of cell.decompose()) {
               scope.keep(part);
               if (part.isEmpty()) continue;
-              pieces.push(hullPiece(scope.keep(part.hull())));
+              pieces.push(piece(scope.keep(part.hull())));
             }
           }
         }
         // An open body has no inside to slice; its hull stands in for it.
-        for (const m of open) pieces.push(hullPiece(scope.keep(wasm.Manifold.hull(Array.from({ length: m.positions.length / 3 }, (_, i) => ({ x: m.positions[i * 3] ?? 0, y: m.positions[i * 3 + 1] ?? 0, z: m.positions[i * 3 + 2] ?? 0 }) as unknown as Vec3)))));
+        for (const m of open) pieces.push(piece(hullOf(m.positions)));
         return { pieces, cellMm };
       } finally {
         scope.dispose();

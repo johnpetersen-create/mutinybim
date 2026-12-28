@@ -4,6 +4,14 @@ import { parts } from "../src/kit-parts";
 const origin = { x: 0, y: 0, z: 0 };
 
 describe("parts.pieceAlong section validation", () => {
+  it("keeps the 64-corner section limit separate from the number of solids in a part", () => {
+    const corners = (n: number) => Array.from({ length: n }, (_, i): [number, number] =>
+      [100 * Math.cos(2 * Math.PI * i / n), 100 * Math.sin(2 * Math.PI * i / n)]);
+    const end = { x: 800, y: 0, z: 600 };
+    expect(parts.pieceAlong(origin, end, corners(64))).toMatchObject({ profile: { length: 64 } });
+    expect(() => parts.pieceAlong(origin, end, corners(65))).toThrow(/3 to 64 corners/);
+  });
+
   it("rejects a push that rounds to zero length but keeps a 0.001 mm push", () => {
     const section: [number, number][] = [[0, 0], [2, 0], [0, 2]];
     for (const end of [{ x: 0, y: 0, z: 0.0004 }, { x: 0.0003, y: 0, z: 0.0002 }]) {

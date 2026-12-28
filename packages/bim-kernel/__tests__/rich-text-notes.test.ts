@@ -24,6 +24,10 @@ import {
   listMarkers,
   noteContentFingerprint,
   noteText,
+  measuredRuns,
+  quantityRun,
+  noteRunSchema,
+  resolveNote,
   planCommit,
   sceneToSvg,
   textWidth,
@@ -81,6 +85,32 @@ const GENERAL_NOTES = [
 ];
 
 describe("text note commands", () => {
+  test("area and liquid volume keep exact values across unit switches and manual edits", () => {
+    const runs = [quantityRun({ kind: "area", value: 1 }, "imperial"), { text: " per " }, quantityRun({ kind: "volume", value: 0.001 }, "imperial")];
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 130, paragraphs: [{ runs }] });
+    const item = note(m, "n-1");
+    expect(noteText(resolveNote(item, "metric")?.note.paragraphs ?? [])).toBe("1.0 m² per 1.00 L");
+    expect(noteText(resolveNote(item, "imperial")?.note.paragraphs ?? [])).toBe("10.8 sq ft per 0.26 gal");
+    const edited = commit(m, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprint(item), paragraphs: [{ runs: runs.map((r, i) => i === 0 ? { ...r, text: "check" } : r) }] });
+    expect(noteText(resolveNote(note(edited, "n-1"), "metric")?.note.paragraphs ?? [])).toBe("check per 1.00 L");
+    const patched = commit(m, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprint(item), replace: [{ old: "per", new: "for" }] });
+    expect(noteText(resolveNote(note(patched, "n-1"), "metric")?.note.paragraphs ?? [])).toBe("1.0 m² for 1.00 L");
+    expect(noteRunSchema.safeParse({ ...runs[0], ...measuredRuns`${100}`[0] }).success).toBe(false);
+    expect(noteRunSchema.safeParse({ text: "1 L", quantityLabel: { kind: "volume", units: "metric", value: Infinity } }).success).toBe(false);
+  });
+
+  test("measured runs change units without converting literal text or overwriting manual edits", () => {
+    const runs = measuredRuns`PC-6: ${{ sizeMm: 508 }} opening, ${1828.8} span.`;
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 130, paragraphs: [{ runs }] });
+    const item = note(m, "n-1");
+    const read = (units: "metric" | "imperial") => noteText(resolveNote(item, units)?.note.paragraphs ?? []).replace(/\u00a0/g, " ");
+    expect(read("metric")).toBe("PC-6: 508 mm opening, 1 829 mm span.");
+    expect(read("imperial")).toBe('PC-6: 20" opening, 6\'-0" span.');
+    const edited = commit(m, { type: "edit_text_note", itemId: "n-1", expectedContent: noteContentFingerprint(item), paragraphs: [{ runs: runs.map((r, i) => i === 1 ? { ...r, text: "verify" } : r) }] });
+    const paragraphs = resolveNote(note(edited, "n-1"), "metric")?.note.paragraphs ?? [];
+    expect(noteText(paragraphs).replace(/\u00a0/g, " ")).toBe("PC-6: verify opening, 1 829 mm span.");
+  });
+
   test("create stores structured paragraphs (no HTML), normalized, on the sheet in paper mm", () => {
     let m = withSheet();
     m = commit(m, { type: "create_text_note", itemId: "n-1", ownerId: "s-m101", at: { x: 40, y: 50 }, width: 80, paragraphs: [{ runs: [{ text: "SEAL " }, { text: "ALL", bold: false }, { text: " JOINTS", bold: true }] }] });
@@ -92,6 +122,23 @@ describe("text note commands", () => {
     // Same-style runs merge; false flags drop.
     expect(n.note?.paragraphs).toEqual([{ runs: [{ text: "SEAL ALL" }, { text: " JOINTS", bold: true }] }]);
     expect(canonicalJson(n)).not.toMatch(/<\w+>/);
+  });
+
+  test("a missing exponent suggests caret notation without changing the stored note", () => {
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "root", ownerId: "s-m101", at: { x: 10, y: 10 }, width: 50, paragraphs: [p("√(10^6)")] });
+    const before = note(m, "root");
+    const issue = refusal(m, { type: "edit_text_note", itemId: "root", expectedContent: noteContentFingerprint(before), paragraphs: [p("√(10⁶)")] });
+    expect(issue.message).toContain('can\'t print "⁶"');
+    expect(issue.message).toContain("^6");
+    expect(noteText(note(m, "root").note?.paragraphs ?? [])).toBe("√(10^6)");
+  });
+
+  test("Central European letters are printable text, each with its own width", () => {
+    const text = "PŘÍČKA č. 3, ŁAZIENKA, FŐBEJÁRAT";
+    const m = commit(withSheet(), { type: "create_text_note", itemId: "n-ce", ownerId: "s-m101", at: { x: 60, y: 80 }, width: 90, paragraphs: [p(text)] });
+    expect(noteText(note(m, "n-ce").note?.paragraphs ?? [])).toBe(text);
+    expect(textWidth("regular", "ř", 10)).toBeCloseTo(textWidth("regular", "r", 10), 6);
+    expect(textWidth("bold", "Ł", 10)).toBeGreaterThan(0);
   });
 
   test("a detail view note is model space; other owners and empty or unprintable text are refused", () => {

@@ -3,8 +3,8 @@ import type { UnitSystem } from "../display-units";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
-import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
-import { layoutNote, pieceCharX, type NoteLayout } from "./text-layout";
+import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, quantityLabelText, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
+import { layoutNote, pieceCharX, printedPiece, type NoteLayout } from "./text-layout";
 import { leaderPrimitives, leaderPrims } from "./annotations";
 
 /**
@@ -24,6 +24,8 @@ export interface TextBlock {
   readonly layout: NoteLayout;
   /** Opaque paper-white background mask drawn behind the note's text so crossing lines stay broken. */
   readonly mask?: boolean;
+  /** The sheet viewport the note was drawn through, on a scene that traces sources (`PrimitiveSource`). */
+  readonly viewportId?: string;
 }
 
 /** What a note item prints: its rich content, or a one-line note written before notes were rich, as an unwrapped box. */
@@ -45,7 +47,22 @@ export function resolveNote(item: DrawingItem, units?: UnitSystem): ResolvedNote
   const at = item.points[0];
   if (!at) return null;
   const size = item.textSize ?? DEFAULT_NOTE_SIZE_MM;
-  if (item.note) return { note: item.note, size, anchor: at, liftMm: 0 };
+  if (item.note) {
+    const note = item.note;
+    if (!units || !note.paragraphs.some(p => p.runs.some(r => (r.lengthLabel && r.lengthLabel.units !== units) || (r.quantityLabel && r.quantityLabel.units !== units)))) {
+      return { note, size, anchor: at, liftMm: 0 };
+    }
+    const paragraphs = note.paragraphs.map(p => ({ ...p, runs: p.runs.map(run => {
+      const quantity = run.quantityLabel;
+      if (quantity && run.text === quantityLabelText(quantity)) {
+        return { ...run, text: quantityLabelText(quantity, units), quantityLabel: { ...quantity, units } };
+      }
+      const label = run.lengthLabel;
+      if (!label || run.text !== lengthLabelText(label)) return run;
+      return { ...run, text: lengthLabelText(label, units), lengthLabel: { ...label, units } };
+    }) }));
+    return { note: { ...note, paragraphs }, size, anchor: at, liftMm: 0 };
+  }
   // Written before notes were rich: one unwrapped line, as wide as its text, its baseline where it always was.
   // A person's edit takes precedence over the generated wording, including on replay.
   const label = item.lengthLabel;
@@ -230,6 +247,7 @@ export function noteDrawing(
   toPaper: (p: Vec2) => Vec2,
   fits?: (corners: readonly Vec2[]) => boolean,
   units?: UnitSystem,
+  routed?: ReadonlyMap<number, readonly Vec2[]>,
 ): { block: TextBlock; leader: Array<[Vec2, Vec2]>; primitives: Primitive[] } | null {
   const block = textBlockFor(item, toPaper, units);
   if (!block) return null;
@@ -237,7 +255,16 @@ export function noteDrawing(
   const all = [...(item.note?.leader ? [item.note.leader] : []), ...(item.note?.leaders ?? [])];
   const leader: Array<[Vec2, Vec2]> = [];
   const primitives: Primitive[] = [];
-  for (const l of all) {
+  for (const [i, l] of all.entries()) {
+    // A leader routed when drawn (`leader-routing.ts`) prints along the path it was given, paper mm.
+    const path = routed?.get(i);
+    if (path && path.length >= 2) {
+      for (const pr of routedLeaderPrimitives(path, l.arrow)) {
+        primitives.push({ ...pr, noteId: item.id });
+        if (pr.kind === "line") leader.push([pr.a, pr.b]);
+      }
+      continue;
+    }
     const to = toPaper(l.to);
     const elbow = l.elbow ? toPaper(l.elbow) : undefined;
     const start = leaderStart(block, elbow ?? to);
@@ -246,6 +273,16 @@ export function noteDrawing(
     for (const pr of rawPrims) primitives.push({ ...pr, noteId: item.id });
   }
   return { block, leader, primitives };
+}
+
+/** A leader drawn along `path` (paper mm, note to tip), with the leader's own terminator on its last leg. */
+export function routedLeaderPrimitives(path: readonly Vec2[], arrow: NoteLeader["arrow"]): Primitive[] {
+  const out: Primitive[] = [];
+  for (let i = 1; i < path.length - 1; i++) out.push({ kind: "line", a: path[i - 1] as Vec2, b: path[i] as Vec2, pen: "thin" });
+  const from = path[path.length - 2] as Vec2;
+  const to = path[path.length - 1] as Vec2;
+  out.push(...leaderPrimitives(from, to, undefined, arrow));
+  return out;
 }
 
 /** SVG font family names the browser loads from the same files the PDF embeds (see `noteFontFaceCss`). */
@@ -279,7 +316,8 @@ export function textBlockToSvg(block: TextBlock, attrs = ""): string {
     if (r) parts.push(`<rect x="${n(r.x)}" y="${n(r.y)}" width="${n(r.width)}" height="${n(r.height)}" fill="#fff" stroke="none"/>`);
   }
   for (const line of block.layout.lines) {
-    for (const p of line.pieces) {
+    for (const piece of line.pieces) {
+      const p = printedPiece(piece);
       if (p.text.trim().length === 0) continue;
       const xs = pieceCharX(p).map(n).join(" ");
       parts.push(`<text x="${xs}" y="${n(p.baseline)}" font-size="${n(p.em)}"${FACE_ATTRS[p.face] ?? ""}${p.color ? ` fill="${p.color}"` : ""}>${esc(p.text.replace(/ /g, "\u00a0"))}</text>`);

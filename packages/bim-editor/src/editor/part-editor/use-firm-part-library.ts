@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { definitionTypes, PART_CATEGORY_LABELS, partTypeDefinitionSchema, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { definitionTypes, PART_CATEGORY_LABELS, partWithoutPictures, readablePartTypeDefinitionSchema, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorDataHost, EditorHostCapabilities } from '@permitzip/bim-editor-host'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
@@ -34,7 +34,7 @@ function parseLibrary(body: unknown): Loaded {
   if (!Array.isArray(parts)) throw new Error('The firm library answered without its parts')
   const definitions: { definition: PartTypeDefinition }[] = []
   for (const p of parts) {
-    const parsed = partTypeDefinitionSchema.safeParse(typeof p === 'object' && p !== null ? Reflect.get(p, 'definition') : null)
+    const parsed = readablePartTypeDefinitionSchema.safeParse(typeof p === 'object' && p !== null ? Reflect.get(p, 'definition') : null)
     if (parsed.success) definitions.push({ definition: parsed.data })
     else console.error('[firm-library] a part did not parse; leaving it out', parsed.error.issues[0])
   }
@@ -120,7 +120,7 @@ export function useFirmPartLibraryFrom(port: EditorDataHost['firmLibrary'], want
   const save = useCallback(
     async (definition: PartTypeDefinition): Promise<string | null> => {
       if (!port) return `Not saved to the firm library: ${unavailableWords(FIRM_PART_LIBRARY, capabilities)}`
-      const res = await port.importPartType({ definition })
+      const res = await port.importPartType({ definition: partWithoutPictures(definition).definition })
       if (!res.ok) return `Not saved to the firm library: ${await libraryErrorText(res)}`
       return fetchLibrary()
     },

@@ -26,7 +26,7 @@ it("measures the scene again after a linked model could not be measured", async 
 });
 
 it("exports a GLB after an earlier try could not load the exporter", async () => {
-  const viewer = viewerWith({});
+  const viewer = viewerWith({ bareDraws: [] });
   await expect(viewer.exportGlb()).rejects.toThrow("Failed to fetch");
   mockDown = false;
   expect(await viewer.exportGlb()).toEqual(new Uint8Array([1]));

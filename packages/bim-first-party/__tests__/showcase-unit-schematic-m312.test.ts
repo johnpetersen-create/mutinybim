@@ -16,7 +16,7 @@ describe("Showcase M-312 airside unit schematic", () => {
 
   it("draws the unit's components, airflows and M-308's states, and fits the sheet", () => {
     const text = textOf(model);
-    for (const words of ["OA 250 CFM", "RA 1,750 CFM", "SA 2,000 CFM", "ECON", "HGR", "EH", "RLF", "Selection: PASS", "Needs licensed review"]) expect(text).toContain(words);
+    for (const words of ["OA 250 CFM", "RA 1,750 CFM", "SA 2,000 CFM", "ECON", "HGR", "EH", "RLF", "Selection: PASS", "Screening check"]) expect(text).toContain(words);
     // The unit is at the site's elevation and M-308 at sea level, so they agree to 0.1 °F.
     for (const s of unitSelectionStudy().at.get(55)!.states) {
       const [, db, wb] = new RegExp(`${s.label} ${s.airflowCfm.toLocaleString("en-US")} ([\\d.]+) ([\\d.]+) `).exec(text) ?? [];

@@ -1,10 +1,12 @@
 import { asCeiling, ceilingHeightAtPoint } from "../ceilings/read";
+import { readFirstValue } from "../elements/suffix-value";
 import { levelOf } from "../fields/providers/level-room";
 import { supportsPlacement } from "../materials/registry";
-import { slabTopAt } from "../placement/slab-top";
+import { readableSlab, slabTopAt } from "../placement/slab-top";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
+import { isRoofDatumLevel } from "../routing/levels-across";
 import type { BimElement, Level, Vec2 } from "../types";
 
 /**
@@ -42,11 +44,13 @@ export interface SurfaceFaceRow {
   footprint(el: BimElement, elements: Elements): readonly Vec2[] | null;
   /**
    * Plan polygons on which both elevations returned by `faceAt` are affine.
-   * Together they cover the authored outer footprint without interior overlap.
-   * Polygons may extend beyond the footprint and are clipped to it by callers.
+   * Together they cover the authored outer footprint, less the openings drawn
+   * in it, without interior overlap. With `whole` they carry on over those
+   * openings too, for a reader that needs the planes an opening cuts through.
+   * Polygons may extend beyond the footprint or over an opening and are clipped by callers.
    * Omit this capability or return null when the planar regions are unknown.
    */
-  planarFacets?(el: BimElement, elements: Elements): readonly (readonly Vec2[])[] | null;
+  planarFacets?(el: BimElement, elements: Elements, whole?: boolean): readonly (readonly Vec2[])[] | null;
   /**
    * Its top and underside at a plan point, mm above project zero. Faces are
    * planes, so a point outside the footprint reads the plane carried on (a
@@ -100,17 +104,27 @@ export function elementLevel(elements: Elements, el: BimElement): Level | null {
   return levelOf(elements, el);
 }
 
+/** A slab that is a roof: its function says so, or it is drawn on a level that is a roof's datum. */
+export function isRoofSlab(elements: Elements, slab: BimElement): boolean {
+  if (slab.kind !== "slab") return false;
+  if (readFirstValue(elements, slab, ["slab_function"], [".slab_function"]) === "ROOF") return true;
+  const level = elementLevel(elements, slab);
+  return level !== null && isRoofDatumLevel(level);
+}
+
 const SLAB_FACE_ROW: SurfaceFaceRow = {
   kind: "slab",
   label: "Floor",
   role: "structure",
-  footprint: (el) => (el.kind === "slab" && el.outline.length >= 3 ? el.outline : null),
+  footprint: (el) => (el.kind === "slab" ? readableSlab(el, "support")?.outline ?? null : null),
   faceAt(el, elements, p) {
     if (el.kind !== "slab" || !supportsPlacement({ elements }, el)) return null;
     const level = elementLevel(elements, el);
     if (!level) return null;
     // A slab's top is its level's floor raised by its offset, on a sloped floor (a ramp) the one plane at this point; its thickness hangs plumb below.
-    const top = level.elevationMm + slabTopAt(el, p);
+    const slab = readableSlab(el, "support");
+    if (!slab) return null;
+    const top = level.elevationMm + slabTopAt(slab, p);
     return { top, underside: top - el.thickness };
   },
 };

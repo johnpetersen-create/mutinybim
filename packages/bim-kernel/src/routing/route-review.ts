@@ -107,8 +107,7 @@ export function reviewRouteSelection(model: Pick<ModelState, "revision" | "eleme
   for (const root of ids) {
     if (seen.has(root)) continue;
     const stack: string[] = [root], visited: string[] = [];
-    while (stack.length) {
-      const id = stack.pop()!;
+    for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
       if (seen.has(id)) continue;
       seen.add(id);
       visited.push(id);

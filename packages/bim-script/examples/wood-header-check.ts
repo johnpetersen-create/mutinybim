@@ -7,7 +7,7 @@
  * The loads and design values below are round SAMPLE numbers. Replace Fb, Fv,
  * Fc-perp, E, Emin and CF with the values for your species and grade, and say
  * where they come from: the calc has no built-in table and refuses if one is
- * missing. A licensed engineer must review any result before it is used.
+ * missing. Check any result before it is used.
  *
  * Run it: `npm run example -- wood-header-check`.
  */
@@ -40,7 +40,7 @@ const HEADER = {
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
-  notes: { publicNote: "Header H-1 sized with a wood beam check on sample loads and design values. A licensed engineer must review it." },
+  notes: { publicNote: "Header H-1 sized with a wood beam check on sample loads and design values." },
   parameters: { span_ft: { type: "number", label: "Header design span, ft", default: 6 } },
   run(ctx, { span_ft }) {
     const tried = DEPTHS.map((size) => {

@@ -73,7 +73,6 @@ import GitBranch from 'lucide-react/icons/git-branch'
 import UserCheck from 'lucide-react/icons/user-check'
 import Users from 'lucide-react/icons/users'
 import FilePen from 'lucide-react/icons/file-pen'
-import Sparkles from 'lucide-react/icons/sparkles'
 import CalendarClock from 'lucide-react/icons/calendar-clock'
 import { DRAFTING_VIEW_REASON } from '@permitzip/bim-kernel'
 import type { RibbonCommand, RibbonGroup, RibbonTab } from './ribbon/types'
@@ -184,7 +183,9 @@ export interface BuildingModelRibbonContext {
   readonly sheet: { readonly number: string; readonly editTitleBlock: () => void; readonly print: () => void; readonly arrange: () => void; readonly revisions: () => void; readonly chart?: () => void; readonly picture?: () => void; readonly pdf?: () => void; readonly contentLibrary?: () => void; readonly calculation?: () => void; readonly loadSummary?: () => void; readonly placeTable?: (place: TablePlacer) => void } | null
   /** The model has at least one sheet (Print set / Issue set). */
   readonly hasSheets: boolean
-  /** Sheets print black only (the project's choice); false: colour. */
+  /** Project printing choices. */
+  readonly printCapitals?: boolean
+  readonly setPrintCapitals?: (on: boolean) => void
   readonly printBlackOnly?: boolean
   readonly setPrintBlackOnly?: (on: boolean) => void
   readonly canLink: boolean
@@ -234,7 +235,7 @@ export interface BuildingModelRibbonContext {
   /** Model › Build › Ceiling: the ceiling plan's Ceiling tool (`ceilings/`); absent until wired. */
   readonly ceiling?: RibbonCommand
   /** Manage › Groups & phases. */
-  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openConstructionStages?: () => void; readonly openConstructionPlayback?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
+  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openTextStyles?: () => void; readonly openConstructionStages?: () => void; readonly openConstructionPlayback?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
   /** Jump to a section of the open view's properties; null when no saved view is open. `range`: plans only; `linked`: with linked models. */
   readonly viewGraphics: { readonly lines: () => void; readonly range: (() => void) | null; readonly linked: (() => void) | null } | null
   readonly coordinates: CoordinatesRibbon
@@ -249,7 +250,7 @@ export interface BuildingModelRibbonContext {
   /** Manage › Coordination: clashes and coordination findings (components/building-model/coordination). */
   readonly coordination?: { readonly open: () => void }
   /** Manage › Versions & sign-off (round 8b): saved versions and branches, who is responsible, change orders. Absent: not offered (tests, read-only hosts). */
-  readonly history?: { readonly openVersions: () => void; readonly openResponsibilities: () => void; readonly openChangeOrders: () => void; /** Manage › Copies (contractor and shop copies); absent when the model server isn't connected. */ readonly openCopies?: () => void }
+  readonly history?: { readonly openVersions: () => void; readonly openResponsibilities: () => void; /** Absent when the host keeps no change orders. */ readonly openChangeOrders?: () => void; /** Manage › Copies (contractor and shop copies); absent when the model server isn't connected. */ readonly openCopies?: () => void }
   /** Route duct / Route pipe: start the Route tool on duct or pipe. Absent: Route starts on whatever was routed last. */
   readonly routeAs?: (kind: 'duct' | 'pipe') => void
   /** What the Route tool is drawing while it is on. */
@@ -636,7 +637,6 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
             { id: 'sheet-arrange', label: 'Arrange views', icon: LayoutGrid, description: "Place the sheet's views and schedules in rows or a grid inside the border", keywords: ['layout', 'auto layout', 'viewports'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to arrange its views.', run: ctx.sheet?.arrange, testId: 'ribbon-sheet-arrange' },
             { id: 'sheet-revisions', label: 'Revisions', icon: ListOrdered, description: "Edit the sheet's revision table", keywords: ['revision table', 'rev', 'title block'], disabledReason: ctx.sheet ? ctx.editBlocked : 'Open a sheet to edit its revisions.', run: ctx.sheet?.revisions, testId: 'ribbon-sheet-revisions' },
             { id: 'sheet-project-info', label: 'Project info', icon: ClipboardList, description: "The project's name, number, address, people, issue date and status, filled in once and printed on every sheet", keywords: ['title block', 'project parameters', 'date', 'status', 'address', 'client', 'engineer of record'], run: () => ctx.request({ kind: 'project_info' }), testId: 'ribbon-sheet-project-info' },
-            { id: 'sheet-agent-make', label: 'With the agent', icon: Sparkles, description: 'Open Cmd+J with a drafted request to make sheets, views and schedules by script: edit it and send it; nothing changes until you approve', keywords: ['agent', 'script', 'sheets per level', 'drawing set', 'automate', 'views', 'schedules'], disabledReason: ctx.editBlocked, run: () => ctx.request({ kind: 'agent_make' }), testId: 'ribbon-sheet-agent-make' },
           ],
         },
         {
@@ -691,6 +691,17 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
               disabledReason: ctx.setPrintBlackOnly ? (ctx.hasSheets ? ctx.editBlocked : 'Make a sheet first: Views and sheets › +.') : 'Black-only printing is not available here.',
               run: () => ctx.setPrintBlackOnly?.(!ctx.printBlackOnly),
               testId: 'ribbon-print-black-only',
+            },
+            {
+              id: 'print-capitals',
+              label: 'Capitals',
+              icon: Printer,
+              description: ctx.printCapitals ? 'Restore the original lettering on drawings and exports' : 'Use capitals throughout drawings and exports. Check wrapping and fit before issue.',
+              keywords: ['uppercase', 'lettering', 'all caps', 'print'],
+              pressed: ctx.printCapitals === true,
+              disabledReason: ctx.setPrintCapitals ? (ctx.hasSheets ? ctx.editBlocked : 'Make a sheet first.') : 'Drawing lettering is unavailable here.',
+              run: () => ctx.setPrintCapitals?.(!ctx.printCapitals),
+              testId: 'ribbon-print-capitals',
             },
             { id: 'export-ifc', label: 'Export IFC', icon: FileBox, description: 'Write the saved model as an IFC 4.3 file that other BIM and coordination software and contractors open: spaces, zones, systems and every element with its parameters', keywords: ['ifc', 'export', 'bim', 'coordination', 'ifc4', 'open bim'], disabledReason: ctx.ifcExportUnavailableReason ?? null, run: () => ctx.request({ kind: 'export_ifc' }), testId: 'ribbon-export-ifc' },
             { id: 'export-3d', label: 'Export 3D / DWG', icon: Box, description: 'Export selected objects, a level, a 2D view, a sheet, or the full model as AutoCAD DWG/DXF or a high-detail GLB (glTF 2.0), OBJ, or STL 3D mesh', keywords: ['dwg', 'dxf', 'autocad', 'glb', 'gltf', 'obj', 'stl', '3d', 'export', 'sketchup', 'blender', 'rhino', 'cad', 'mesh', 'part'], disabledReason: null, run: () => ctx.request({ kind: 'export_3d' }), testId: 'ribbon-export-3d' },
@@ -758,9 +769,9 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
                 id: 'versions-signoff',
                 label: 'Versions & sign-off',
                 commands: [
-                  { id: 'manage-versions', label: 'Versions', icon: GitBranch, description: 'Saved versions and issued sets: save one, start a branch from one, say what kind of change it was', keywords: ['version', 'branch', 'history', 'save version', 'issued set', 'option', 'what kind of change'], run: ctx.history.openVersions, testId: 'ribbon-manage-versions' },
+                  { id: 'manage-versions', label: 'Versions', icon: GitBranch, description: `Saved versions and issued sets: save one, start a branch from one${ctx.history.openChangeOrders ? ', say what kind of change it was' : ''}`, keywords: ['version', 'branch', 'history', 'save version', 'issued set', 'option', ...(ctx.history.openChangeOrders ? ['what kind of change'] : [])], run: ctx.history.openVersions, testId: 'ribbon-manage-versions' },
                   { id: 'manage-responsibilities', label: 'Responsibilities', icon: UserCheck, description: 'Who is responsible for each discipline and part of it; they accept, and approve merges of their parts', keywords: ['responsible', 'engineer of record', 'approve', 'merge', 'sign-off', 'architect of record'], run: ctx.history.openResponsibilities, testId: 'ribbon-manage-responsibilities' },
-                  { id: 'manage-change-orders', label: 'Change orders', icon: FilePen, description: 'Open a change order since a version or for a branch, addressed to a contact or company; they accept, refuse or mark it no cost', keywords: ['change order', 'co', 'refuse', 'no cost', 'owner requested', 'quantity change'], run: ctx.history.openChangeOrders, testId: 'ribbon-manage-change-orders' },
+                  ...(ctx.history.openChangeOrders ? [{ id: 'manage-change-orders', label: 'Change orders', icon: FilePen, description: 'Open a change order since a version or for a branch, addressed to a contact or company; they accept, refuse or mark it no cost', keywords: ['change order', 'co', 'refuse', 'no cost', 'owner requested', 'quantity change'], run: ctx.history.openChangeOrders, testId: 'ribbon-manage-change-orders' }] : []),
                   ...(ctx.history.openCopies ? [{ id: 'manage-copies', label: 'Copies', icon: Copy, description: 'Contractor and shop-drawing copies: name who works in each, review what they changed, accept chosen records back', keywords: ['contractor', 'shop drawings', 'submittal', 'coordination', 'accept back', 'review', 'copy', 'people'], run: ctx.history.openCopies, testId: 'ribbon-manage-copies' }] : []),
                 ],
               },

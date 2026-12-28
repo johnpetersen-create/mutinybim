@@ -16,7 +16,8 @@ export const commercialHeaterConnections: ConnectionTypeEntry[] = ratings.map(({
 /** AOSCE15300 p. 2. Use the dimensioned inches. The metric column is
  * labelled MM but contains centimetres (e.g. 55¾ in / 142). */
 export function commercialHeaters(starters: readonly LibraryEntry[]): LibraryEntry[] {
-  const original = starters.find(r => r.id === "builtin:plumbing-water-heater-electric-tank@1")!;
+  const original = starters.find(r => r.id === "builtin:plumbing-water-heater-electric-tank@1");
+  if (!original) throw new Error("The commercial water heaters start from the electric tank heater, and the plumbing library has none.");
   const inch = 25.4, diameter = 21.75 * inch, r = diameter / 2, h = 55.75 * inch, d = 27 * inch;
   const inlet = 5.25 * inch, relief = h - 190, panel = r - d;
   const enamel = "plumbing_gas.equipment_enamel_grey", trim = "plumbing_gas.stainless_304";

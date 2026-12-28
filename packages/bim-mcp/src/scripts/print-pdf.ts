@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
-import { buildSheetSceneFor, sheetViewports, type ModelState, type Sheet, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, sheetViewports, type ModelState, type Sheet, type SheetImage, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import { describeExport, type ExportTargetInput, type ExportedArtifact } from "@permitzip/bim-kernel/formats";
 
 /**
@@ -21,6 +21,8 @@ export interface PdfPrintJob {
   readonly input: Omit<ExportTargetInput, "model">;
   /** An ordered set's sheets. Absent: the one sheet `input.scope` names. */
   readonly sheetIds?: readonly string[];
+  /** Only the placed frame goes in the companion PDF, never a whole source document. */
+  readonly cadPage?: SheetImage;
 }
 
 export interface PrintPdfsOptions {
@@ -46,6 +48,7 @@ const viewsOn = (model: ModelState, sheets: readonly Sheet[]) => sheets.flatMap(
 /** The linked plans one PDF shows, from the host's loader. Refuses a sheet that isn't there before anything is read. */
 export async function printBackgrounds(model: ModelState, job: PdfPrintJob, load: PrintPdfsOptions["loadBackgrounds"], signal?: AbortSignal): Promise<ViewBackgrounds | undefined> {
   requireActivePrint(signal);
+  if (job.cadPage) return undefined;
   const views = viewsOn(model, sheetsOf(model, job));
   const backgrounds = await load?.(job.sheetIds ? [...new Map(views.map((view) => [view.id, view])).values()] : views, signal);
   // A loader can outlive a cancelled turn. Don't start the next read or draw.
@@ -56,12 +59,27 @@ export async function printBackgrounds(model: ModelState, job: PdfPrintJob, load
 /** Draws one PDF. The same model, job and backgrounds give the same bytes in any process. */
 export function printPdf(model: ModelState, job: PdfPrintJob, backgrounds: ViewBackgrounds | undefined): Promise<ExportedArtifact> {
   const input: ExportTargetInput = { ...job.input, model };
+  if (job.cadPage) return printCadPage(input, job.cadPage);
   const sheets = sheetsOf(model, job);
   const counts = { sheets: sheets.length, viewports: viewsOn(model, sheets).length, linkedPlans: Object.values(backgrounds ?? {}).filter((r) => r.length > 0).length };
   const [sheet] = sheets;
   if (job.sheetIds) return printSheetSet(input, job.sheetIds, backgrounds, counts);
   if (!sheet) throw new Error("Choose an existing sheet. Nothing was written.");
   return printSheet(input, sheet, backgrounds, counts);
+}
+
+async function printCadPage(input: ExportTargetInput, image: SheetImage): Promise<ExportedArtifact> {
+  const { renderSheetPdfWith } = await import("@permitzip/bim-sheets/pdf-core");
+  const revision = input.model.revision;
+  const scene = {
+    paper: image.size, revision, primitives: [], tags: [], dimensions: [], details: [], schedule: [],
+    images: [{ ...image, at: { x: 0, y: 0 } }],
+  };
+  const snapshotSha256 = createHash("sha256").update(JSON.stringify(scene)).digest("hex");
+  const pdf = await renderSheetPdfWith(scene, { title: "CAD reference", modelRevision: revision, snapshotSha256, renderer: "mutinybim-mcp" }, null);
+  return describeExport({ id: "pdf", label: "CAD reference", mediaType: "application/pdf" }, input, {
+    bytes: pdf.bytes, fileName: input.fileName ?? "reference.pdf", summary: "Placed PDF page", warnings: [],
+  });
 }
 
 type Counts = Readonly<Record<string, number>>;

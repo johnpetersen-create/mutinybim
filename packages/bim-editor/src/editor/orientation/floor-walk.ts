@@ -30,7 +30,8 @@ function touches(block: HostBlock, p: Vec2): boolean {
   const outline = block.outline
   if (pointInPolygon(p, outline)) return true
   return outline.some((a, i) => {
-    const b = outline[(i + 1) % outline.length]!
+    const b = outline[(i + 1) % outline.length]
+    if (!b) return false
     const dx = b.x - a.x, dy = b.y - a.y
     const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
     return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) < RADIUS

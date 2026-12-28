@@ -42,6 +42,14 @@ it("reports a shortened dependent list even for a single conflict", () => {
   expect(dependentIds).toHaveLength(51);
 });
 
+it("lists what the source deleted that the target still has, and says when the check was cut short", () => {
+  const notDeleted = Array.from({ length: 51 }, (_, i) => ({ elementId: `room-${i}`, name: "Office" }));
+  const result = {
+    status: "up_to_date", source: {}, target: {}, creates: [], edits: [], deletes: [], autoMergedIds: [], conflicts: [], notDeleted, checkCutShort: true,
+  } as unknown as Parameters<typeof mergeIntoFields>[0];
+  expect(mergeIntoFields(result).merge_into).toMatchObject({ not_deleted: notDeleted.slice(0, 50), not_deleted_count: 51, ids_truncated: true, check_cut_short: true });
+});
+
 it("counts conflicts beyond the preview without treating each row as a separate decision", () => {
   const conflicts = Array.from({ length: 604 }, (_, i) => ({
     elementId: `part-${i % 400}`, kind: i < 600 ? "both_modified" : "connection", words: "Changed on both sides",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { csvLine } from "@permitzip/bim-kernel";
 import { networkObject, type ControlPointType } from "../controls/points";
 import { wiredPointsOf, type UnitControls, type UnitPoint } from "../controls/unit-controls";
 
@@ -44,7 +45,7 @@ export function deviceProblem(device?: StoredDevice): string | null {
 
 /** Quote every cell and protect exported text from spreadsheet formula evaluation. */
 export function csvRows(rows: string[][]) {
-  return rows.map(row => row.map(s => '"' + (/^\s*[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"').join(",")).join("\r\n") + "\r\n";
+  return rows.map((row) => csvLine(row, { quoteAll: true })).join("\r\n") + "\r\n";
 }
 
 const OBJECT_TYPES: Readonly<Record<ControlPointType, string>> = {

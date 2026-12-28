@@ -2,6 +2,8 @@ import type { Frame, Mat4Tuple, SolidProgram, Vec3Tuple } from "@permitzip/bim-g
 import type { UnitSystem } from "../display-units";
 import type { Dim } from "../part-dim";
 import { BUILTIN_PLANES, type DetailLevel, type PartModel, type PlaneAxis, type ReferencePlane, type Sketch } from "./schema";
+import type { ResolvedSkin } from "./skin";
+import type { Steps } from "../steps";
 import { solveSketch, type PlaneLine, type SketchSolution } from "./sketch";
 
 /**
@@ -64,6 +66,8 @@ export interface ResolvedPartModel {
   readonly program: SolidProgram;
   /** Schema 3: every rigid piece, the fixed one (`ground`) first, then the model's bodies in order. Absent for a part that doesn't move. */
   readonly bodies?: readonly ResolvedBody[];
+  /** Every skin, as drawn. Each follows `bodies` (or, in a part that doesn't move, stays put), so it is in no program. */
+  readonly skins?: readonly ResolvedSkin[];
   readonly joints?: readonly ResolvedJoint[];
   readonly closures?: readonly ResolvedClosure[];
   /** Bounds of each solid (join) feature, local frame. Voids are ignored, so it is conservative. */
@@ -80,6 +84,8 @@ export interface ResolveOptions {
   readonly circularSegments?: number;
   /** The units lengths in the model's messages print in (`display-units.ts`); absent: feet and inches, as a caller without a model reads. */
   readonly units?: UnitSystem;
+  /** For a host that builds surfaces a few milliseconds at a time: the steps for each one not built yet go here, and what is resolved leaves it out. */
+  readonly later?: Steps<void>[];
 }
 
 export function planeFrame(axis: PlaneAxis, offset: number): Frame {

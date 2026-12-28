@@ -16,6 +16,7 @@ import {
   planCommit,
   portInfo,
   validateModel,
+  withUpgradePolicy,
   type BimElement,
   type Changeset,
   type Command,
@@ -481,6 +482,75 @@ describe("delete_elements handles run dependencies", () => {
     expect(m.seg("br-s3").links.end).toBeUndefined();
     expect(m.seg("trunk-s2").flow).toBe(150);
     expect(validateModel(m.head)).toEqual([]);
+  });
+});
+
+describe("delete_elements says what happens to the run ends it leaves open (openEnds)", () => {
+  it("openEnds refuse deletes nothing and names the open end and the ways to settle it", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const before = m.head;
+    expect(m.refused(PRIYA, { type: "delete_elements", ids: ["sd-b"], policy: "disconnect", openEnds: "refuse" })).toMatch(
+      /^Nothing deleted: this would leave 1 open end: .* \(br-s3\) at its end\. Cap the run end \(openEnds "cap"\), connect it to something else first, or leave it open on purpose \(openEnds "leave"\)\. checks\.openEnds lists every open end/,
+    );
+    expect(m.head).toBe(before);
+  });
+
+  it("openEnds refuse names a part port a removed run leaves open, and points at parts.setConnectorDisposition", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const branch = Object.keys(m.head.elements).filter((id) => id.startsWith("br-"));
+    const before = m.head;
+    const why = m.refused(PRIYA, { type: "delete_elements", ids: branch, policy: "disconnect", openEnds: "refuse" });
+    expect(why).toMatch(/^Nothing deleted: this would leave 1 open end: SD-2 \(sd-b\) port /);
+    expect(why).toContain("mark it with parts.setConnectorDisposition");
+    expect(why).not.toContain('openEnds "cap"');
+    expect(m.head).toBe(before);
+  });
+
+  it("openEnds refuse lets the delete through when the part port is already marked open on purpose", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const branch = Object.keys(m.head.elements).filter((id) => id.startsWith("br-"));
+    // A server whose peers all store dispositions (this file's test server advertises none).
+    const marked = withUpgradePolicy(() => true, () => executeCommand(m.head, { type: "set_parameters", id: "sd-b", scope: "instance", connectorDispositions: { neck: { status: "future", reason: "Reconnected in phase 2" } } }));
+    if (!marked.ok) throw new Error(marked.error.message);
+    const r = executeCommand(marked.model, { type: "delete_elements", ids: branch, policy: "disconnect", openEnds: "refuse" });
+    if (!r.ok) throw new Error(r.error.message);
+    expect(Object.keys(r.model.elements).filter((id) => id.startsWith("br-"))).toEqual([]);
+    expectSymmetricLinks(r.model);
+  });
+
+  it("openEnds refuse does not count an end that was open before the delete", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    // SD-2 has never been connected: its neck is open already, and removing SD-1's run is what this delete opens.
+    expect(m.refused(PRIYA, { type: "delete_elements", ids: ["sd-a"], policy: "disconnect", openEnds: "refuse" })).toMatch(/^Nothing deleted: this would leave 1 open end: .*\(trunk-[sf]\d+\) at its \w+\. /);
+  });
+
+  it("openEnds cap closes the end with the system's cap and keeps everything else, without cascading", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const r = executeCommand(m.head, { type: "delete_elements", ids: ["sd-b"], policy: "disconnect", openEnds: "cap" });
+    expect(r.ok && r.summary).toEqual(["1 open end was capped"]);
+    m.ok(PRIYA, { type: "delete_elements", ids: ["sd-b"], policy: "disconnect", openEnds: "cap" });
+    expect(m.fitting("br-s3-cap-end").label).toBe("End cap");
+    // The system's cap fitting, as routes.capEnd places it, so it has a body that clash and travel checks can read.
+    expect(m.fitting("br-s3-cap-end").family).toBeTruthy();
+    expectSymmetricLinks(m.head);
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it("openEnds leave keeps a cascade's ends open on purpose", () => {
+    const m = airFixture();
+    routeTrunk(m);
+    routeBranch(m);
+    const r = executeCommand(m.head, { type: "delete_elements", ids: ["br-f3"], policy: "cascade", openEnds: "leave" });
+    expect(r.ok && r.summary).toEqual(["The trunk stays whole where the branch was taken off", "1 run end is left open"]);
   });
 });
 

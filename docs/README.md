@@ -12,13 +12,35 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 
 - [Run MutinyBIM on your computer](RUNNING-LOCALLY.md): the demo, Docker, sign-in and the other commands
 - [Connect an AI assistant](CONNECT-AN-AGENT.md): the tool server and its options
+- [Why the local CLI or a model file won't open](LOCAL-CLI.md): `mutiny doctor`, read only
 
 ## Building on it
 
 - [Architecture](ARCHITECTURE.md): the layers and how an edit travels
 - [Repository map](REPOSITORY-MAP.md): what works today, package by package
+- [Offer figures by name](OFFERED-FIGURES.md): people a script places by name,
+  how a server gets their files, and lists of your own.
+- [The gaming room](GAMING-ROOM.md): what Walk, meetings, avatars, characters and
+  games are for, and the rules they share
 - [Scripting](SCRIPTING.md) and the [script reference](reference/README.md)
+- [Residential wood structures](RESIDENTIAL-WOOD.md): a wood house from framing to
+  lumber list, and what is refused. Its [coverage](RESIDENTIAL-WOOD-COVERAGE.md)
+  has a row for each capability
+- [Structural visual library](STRUCTURAL-VISUAL-ASSETS.md): detailed 3D framing,
+  hardware, steel and foundation pieces, and what they don't tell a check
+- [Decisions: structural visual library](structural-decisions/visual-assets.md)
+- [Decisions: portal frames and narrow braced panels](structural-decisions/portal-frames.md)
+- [Decisions: concealed spaces and the space under a stair](structural-decisions/concealed-spaces.md)
+- [Cold-formed steel framing coverage](STEEL-FRAMING-COVERAGE.md): what is
+  checked, to which edition, and what is refused
+- [Decisions: residential foundation layout](structural-decisions/foundation-layout.md)
+- [Decisions: frost depth, slopes and sill anchorage](structural-decisions/frost-and-anchorage.md)
+- [Decisions: roof uplift and overturning](structural-decisions/roof-uplift.md)
 - [Writing an add-on](ADD-ON-CONTRACT.md) and [your first add-on](YOUR-FIRST-ADD-ON.md)
+- [Compatibility](COMPATIBILITY.md): what is public in the script kit and the sync protocol, and how a change to it is announced
+- [Release a data pack](PACK-SDK.md): scaffold, test, build, sign and publish with `mutiny pack`
+- [Conformance suite](CONFORMANCE.md): show a pack, a build or an IFC export behaves
+- [Charts](CHARTS.md): how a chart follows the model, and adding a source or an axis system
 - [Performance](PERFORMANCE.md): the budgets and how they are measured
 
 ## The project

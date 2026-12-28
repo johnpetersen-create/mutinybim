@@ -33,7 +33,10 @@ module.exports = class TestSequencer extends JestSequencer {
     suites.sort((a, b) => b.seconds - a.seconds || byPath(a, b));
     for (const suite of suites) {
       let least = 0;
-      for (let i = 1; i < shardCount; i++) if (load[i] < load[least]) least = i;
+      // Only shard 1 starts RustFS. Charge it for this suite when balancing the rest.
+      if (suite.path !== "apps/mutinybim-web/__tests__/model-files.test.ts") {
+        for (let i = 1; i < shardCount; i++) if (load[i] < load[least]) least = i;
+      }
       load[least] += suite.seconds;
       if (least === shardIndex - 1) mine.push(suite.test);
     }

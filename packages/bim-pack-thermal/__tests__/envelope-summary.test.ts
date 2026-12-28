@@ -98,7 +98,14 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     // authored R-5.71, so the layers alone are the construction (no residual).
     expect(constructions["Const_LayerSet_architecture.roof_standing_seam_r30"]).toBeDefined();
     expect(constructions["Const_NoMass_R5_71"]).toBeUndefined();
-    expect(constructions["Const_NoMass_R5_38"]).toBeDefined();
+    // The east roof type now supplies the 203 mm deck. Keep its concrete
+    // thermal mass and add the residual insulation to reach the authored R.
+    const eastRoof = constructions["Const_Composite_architecture.concrete_slab_t203_R5_38"];
+    expect(eastRoof).toMatchObject({ outside_layer: "architecture.concrete_slab_t203", layer_2: "Mat_NoMass_Insul_R5_261" });
+    // R = 5.38 - 0.203 m / (1.7 W/m·K), rounded to three decimal places.
+    expect(doc["Material:NoMass"]?.["Mat_NoMass_Insul_R5_261"]?.thermal_resistance).toBeCloseTo(5.261, 3);
+    expect(doc.Material?.["architecture.concrete_slab_t203"]?.thickness).toBeCloseTo(0.203, 6);
+    expect(constructions["Const_NoMass_R5_38"]).toBeUndefined();
     // The terrazzo ground slab declares architecture.floor_terrazzo_on_concrete: its layers plus the authored R-1.76 residual.
     expect(constructions["Const_LayerSet_architecture.floor_terrazzo_on_concrete_R1_76"]).toBeDefined();
     expect(constructions["Const_Window_U1_98_S0_34"]).toBeDefined();
@@ -115,6 +122,21 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(report.simulationBasis.epJsonDigest).toBe(compiled.digest);
     expect(report.simulationBasis.epJsonShortDigest).toHaveLength(12);
     expect(report.simulationBasis.climateZone).toBe("4A");
+  });
+
+  it("uses the roof instance thickness before its type and after detaching the type", () => {
+    const roof = model.elements["roof-east-flat"];
+    if (!roof) throw new Error("Missing east roof");
+    expect(roof.kind).toBe("architecture.roof");
+    for (const [thicknessMm, detached] of [[250, false], [203, true]] as const) {
+      const edited = { ...roof, thicknessMm };
+      if (detached) Reflect.deleteProperty(edited, "typeId");
+      const next = { ...model, elements: { ...model.elements, [roof.id]: edited } };
+      const doc = compileModelToEpJson(next).epJson as Record<string, Record<string, Record<string, unknown>>>;
+      const material = `architecture.concrete_slab_t${thicknessMm}`;
+      expect(doc.Construction?.[`Const_Composite_${material}_R5_38`]?.outside_layer).toBe(material);
+      expect(doc.Material?.[material]?.thickness).toBeCloseTo(thicknessMm / 1000, 6);
+    }
   });
 
   it("evaluates Climate Zone 4A prescriptive compliance, orientation WWR, and authored assembly rows accurately", () => {

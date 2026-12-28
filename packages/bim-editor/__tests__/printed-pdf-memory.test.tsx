@@ -5,12 +5,12 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { SheetScene } from '@permitzip/bim-kernel'
 import { PrintedPdfLayer, RENDER_TIMEOUT_MS } from '../src/editor/views-sheets/PrintedPdfLayer'
 
-const mockScenePdfBytes = jest.fn<Promise<Uint8Array>, [SheetScene, string, string, unknown]>()
+const mockScenePdfBytes = jest.fn<Promise<Uint8Array>, [SheetScene, string, string | undefined, unknown]>()
 const mockRender = jest.fn()
 const mockGetDocument = jest.fn()
 
 jest.mock('../src/editor/views-sheets/print-sheet', () => ({
-  scenePdfBytes: (...args: [SheetScene, string, string, unknown]) => mockScenePdfBytes(...args),
+  scenePdfBytes: (...args: [SheetScene, string, string | undefined, unknown]) => mockScenePdfBytes(...args),
 }))
 
 jest.mock('@permitzip/bim-editor/assets/pdf-worker', () => ({
@@ -87,6 +87,7 @@ describe('PrintedPdfLayer memory lifecycle', () => {
     })
     expect(screen.getByTestId('printed-pdf-status').textContent).toContain('Rev 10')
     expect(mockScenePdfBytes).toHaveBeenCalledTimes(1)
+    expect(mockScenePdfBytes.mock.calls[0]?.[2]).toBeUndefined()
     expect(mockGetDocument).toHaveBeenCalledTimes(1)
     expect(mockRender).toHaveBeenCalledTimes(1)
 

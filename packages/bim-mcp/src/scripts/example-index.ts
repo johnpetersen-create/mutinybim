@@ -40,7 +40,9 @@ export function examplePage(
   const page = { ...extra, count, examples, next_offset: null as number | null };
   let size = JSON.stringify(page).length - 4; // omit the initial null
   for (let i = offset; i < count; i++) {
-    const name = catalog[i]!.name;
+    const entry = catalog[i];
+    if (!entry) throw Error(`No example at offset ${i}.`);
+    const { name } = entry;
     size += JSON.stringify(name).length + (examples.length ? 1 : 0);
     const next = i + 1 < count ? i + 1 : null;
     if (size + JSON.stringify(next).length >= limit) {

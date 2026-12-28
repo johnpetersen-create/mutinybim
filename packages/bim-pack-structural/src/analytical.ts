@@ -25,6 +25,8 @@ export interface AnalyticalEnd {
   readonly ux: number;
   readonly uy: number;
   readonly depthMm: number;
+  /** The beam's length in plan. */
+  readonly runMm: number;
 }
 
 export interface AnalyticalSupport {
@@ -54,12 +56,20 @@ export interface Reach {
   readonly atSupportEnd: "start" | "end" | null;
   /** A support beam's direction in plan, to tell a continuation from a corner. */
   readonly direction: { readonly x: number; readonly y: number } | null;
+  /** The beam runs along this wall. Its faces and node are the wall's own ends, not something the beam runs up to. */
+  readonly alongside?: true;
 }
 
 /** Lines closer to parallel than this (sine of 10 degrees) meet at no useful station. */
 const PARALLEL_SIN = 0.17;
 
 const clear = (lo: number, hi: number, otherLo: number, otherHi: number) => Math.max(0, lo - otherHi, otherLo - hi);
+
+/**
+ * How far a member may lap over the end of a wall that carries on in its line (a bearing pocket) and still run up to that
+ * wall, mm. Further along it, the member runs beside the wall or inside it, and the wall's own ends say nothing about it.
+ */
+export const WALL_LAP_MM = 24 * 25.4;
 
 /** The reach from one beam end to one support; null when the two can't meet (side-by-side beams). */
 export function reachTo(end: AnalyticalEnd, s: AnalyticalSupport, toleranceMm: number): Reach | null {
@@ -114,6 +124,7 @@ export function reachTo(end: AnalyticalEnd, s: AnalyticalSupport, toleranceMm: n
     riseMm: clear(bottom, p.z, lowest, highest),
     atSupportEnd: null,
     direction: null,
+    ...(s.kind === "wall" && along - halfAlong < -Math.min(WALL_LAP_MM, end.runMm / 2) ? { alongside: true as const } : {}),
   };
 }
 
@@ -134,7 +145,10 @@ function continuation(end: AnalyticalEnd, s: AnalyticalSupport, axis: { readonly
   };
 }
 
-export const reaches = (r: Reach, toleranceMm: number) => r.faceGapMm <= toleranceMm && r.besideMm <= toleranceMm && r.riseMm <= toleranceMm;
+/** Rounding in a stored coordinate, mm: an end exactly at the tolerance reaches. */
+const ROUNDING_MM = 0.05;
+
+export const reaches = (r: Reach, toleranceMm: number) => Math.max(r.faceGapMm, r.besideMm, r.riseMm) <= toleranceMm + ROUNDING_MM;
 
 /** Close enough that the model probably meant a connection: worth naming when it misses. */
 export const nearly = (r: Reach, alongMm: number, besideMm: number) => r.faceGapMm <= alongMm && r.besideMm <= besideMm && r.riseMm <= alongMm;

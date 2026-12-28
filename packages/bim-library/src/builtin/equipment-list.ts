@@ -1,4 +1,4 @@
-import { BUILTIN_FACET_REGISTRY, facetLabel, facetOfGroup, groupParametersByFacet, isRegistryIdShape, unknownGroupId, type FacetRegistry, type ScheduleColumnDef, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { BUILTIN_FACET_REGISTRY, facetLabel, facetOfGroup, groupParametersByFacet, isReadonlyArray, isRegistryIdShape, unknownGroupId, type FacetRegistry, type ScheduleColumnDef, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import type { ScheduleTemplateItem, SharedFieldItem } from "../schema";
 import { BASELINE_PARAMETER_SETS } from "./parameter-sets";
 
@@ -162,12 +162,12 @@ export function columnGroupLabel(facet: string, facets: FacetRegistry = BUILTIN_
  * left out. Null when the definition stores none.
  */
 export function readColumnGroups(value: unknown): EquipmentColumnGroup[] | null {
-  if (!Array.isArray(value)) return null;
+  if (!isReadonlyArray(value)) return null;
   const out: EquipmentColumnGroup[] = [];
   for (const g of value) {
     if (typeof g !== "object" || g === null || !("facet" in g) || !("columns" in g)) continue;
     const { facet, columns } = g;
-    if (!isRegistryIdShape(facet) || !Array.isArray(columns)) continue;
+    if (!isRegistryIdShape(facet) || !isReadonlyArray(columns)) continue;
     out.push({ facet, columns: columns.filter((c): c is string => typeof c === "string") });
   }
   return out;

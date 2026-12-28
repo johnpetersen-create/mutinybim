@@ -2,7 +2,8 @@ import { documentIndex } from "../commands/views";
 import type { DrawingItem } from "../documents";
 import type { ElementId, ModelState, Sheet } from "../types";
 import { BLOCK_TABLE_SEPARATOR } from "./hash";
-import { renderFieldBlock, sheetFieldBlocks, type BlockRenderOptions } from "./render";
+import { renderFieldBlock } from "../drawing/views";
+import { sheetFieldBlocks, type BlockRenderOptions } from "./render";
 import type { BlockTableKind } from "./table-spec";
 import type { FieldBlockSpec, RenderedBlock } from "./types";
 

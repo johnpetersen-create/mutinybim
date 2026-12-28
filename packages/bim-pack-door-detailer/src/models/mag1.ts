@@ -20,7 +20,7 @@
  * formal/openings/MAG-1/results.json, and the graph gate holds this port to them, repeated edges included.
  */
 import { enabled, type Action, type Spec } from "../explore";
-import { pickChecks, type ModelOptions } from "./common";
+import { checkConstants, pickChecks, type ModelOptions } from "./common";
 
 /** The module's CONSTANTS. Timers count ticks of 0.5 s. */
 export interface Mag1Constants {
@@ -74,13 +74,8 @@ export const MAG1_TIMERS = ["GrantTicks", "RexTicks", "PushTicks"] as const;
  * RexSensor's ASSUME (RexTicks a whole number above 0, RexFailSafe Boolean), plus the same for the other timers and
  * switches. TLC would run a GrantTicks or PushTicks of 0; the port refuses it, since no rule asks for one.
  */
-export function checkMag1Constants(c: Mag1Constants): void {
-  const r = c as unknown as Readonly<Record<string, unknown>>;
-  for (const k of MAG1_TIMERS) {
-    const v = r[k];
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new Error(`MAG-1 ASSUME fails: ${k} must be a whole number of ticks above 0`);
-  }
-  for (const k of MAG1_SWITCHES) if (typeof r[k] !== "boolean") throw new Error(`MAG-1 ASSUME fails: ${k} must be Boolean`);
+export function checkMag1Constants(c: object): asserts c is Mag1Constants {
+  checkConstants("MAG-1", c, MAG1_SWITCHES, MAG1_TIMERS);
 }
 
 export function mag1Spec(c: Mag1Constants, options: ModelOptions = {}): Spec<Mag1State> {

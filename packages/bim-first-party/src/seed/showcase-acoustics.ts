@@ -12,7 +12,8 @@ export function showcaseAcoustics(): Command[] {
   const planeId = "acoustic-backing-201";
   const levelId = "L2";
   const groupId = "group-acoustic-treatment-201";
-  const ids: string[] = [];
+  const ceilingId = "clg-l2-acoustic-board";
+  const ids: string[] = [ceilingId];
   const size = { width: measure("length", 600, "mm"), length: measure("length", 1200, "mm"), thickness: measure("length", 50, "mm") };
   const fabric = { product: "Fabric 50", mount: "wall", role: "absorber" } as const;
   const oak = { product: "Oak face", mount: "wall", role: "reflector" } as const;
@@ -32,6 +33,9 @@ export function showcaseAcoustics(): Command[] {
     ] },
     { type: "create_mounting_plane", planeId, name: "Cloud backing 201", levelId, heightMm: 2743,
       corner1: { x: 1900, y: 2300 }, corner2: { x: 3600, y: 3800 } },
+    // The board C01 and C02 hang from, at the plane's height. The plane alone is only a height.
+    { type: "create_ceiling", ceilings: [{ ceilingId, levelId, heightMm: 2743, form: "cloud",
+      outline: [{ x: 1900, y: 2300 }, { x: 3600, y: 2300 }, { x: 3600, y: 3800 }, { x: 1900, y: 3800 }] }] },
     { type: "create_3d_view", viewId: "view-3d-treatment-201", name: "Acoustic panels • Conference 201", projection: "perspective",
       camera: { eye: { x: 3350, y: 910, z: 4950 }, target: { x: 2710, y: 6050, z: 5240 }, up: { x: 0, y: 0, z: 1 },
         fovDeg: 59, orthoHeightMm: 3500 } },
@@ -87,7 +91,7 @@ export function showcaseAcoustics(): Command[] {
       props: { discipline: "architecture", scheduleV2: { ...TREATMENT_SCHEDULE, display: { textSizeMm: 2.2, emptyText: "NONE", graphics: { cellPaddingMm: 1.7, headerFill: "light", zebraStripe: true } } } } },
     { type: "create_sheet", sheetId, number: "A-107", name: "ACOUSTIC TREATMENT", discipline: "architecture",
       group: "Architectural", sortOrder: 107, titleBlock: "ansi_b_mutinybim" },
-    { type: "place_viewport", viewportId: "vp-ac-plan", viewId: plan, sheetId, center: { x: 82, y: 135 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-ac-plan", viewId: plan, sheetId, center: { x: 82, y: 135 }, scale: 50, title: "none", northArrowOffsetMm: { x: -24, y: 0 } },
     { type: "place_viewport", viewportId: "vp-ac-list", viewId: schedule, sheetId, center: { x: 246, y: 98 }, title: "none" },
     { type: "create_text_note", itemId: "note-ac-header", ownerId: sheetId, at: { x: 20, y: 18 }, width: 320, textSize: 4,
       paragraphs: [{ runs: [{ text: "CONFERENCE 201    /    WALL PANELS AND CEILING CLOUDS", bold: true }] }] },

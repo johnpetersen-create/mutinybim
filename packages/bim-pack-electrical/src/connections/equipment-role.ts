@@ -30,5 +30,6 @@ export function equipmentRole(part: PartInstance, type: PartTypeElement, info?: 
   }
   if (named) return named;
   const kind = info?.kind ?? distributionKindOf(type, part);
-  return kind === "transformer" || kind === "tap_box" ? kind : undefined;
+  // The symbol is still known when the nameplate is outside the circuit engine's range.
+  return kind === "transformer" || kind === "tap_box" || kind === "switchboard" ? kind : undefined;
 }

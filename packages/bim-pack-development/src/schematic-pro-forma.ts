@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  storedField,
   constructionStageIdOf,
   constructionStages,
   elementLevel,
@@ -235,7 +236,7 @@ const ALL = "all";
 type Raw = Readonly<Record<string, unknown>>;
 
 function valuesOf(el: BimElement): Raw {
-  const v: unknown = (el as unknown as Raw).values;
+  const v = storedField(el, "values");
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Raw) : {};
 }
 
@@ -371,7 +372,11 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
   const ignore = new Set(input.ignore ?? []);
   const groups = input.groups ? new Set(input.groups) : null;
   const uses = Object.keys(input.uses).sort(cmp);
-  const useOf = (u: string) => input.uses[u]!;
+  const useOf = (u: string) => {
+    const use = input.uses[u];
+    if (!use) throw new ProFormaInputError(`uses["${u}"] is the use's assumptions: { hardCost, rent, … }.`);
+    return use;
+  };
   const elements = model.elements;
   const org = organizationOf(model);
   const warnings: ProFormaWarning[] = [];
@@ -445,7 +450,7 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
   // 2. Dwelling units and parking stalls the model counts.
   const singleUse = (per: string): string | null => {
     const hits = uses.filter((u) => [useOf(u).hardCost?.per, useOf(u).rent?.per, (useOf(u).opex as ProFormaRate | undefined)?.per].includes(per));
-    return hits.length === 1 ? hits[0]! : null;
+    return hits.length === 1 ? hits[0] ?? null : null;
   };
   const unitUse = singleUse("unit");
   const stallUse = singleUse("stall");
@@ -496,9 +501,12 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
 
   // 3. The columns: every key the model or an input names, in phase or stage order, then by name.
   const keys = new Set<string>();
-  for (const k of tallies.keys()) keys.add(k.split("\u0000")[0]!);
-  for (const k of unitCounts.keys()) keys.add(k.split("\u0000")[0]!);
-  for (const k of stallCounts.keys()) keys.add(k.split("\u0000")[0]!);
+  for (const counted of [tallies, unitCounts, stallCounts]) {
+    for (const k of counted.keys()) {
+      const [column = k] = k.split("\u0000");
+      keys.add(column);
+    }
+  }
   const inputKeys = new Set<string>();
   for (const u of uses) {
     for (const c of [useOf(u).units, useOf(u).stalls]) if (c !== undefined && typeof c === "object") for (const k of Object.keys(c)) inputKeys.add(k);
@@ -684,7 +692,7 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
     return { key, label: labelOf(key), byUse, unitMix: mixOf(unitCounts, key), ...figures(byUse, landBy.get(key) ?? zeroM) };
   });
   const totalByUse: ProFormaUseLine[] = uses.map((use) => {
-    const of = columns.map((c) => c.byUse.find((l) => l.use === use)!);
+    const of = columns.map((c) => useLineOf(c.byUse, use));
     const s = (pick: (l: ProFormaUseLine) => MoneyAmount) => of.reduce((a, l) => addMoney(a, pick(l)), zeroM);
     return {
       use,
@@ -730,13 +738,20 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
 const pct = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(2)}%`);
 const whole = (n: number) => Math.round(n).toLocaleString("en-US");
 
+/** A use's line of a column. Leaving one out would lower the totals, so a missing line stops the pro forma. */
+function useLineOf(lines: readonly ProFormaUseLine[], use: string): ProFormaUseLine {
+  const line = lines.find((l) => l.use === use);
+  if (!line) throw new Error(`The pro forma has a column with no line for "${use}".`);
+  return line;
+}
+
 function summaryTable(columns: readonly ProFormaColumn[], total: ProFormaFigures & { readonly byUse: readonly ProFormaUseLine[] }, uses: readonly { use: string; label: string }[], areaUnit: string) {
   const all: readonly (ProFormaFigures & { readonly byUse: readonly ProFormaUseLine[] })[] = [...columns, total];
   const unitLabel = areaUnit === "ft2" ? "SF" : areaUnit === "m2" ? "m²" : areaUnit;
   const area = (m: Measure) => whole(convert(m.value, "m2", areaUnit as UnitCode));
   const row = (label: string, cell: (f: ProFormaFigures & { readonly byUse: readonly ProFormaUseLine[] }) => string): string[] => [label, ...all.map(cell)];
   const rows: string[][] = [
-    ...uses.map(({ use, label }) => row(`GSF ${label} (${unitLabel})`, (f) => area(f.byUse.find((l) => l.use === use)!.gsf))),
+    ...uses.map(({ use, label }) => row(`GSF ${label} (${unitLabel})`, (f) => area(useLineOf(f.byUse, use).gsf))),
     row(`GSF total (${unitLabel})`, (f) => area(f.gsf)),
     row("Dwelling units", (f) => whole(f.units)),
     row("Parking stalls", (f) => whole(f.stalls)),

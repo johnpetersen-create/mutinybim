@@ -9,7 +9,7 @@
 import {
   buildSheetSceneFor,
   commandSchema,
-  documentIndex,
+  documentIndex, viewPlacement,
   evaluateSchedule,
   executeCommand,
   layoutSheet,
@@ -101,7 +101,7 @@ describe("batch_documents", () => {
       views: i.views.map((v) => `${v.id}:${v.name}`),
       sheets: i.sheets.map((s) => `${s.id}:${s.title}`),
       viewportsBySheet: [...i.viewportsBySheet].filter(([, l]) => l.length > 0).map(([k, l]) => [k, l.map((v) => `${v.id}@${v.center.x}`)]).sort(),
-      viewportByView: [...i.viewportByView].map(([k, v]) => `${k}:${v.id}`).sort(),
+      placementsByView: [...i.placementsByView].map(([k, v]) => `${k}:${v.map((vp) => vp.id).join()}`).sort(),
       itemsByOwner: [...i.itemsByOwner].filter(([, l]) => l.length > 0).map(([k, l]) => [k, l.map((x) => x.id)]).sort(),
     });
     expect(ids(carried)).toEqual(ids(fresh));
@@ -148,7 +148,7 @@ describe("schedules", () => {
     m = run(m, { type: "place_viewport", viewportId: "vp", sheetId: "s1", viewId: "sch", center: { x: 200, y: 150 } });
     const view = m.elements.sch;
     if (view?.kind !== "view") throw new Error("no view");
-    const vp = documentIndex(m).viewportByView.get("sch");
+    const vp = viewPlacement(documentIndex(m), "sch");
     expect(vp?.size).toEqual(scheduleTable(m, terminals).size);
     expect(vp?.scale).toBe(1);
     const printed = texts(m, "s1");
@@ -173,9 +173,9 @@ describe("schedules", () => {
     m = run(m, { type: "create_sheet", sheetId: "s1", number: "M-601", name: "Schedules" });
     m = run(m, { type: "create_view", viewId: "sch", name: "Terminals", viewType: "schedule", props: { schedule: { ...terminals, itemize: false, columns: [{ field: "type" }] } } });
     m = run(m, { type: "place_viewport", viewportId: "vp", sheetId: "s1", viewId: "sch", center: { x: 200, y: 150 } });
-    const before = documentIndex(m).viewportByView.get("sch");
+    const before = viewPlacement(documentIndex(m), "sch");
     m = run(m, { type: "set_view_properties", viewId: "sch", props: { schedule: terminals } });
-    const after = documentIndex(m).viewportByView.get("sch");
+    const after = viewPlacement(documentIndex(m), "sch");
     if (!before || !after) throw new Error("not placed");
     expect(after.size.y).toBeGreaterThan(before.size.y);
     expect(after.center.x - after.size.x / 2).toBeCloseTo(before.center.x - before.size.x / 2, 1);
@@ -191,9 +191,9 @@ describe("schedules", () => {
     m = run(m, { type: "create_sheet", sheetId: "s1", number: "M-601", name: "Schedules", titleBlock: "arch_d_mutinybim" });
     m = run(m, { type: "create_view", viewId: "sch", name: "Terminals", viewType: "schedule", props: { schedule: { ...terminals, itemize: false, columns: [{ field: "type" }] } } });
     m = run(m, { type: "place_viewport", viewportId: "vp", sheetId: "s1", viewId: "sch", center });
-    const before = documentIndex(m).viewportByView.get("sch");
+    const before = viewPlacement(documentIndex(m), "sch");
     m = run(m, { type: "set_view_properties", viewId: "sch", props: { schedule: terminals }, ...(keep ? { keepViewportCenter: true } : {}) });
-    const after = documentIndex(m).viewportByView.get("sch");
+    const after = viewPlacement(documentIndex(m), "sch");
     if (!before || !after) throw new Error("not placed");
     expect(after.size.x).toBeGreaterThan(before.size.x);
     if (!keep) expect(x + (after.size.x - before.size.x) / 2).toBeGreaterThan(36 * 25.4);

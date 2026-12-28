@@ -10,7 +10,7 @@
  *
  * Fails on round 8's code: there is no `quantity_delta` read.
  */
-import { asElementId, changedBetween, hostedIds, quantityDeltasBetween, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, changedBetween, quantityDeltasBetween, type ModelState } from "@permitzip/bim-kernel";
 import { answerQuantityDelta, branchHistory, storeHistory, QUANTITY_DELTA_WORDS, type HistorySource } from "../src";
 import { historyOf, type History } from "../../bim-kernel/__tests__/o8-fixtures";
 import { FT, openingRecord, threeOffices, wallRecord } from "../../bim-kernel/__tests__/q7-fixtures";
@@ -38,7 +38,7 @@ describe("o8-delta-main-vs-branch", () => {
   it("branch head against Main's head equals the full-model delta", async () => {
     const out = await answerQuantityDelta(
       { type: "quantity_delta", requestId: "q1", from: { model: "main", revision: "head" }, to: "head", all: true },
-      { history: branchReader, main: mainReader, branch: { baseRevision }, hostedNow: (h) => hostedIds(branch.head.elements, h) },
+      { history: branchReader, main: mainReader, branch: { baseRevision }, headNow: branch.head.elements },
     );
     if (out?.type !== "quantity_delta_result") throw new Error(JSON.stringify(out));
     expect(out).toMatchObject({ fromMain: true, fromRevision: 2, toRevision: 2 });
@@ -52,7 +52,7 @@ describe("o8-delta-main-vs-branch", () => {
   });
 
   it("between two revisions of Main equals the full-model delta", async () => {
-    const out = await answerQuantityDelta({ type: "quantity_delta", requestId: "q2", from: 0, to: "head" }, { history: mainReader, hostedNow: (h) => hostedIds(main.head.elements, h) });
+    const out = await answerQuantityDelta({ type: "quantity_delta", requestId: "q2", from: 0, to: "head" }, { history: mainReader, headNow: main.head.elements });
     if (out?.type !== "quantity_delta_result") throw new Error(JSON.stringify(out));
     const full = quantityDeltasBetween(base.elements, main.head.elements, changedBetween(main.changesets, 0, 2));
     expect(labels(out.deltas)).toEqual(labels(full));

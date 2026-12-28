@@ -45,15 +45,19 @@ export interface ModelRow {
   readonly name: string;
   readonly created_at: string;
   readonly updated_at: string;
+  /** Its owner starts new models from it. It opens and edits like any other model. */
+  readonly is_template: boolean;
 }
 
 export type ShareRole = "view" | "edit";
+/** What a creation form asked for. A template form also says which model it copies and how much of it. */
+export type CreationStart = "blank" | "sample" | `${"template" | "setup" | "everything"}:${string}`;
 export interface ModelCreation {
   readonly owner_id: string;
   readonly creation_key: string;
   readonly model_id: string;
   readonly name: string;
-  readonly starter: "blank" | "sample";
+  readonly starter: CreationStart;
   readonly starter_hash: string;
   readonly state: "reserved" | "ready" | "abandoned";
 }
@@ -485,6 +489,8 @@ export interface WebStore {
   modelById(id: string): Promise<ModelRow | null>;
   countModelsOf(userId: string): Promise<number>;
   renameModel(id: string, name: string, ownerId: string): Promise<boolean>;
+  /** Lists a model among its owner's templates. False when it is not theirs. */
+  markTemplate(id: string, ownerId: string): Promise<boolean>;
   touchModel(id: string): Promise<void>;
   deleteModel(id: string, ownerId: string): Promise<boolean>;
 
@@ -585,7 +591,8 @@ export function toUser(row: unknown): UserRow | null {
 
 export function toModel(row: unknown): ModelRow | null {
   if (!isRecord(row)) return null;
-  return { id: str(row, "id"), owner_id: str(row, "owner_id"), name: str(row, "name"), created_at: str(row, "created_at"), updated_at: str(row, "updated_at") };
+  return { id: str(row, "id"), owner_id: str(row, "owner_id"), name: str(row, "name"), created_at: str(row, "created_at"), updated_at: str(row, "updated_at"),
+    is_template: row.is_template === true || row.is_template === 1 };
 }
 
 export function toModelAccess(row: unknown, userId: string): { model: ModelRow; access: ModelAccess } | null {
@@ -601,11 +608,15 @@ export function toSharedModel(row: unknown): SharedModelRow | null {
   return { ...model, role: shareRole(row.role), owner_name: str(row, "owner_name"), team_names: stringList(parseJsonValue(row.team_names)) };
 }
 
+function isCreationStart(value: unknown): value is CreationStart {
+  return value === "blank" || value === "sample" || (typeof value === "string" && /^(?:template|setup|everything):./.test(value));
+}
+
 export function toModelCreation(row: unknown): ModelCreation {
   if (!isRecord(row)) throw new Error("Missing model creation record");
   const starter = row.starter;
   const state = row.state;
-  if ((starter !== "blank" && starter !== "sample") || (state !== "reserved" && state !== "ready" && state !== "abandoned")) {
+  if (!isCreationStart(starter) || (state !== "reserved" && state !== "ready" && state !== "abandoned")) {
     throw new Error("Invalid model creation record");
   }
   return { owner_id: str(row, "owner_id"), creation_key: str(row, "creation_key"), model_id: str(row, "model_id"),
@@ -761,6 +772,23 @@ const UPGRADES: readonly string[] = [
   "ALTER TABLE assistant_clients ADD COLUMN secret_hash TEXT",
   SQLITE_TRANSFER_SCHEMA,
   SQLITE_TEAM_SCHEMA,
+  "ALTER TABLE models ADD COLUMN is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1))",
+  // SQLite can't change a CHECK in place, so the receipts move to a table that also takes a template's copy.
+  `CREATE TABLE model_creations_next (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    creation_key TEXT NOT NULL,
+    model_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    starter TEXT NOT NULL CHECK (starter IN ('blank', 'sample') OR starter GLOB 'template:?*' OR starter GLOB 'setup:?*' OR starter GLOB 'everything:?*'),
+    starter_hash TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'ready', 'abandoned')),
+    PRIMARY KEY (owner_id, creation_key)
+  );
+  INSERT INTO model_creations_next (owner_id, creation_key, model_id, name, starter, starter_hash, state)
+    SELECT owner_id, creation_key, model_id, name, starter, starter_hash, state FROM model_creations;
+  DROP TABLE model_creations;
+  ALTER TABLE model_creations_next RENAME TO model_creations;
+  CREATE INDEX model_creations_pending ON model_creations(owner_id) WHERE state = 'reserved';`,
 ];
 
 // This account upgrade can run before or after the numbered model and team upgrades.
@@ -1114,6 +1142,9 @@ export function openDb(file: string): WebStore {
     },
     async renameModel(id, name, ownerId) {
       return db.prepare("UPDATE models SET name = ?, updated_at = ? WHERE id = ? AND owner_id = ?").run(name, now(), id, ownerId).changes === 1;
+    },
+    async markTemplate(id, ownerId) {
+      return db.prepare("UPDATE models SET is_template = 1 WHERE id = ? AND owner_id = ?").run(id, ownerId).changes === 1;
     },
     async touchModel(id) {
       db.prepare("UPDATE models SET updated_at = ? WHERE id = ?").run(now(), id);

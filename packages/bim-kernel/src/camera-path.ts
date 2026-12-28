@@ -73,8 +73,9 @@ export const cameraPathSchema = z
   })
   .strict()
   .superRefine((path, ctx) => {
-    for (let i = 1; i < path.keyframes.length; i += 1) {
-      if (path.keyframes[i]!.timeSec < path.keyframes[i - 1]!.timeSec) {
+    for (const [i, keyframe] of path.keyframes.entries()) {
+      const before = path.keyframes[i - 1];
+      if (before && keyframe.timeSec < before.timeSec) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["keyframes", i, "timeSec"],
@@ -82,8 +83,10 @@ export const cameraPathSchema = z
         });
       }
     }
-    const last = path.keyframes[path.keyframes.length - 1]!;
-    const first = path.keyframes[0]!;
+    const last = path.keyframes.at(-1);
+    const [first] = path.keyframes;
+    // The list's own check has already reported that it is empty.
+    if (!last || !first) return;
     if (last.timeSec <= first.timeSec) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -144,7 +147,10 @@ export function cameraPoseHeightMm(pose: Pick<SampledCameraPose, "eyeMm" | "targ
 /** Total duration of a `CameraPath` in seconds. */
 export function cameraPathDurationSec(path: CameraPath): number {
   if (path.keyframes.length < 2) return 0;
-  return Math.max(0, path.keyframes[path.keyframes.length - 1]!.timeSec - path.keyframes[0]!.timeSec);
+  const first = path.keyframes[0];
+  const last = path.keyframes[path.keyframes.length - 1];
+  if (first === undefined || last === undefined) throw new Error("This camera path is missing its first or last keyframe.");
+  return Math.max(0, last.timeSec - first.timeSec);
 }
 
 function applyEasing(u: number, easing: CameraPathEasing | undefined): number {
@@ -216,8 +222,13 @@ function interpolateAtmosphere(
   const exposureOffset = lerpField(a.exposureOffset, b.exposureOffset, t);
   const emitterDimmer = lerpField(a.emitterDimmer, b.emitterDimmer, t);
   const emitterColorTempK = lerpField(a.emitterColorTempK, b.emitterColorTempK, t, true);
+  const darkness = lerpField(a.darkness, b.darkness, t);
+  const flicker = lerpField(a.flicker, b.flicker, t);
   return {
     ...base,
+    ...(darkness !== undefined ? { darkness } : {}),
+    ...(flicker !== undefined ? { flicker } : {}),
+    ...(a.fog && b.fog ? { fog: { ...a.fog, visibilityMm: lerpNumber(a.fog.visibilityMm, b.fog.visibilityMm, t) } } : {}),
     ...(localTimeHours !== undefined ? { localTimeHours } : {}),
     ...(dayOfYear !== undefined ? { dayOfYear } : {}),
     ...(hdriIntensity !== undefined ? { hdriIntensity } : {}),
@@ -235,8 +246,9 @@ function interpolateAtmosphere(
  */
 export function sampleCameraPath(path: CameraPath, timeSec: number): SampledCameraPose {
   const kfs = path.keyframes;
-  const first = kfs[0]!;
-  const last = kfs[kfs.length - 1]!;
+  const first = kfs[0];
+  const last = kfs[kfs.length - 1];
+  if (!first || !last) throw new Error("This camera path has no keyframes. Add at least two.");
   const startT = first.timeSec;
   const duration = Math.max(0, last.timeSec - startT);
 
@@ -259,24 +271,27 @@ export function sampleCameraPath(path: CameraPath, timeSec: number): SampledCame
   }
 
   let seg = 0;
-  for (let i = 0; i < kfs.length - 1; i += 1) {
-    if (clamped >= kfs[i]!.timeSec && clamped <= kfs[i + 1]!.timeSec) {
-      seg = i;
+  let from = first;
+  for (let i = 1; i < kfs.length; i += 1) {
+    const to = kfs[i];
+    if (to === undefined) throw new Error(`This camera path is missing keyframe ${i + 1}.`);
+    if (clamped >= from.timeSec && clamped <= to.timeSec) {
+      seg = i - 1;
       break;
     }
+    from = to;
   }
 
-  const k1 = kfs[seg]!;
-  const k2 = kfs[Math.min(kfs.length - 1, seg + 1)]!;
+  const n = kfs.length;
+  const k0 = kfs[path.loop ? (seg - 1 + n) % n : Math.max(0, seg - 1)];
+  const k1 = kfs[seg];
+  const k2 = kfs[Math.min(n - 1, seg + 1)];
+  const k3 = kfs[path.loop ? (seg + 2) % n : Math.min(n - 1, seg + 2)];
+  if (k0 === undefined || k1 === undefined || k2 === undefined || k3 === undefined) throw new Error(`This camera path is missing a keyframe near ${clamped} seconds.`);
+
   const span = k2.timeSec - k1.timeSec;
   const rawU = span > 1e-6 ? (clamped - k1.timeSec) / span : 0;
   const u = applyEasing(rawU, k1.easing);
-
-  const n = kfs.length;
-  const idx0 = path.loop ? (seg - 1 + n) % n : Math.max(0, seg - 1);
-  const idx3 = path.loop ? (seg + 2) % n : Math.min(n - 1, seg + 2);
-  const k0 = kfs[idx0]!;
-  const k3 = kfs[idx3]!;
 
   const eyeMm = catmullRomPoint(k0.eyeMm, k1.eyeMm, k2.eyeMm, k3.eyeMm, u);
   const targetMm = catmullRomPoint(k0.targetMm, k1.targetMm, k2.targetMm, k3.targetMm, u);
@@ -315,15 +330,15 @@ export function cameraPathFromViews(
     readonly loop?: boolean;
   },
 ): CameraPath | null {
-  const valid = views.filter((v) => v.camera !== undefined);
+  const valid = views.flatMap(({ name, camera, atmosphere }) => (camera === undefined ? [] : [{ name, camera, atmosphere }]));
   if (valid.length < 2) return null;
   const stepSec = Math.max(0.25, opts?.secondsPerSegment ?? 4);
   const fps = Math.min(60, Math.max(10, Math.round(opts?.fps ?? 30)));
   const keyframes: CameraKeyframe[] = valid.map((v, idx) => ({
     timeSec: Number((idx * stepSec).toFixed(3)),
-    eyeMm: v.camera!.eye,
-    targetMm: v.camera!.target,
-    fovDeg: Math.min(110, Math.max(15, v.camera!.fovDeg ?? 45)),
+    eyeMm: v.camera.eye,
+    targetMm: v.camera.target,
+    fovDeg: Math.min(110, Math.max(15, v.camera.fovDeg ?? 45)),
     easing: "ease_in_out",
     label: v.name,
     ...(v.atmosphere ? { atmosphere: v.atmosphere } : {}),

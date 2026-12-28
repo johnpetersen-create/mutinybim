@@ -8,6 +8,7 @@ type RecoveryNotice = (ok: boolean, message: string) => void
 /** Keep each confirmed intent until the local catalog answers for that exact request. */
 export function createDemoFirmParts(catalogId: string, userId: string, storage: () => Storage, fetcher: typeof fetch = fetch) {
   const url = `/api/bim/library/part-types?library=${encodeURIComponent(catalogId)}`
+  const pictures = `/api/bim/library/pictures?library=${encodeURIComponent(catalogId)}`
   const prefix = `mutinybim:part-publish:${encodeURIComponent(catalogId)}:${encodeURIComponent(userId)}:`
   let recovering: Promise<void> | undefined
 
@@ -54,6 +55,8 @@ export function createDemoFirmParts(catalogId: string, userId: string, storage: 
   return {
     partTypes: async () => { await recovering; return fetcher(url) },
     publishPartTypeAtRevision: async (request: EditorPartPublishRequest) => (await send(request)).answer,
+    keepPicture: ({ bytes }: { readonly bytes: Uint8Array }) => fetcher(pictures, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Blob([new Uint8Array(bytes)]) }),
+    picture: ({ contentHash, signal }: { readonly contentHash: string; readonly signal?: AbortSignal | undefined }) => fetcher(`${pictures}&digest=${encodeURIComponent(contentHash)}`, { signal: signal ?? null }),
     recoverPending(report: RecoveryNotice) {
       recovering ??= recover(report).catch(() => report(false, 'Could not read pending publishes from this browser’s local storage.'))
       return recovering

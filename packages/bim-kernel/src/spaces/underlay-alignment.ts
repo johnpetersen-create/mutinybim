@@ -94,7 +94,8 @@ function cellKey(cx: number, cy: number): string {
 function buildSegGrid(segs: readonly PlaneSeg[]): Map<string, number[]> {
   const grid = new Map<string, number[]>();
   for (let i = 0; i < segs.length; i++) {
-    const s = segs[i]!;
+    const s = segs[i];
+    if (s === undefined) throw new Error("The drawing linework has a missing line.");
     const minCx = Math.floor(Math.min(s.a.x, s.b.x) / GRID_CELL_MM);
     const maxCx = Math.floor(Math.max(s.a.x, s.b.x) / GRID_CELL_MM);
     const minCy = Math.floor(Math.min(s.a.y, s.b.y) / GRID_CELL_MM);
@@ -262,7 +263,8 @@ function queryNearest(
   const inspect = (idx: number) => {
     if (visited.has(idx)) return;
     visited.add(idx);
-    const s = segs[idx]!;
+    const s = segs[idx];
+    if (s === undefined) throw new Error("The drawing linework has a missing line.");
     const hit = nearestPointOnSeg(pt, s);
     if (hit.dist > radiusMm) return;
     const ang = axis2d ? angleDiffParallel(axis2d, s.dir) : null;
@@ -438,7 +440,8 @@ export function prepareUnderlayAlignment(model: ModelState, underlayId: ElementI
     const wholeMatched = projected.length > 0 && matchedHits.length === projected.length;
     const wholeAligned = wholeMatched && alignedPoints === projected.length;
 
-    if (!wholeMatched) {
+    const [firstHit] = matchedHits;
+    if (!wholeMatched || !firstHit) {
       const uSys = unitSystemOf(model);
       const hint =
         matchedHits.length > 0
@@ -458,7 +461,7 @@ export function prepareUnderlayAlignment(model: ModelState, underlayId: ElementI
     }
 
     // Whole-element worst offset across all probe points, and average rigid shift across probe points.
-    let worstHit = matchedHits[0]!;
+    let worstHit = firstHit;
     let sumShiftU = 0;
     let sumShiftV = 0;
     for (const h of matchedHits) {

@@ -463,6 +463,35 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
     expect([hours("sp-104"), hours("sp-218")]).toEqual(["always_on", undefined]);
   });
 
+  it("checks partial heat shares against saved and staged values before editing any room", async () => {
+    const model = applyCommands(buildWave3TestModel(), [
+      { type: "create_space", spaces: [{ spaceId: "sp-102", levelId: "L1", number: "102", name: "Storage" }] },
+      { type: "set_element_values", elementIds: ["sp-101"], values: { "mechanical.equipment_latent_pct": 70 } },
+    ]);
+    const script = defineScript({
+      kind: "layout", reads: { kinds: ["space"] }, parameters: {},
+      run(ctx) {
+        ctx.note({ publicNote: "Check lighting and equipment shares in two rooms." });
+        const spaceId = "sp-101";
+        expect(() => mechanical.setSpaceThermalLoads(ctx, {
+          spaceIds: ["sp-102", spaceId], equipment: { ventedPct: 40 },
+        })).toThrow(/sp-101.*more than 100%/);
+        mechanical.setSpaceThermalLoads(ctx, { spaceId, lights: { radiantPct: 80 } });
+        expect(() => mechanical.setSpaceThermalLoads(ctx, { spaceId, lights: { visiblePct: 30 } })).toThrow(/sp-101.*more than 100%/);
+        mechanical.setSpaceThermalLoads(ctx, { spaceId, lights: { visiblePct: 20 }, equipment: { latentPct: null, ventedPct: 40 } });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], WAVE3_SCRIPT_FEATURES), values: {}, scriptHash: "partial-heat-shares" });
+    expect(out.kind).toBe("edits");
+    if (out.kind !== "edits") return;
+    const after = applyCommands(model, out.batches);
+    expect(after.elements["sp-102"]).toEqual(model.elements["sp-102"]);
+    const room = after.elements["sp-101"];
+    const saved = room?.kind === "space" ? room.values : undefined;
+    expect(saved).toMatchObject({ "mechanical.lighting_radiant_pct": 80, "mechanical.lighting_visible_pct": 20, "mechanical.equipment_vented_pct": 40 });
+    expect(saved).not.toHaveProperty("mechanical.equipment_latent_pct");
+  });
+
   it("sets, clears and refuses the heat of a room's people, lights and equipment", async () => {
     const model = createShowcaseDemoModel();
     const script = defineScript({

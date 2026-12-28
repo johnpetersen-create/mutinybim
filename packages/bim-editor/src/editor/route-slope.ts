@@ -17,8 +17,8 @@ export const SLOPE_CHOICES: readonly { readonly value: string; readonly label: s
 ]
 
 /**
- * The slope and fall direction a route sends: only for a drain or a vent; absent fields keep the kernel's own rule
- * (a drain's system minimum; a vent stays level, so a vent sends its fall direction only with a slope).
+ * The slope and fall direction a route sends: only for pipe that drains by gravity; absent fields keep the kernel's own rule
+ * (a drain's system minimum; a vent or a site drain stays level, so it sends its fall direction only with a slope).
  */
 export function routeSlope(c: RouteChoices, kind: SystemKind | null): { slopeInPerFt?: number; flow?: 'with_points' | 'against_points' } {
   if (c.kind !== 'pipe' || !kind || !takesSlope(kind)) return {}

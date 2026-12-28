@@ -1,0 +1,110 @@
+/**
+ * @jest-environment node
+ *
+ * Showcase S-634 to S-638, S-640 and S-656: floors and roofs framed in cold-formed steel. The
+ * members follow the floor, roof and walls, every check is worked out, wood
+ * can't frame the same floor, and a guest gets the drawn steel and no more.
+ */
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { cfsDeckOf, cfsDeckValues, type CfsFloorSettingsInput } from "@permitzip/bim-pack-structural";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { STEEL_DECKS, STEEL_DECKS_GROUP, STEEL_DECK_SETTINGS, STEEL_DECK_SHEETS, STEEL_TRUSSES } from "../src/seed/showcase-steel-decks";
+
+const model = guestStudy("showcase-s635", STEEL_DECKS_GROUP);
+type Key = keyof typeof STEEL_DECKS;
+const KEYS = Object.keys(STEEL_DECKS) as Key[];
+const el = (m: ModelState, id: string): BimElement => { const e = m.elements[id]; if (!e) throw new Error(`${id} missing`); return e; };
+const run = (m: ModelState, ...cmds: Command[]): ModelState => withUpgradePolicy(() => true, () => cmds.reduce((acc, c) => {
+  const r = executeCommand(acc, commandSchema.parse(c));
+  if (!r.ok) throw new Error(r.error.message);
+  return r.model;
+}, m));
+const deck = (m: ModelState, key: Key) => withModelStatePacks(m, () => cfsDeckOf(m.elements, el(m, STEEL_DECKS[key].set), "imperial")!);
+const lint = (m: ModelState) => {
+  const mine = new Set<string>(Object.values(STEEL_DECKS).flatMap((d) => [d.host, d.set, ...d.supports]));
+  for (const id of STEEL_TRUSSES) mine.add(id);
+  return withModelStatePacks(m, () => { const e = new LintEngine(); e.build(m, []); return e.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.elementIds.some((id) => mine.has(id))); });
+};
+const without = (id: string) => run(model, { type: "delete_elements", ids: [id], policy: "disconnect" } as Command);
+
+describe("Showcase S-634 to S-638, S-640 and S-656", () => {
+  it.each(KEYS)("frames the %s completely, with every member and connection checked", (key) => {
+    const r = deck(model, key);
+    expect(r).toMatchObject({ complete: true, engineering: "complete", unresolved: [] });
+    expect(r.rows.filter((x) => x.status !== "ok").map((x) => `${x.target} ${x.status}`)).toEqual([]);
+    expect(r.findings.filter((f) => f.severity === "error")).toEqual([]);
+  });
+
+  it("shows the roles each study is there for", () => {
+    const roles = (k: Key) => new Set<string>(deck(model, k).members.map((m) => m.role));
+    for (const r of ["joist", "tail_joist", "header", "trimmer", "rim_track", "band_track", "girder", "post", "blocking"]) expect([...roles("rect")]).toContain(r);
+    for (const r of ["rafter", "ridge_beam", "post"]) expect([...roles("gable")]).toContain(r);
+    for (const r of ["hip_rafter", "jack_rafter", "ridge_beam"]) expect([...roles("hip")]).toContain(r);
+    for (const r of ["tail_rafter", "header", "trimmer"]) expect([...roles("shed")]).toContain(r);
+    for (const r of ["valley_rafter", "jack_rafter", "ridge_beam"]) expect([...roles("cross")]).toContain(r);
+    expect(deck(model, "lean").members.some((m) => m.skew)).toBe(true);
+    for (const r of ["rafter_tie", "ridge_board"]) expect([...roles("tied")]).toContain(r);
+    // Supplier's trusses, and nothing framed in their place.
+    expect([deck(model, "truss").trusses?.length, deck(model, "truss").members.length]).toEqual([11, 0]);
+  });
+
+  it("raises no error in the model check", () => {
+    expect(lint(model).filter((f) => f.severity === "error").map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
+  });
+
+  it("reports a lost wall and a lost beam, and never calls the framing complete", () => {
+    for (const [key, id] of [["rect", STEEL_DECKS.rect.supports[0]], ["ell", STEEL_DECKS.ell.supports[2]], ["shed", STEEL_DECKS.shed.supports[1]]] as const) {
+      const m = without(id);
+      expect(deck(m, key).complete).toBe(false);
+      expect(deck(m, key).engineering).not.toBe("complete");
+      // These elements alone: checking the whole Showcase again takes a minute each time.
+      const ids = new Set<string>([STEEL_DECKS[key].host, STEEL_DECKS[key].set, ...STEEL_DECKS[key].supports]);
+      const few = { ...m, elements: Object.fromEntries(Object.entries(m.elements).filter(([k]) => ids.has(k))) } as ModelState;
+      expect(lint(few).filter((f) => f.severity === "error").map((f) => f.rule)).toContain("struct.cfs_deck_inputs");
+    }
+  });
+
+  it("checks no member without the recorded edition", () => {
+    const r = deck(without("det-code-structural-aisi-s100"), "rect");
+    expect(r.members.length).toBe(deck(model, "rect").members.length);
+    expect(r.rows.filter((x) => !x.target.startsWith("Connection") && x.status === "ok")).toEqual([]);
+    const ids = new Set<string>([STEEL_DECKS.rect.host, STEEL_DECKS.rect.set, ...STEEL_DECKS.rect.supports]);
+    const few = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([k]) => ids.has(k))) } as ModelState;
+    expect(lint(few).map((f) => `${f.severity} ${f.rule}`)).toContain("warning struct.cfs_deck_review");
+  });
+
+  it("gives a guest the drawn steel, and none of the loads, strengths, products or sources", () => {
+    const input = STEEL_DECK_SETTINGS.rect as CfsFloorSettingsInput;
+    const out = cfsDeckValues({ ...input, products: [{ designation: "1000S162-54", maker: "SECRETMAKER", productId: "SECRETID-9", fyKsi: 57, fuKsi: 71, coating: "SECRETCOAT", source: "SECRETSOURCE", revision: "SECRETREV", status: "verified", selected: true, dimensions: { webIn: 10, flangeIn: 1.7, lipIn: 0.55, radiusIn: 0.12, thicknessIn: 0.06 } }] } as CfsFloorSettingsInput);
+    if ("refused" in out) throw new Error(out.refused);
+    const m = run(model, { type: "set_element_values", elementIds: [STEEL_DECKS.rect.set], values: out.values } as Command);
+    // A general link must not reveal an isolated study. Sharing its view gives only the drawn steel.
+    const hidden = withModelStatePacks(m, () => playCopy(m).model);
+    for (const { set, host, supports } of Object.values(STEEL_DECKS)) {
+      for (const id of [set, host, ...supports]) expect(hidden.elements[id]).toBeUndefined();
+    }
+    const guest = withModelStatePacks(m, () => playCopy(m, GUEST_STUDY).model);
+    const steel = (s: ModelState, k: Key) => deck(s, k).members.map((x) => [x.key, x.pieces]);
+    expect(steel(m, "rect")).not.toEqual(steel(model, "rect"));
+    for (const k of KEYS) expect(steel(guest, k)).toEqual(steel(m, k));
+    const sets = JSON.stringify(KEYS.map((k) => el(guest, STEEL_DECKS[k].set)));
+    expect(sets).not.toMatch(/SECRET|Synthetic|fyKsi|fuKsi|Psf|availableLb|upliftLb|loadSource|G60/);
+    expect(JSON.stringify(guest)).not.toMatch(/SECRET/);
+  });
+
+  it("reports and prints both the angled floor and valley roof bracing gaps in the model units", () => {
+    const metric = run(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    for (const key of ["lean", "cross"] as const) {
+      const read = withModelStatePacks(metric, () => cfsDeckOf(metric.elements, el(metric, STEEL_DECKS[key].set), "metric")!);
+      const gap = read.findings.find((f) => f.code === "bracing-not-drawn")?.message;
+      expect(gap).toMatch(/every [\d .]+ mm along the (joists|rafters)\..*up to [\d ]+ mm\./);
+    }
+    expect(sheetProof(metric, STEEL_DECK_SHEETS.cross, { projectName: "Showcase" }).findings).toEqual([]);
+  });
+
+  it("prints each sheet with nothing overlapping or cut off", () => {
+    for (const id of Object.values(STEEL_DECK_SHEETS)) expect(sheetProof(model, id, { projectName: "Showcase" }).findings.map((f) => `${id} ${f.kind}: ${f.message}`)).toEqual([]);
+  });
+});

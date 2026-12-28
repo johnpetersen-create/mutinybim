@@ -55,7 +55,7 @@ export function showcaseSightlines(model: ModelState): Command[] {
     const unit = report.targets.find((t) => t.id === "rtu-1");
     if (!unit) continue;
     cmds.push(...sightlineViewCommands(report, unit, { viewId: `view-a1090-${key}-eye`, name: `${name} eye level` }));
-    cmds.push(...sightlineSectionCommands(report, unit, { viewId: `view-a1090-${key}-section`, name: `${name} sightline to RTU-1`, scale: sectionScale, label: name.split(" ")[0], targetLabel: "RTU-1", units, discipline: "architecture" }));
+    cmds.push(...sightlineSectionCommands(report, unit, { viewId: `view-a1090-${key}-section`, name: `${name} sightline to RTU-1`, scale: sectionScale, label: name.split(" ")[0], targetLabel: "RTU-1", units, discipline: "architecture", showInDisciplines: ["architecture"] }));
     for (const t of report.targets) rows.push({ viewpoint: name, target: label(t.id), result: t, groundMm: report.groundMm });
   }
   cmds.push(sightlineTableCommand(TABLE, "Line-of-sight study", rows, units, "architecture"));

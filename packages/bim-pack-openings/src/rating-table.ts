@@ -45,7 +45,7 @@ export const RATING_TABLE_ROW: CatalogEntryTypeRow = {
   label: "Rating table",
   schema: RATING_TABLE_SCHEMA,
   nameOf: (entry) => {
-    const v = Reflect.get(entry, "id");
+    const v: unknown = Reflect.get(entry, "id");
     return typeof v === "string" ? v : "";
   },
 };
@@ -86,13 +86,13 @@ function conflictOf(table: RatingTableEntry, wi: number, di: number, wallPer: nu
   }
   rows.sort((a, b) => a[0] - b[0]);
   let at: number | null = null;
-  for (let i = 0; i < rows.length && at === null; i++) {
-    for (let j = i + 1; j < rows.length && rows[j]![0] - rows[i]![0] <= SAME; j++) {
-      if (Math.abs(rows[j]![1] - rows[i]![1]) > SAME) {
-        at = rows[i]![0];
-        break;
-      }
+  for (const [i, [wall, door]] of rows.entries()) {
+    for (let j = i + 1; at === null; j++) {
+      const next = rows[j];
+      if (!next || !(next[0] - wall <= SAME)) break;
+      if (Math.abs(next[1] - door) > SAME) at = wall;
     }
+    if (at !== null) break;
   }
   const out = at === null ? null : Number(at.toPrecision(12));
   conflicts.set(table, out);
@@ -107,16 +107,21 @@ export function minDoorRating(elements: Elements, wallHours: number): TableLooku
   if (pick.s === "duplicates") return { s: "duplicates", scope: pick.scope, ids: pick.ids };
   if (pick.s === "unreadable") return { s: "bad", name: pick.name, problem: pick.problem };
   const table = pick.table;
-  const problems = lookupTableProblems(table);
-  if (problems.length > 0) return { s: "bad", name: table.name, problem: problems[0]! };
+  const [problem] = lookupTableProblems(table);
+  if (problem !== undefined) return { s: "bad", name: table.name, problem };
   const wi = table.columns.findIndex((c) => c.key === RATING_TABLE_WALL_COLUMN);
   const di = table.columns.findIndex((c) => c.key === RATING_TABLE_DOOR_COLUMN);
-  if (wi < 0) return { s: "bad", name: table.name, problem: `no ${RATING_TABLE_WALL_COLUMN} column` };
-  if (di < 0) return { s: "bad", name: table.name, problem: `no ${RATING_TABLE_DOOR_COLUMN} column` };
+  const wallColumn = table.columns[wi];
+  const doorColumn = table.columns[di];
+  if (!wallColumn) return { s: "bad", name: table.name, problem: `no ${RATING_TABLE_WALL_COLUMN} column` };
+  if (!doorColumn) return { s: "bad", name: table.name, problem: `no ${RATING_TABLE_DOOR_COLUMN} column` };
   // Cells are in their column's unit (hours unless it says minutes); compare in hours.
-  const wallPer = hoursPer(table.columns[wi]!.unit);
-  const doorPer = hoursPer(table.columns[di]!.unit);
-  if (wallPer === null || doorPer === null) return { s: "bad", name: table.name, problem: unitProblems(table.columns, [RATING_TABLE_WALL_COLUMN, RATING_TABLE_DOOR_COLUMN], hoursPer, "hours or minutes")[0]! };
+  const wallPer = hoursPer(wallColumn.unit);
+  const doorPer = hoursPer(doorColumn.unit);
+  if (wallPer === null || doorPer === null) {
+    const [unitProblem] = unitProblems(table.columns, [RATING_TABLE_WALL_COLUMN, RATING_TABLE_DOOR_COLUMN], hoursPer, "hours or minutes");
+    return { s: "bad", name: table.name, problem: unitProblem ?? "a rating column isn't in hours or minutes" };
+  }
   // Batch 14 (Dot's batch 13 check, F8): rows for one wall rating must agree anywhere in the table, not only for the wall
   // this door is in, so a table that contradicts itself stops the check for every door; the smallest such wall is named.
   const conflict = conflictOf(table, wi, di, wallPer, doorPer);

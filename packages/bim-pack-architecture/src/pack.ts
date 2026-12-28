@@ -9,22 +9,49 @@
  */
 import { ARCHITECTURE_MANIFEST, contribute, definePack, type ErasedContribution, type Pack } from "@permitzip/bim-kernel/packs";
 import { OPENING_KEEP_OUT } from "./opening-keep-out";
-import { DERIVED_ZONE_RULE_POINT, CLASS_PLAN_GRAPHICS_POINT, CLASS_SOLIDS_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, MATERIAL_LAYER_SET_POINT, MATERIAL_POINT, STARTER_ELEMENT_TYPE_POINT, SURFACE_FACE_POINT, VIEW_GRAPHICS_POINT } from "@permitzip/bim-kernel";
+import { LAYOUT_POINTS_FORM } from "./layout-points-form";
+import { STARTER_TRACE_FORM } from "./building-starters";
+import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
+import { CONSTRUCTABILITY_SHEET } from "./constructability-sheet";
+import { CURTAIN_WALL_PANELS_SHEET } from "./curtain-wall-panel-sheet";
+import { FURNITURE_LIST_SHEET } from "./furniture-list-sheet";
+import { GROUPED_FINDINGS_SHEET } from "./grouped-findings-sheet";
+import { LAYER_PACKAGES_SHEET } from "./layer-packages-sheet";
+import { RATED_OPENINGS_SHEET } from "./rated-openings-sheet";
+import { ROOM_FINISHES_SHEET } from "./finish-schedule-sheet";
+import { OPTION_VS_BASE_SHEET } from "./option-vs-base-sheet";
+import { COMPARTMENT_SHEET } from "./compartments-sheet";
+import { RATING_SWAP_SHEET } from "./rating-swap-sheet";
+import { TRIM_STOCK_SHEET } from "./trim-stock-sheet";
+import { TILE_LAYOUT_SHEET } from "./tile-layout-sheet";
+import { COUNTERTOP_CLASSES, COUNTERTOP_KIND_ROW, COUNTERTOP_MEASURE_RULE } from "./countertop";
+import { COUNTERTOP_SHEET } from "./countertop-sheet";
+import { SIMILAR_SPACES_FORM } from "./similar-spaces-form";
+import { ROOM_CONSTRAINTS_FORM } from "./room-constraints-form";
+import { BCF_TOPICS_FORM } from "./bcf-topics-form";
+import { DESIGN_METRICS_FORM } from "./design-metrics-form";
+import { METRICS_PACKAGE_FORM } from "./metrics-package-form";
+import { BCF_IMPORTED_FORM } from "./bcf-imported-form";
+import { FORM_SCHEDULE_POINT, DERIVED_ZONE_RULE_POINT, CLASS_PLAN_GRAPHICS_POINT, CLASS_SOLIDS_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, MATERIAL_LAYER_SET_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, PART_TYPE_POINT, STARTER_ELEMENT_TYPE_POINT, SURFACE_FACE_POINT, VIEW_GRAPHICS_POINT } from "@permitzip/bim-kernel";
 import { ARCHITECTURE_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { ARCHITECTURE_FIELD_PROVIDER } from "./fields";
 import { ARCHITECTURE_IFC_RELATIONS, IFC_RELATION_POINT } from "./ifc";
 import { ARCHITECTURE_IMPORT_RULES, IFC_IMPORT_RULE_POINT } from "./import";
+import { continuousSurfaceSplitRule } from "./continuous-surface-split";
 import { stairArrivalRule } from "./stair-arrival-rule";
 import { wallRatingRule } from "./wall-rating-rule";
-import { doorClearanceRule, exteriorDoorLandingRule } from "./door-clearance-rule";
+import { doorClearanceRule, doorLandingSideRule, exteriorDoorLandingRule } from "./door-clearance-rule";
+import { hollowMetalWallRule } from "./hollow-metal-rule";
 import { BUILDING_CODE_RULES } from "./building-code-rules";
-import { LINT_RULE_POINT, CLASS_POINT, PARAMETER_SET_POINT, TAG_STYLE_PRESET_POINT } from "@permitzip/bim-pack/runtime";
+import { ARCHITECTURE_PLAY_VALUES } from "./play";
+import { COMMAND_POINT, PACK_READ_POINT, LINT_RULE_POINT, CLASS_POINT, PARAMETER_SET_POINT, TAG_STYLE_PRESET_POINT, PLAY_VALUES_POINT, USABLE_SOURCE_POINT } from "@permitzip/bim-pack/runtime";
 import { ARCHITECTURE_TAG_PRESETS } from "./tags";
 import { RATING_KIND_POINT } from "@permitzip/bim-kernel/rated-routes";
 import { ARCHITECTURE_PLAN_GRAPHICS } from "./graphics";
 import { ARCHITECTURE_BODIES } from "./bodies";
 import { COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW } from "./component-footprints";
 import { ROOF_KIND_ROW, STAIR_KIND_ROW, ROOF_SURFACE_FACE_ROW } from "./kinds";
+import { ROOF_MEASURE_RULE } from "./measure";
 import { RAILING_KIND_ROW } from "./railing";
 import { SWEEP_KIND_ROW } from "./sweep";
 import { RAFTER_INSULATION_ROW } from "./rafter-insulation";
@@ -36,9 +63,51 @@ import { ARCHITECTURE_KEYNOTE_TABLES } from "./keynotes";
 import { ARCHITECTURE_STARTER_TYPES } from "./starter-types";
 import { ARCHITECTURE_MATERIALS } from "./materials";
 import { ARCHITECTURE_LAYER_SETS } from "./layer-sets";
+import { AVATAR_PART_TYPE_ROWS } from "./avatars";
+import { ARCHITECTURE_USABLES } from "./usables";
+import { BARRIER_CLASSES, BARRIER_KIND_ROWS, BARRIER_PARAMETER_SET, STATE_BARRIERS_COMMAND } from "./barriers/records";
+import { BARRIER_READ } from "./barriers/read";
+import { BARRIER_RULES } from "./barriers/rules";
 
-export const ARCHITECTURE_KIND_ROWS = [ROOF_KIND_ROW, STAIR_KIND_ROW, RAILING_KIND_ROW, RAFTER_INSULATION_ROW, SWEEP_KIND_ROW] as const;
+export const ARCHITECTURE_KIND_ROWS = [ROOF_KIND_ROW, STAIR_KIND_ROW, RAILING_KIND_ROW, RAFTER_INSULATION_ROW, SWEEP_KIND_ROW, COUNTERTOP_KIND_ROW, ...BARRIER_KIND_ROWS] as const;
 
-export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [contribute(DERIVED_ZONE_RULE_POINT, [OPENING_KEEP_OUT]), contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule]), contribute(CLASS_POINT, ARCHITECTURE_CLASSES), contribute(PARAMETER_SET_POINT, [ARCHITECTURE_PARAMETER_SET]), contribute(RATING_KIND_POINT, ARCHITECTURE_RATINGS), contribute(CLASS_PLAN_GRAPHICS_POINT, [...ARCHITECTURE_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_PLAN_GRAPHICS]), contribute(VIEW_GRAPHICS_POINT, [COMPONENT_FOOTPRINT_VIEW_ROW]), contribute(ELEMENT_KIND_POINT, ARCHITECTURE_KIND_ROWS), contribute(FIELD_PROVIDER_POINT, [{ id: "architecture.building", provider: ARCHITECTURE_FIELD_PROVIDER, rank: 10 }]), contribute(IFC_RELATION_POINT, ARCHITECTURE_IFC_RELATIONS), contribute(IFC_IMPORT_RULE_POINT, ARCHITECTURE_IMPORT_RULES), contribute(LIBRARY_ROWS_POINT, [...ARCHITECTURE_SCHEDULE_TEMPLATES, ...ARCHITECTURE_KEYNOTE_TABLES]), contribute(CLASS_SOLIDS_POINT, ARCHITECTURE_BODIES), contribute(LINKED_PLAN_DISPLAY_POINT, ARCHITECTURE_LINKED_PLAN_DISPLAY), contribute(TAG_STYLE_PRESET_POINT, ARCHITECTURE_TAG_PRESETS), contribute(STARTER_ELEMENT_TYPE_POINT, ARCHITECTURE_STARTER_TYPES), contribute(SURFACE_FACE_POINT, [ROOF_SURFACE_FACE_ROW]), contribute(MATERIAL_POINT, ARCHITECTURE_MATERIALS), contribute(MATERIAL_LAYER_SET_POINT, ARCHITECTURE_LAYER_SETS)];
+export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [
+  contribute(FORM_SCHEDULE_POINT, [
+    LAYOUT_POINTS_FORM,
+    SIMILAR_SPACES_FORM,
+    ROOM_CONSTRAINTS_FORM,
+    STARTER_TRACE_FORM,
+    BCF_TOPICS_FORM,
+    DESIGN_METRICS_FORM,
+    METRICS_PACKAGE_FORM,
+    BCF_IMPORTED_FORM,
+  ]),
+  contribute(DERIVED_ZONE_RULE_POINT, [OPENING_KEEP_OUT]),
+  contribute(PART_TYPE_POINT, AVATAR_PART_TYPE_ROWS),
+  contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, doorLandingSideRule, ...BARRIER_RULES, hollowMetalWallRule]),
+  contribute(CLASS_POINT, [...ARCHITECTURE_CLASSES, ...COUNTERTOP_CLASSES, ...BARRIER_CLASSES]),
+  contribute(PARAMETER_SET_POINT, [ARCHITECTURE_PARAMETER_SET, BARRIER_PARAMETER_SET]),
+  contribute(COMMAND_POINT, [STATE_BARRIERS_COMMAND]),
+  contribute(PACK_READ_POINT, [BARRIER_READ]),
+  contribute(RATING_KIND_POINT, ARCHITECTURE_RATINGS),
+  contribute(CLASS_PLAN_GRAPHICS_POINT, [...ARCHITECTURE_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_PLAN_GRAPHICS]),
+  contribute(VIEW_GRAPHICS_POINT, [COMPONENT_FOOTPRINT_VIEW_ROW]),
+  contribute(ELEMENT_KIND_POINT, ARCHITECTURE_KIND_ROWS),
+  contribute(FIELD_PROVIDER_POINT, [{ id: "architecture.building", provider: ARCHITECTURE_FIELD_PROVIDER, rank: 10 }]),
+  contribute(IFC_RELATION_POINT, ARCHITECTURE_IFC_RELATIONS),
+  contribute(IFC_IMPORT_RULE_POINT, ARCHITECTURE_IMPORT_RULES),
+  contribute(LIBRARY_ROWS_POINT, [...ARCHITECTURE_SCHEDULE_TEMPLATES, ...ARCHITECTURE_KEYNOTE_TABLES]),
+  contribute(CLASS_SOLIDS_POINT, ARCHITECTURE_BODIES),
+  contribute(LINKED_PLAN_DISPLAY_POINT, ARCHITECTURE_LINKED_PLAN_DISPLAY),
+  contribute(TAG_STYLE_PRESET_POINT, ARCHITECTURE_TAG_PRESETS),
+  contribute(STARTER_ELEMENT_TYPE_POINT, ARCHITECTURE_STARTER_TYPES),
+  contribute(SURFACE_FACE_POINT, [ROOF_SURFACE_FACE_ROW]),
+  contribute(MEASURE_RULE_POINT, [ROOF_MEASURE_RULE, COUNTERTOP_MEASURE_RULE]),
+  contribute(MATERIAL_POINT, ARCHITECTURE_MATERIALS),
+  contribute(MATERIAL_LAYER_SET_POINT, ARCHITECTURE_LAYER_SETS),
+  contribute(USABLE_SOURCE_POINT, [ARCHITECTURE_USABLES]),
+  contribute(PLAY_VALUES_POINT, [ARCHITECTURE_PLAY_VALUES]),
+  contribute(CALC_SHEET_POINT, [CONSTRUCTABILITY_SHEET, COUNTERTOP_SHEET, CURTAIN_WALL_PANELS_SHEET, FURNITURE_LIST_SHEET, GROUPED_FINDINGS_SHEET, LAYER_PACKAGES_SHEET, OPTION_VS_BASE_SHEET, RATED_OPENINGS_SHEET, RATING_SWAP_SHEET, ROOM_FINISHES_SHEET, TILE_LAYOUT_SHEET, TRIM_STOCK_SHEET, COMPARTMENT_SHEET]),
+];
 
 export const ARCHITECTURE_PACK: Pack = definePack(ARCHITECTURE_MANIFEST, ARCHITECTURE_CONTRIBUTIONS);

@@ -166,14 +166,15 @@ export function inspectorSections(
     items.push(fromPart(p, def, libraryByName.get(name), options.profile))
   }
   // Pack-declared parameters (`PARAMETER_SET_POINT`) matching this part's class(es)
-  if (options.part && options.elements) {
+  const { part, elements } = options
+  if (part && elements) {
     const registry = withPackParameters(builtinRegistry())
     const classes =
-      options.part.classId !== undefined
-        ? [options.part.classId]
+      part.classId !== undefined
+        ? [part.classId]
         : registry
             .listClasses()
-            .filter((c) => recognizes(c, options.part!, options.elements!))
+            .filter((c) => recognizes(c, part, elements))
             .map((c) => c.id)
     const seenPack = new Set<string>()
     for (const clsId of classes) {

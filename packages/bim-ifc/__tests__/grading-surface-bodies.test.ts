@@ -2,14 +2,10 @@
  * @jest-environment node
  *
  * A grading surface leaves exportIfc with a body (#258 item 3). Its body is
- * one tilted prism per triangle, from the triangle down to a flat base below
- * the surface, as the 3D view draws it; a prism's top and bottom slope
- * differently, which no extrusion is, so a sloped surface was written with
- * no body and a warning that told the person to fix the model. Those blocks
- * are now closed triangulated face sets. The existing grade was also left
- * out whenever a proposed surface was loaded, and a surface past the 3D
- * view's 320-triangle cap had no body: the view leaves those out to stay
- * quick and clear, a file now gets every surface and every triangle.
+ * one tilted prism per triangle from the survey down to a flat base.
+ * A prism’s top and bottom can slope differently, so a closed triangulated
+ * face set represents it. The view hides existing ground under proposed
+ * grading. The file gets every surface and every triangle.
  */
 import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, kindRowOf, type ModelState } from "@permitzip/bim-kernel";
 import { IMPORT_LANDXML_SURFACES } from "@permitzip/bim-pack-civil";
@@ -48,7 +44,7 @@ function gridSurface(name: string, cols: number, rows: number, z: (x: number, y:
   return `<Surface name="${name}"><Definition surfType="TIN"><Pnts>${pts.join("")}</Pnts><Faces>${faces.join("")}</Faces></Definition></Surface>`;
 }
 
-/** Level 1 and 2 with a sloped existing grade of 352 triangles (past the view's cap) and a crowned proposed pad of 8. */
+/** Level 1 and 2 with a sloped existing grade of 352 triangles and a crowned proposed pad of 8. */
 function slopedModel(): ModelState {
   const m = twoLevels("grading-bodies-sloped");
   const existing = gridSurface("Existing Grade", 16, 11, (x, y) => 100 + 0.02 * x - 0.03 * y);
@@ -164,7 +160,7 @@ describe("exportIfc: grading surface bodies (#258 item 3)", () => {
     expect(refs(rep as ReadEntity, 3)).toHaveLength(triangles(proposed));
   }, 60_000);
 
-  it("writes every triangle of a sloped surface as the closed prism the 3D view draws, faces outward", () => {
+  it("writes every triangle of a sloped surface as a closed prism with faces outward", () => {
     const model = slopedModel();
     const out = exported(model);
     expect(out.report.warnings.filter((w) => w.includes("grading surface"))).toEqual([]);
@@ -195,13 +191,24 @@ describe("exportIfc: grading surface bodies (#258 item 3)", () => {
     }
   });
 
-  it("leaves the 3D view as it was: the existing grade stays hidden behind the proposed one there", () => {
+  it("masks only the pad in the 3D view and keeps every original triangle for export", () => {
     const model = slopedModel();
     const existing = surfaces(model).find((e) => Reflect.get(e, "role") === "existing");
     const solid = kindRowOf(KIND)?.solid;
     if (!existing || !solid) throw new Error("no existing surface");
-    expect(solid(existing, { elements: model.elements, floorMm: 0 })).toBeNull();
-    expect(solid(existing, { elements: model.elements, floorMm: 0, whole: true })?.form).toBe("prisms");
+    const view = solid(existing, { elements: model.elements, floorMm: 0 });
+    if (view?.form !== "mesh") throw new Error("no existing ground outside the pad");
+    // The 2 × 2 pad covers four of the 16 × 11 grid cells. Its edges
+    // coincide with the grid, so each remaining triangle lies east or north.
+    const indices = Array.from(view.indices);
+    expect(indices).toHaveLength(3 * (352 - 8));
+    const edge = 20 * FT - 1e-6;
+    for (let i = 0; i < indices.length; i += 3) {
+      const face = indices.slice(i, i + 3);
+      expect(face.every(v => view.positionsMm[3 * v]! >= edge) || face.every(v => view.positionsMm[3 * v + 1]! >= edge)).toBe(true);
+    }
+    const file = solid(existing, { elements: model.elements, floorMm: 0, whole: true });
+    expect(file?.form === "prisms" && file.blocks).toHaveLength(352);
   });
 
   it("writes a sloped triangle's top corners at the surface's heights over a flat base", () => {

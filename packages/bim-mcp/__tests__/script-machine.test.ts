@@ -197,6 +197,47 @@ describe("a script on the script machine", () => {
     expect(await first).toMatchObject({ ok: true });
   }, 30_000);
 
+  it.each(["queued", "running"])("keeps the actual queue bound when a client forgets a %s script", async (phase) => {
+    const held = Promise.withResolvers<void>();
+    const forgotten = Promise.withResolvers<number>();
+    const seen: ScriptMachineRequest[] = [];
+    const queued = phase === "queued";
+    const started = await machine({
+      maxRunning: 1, maxQueued: queued ? 1 : 0,
+      box: { run: async (request) => {
+        seen.push(request);
+        await held.promise;
+        return { ok: true, output: NOTHING, bytes: 2, ms: 1 };
+      } },
+    });
+    // Simulate losing status reads. The real client can still send its DELETE.
+    const lost = scriptMachineRunner({
+      url: started.url, secret: SECRET, lostMs: 0,
+      fetch: async (url, init) => {
+        if (init?.method === "GET") throw new Error("Status unavailable");
+        const response = await fetch(url, init);
+        if (init?.method === "DELETE") forgotten.resolve(response.status);
+        return response;
+      },
+    });
+    const request = (name: string): ScriptRunRequest => ({ source: PART, scriptHash: `sha256:${name}`, values: {}, slice: EMPTY });
+    const put = (name: string) => signedPut(started.url, randomUUID(), { protocol: 1, run: request(name) });
+    try {
+      if (queued) expect((await put("first")).body.status).toBe("running");
+      expect(await lost.run(request("lost"))).toMatchObject({ ok: false, message: expect.stringContaining("stopped answering") });
+      expect(await forgotten.promise).toBe(204);
+      expect(started.service.stats()).toEqual({ running: 1, queued: 0, kept: queued ? 1 : 0 });
+      if (queued) expect((await put("replacement")).body.status).toBe("queued");
+      expect(await put("extra")).toMatchObject({ status: 503, body: { code: "busy" } });
+    } finally {
+      held.resolve();
+    }
+    // A forgotten waiting script never runs. A forgotten running script finishes once.
+    const client = scriptMachineRunner({ url: started.url, secret: SECRET });
+    expect(await client.run(request("after"))).toMatchObject({ ok: true });
+    expect(seen).toEqual((queued ? ["first", "replacement", "after"] : ["lost", "after"]).map(request));
+  }, 30_000);
+
   it("refuses in words when the machine can't be reached, and runs here only when the operator chose that", async () => {
     const port = await closedPort();
     const lines: string[] = [];

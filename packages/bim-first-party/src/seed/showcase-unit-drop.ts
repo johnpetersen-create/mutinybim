@@ -15,6 +15,9 @@ export const UNIT_DROP_PLAN = "view-m218-unit-drop";
 export const UNIT_DROP_SECTION = "view-m218-unit-drop-section";
 const UNIT_TYPE = "showcase.m218.rooftop-unit";
 const BOX_TYPE = "showcase.m218.plenum-box";
+const CURB_TYPE = "showcase.m218.rooftop-unit-curb";
+/** The curb M218-A stands on. It is named after its unit and has no coil, fan, rating or connection, so the energy model (M-305) reads no unit from it. */
+export const UNIT_DROP_CURB = { id: "m218-curb-a", mark: "CURB RTU M218-A" } as const;
 
 /** The opening both types share: 24" along the part's own +X, 12" across. */
 const OPENING = { width: 24 * IN, height: 12 * IN } as const;
@@ -37,7 +40,7 @@ export const UNIT_DROPS: readonly { readonly key: string; readonly unit: string;
 export const unitDropIds = (key: string) => ({ unit: `m218-unit-${key}`, box: `m218-box-${key}`, drop: `m218-drop-${key}-s1` });
 
 /** The demo's system and units, kept out of the building's air schematics. */
-export const UNIT_DROP_SCHEMATIC_HIDDEN: readonly string[] = [UNIT_DROP_SYSTEM, ...UNIT_DROPS.flatMap((d) => [unitDropIds(d.key).unit, unitDropIds(d.key).box])];
+export const UNIT_DROP_SCHEMATIC_HIDDEN: readonly string[] = [UNIT_DROP_SYSTEM, UNIT_DROP_CURB.id, ...UNIT_DROPS.flatMap((d) => [unitDropIds(d.key).unit, unitDropIds(d.key).box])];
 
 function boxed(familyName: string, typeName: string, size: readonly [number, number, number], connector: PartTypeDefinition["connectors"][number]): PartTypeDefinition {
   return {
@@ -63,6 +66,17 @@ const boxType = boxed("Supply plenum box", "Synthetic, top feed (M-218 demo)", [
   id: "feed", label: "Feed", domain: "duct", systemKind: "supply_air", position: [0, 0, BOX_HEIGHT_MM], direction: [0, 0, 1],
   shape: "rect", ...OPENING, flowDirection: "in", role: "load", widthAxis: [1, 0, 0],
 });
+const CURB = { length: 70 * IN, width: 46 * IN, height: 14 * IN, wall: 2 * IN } as const;
+/** A curb's four sides. The drop runs down the middle. */
+const curbType: PartTypeDefinition = {
+  familyName: "Rooftop unit curb", typeName: "14 in. (M-218 demo)", category: "generic",
+  typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase" },
+  geometry: [-1, 1].flatMap((side) => [
+    { kind: "box" as const, center: [0, side * (CURB.width - CURB.wall) / 2, CURB.height / 2] as [number, number, number], size: [CURB.length, CURB.wall, CURB.height] as [number, number, number] },
+    { kind: "box" as const, center: [side * (CURB.length - CURB.wall) / 2, 0, CURB.height / 2] as [number, number, number], size: [CURB.wall, CURB.width - 2 * CURB.wall, CURB.height] as [number, number, number] },
+  ]),
+  symbol: [{ kind: "rect", center: [0, 0], size: [CURB.length, CURB.width] }],
+};
 
 /**
  * M-218: three synthetic units on Level 1, each over a plenum box, and the
@@ -74,7 +88,8 @@ const boxType = boxed("Supply plenum box", "Synthetic, top feed (M-218 demo)", [
 export function showcaseUnitDrops(): readonly Command[] {
   const system = { id: UNIT_DROP_SYSTEM, kind: "supply_air" as const, name: "Unit drops (M-218 demo)" };
   return [
-    { type: "save_part_types", label: "Rooftop unit and plenum box (M-218 demo)", types: [{ typeId: UNIT_TYPE, definition: unitType }, { typeId: BOX_TYPE, definition: boxType }] },
+    { type: "save_part_types", label: "Rooftop unit, curb and plenum box (M-218 demo)", types: [{ typeId: UNIT_TYPE, definition: unitType }, { typeId: BOX_TYPE, definition: boxType }, { typeId: CURB_TYPE, definition: curbType }] },
+    { type: "place_part", partId: UNIT_DROP_CURB.id, typeId: CURB_TYPE, levelId: "L1", position: at(0, 0), offsetMm: Math.round(UNIT_BASE_MM - CURB.height), rotationDeg: 0, mark: UNIT_DROP_CURB.mark },
     ...UNIT_DROPS.flatMap((d): Command[] => {
       const ids = unitDropIds(d.key);
       return [
@@ -132,7 +147,7 @@ export function showcaseUnitDropSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "SHOWCASE: RECTANGULAR DROP STRAIGHT OUT OF A UNIT (PLAN AND SECTION BELOW)", bold: true }] },
         { runs: [{ text: "Three synthetic units, each over a plenum box. Every unit has a 24\" x 12\" supply opening on its underside, 24\" along the unit's length, and every box has the same opening on top. Each drop is one plumb piece routed from the unit's connector to the box's, with no elbow to say which way its width lies." }] },
         { runs: [{ text: "A plumb duct that joins no elbow and continues no run takes its width from the part openings it joins, so its section covers them: M218-A's 24\" x 12\" drop lies 24\" along the unit, M218-B's turns 30° with its unit, and M218-C's drop, sized the other way round (12\" x 24\"), lies a quarter turn from the opening's width and still covers it. Plan, 3D, sections, clash checks and exports all draw the same section." }] },
-        { runs: [{ text: "READ IT ON THE SECTION: looking north, A's drop is the full 24\" of the opening (it used to stand 12\" wide, a quarter turn off both openings), B's is seen turned 30°, and C's 12\" x 24\" drop is also 24\" wide. The plan shows the units from above; the drops are under them." }] },
+        { runs: [{ text: "READ IT ON THE SECTION: looking north, A's drop is the full 24\" of the opening (it used to stand 12\" wide, a quarter turn off both openings), B's is seen turned 30°, and C's 12\" x 24\" drop is also 24\" wide. The plan shows the units from above; the drops are under them. A stands on a curb, with its drop inside." }] },
         { runs: [{ text: "Where an elbow turns into the drop, or it continues a run, that still decides. Where the two openings disagree, the one the drop starts from decides." }] },
         { runs: [{ text: "Script: routes.along({ from: unit.connector(\"supply\"), to: box.connector(\"feed\"), points: [] }), then routes.section(ctx, drop.segment(1)).widthAxis against parts.connectorAt(ctx, unit.id, \"supply\").widthAxis. Example: unit-drop-to-fitting." }] },
         { runs: [{ text: "SYNTHETIC DEMO: NOT FOR CONSTRUCTION.", bold: true }] },

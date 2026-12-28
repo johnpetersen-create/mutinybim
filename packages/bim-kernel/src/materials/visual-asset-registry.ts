@@ -87,6 +87,9 @@ export interface VisualAssetFilter {
   readonly domain?: string;
   readonly category?: string;
   readonly catalogKind?: VisualAssetCatalogKind;
+  readonly componentType?: string;
+  /** A material id in the asset's `materialIds`. */
+  readonly materialId?: string;
   readonly tag?: string;
   readonly featured?: boolean;
   readonly query?: string;
@@ -102,12 +105,16 @@ export function listVisualAssets(
   const dom = filter.domain?.trim().toLowerCase();
   const cat = filter.category?.trim().toLowerCase();
   const kind = filter.catalogKind;
+  const component = filter.componentType?.trim().toLowerCase();
+  const material = filter.materialId?.trim();
   const tag = filter.tag?.trim().toLowerCase();
   const q = filter.query?.trim().toLowerCase();
   const featured = filter.featured;
   return all.filter((item) => {
     if (dom && (item.domain ?? "").toLowerCase() !== dom) return false;
     if (cat && (item.category ?? "").toLowerCase() !== cat) return false;
+    if (component && (item.componentType ?? "").toLowerCase() !== component) return false;
+    if (material && !item.materialIds?.includes(material)) return false;
     if (kind && (item.catalogKind ?? "item") !== kind) return false;
     if (featured !== undefined && Boolean(item.featured) !== featured) return false;
     if (tag && !(item.tags ?? []).some((t) => t.toLowerCase() === tag)) return false;
@@ -117,6 +124,7 @@ export function listVisualAssets(
         item.name,
         item.domain ?? "",
         item.category ?? "",
+        item.componentType ?? "",
         item.description ?? "",
         ...(item.tags ?? []),
       ]

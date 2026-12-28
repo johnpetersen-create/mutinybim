@@ -14,7 +14,7 @@ import type { BimElement, ElementId } from "../types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export const IFC_RELATION_ENTITIES = ["IfcRelVoidsElement", "IfcRelFillsElement", "IfcRelSpaceBoundary", "IfcRelContainedInSpatialStructure", "IfcRelAggregates", "IfcRelDefinesByType"] as const;
+export const IFC_RELATION_ENTITIES = ["IfcRelVoidsElement", "IfcRelAdheresToElement", "IfcRelFillsElement", "IfcRelSpaceBoundary", "IfcRelContainedInSpatialStructure", "IfcRelAggregates", "IfcRelDefinesByType"] as const;
 export type IfcRelationEntity = (typeof IFC_RELATION_ENTITIES)[number];
 
 /** A synthetic IFC object a relationship needs that is no model record (the `IfcOpeningElement` between a wall and its door). */

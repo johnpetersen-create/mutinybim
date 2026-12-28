@@ -210,13 +210,14 @@ export function buildDeliverableMatrix(
   const receipts = new Map<string, DeliverableReceipt>();
   for (const receipt of evidence.receipts ?? []) {
     const key = rowKey(receipt);
-    if (!requirements.has(key) || receipts.has(key)) throw new Error("Each receipt must name one declared row, with only one current receipt per row.");
+    const declared = requirements.get(key);
+    if (!declared || receipts.has(key)) throw new Error("Each receipt must name one declared row, with only one current receipt per row.");
     validateArtifact(receipt.artifact);
     named(receipt.receiptRef, "the receipt reference");
     const sheetId = receipt.sheetId;
     if (sheetId !== undefined) {
       named(sheetId, "the receipt's native sheet");
-      const expected = requirements.get(key)!.requirement;
+      const expected = declared.requirement;
       if (expected.kind !== "sheet" || (expected.sheetId !== undefined && expected.sheetId !== sheetId)) {
         throw new Error("The native issue receipt is for a different sheet or kind than this deliverable.");
       }

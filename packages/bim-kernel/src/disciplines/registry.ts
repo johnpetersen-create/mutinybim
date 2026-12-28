@@ -107,6 +107,15 @@ export function disciplineLabel(id: string, set?: PackSet): string {
   return table(set).byId.get(id)?.label ?? rawRegistryWords(id);
 }
 
+/**
+ * What people call this discipline's drawings: its label, said as drawings are
+ * ("Structure" heads the "Structural" sheets). The sheet browser and a drawing
+ * index both read it. A label that doesn't end that way is used as it is.
+ */
+export function disciplineOnDrawings(id: string, set?: PackSet): string {
+  return disciplineLabel(id, set).replace(/(ect|uct)ure$/, "$1ural");
+}
+
 /** The disciplines a stored id is part of, nearest first (`fire_alarm` → [`fire_protection`]). Empty for an unknown id. */
 export function disciplineAncestors(id: string, set?: PackSet): readonly string[] {
   return table(set).ancestors.get(id) ?? [];

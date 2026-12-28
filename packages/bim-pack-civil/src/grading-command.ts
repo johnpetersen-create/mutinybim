@@ -32,6 +32,10 @@ export const importLandXmlCommandSchema = z
 
 export type ImportLandXmlCommand = z.output<typeof importLandXmlCommandSchema>;
 
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes { [IMPORT_LANDXML_SURFACES]: ImportLandXmlCommand }
+}
+
 function executeImport(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = importLandXmlCommandSchema.safeParse(command);
   if (!parsed.success) refuse("invalid_value", "The LandXML import isn't valid. Give the LandXML text and, if you want, a role for each surface name.");
@@ -75,7 +79,7 @@ export const surfaceCutFillInput = z
 
 export type SurfaceCutFillInput = z.output<typeof surfaceCutFillInput>;
 
-const REVIEW = "A licensed civil engineer has not reviewed this volume. Don't use it for a permit or a bid until one has.";
+const REVIEW = "Preliminary volume. Not for permit or bid: check the surfaces and the overlap area first.";
 
 function roleWarning(surface: GradingSurface, treatedAs: "existing" | "proposed"): string | null {
   if (surface.role === "unassigned" || surface.role === treatedAs) return null;

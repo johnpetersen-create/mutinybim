@@ -1,6 +1,6 @@
 /**
- * The generated reference under docs/reference/ and the agent index llms.txt,
- * built from the code itself: the script kit's entries, recipes and examples,
+ * The generated reference under docs/reference/, the agent index llms.txt and
+ * the counts block in the repository README, built from the code itself: the script kit's entries, recipes and examples,
  * the kernel's edit commands, the calcs and pack reads, the add-ons in this
  * repository and the tool server's tool list. Nothing here is written by hand,
  * so a renamed function, a new calc or a new tool changes the docs in the same
@@ -8,12 +8,13 @@
  *
  * Output is deterministic: no dates, no absolute paths, stable order.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { SHOWCASE_OUTLINE } from "@permitzip/bim-first-party/seed";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { ALL_RULES, RULESETS, RULESET_PACKS, activeLintRules, inspectLintRules, lintRuleRank, type RuleConfigEntry, type RuleParamValue } from "@permitzip/bim-lint";
@@ -23,6 +24,7 @@ import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, toolFamily } from
 import { createLocalHost, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import { slug } from "./slug";
+import { countsBlock, withCounts, type ReadmeCount } from "./readme-counts";
 import { SITE_PACK } from "@permitzip/bim-pack-site";
 import { DEVELOPMENT_PACK } from "@permitzip/bim-pack-development";
 
@@ -36,14 +38,19 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
   { ns: "ctx", file: "ctx", title: "ctx: the script context", about: "What a script's `run(ctx)` gets: reading the model slice it declared, sending edits, running calcs and reads, proposals, labels and reports." },
   { ns: "units", file: "units", title: "units", about: "Typed lengths and other measures. Every length a kit function takes is a `units.*` value, never a bare number." },
   { ns: "building", file: "building", title: "building", about: "Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and spaces." },
+  { ns: "starters", file: "starters", title: "starters", about: "Building-type starters: a rule table whose every rule says its source (firm, code with a citation, or rule of thumb), the person's values over the rules, and a trace of which one set each value written." },
+  { ns: "barriers", file: "barriers", title: "barriers", about: "Water, air, vapor and thermal control on the walls, roofs and parts already in a model: which piece keeps out what, which goes over which, how each edge stops, the laps measured from the bodies, and the order they go in." },
   { ns: "routes", file: "routes", title: "routes", about: "Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends, and connecting into a run." },
   { ns: "equipment", file: "equipment", title: "equipment", about: "Placing parts (equipment, fixtures, devices) by type, and their connectors." },
   { ns: "parts", file: "parts", title: "parts", about: "Making part types: a part's bodies, connectors and parameters." },
   { ns: "PartBuilder", file: "part-builder", title: "PartBuilder", about: "The builder `parts.part()` returns: boxes, extrusions, sweeps, connectors and parameters on one part type." },
   { ns: "documents", file: "documents", title: "documents", about: "Views, sheets, schedules, tags, notes, dimensions and the rest of a drawing set. Every position on a sheet is paper millimetres from the sheet's top-left corner, x to the right and y down: a viewport's point (`documents.place`, `documents.moveViewport`, a schedule or static table included) is its centre, and a note's point (`drafting.note`, `documents.placeStandardNotes`) is its top-left corner." },
+  { ns: "charts", file: "charts", title: "charts", about: "Charts on sheets that read the model: what to plot, the marks and axes, and the numbers a chart prints. They redraw when the model changes." },
   { ns: "markups", file: "markups", title: "markups", about: "Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups." },
   { ns: "drafting", file: "drafting", title: "drafting", about: "Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA." },
+  { ns: "reinforcement", file: "reinforcement", title: "reinforcement", about: "Structural annotation text: bar callouts built from the bar name, count and spacing the drawing states. Reinforcement itself is drawn with the trade-neutral `drafting.path`, `drafting.distribute` and `drafting.modify`; nothing is sized, looked up or checked." },
   { ns: "checks", file: "checks", title: "checks", about: "Checks a script runs on its own output before a person sees it." },
+  { ns: "games", file: "games", title: "games", about: "Games and rehearsals people play while walking through the model, with NPCs, a clock and scores." },
   { ns: "workcells", file: "workcells", title: "workcells", about: "Inspect a saved slider and check its full travel against the current model." },
   { ns: "cost", file: "cost", title: "cost", about: "5D live quantity takeoffs, party-scoped pricing, contractor bid leveling, pricing integrity drift lint, budget reconciliation, and pinned FX conversion. Prices stay strictly outside the model." },
   { ns: "schedule", file: "schedule", title: "schedule", about: "4D construction stages, zero-duration milestones, FS/SS/FF/SF dependencies with lag/lead, split work segments, baseline slippage, WBS phase rollups, CPM critical path, and cascading date shifts." },
@@ -60,7 +67,9 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
   { ns: "structural", file: "structural", title: "structural", about: "Read project-level Structural Load Criteria by stable model level ID through the existing Structural pack read; these stored criteria are not applied to model loads or analysis." },
   { ns: "civil", file: "civil", title: "civil", about: "Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing." },
   { ns: "rendering", file: "rendering", title: "rendering", about: "Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries." },
+  { ns: "use", file: "use", title: "use", about: "What people can use while walking through the model, and what using it does: list it, change it on any door or part, and try it out without a viewer." },
   { ns: "sightlines", file: "sightlines", title: "sightlines", about: "Line-of-sight studies: from eye-level viewpoints, whether rooftop equipment or exhaust discharges are hidden behind parapets or screens, with eye-level views, sightline sections and a verdict table for a sheet." },
+  { ns: "effects", file: "effects", title: "effects", about: "What the model's own links turn on and off: which parts follow a breaker, a switch or a thermostat, and what changes when one is thrown." },
   { ns: "ifc", file: "ifc", title: "ifc", about: "Data an imported IFC object kept when it became a native element: every property set and quantity set its file gave, with lists, ranges, enumerations and tables as the file wrote them, and whether its quantities still describe the element." },
   { ns: "branches", file: "branches", title: "branches", about: "Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept)." },
   { ns: "pullRequests", file: "pull-requests", title: "pullRequests", about: "Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge." },
@@ -317,6 +326,8 @@ function addOnSection(p: Pack): string[] {
   ];
 }
 
+const OTHER_DOCUMENTED_ADDONS = [SITE_PACK, DEVELOPMENT_PACK];
+
 function addOnsPage(): string {
   return page(
     "Add-ons",
@@ -329,7 +340,7 @@ function addOnsPage(): string {
       ...FIRST_PARTY_ADDONS.flatMap((p) => addOnSection(p).map((l) => l.replace(/^## /, "### "))),
       "## Other add-ons",
       "",
-      ...[SITE_PACK, DEVELOPMENT_PACK].flatMap((p) => addOnSection(p).map((l) => l.replace(/^## /, "### "))),
+      ...OTHER_DOCUMENTED_ADDONS.flatMap((p) => addOnSection(p).map((l) => l.replace(/^## /, "### "))),
     ],
   );
 }
@@ -460,6 +471,7 @@ function llmsTxt(): string {
     "",
     "- [Architecture](docs/ARCHITECTURE.md): kernel, add-ons, sync and the model server",
     "- [Add-on contract](docs/ADD-ON-CONTRACT.md): the extension points an add-on plugs into",
+    "- [Compatibility](docs/COMPATIBILITY.md): what is public in the script kit and the sync protocol, and how a change to it is announced",
     "- [Your first add-on](docs/YOUR-FIRST-ADD-ON.md): a tutorial",
     "- [Scripting coverage](docs/SCRIPTING-COVERAGE.md): what scripts can do of each add-on, and what is missing",
     "- [Contributing](CONTRIBUTING.md): sign-off, setup, tests and the bedrock rule",
@@ -468,6 +480,28 @@ function llmsTxt(): string {
 }
 
 /** Every generated file, by repository-relative path. */
+/** Workspace packages under packages/: each folder with a package.json. */
+function packageCount(): number {
+  const dir = join(REPO_ROOT, "packages");
+  return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(dir, d.name, "package.json"))).length;
+}
+
+/** The README's counts, read from the code. Each links to the page that lists what it counts. */
+export function readmeCounts(): readonly ReadmeCount[] {
+  return [
+    { what: "Example scripts", count: KIT_EXAMPLES.length, link: `${REFERENCE_DIR}/examples.md` },
+    { what: "Script kit functions", count: KIT_ENTRIES.length, link: `${REFERENCE_DIR}/README.md` },
+    { what: "Add-ons", count: FIRST_PARTY_ADDONS.length + OTHER_DOCUMENTED_ADDONS.length, link: `${REFERENCE_DIR}/add-ons.md` },
+    { what: "Showcase sheets", count: SHOWCASE_OUTLINE.sheets.length, link: "#run-it-on-your-computer" },
+    { what: "Packages", count: packageCount(), link: "docs/REPOSITORY-MAP.md" },
+  ];
+}
+
+/** The repository README with its counts block filled in; the rest of it is written by hand. */
+function readme(): string {
+  return withCounts(readFileSync(join(REPO_ROOT, "README.md"), "utf8"), countsBlock(readmeCounts()));
+}
+
 export async function docFiles(): Promise<Files> {
   installFirstPartyAddOns();
   const tools = await listAllTools();
@@ -483,6 +517,7 @@ export async function docFiles(): Promise<Files> {
   files.set(`${REFERENCE_DIR}/check-rules.md`, checkRulesPage());
   files.set(`${REFERENCE_DIR}/mcp-tools.md`, toolsPage(tools));
   files.set("llms.txt", llmsTxt());
+  files.set("README.md", readme());
   return files;
 }
 

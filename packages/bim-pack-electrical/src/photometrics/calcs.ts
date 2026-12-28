@@ -8,6 +8,7 @@ import {
 } from "./calc";
 import {
   evaluateExteriorSitePhotometrics,
+  spillFcText,
   type ExteriorSitePhotometricsResult,
 } from "./exterior";
 import { DEFAULT_BATTERY_90MIN_DERATE } from "./parameters";
@@ -349,7 +350,7 @@ const CITE_IES_RP8_RP20: Citation = {
   code: "IES RP-8 / RP-20 & IES/IDA MLO",
   edition: "2022",
   clause: "Parking Facility Illuminance & LZ-2/LZ-3 Property-Line Trespass",
-  text: "IES RP-8 / RP-20 (parking illuminance & uniformity) & IES/IDA Model Lighting Ordinance (property-line spill ≤ 0.5 fc) — needs licensed electrical/civil review",
+  text: "IES RP-8 / RP-20 (parking illuminance & uniformity) & IES/IDA Model Lighting Ordinance (property-line spill ≤ 0.5 fc); check the adopted ordinance",
 };
 
 const exteriorCustomZoneSchema = z
@@ -434,13 +435,13 @@ export const photometricsSiteCalc = defineCalc({
     } else if (!detail.passSpillLight) {
       issues.push({
         severity: "error",
-        message: `Property-line spill light exceeds ${detail.maxPropertyLineFc} fc limit at ${detail.spillViolations} point(s) (max ${detail.maxSpillFc} fc).`,
+        message: `Property-line spill light exceeds ${detail.maxPropertyLineFc} fc limit at ${detail.spillViolations} point(s) (max ${spillFcText(detail.maxSpillFc, detail.maxPropertyLineFc)} fc).`,
         cite: [CITE_IES_RP8_RP20],
       });
     }
     issues.push({
       severity: "info",
-      message: "Needs licensed review: exterior parking illuminance, BUG ratings, and municipal light-trespass limits must be verified by a licensed electrical/civil engineer.",
+      message: "Preliminary: check parking illuminance, BUG ratings and light-trespass limits against the local ordinance.",
       cite: [CITE_IES_RP8_RP20],
     });
 
@@ -457,7 +458,7 @@ export const photometricsSiteCalc = defineCalc({
       })),
       {
         label: "Property-line spill light check",
-        detail: detail.propertyLinePoints.length === 0 ? "NOT CHECKED. No perimeter points." : `${detail.propertyLinePoints.length} perimeter points (@ ${detail.propertyLineSpacingFt} ft): max ${detail.maxSpillFc} fc, avg ${detail.avgSpillFc} fc (limit ≤ ${detail.maxPropertyLineFc} fc) — ${detail.passSpillLight ? "PASS" : `FAIL (${detail.spillViolations} violations)`}.`,
+        detail: detail.propertyLinePoints.length === 0 ? "NOT CHECKED. No perimeter points." : `${detail.propertyLinePoints.length} perimeter points (@ ${detail.propertyLineSpacingFt} ft): max ${spillFcText(detail.maxSpillFc, detail.maxPropertyLineFc)} fc, avg ${detail.avgSpillFc} fc (limit ≤ ${detail.maxPropertyLineFc} fc) — ${detail.passSpillLight ? "PASS" : `FAIL (${detail.spillViolations} violations)`}.`,
         cite: [CITE_IES_RP8_RP20],
       },
     ];
@@ -468,7 +469,7 @@ export const photometricsSiteCalc = defineCalc({
       { key: "overall_max_fc", label: "Exterior maximum illuminance", value: round(detail.overallMaxFc, 2), unit: "fc", cite: [CITE_IES_RP8_RP20] },
       { key: "max_min_ratio", label: "Max:Min uniformity ratio", value: round(detail.overallMaxMinRatio, 1), unit: "ratio", cite: [CITE_IES_RP8_RP20] },
       { key: "avg_min_ratio", label: "Avg:Min uniformity ratio", value: round(detail.overallAvgMinRatio, 1), unit: "ratio", cite: [CITE_IES_RP8_RP20] },
-      { key: "max_property_line_fc", label: "Max property-line spill light", value: round(detail.maxSpillFc, 2), unit: "fc", cite: [CITE_IES_RP8_RP20] },
+      { key: "max_property_line_fc", label: "Max property-line spill light", value: Number(spillFcText(detail.maxSpillFc, detail.maxPropertyLineFc)), unit: "fc", cite: [CITE_IES_RP8_RP20] },
       { key: "spill_violations", label: "Property-line spill violations", value: detail.spillViolations, unit: "ea", cite: [CITE_IES_RP8_RP20] },
       { key: "exterior_luminaires", label: "Exterior luminaires", value: detail.totalExteriorLuminaires, unit: "ea", cite: [CITE_IES_LM63] },
       { key: "exterior_watts", label: "Total exterior lighting load", value: round(detail.totalExteriorWatts, 1), unit: "W", cite: [CITE_IES_LM63] },

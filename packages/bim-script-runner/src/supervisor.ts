@@ -9,12 +9,12 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { join } from "node:path";
-import { SCRIPT_CHILD_FILE, childEnv, childNodeArgs, clampLimits, clipRunMessage, exitWords, type ChildLine, type ScriptRunnerLimits, type ScriptRunnerRequestFile } from "./protocol";
+import { SCRIPT_CHILD_FILE, childEnv, childNodeArgs, clampLimits, clipRunMessage, exitWords, isChildLine, type ScriptRunnerLimits, type ScriptRunnerRequestFile } from "./protocol";
 
 export type SupervisedResult =
   | { readonly ok: true; readonly output: unknown; readonly manifest: unknown; readonly bytes: number; readonly ms: number }
   | { readonly ok: false; readonly manifest?: unknown; readonly code: "cap_memory" | "cap_time" | "cap_output" | "script_error" | "runner_error"; readonly message: string; readonly ms: number }
-  | { readonly ok: false; readonly code: "step_refused"; readonly message: string; readonly ms: number; readonly kernel_code: string; readonly element_ids: readonly string[]; readonly repair?: Extract<ChildLine, { ok: false }>["repair"] };
+  | { readonly ok: false; readonly code: "step_refused"; readonly message: string; readonly ms: number; readonly kernel_code: string; readonly element_ids: readonly string[]; readonly repair?: unknown };
 
 export interface SuperviseOptions {
   readonly nodePath: string;
@@ -48,8 +48,8 @@ export function prepareRun(options: SuperviseOptions, discovery = false) {
   for (const pipe of child.stdio) if (pipe instanceof Socket) pipe.unref();
   let request: ScriptRunnerRequestFile["run"] | undefined;
   let send: (() => void) | undefined;
+  let settled = false;
   const result = new Promise<SupervisedResult>((resolve) => {
-    let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stderr = "";
     let pending = "";
@@ -64,11 +64,15 @@ export function prepareRun(options: SuperviseOptions, discovery = false) {
       resolve(result);
     };
     const onLine = (line: string) => {
-      let msg: ChildLine;
+      let msg: unknown;
       try {
-        msg = JSON.parse(line) as ChildLine;
+        msg = JSON.parse(line);
       } catch (err) {
         console.error("[script-runner] the child printed a line that isn't JSON", { err, head: line.slice(0, 120) });
+        return done({ ok: false, code: "runner_error", message: "the script process printed something that isn't a result", ms: ms() });
+      }
+      if (!isChildLine(msg)) {
+        console.error("[script-runner] the child printed JSON that isn't one of its lines", { head: line.slice(0, 120) });
         return done({ ok: false, code: "runner_error", message: "the script process printed something that isn't a result", ms: ms() });
       }
       if ("ready" in msg) {
@@ -124,6 +128,9 @@ export function prepareRun(options: SuperviseOptions, discovery = false) {
     });
   });
   return {
+    alive(): boolean {
+      return !settled && !child.killed && child.exitCode === null && child.signalCode === null;
+    },
     run(job: ScriptRunnerRequestFile["run"]) {
       if (request) throw new Error("This script process already has a request.");
       started = performance.now();

@@ -1,19 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
-import { roomCoverage } from "./room-coverage.mjs";
+// Moved to packages/bim-formal/geometry/check.mjs. This shim keeps the old path working.
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [path, ...extra] = process.argv.slice(2);
-if (!path || extra.length) {
-  console.error("Usage: node tools/formal-verification/geometry/check.mjs <plan.json>");
-  process.exitCode = 2;
-} else {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > 256 * 1024) throw new Error("Choose a JSON file no larger than 256 KiB.");
-    const result = roomCoverage(JSON.parse(await readFile(path, "utf8")));
-    console.log(JSON.stringify(result, null, 2));
-    if (result.status !== "checked") process.exitCode = 2;
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 2;
-  }
-}
+const target = new URL("../../../packages/bim-formal/geometry/check.mjs", import.meta.url);
+// Run as a command: let the moved file see itself as the entry point.
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) process.argv[1] = fileURLToPath(target);
+await import(target.href);

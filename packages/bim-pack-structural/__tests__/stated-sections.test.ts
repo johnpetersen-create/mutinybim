@@ -133,7 +133,7 @@ describe("a member with a section of its own", () => {
     expect(beamSectionUnresolved(m.head, damaged)?.rule).toBe("struct.beam_section_unresolved");
     expect(STEEL_BEAM_BODY.solids(damaged, { elements: m.head.elements, floorMm: 0 })).toEqual([]);
     const ctx = { elements: m.head.elements, scale: 48, levelId: "L2", detail: "fine", drawing: "sheet", lookingUp: false, discipline: "structure", connectedTo: () => null } as const;
-    expect(JSON.stringify(STEEL_BEAM_PLAN_GRAPHICS.planGraphics(b, ctx))).toContain("DW13×58");
+    expect(JSON.stringify(STEEL_BEAM_PLAN_GRAPHICS.planKey?.(b, ctx))).toContain("DW13X58");
     // The column's cut in plan is the I, 330.2 mm across its depth.
     expect(JSON.stringify(STEEL_COLUMN_PLAN_GRAPHICS.planGraphics(c, { ...ctx, levelId: "L1" }))).toContain("165.1");
   });

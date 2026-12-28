@@ -1,4 +1,5 @@
-import { ForkHistoryError, deltaDigest, quantityDeltaFromReads, readForQuantityDelta, type BranchRef, type EndReader } from "@permitzip/bim-kernel";
+import { ForkHistoryError, deltaDigest, quantityDeltaFromReads, readForQuantityDelta, type BranchRef, type EndReader, type ModelState } from "@permitzip/bim-kernel";
+import { withModelStatePacks, type ModelPackState } from "@permitzip/bim-kernel/packs";
 import { idsChangedBetween, idsChangedMainVsBranch, type HistoryReader } from "../branches/history";
 import { QUANTITY_DELTA_MAX_CHANGED, QUANTITY_DELTA_WORDS, quantityDeltaRequestSchema, type QuantityDeltaServerMessage } from "./messages";
 
@@ -10,8 +11,14 @@ export interface QuantityDeltaDeps {
   readonly main?: HistoryReader;
   /** On a branch: its record. */
   readonly branch?: Pick<BranchRef, "baseRevision"> | null;
-  /** What a host holds in this model's head, when the server has it in memory. */
-  readonly hostedNow?: (hostId: string) => readonly string[];
+  /** This model's head elements, when the server has them in memory. Without them, elements that only read a changed one (a type's instances) are missed. */
+  readonly headNow?: ModelState["elements"];
+  /**
+   * The model this session is on (its id, settings and records): its add-ons'
+   * measure rules and classes measure the delta. Without it only the built-in
+   * rules do, and an add-on's elements are measured as a plain kind or missed.
+   */
+  readonly model?: ModelPackState;
 }
 
 /** Answers one `quantity_delta` message, or null when `raw` isn't one. */
@@ -45,9 +52,11 @@ export async function answerQuantityDelta(raw: unknown, deps: QuantityDeltaDeps)
       read = (end, ids) => (end === "from" ? main.elementsAt(fromRevision, ids) : deps.history.elementsAt(toRevision, ids));
     }
     if (changed.length > QUANTITY_DELTA_MAX_CHANGED) return refuse(QUANTITY_DELTA_WORDS.tooMany(changed.length));
-    // Main vs a branch: an element either end holds unchanged on both sides is in the branch head, which `hostedNow` reads.
-    const reads = await readForQuantityDelta(changed, read, { hostedNow: deps.hostedNow, laterChanged });
-    const deltas = quantityDeltaFromReads(reads, changed, { system: msg.system, all: msg.all });
+    // Main vs a branch: an element either end holds unchanged on both sides is in the branch head (`headNow`).
+    const reads = await readForQuantityDelta(changed, read, { headNow: deps.headNow, laterChanged });
+    const measure = () => quantityDeltaFromReads(reads, changed, { system: msg.system, all: msg.all });
+    // The pack scope is synchronous: entered here, after the last await.
+    const deltas = deps.model ? withModelStatePacks(deps.model, measure) : measure();
     return { type: "quantity_delta_result", requestId, fromRevision, fromMain, toRevision, changedCount: changed.length, deltas, digest: deltaDigest(deltas) };
   } catch (err) {
     if (err instanceof ForkHistoryError) return refuse(err.message);

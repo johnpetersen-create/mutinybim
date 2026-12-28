@@ -5,6 +5,8 @@ export * from "./types";
 export * from "./units";
 export * from "./density";
 export * from "./loads/required-fixtures";
+export * from "./part-inventory";
+export { fixtureSymbolsFromLinework, type FixtureSymbol } from "./fixture-symbols";
 export * from "./registry";
 export * from "./packs/nec/pack";
 export * from "./packs/structural/editions";
@@ -30,6 +32,7 @@ export * from "./packs/code-library/gas-table";
 export * from "./packs/code-library/proposal";
 export * from "./loads/source-load";
 export * from "./loads/drain-fall";
+export * from "./loads/combustion-connectors";
 export { VFGC_2021_GAS_TABLES, VFGC_2021_TABLE_INDEX } from "./packs/code-library/vfgc-2021-snapshot";
 const BUILTIN_CALCS: readonly RegisteredCalc[] = [];
 

@@ -242,7 +242,7 @@ describe("auto-tag members by mark (#1238)", () => {
     expect(plan.skipped.find((s) => s.elementId === "bare")).toEqual({ elementId: "bare", reason: "has no mark to print; give it one (values.mark) or tag it with a style that prints another field", code: "no_mark" });
   });
 
-  it("tags a wall, a footing component and a slab by mark; a slab tag sits inside it", () => {
+  it("tags a wall by its mark, a footing by its size and a slab by its note; a slab tag sits inside it", () => {
     const seed: ModelState = { modelId: "auto-tag-walls", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     const m = run(seed, [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
@@ -253,7 +253,7 @@ describe("auto-tag members by mark (#1238)", () => {
     ]);
     const plan = planAutoTags(m, "plan", { categories: ["wall", "footing", "slab"], idPrefix: "t" });
     expect(plan.skipped).toEqual([]);
-    expect(Object.fromEntries(plan.items.map((i) => [i.elementId, i.text]))).toEqual({ "sw-1": "SW-1", "ftg-1": "F1", sog: "SOG-1" });
+    expect(Object.fromEntries(plan.items.map((i) => [i.elementId, i.text]))).toEqual({ "sw-1": "SW-1", "ftg-1": "F5.0", sog: expect.stringContaining('6" CONC SLAB') });
     const wall = plan.items.find((i) => i.elementId === "sw-1")!;
     expect(Math.round(along(wall.at, pt(0, 0), pt(40, 0)).t * 100) / 100).toBe(0.5);
     const slab = plan.items.find((i) => i.elementId === "sog")!;

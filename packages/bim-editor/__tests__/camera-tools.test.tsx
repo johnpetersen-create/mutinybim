@@ -162,3 +162,8 @@ it('does not leak W or Escape from buttons inside the idle Camera tools card to 
     window.removeEventListener('keydown', onWindowKey)
   }
 })
+
+it('says a flyover or a route has nothing to follow instead of handing the camera an empty pose', () => {
+  expect(() => flightPose([], 0)).toThrow('This flyover has no waypoints.')
+  expect(() => pointAlong({ points: [], stations: [0], length: 0 }, 0)).toThrow('This camera path has no points to follow.')
+})

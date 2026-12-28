@@ -64,29 +64,46 @@ const styleFromPreset = (m: ModelState, presetId: string, styleId: string, extra
   inPack(() => {
     const preset = tagStylePreset(presetId);
     if (!preset) throw new Error(`no preset ${presetId}`);
-    const create = createTagStyleFromPreset(preset, styleId, []);
+    const create = createTagStyleFromPreset(preset, styleId, organizationOf(m).tagStyles.map((t) => t.entry.name));
     return exec(m, { ...create, ...extra } as Command);
   });
 const tag = (elementId: string, styleId?: string): TagSpec => ({ elementId, template: "auto", leader: false, ...(styleId ? { styleId } : {}) });
 
 describe("structural tag styles: kinds", () => {
-  it("beams, columns and footings are tag style kinds; a deck slab is not", () => {
-    expect(TAG_STYLE_CATEGORIES).toEqual(expect.arrayContaining(["beam", "column", "footing"]));
+  it("beams, columns, footings and slabs are tag style kinds", () => {
+    expect(TAG_STYLE_CATEGORIES).toEqual(expect.arrayContaining(["beam", "column", "footing", "slab"]));
     const m = frame();
     inPack(() => {
       expect(tagStyleCategoryOf(m, el(m, "B1"))).toBe("beam");
       expect(tagStyleCategoryOf(m, el(m, "C1A"))).toBe("column");
       expect(tagStyleCategoryOf(m, el(m, "F1A"))).toBe("footing");
-      expect(tagStyleCategoryOf(m, el(m, "DECK-1"))).toBeNull();
+      expect(tagStyleCategoryOf(m, el(m, "DECK-1"))).toBe("slab");
     });
   });
 
-  it("a model with no structural style draws a beam tag exactly as before: its mark", () => {
+  it("a model that stored no structural style still draws beam, column and foundation tags in the structural defaults", () => {
     const m = frame();
     inPack(() => {
-      expect(defaultTagStyleFor(m, el(m, "B1"))).toBeNull();
-      expect(tagLines(m, tag("B1"))).toEqual(["B1"]);
-      expect(tagLines(m, tag("C1A"))).toEqual(["C1A"]);
+      expect(defaultTagStyleFor(m, el(m, "B1"))).toBe("tst-pack-structural-beam-size-camber");
+      expect(defaultTagStyleFor(m, el(m, "C1A"))).toBe("tst-pack-structural-column-section");
+      expect(tagLines(m, tag("B1"))).toEqual(["W16X26"]);
+      expect(tagLines(m, tag("C1A"))).toEqual(["C1A", "W8X31"]);
+    });
+  });
+
+  it("a member with no mark prints the rest of its style, never a question mark", () => {
+    const m = withValues(frame(), "C1A", { mark: "" });
+    inPack(() => expect(tagLines(m, tag("C1A"))).toEqual(["W8X31"]));
+  });
+
+  it("a style the model makes the default for a kind keeps that kind", () => {
+    const m = styleFromPreset(frame(), "structural.beam_size_camber", "ts-mine", { defaultFor: ["beam"], lines: ["{struct.section} MINE"] });
+    inPack(() => {
+      expect(defaultTagStyleFor(m, el(m, "B1"))).toBe("ts-mine");
+      expect(tagLines(m, tag("B1"))).toEqual(["W16X26 MINE"]);
+      // The built-in column and foundation defaults are untouched.
+      expect(defaultTagStyleFor(m, el(m, "C1A"))).toBe("tst-pack-structural-column-section");
+      expect(organizationOf(m).tagStyleById.get("tst-pack-structural-beam-size-camber")?.entry.defaultFor).toEqual([]);
     });
   });
 });
@@ -153,13 +170,17 @@ describe("structural tag styles: fields", () => {
 describe("structural tag styles: presets and conditional lines", () => {
   const BEAM_PRESET = "structural.beam_size_camber";
 
-  it("the packs offer structural presets, none of them a default", () => {
+  it("the packs offer structural presets; beam, column and foundation type marks are the defaults", () => {
     inPack(() => {
-      for (const id of [BEAM_PRESET, "structural.column_section", "structural.footing_mark"]) expect(tagStylePreset(id)?.trade).toBe("structural");
+      for (const id of [BEAM_PRESET, "structural.column_section", "structural.footing_mark", "structural.foundation_type_mark"]) expect(tagStylePreset(id)?.trade).toBe("structural");
+      expect(tagStylePreset("structural.footing_mark")?.defaultFor).toBeUndefined();
+      expect(tagStylePreset("structural.foundation_type_mark")?.defaultFor).toEqual(["footing"]);
     });
+    // Starting from a preset that is already a built-in default makes the model's own copy, numbered, and not a default itself.
     const m = styleFromPreset(frame(), BEAM_PRESET, "ts-beam");
+    expect(organizationOf(m).tagStyleById.get("ts-beam")?.entry.name).toBe("Beam size and camber 2");
     expect(organizationOf(m).tagStyleById.get("ts-beam")?.entry.defaultFor).toEqual([]);
-    inPack(() => expect(defaultTagStyleFor(m, el(m, "B1"))).toBeNull());
+    inPack(() => expect(defaultTagStyleFor(m, el(m, "B1"))).toBe("tst-pack-structural-beam-size-camber"));
   });
 
   it("a beam with no camber prints its section alone, with no gap and no dash", () => {
@@ -191,7 +212,7 @@ describe("structural tag styles: presets and conditional lines", () => {
     inPack(() => {
       expect(defaultTagStyleFor(m, el(m, "B1"))).toBe("ts-beam");
       expect(tagLines(m, tag("B1"))).toEqual(["W16X26"]);
-      expect(tagLines(m, tag("C1A"))).toEqual(["C1A"]);
+      expect(tagLines(m, tag("C1A"))).toEqual(["C1A", "W8X31"]);
     });
   });
 

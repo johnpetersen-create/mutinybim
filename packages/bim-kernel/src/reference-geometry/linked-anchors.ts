@@ -3,6 +3,7 @@ import { elementsOfKind } from "../store";
 import type { SheetReference } from "../drawing/sheet";
 import { buildLinkedReferenceIndex, linkedElementKey, parseLinkedElementKey, type LinkedReferenceIndex, type LinkedReferenceModel, type ReferenceItem, type ReferenceLine } from "./index-geometry";
 import { linkedReferenceRulesOf } from "./linked-reference-point";
+import { linkedIfcKind } from "../surfaces/linked-models";
 
 /**
  * Dimensions that follow a linked model's element. A dimension point stores
@@ -182,7 +183,8 @@ export function linkedAnchorItem(key: string): { readonly kind: "item"; readonly
 /**
  * Where an anchor on a linked element lands in a section, in the section's
  * frame (along the cut, height): a face or centre line where it crosses the
- * cut line, a point projected onto it; the height stays the stored one.
+ * cut line, a point projected onto it; the height stays the stored one. `cut`
+ * runs from the drawing's left to its right (`seenCut`).
  */
 export function linkedAnchorInSection(item: ReferenceItem, anchor: string, cut: { readonly start: Vec2; readonly end: Vec2 }, stored: Vec2): Vec2 {
   const dx = cut.end.x - cut.start.x;
@@ -203,6 +205,28 @@ export function linkedAnchorInSection(item: ReferenceItem, anchor: string, cut: 
   }
   const p = linkedAnchorPoint(item, anchor, { x: cut.start.x + (dx / len) * stored.x, y: cut.start.y + (dy / len) * stored.x });
   return { x: along(p), y: stored.y };
+}
+
+/** A linked floor or ceiling whose box is deeper than this may slope or step, so its box doesn't say how high it is at one point. */
+const LINKED_FLAT_MAX_MM = 600;
+/** Linked things that slope, step or hang from their top: the lowest point of their box isn't the height a person points at. */
+const NO_ONE_HEIGHT = /^IFC(ROOF|STAIR|RAMP|RAILING|BEAM|MEMBER|PLATE|.*FITTING$)/;
+
+/**
+ * The height (host mm) a linked element is at, or null when its box can't say.
+ * A linked element is known by its lowest and highest point, already moved,
+ * turned and scaled into the host: a floor is at its top, a level run
+ * at its centre line, and a wall, column, ceiling or unit at its underside.
+ */
+export function linkedHeightMm(item: ReferenceItem): number | null {
+  const deep = item.maxZ - item.minZ;
+  const kind = item.kind && item.kind !== "other" && item.kind !== "mep" ? item.kind : linkedIfcKind(item.ifcClass);
+  if (kind === "roof" || kind === "stair" || kind === "beam" || NO_ONE_HEIGHT.test(item.ifcClass)) return null;
+  if (kind === "slab") return deep > LINKED_FLAT_MAX_MM ? null : item.maxZ;
+  if (kind === "covering") return deep > LINKED_FLAT_MAX_MM ? null : item.minZ;
+  // Deeper than it is wide, a run may be sloping, and its box doesn't say which end is up.
+  if (item.ifcClass.endsWith("SEGMENT")) return item.line && deep <= item.line.widthMm + 1 ? (item.minZ + item.maxZ) / 2 : null;
+  return item.minZ;
 }
 
 /** The words a dimension shows when a linked element it follows has gone. */

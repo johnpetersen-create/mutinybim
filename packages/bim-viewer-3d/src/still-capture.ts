@@ -251,9 +251,10 @@ async function encodeRasterCanvas(
   const mimeType = mimeTypeForFormat(format);
   const encoderQuality = format === "png" ? undefined : quality;
 
-  if (typeof canvas.toBlob === "function") {
+  const { toBlob } = canvas;
+  if (typeof toBlob === "function") {
     const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob!((result) => resolve(result), mimeType, encoderQuality);
+      toBlob.call(canvas, (result) => resolve(result), mimeType, encoderQuality);
     });
     if (blob) {
       const dataUrl =
@@ -328,13 +329,14 @@ export async function captureViewerStill(
   const requestedWidth = spec.width ?? DEFAULT_WIDTH;
   const requestedHeight = spec.height ?? DEFAULT_HEIGHT;
   const format: StillRenderFormat = spec.format ?? DEFAULT_FORMAT;
+  const { samples, quality: askedQuality } = spec;
   const totalSamples = Math.max(
     1,
     Math.min(
       256,
       Math.round(
-        Number.isFinite(spec.samples) && (spec.samples ?? 0) > 0
-          ? spec.samples!
+        samples !== undefined && Number.isFinite(samples) && samples > 0
+          ? samples
           : DEFAULT_SAMPLES,
       ),
     ),
@@ -342,7 +344,7 @@ export async function captureViewerStill(
   const backendId: StillRenderBackendId = spec.backendId ?? DEFAULT_BACKEND_ID;
   const quality = Math.max(
     0.1,
-    Math.min(1.0, Number.isFinite(spec.quality) ? spec.quality! : DEFAULT_QUALITY),
+    Math.min(1.0, askedQuality !== undefined && Number.isFinite(askedQuality) ? askedQuality : DEFAULT_QUALITY),
   );
 
   const maxTextureSize =

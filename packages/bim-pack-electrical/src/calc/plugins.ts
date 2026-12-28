@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isNecEdition, necCite, type NecEdition, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type ConductorSize, CONDUIT_TABLE9_RACEWAY, defineCalc, type CalcContext, type CalcIssue, type CalcValue, q, round } from "@permitzip/bim-calc";
+import { boxFillInput, boxFillOutput } from "./box-fill";
 import { demandInput, demandLoad } from "./demand";
 import { conductorAmpacity, conduitFill, conduitLabel, effectiveImpedance, equipmentGround, voltageDrop } from "./nec";
 import { motorCircuit, motorCircuitInput } from "./motor";
@@ -223,6 +224,31 @@ export const conduitFillCalc = defineCalc({
   },
 });
 
+export const boxFillCalc = defineCalc({
+  id: "nec.box_fill",
+  version: "1.1.0",
+  domain: "electrical",
+  title: "Box fill (NEC 314.16)",
+  summary:
+    "The volume that the conductors, internal clamps, luminaire studs and hickeys, devices, equipment grounds and (from 2023) terminal blocks in one outlet, device or junction box need (314.16(B)), against the box volume you give. Each device goes by the largest conductor connected to it, clamps and fittings by the largest in the box. Anything not stated leaves the result unverified. Covers 18 to 6 AWG. Leaves out conduit bodies, pull boxes under 314.28, box depth under 314.24 and the canopy exception, and doesn't choose a box.",
+  codeFamily: "nec",
+  needsModel: false,
+  input: boxFillInput,
+  example: {
+    box: "Office receptacle",
+    box_volume_in3: 21,
+    volume_source: "marked on the box",
+    conductors: [{ size: "12", count: 4 }],
+    devices: [{ label: "Duplex receptacle", largest_conductor: "12", gangs: 1 }],
+    internal_clamps: 1,
+    luminaire_studs: 0,
+    luminaire_hickeys: 0,
+    equipment_grounds: [{ size: "12", count: 2 }],
+    terminal_blocks: [],
+  },
+  run: (input, ctx) => boxFillOutput(nec(ctx), input),
+});
+
 export const motorCircuitCalc = defineCalc({
   id: "nec.motor_circuit",
   version: "1.0.0",
@@ -279,7 +305,7 @@ export const faultCurrentCalc = defineCalc({
   run: (input) => faultCurrent(input),
 });
 
-export const ELECTRICAL_CALCS = [sizeCircuitCalc, demandLoadCalc, conductorAmpacityCalc, voltageDropCalc, egcCalc, conduitFillCalc, motorCircuitCalc, serviceSizeCalc, ...PHOTOMETRIC_CALCS] as const;
+export const ELECTRICAL_CALCS = [sizeCircuitCalc, demandLoadCalc, conductorAmpacityCalc, voltageDropCalc, egcCalc, conduitFillCalc, boxFillCalc, motorCircuitCalc, serviceSizeCalc, ...PHOTOMETRIC_CALCS] as const;
 
 /** Calcs that run only where the preview flag is on (bim_run_calc reads it). */
 export const PREVIEW_ELECTRICAL_CALCS = [faultCurrentCalc] as const;

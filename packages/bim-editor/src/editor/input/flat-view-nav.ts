@@ -28,6 +28,7 @@
 import { PanButtonGuard, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
 import { wheelMagnification, wheelTravelPx, wheelSource, WheelSourceTracker, type WheelLike, type WheelSource } from '@permitzip/bim-viewer-3d/wheel-zoom'
 import { GestureArbiter, type PointerCamera } from './gesture-arbiter'
+import { typingInField } from './typing-in-field'
 
 /** + and − zoom by this much, about the middle of the view. */
 export const KEY_ZOOM_STEP = 1.25
@@ -77,10 +78,6 @@ export function wheelIntent(e: WheelLike, source: WheelSource = wheelSource(e)):
 
 /** Fired (bubbling) from a flat view the first time it sees a trackpad swipe or pinch, for the one-time hint. */
 export const TRACKPAD_GESTURE_EVENT = 'mutinybim:trackpad-gesture'
-
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-}
 
 /** Safari's trackpad pinch: non-standard gesture events with a running `scale`. */
 interface GestureLike extends Event {

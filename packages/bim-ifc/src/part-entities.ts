@@ -56,6 +56,7 @@ const FIXTURES: ReadonlyMap<string, PartEntity> = new Map(
     // A hose bibb is a faucet (`IfcValve` `FAUCET`), but a valve comes back as a pipe accessory: kept a fixture (?).
     HB: row("IfcSanitaryTerminal"),
     // A floor drain has its trap below it; a floor sink and a trench drain discharge to a separate one (?).
+    SHW: row("IfcSanitaryTerminal", "SHOWER"),
     FD: row("IfcWasteTerminal", "FLOORTRAP"),
     FS: row("IfcWasteTerminal", "FLOORWASTE"),
     TD: row("IfcWasteTerminal", "FLOORWASTE"),

@@ -22,6 +22,9 @@ export interface DrawnScene {
  * adding, editing, or erasing non-printing review markups preserves the exact
  * `SheetScene` object reference (zero base-sheet rebuild, zero SVG re-parse,
  * zero `PrintedPdfLayer` re-render).
+ *
+ * `shapes` says which imported shapes are loaded: they can arrive after the
+ * drawing is open, with no change to the model, and it is then drawn again.
  */
 export function useDrawnScene(
   model: ModelState,
@@ -29,14 +32,16 @@ export function useDrawnScene(
   title: SheetTitle,
   backgrounds: ViewBackgrounds | undefined,
   categories?: CategoryRegistry,
-  opts?: { readonly includeMarkups?: boolean; readonly includeResolvedMarkups?: boolean },
+  opts?: { readonly includeMarkups?: boolean; readonly includeResolvedMarkups?: boolean; readonly shapes?: string },
 ): DrawnScene {
   const kind = target.kind
   const id = target.kind === 'sheet' ? target.sheetId : target.viewId
   const includeMarkups = opts?.includeMarkups ?? true
   const includeResolvedMarkups = opts?.includeResolvedMarkups ?? false
+  const shapes = opts?.shapes
   const prevRef = useRef<DrawnScene | null>(null)
   return useMemo(() => {
+    void shapes // Not read here: the kernel finds the loaded shapes itself. It only says when to draw again.
     const draw = (): DrawnScene => {
       if (kind === 'sheet') {
         if (!includeMarkups) {
@@ -74,5 +79,5 @@ export function useDrawnScene(
       prevRef.current = next
       return next
     }
-  }, [model, kind, id, title, backgrounds, categories, includeMarkups, includeResolvedMarkups])
+  }, [model, shapes, kind, id, title, backgrounds, categories, includeMarkups, includeResolvedMarkups])
 }

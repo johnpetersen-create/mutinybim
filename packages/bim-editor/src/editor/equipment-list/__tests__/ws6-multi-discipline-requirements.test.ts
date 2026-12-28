@@ -19,11 +19,14 @@ import {
   type PartInstance,
   type Revision,
 } from '@permitzip/bim-kernel'
+import { builtinEquipmentParameters } from '../parameters'
 import {
   checkDraft,
   parseEquipmentRequirements,
+  pastedColumns,
   plannedEquipmentBatch,
   readDraft,
+  withPastedExtras,
 } from '../plan-equipment'
 
 const NEC_2023 = necEdition('2023')
@@ -177,5 +180,105 @@ describe('WS-6 Pillar 3B: Generalized Multi-Discipline Equipment Requirements Sc
         expect.objectContaining({ parameter: 'weight', plannedValue: 650, modeledValue: 800 }),
       ]),
     )
+  })
+
+  it.each(['FLA', 'MCA'])('holds back an %s that reads both ways, and the load worked out from it, until it is corrected', (heading) => {
+    const name = heading.toLowerCase()
+    const paste = (amps: string) => `Mark\tDescription\tVolts\tPhase\t${heading}\nP-1\tPump\t120\t1\t${amps}`
+    const checked = (amps: string) => checkDraft(NEC_2023, emptyModel(), readDraft(NEC_2023, paste(amps)))[0]!
+    const doubtful = checked('2,250')
+    expect(doubtful.problems).toEqual([`${heading} "2,250" can mean 2.250 or 2250: write the one you mean, without a comma`])
+    expect(doubtful.va).toBeNull()
+    expect(doubtful.multiDiscipline?.paramValues).toEqual({ description: 'Pump', voltage: 120, phases: 1 })
+    for (const amps of ['2.25', '2,25']) {
+      const model = emptyModel()
+      const rows = readDraft(NEC_2023, paste(amps))
+      const checks = checkDraft(NEC_2023, model, rows)
+      expect(checks[0]).toMatchObject({ va: 270, problems: [] })
+      const batch = plannedEquipmentBatch(model, rows, checks, () => 'pump-1')
+      if ('refused' in batch) throw new Error(batch.refused)
+      expect(Object.values(runCmd(model, batch.command).elements).find((e): e is PartInstance => e.kind === 'part')?.values).toMatchObject({ load_va: 270, [name]: 2.25 })
+    }
+  })
+
+  it.each([
+    ['0', 0, 0],
+    ['0,124', 0.124, 15],
+    ['N/A', null, 360],
+  ] as const)('distinguishes a stated FLA of %s from a missing one before falling back to MCA', (amps, fla, va) => {
+    const paste = `Mark\tDescription\tVolts\tPhase\tFLA\tMCA\tMOCP\nP-1\tPump\t120\t1\t${amps}\t3\t20`
+    const model = emptyModel()
+    const rows = readDraft(NEC_2023, paste)
+    const checks = checkDraft(NEC_2023, model, rows)
+    expect(checks[0]).toMatchObject({ va, problems: [], multiDiscipline: { fla, mca: 3 } })
+    const batch = plannedEquipmentBatch(model, rows, checks, () => 'pump-1')
+    if ('refused' in batch) throw new Error(batch.refused)
+    const saved = Object.values(runCmd(model, batch.command).elements).find((e): e is PartInstance => e.kind === 'part')
+    expect(saved?.values).toMatchObject({ load_va: va, ...(fla !== null ? { fla } : {}) })
+  })
+
+  it.each(['FLA', 'MCA'])('rejects wrong units under %s before deriving a current or VA', (heading) => {
+    const check = (value: string) => {
+      const text = `Mark\tDescription\tVolts\tPhase\t${heading}\tMOCP\nP-1\tPump\t120\t1\t${value}\t20`
+      return checkDraft(NEC_2023, emptyModel(), readDraft(NEC_2023, text))[0]
+    }
+    const invalid = check('2,250 kW')
+    expect(invalid?.problems).toEqual([expect.stringContaining(heading)])
+    expect(invalid?.va).toBeNull()
+    expect(invalid?.multiDiscipline?.paramValues).not.toHaveProperty(heading.toLowerCase())
+    expect(check('2,25 A')).toMatchObject({ va: 270, problems: [] })
+    // Amps named beside another load are the current, and are asked about all the same.
+    expect(check('2.25 A (0.3 kW)')).toMatchObject({ va: 270, problems: [] })
+    expect(check('2,250 A (0.3 kW)')?.va).toBeNull()
+  })
+
+  it.each(['FLA', 'MCA'])('validates the signed current under %s before saving a load', (heading) => {
+    const check = (value: string) => {
+      const paste = `Mark\tDescription\tVolts\tPhase\t${heading}\tMOCP\nP-1\tPump\t120\t1\t${value}\t20`
+      return checkDraft(NEC_2023, emptyModel(), readDraft(NEC_2023, paste))[0]
+    }
+    for (const cell of ['-2.25', '-2.25 A', '0.3 kW (-2.25 A)', '2,250 A (0.3 kW)', '0.3 kW']) {
+      const invalid = check(cell)
+      expect(invalid?.problems).toEqual([expect.stringContaining(heading)])
+      expect(invalid?.va).toBeNull()
+      expect(invalid?.multiDiscipline?.paramValues).not.toHaveProperty(heading.toLowerCase())
+    }
+    for (const cell of ['2.25', '2,25 A', '2.25 A (0.3 kW)', '0.3 kW (2.25 A)']) {
+      expect(check(cell)).toMatchObject({ va: 270, problems: [], multiDiscipline: { paramValues: { [heading.toLowerCase()]: 2.25 } } })
+    }
+  })
+
+  it('does not take the load from the MCA while the FLA beside it reads both ways', () => {
+    const rows = readDraft(NEC_2023, 'Mark\tDescription\tVolts\tPhase\tFLA\tMCA\nP-1\tPump\t120\t1\t2,250\t2.8')
+    expect(checkDraft(NEC_2023, emptyModel(), rows)[0]?.va).toBeNull()
+  })
+
+  it.each([
+    ['kW', '.5 (rated)', 500],
+    ['Load', '2,250 kW (rated)', null],
+    ['Load', '.5 kW', 500],
+    ['kW', 'approx. 5', 5000],
+    ['FLA', 'approx. 5', 600],
+    ['FLA', '2 circuits, 2,250', null],
+    ['MCA', ',5 A', 60],
+  ])('reads a list with other trades\' columns the same: %s "%s"', (heading, cell, va) => {
+    const rows = readDraft(NEC_2023, `Mark\tDescription\tVolts\tPhase\t${heading}\tMOCP\nP-1\tPump\t120\t1\t${cell}\t20`)
+    const check = checkDraft(NEC_2023, emptyModel(), rows)[0]!
+    expect(check.va).toBe(va)
+    expect(check.problems).toHaveLength(va === null ? 1 : 0)
+  })
+
+  it('takes an MCA corrected in its own grid column', () => {
+    const text = 'Mark\tDescription\tVolts\tPhase\tMCA\nP-1\tPump\t120\t1\t2,250'
+    const parameters = builtinEquipmentParameters()
+    const pasted = withPastedExtras(readDraft(NEC_2023, text), text, pastedColumns(NEC_2023, text, parameters))
+    expect(checkDraft(NEC_2023, emptyModel(), pasted, parameters)[0]).toMatchObject({ va: null, problems: ['MCA "2,250" can mean 2.250 or 2250: write the one you mean, without a comma'] })
+    const corrected = pasted.map((r) => ({ ...r, extras: { ...r.extras, mca: '2.25' } }))
+    const check = checkDraft(NEC_2023, emptyModel(), corrected, parameters)[0]
+    expect(check).toMatchObject({ va: 270, problems: [] })
+    expect(check?.multiDiscipline?.mca).toBe(2.25)
+    // A column added by hand is held back the same way.
+    const byHand = readDraft(NEC_2023, 'Mark\tkW\nP-1\t2').map((r) => ({ ...r, extras: { mca: '2,250' } }))
+    expect(checkDraft(NEC_2023, emptyModel(), byHand, parameters)[0]?.problems).toEqual(['MCA "2,250" can mean 2.250 or 2250: write the one you mean, without a comma'])
   })
 })

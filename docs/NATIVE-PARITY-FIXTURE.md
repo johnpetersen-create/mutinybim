@@ -1,6 +1,6 @@
 # Check parity on a fixed native model
 
-Run `npx jest tools/mutinybench/__tests__/native-drafting-parity.test.ts --runInBand`.
+Run `npx jest packages/bim-bench/__tests__/native-drafting-parity.test.ts --runInBand`.
 The fixture starts all three paths from the same synthetic detail view. It
 asks the editor's drafting command builder for a line, runs the worked script
 in the local script runner, and checks, previews and applies the same script

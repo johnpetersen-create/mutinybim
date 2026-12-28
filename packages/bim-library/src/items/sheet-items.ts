@@ -56,6 +56,7 @@ export const legendTableDefinitionSchema = z
   .object({
     kind: z.literal("legend"),
     discipline: z.string().trim().min(1).max(80).optional(),
+    excludeSystemIds: z.array(z.string().min(1).max(200)).max(60).optional(),
     includeSystems: z.union([z.boolean(), z.array(z.string().trim().min(1).max(80)).max(60)]).optional(),
     includeRiseDrop: z
       .union([z.boolean(), z.array(z.enum(["elbow_up", "elbow_down", "tee_up", "tee_down", "up_and_down"])).max(10)])

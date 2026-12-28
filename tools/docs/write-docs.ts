@@ -1,5 +1,6 @@
 /**
- * Writes the generated reference (docs/reference/) and llms.txt.
+ * Writes the generated reference (docs/reference/), llms.txt and the counts
+ * block in README.md (the rest of the README is written by hand).
  *   npm run docs          write them
  *   npm run docs:check    exit 1, naming the files, when they are stale
  * Files under docs/reference/ that the generator no longer makes are removed.

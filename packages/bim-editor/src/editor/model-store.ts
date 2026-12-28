@@ -1,4 +1,4 @@
-import { elementsOfKind, partitionOf, unitSystemOf, type BimElement, type ElementId, type ModelState, type UnitSystem } from '@permitzip/bim-kernel'
+import { elementsOfKind, importedBodiesEpoch, partitionOf, unitSystemOf, withModelInForce, type BimElement, type ElementId, type ModelState, type UnitSystem } from '@permitzip/bim-kernel'
 
 /**
  * The open model as an external store, published beside the surface's
@@ -11,11 +11,13 @@ export interface ModelSnapshot {
   readonly model: ModelState | null
   /** Ids that changed since the previous snapshot; null when unknown (treat as everything). */
   readonly changedIds: ReadonlySet<string> | null
+  /** Which imported shapes are loaded for the model. They can arrive without the model changing. */
+  readonly shapes: string
   /** Bumps on every publish, so selectors can tell snapshots apart cheaply. */
   readonly version: number
 }
 
-export const EMPTY_SNAPSHOT: ModelSnapshot = { model: null, changedIds: null, version: 0 }
+export const EMPTY_SNAPSHOT: ModelSnapshot = { model: null, changedIds: null, shapes: '', version: 0 }
 
 export class ModelStore {
   private snapshot: ModelSnapshot = EMPTY_SNAPSHOT
@@ -32,8 +34,9 @@ export class ModelStore {
 
   /** What `ModelSession.onModel` reports: the shown model and the ids that changed (null: unknown). */
   publish(model: ModelState | null, changedIds: readonly ElementId[] | readonly string[] | null): void {
-    if (model === this.snapshot.model) return
-    this.snapshot = { model, changedIds: changedIds ? new Set<string>(changedIds) : null, version: this.snapshot.version + 1 }
+    const shapes = model ? withModelInForce(model.modelId, importedBodiesEpoch) : ''
+    if (model === this.snapshot.model && shapes === this.snapshot.shapes) return
+    this.snapshot = { model, changedIds: changedIds ? new Set<string>(changedIds) : null, shapes, version: this.snapshot.version + 1 }
     for (const listener of [...this.listeners]) listener()
   }
 }
@@ -96,6 +99,9 @@ const EMPTY_ELEMENTS: readonly BimElement[] = []
 
 /** The whole model: a panel that shows live model data re-renders on every edit. */
 export const selectModel: ModelSelector<ModelState | null> = (s) => s.model
+
+/** Which imported shapes are loaded: a drawing that shows them is drawn again when this changes. */
+export const selectShapes: ModelSelector<string> = (s) => s.shapes
 
 /** The units the model is shown in (`settings.unitSystem`; feet and inches with no model). */
 export const selectUnitSystem: ModelSelector<UnitSystem> = (s) => unitSystemOf(s.model)

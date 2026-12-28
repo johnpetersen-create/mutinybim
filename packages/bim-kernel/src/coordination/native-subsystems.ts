@@ -3,10 +3,11 @@ import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { CONNECTOR_DOMAINS } from "../parts";
 import { PART_MOUNTS } from "../part-mount";
 import { integrityPortsOf, jointIntegrityIssues, type IntegrityPort, type PortProfile } from "../connections/integrity";
-import { angleBetween, connectorAccepts, dist3, len3, partConnector, portInfo, worldConnector, type PortInfo, type WorldConnector } from "../routing/geometry";
+import { connectorAccepts, dist3, len3, partConnector, portInfo, worldConnector, type PortInfo, type WorldConnector } from "../routing/geometry";
 import { connectorDomainOf, sameSize } from "../routing/rules";
 import { RUN_DOMAINS, type RunPoint, type RunSize } from "../routing/types";
 import type { ModelState, PartInstance } from "../types";
+import { connectorGap } from "./connector-fit";
 
 const id = z.string().min(1).max(200).refine((value) => value.trim() === value);
 const point = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict();
@@ -122,8 +123,9 @@ const jsonPoint = ({ x, y, z }: RunPoint): RunPoint => ({ x: x + 0, y: y + 0, z:
 
 function facing(issues: Issue[], left: NativeJoint, right: NativeJoint, spec: Interface): void {
   const subject = `${keyOf(left.ref)} / ${keyOf(right.ref)}`;
-  if (dist3(left.atMm, right.atMm) > spec.toleranceMm) issues.push({ code: "joint_position", subject });
-  if (len3(left.direction) === 0 || len3(right.direction) === 0 || 180 - angleBetween(left.direction, right.direction) > spec.toleranceDeg) {
+  const gap = connectorGap(left, right, "opposed");
+  if (gap.offByMm > spec.toleranceMm) issues.push({ code: "joint_position", subject });
+  if (len3(left.direction) === 0 || len3(right.direction) === 0 || gap.turnedDeg > spec.toleranceDeg) {
     issues.push({ code: "joint_direction", subject });
   }
 }
@@ -356,7 +358,8 @@ export function reviewNativeSubsystemAssembly(model: ModelState, input: NativeSu
   const consumed = new Map<string, Set<string>>();
   let steps = 0;
   for (const { fromSubsystem, toSubsystem, interface: boundary } of assembly.boundaries) {
-    if (fromSubsystem === toSubsystem || owners.get(boundary.from.elementId) !== fromSubsystem || owners.get(boundary.to.elementId) !== toSubsystem) {
+    const fromPeers = peers.get(fromSubsystem), toPeers = peers.get(toSubsystem);
+    if (!fromPeers || !toPeers || fromSubsystem === toSubsystem || owners.get(boundary.from.elementId) !== fromSubsystem || owners.get(boundary.to.elementId) !== toSubsystem) {
       throw new Error(`Boundary ${boundary.id} must connect one declared member from each of its two named subsystems.`);
     }
     for (const end of [boundary.from, boundary.to]) {
@@ -366,16 +369,19 @@ export function reviewNativeSubsystemAssembly(model: ModelState, input: NativeSu
       consumed.set(end.elementId, used);
     }
     if (boundary.kind === "route") steps += boundary.path?.length ?? 0;
-    peers.get(fromSubsystem)!.add(toSubsystem);
-    peers.get(toSubsystem)!.add(fromSubsystem);
+    fromPeers.add(toSubsystem);
+    toPeers.add(fromSubsystem);
   }
   if (steps > 200) throw new Error("Review up to 200 native route steps in one assembly.");
-  const reachable = new Set([assembly.subsystems[0]!.id]);
-  for (const group of reachable) for (const other of peers.get(group)!) reachable.add(other);
+  const reachable = new Set(assembly.subsystems.slice(0, 1).map((row) => row.id));
+  for (const group of reachable) for (const other of peers.get(group) ?? []) reachable.add(other);
   if (reachable.size !== peers.size) throw new Error("The declared boundaries must connect every subsystem in the assembly.");
   const native = reviewNativeSubsystem(model, { id: assembly.id, members, interfaces: assembly.boundaries.map((row) => row.interface) });
-  const boundaries = native.interfaces.map((result, i) => ({ ...result, fromSubsystem: assembly.boundaries[i]!.fromSubsystem,
-    toSubsystem: assembly.boundaries[i]!.toSubsystem }));
+  const boundaries = native.interfaces.map((result, i) => {
+    const declared = assembly.boundaries[i];
+    if (!declared) throw new Error(`Interface ${result.id} was reviewed but no boundary declares it.`);
+    return { ...result, fromSubsystem: declared.fromSubsystem, toSubsystem: declared.toSubsystem };
+  });
   const accepted = native.status === "layouts_verified" && boundaries.every((row) => row.geometry === "verified" &&
     row.continuity === "reciprocal" && (row.status === "native_route_verified" || row.status === "native_attachment_verified"));
   const body: Omit<NativeSubsystemAssemblyReceipt, "digest"> = {

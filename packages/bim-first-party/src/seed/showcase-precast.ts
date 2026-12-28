@@ -123,7 +123,7 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
       viewId: PRECAST_LONG_SECTION_VIEW,
       name: "Precast bay section along a tee stem",
       viewType: "section",
-      crop: { min: { x: 0, y: -1 * FT }, max: { x: 80 * FT, y: 22 * FT } },
+      crop: { min: { x: 2 * FT, y: -1 * FT }, max: { x: 82 * FT, y: 22 * FT } },
       props: {
         scale: 96,
         discipline: "structure",
@@ -156,6 +156,9 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
   ];
 }
 
+/** The style of a tag that prints a member's own piece mark, for erection plans. */
+export const PIECE_MARK_TAG_STYLE = "ts-piece-mark";
+
 /**
  * S-501's piece marks: the same automatic placement as documents.autoTag on the
  * bay's framing plan. Each double tee is one beam as wide as its flange and its
@@ -163,10 +166,10 @@ export function showcasePrecastSheet(model: ModelState): readonly Command[] {
  * members may carry their marks beside them. Run after `showcasePrecastSheet`.
  */
 export function showcasePrecastTags(model: ModelState): readonly Command[] {
-  const plan = planAutoTags(model, PRECAST_PLAN_VIEW, { categories: ["beam"], idPrefix: "tag-s501", onlyElementIds: new Set(PRECAST_ELEMENT_IDS), leader: "never" });
+  const plan = planAutoTags(model, PRECAST_PLAN_VIEW, { categories: ["beam"], idPrefix: "tag-s501", onlyElementIds: new Set(PRECAST_ELEMENT_IDS), leader: "never", styleId: PIECE_MARK_TAG_STYLE });
   if (plan.skipped.length > 0) throw new Error(`showcase: S-501 piece marks left untagged: ${plan.skipped.map((s) => `${s.elementId} (${s.reason})`).join("; ")}`);
-  const crossing = plan.items.filter((i) => i.crosses !== undefined);
-  if (crossing.length > 0) throw new Error(`showcase: S-501 piece marks across a grid line or section cut: ${crossing.map((i) => `${i.elementId} (${i.crosses!.join(", ")})`).join("; ")}`);
+  const crossing = plan.items.flatMap((i) => i.crosses === undefined ? [] : [`${i.elementId} (${i.crosses.join(", ")})`]);
+  if (crossing.length > 0) throw new Error(`showcase: S-501 piece marks across a grid line or section cut: ${crossing.join("; ")}`);
   return [{
     type: "batch_documents",
     label: "Tag S-501 piece marks",

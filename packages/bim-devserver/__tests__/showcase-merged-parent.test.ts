@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { createShowcaseDemoModel, SHOWCASE_CEILING_LEVEL, SHOWCASE_MERGED_CHILD_BRANCH, SHOWCASE_MERGED_PARENT_BRANCH } from "@permitzip/bim-first-party/seed";
+import { buildSheetSceneFor } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { attach, avery, expectAnswer, settle } from "../../bim-sync/__tests__/support/b8-branch-host";
 import { LocalMerges } from "../src/local-merges";
@@ -24,6 +25,11 @@ test("G-708 step 11: the child of a merged branch previews into Main and rebases
   expect(child).toMatchObject({ modelId: childModelId, state: "open" });
   const main = await host.main.sequencer.head();
   expect(main.elements[SHOWCASE_CEILING_LEVEL]).toMatchObject({ elevationMm: 2743 });
+
+  // The separate door elevation must keep its own levels without printing the demo label across the title block.
+  const doorSheet = JSON.stringify(buildSheetSceneFor(main, "sheet-g455-door-hardware", { projectName: "Fixture" })).toUpperCase();
+  expect(doorSheet).toContain("LEVEL 1");
+  expect(doorSheet).not.toContain("G-708 CEILING GRID");
 
   const served = (await host.open(child.modelId))!;
   const { client } = attach(served.hub, avery, "child", { modelId: child.modelId });

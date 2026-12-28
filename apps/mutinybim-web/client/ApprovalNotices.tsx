@@ -1,53 +1,25 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { Button, Spinner } from '@permitzip/bim-ui'
-import { answerApproval, ApprovalsError, fetchWaitingApprovals, type ApprovalAnswer, type WaitingApproval } from './approvals'
+import type { ApprovalAnswer, Approvals, WaitingApproval } from './approvals'
 
 const APPROVALS_EVERY_MS = 5000
 const APPROVALS_SHOWN = 2
 
 /** Changes an outside assistant is waiting for this person to approve, shown above the model without a reload. */
-export function ApprovalNotices({ modelId, modelName, onSignedOut }: { readonly modelId: string; readonly modelName: string; readonly onSignedOut: () => void }) {
-  const [waiting, setWaiting] = useState<readonly WaitingApproval[]>([])
-  const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
+export function ApprovalNotices({ approvals, modelId, modelName, onSignedOut }: { readonly approvals: Approvals; readonly modelId: string; readonly modelName: string; readonly onSignedOut: () => void }) {
+  const { waiting, problem, busy, signedOut } = useSyncExternalStore(approvals.subscribe, approvals.snapshot)
   const [result, setResult] = useState<{ readonly ok: boolean; readonly words: string } | null>(null)
 
-  /** False once checking should stop (signed out). */
-  const check = useCallback(async (): Promise<boolean> => {
-    if (document.visibilityState !== 'visible') return true
-    try {
-      setWaiting(await fetchWaitingApprovals())
-      setProblem(null)
-      return true
-    } catch (err) {
-      if (err instanceof ApprovalsError && err.signedOut) {
-        onSignedOut()
-        return false
-      }
-      console.error('[mutinybim-web] checking for approval requests failed', err)
-      setProblem(err instanceof ApprovalsError ? err.message : 'Checking for approval requests failed. Open Approvals to see what is waiting.')
-      return true
-    }
-  }, [onSignedOut])
-
   useEffect(() => {
-    let timer = 0
-    let stopped = false
-    const tick = async () => {
-      if (stopped || (await check())) return
-      stopped = true
-      window.clearInterval(timer)
-    }
-    void tick()
-    timer = window.setInterval(() => void tick(), APPROVALS_EVERY_MS)
-    const onVisible = () => void tick()
-    document.addEventListener('visibilitychange', onVisible)
+    if (signedOut) return onSignedOut()
+    approvals.refresh()
+    const timer = window.setInterval(approvals.refresh, APPROVALS_EVERY_MS)
+    document.addEventListener('visibilitychange', approvals.refresh)
     return () => {
-      stopped = true
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
+      document.removeEventListener('visibilitychange', approvals.refresh)
     }
-  }, [check])
+  }, [approvals, signedOut, onSignedOut])
 
   useEffect(() => {
     document.title = `${waiting.length > 0 ? `(${waiting.length}) ` : ''}${modelName} · MutinyBIM`
@@ -55,25 +27,12 @@ export function ApprovalNotices({ modelId, modelName, onSignedOut }: { readonly 
 
   const answer = useCallback(
     async (item: WaitingApproval, decision: ApprovalAnswer) => {
-      setBusy(item.id)
       setResult(null)
-      try {
-        const ended = await answerApproval(item.id, decision)
-        // A dismissed request just leaves: there was nothing left to decide.
-        if (!item.outdated || !ended.ok) setResult(ended)
-      } catch (err) {
-        if (err instanceof ApprovalsError && err.signedOut) {
-          onSignedOut()
-          return
-        }
-        console.error('[mutinybim-web] answering an approval request failed', err)
-        setResult({ ok: false, words: err instanceof ApprovalsError ? err.message : "Your answer wasn't sent. Check your connection, then answer it on Approvals." })
-      } finally {
-        setBusy(null)
-        void check()
-      }
+      const ended = await approvals.answer(item.id, decision)
+      // A dismissed request just leaves: there was nothing left to decide.
+      if (!item.outdated || !ended.ok) setResult(ended)
     },
-    [check, onSignedOut],
+    [approvals],
   )
 
   if (waiting.length === 0 && !problem && !result) return null
@@ -89,7 +48,7 @@ export function ApprovalNotices({ modelId, modelName, onSignedOut }: { readonly 
               </span>
             ) : null}
           </span>
-          {!item.hasPlan && !item.outdated ? (
+          {item.here ? (
             <Button type="button" size="sm" disabled={busy !== null} onClick={() => void answer(item, 'approve')}>
               {busy === item.id ? <Spinner /> : null}
               Approve

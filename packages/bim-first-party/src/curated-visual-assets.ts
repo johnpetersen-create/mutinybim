@@ -37,10 +37,11 @@ export const CURATED_VISUAL_ASSET_ID = {
   loungeArmchair: "architecture.lounge_armchair",
   conferenceTable: "architecture.conference_table",
   taskWorkstation: "architecture.task_workstation",
-  // Civil / Site (4)
+  // Civil / Site (5)
   deciduousTree: "civil.deciduous_tree",
   palmTree: "civil.palm_tree",
   evergreenCypress: "civil.evergreen_cypress",
+  snowyPine: "civil.snowy_pine",
   architecturalBollard: "civil.architectural_bollard",
 } as const;
 
@@ -197,6 +198,7 @@ const MAT_CONCRETE_PAD: GlbPbrMaterial = {
 
 const MAT_OAK_NATURAL: GlbPbrMaterial = {
   name: "wood_oak_natural",
+  finish: "architecture.wood_oak",
   baseColorFactor: hexToLinearRgba("#c5a176"),
   metallicFactor: 0,
   roughnessFactor: 0.46,
@@ -214,6 +216,7 @@ const MAT_BARK_HARDWOOD: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#5c4330"),
   metallicFactor: 0,
   roughnessFactor: 0.92,
+  finish: "civil.tree_bark",
 };
 
 const MAT_BARK_PALM: GlbPbrMaterial = {
@@ -221,6 +224,7 @@ const MAT_BARK_PALM: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#7b6b58"),
   metallicFactor: 0,
   roughnessFactor: 0.88,
+  finish: "civil.tree_bark",
 };
 
 const MAT_FOLIAGE_DECIDUOUS_DEEP: GlbPbrMaterial = {
@@ -228,6 +232,7 @@ const MAT_FOLIAGE_DECIDUOUS_DEEP: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#356632"),
   metallicFactor: 0,
   roughnessFactor: 0.86,
+  finish: "civil.foliage_deciduous",
 };
 
 const MAT_FOLIAGE_DECIDUOUS_SUN: GlbPbrMaterial = {
@@ -235,6 +240,7 @@ const MAT_FOLIAGE_DECIDUOUS_SUN: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#518742"),
   metallicFactor: 0,
   roughnessFactor: 0.82,
+  finish: "civil.foliage_deciduous",
 };
 
 const MAT_FOLIAGE_PALM_DEEP: GlbPbrMaterial = {
@@ -242,6 +248,7 @@ const MAT_FOLIAGE_PALM_DEEP: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#2f6e37"),
   metallicFactor: 0,
   roughnessFactor: 0.78,
+  finish: "civil.foliage_palm",
 };
 
 const MAT_FOLIAGE_PALM_LIGHT: GlbPbrMaterial = {
@@ -249,6 +256,7 @@ const MAT_FOLIAGE_PALM_LIGHT: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#4d8c46"),
   metallicFactor: 0,
   roughnessFactor: 0.74,
+  finish: "civil.foliage_palm",
 };
 
 const MAT_FOLIAGE_EVERGREEN_DEEP: GlbPbrMaterial = {
@@ -256,6 +264,7 @@ const MAT_FOLIAGE_EVERGREEN_DEEP: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#204930"),
   metallicFactor: 0,
   roughnessFactor: 0.88,
+  finish: "civil.foliage_evergreen",
 };
 
 const MAT_FOLIAGE_EVERGREEN_PINE: GlbPbrMaterial = {
@@ -263,12 +272,47 @@ const MAT_FOLIAGE_EVERGREEN_PINE: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#306142"),
   metallicFactor: 0,
   roughnessFactor: 0.85,
+  finish: "civil.foliage_evergreen",
+};
+
+const MAT_FOLIAGE_WINTER_PINE: GlbPbrMaterial = {
+  name: "foliage_winter_pine",
+  baseColorFactor: hexToLinearRgba("#36473c"),
+  metallicFactor: 0,
+  roughnessFactor: 0.95,
+  finish: "civil.foliage_evergreen",
+};
+
+const MAT_SNOW_ON_BOUGHS: GlbPbrMaterial = {
+  name: "snow_on_boughs",
+  baseColorFactor: hexToLinearRgba("#cdd8e3"),
+  metallicFactor: 0,
+  roughnessFactor: 0.9,
+  finish: "civil.foliage_evergreen_snow",
 };
 
 function buildGlbDataUri(assetName: string, populate: (m: ProceduralMeshBuilder) => void): string {
   const builder = new ProceduralMeshBuilder();
   populate(builder);
   return glbBytesToDataUri(builder.toGlb(assetName));
+}
+
+interface Joint {
+  readonly at: Vec3;
+  readonly radius: number;
+}
+
+/** Tapered cylinders from each joint to the next, with flat ends on the first or on all of them. */
+function addJointedCylinder(m: ProceduralMeshBuilder, material: GlbPbrMaterial, joints: readonly Joint[], radialSegments: number, capped: "first_piece" | "every_piece"): void {
+  let from: Joint | undefined;
+  let isFirst = true;
+  for (const to of joints) {
+    if (from) {
+      m.addTaperedCylinder(material, from.at, to.at, from.radius, to.radius, radialSegments, capped === "every_piece" || isFirst);
+      isFirst = false;
+    }
+    from = to;
+  }
 }
 
 // =============================================================================
@@ -917,21 +961,16 @@ function buildDeciduousTreeUri(): string {
 function buildPalmTreeUri(): string {
   return buildGlbDataUri("civil_palm_tree", (m) => {
     // Gently curving ringed palm trunk built from 7 tapered segments (z = 0..5550 mm)
-    const spine: readonly Vec3[] = [
-      [0, 0, 0],
-      [70, -40, 920],
-      [150, -70, 1860],
-      [210, -85, 2820],
-      [230, -75, 3780],
-      [215, -50, 4700],
-      [195, -30, 5480],
+    const spine: readonly Joint[] = [
+      { at: [0, 0, 0], radius: 245 },
+      { at: [70, -40, 920], radius: 195 },
+      { at: [150, -70, 1860], radius: 175 },
+      { at: [210, -85, 2820], radius: 160 },
+      { at: [230, -75, 3780], radius: 148 },
+      { at: [215, -50, 4700], radius: 138 },
+      { at: [195, -30, 5480], radius: 132 },
     ];
-    const radii = [245, 195, 175, 160, 148, 138, 132] as const;
-    for (let i = 0; i < spine.length - 1; i++) {
-      const p0 = spine[i]!;
-      const p1 = spine[i + 1]!;
-      m.addTaperedCylinder(MAT_BARK_PALM, p0, p1, radii[i]!, radii[i + 1]!, 10, i === 0);
-    }
+    addJointedCylinder(m, MAT_BARK_PALM, spine, 10, "first_piece");
 
     // Fibrous green crownshaft at trunk apex (z = 5420..5960 mm)
     const cx = 195;
@@ -963,16 +1002,13 @@ function buildPalmTreeUri(): string {
       const lift = isUpper ? 860 : 480;
       const droop = isUpper ? -120 : -640;
 
-      const pts: readonly Vec3[] = [
-        [cx + cosA * 70, cy + sinA * 70, zStart],
-        [cx + cosA * (reach * 0.36), cy + sinA * (reach * 0.36), zStart + lift * 0.72],
-        [cx + cosA * (reach * 0.72), cy + sinA * (reach * 0.72), zStart + lift * 0.45 + droop * 0.32],
-        [cx + cosA * reach, cy + sinA * reach, zStart + droop],
+      const frond: readonly Joint[] = [
+        { at: [cx + cosA * 70, cy + sinA * 70, zStart], radius: 56 },
+        { at: [cx + cosA * (reach * 0.36), cy + sinA * (reach * 0.36), zStart + lift * 0.72], radius: 118 },
+        { at: [cx + cosA * (reach * 0.72), cy + sinA * (reach * 0.72), zStart + lift * 0.45 + droop * 0.32], radius: 92 },
+        { at: [cx + cosA * reach, cy + sinA * reach, zStart + droop], radius: 18 },
       ];
-      const segRadii = [56, 118, 92, 18] as const;
-      for (let s = 0; s < pts.length - 1; s++) {
-        m.addTaperedCylinder(frondMat, pts[s]!, pts[s + 1]!, segRadii[s]!, segRadii[s + 1]!, 5, true);
-      }
+      addJointedCylinder(m, frondMat, frond, 5, "every_piece");
     }
   });
 }
@@ -1023,6 +1059,22 @@ function buildEvergreenCypressUri(): string {
     m.addOrganicFoliageCluster(MAT_FOLIAGE_EVERGREEN_PINE, 420, 260, 2260, 420, 380, 460, 2.1);
     m.addOrganicFoliageCluster(MAT_FOLIAGE_EVERGREEN_DEEP, -380, -290, 2740, 390, 360, 440, 4.4);
     m.addOrganicFoliageCluster(MAT_FOLIAGE_EVERGREEN_PINE, 210, -310, 3620, 320, 300, 390, 6.7);
+  });
+}
+
+/** A pine in winter: tiers of drooping boughs with snow lying on them. Light enough to plant by the hundred (9 m tall). */
+function buildSnowyPineUri(): string {
+  return buildGlbDataUri("civil_snowy_pine", (m) => {
+    m.addTaperedCylinder(MAT_BARK_HARDWOOD, [0, 0, 0], [0, 0, 2600], 150, 90, 6, false);
+    const tiers = 11;
+    for (let i = 0; i < tiers; i++) {
+      const up = i / (tiers - 1);
+      const r = 1700 * (1 - up) ** 0.84 + 170, h = 1500 - 560 * up, z = 640 + 6980 * up ** 0.95;
+      // Each tier has its own number of boughs, so no two line up.
+      const boughs = 7 + (i % 3), flute = { radialSegments: boughs * 2, fluteCount: boughs, capTop: false } as const;
+      m.addLathe(MAT_FOLIAGE_WINTER_PINE, 0, 0, z, [[r, 0], [r * 0.5, h * 0.52], [r * 0.09 + 10, h]], { ...flute, fluteDepthMm: r * 0.2 });
+      m.addLathe(MAT_SNOW_ON_BOUGHS, 0, 0, z, [[r * 0.62, h * 0.31], [r * 0.4, h * 0.63], [r * 0.08, h * 0.98]], { ...flute, fluteDepthMm: r * 0.3, capBottom: false });
+    }
   });
 }
 
@@ -1120,7 +1172,7 @@ function buildArchitecturalBollardUri(): string {
 }
 
 // =============================================================================
-// 7. Curated Visual Asset Registry Catalog (17 Built-in Apache-2.0 Assets)
+// 7. Curated Visual Asset Registry Catalog (18 Built-in Apache-2.0 Assets)
 // =============================================================================
 
 const CURATED_ASSET_META = {
@@ -1400,7 +1452,7 @@ export const CURATED_VISUAL_ASSETS: readonly VisualAssetDef[] = [
       tags: ["civil", "site", "landscape", "palm", "tree", "vegetation", "coastal"],
       boundsMm: { widthMm: 3800, depthMm: 3800, heightMm: 6800 },
       previewColor: "#3c7e3f",
-      materialIds: ["civil.foliage_deciduous", "civil.tree_bark"],
+      materialIds: ["civil.foliage_palm", "civil.tree_bark"],
       featured: false,
     },
     buildPalmTreeUri,
@@ -1420,6 +1472,22 @@ export const CURATED_VISUAL_ASSETS: readonly VisualAssetDef[] = [
       featured: true,
     },
     buildEvergreenCypressUri,
+  ),
+  lazyVisualAsset(
+    {
+      id: CURATED_VISUAL_ASSET_ID.snowyPine,
+      name: "Pine Tree with Snow",
+      domain: "civil",
+      category: "vegetation",
+      catalogKind: "vegetation",
+      description: "Winter pine with drooping tiers of boughs under snow, light enough to plant a whole belt of them.",
+      tags: ["civil", "site", "landscape", "pine", "spruce", "evergreen", "conifer", "snow", "winter", "vegetation"],
+      boundsMm: { widthMm: 4500, depthMm: 4500, heightMm: 8600 },
+      previewColor: "#26352b",
+      materialIds: ["civil.foliage_evergreen", "civil.foliage_evergreen_snow", "civil.tree_bark"],
+      featured: false,
+    },
+    buildSnowyPineUri,
   ),
   lazyVisualAsset(
     {

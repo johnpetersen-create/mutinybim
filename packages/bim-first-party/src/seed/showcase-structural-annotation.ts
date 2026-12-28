@@ -2,9 +2,9 @@
 import { quantityValues, type Command } from "@permitzip/bim-kernel";
 
 /**
- * S-509: the compact structural annotation on one framing plan.
+ * S-509: the structural keys on one framing plan and the foundation plan under it.
  *
- * Four W-section beams span 30 ft between steel columns on pad footings, drawn with the compact beam key:
+ * Four W-section beams span 30 ft between steel columns on pad footings, each printing its key:
  * - G-1: W18X35, a 3/4 in. camber, 24 studs, a typed 65 KSI grade note, reactions of 15 and 12.5 kips,
  *   moment connections at both ends;
  * - G-2: W16X26 with a stored camber of 0 (known, and printing nothing), reactions of 8 and 9 kips, at the reference TOS,
@@ -12,7 +12,8 @@ import { quantityValues, type Command } from "@permitzip/bim-kernel";
  * - G-3: W16X26, 6 in. below the reference TOS (`[-6"]`), reactions of 11 and 11 kips, a moment connection at its end only;
  * - G-4: W14X22 at the reference TOS with nothing else entered: its key is the section alone, and no triangle.
  * The reference TOS marker states Level 2's top of steel; a spot elevation is attached to G-3 and reads its elevation from the beam.
- * Columns C-1 and C-3 print their mark, section, base plate and the footing under them with its size and top of footing.
+ * Columns start at Level 1, so the foundation plan states their section and base plate and the framing plan doesn't repeat them.
+ * Each footing prints its mark and top elevation there.
  *
  * Every number here is a sample entered by hand to show the notation, not the result of an analysis or a design.
  * Synthetic, far outside the campus, in its own group shown only on S-509.
@@ -22,13 +23,14 @@ const FT = 304.8;
 const IN = 25.4;
 const KIP = 4448.2216152605;
 const X0 = 330_000;
-const Y0 = 470_000;
+const Y0 = 455_000;
 const at = (x: number, y: number) => ({ x: X0 + x * FT, y: Y0 + y * FT });
 
 export const STRUCTURAL_ANNOTATION_GROUP = "group-s509-annotation";
 export const EXCLUDE_STRUCTURAL_ANNOTATION = { path: "group_id", op: "not_equals", value: STRUCTURAL_ANNOTATION_GROUP } as const;
 export const STRUCTURAL_ANNOTATION_SHEET = "sheet-s509";
 export const STRUCTURAL_ANNOTATION_PLAN_VIEW = "view-s509-plan";
+export const STRUCTURAL_ANNOTATION_FOUNDATION_VIEW = "view-s509-foundation";
 export const STRUCTURAL_ANNOTATION_REFERENCE_ID = "tos-s509";
 export const STRUCTURAL_ANNOTATION_SPOT_ID = "spot-s509-g3";
 export const STRUCTURAL_ANNOTATION_BEAMS = { "G-1": "s509-g1", "G-2": "s509-g2", "G-3": "s509-g3", "G-4": "s509-g4" } as const;
@@ -74,9 +76,9 @@ export function showcaseStructuralAnnotationMembers(): readonly Command[] {
       if (!column || !footing) throw new Error(`S-509: missing column or footing at support ${i + 1}`);
       out.push({
         type: "create_element", elementId: footing, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
-        placement: { kind: "point", position: at(x, y) }, baseOffsetMm: 0, size: { widthMm: Math.round(5 * FT), depthMm: Math.round(5 * FT) }, values: { mark: `F${i + 1}` },
+        placement: { kind: "point", position: at(x, y) }, baseOffsetMm: 0, size: { widthMm: Math.round(5 * FT), depthMm: Math.round(5 * FT) }, typeId: "type-ftg-5x5", values: {},
       });
-      // Two columns carry the typed base plate; the rest print mark, section and footing only.
+      // Two columns carry a base plate, one of them with a grade of its own; the rest print their section only.
       const plate: Record<string, string> = i === 0 ? { "struct.base_plate": "BP1", "struct.base_plate_size": 'PL 14"X14"X1"' } : i === 4 ? { "struct.base_plate": "BP2", "struct.base_plate_size": 'PL 12"X12"X1"', "struct.grade_note": "65 KSI" } : {};
       out.push({
         type: "create_element", elementId: column, levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel",
@@ -93,14 +95,14 @@ export function showcaseStructuralAnnotationSheet(): readonly Command[] {
   const ids = [...Object.values(STRUCTURAL_ANNOTATION_BEAMS), ...STRUCTURAL_ANNOTATION_COLUMNS, ...STRUCTURAL_ANNOTATION_FOOTINGS];
   const show = { [STRUCTURAL_ANNOTATION_GROUP]: "show" as const };
   return [
-    { type: "create_group", groupId: STRUCTURAL_ANNOTATION_GROUP, name: "S-509 Structural annotation", description: "A framing plan with the compact structural annotation, shown only on S-509.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: STRUCTURAL_ANNOTATION_GROUP, name: "S-509 Structural annotation", description: "A framing plan with the structural keys, shown only on S-509.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId: STRUCTURAL_ANNOTATION_GROUP },
     {
       type: "create_view", viewId: STRUCTURAL_ANNOTATION_PLAN_VIEW, name: "Structural annotation framing plan", viewType: "floor_plan",
       crop: { min: at(-9, -8), max: at(SPAN_FT + 12, 38) },
       props: {
         level: "Level 2", scale: 96, discipline: "structure", groupDisplay: show,
-        structuralAnnotation: { notation: "compact", references: [{ id: STRUCTURAL_ANNOTATION_REFERENCE_ID, at: at(-6, -5), levelId: "L2", offsetMm: 0, label: "Typical TOS" }] },
+        structuralAnnotation: { references: [{ id: STRUCTURAL_ANNOTATION_REFERENCE_ID, at: at(-6, -5), levelId: "L2", offsetMm: 0, label: "Typical TOS" }] },
       },
     },
     {
@@ -108,13 +110,18 @@ export function showcaseStructuralAnnotationSheet(): readonly Command[] {
       points: [at(SPAN_FT / 2, 20), at(SPAN_FT / 2 + 9, 23)],
       dim: { kind: "spot_elevation", offsetMm: 0, refs: [{ elementId: STRUCTURAL_ANNOTATION_BEAMS["G-3"], anchor: "mid" }], style: { units: "ft", roundTo: 0.01, textSizeMm: 2.0 } },
     },
-    { type: "create_sheet", sheetId: STRUCTURAL_ANNOTATION_SHEET, number: "S-509", name: "COMPACT STRUCTURAL ANNOTATION", discipline: "structure", group: "Structural", sortOrder: 361.9 },
+    {
+      type: "create_view", viewId: STRUCTURAL_ANNOTATION_FOUNDATION_VIEW, name: "Structural keys foundation plan", viewType: "floor_plan",
+      crop: { min: at(-9, -8), max: at(SPAN_FT + 12, 38) }, props: { level: "Level 1", scale: 96, discipline: "structure", groupDisplay: show },
+    },
+    { type: "create_sheet", sheetId: STRUCTURAL_ANNOTATION_SHEET, number: "S-509", name: "STRUCTURAL KEYS", discipline: "structure", group: "Structural", sortOrder: 361.9 },
     { type: "place_viewport", viewportId: "vp-s509-plan", sheetId: STRUCTURAL_ANNOTATION_SHEET, viewId: STRUCTURAL_ANNOTATION_PLAN_VIEW, center: { x: 250, y: 260 } },
+    { type: "place_viewport", viewportId: "vp-s509-foundation", sheetId: STRUCTURAL_ANNOTATION_SHEET, viewId: STRUCTURAL_ANNOTATION_FOUNDATION_VIEW, center: { x: 560, y: 260 } },
     {
       type: "create_text_note", itemId: "note-s509-basis", ownerId: STRUCTURAL_ANNOTATION_SHEET, at: { x: 450, y: 440 }, width: 250, textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "READING THE KEY", bold: true }] },
-        { runs: [{ text: "1. EACH BEAM: SECTION, STUDS, CAMBER ABOVE; THE REACTION IN KIPS AT EACH END; [OFFSET FROM THE REFERENCE TOS] AND [GRADE NOTE] BELOW." }] },
+        { runs: [{ text: "1. EACH BEAM: SECTION, (STUDS), CAMBER ABOVE; THE REACTION IN KIPS AT EACH END; [OFFSET FROM THE REFERENCE TOS] AND [GRADE NOTE] BELOW. A COLUMN IS KEYED ONCE, ON THE PLAN WHERE IT STARTS." }] },
         { runs: [{ text: "2. G-2 HAS A STORED CAMBER OF 0: IT IS KNOWN AND PRINTS NOTHING. G-4 HAS NO VALUES ENTERED, SO ITS KEY IS THE SECTION ALONE." }] },
         { runs: [{ text: "3. A FILLED TRIANGLE MARKS A BEAM END SET TO A MOMENT CONNECTION: G-1 BOTH ENDS, G-2 START, G-3 END, G-4 NONE." }] },
         { runs: [{ text: "4. REACTIONS, STUDS AND GRADE NOTES ARE SAMPLES ENTERED BY HAND TO SHOW THE NOTATION. NOTHING HERE IS CALCULATED OR SIZED." }] },

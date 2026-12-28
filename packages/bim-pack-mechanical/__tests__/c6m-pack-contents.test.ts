@@ -25,10 +25,11 @@ import {
   runPackConformance,
   type ExtensionPoint,
 } from "@permitzip/bim-pack";
-import { CLEARANCE_PURPOSE_POINT, DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT } from "@permitzip/bim-kernel";
+import { CLEARANCE_PURPOSE_POINT, DEFAULT_SETTINGS, DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT, type ModelState } from "@permitzip/bim-kernel";
 import { MECHANICAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { MECHANICAL_ADDON } from "@permitzip/bim-first-party";
 import { MECHANICAL_PACK } from "../src";
+import { MECHANICAL_PACK_READS } from "../src/agent-tools";
 
 function count<T>(point: ExtensionPoint<T>): number {
   return MECHANICAL_PACK.contributions.filter((c) => c.pointId === point.id).reduce((n, c) => n + c.items.length, 0);
@@ -43,7 +44,8 @@ describe("the Mechanical add-on", () => {
   it("contributes the trade's network adapter, fields, tag presets, commands, tables, outdoor-air engine, pressure targets, calcs and lint rules", () => {
     expect(count(NETWORK_ADAPTER_POINT)).toBe(1);
     // The third: what a control point's row reads from its device and control link. The fourth: what a sequence step's text reads.
-    expect(count(FIELD_PROVIDER_POINT)).toBe(4);
+    // The fifth: a duct's nearest clearance reading, a range for a round section (#2316).
+    expect(count(FIELD_PROVIDER_POINT)).toBe(5);
     expect(count(TAG_STYLE_PRESET_POINT)).toBe(5);
     // Round 9 A9: `set_terminal_cfm` came with the terminal kind (its stored name unchanged). Round 11 K11: the three
     // round-1 commands' cases for its kinds (`claims`), which are never parsed under their own type.
@@ -61,12 +63,28 @@ describe("the Mechanical add-on", () => {
     // Six more: a network object used twice, and the sequence's missing references, missing values, alarms with no value, exhaust over outdoor air and humidity setpoint. One more: an economizer limit the energy model does not share.
     // One energy-code rule identifies missing equipment options.
     // One occupancy rule: fewer people than the table with no approval recorded.
-    expect(lint).toHaveLength(22);
+    // One clearance rule: equipment that declares no zone for its outdoor or condenser air.
+    // One service rule: a unit with nowhere to stand and work on it.
+    // A damper frame with no duct connection cannot protect the crossing.
+    expect(lint).toHaveLength(25);
+    expect(lint).toContainEqual(expect.objectContaining({ id: "duct-damper-placeholder", version: 1, severity: "warning" }));
     expect(lint).toContainEqual(expect.objectContaining({ id: "duct-tap-overhang", version: 1, severity: "error" }));
     expect(lint).toContainEqual(expect.objectContaining({ id: "energy-code-option-missing", version: 1, severity: "warning" }));
-    // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
-    expect(count(DIAGRAM_GRAPH_POINT)).toBe(8);
-    expect(count(DIAGRAM_LAYOUT_POINT)).toBe(8);
+    expect(lint).toContainEqual(expect.objectContaining({ id: "equipment-service-space", version: 1, severity: "warning" }));
+    // Every diagram needs both a graph reader and a printable layout.
+    // Comparing names also catches duplicate registrations masking a missing capability.
+    const diagrams = [
+      "air_schematic", "hydronic_schematic", "hvac_system_schematic",
+      "mechanical.rtu_energy", "mechanical.rtu_flow", "mechanical.rtu_modes", "mechanical.rtu_objects", "mechanical.rtu_tests",
+      "mechanical.unit_operation", "mechanical.capacity_table", "mechanical.duct_cut_list", "mechanical.equipment_views",
+    ].sort();
+    for (const point of [DIAGRAM_GRAPH_POINT, DIAGRAM_LAYOUT_POINT]) {
+      const rows = MECHANICAL_PACK.contributions.filter((c) => c.pointId === point.id).flatMap((c) => c.items);
+      const kinds = rows.map(row => typeof row === "object" && row !== null && "kind" in row ? row.kind : null);
+      expect(kinds.sort()).toEqual(diagrams);
+      const method = point.id === DIAGRAM_GRAPH_POINT.id ? "build" : "layoutGraph";
+      expect(rows).toContainEqual(expect.objectContaining({ kind: "mechanical.equipment_views", [method]: expect.any(Function) }));
+    }
     // Declared by lane T: none yet (the duct and airflow tools are generic host tools).
     expect(count(AGENT_TOOL_POINT)).toBe(0);
     // Mechanical airflow clearance purpose (`mechanical.airflow`).
@@ -76,6 +94,7 @@ describe("the Mechanical add-on", () => {
       "run_performance",
       "mechanical.duct_size",
       "mechanical.thermal_design_day_basis",
+      "mechanical.library_use_loads",
       "mechanical.outdoor_air_delivery",
       "mechanical.control_points",
       "mechanical.control_starter_points",
@@ -83,8 +102,16 @@ describe("the Mechanical add-on", () => {
       "mechanical.sequence",
       "mechanical.sequence_starter",
       "mechanical.energy_code",
+      "mechanical.duct_blanks",
       "mechanical.rtu_controls", "mechanical.rtu_simulation", "mechanical.rtu_drawings",
     ]);
+  });
+
+  it("refuses room load assumptions from a partial model even if the slice includes all spaces", () => {
+    const read = MECHANICAL_PACK_READS.find((r) => r.id === "mechanical.library_use_loads");
+    const model: ModelState = { modelId: "empty", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    expect(read?.run(model, {}, { complete: false, holdsAll: (kind) => kind === "space" })).toEqual({ refused: expect.stringContaining("reads.all") });
+    expect(read?.run(model, {}, { complete: true, holdsAll: () => true })).toEqual([]);
   });
 
   it("keeps the frozen stored names: command types and block table kinds", () => {

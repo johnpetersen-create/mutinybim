@@ -76,7 +76,7 @@ export function executePipeSizeCommand(model: ModelState, command: PipeSizeComma
     k += 1;
     const first = chain.current.elements[ids[0] ?? ""];
     if (first?.kind !== "run_segment" || first.size.shape !== "pipe") continue;
-    chain.run({ type: "resize_stretch", idPrefix: `${command.idPrefix}-${k}`, segmentIds: ids, size: { ...first.size, nominalMm } }, `Making ${ids.length === 1 ? `the ${runLabel(chain.current.elements, first)}` : `${ids.length} pipes`} ${inchLabel(nominalMm / IN)}`);
+    chain.run({ type: "resize_stretch", idPrefix: `${command.idPrefix}-${k}`, segmentIds: ids, size: { ...first.size, nominalMm }, keepMaterial: true }, `Making ${ids.length === 1 ? `the ${runLabel(chain.current.elements, first)}` : `${ids.length} pipes`} ${inchLabel(nominalMm / IN)}`);
     changed += ids.length;
   }
   return chain.result(command.label ?? `Resized ${changed} pipe${changed === 1 ? "" : "s"} on ${system.name}`);

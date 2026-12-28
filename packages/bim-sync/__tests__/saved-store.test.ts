@@ -205,7 +205,11 @@ describe("an in-memory host started with a save function", () => {
     await settle();
     expect(onMain.outcome).toMatchObject({ status: "committed" });
 
-    const branch = await host.registry.create({ baseModelId: "site-1", name: "Option B", baseRevision: start.revision + 1, createdBy: avery.id });
+    const creating = host.registry.create({ baseModelId: "site-1", name: "Option B", baseRevision: start.revision + 1, createdBy: avery.id });
+    await settle();
+    expect(await host.registry.list("site-1")).toHaveLength(0);
+    held.land();
+    const branch = await creating;
     const copy = await host.open(branch.modelId);
     if (!copy) throw new Error("copy not served");
     expect(copy.sequencer.groupCommit()).toBe(true);
@@ -228,7 +232,11 @@ describe("an in-memory host started with a save function", () => {
 
   it("drain waits for the saves of Main and of every open copy", async () => {
     const { host, held, start } = await startSaved();
-    const branch = await host.registry.create({ baseModelId: "site-1", name: "Option B", baseRevision: start.revision, createdBy: avery.id });
+    const creating = host.registry.create({ baseModelId: "site-1", name: "Option B", baseRevision: start.revision, createdBy: avery.id });
+    await settle();
+    expect(await host.registry.list("site-1")).toHaveLength(0);
+    held.land();
+    const branch = await creating;
     const copy = await host.open(branch.modelId);
     if (!copy) throw new Error("copy not served");
     const onMain = answerOf(host.main.sequencer.submit(cfm("k-main", start.revision, 500)));

@@ -1,6 +1,7 @@
 import type { ImportExtrusion, ImportPoint, ImportTopCut } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepToken } from "../read";
-import type { Frame, GeometryReader } from "./geometry";
+import type { GeometryReader } from "./geometry";
+import { apply, compose, type Frame } from "./frame";
 
 /**
  * The tops of upright solids cut by planes, read as those planes (`ImportTopCut`), for walls whose top isn't level:
@@ -18,13 +19,6 @@ const UPRIGHT = 1e-3;
 const AREA_SHARE = 1e-3;
 
 const dot = (a: ImportPoint, b: ImportPoint): number => a.x * b.x + a.y * b.y + a.z * b.z;
-// A frame's own (geometry.ts has the same; kept here so this file doesn't import geometry.ts at run time, which imports it).
-const turn = (f: Frame, v: ImportPoint): ImportPoint => ({ x: f.x.x * v.x + f.y.x * v.y + f.z.x * v.z, y: f.x.y * v.x + f.y.y * v.y + f.z.y * v.z, z: f.x.z * v.x + f.y.z * v.y + f.z.z * v.z });
-const apply = (f: Frame, p: ImportPoint): ImportPoint => {
-  const r = turn(f, p);
-  return { x: f.o.x + r.x, y: f.o.y + r.y, z: f.o.z + r.z };
-};
-const compose = (outer: Frame, inner: Frame): Frame => ({ o: apply(outer, inner.o), x: turn(outer, inner.x), y: turn(outer, inner.y), z: turn(outer, inner.z) });
 const unit = (a: ImportPoint): ImportPoint => {
   const l = Math.hypot(a.x, a.y, a.z);
   return { x: a.x / l, y: a.y / l, z: a.z / l };
@@ -109,6 +103,16 @@ export function cappedPrism(geo: GeometryReader, shellRef: StepToken | undefined
     if (pts.length < 3 || pts.some((p) => !p)) return null;
     faces.push((pts as ImportPoint[]).map((p) => apply(frame, p)));
   }
+  return cappedPrismOf(faces, maxFaces);
+}
+
+/**
+ * `cappedPrism` read from faces in world space, each one loop: a shell's, or a face set's with the triangles in one
+ * plane put back together (`mergeCoplanar`). Null for anything else.
+ */
+export function cappedPrismOf(read: readonly (readonly ImportPoint[])[], maxFaces: number): ImportExtrusion | null {
+  if (read.length < 5 || read.length > maxFaces) return null;
+  const faces = read.map((loop) => [...loop]);
   // Every face there: read from the lying faces alone, a shell missing an upright face would pass for a prism.
   if (!closesRound(faces)) return null;
   const { min: { z: zMin }, max: { z: zMax } } = boxOf(faces.flat());

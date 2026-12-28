@@ -77,19 +77,30 @@ function decide(found: HeldDisposition, finding: Pick<FindingRef, "source">, inh
   return { state: "disposed", disposition: d, inherited };
 }
 
-/** Where one finding stands on the copy `view` names. Agents' decisions never count (they propose; a person records). */
-export function dispositionStanding(finding: Pick<FindingRef, "id" | "source">, index: DispositionIndex, view: LineageView = MAIN_VIEW, options: StandingOptions = {}): DispositionStanding {
-  const all = index.byFinding.get(finding.id);
-  if (!all || all.length === 0) return { state: "open" };
+/**
+ * The decision in force on one finding on the copy `view` names, before it is
+ * read as a standing: the latest by a person on the copy itself, else on the
+ * nearest ancestor at its fork. A retraction is returned as it is (it is in
+ * force: it took the decision back). Null: nobody decided anything.
+ */
+export function dispositionInForce(findingId: string, index: DispositionIndex, view: LineageView = MAIN_VIEW): { readonly held: HeldDisposition; readonly inherited: boolean } | null {
+  const all = index.byFinding.get(findingId);
+  if (!all || all.length === 0) return null;
   const people = all.filter((h) => h.disposition.by.kind === "person");
   const own = new Set([view.lineageId, ...(view.acceptedFrom ?? [])]);
   const mine = latest(people.filter((h) => own.has(h.disposition.scope.lineageId)));
-  if (mine) return decide(mine, finding, false, options);
+  if (mine) return { held: mine, inherited: false };
   for (const a of view.ancestors ?? []) {
     const theirs = latest(people.filter((h) => h.disposition.scope.lineageId === a.lineageId && (h.recordedRevision === null || h.recordedRevision <= a.forkRevision)));
-    if (theirs) return decide(theirs, finding, true, options);
+    if (theirs) return { held: theirs, inherited: true };
   }
-  return { state: "open" };
+  return null;
+}
+
+/** Where one finding stands on the copy `view` names. Agents' decisions never count (they propose; a person records). */
+export function dispositionStanding(finding: Pick<FindingRef, "id" | "source">, index: DispositionIndex, view: LineageView = MAIN_VIEW, options: StandingOptions = {}): DispositionStanding {
+  const found = dispositionInForce(finding.id, index, view);
+  return found ? decide(found.held, finding, found.inherited, options) : { state: "open" };
 }
 
 /** Whether a standing still needs someone: open, re-opened by a version change, or a deferral that has run out. */

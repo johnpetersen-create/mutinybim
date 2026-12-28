@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalBytes, payloadDigest, reviewedTitleProfileSchema, reviewTitleBlockFields, titleReviewFields, type TitleFieldObservation } from "@permitzip/bim-kernel";
+import { canonicalBytes, payloadDigest, reviewedTitleProfileSchema, reviewTitleBlockFields, titleReviewFields, type TitleFieldObservation } from "@permitzip/bim-kernel/received-files";
 import { z } from "zod";
 import { loadPdfjs, type PdfTextItemLike } from "../support/cut-sheet/pdfjs";
 
@@ -24,7 +24,10 @@ export const receivedTitleBlockReviewSchema = z.object({
 export type ReceivedTitleBlockReview = z.infer<typeof receivedTitleBlockReviewSchema>;
 export const MAX_TITLE_BLOCK_PDF_BYTES = 20 * 1024 * 1024;
 
-function isPlaced(item: unknown): item is PdfTextItemLike {
+/** Text whose position on the page (the last two numbers of its transform) can be read. */
+type PlacedText = PdfTextItemLike & { readonly transform: { readonly 4: number; readonly 5: number } };
+
+function isPlaced(item: unknown): item is PlacedText {
   if (typeof item !== "object" || item === null) return false;
   const transform: unknown = Reflect.get(item, "transform");
   return typeof Reflect.get(item, "str") === "string" && Array.isArray(transform) && Number.isFinite(transform[4]) && Number.isFinite(transform[5]);
@@ -47,7 +50,7 @@ export async function inspectReceivedTitleBlock(input: ReceivedTitleBlockReview,
     const text = await page.getTextContent();
     if (text.items.length > 30_000) throw new Error("The selected page has too much text to review.");
     const placed = text.items.filter(isPlaced).flatMap((t) => {
-      const [x, y] = viewport.convertToViewportPoint(t.transform[4]!, t.transform[5]!);
+      const [x, y] = viewport.convertToViewportPoint(t.transform[4], t.transform[5]);
       const value = t.str.trim();
       return value ? [{ text: value, x: x / viewport.width, y: y / viewport.height }] : [];
     });

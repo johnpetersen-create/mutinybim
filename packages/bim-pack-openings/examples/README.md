@@ -61,5 +61,4 @@ The last line counts how many mistakes were each caught by exactly one check. Wi
 
 ## What this is and isn't
 
-This is a drafting aid on a made-up door, not a code check. Every check needs licensed review before permit, bid or
-construction use. Your rating table and limits go into the model; the add-on ships none.
+This is a drafting aid on a made-up door, not a code check. Your rating table and limits go into the model; the add-on ships none.

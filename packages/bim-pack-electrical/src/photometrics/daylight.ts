@@ -169,8 +169,7 @@ export function evaluateDaylightAtPoint(
   let fc = 0;
 
   // 1. Stratified diffuse sky dome
-  for (let i = 0; i < sky.patches.length; i++) {
-    const p = sky.patches[i]!;
+  for (const p of sky.patches) {
     const cosInc = p.ux * nx + p.uy * ny + p.uz * nz;
     if (cosInc <= 1e-4) continue;
     const t = occlusion.rayTransmittance(

@@ -43,6 +43,19 @@ type ChildMessage = { ready: true; heapLimitMb: number } | { ready?: undefined; 
 /** V8's heap-limit abort, as the child prints it to stderr. */
 const HEAP_LIMIT = /Reached heap limit|JavaScript heap out of memory/;
 
+/**
+ * The child's own heap flags. The young generation is pinned as well as old space:
+ * V8's heap limit is old space plus three semi-spaces, and Node 24 raised the default
+ * semi-space, so a bare `--max-old-space-size=64` reports 160 MB on Node 26 and the cap
+ * check below refuses every run. Same value as the sealed runner's `CHILD_SEMI_SPACE_MB`
+ * (bim-script-runner's protocol.ts, which this package can't import).
+ */
+export const CHILD_SEMI_SPACE_MB = 16;
+
+export function childHeapArgs(limits: Pick<RunnerLimits, "memoryMb">): string[] {
+  return [`--max-old-space-size=${limits.memoryMb}`, `--max-semi-space-size=${CHILD_SEMI_SPACE_MB}`];
+}
+
 // A child process, not a worker thread: V8 flags are process-wide, so a host started with
 // `--max-old-space-size` (CI's NODE_OPTIONS) overrides a worker's `resourceLimits` and the
 // memory cap silently stops applying. The child gets its own flags and an empty environment.
@@ -59,7 +72,7 @@ export class ProcessRunner implements ScriptRunner {
     const started = performance.now();
     const ms = () => performance.now() - started;
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [`--max-old-space-size=${this.limits.memoryMb}`, "-e", CHILD], { env: {}, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+      const child = spawn(process.execPath, [...childHeapArgs(this.limits), "-e", CHILD], { env: {}, stdio: ["ignore", "ignore", "pipe", "ipc"] });
       let stderr = "";
       child.stderr?.on("data", (chunk: Buffer) => {
         stderr += chunk.toString();

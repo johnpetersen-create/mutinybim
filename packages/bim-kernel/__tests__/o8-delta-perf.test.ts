@@ -4,15 +4,15 @@
  * Round 8b lane O perf row `qto.delta.revision_pair` (in-process): the
  * quantity change between two revisions of the all-discipline building, read
  * the way the model server and the browser read it (the ids changed in the
- * range, then those elements and what they name at both ends through
- * `stateAt`), then measured. 200 revisions of 10 rewritten elements each
+ * range and after it, at both ends through `stateAt`; the rest from the
+ * head), then measured. 200 revisions of 10 rewritten elements each
  * (2,000 changed ids) behind the head, the range ending 50 revisions before
  * it (so the later changes are read too). Budget: 100 / 200 ms at 250k,
  * 200 / 400 ms at 1M.
  *
  * O8_PERF=1 runs it; O8_PERF_SCALE=250k or 1M picks the building (default XS).
  */
-import { asElementId, asRevision, changedBetween, hostedIds, quantityDeltaFromReads, readForQuantityDelta, stateAt, type BimElement, type Changeset, type ModelState } from "../src";
+import { asElementId, asRevision, changedBetween, quantityDeltaFromReads, readForQuantityDelta, stateAt, type BimElement, type Changeset, type ModelState } from "../src";
 
 import { createFullBimModel, FULL_BIM_TIERS } from "@permitzip/bim-first-party/seed";
 
@@ -76,7 +76,7 @@ describePerf("o8-delta-perf (qto.delta.revision_pair)", () => {
       const t0 = performance.now();
       const ids = changedBetween(changesets, from, to);
       const later = changedBetween(changesets, to, head.revision);
-      const reads = await readForQuantityDelta(ids, async (end, want) => stateAt(head, end === "from" ? from : to, changesets, want.map(asElementId)), { hostedNow: (h) => hostedIds(head.elements, h), laterChanged: later });
+      const reads = await readForQuantityDelta(ids, async (end, want) => stateAt(head, end === "from" ? from : to, changesets, want.map(asElementId)), { headNow: head.elements, laterChanged: later });
       quantityDeltaFromReads(reads, ids, { all: true });
       times.push(performance.now() - t0);
       changed = ids.length;

@@ -1,7 +1,11 @@
+import { z } from 'zod'
 import { fittingBody, flexPoints, type ModelState, type Point3, type PortRef, type RunFitting, type RunSegment, type View3dCamera } from '@permitzip/bim-kernel'
 
 export type CameraPose = Pick<View3dCamera, 'eye' | 'target'>
 export type Waypoint = CameraPose & { readonly seconds: number }
+const pointSchema = z.looseObject({ x: z.number(), y: z.number(), z: z.number() })
+/** One saved waypoint, as the browser session keeps it. */
+export const waypointSchema: z.ZodType<Waypoint> = z.looseObject({ eye: pointSchema, target: pointSchema, seconds: z.number() })
 export type RunEnd = 'start' | 'end'
 
 const distance = (a: Point3, b: Point3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
@@ -12,21 +16,31 @@ const mix = (a: Point3, b: Point3, t: number): Point3 => ({
 /** Distances include vertical travel and every vertex on a flexible run. */
 function measured(points: readonly Point3[]) {
   const stations = [0]
-  for (let i = 1; i < points.length; i++) stations.push(stations[i - 1]! + distance(points[i - 1]!, points[i]!))
-  return { points, stations, length: stations[stations.length - 1]! }
+  let length = 0
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i]
+    if (!a || !b) throw new Error('This camera path is missing one of its points.')
+    length += distance(a, b)
+    stations.push(length)
+  }
+  return { points, stations, length }
 }
 type MeasuredPath = ReturnType<typeof measured>
+
+const noPoints = () => new Error('This camera path has no points to follow.')
 
 export function pointAlong(path: MeasuredPath, at: number): Point3 {
   const { points, stations } = path
   let lo = 0, hi = points.length - 1
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1
-    if (stations[mid]! <= at) lo = mid
+    const station = stations[mid]
+    if (station !== undefined && station <= at) lo = mid
     else hi = mid
   }
-  const t = Math.max(0, Math.min(1, (at - stations[lo]!) / (stations[hi]! - stations[lo]! || 1)))
-  return mix(points[lo]!, points[hi]!, t)
+  const a = points[lo], b = points[hi], from = stations[lo], to = stations[hi]
+  if (!a || !b || from === undefined || to === undefined) throw noPoints()
+  return mix(a, b, Math.max(0, Math.min(1, (at - from) / (to - from || 1))))
 }
 
 function fittingCenterline(
@@ -39,12 +53,12 @@ function fittingCenterline(
   const tube = body.tubes[0]
   const inFace = body.faces[incoming.id]?.center
   const outFace = body.faces[outgoing.id]?.center
-  if (!tube || tube.rings.length < 2 || !inFace || !outFace) return null
-  const first = tube.rings[0]!.center
-  const last = tube.rings[tube.rings.length - 1]!.center
+  const first = tube?.rings[0]?.center
+  const last = tube?.rings[tube.rings.length - 1]?.center
+  if (!tube || tube.rings.length < 2 || !first || !last || !inFace || !outFace) return null
   const forward = distance(first, inFace) + distance(last, outFace) <= distance(last, inFace) + distance(first, outFace)
   const ordered = forward ? tube.rings : [...tube.rings].reverse()
-  if (distance(ordered[0]!.center, inFace) > 1 || distance(ordered[ordered.length - 1]!.center, outFace) > 1) return null
+  if (distance(forward ? first : last, inFace) > 1 || distance(forward ? last : first, outFace) > 1) return null
   return {
     cutIn: Math.max(0, body.takeoffs[incoming.id] ?? 0),
     cutOut: Math.max(0, body.takeoffs[outgoing.id] ?? 0),
@@ -73,8 +87,9 @@ export function traceCameraRoute(model: ModelState, first: RunSegment, entry: Ru
     append(pointAlong(path, fromAt))
     for (let i = 0; i < path.points.length; i++) {
       const index = reverse ? path.points.length - 1 - i : i
-      const s = path.stations[index]!
-      if (reverse ? (s < fromAt && s > toAt) : (s > fromAt && s < toAt)) append(path.points[index]!)
+      const s = path.stations[index], p = path.points[index]
+      if (s === undefined || !p) throw new Error('This camera path is missing one of its points.')
+      if (reverse ? (s < fromAt && s > toAt) : (s > fromAt && s < toAt)) append(p)
     }
     append(pointAlong(path, toAt))
   }
@@ -184,15 +199,20 @@ export function defaultFlight(camera: CameraPose): Waypoint[] {
 }
 
 export function validFlight(shots: readonly Waypoint[]): boolean {
-  return shots.length >= 2 && shots.every((s, i) => Number.isFinite(s.seconds) && (i ? s.seconds > shots[i - 1]!.seconds : s.seconds === 0)
-    && [s.eye, s.target].every(p => [p.x, p.y, p.z].every(Number.isFinite)) && distance(s.eye, s.target) > 1)
+  return shots.length >= 2 && shots.every((s, i) => {
+    const before = shots[i - 1]
+    return Number.isFinite(s.seconds) && (i === 0 ? s.seconds === 0 : before !== undefined && s.seconds > before.seconds)
+      && [s.eye, s.target].every(p => [p.x, p.y, p.z].every(Number.isFinite)) && distance(s.eye, s.target) > 1
+  })
 }
 
 export function flightPose(shots: readonly Waypoint[], seconds: number): CameraPose {
   const next = shots.findIndex(s => s.seconds >= seconds)
-  if (next <= 0) return shots[next === 0 ? 0 : shots.length - 1]!
-  const a = shots[next - 1]!, b = shots[next]!
-  if (seconds === b.seconds) return b
+  const b = shots[next < 0 ? shots.length - 1 : next]
+  if (!b) throw new Error('This flyover has no waypoints.')
+  if (next <= 0 || seconds === b.seconds) return b
+  const a = shots[next - 1]
+  if (!a) throw new Error('This flyover is missing a waypoint.')
   const t = (seconds - a.seconds) / (b.seconds - a.seconds)
   const ease = t * t * (3 - 2 * t)
   const eye = mix(a.eye, b.eye, ease)

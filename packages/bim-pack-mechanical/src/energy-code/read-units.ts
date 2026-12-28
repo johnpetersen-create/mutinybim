@@ -3,7 +3,7 @@
 import { elementsOfKind, spaceLabel, spaceMeasure, spacesOfZone, zonesServedBy, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { spaceUseCatalog } from "@permitzip/bim-library";
 import { evaluateProvisions, type CompiledProvisionSet, type ProvisionReport, type ProvisionValue } from "@permitzip/bim-calc";
-import { ENERGY_CODE_PARAMS, readEnergyCodeUnitData, resolveSiteClimate, statedUnitValue, type EnergyCodeDataInput } from "@permitzip/bim-pack-thermal";
+import { ENERGY_CODE_PARAMS, readEnergyCodeUnitData, resolveSiteClimate, sequenceControlSettings, statedUnitValue, type EnergyCodeDataInput } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { VentilationEngine } from "../calc/ventilation/engine";
 import { energyCodeProjectSubject, energyCodeSubject, type EnergyCodeProject, type EnergyCodeUnitInput, type ServedSpace } from "./vocabulary";
@@ -33,7 +33,7 @@ function servedSpaces(model: ModelState, unitId: ElementId): readonly ServedSpac
 }
 
 function readUnit(model: ModelState, id: ElementId, label: string, def: PartTypeDefinition, part: PartInstance | null, given?: Readonly<Record<string, ParamValue>>): EnergyCodeUnit {
-  const from: EnergyCodeDataInput = { def, values: part?.values ?? {}, sections: def.sections ?? [], ...(given ? { given } : {}) };
+  const from: EnergyCodeDataInput = { def, values: part?.values ?? {}, sections: def.sections ?? [], ...(part ? { sequence: sequenceControlSettings(model.elements, part.id) } : {}), ...(given ? { given } : {}) };
   return { id, label, typeName: def.typeName, data: readEnergyCodeUnitData(from), spaces: part ? servedSpaces(model, part.id) : null, from };
 }
 

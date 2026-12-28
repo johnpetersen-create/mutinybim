@@ -1,3 +1,4 @@
+import { cornerAt, signedPolygonArea } from "./area-pieces";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import { distanceToOutline } from "../geometry";
 import { pointInPolygon } from "../drawing/polygon-clip";
@@ -98,40 +99,29 @@ const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
 const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
 const cross = (a: Vec2, b: Vec2): number => a.x * b.y - a.y * b.x;
 
-function signedArea(ring: readonly Vec2[]): number {
-  let twice = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    twice += a.x * b.y - b.x * a.y;
-  }
-  return twice / 2;
-}
-
 /** The outline walked counter-clockwise (interior on the left of every edge); the stored order when it already is. */
 export function outlineCcw(outline: readonly Vec2[]): Vec2[] {
-  return signedArea(outline) < 0 ? [...outline].reverse() : [...outline];
+  return signedPolygonArea(outline) < 0 ? [...outline].reverse() : [...outline];
 }
 
 /** Which counter-clockwise edge a stored edge is (a clockwise outline is walked backwards), or the stored index itself. */
 export function ccwEdgeOfStored(outline: readonly Vec2[], stored: number): number {
   const n = outline.length;
-  return signedArea(outline) < 0 ? (((n - 2 - stored) % n) + n) % n : stored;
+  return signedPolygonArea(outline) < 0 ? (((n - 2 - stored) % n) + n) % n : stored;
 }
 
 const near = (a: Vec2, b: Vec2): boolean => Math.hypot(a.x - b.x, a.y - b.y) <= VERTEX_TOL_MM;
 
 function vertexAt(ring: readonly Vec2[], p: Vec2): number {
-  for (let i = 0; i < ring.length; i++) if (near(ring[i]!, p)) return i;
-  return -1;
+  return ring.findIndex((corner) => near(corner, p));
 }
 
 /** The run of `count` edges starting at counter-clockwise edge `first`, as a binding. */
 export function bindEdgeRun(ring: readonly Vec2[], first: number, count: number): SlabEdgeRun {
   const n = ring.length;
   return {
-    from: { ...ring[first % n]! },
-    to: { ...ring[(first + count) % n]! },
+    from: { ...cornerAt(ring, first % n) },
+    to: { ...cornerAt(ring, (first + count) % n) },
     ordinal: first % n,
     edgeCount: count,
     vertexCount: n,
@@ -139,9 +129,14 @@ export function bindEdgeRun(ring: readonly Vec2[], first: number, count: number)
 }
 
 interface Resolution {
-  readonly edges: readonly number[];
+  /** A run that resolves always follows at least one edge. */
+  readonly edges: readonly [number, ...number[]];
   readonly rebound?: "ordinal";
 }
+
+/** `count` edges (at least one) from edge `first`, round an outline of `n`. */
+const edgesFrom = (first: number, count: number, n: number): [number, ...number[]] =>
+  [first, ...Array.from({ length: count - 1 }, (_, k) => (first + 1 + k) % n)];
 
 function resolveRun(ring: readonly Vec2[], run: SlabEdgeRun): Resolution | null {
   const n = ring.length;
@@ -149,10 +144,12 @@ function resolveRun(ring: readonly Vec2[], run: SlabEdgeRun): Resolution | null 
   const j = vertexAt(ring, run.to);
   if (i >= 0 && j >= 0 && i !== j) {
     const count = (j - i + n) % n;
-    return { edges: Array.from({ length: count }, (_, k) => (i + k) % n) };
+    return { edges: edgesFrom(i, count, n) };
   }
-  if (n === run.vertexCount && run.edgeCount >= 1 && run.edgeCount < n && run.ordinal >= 0 && run.ordinal < n) {
-    return { edges: Array.from({ length: run.edgeCount }, (_, k) => (run.ordinal + k) % n), rebound: "ordinal" };
+  if (n === run.vertexCount &&
+      Number.isInteger(run.edgeCount) && run.edgeCount >= 1 && run.edgeCount < n &&
+      Number.isInteger(run.ordinal) && run.ordinal >= 0 && run.ordinal < n) {
+    return { edges: edgesFrom(run.ordinal, run.edgeCount, n), rebound: "ordinal" };
   }
   return null;
 }
@@ -182,6 +179,8 @@ export function edgeThickeningDimensionProblem(t: Pick<SlabEdgeThickening, "widt
 }
 
 interface Edge {
+  /** Its place in the counter-clockwise outline. */
+  readonly index: number;
   readonly a: Vec2;
   readonly b: Vec2;
   readonly len: number;
@@ -190,12 +189,12 @@ interface Edge {
 }
 
 function edgeOf(ring: readonly Vec2[], e: number): Edge | null {
-  const a = ring[e % ring.length]!;
-  const b = ring[(e + 1) % ring.length]!;
+  const a = cornerAt(ring, e % ring.length);
+  const b = cornerAt(ring, (e + 1) % ring.length);
   const d = sub(b, a);
   const len = Math.hypot(d.x, d.y);
   if (len < 1e-6) return null;
-  return { a, b, len, n: { x: -d.y / len, y: d.x / len } };
+  return { index: e, a, b, len, n: { x: -d.y / len, y: d.x / len } };
 }
 
 /** The point `dist` inside a corner of two edges whose inward normals are `n0` and `n1`: where their offset lines meet. Null when the corner is too sharp. */
@@ -227,7 +226,7 @@ function selfIntersects(poly: readonly Vec2[]): boolean {
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
       if (j === i + 1 || (i === 0 && j === n - 1)) continue;
-      if (crosses(poly[i]!, poly[(i + 1) % n]!, poly[j]!, poly[(j + 1) % n]!)) return true;
+      if (crosses(cornerAt(poly, i), cornerAt(poly, (i + 1) % n), cornerAt(poly, j), cornerAt(poly, (j + 1) % n))) return true;
     }
   }
   return false;
@@ -239,8 +238,8 @@ const strictlyInside = (p: Vec2, poly: readonly Vec2[]): boolean => pointInPolyg
 function quadsOverlap(a: readonly Vec2[], b: readonly Vec2[]): boolean {
   for (const poly of [a, b]) {
     for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]!;
-      const q = poly[(i + 1) % poly.length]!;
+      const p = cornerAt(poly, i);
+      const q = cornerAt(poly, (i + 1) % poly.length);
       const len = Math.hypot(q.x - p.x, q.y - p.y);
       if (len < 1e-9) continue;
       const axis = { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
@@ -269,28 +268,26 @@ interface Built {
   readonly lengthMm: number;
 }
 
+/** A run's own edges in order, and the edges beyond its ends where it stops on a corner's mitre. */
+interface RunEdges {
+  readonly before: Edge | null;
+  readonly along: readonly [Edge, ...Edge[]];
+  readonly after: Edge | null;
+}
+
+function squareOff(at: Vec2, n: Vec2, dist: number): Vec2 {
+  return { x: at.x + n.x * dist, y: at.y + n.y * dist };
+}
+
 /** The inner points of a run `dist` in, one per run vertex, or why they can't be made. */
-function innerPoints(ring: readonly Vec2[], edges: readonly number[], startCap: Cap, endCap: Cap, dist: number): readonly Vec2[] | string {
-  const n = ring.length;
-  const list: Edge[] = [];
-  for (const e of edges) {
-    const edge = edgeOf(ring, e);
-    if (!edge) return `edge ${e + 1} has no length`;
-    list.push(edge);
-  }
-  const before = startCap === "mitre" ? edgeOf(ring, (edges[0]! - 1 + n) % n) : null;
-  const after = endCap === "mitre" ? edgeOf(ring, (edges[edges.length - 1]! + 1) % n) : null;
-  const out: Vec2[] = [];
-  for (let m = 0; m <= list.length; m++) {
-    const prev = m === 0 ? before : list[m - 1]!;
-    const next = m === list.length ? after : list[m]!;
-    const at = m === 0 ? list[0]!.a : list[m - 1]!.b;
-    let p: Vec2 | null;
-    if (prev && next) p = mitre(at, prev.n, next.n, dist);
-    else {
-      const only = (next ?? prev)!;
-      p = { x: at.x + only.n.x * dist, y: at.y + only.n.y * dist };
-    }
+function innerPoints({ before, along, after }: RunEdges, dist: number): readonly Vec2[] | string {
+  const [first] = along;
+  const start = before ? mitre(first.a, before.n, first.n, dist) : squareOff(first.a, first.n, dist);
+  if (!start) return "a corner is too sharp to mitre";
+  const out: Vec2[] = [start];
+  for (const [i, edge] of along.entries()) {
+    const next = along[i + 1] ?? after;
+    const p = next ? mitre(edge.b, edge.n, next.n, dist) : squareOff(edge.b, edge.n, dist);
     if (!p) return "a corner is too sharp to mitre";
     out.push(p);
   }
@@ -305,32 +302,46 @@ function build(
   ring: readonly Vec2[],
   holes: readonly (readonly Vec2[])[],
   t: SlabEdgeThickening,
-  edges: readonly number[],
+  edges: Resolution["edges"],
   startCap: Cap,
   endCap: Cap,
   units: UnitSystem,
 ): Built | string {
   const n = ring.length;
+  const [first, ...others] = edges;
+  const firstEdge = edgeOf(ring, first);
+  if (!firstEdge) return `edge ${first + 1} has no length`;
+  const along: [Edge, ...Edge[]] = [firstEdge];
+  for (const e of others) {
+    const edge = edgeOf(ring, e);
+    if (!edge) return `edge ${e + 1} has no length`;
+    along.push(edge);
+  }
+  const run: RunEdges = {
+    before: startCap === "mitre" ? edgeOf(ring, (first - 1 + n) % n) : null,
+    along,
+    after: endCap === "mitre" ? edgeOf(ring, ((edges.at(-1) ?? first) + 1) % n) : null,
+  };
   const outer: Vec2[] = [];
-  for (let m = 0; m <= edges.length; m++) outer.push(ring[(edges[0]! + m) % n]!);
-  const bottomWidth = t.profile === "tapered" ? t.bottomWidthMm! : t.widthMm;
-  const top = innerPoints(ring, edges, startCap, endCap, t.widthMm);
+  for (let m = 0; m <= edges.length; m++) outer.push(cornerAt(ring, (first + m) % n));
+  const bottomWidth = t.profile === "tapered" ? t.bottomWidthMm : t.widthMm;
+  if (bottomWidth === undefined) return "A tapered edge needs a bottom width";
+  const top = innerPoints(run, t.widthMm);
   if (typeof top === "string") return top;
-  const bottom = innerPoints(ring, edges, startCap, endCap, bottomWidth);
+  const bottom = innerPoints(run, bottomWidth);
   if (typeof bottom === "string") return bottom;
-  const mid = innerPoints(ring, edges, startCap, endCap, (t.widthMm + bottomWidth) / 2);
+  const mid = innerPoints(run, (t.widthMm + bottomWidth) / 2);
   if (typeof mid === "string") return mid;
 
   // The offset must keep running the way the edge does: a band wider than the edge allows turns back on itself.
-  for (let i = 0; i < edges.length; i++) {
-    const e = edgeOf(ring, edges[i]!)!;
+  for (const [i, e] of along.entries()) {
     for (const [inner, w] of [[top, t.widthMm], [bottom, bottomWidth]] as const) {
-      const along = dot(sub(inner[i + 1]!, inner[i]!), { x: (e.b.x - e.a.x) / e.len, y: (e.b.y - e.a.y) / e.len });
-      if (along < MIN_INNER_MM) {
-        const at1 = innerPoints(ring, edges, startCap, endCap, 1);
-        const shrink = typeof at1 === "string" ? null : e.len - dot(sub(at1[i + 1]!, at1[i]!), { x: (e.b.x - e.a.x) / e.len, y: (e.b.y - e.a.y) / e.len });
+      const innerRun = dot(sub(cornerAt(inner, i + 1), cornerAt(inner, i)), { x: (e.b.x - e.a.x) / e.len, y: (e.b.y - e.a.y) / e.len });
+      if (innerRun < MIN_INNER_MM) {
+        const at1 = innerPoints(run, 1);
+        const shrink = typeof at1 === "string" ? null : e.len - dot(sub(cornerAt(at1, i + 1), cornerAt(at1, i)), { x: (e.b.x - e.a.x) / e.len, y: (e.b.y - e.a.y) / e.len });
         const most = shrink && shrink > 0 ? Math.floor(((e.len - MIN_INNER_MM) / shrink) * 10) / 10 : null;
-        return `${fineLengthText(w, units)} is too wide for edge ${edges[i]! + 1}: its inner side closes up${most !== null && most > 0 ? ` (at most ${lengthText(most, units, { round: "down" })} there)` : ""}`;
+        return `${fineLengthText(w, units)} is too wide for edge ${e.index + 1}: its inner side closes up${most !== null && most > 0 ? ` (at most ${lengthText(most, units, { round: "down" })} there)` : ""}`;
       }
     }
   }
@@ -341,12 +352,12 @@ function build(
 
   // It stays inside the slab: no part of its inner side or ends may cross the outline or a hole.
   const innerSides: Array<readonly [Vec2, Vec2]> = [];
-  for (let i = 0; i < edges.length; i++) innerSides.push([top[i]!, top[i + 1]!]);
-  innerSides.push([outer[0]!, top[0]!], [outer[outer.length - 1]!, top[top.length - 1]!]);
+  for (let i = 0; i < edges.length; i++) innerSides.push([cornerAt(top, i), cornerAt(top, i + 1)]);
+  innerSides.push([cornerAt(outer, 0), cornerAt(top, 0)], [cornerAt(outer, edges.length), cornerAt(top, edges.length)]);
   const boundaries: ReadonlyArray<readonly Vec2[]> = [ring, ...holes];
   for (const [a, b] of innerSides) {
     for (const edge of boundaries) {
-      for (let k = 0; k < edge.length; k++) if (crosses(a, b, edge[k]!, edge[(k + 1) % edge.length]!)) return "it would reach past the slab's other edges or into a hole; make it narrower";
+      for (let k = 0; k < edge.length; k++) if (crosses(a, b, cornerAt(edge, k), cornerAt(edge, (k + 1) % edge.length))) return "it would reach past the slab's other edges or into a hole; make it narrower";
     }
   }
   for (const h of holes) {
@@ -357,18 +368,18 @@ function build(
   }
 
   const segments: EdgeThickeningSegment[] = edges.map((_, i) => ({
-    outerA: outer[i]!,
-    outerB: outer[i + 1]!,
-    innerTopA: top[i]!,
-    innerTopB: top[i + 1]!,
-    innerBotA: bottom[i]!,
-    innerBotB: bottom[i + 1]!,
+    outerA: cornerAt(outer, i),
+    outerB: cornerAt(outer, i + 1),
+    innerTopA: cornerAt(top, i),
+    innerTopB: cornerAt(top, i + 1),
+    innerBotA: cornerAt(bottom, i),
+    innerBotB: cornerAt(bottom, i + 1),
   }));
   // The band's plan changes by a square law between its underside and bottom: Simpson's rule on three plans is exact.
-  const area = (poly: readonly Vec2[]) => Math.abs(signedArea(poly));
+  const area = (poly: readonly Vec2[]) => Math.abs(signedPolygonArea(poly));
   const volumeMm3 = (t.depthMm / 6) * (area(topPlan) + 4 * area(stripPlan(outer, mid)) + area(bottomPlan));
   let lengthMm = 0;
-  for (let i = 0; i < edges.length; i++) lengthMm += edgeOf(ring, edges[i]!)!.len;
+  for (const e of along) lengthMm += e.len;
   return { segments, topPlan, bottomPlan, volumeM3: volumeMm3 / MM3_PER_M3, lengthMm };
 }
 
@@ -430,8 +441,8 @@ function compute(slab: Slab, list: readonly SlabEdgeThickening[], units: UnitSys
   const n = ring.length;
   const resolved: ResolvedEdgeThickening[] = [];
   for (const { t, res } of found) {
-    const first = res.edges[0]!;
-    const last = res.edges[res.edges.length - 1]!;
+    const [first] = res.edges;
+    const last = res.edges.at(-1) ?? first;
     const startCap: Cap = claimed.has((first - 1 + n) % n) ? "mitre" : "square";
     const endCap: Cap = claimed.has((last + 1) % n) ? "mitre" : "square";
     const built = build(ring, holes, t, res.edges, startCap, endCap, units);
@@ -460,8 +471,8 @@ export function rebindEdgeThickenings(oldOutline: readonly Vec2[], newOutline: r
     const before = resolveRun(oldRing, t.run);
     const same = before && oldRing.length === ring.length ? before.edges : null;
     const res = same ? { edges: same } : resolveRun(ring, t.run);
-    if (!res || res.edges.length === 0) return t;
-    return { ...t, run: bindEdgeRun(ring, res.edges[0]!, res.edges.length) };
+    if (!res) return t;
+    return { ...t, run: bindEdgeRun(ring, res.edges[0], res.edges.length) };
   });
 }
 
@@ -474,7 +485,7 @@ export function runFromStoredEdges(outline: readonly Vec2[], first: number, coun
   if (count >= n) return `A run covers at most ${n - 1} of the slab's ${n} edges; thicken the whole edge in two runs`;
   const ring = outlineCcw(outline);
   // The run's first counter-clockwise edge: a clockwise outline is walked backwards, so its last stored edge is the run's first.
-  const ccwFirst = ccwEdgeOfStored(outline, signedArea(outline) < 0 ? (first + count - 1) % n : first);
+  const ccwFirst = ccwEdgeOfStored(outline, signedPolygonArea(outline) < 0 ? (first + count - 1) % n : first);
   for (let k = 0; k < count; k++) if (!edgeOf(ring, (ccwFirst + k) % n)) return `edge ${(first + k) % n} has no length`;
   return bindEdgeRun(ring, ccwFirst, count);
 }

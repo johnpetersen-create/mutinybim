@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { dedicatedSpaceZone } from '@permitzip/bim-pack-electrical'
 import {
-  CLEARANCE_FACES, clearancePurposeLabel, clearancePurposeTable, localBounds, placeClearance, resolveClearances, resolveDim, resolveGeometry,
+  CLEARANCE_FACES, clearancePurposeLabel, clearancePurposeTable, clearanceBounds, localBounds, placeClearance, resolveClearances, resolveDim, resolveGeometry,
   type ClearanceZone as Zone, type Dim, type PartTypeDefinition as Definition,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
@@ -38,7 +38,7 @@ function preview(def: Definition, zone: Zone) {
     const geometry = resolveGeometry(def)
     if (!geometry.length) return
     const body = localBounds(geometry)
-    const local = resolveClearances([zone], undefined, body, d => resolveDim(def, {}, d))[0]
+    const local = resolveClearances([zone], undefined, clearanceBounds(geometry), d => resolveDim(def, {}, d))[0]
     if (!local) return
     // The type has no mounting elevation yet. Preview it on its insertion plane.
     const placed = placeClearance(local, { id: zone.id, position: { x: 0, y: 0 }, rotationDeg: 0 }, 0, 0)
@@ -108,7 +108,7 @@ export function ClearancesPanel({ def, unit, canEdit, change }: Props) {
       onClick={() => {
         let value = 0
         try {
-          const box = localBounds(resolveGeometry(def))
+          const box = clearanceBounds(resolveGeometry(def))
           const axis = key === 'height' ? upperOrLower ? 0 : 2 : zone.face === 'left' || zone.face === 'right' ? 0 : 1
           value = box.max[axis] - box.min[axis]
         } catch { /* An empty draft has no face to measure yet. */ }

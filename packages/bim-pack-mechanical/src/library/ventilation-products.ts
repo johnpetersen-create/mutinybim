@@ -16,10 +16,11 @@ const literature = "https://content.greenheck.com/public/DAMProd/Original/10002/
 export function family(
   version: string, key: string, name: string,
   values: PartTypeDefinition["typeValues"], params: ParamDef[],
-  symbol: PartTypeDefinition["symbol"], data: ProductOption,
+  symbol: PartTypeDefinition["symbol"], data: ProductOption, hosting?: LibraryEntry["hosting"],
 ): LibraryEntry[] {
   const base: LibraryEntry = {
     id: "builtin:" + key + "@1",
+    ...(hosting ? { hosting } : {}),
     definition: {
       familyName: name, typeName: "Coordination template", category: key.startsWith("gravity-") ? "duct_accessory" : "mechanical_equipment",
       typeParams: params, typeValues: values, instanceParams: [{ name: "serves", label: "Serves", kind: "text" }],
@@ -135,7 +136,7 @@ function cabinet(version: string) {
     manufacturer: "Greenheck", model: "CSP-A390", geometry, material: steel, connectors,
     sheet: literature + "SPCSP_catalog.pdf", access: ["right", 914],
     reference: "SP / CSP p. 10. 8 × 8 in collars, 1 in projections. 339 CFM at 0.5 in wg. 1,350 rpm, 1.33 A at 115 V. Entry and collar centers schematic. Confirm fan curve and actual electrical load.",
-  });
+  }, "ceiling_space");
 }
 
 export function ventilationFamilies(version: string): LibraryEntry[] {

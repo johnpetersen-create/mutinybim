@@ -21,7 +21,8 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { usePortalContainer } from '../../ui/overlay-boundary'
 import { nextRevisionNumber, revisionTableProblem, sheetLayoutCommand } from '../../contracts/building-model/sheet-commands'
-import type { IssueSetResult, PrintSetResult, SetSheetPage } from '../../contracts/bim/drawing-set-results'
+import type { SetSheetPage } from '../../contracts/bim/drawing-set-results'
+import type { IssuedSet, PrintedSet } from './drawing-set-answers'
 import { fetchSetStatusFrom, issueSetFrom, printSetFrom, type SetStatus } from './drawing-set-client'
 import type { SubmitCommand } from './types'
 import { useEditorHost, useOptionalEditorHost } from '@permitzip/bim-editor/host'
@@ -440,7 +441,7 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
   const [picked, setPicked] = useState<Set<string>>(() => new Set(sheets.map((s) => s.id)))
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [printed, setPrinted] = useState<Extract<PrintSetResult, { status: 'printed' }> | null>(null)
+  const [printed, setPrinted] = useState<PrintedSet | null>(null)
   const [submitted, setSubmitted] = useState<readonly string[]>([])
   const { list, selected } = sheetSelection(sheets, picked)
   const run = async () => {
@@ -544,7 +545,7 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
   const [revText, setRevText] = useState('ISSUED FOR PERMIT')
   const [accepted, setAccepted] = useState(false)
   const qualityReport = useMemo(() => runPrePrintQualityGate(model), [model])
-  const [issued, setIssued] = useState<Extract<IssueSetResult, { status: 'issued' | 'already_issued' }> | null>(null)
+  const [issued, setIssued] = useState<IssuedSet | null>(null)
   const [submitted, setSubmitted] = useState<readonly string[]>([])
   const [verifyIssue, setVerifyIssue] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)

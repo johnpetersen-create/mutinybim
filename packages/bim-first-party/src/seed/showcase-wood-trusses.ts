@@ -153,7 +153,7 @@ export function showcaseWoodTrusses(): readonly Command[] {
     // The bay's two marks only: the row of shapes has no supplier.
     { type: "create_view", viewId: views.schedule, name: "Wood Truss Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...WOOD_TRUSS_SCHEDULE, columns: scheduleColumns, filters: [{ path: "param.truss_job", op: "equals", value: "EX-1001" }] } } },
     { type: "create_sheet", sheetId: WOOD_TRUSS_SHEET, number: "S-606", name: "PREFABRICATED WOOD TRUSSES", discipline: "structure", group: "Structural", sortOrder: 365 },
-    { type: "place_viewport", viewportId: "vp-s606-plan", sheetId: WOOD_TRUSS_SHEET, viewId: views.plan, center: { x: 150, y: 130 } },
+    { type: "place_viewport", viewportId: "vp-s606-plan", sheetId: WOOD_TRUSS_SHEET, viewId: views.plan, center: { x: 150, y: 114 } },
     { type: "place_viewport", viewportId: "vp-s606-along", sheetId: WOOD_TRUSS_SHEET, viewId: views.along, center: { x: 390, y: 120 } },
     { type: "place_viewport", viewportId: "vp-s606-across", sheetId: WOOD_TRUSS_SHEET, viewId: views.across, center: { x: 600, y: 120 } },
     { type: "place_viewport", viewportId: "vp-s606-3d", sheetId: WOOD_TRUSS_SHEET, viewId: views.threeD, center: { x: 160, y: 310 } },

@@ -6,6 +6,7 @@ import {
   builtinPartType,
   elementsAabb,
   executeCommand,
+  sightBodyOf,
   sightlineSectionCommands,
   sightlineTableCommand,
   sightlineViewCommands,
@@ -15,6 +16,7 @@ import {
   type ModelState,
   type Revision,
 } from "../src/index";
+import { sectionProjector } from "../src/drawing/projection";
 
 /**
  * Line of sight from an eye at 5'-6" to a unit on a flat roof behind a 3'-0"
@@ -83,6 +85,45 @@ function handClearance(m: ModelState, eyeFt: number): number {
   const lineAtUnit = eye.z + ((PARAPET_TOP - eye.z) * toUnit) / toParapet;
   return lineAtUnit - box.max.z;
 }
+
+describe("sightBodyOf", () => {
+  it("detaches prism outlines, holes and bounds from the model and the visibility cache", () => {
+    const m = runCmds(roofModel(), [{
+      type: "create_element", elementId: "floor", kind: "slab", levelId: "L1",
+      placement: {
+        kind: "area", outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }],
+        holes: [[{ x: 500, y: 500 }, { x: 500, y: 1000 }, { x: 1000, y: 1000 }, { x: 1000, y: 500 }]],
+      },
+      size: { thicknessMm: 200 },
+    }]);
+    const first = sightBodyOf(m, "floor")!;
+    const before = JSON.stringify(m.elements.floor);
+    const prism = first.prisms[0]!;
+    Object.assign(prism.outline[0]!, { x: -999 });
+    Object.assign(prism.holes[0]![0]!, { x: -999 });
+    Object.assign(first.min, { x: -999 });
+    Object.assign(first.max, { x: -999 });
+    expect(JSON.stringify(m.elements.floor)).toBe(before);
+    const next = sightBodyOf(m, "floor")!;
+    expect(next.min.x).toBe(0);
+    expect(next.max.x).toBe(4000);
+    expect(next.prisms[0]!.outline[0]!.x).toBe(0);
+    expect(next.prisms[0]!.holes[0]![0]!.x).toBe(500);
+    expect(sightBodyOf(m, "missing")).toBeNull();
+  });
+
+  it("does not let a caller corrupt the cached triangles of a round duct", () => {
+    const m = runCmds(roofModel(), [{
+      type: "route_run", idPrefix: "sight", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 12 * IN },
+      elevationMm: 900, system: { id: "sys-sa", kind: "supply_air" }, points: [{ x: 0, y: 0 }, { x: 3000, y: 0 }],
+    }]);
+    const first = sightBodyOf(m, "sight-s1")!;
+    expect(first.triangles.length).toBeGreaterThan(0);
+    const before = first.triangles.slice();
+    first.triangles.fill(NaN);
+    expect(sightBodyOf(m, "sight-s1")!.triangles).toEqual(before);
+  });
+});
 
 describe("sightlineVisibility", () => {
   const m = roofModel();
@@ -192,6 +233,13 @@ describe("sightline drawings", () => {
   const report = sightlineVisibility(m, { eye: eyeSouth(30), targets: ["unit"] });
   const unit = report.targets[0]!;
 
+  it("copies the requested plan disciplines without keeping a reference to the caller's list", () => {
+    const showInDisciplines = ["architecture"];
+    const commands = sightlineSectionCommands(report, unit, { viewId: "limited", name: "Study", showInDisciplines });
+    showInDisciplines.push("electrical");
+    expect(commands[0]).toMatchObject({ props: { section: { showInDisciplines: ["architecture"] } } });
+  });
+
   it("cuts a section along the critical sightline with the eye, both lines and the clearance dimension, in the section's frame", () => {
     const cmds = sightlineSectionCommands(report, unit, { viewId: "sec-vp1", name: "VP-1 Sightline", label: "VP-1" });
     const after = runCmds(m, cmds);
@@ -199,6 +247,7 @@ describe("sightline drawings", () => {
     expect(view).toMatchObject({ kind: "view", viewType: "section", props: { phaseId: report.phaseId, phaseFilterId: "pf-complete" } });
     const section = view!.kind === "view" ? view!.props?.section : undefined;
     // The cut starts 6 ft behind the eye and runs north toward the unit.
+    expect(section).not.toHaveProperty("showInDisciplines");
     expect(section!.start.x).toBeCloseTo(20 * FT, 3);
     expect(section!.start.y).toBeCloseTo(-36 * FT, 0);
     expect(section!.end.y).toBeGreaterThan(box(m).max.y);
@@ -216,6 +265,25 @@ describe("sightline drawings", () => {
     expect(line[0]!.y).toBeCloseTo(SIGHTLINE_EYE_HEIGHT_MM, 3);
     expect(line[1]!.x).toBeCloseTo(pts[0]!.x, 3);
     expect(line[1]!.y).toBeCloseTo(unit.critical.target.z, 3);
+  });
+
+  it("draws the eye at the right when the unit bulks to the right of the sightline, with every note still inside the crop", () => {
+    // From the south-west the line meets the unit's near corner and the rest of it lies to the right.
+    const r = sightlineVisibility(m, { eye: { x: -20 * FT, y: -30 * FT, z: SIGHTLINE_EYE_HEIGHT_MM }, targets: ["unit"] });
+    const target = r.targets[0]!;
+    const after = runCmds(m, sightlineSectionCommands(r, target, { viewId: "sec-right", name: "From the south-west" }));
+    const view = after.elements["sec-right"];
+    if (view?.kind !== "view" || !view.props?.section) throw new Error("no section");
+    const { start, end, direction, depthMm } = view.props.section;
+    expect(direction).toBe(-1);
+    const sightline = after.elements["sec-right-sightline"];
+    const [eyeAt, targetAt] = sightline?.kind === "drawing_item" ? sightline.points : [];
+    const projector = sectionProjector(start, end, direction, depthMm);
+    expect(eyeAt!.x).toBeCloseTo(projector.project(r.eye).u, 0);
+    expect(targetAt!.x).toBeCloseTo(projector.project(target.critical.target).u, 0);
+    expect(eyeAt!.x).toBeGreaterThan(targetAt!.x);
+    const printed = (buildViewScene(after, "sec-right").scene.textBlocks ?? []).map((b) => b.itemId);
+    expect(printed.sort()).toEqual(["sec-right-eye-label", "sec-right-grazing-label", "sec-right-verdict"]);
   });
 
   it("refuses a mismatched length caption and preserves a later text edit in either display system", () => {

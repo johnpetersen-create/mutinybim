@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { z } from 'zod'
 import {
   buildHistoryGraph,
   collapseHistoryRows,
@@ -259,7 +260,7 @@ function HistoryBrowser({
     setError(null)
     setTrace(null)
     setHistoryLimit(HISTORY_LIMIT)
-    const lanes = (JSON.parse(pageKey) as string[]).map(branchId => ({ branchId }))
+    const lanes = z.array(z.string()).parse(JSON.parse(pageKey)).map(branchId => ({ branchId }))
     ask(channel, { type: 'history_log', limit: HISTORY_LIMIT, lanes }, 'history_log_result')
       .then(res => { if (generation === generationRef.current) setLog(res) })
       .catch((err: unknown) => {

@@ -1,4 +1,4 @@
-import { elementsOfKind, readRecordedCode, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, readRecordedCode, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 
 /** The ASCE 7 slot defined by the Structural Code of Record workflow (#77). */
 export const STRUCTURAL_LOADING_STANDARD_DOMAIN = "structural.asce7";
@@ -29,6 +29,10 @@ const empty = (
   hasUnconfirmedDraft,
   message,
 });
+
+/** A model-wide ASCE 7 determination, whatever its status: a change to any can change the answer below. */
+export const isLoadingStandard = (e: BimElement): boolean => e.kind === "determination" && e.determination?.key === STRUCTURAL_LOADING_STANDARD_KEY && e.determination.subject?.kind === "model";
+export const loadingStandardIds = (elements: ModelState["elements"]): string[] => elementsOfKind(elements, "determination").filter(isLoadingStandard).map((e) => e.id);
 
 /**
  * Reads only the existing model Code of Record slot for ASCE 7. It never

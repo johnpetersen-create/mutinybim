@@ -25,6 +25,13 @@ export interface PreparedIssueVariant {
 
 const RENDERER = "MutinyBIM variant preview";
 
+/** The planned sheet a page was made from. A page without one must never reach a receipt. */
+function plannedSheet<Sheet>(sheets: readonly Sheet[], page: number): Sheet {
+  const sheet = sheets[page];
+  if (!sheet) throw new Error(`Page ${page + 1} is missing from the variant's plan. Review both variants again.`);
+  return sheet;
+}
+
 /**
  * Prepare both restricted previews from one immutable snapshot. No issue, signature,
  * download location, source model, or sibling variant is added to a public receipt.
@@ -49,12 +56,13 @@ export async function prepareIssueVariants(
   for (const { plan, projectLabel, pages } of plans) {
     const rendered: SetPage[] = [];
     for (const [i, { model, sheetId }] of pages.entries()) {
-      const expected = plan.sheets[i]!;
+      const expected = plannedSheet(plan.sheets, i);
       const drawn = await renderDrawingSet(model, { sheets: [sheetId], projectName: projectLabel,
         title: plan.name, renderer: RENDERER, snapshotSha256: expectedSnapshot.slice(7), noteFonts, monochrome: plan.monochrome });
-      if (drawn.references.length !== 0 || drawn.sheets.length !== 1 || drawn.sheets[0]?.number !== expected.number ||
+      const [sheetPdf] = drawn.sheetPdfs;
+      if (!sheetPdf || drawn.references.length !== 0 || drawn.sheets.length !== 1 || drawn.sheets[0]?.number !== expected.number ||
           drawn.sheetPdfs.length !== 1 || drawn.printNotes.length !== 0) throw new Error(`The prepared page ${expected.number} differs from its clean preflight. Review its paper layout and dependencies.`);
-      rendered.push({ number: expected.number, title: expected.title, bytes: drawn.sheetPdfs[0]!.bytes });
+      rendered.push({ number: expected.number, title: expected.title, bytes: sheetPdf.bytes });
     }
     const merged = await mergeSheetPdfs(rendered, { title: plan.name, renderer: RENDERER,
       modelRevision: frozen.revision, snapshotSha256: expectedSnapshot.slice(7) });
@@ -62,7 +70,7 @@ export async function prepareIssueVariants(
     if (parsed.getPageCount() !== pages.length || merged.pages.length !== pages.length) throw new Error("The prepared PDF does not contain the exact planned pages.");
     const receipt: IssueVariantReceipt = { schema: "prepared-issue-variant/v1", status: "prepared_not_issued", id: plan.id, name: plan.name,
       snapshot: { digest: expectedSnapshot, revision: frozen.revision }, options: { monochrome: plan.monochrome },
-      pages: merged.pages.map((page, i) => ({ number: page.number, title: page.title, page: page.page, appearanceDigest: plan.sheets[i]!.appearanceDigest })),
+      pages: merged.pages.map((page, i) => ({ number: page.number, title: page.title, page: page.page, appearanceDigest: plannedSheet(plan.sheets, i).appearanceDigest })),
       pdf: { file: "review.pdf", bytes: merged.bytes.byteLength, digest: payloadDigest(merged.bytes) } };
     const receiptBytes = canonicalBytes(receipt);
     result.push({ receipt, receiptBytes, receiptDigest: payloadDigest(receiptBytes), pdf: merged.bytes });

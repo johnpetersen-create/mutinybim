@@ -8,8 +8,7 @@
  * placed, moved and resized by undoable commands, the chart redrawn live
  * from the model on every build, a picture embedded in the printed PDF.
  */
-import { DEFAULT_SETTINGS, buildSheetSceneFor, documentIndex, modifyCommand, planCommit, registerChartKind, sceneToSvg, type Changeset, type Command, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
-import { BIM_CALC_CHART_KINDS } from "@permitzip/bim-pack-plumbing";
+import { DEFAULT_SETTINGS, buildSheetSceneFor, documentIndex, modifyCommand, planCommit, sceneToSvg, type Changeset, type Command, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { sampleMarketLoadPointCommand, sampleMarket } from "../../bim-kernel/__tests__/fixtures/sample-market";
 import { renderSheetPdfWith } from "../src/pdf-core";
 
@@ -45,10 +44,6 @@ function sheetWithFigures(): ModelState {
 
 const item = (m: ModelState, id: string) => m.elements[id] as DrawingItem;
 const texts = (m: ModelState) => buildSheetSceneFor(m, "s-p1", { projectName: "7492" }).primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
-
-beforeAll(() => {
-  for (const kind of BIM_CALC_CHART_KINDS) registerChartKind(kind);
-});
 
 describe("figures on sheets", () => {
   it("draws the Hunter chart live from the model inside its frame, and lists the picture for print", () => {

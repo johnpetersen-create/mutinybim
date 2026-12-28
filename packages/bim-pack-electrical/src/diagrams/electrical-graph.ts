@@ -35,7 +35,6 @@ export function oneLineKindOf(elements: Elements, part: PartInstance, info: Dist
   const type = typeOf(elements, part);
   const role = type && equipmentRole(part, type, info);
   if (role) return role;
-  if (info?.kind === "switchboard") return "switchboard";
   if (info?.kind === "panelboard") return "panelboard";
   return type?.definition.category === "mechanical_equipment" ? "motor" : "equipment";
 }
@@ -436,6 +435,8 @@ export function utilityNodeFor(elements: Elements, root: DiagramNode): DiagramNo
   if (!SERVICE_START.has(root.kind) && root.kind !== "transformer") return null;
   const el = elements[root.elementId];
   const info = el?.kind === "part" ? distributionOf(elements, el) : null;
+  // A symbol alone does not establish a utility connection.
+  if (!info && root.kind === "switchboard") return null;
   const system = info ? `${voltageSystemText(info.supply)} ${info.supply.phases}PH ${info.supply.wires}W` : "";
   return {
     id: `utility:${root.id}`,

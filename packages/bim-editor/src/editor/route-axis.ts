@@ -182,7 +182,7 @@ export function resolveRoutePoint(input: RoutePointInput): RoutePointResult | nu
     ...(input.minLegMm !== undefined ? { minLegMm: input.minLegMm } : {}),
   })
   const last = solved.points[solved.points.length - 1] ?? plan
-  const prevForAxis = solved.points.length >= 2 ? solved.points[solved.points.length - 2]! : plan
+  const prevForAxis = solved.points[solved.points.length - 2] ?? plan
   const axisFrame = hasWorkFrame || legal.allowsAnyAngle ? frame : MODEL_FRAME
   return {
     point: last,

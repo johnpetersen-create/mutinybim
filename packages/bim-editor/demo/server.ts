@@ -36,6 +36,7 @@ const TYPES: Readonly<Record<string, string>> = {
   '.json': 'application/json',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
@@ -65,6 +66,7 @@ const BESIDE_MODULE: Readonly<Record<string, string>> = {
 const STATIC_DIRS: ReadonlyArray<readonly [string, string]> = [
   ['/mutinybim/fonts/', path.join(REPO_ROOT, 'public/mutinybim/fonts')],
   ['/mutinybim/firm/', path.join(REPO_ROOT, 'public/mutinybim/firm')],
+  ['/mutinybim/finishes/', path.join(REPO_ROOT, 'public/mutinybim/finishes')],
   ['/mutinybim/brand/', path.join(REPO_ROOT, 'public/mutinybim/brand')],
   ['/assets/bim-ui/', path.join(PACKAGES_DIR, 'bim-ui/assets')],
   ['/pdfjs/images/', path.join(REPO_ROOT, 'node_modules/pdfjs-dist/web/images')],
@@ -73,6 +75,9 @@ const STATIC_DIRS: ReadonlyArray<readonly [string, string]> = [
   ['/pdfjs/wasm/', path.join(REPO_ROOT, 'node_modules/pdfjs-dist/wasm')],
   ['/pdfjs/iccs/', path.join(REPO_ROOT, 'node_modules/pdfjs-dist/iccs')],
 ]
+
+/** A static file whose name holds its content's hash never changes, so a browser asks for it once. */
+const HASHED_NAME = /\.[0-9a-f]{10}\.[a-z0-9]+$/
 
 const NODE_MODULES = path.join(REPO_ROOT, 'node_modules')
 
@@ -266,7 +271,7 @@ export function createEditorDemo(options: EditorDemoOptions): EditorDemo {
     for (const [prefix, dir] of STATIC_DIRS) {
       if (!pathname.startsWith(prefix)) continue
       const file = await fileUnder(dir, decodeURIComponent(pathname.slice(prefix.length)))
-      if (file) send(res, 200, file.type, file.data, { 'cache-control': 'public, max-age=3600' })
+      if (file) send(res, 200, file.type, file.data, { 'cache-control': HASHED_NAME.test(pathname) ? 'public, max-age=31536000, immutable' : 'public, max-age=3600' })
       else send(res, 404, 'text/plain; charset=utf-8', `Not here: ${pathname}`)
       return true
     }

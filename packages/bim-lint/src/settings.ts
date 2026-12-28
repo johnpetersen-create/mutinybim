@@ -1,4 +1,4 @@
-import { MAX_CHECK_RULE_OVERRIDES, lintSettingsElementId, lintSettingsEntrySchema, storedCheckRuleOverrides, type BimElement, type LintSettingsEntry, type LintSettingsLayer } from "@permitzip/bim-kernel";
+import { MAX_CHECK_RULE_OVERRIDES, isReadonlyArray, lintSettingsElementId, lintSettingsEntrySchema, storedCheckRuleOverrides, type BimElement, type LintSettingsEntry, type LintSettingsLayer } from "@permitzip/bim-kernel";
 import type { LintConfig, Severity } from "./types";
 import { citesCodeClause, inspectLintRules, mergeRuleOverrides, ruleOverrideProblems, severityLowered, type RuleDef, type RuleOverride, type RuleOverrideMap, type RuleParamValue, type RuleSettingSource } from "./rules/registry";
 
@@ -215,7 +215,7 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
     rulesOut[ruleId] = {
       ...(override.enabled !== undefined ? { enabled: override.enabled } : {}),
       ...(override.severity !== undefined ? { severity: override.severity } : {}),
-      ...(override.params ? { params: Object.fromEntries(Object.entries(override.params).map(([k, v]) => [k, Array.isArray(v) ? [...v] : (v as number | string | boolean)])) } : {}),
+      ...(override.params ? { params: Object.fromEntries(Object.entries(override.params).map(([k, v]) => [k, isReadonlyArray(v) ? [...v] : v])) } : {}),
       ...(override.note ? { note: override.note } : {}),
     };
   }
@@ -230,14 +230,14 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
  */
 export function ruleSettingsEntryProblem(model: { readonly elements: Elements }, rules: readonly RuleDef[], entry: LintSettingsEntry): string | null {
   const stored = storedCheckRuleOverrides(model.elements, entry.name);
-  const changed: Record<string, RuleSettingPatch> = Object.create(null);
+  const changed = new Map<string, RuleSettingPatch>();
   for (const [id, setting] of Object.entries(entry.rules)) {
     const before = stored[id];
     if (sameJson(before, setting)) continue;
     const params = Object.fromEntries(Object.entries(setting.params ?? {}).filter(([key, value]) => !sameJson(before?.params?.[key], value)));
-    changed[id] = { ...setting, params };
+    changed.set(id, { ...setting, params });
   }
-  const plan = planRuleSettings(model, rules, { layer: entry.name, replace: true, rules: changed });
+  const plan = planRuleSettings(model, rules, { layer: entry.name, replace: true, rules: Object.fromEntries(changed) });
   return plan.ok ? null : plan.problem;
 }
 

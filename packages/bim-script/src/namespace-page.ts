@@ -1,4 +1,4 @@
-import { jsonBytes } from "./output";
+import { jsonBytes } from "./json-bytes";
 
 /** Maximum number of functions with full examples and signatures on one page. */
 export const COMPACT_NAMESPACE_THRESHOLD = 12;
@@ -77,7 +77,8 @@ export function namespacePage(
   recipes: readonly KitNamespaceRecipeFull[],
   { offset = 0, reservedBytes = 0 }: NamespacePageOptions = {},
 ): KitNamespaceQueryResult {
-  const count = functions.length + recipes.length;
+  const entries = [...functions, ...recipes];
+  const count = entries.length;
   if (!Number.isSafeInteger(offset) || offset < 0 || (offset !== 0 && offset >= count)) {
     throw new RangeError("Invalid namespace offset. Start without offset and follow next_offset.");
   }
@@ -95,8 +96,8 @@ export function namespacePage(
     // and comma once. No repeated serialization of the growing response.
     let remaining = limit - jsonBytes({ ...page, ...continuation });
     if (remaining <= 0) return null;
-    for (let i = start; i < count; i++) {
-      const entry = i < functions.length ? functions[i]! : recipes[i - functions.length]!;
+    for (const [n, entry] of entries.slice(start).entries()) {
+      const i = start + n;
       const { name } = entry;
       const summary = compact ? preview(entry.summary) : entry.summary;
       const row = "task" in entry
@@ -113,8 +114,7 @@ export function namespacePage(
         const read_more = continuation.read_more + " Or pass a name from remaining_topics as topic with the same target_add_ons.";
         const names: string[] = [];
         let spare = remaining + jsonBytes(continuation) - jsonBytes({ read_more, next_offset: i, remaining_topics: names });
-        for (let j = i; j < count; j++) {
-          const topic = (j < functions.length ? functions[j]! : recipes[j - functions.length]!).name;
+        for (const { name: topic } of entries.slice(i)) {
           spare -= jsonBytes(topic) + (names.length ? 1 : 0);
           if (spare <= 0 || topic.length > REFERENCE_TOPIC_LIMIT) return partial;
           names.push(topic);

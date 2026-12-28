@@ -37,7 +37,7 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
   }
   // A pack's physical kind: read its plan extent from the fields it stores, never from its name.
   if (kindRowOf(el.kind)?.nature !== "physical") return undefined;
-  const f = el as unknown as { position?: Vec2; start?: Vec2; end?: Vec2; size?: { x?: unknown; y?: unknown }; profile?: Profile };
+  const f = el as { position?: Vec2; start?: Vec2; end?: Vec2; size?: { x?: unknown; y?: unknown }; profile?: Profile };
   const at = f.start && f.end ? [f.start, f.end] : f.position ? [f.position] : undefined;
   if (!at) return undefined;
   if (f.profile) return { points: at, pad: f.profile.shape === "rect" ? Math.max(f.profile.width, f.profile.height) : f.profile.diameter };
@@ -58,10 +58,10 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
       for (const { reach, obstacles } of queries) {
         if (el.kind === "slab" && slabTop !== undefined &&
             (slabTop < reach.min[2] - 0.001 || slabTop - el.thickness > reach.max[2] + 0.001)) continue;
-        if (!plan.points.length || ![0, 1].some(axis => {
+        if (!plan.points.length || !([0, 1] as const).some(axis => {
           const values = plan.points.map(p => axis === 0 ? p.x : p.y);
-          return values.every(v => v + plan.pad < reach.min[axis]! - 0.001) ||
-            values.every(v => v - plan.pad > reach.max[axis]! + 0.001);
+          return values.every(v => v + plan.pad < reach.min[axis] - 0.001) ||
+            values.every(v => v - plan.pad > reach.max[axis] + 0.001);
         })) obstacles.push({ id: el.id });
       }
       // A class can add geometry beyond the default body.
@@ -83,14 +83,15 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
         }
         continue;
       }
-      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      const lo: [number, number, number] = [Infinity, Infinity, Infinity], hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
       const grow = (x: number, y: number, z: number) => {
-        lo[0] = Math.min(lo[0]!, x); lo[1] = Math.min(lo[1]!, y); lo[2] = Math.min(lo[2]!, z);
-        hi[0] = Math.max(hi[0]!, x); hi[1] = Math.max(hi[1]!, y); hi[2] = Math.max(hi[2]!, z);
+        lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z);
+        hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); hi[2] = Math.max(hi[2], z);
       };
       for (const p of solid.pieces) for (const ring of [p.r0, p.r1]) for (const v of ring) grow(v.x, v.y, v.z);
+      // A coordinate that isn't there makes the box NaN, and a solid without a finite box is never ruled out below.
       const xyz = solid.mesh?.positions;
-      if (xyz) for (let i = 0; i < xyz.length; i += 3) grow(xyz[i]!, xyz[i + 1]!, xyz[i + 2]!);
+      if (xyz) for (let i = 0; i < xyz.length; i += 3) grow(xyz[i] ?? NaN, xyz[i + 1] ?? NaN, xyz[i + 2] ?? NaN);
       // Include the whole curved section and the external insulation. Nominal
       // drawing rings are faceted and cannot supply an exact round witness.
       let pad = solid.sizeMm ?? 0;
@@ -98,6 +99,14 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
         const sizes = el.kind === "run_segment" ? [el.size] : el.ports.map(p => p.size);
         for (const size of sizes) pad = Math.max(pad, sizeWidth(size), sizeHeight(size));
         pad += el.insulation?.thicknessMm ?? 0;
+        // A point transition with coincident ports and no library body has
+        // no loft rings. Its centre lines still bound the modeled junction
+        // when padded by the largest port dimension and insulation above.
+        // Never infer contact from that envelope or ignore a nearby one.
+        if (!cls && el.kind === "run_fitting" && el.fittingType === "transition" && !el.family &&
+            el.ports.length === 2 && solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === 2) {
+          for (const ends of solid.centerline) for (const point of ends) grow(point.x, point.y, point.z);
+        }
         // Drawing sections only carry the tubes. The live fitting can also
         // have turning vanes, cap discs and plugs outside those rings.
         if (el.kind === "run_fitting" && el.family) {
@@ -105,13 +114,13 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
           if (body.plates.length) {
             const points = fittingMesh(body).positions;
             const z = levelElevationOf(model.elements, el.levelId);
-            for (let i = 0; i < points.length; i += 3) grow(points[i]!, points[i + 1]!, points[i + 2]! + z);
+            for (let i = 0; i < points.length; i += 3) grow(points[i] ?? NaN, points[i + 1] ?? NaN, (points[i + 2] ?? NaN) + z);
           }
         }
       }
       for (const { reach, obstacles } of queries) {
-        if (lo.every(Number.isFinite) && hi.every(Number.isFinite) && [0, 1, 2].some(k =>
-          hi[k]! + pad < reach.min[k]! - 0.001 || lo[k]! - pad > reach.max[k]! + 0.001)) continue;
+        if (lo.every(Number.isFinite) && hi.every(Number.isFinite) && ([0, 1, 2] as const).some(k =>
+          hi[k] + pad < reach.min[k] - 0.001 || lo[k] - pad > reach.max[k] + 0.001)) continue;
         const piece = solid.pieces[0];
         if (!cls && el.kind === "column" && piece?.r0.length === 4 && piece.r1.length === 4 && solid.pieces.length === 1 && !solid.mesh) {
           obstacles.push({ id: el.id, vertices: [...piece.r0, ...piece.r1].map(p => [p.x, p.y, p.z]) });

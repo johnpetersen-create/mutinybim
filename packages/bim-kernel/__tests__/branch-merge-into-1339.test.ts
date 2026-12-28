@@ -10,6 +10,7 @@
 import {
   DEFAULT_SETTINGS,
   MERGE_INTO_MAIN_REFUSED,
+  MODEL_SETTINGS_MERGE_ID,
   asConnectionId,
   asElementId,
   asRevision,
@@ -21,6 +22,7 @@ import {
   mergeIntoPlanHasWrites,
   planBranchMergeInto,
   summarizeChangeset,
+  withUpgradePolicy,
   type BimElement,
   type BranchRef,
   type Changeset,
@@ -29,6 +31,8 @@ import {
   type ElementId,
 } from "../src/index";
 import { serverCommandSchemas } from "../src/commands";
+import { twoLevels } from "./a13a-fixtures";
+import { straightPiece } from "./fixtures/j9-pieces";
 
 function part(id: string, values: Record<string, unknown>, mark = id): BimElement {
   return { id: asElementId(id), kind: "part", typeId: "t-equip", discipline: "discipline_a", mark, values, version: 1 } as unknown as BimElement;
@@ -54,6 +58,82 @@ function landing(revision: number, branchModelId: string, sourceRevision?: numbe
 
 describe("planBranchMergeInto (#1339)", () => {
   const base = [part("p1", { cfm: 100 }), part("p2", { cfm: 200 }), part("p3", { cfm: 300 })];
+
+  test("includeIds carries one roof past 2,100 unrelated notes and preserves the target and settings", () => {
+    const roof = part("roof", { slope: 0.25 });
+    const notes = Array.from({ length: 2100 }, (_, i) =>
+      ({ kind: "drawing_item", id: asElementId("note-" + i), version: 1 }) as BimElement);
+    const source = [roof, ...notes];
+    const input = {
+      base: reader([]), target: reader(base), source: reader(source),
+      changedOnSource: source.map(r => r.id), changedOnTarget: base.map(r => r.id),
+      settings: { base: DEFAULT_SETTINGS, target: DEFAULT_SETTINGS, source: { ...DEFAULT_SETTINGS, minStraightMm: 800 } },
+      includeIds: ids("roof"),
+    };
+    const plan = planBranchMergeInto(input);
+    expect(plan.creates).toEqual(ids("roof"));
+    expect(plan).toMatchObject({ settings: null, edits: [], deletes: [], conflicts: [] });
+    expect(() => planBranchMergeInto({ ...input, includeIds: ids("roof", "typo") })).toThrow(/typo/);
+    expect(() => planBranchMergeInto({ ...input, includeIds: [] })).toThrow(/includeIds/);
+  });
+
+  test("includeIds refuses a wall move that would move an omitted or explicitly kept door", () => {
+    const model = twoLevels();
+    model.ok({
+      type: "create_element", elementId: "w", kind: "wall", levelId: "L1",
+      size: { thicknessMm: 200, heightMm: 3000 },
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    });
+    model.ok({
+      type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", mark: "101",
+      hostId: "w", s: 1500, side: 1, size: { widthMm: 900, heightMm: 2100 },
+    });
+    const target = model.head;
+    const move = model.ok({ type: "move_wall", wallId: "w", delta: { x: 0, y: 1000 } });
+    expect(model.head.elements["d"]).toMatchObject({ position: { y: 1000 } });
+    const atTarget: ElementAt = id => target.elements[id] ?? null;
+    const plan = (includeIds: ElementId[], keepDoor = false) => withUpgradePolicy(() => true, () => planBranchMergeInto({
+      base: atTarget, target: atTarget, targetModel: target, source: id => model.head.elements[id] ?? null,
+      changedOnSource: move.elements.map(el => el.id), changedOnTarget: [], includeIds,
+      ...(keepDoor ? { resolutions: [{ elementId: "d", choose: "ours" as const }] } : {}),
+    }));
+    expect(() => plan(ids("w"))).toThrow(/would also change "d"/);
+    expect(() => plan(ids("w", "d"), true)).toThrow(/would also change "d"/);
+    expect([...plan(ids("w", "d")).edits].sort()).toEqual(ids("d", "w"));
+    expect(target.elements["d"]).toMatchObject({ position: { y: 0 } });
+  });
+
+  test("includeIds can select both ends of a connection without any record edits", () => {
+    const connection: Connection = {
+      id: asConnectionId("p1-p2"),
+      a: { elementId: asElementId("p1"), end: "start" },
+      b: { elementId: asElementId("p2"), end: "end" },
+    };
+    const input = {
+      base: reader(base), source: reader(base), target: reader(base), changedOnSource: [], changedOnTarget: [],
+      connections: { source: { added: [connection], removed: [] }, target: { added: [], removed: [] } },
+      includeIds: ids("p1", "p2"),
+    };
+    expect(() => planBranchMergeInto({ ...input, includeIds: ids("p1") })).toThrow(/both ends/);
+    expect(planBranchMergeInto(input)).toMatchObject({ writes: [], addConnections: [connection] });
+    const removal = { ...input.connections, source: { added: [], removed: [connection] } };
+    expect(planBranchMergeInto({ ...input, connections: removal })).toMatchObject({ writes: [], removeConnections: [connection] });
+  });
+
+  test("includeIds cannot strand a dependent or remove a host without its user", () => {
+    const pair: BimElement[] = [
+      part("new-1", {}),
+      { kind: "part_type", id: asElementId("t-equip"), version: 1, authoredRev: {}, definition: straightPiece("Equipment") },
+    ];
+    const input = {
+      base: reader([]), target: reader([]), source: reader(pair),
+      changedOnSource: pair.map(r => r.id), changedOnTarget: [],
+      includeIds: ids("new-1"),
+    };
+    expect(() => planBranchMergeInto(input)).toThrow(/t-equip/);
+    expect(() => planBranchMergeInto({ ...input, base: reader(pair), target: reader(pair), source: reader([]), includeIds: ids("t-equip") })).toThrow(/new-1/);
+    expect(planBranchMergeInto({ ...input, includeIds: input.changedOnSource }).creates).toEqual(input.changedOnSource);
+  });
 
   test("lists creates, edits and deletes and keeps the source's ids", () => {
     const source = [part("p1", { cfm: 150 }), part("p3", { cfm: 300 }), part("p9", { cfm: 900 })];
@@ -107,6 +187,82 @@ describe("planBranchMergeInto (#1339)", () => {
     const whole = planBranchMergeInto({ ...input, resolutions: [field, { elementId, choose: "ours" }, { elementId, choose: "theirs" }] });
     expect(whole.writes).toEqual([]);
     expect(whole.resolutions.map((r) => r.outcome)).toEqual(["not_applied", "applied", "not_applied"]);
+  });
+
+  test("a fallback merge reviews a target's partially restored record", () => {
+    const level = (name: string, elevationMm: number): BimElement =>
+      ({ id: asElementId("L1"), kind: "level", name, elevationMm, version: 1 } as unknown as BimElement);
+    const input = {
+      base: reader([level("Original", 0)]),
+      target: reader([level("Plant", 0)]),
+      source: reader([level("Plant", 4000)]),
+      changedOnSource: ids("L1"),
+      changedOnTarget: ids("L1"),
+    };
+    const review = planBranchMergeInto({ ...input, reviewReverts: true });
+    expect(review.writes).toEqual([]);
+    expect(review.conflicts).toEqual([expect.objectContaining({
+      elementId: "L1", kind: "both_modified",
+      fields: [{ path: "elevationMm", base: 0, ours: 0, theirs: 4000 }],
+    })]);
+    const settle = (choose: "ours" | "theirs") => planBranchMergeInto({
+      ...input, reviewReverts: true, resolutions: [{ elementId: asElementId("L1"), field: "elevationMm", choose }],
+    });
+    const ours = settle("ours");
+    expect(ours.conflicts).toEqual([]);
+    expect(ours.writes[0]?.record).toMatchObject({ name: "Plant", elevationMm: 0 });
+    const theirs = settle("theirs");
+    expect(theirs.conflicts).toEqual([]);
+    expect(theirs.writes[0]?.record).toMatchObject({ name: "Plant", elevationMm: 4000 });
+    const ordinary = planBranchMergeInto(input);
+    expect(ordinary.conflicts).toEqual([]);
+    expect(ordinary.writes[0]?.record).toMatchObject({ name: "Plant", elevationMm: 4000 });
+  });
+
+  test("a fallback merge cannot silently hide an element the target revealed again", () => {
+    const view = (...hiddenElementIds: string[]) => reader([{
+      id: asElementId("v"), kind: "view", name: "Plan", viewType: "floor_plan", props: { hiddenElementIds },
+    } as unknown as BimElement]);
+    const input = {
+      base: view(), source: view("p1", "p2"), target: view("p2"),
+      changedOnSource: ids("v"), changedOnTarget: ids("v"),
+    };
+    const plan = planBranchMergeInto({ ...input, reviewReverts: true });
+    expect(plan.writes).toEqual([]);
+    expect(plan.conflicts).toMatchObject([{ elementId: "v", fields: [{ path: "props.hiddenElementIds" }] }]);
+    expect(planBranchMergeInto(input).writes[0]?.record).toMatchObject({ props: { hiddenElementIds: ["p2", "p1"] } });
+  });
+
+  test("fallback cannot silently restore one reference the target removed", () => {
+    const view = (references: Record<string, unknown>) => reader([{
+      id: asElementId("v"), kind: "view", name: "Plan", viewType: "floor_plan", props: { references },
+    } as unknown as BimElement]);
+    const input = {
+      base: view({}), source: view({ a: { visible: false, halftone: false }, b: { visible: false, halftone: false } }), target: view({ b: { visible: false, halftone: false } }),
+      changedOnSource: ids("v"), changedOnTarget: ids("v"),
+    };
+    const plan = planBranchMergeInto({ ...input, reviewReverts: true });
+    expect(plan.writes).toEqual([]);
+    expect(plan.conflicts).toMatchObject([{ elementId: "v", fields: [{ path: "props.references" }] }]);
+  });
+
+  test("only previously changed settings require review when the target restored its units", () => {
+    const original = { ...DEFAULT_SETTINGS, unitSystem: "metric" as const };
+    const incoming = { ...DEFAULT_SETTINGS, unitSystem: "imperial" as const };
+    const input = {
+      base: reader([]), source: reader([]), target: reader([]), changedOnSource: [], changedOnTarget: [],
+      settings: { base: original, target: original, source: incoming },
+      reviewReverts: true, targetSettingsTouched: new Set(["unitSystem"]),
+    };
+    const plan = planBranchMergeInto(input);
+    expect(plan.settings).toBeNull();
+    expect(plan.conflicts).toMatchObject([{ elementId: MODEL_SETTINGS_MERGE_ID, fields: [{ path: "unitSystem" }] }]);
+    const resolve = (choose: "ours" | "theirs") => planBranchMergeInto({
+      ...input, resolutions: [{ elementId: MODEL_SETTINGS_MERGE_ID, field: "unitSystem", choose }],
+    });
+    expect(resolve("ours")).toMatchObject({ settings: null, conflicts: [] });
+    expect(resolve("theirs")).toMatchObject({ settings: { unitSystem: "imperial" }, conflicts: [] });
+    expect(planBranchMergeInto({ ...input, targetSettingsTouched: new Set<string>() }).settings).toMatchObject({ unitSystem: "imperial" });
   });
 
   test("disjoint fields on the same record auto-merge", () => {
@@ -267,6 +423,18 @@ describe("merge base and merge record (#1339)", () => {
     expect(mergeIntoBase(5, { sourceModelId: "m~B", sourceRevision: 9, targetRevision: 11 })).toEqual({ kind: "last_merge", sourceRevision: 9, targetFrom: 11 });
     // The source was rebased onto the target after that merge: its line below the new pin is the target's now.
     expect(mergeIntoBase(12, { sourceModelId: "m~B", sourceRevision: 9, targetRevision: 11 })).toEqual({ kind: "fork", sourceRevision: 12, targetFrom: 12 });
+  });
+
+  test("a live source must still own the recorded revision on the same parent and fork", () => {
+    const fork = { baseRevision: 5, parentBranchId: "A" };
+    const old = { sourceModelId: "m~B", sourceRevision: 9, targetRevision: 11 };
+    const last = { ...old, sourceFork: fork };
+    const shared = { kind: "fork", sourceRevision: 5, targetFrom: 5 };
+    expect(mergeIntoBase(5, last, { head: 9, fork })).toEqual({ kind: "last_merge", sourceRevision: 9, targetFrom: 11 });
+    expect(mergeIntoBase(5, last, { head: 8, fork })).toEqual(shared);
+    expect(mergeIntoBase(5, last, { head: 10, fork: { ...fork, baseRevision: 7 } })).toEqual(shared);
+    expect(mergeIntoBase(5, last, { head: 10, fork: { baseRevision: 5 } })).toEqual(shared);
+    expect(mergeIntoBase(5, old, { head: 10, fork })).toEqual(shared);
   });
 
   test("summaries carry the merged source head", () => {

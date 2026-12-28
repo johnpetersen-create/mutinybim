@@ -110,7 +110,7 @@ describe("CAD drafting scripting API", () => {
     const recipe = KIT_RECIPES.find((r) => r.name === "CAD drafting detail views");
     expect(recipe).toBeDefined();
     expect(searchReference("mechanical detail callout hatch").some((h) => h.name === "CAD drafting detail views")).toBe(true);
-    expect(searchReference("footing step", 3).some((h) => h.name === "drafting.component")).toBe(true);
+    expect(searchReference("footing step", 3).map((h) => h.name)).toEqual(expect.arrayContaining(["building.footingStep", "drafting.component"]));
     expect(kitExample("mechanical-details")?.source).toContain("drafting.calloutStack");
   });
 

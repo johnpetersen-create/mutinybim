@@ -14,7 +14,7 @@ export function useLinkedReferenceState(): LinkedReferenceState {
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
 function isElement(v: unknown): v is LinkedReferenceElement {
-  return isObject(v) && typeof v.globalId === 'string' && typeof v.name === 'string' && typeof v.ifcClass === 'string' && Array.isArray(v.box) && v.box.length === 6 && v.box.every((n) => typeof n === 'number') && (v.hull === undefined || (Array.isArray(v.hull) && v.hull.every((n) => typeof n === 'number')))
+  return isObject(v) && typeof v.globalId === 'string' && typeof v.name === 'string' && typeof v.ifcClass === 'string' && (v.kind === undefined || typeof v.kind === 'string') && Array.isArray(v.box) && v.box.length === 6 && v.box.every((n) => typeof n === 'number') && (v.hull === undefined || (Array.isArray(v.hull) && v.hull.every((n) => typeof n === 'number')))
 }
 
 /** The linked models in the coordination answer (`linked`), shape-checked. */

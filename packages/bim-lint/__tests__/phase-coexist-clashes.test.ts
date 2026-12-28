@@ -46,3 +46,38 @@ describe("clashes follow phases", () => {
     expect(clashes(crossing({ phaseCreated: "phase-existing", phaseDemolished: "phase-later" }))).toEqual(["clash-hard"]);
   });
 });
+
+describe("part clearances follow phases", () => {
+  function intrusions(...phases: [] | [owner: string, obstacle: string, demolished?: string]) {
+    return withUpgradePolicy(() => true, () => {
+      const m = new Model();
+      m.placeRtu("owner", { x: 20 * FT, y: 20 * FT });
+      m.placeRtu("obstacle", { x: 25 * FT, y: 20 * FT });
+      m.ok({
+        type: "set_part_clearances", id: "owner", scope: "instance",
+        overrides: { access: { name: "Service access", purpose: "service_access", face: "front", depth: 4 * FT } },
+      });
+      if (phases.length) {
+        const [ownerPhase, obstacleCreated, obstacleDemolished] = phases;
+        m.ok({ type: "create_phase", phaseId: "phase-later", name: "Later" });
+        m.ok({ type: "set_element_phases", ids: ["owner"], phaseCreated: ownerPhase });
+        m.ok({ type: "set_element_phases", ids: ["obstacle"], phaseCreated: obstacleCreated, phaseDemolished: obstacleDemolished });
+      }
+      return engineFor(m.head).check({ config: config({ ruleset: "issue" }) })
+        .filter((f) => f.rule === "clearance-intrusion")
+        .map((f) => f.elementIds);
+    });
+  }
+
+  it.each(["phase-new", "phase-later"])("ignores an obstacle demolished before new work in %s", (phase) => {
+    expect(intrusions(phase, "phase-existing", "phase-new")).toEqual([]);
+  });
+
+  it("reports the same pair without phase assignments, during shared work and during temporary work", () => {
+    const pair = [["obstacle", "owner"]];
+    expect(intrusions()).toEqual(pair);
+    expect(intrusions("phase-new", "phase-new")).toEqual(pair);
+    expect(intrusions("phase-new", "phase-existing", "phase-later")).toEqual(pair);
+    expect(intrusions("phase-new", "phase-new", "phase-new")).toEqual(pair);
+  });
+});

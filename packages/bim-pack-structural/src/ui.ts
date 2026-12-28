@@ -2,7 +2,7 @@
 export const ADDON_UI = {
   addon: "struct",
   name: "Structural",
-  tabs: [{ id: "structural", label: "Structural", placement: "ribbon" }],
+  tabs: [{ id: "structural", label: "Structural", placement: "ribbon", discipline: "structure" }],
   commands: [],
   slots: [{ slot: "workflow-host", id: "structural-workflow", label: "Structural tools", subject: "structural" }],
 } as const;

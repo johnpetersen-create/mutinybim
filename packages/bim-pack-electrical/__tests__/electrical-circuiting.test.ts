@@ -9,7 +9,7 @@
  */
 import { builtinPartType, catalogElementId, connectionTypes, executeCommand, partTypeIssues, resolveField, withUpgradePolicy, type Command, type ConnectionTypeEntry, type ModelState, type PartTypeDefinition, type Room } from "@permitzip/bim-kernel";
 import { feederTypeText, feederTypes, linkConstruction, type CircuitTemplateEntry, type FeederTypeEntry } from "../src/catalog";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, disconnectStarter, disconnectStarterProblem, planDisconnect, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederTypeByMark, feederTypeField, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
+import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, disconnectStarter, disconnectStarterProblem, planDisconnect, distributionOf, effectiveBranchPoles, electricalCheck, electricalDiagramGraph, equipmentConnectionOf, feederRefusal, parseVoltageSystem, feederTypeByMark, feederTypeField, feederTypeInfoOf, panelSchedule, phaseState, planCircuitTemplate, planRebalance, suggestUnits, uncircuitedLoads, type ElectricalRules } from "@permitzip/bim-pack-electrical";
 import { Building, referenceBuilding, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const positionsOf = (b: Building, id: string) => {
@@ -645,6 +645,51 @@ describe("built-in electrical parts", () => {
     expect(engine.report(b.head, "gen")?.capacity.limits.find((l) => l.kind === "transformer")?.description).toMatch(/^its 187\.5 kVA generator rating/);
     expect(b.refused({ type: "create_service_link", linkId: "x", sourceId: "ats", positions: [1], members: [{ elementId: "egress" }] })).toMatch(/is a transfer switch; what it feeds takes no breaker positions on it|already on/);
     b.valid();
+  });
+
+  it("feeds a 120 V fused disconnect on one 208Y/120 V panel position and carries its load on that phase", () => {
+    const b = referenceDistribution();
+    const base = builtinPartType("builtin:disconnect-fused-60-208@1")?.definition;
+    if (!base) throw new Error("Missing switch fixture");
+    const partType = {
+      ...base, typeName: "120 V single pole",
+      typeValues: { ...base.typeValues, voltage: 120, phases: "1", fuse_rating: 15 },
+      connectors: base.connectors.map(c => ({ ...c, poles: 1 })),
+    };
+    b.ok({ type: "place_part", partId: "ds", typeId: "ds-type", partType, levelId: "lvl-1", position: { x: 4000, y: 1000 }, mark: "DS-1" });
+    const feed = { type: "create_service_link", linkId: "f-ds", sourceId: "l1", positions: [3], members: [{ elementId: "ds" }] } satisfies Command;
+    expect(b.refused({ ...feed, sourceId: "h1" })).toMatch(/needs 120 V.*277\/480 V/);
+    expect(b.refused({ ...feed, positions: [3, 5] })).toMatch(/needs 1 pole/);
+    b.ok(feed);
+    b.place("fan", "mech1", { voltage: 120, load_va: 600 });
+    b.ok({ type: "create_service_link", linkId: "c-fan", sourceId: "ds", members: [{ elementId: "fan" }] });
+    expect(panelSchedule(b.head.elements, "l1")?.circuits[0]).toMatchObject({ name: "L1-3", role: "feeder", feeds: { name: "DS-1" } });
+    expect(phaseState(b.head.elements, "l1")?.va).toEqual([0, 600, 0]);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const report = engine.report(b.head, "l1");
+    expect(report?.links[0]).toMatchObject({ feeds: "ds", phases: [1], refusals: [] });
+    expect(report?.connectedVa).toBe(600);
+    // 600 VA / 120 V = 5 A on the selected leg, including after a move from B to C.
+    expect(report?.perPhase.map(p => p.amps)).toEqual([0, 5, 0]);
+    expect(engine.report(b.head, "ds")?.connectedA).toBe(5);
+    const move = b.ok({ type: "edit_service_link", linkId: "f-ds", positions: [5] });
+    engine.advance(b.head, move.elements.map(e => e.id));
+    expect(engine.report(b.head, "l1")?.perPhase.map(p => p.amps)).toEqual([0, 0, 5]);
+    expect(phaseState(b.head.elements, "l1")?.va).toEqual([0, 0, 600]);
+    b.valid();
+  });
+
+  it("distinguishes one hot and neutral from two hots on two-wire feeders", () => {
+    const check = (load: string, poles: number, source: string) =>
+      feederRefusal("DS", parseVoltageSystem(load)!, poles, "Panel", parseVoltageSystem(source)!);
+    expect(check("120 V 1PH 2W", 1, "208 V 3PH 3W")).toMatch(/neutral/);
+    expect(check("120 V 1PH 2W", 2, "120/208 V 3PH 4W")).toMatch(/needs 1 pole/);
+    expect(check("120 V 1PH 2W", 1, "120/240 V 3PH 4W")).not.toBeNull();
+    expect(check("277 V 1PH 2W", 1, "277/480 V 3PH 4W")).toBeNull();
+    expect(check("120 V 1PH 2W", 1, "120/240 V 1PH 3W")).toBeNull();
+    expect(check("208 V 1PH 2W", 2, "120/208 V 3PH 4W")).toBeNull();
+    expect(check("208 V 1PH 2W", 1, "120/208 V 3PH 4W")).toMatch(/needs 2 poles/);
+    expect(check("208 V 1PH 2W", 2, "120/240 V 1PH 3W")).toMatch(/needs 208 V/);
   });
 
   it("MUA-1 through a non-fused disconnect: H1's breaker feeds the disconnect, the disconnect serves the unit (#843)", () => {

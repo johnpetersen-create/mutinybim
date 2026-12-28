@@ -162,17 +162,35 @@ describe("hvac_system_schematic port tags", () => {
     expect(proof.findings.filter((f) => f.kind === "collision" || f.kind === "tight")).toEqual([]);
   });
 
-  it("leaves Showcase M-202's schematics as they print", () => {
+  it("fits M-202 in its narrower frame without losing the air branches or controls", () => {
     const proof = sheetProof(showcase, "sheet-m202", { projectName: "MutinyBIM Showcase" });
     expect(proof.findings).toEqual([]);
     // The air-side view includes the DDC, room sensor, RTU-1's wired points and four return branches.
     const vp = viewport(showcase, "vp-diag-hvac-system");
-    expect(vp.size).toEqual({ x: 514.9, y: 494.972 });
+    // The four returns share one main. They no longer push the control rail
+    // left by four empty lanes of 4.5 mm apiece.
+    const air = view(showcase, vp.viewId);
+    const labels = diagramItemsOf(showcase.elements, air, "imperial")
+      .flatMap((item) => item.note?.paragraphs.map((p) => p.runs.map((r) => r.text).join("")) ?? []);
+    expect(labels.filter((s) => s === "Return grille")).toHaveLength(4);
+    expect(labels.filter((s) => s === "Supply diffuser")).toHaveLength(9);
+    expect(labels).toEqual(expect.arrayContaining(["FD-1", "DDC-1", "ZTS-1", "OA-CFM", "SF-P"]));
+    expect(vp.size).toEqual({ x: 496.9, y: 494.972 });
     expect(vp.size).toEqual(frameForViewport(showcase, vp, view(showcase, vp.viewId)).size);
   });
 });
 
 describe("Showcase M-213", () => {
+  it("places the planned condensate chain on the same sheet at its printed size", () => {
+    const diagram = view(showcase, "view-m213-cd");
+    const vp = viewport(showcase, "vp-m213-cd");
+    expect(vp.size).toEqual(frameForViewport(showcase, vp, diagram).size);
+    const text = diagramItemsOf(showcase.elements, diagram, "imperial")
+      .flatMap((item) => item.note?.paragraphs.flatMap((p) => p.runs.map((r) => r.text)) ?? [])
+      .join(" ").replace(/\s+/g, " ");
+    for (const label of ["PAN-1", "TRAP-1", "IW-1", "CD 1 in", "CD Indirect discharge"]) expect(text).toContain(label);
+  });
+
   it("places two typical-floor schematics from the size they print at, inside the border, with a clean proof", () => {
     for (const [vpId, viewId] of [["vp-m213-unit-a-schematic", "view-m213-unit-a-schematic"], ["vp-m213-unit-b-schematic", "view-m213-unit-b-schematic"]] as const) {
       const vp = viewport(showcase, vpId);

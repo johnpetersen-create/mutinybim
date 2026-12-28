@@ -27,7 +27,8 @@ export function outlineError(points: readonly Vec2[]): string | null {
   // Strict crossing tests omit touches and doubled-back edges. Catch any
   // corner lying on a non-incident segment before it reaches triangulation.
   for (const [i, a] of points.entries()) {
-    const b = points[(i + 1) % points.length]!
+    const b = points[(i + 1) % points.length]
+    if (!b) continue
     const dx = b.x - a.x, dy = b.y - a.y
     const length = Math.hypot(dx, dy)
     if (length < 1e-6) return 'Two corners coincide. Drag one away.'

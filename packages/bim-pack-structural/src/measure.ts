@@ -1,5 +1,5 @@
 import { rectangularTube } from "./hss-designation";
-import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
+import { beamDepthScale, catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
@@ -37,7 +37,7 @@ const MM2_PER_M2 = 1e6;
 const MM3_PER_M3 = 1e9;
 
 const COUNT: MeasureDef = { key: "qto.count", kind: "count", unit: "ea", from: "one per element", label: "Count" };
-const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (its own outline's area, else its catalogue section's; a section given with its own dimensions and no area counts its plates without fillets; plan span for a plumb precast profile)", label: "Volume" };
+const VOLUME_SECTION: MeasureDef = { key: "qto.volume", kind: "volume", unit: "m3", from: "section area × length (its own outline's area, else its catalogue section's; a section given with its own dimensions and no area counts its plates without fillets; plan span for a plumb precast profile, sloped length when a beam's depth is square to it)", label: "Volume" };
 const MASS_SECTION: MeasureDef = { key: "qto.mass", kind: "mass", unit: "kg", from: `section weight × length (or the type's ${QTO_MASS_PER_LENGTH_KEY})`, label: "Weight" };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -80,12 +80,14 @@ function measureSectionedBeam(el: BimElement, elements: Elements): Readonly<Reco
   const sec = sectionAreaAndMass(elements, el);
   // The tee mesh has plumb ends. Its density applies to its enclosed volume.
   // A specified mass per metre and rolled steel weights follow the actual line.
-  const sweepM = el.classId === "struct.beam_precast" || sec?.plumb === true ? planMm / MM_PER_M : length;
+  // With its depth square to the member those plumb ends are deeper by the slope, which makes that line's length the sweep.
+  const depthScale = beamDepthScale(el);
+  const sweepM = el.classId === "struct.beam_precast" || sec?.plumb === true ? (planMm / MM_PER_M) * depthScale : length;
   const precast = el.classId === "struct.beam_precast" ? precastSectionOf(elements, el) : null;
   const blockouts = precast ? precastBlockoutsOf(el, precast) : null;
   if (precast && blockouts && sweepM > 0) {
-    // What the blocked-out body holds: each stretch's section area × its plan length. Its weight is that volume's.
-    const volumeM3 = blockedOutVolumeMm3(precast.profile, blockouts, planMm) / MM3_PER_M3;
+    // What the blocked-out body holds: each stretch's section area × its plan length (deeper by the slope, as above). Its weight is that volume's.
+    const volumeM3 = (blockedOutVolumeMm3(precast.profile, blockouts, planMm) * depthScale) / MM3_PER_M3;
     out["qto.volume"] = volumeM3;
     withMass(out, elements, el, length, (to(precast.density, "kg/m3") * volumeM3) / sweepM, sweepM);
     return out;

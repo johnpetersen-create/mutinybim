@@ -3,6 +3,7 @@ import { levelElevationOf } from "@permitzip/bim-kernel";
 import { recordedProvisionSet } from "@permitzip/bim-calc";
 import { clip, feet, type RuleDef } from "@permitzip/bim-lint";
 import { energyCodeProject, energyCodeUnitOf, evaluateEnergyCode } from "../energy-code/read-units";
+import { CONTROL_POINT_KIND } from "../controls/points";
 import { ENERGY_CODE_SCOPE } from "../energy-code/vocabulary";
 
 const RULE = "energy-code-option-missing";
@@ -23,11 +24,11 @@ export const energyCodeOptionRule: RuleDef = {
   title: "A unit is past an energy-code threshold without the option it requires",
   scope: "element",
   kinds: ["part"],
-  // The code of record and saved codes set the limits; zones and rooms carry the crowding.
-  reads: ["determination", "service_catalog", "zone", "space"],
+  // The code of record and saved codes set the limits; zones and rooms carry the crowding; control points hold an economizer's high limits.
+  reads: ["determination", "service_catalog", "zone", "space", "service_link", CONTROL_POINT_KIND],
   limits: "the project's energy code of record: mechanical.energyCode(ctx), changed with mechanical.saveEnergyCode",
   partialModelReadIssue(_model, scope) {
-    const missing = ["part", "part_type", "zone", "space", "level", "determination", "service_catalog"].filter((kind) => !scope.holdsAll(kind));
+    const missing = ["part", "part_type", "zone", "space", "level", "determination", "service_catalog", "service_link", CONTROL_POINT_KIND].filter((kind) => !scope.holdsAll(kind));
     return missing.length ? `To check energy-code options, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
   },
   run(ctx, el) {

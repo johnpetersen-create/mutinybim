@@ -68,6 +68,11 @@ interface SystemState {
   heating: IdealLoadsHeatingPeak | null;
 }
 
+/** A system's rate at the open timestep. NaN means no sample was read, as in a cleared row. */
+function rateOf(row: Float64Array, variable: IdealLoadsReportVariable): number {
+  return row[IDX[variable]] ?? Number.NaN;
+}
+
 /** Read every ideal-loads system's design-day peaks from `eplusout.eso` text. */
 export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoReading {
   const problems: string[] = [];
@@ -77,11 +82,12 @@ export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoRead
     return { systems: new Map(), problems: ["The EnergyPlus output file has no data dictionary, so no ideal-loads rates could be read."] };
   }
 
-  // Report code -> the system it belongs to and which of our variables it is.
-  const codes = new Map<number, { readonly system: string; readonly variable: number }>();
+  // Report code -> the state of the system it belongs to and which of our variables it is.
+  const codes = new Map<number, { readonly state: SystemState; readonly variable: number }>();
   const states = new Map<string, SystemState>();
   for (let i = 0; i < dictionaryEnd; i++) {
-    const line = lines[i]!;
+    const line = lines[i];
+    if (line === undefined) break;
     const first = line.indexOf(",");
     const second = line.indexOf(",", first + 1);
     const third = line.indexOf(",", second + 1);
@@ -100,12 +106,12 @@ export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoRead
       problems.push(`${system}: expected [${unit}] at each timestep for ${VARIABLE_ORDER[variable]}.`);
       continue;
     }
-    codes.set(code, { system, variable });
     let state = states.get(system);
     if (!state) {
       state = { row: new Float64Array(VARIABLE_ORDER.length).fill(Number.NaN), seenVariables: new Set(), incomplete: false, cooling: null, coolingTotalW: -1, heating: null };
       states.set(system, state);
     }
+    codes.set(code, { state, variable });
     state.seenVariables.add(variable);
   }
   if (codes.size === 0) {
@@ -121,24 +127,26 @@ export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoRead
       const row = state.row;
       // A missing sample could be the peak. Do not substitute the greatest
       // complete row and treat it as a solved load.
-      if (!COOLING_INDEXES.every((i) => Number.isFinite(row[i])) || !Number.isFinite(row[IDX.coilHeating])) {
+      const heating = rateOf(row, "coilHeating");
+      if (!COOLING_INDEXES.every((i) => Number.isFinite(row[i])) || !Number.isFinite(heating)) {
         state.incomplete = true;
       } else {
-        const total = row[IDX.coilSensibleCooling]! + row[IDX.coilLatentCooling]!;
+        const coilSensibleW = rateOf(row, "coilSensibleCooling");
+        const coilLatentW = rateOf(row, "coilLatentCooling");
+        const total = coilSensibleW + coilLatentW;
         if (total > state.coolingTotalW) {
           state.coolingTotalW = total;
           state.cooling = {
             environment,
             at,
-            coilSensibleW: row[IDX.coilSensibleCooling]!,
-            coilLatentW: row[IDX.coilLatentCooling]!,
-            outdoorAirSensibleW: row[IDX.outdoorAirSensibleCooling]!,
-            outdoorAirLatentW: row[IDX.outdoorAirLatentCooling]!,
-            outdoorAirM3PerS: row[IDX.outdoorAirFlow]!,
+            coilSensibleW,
+            coilLatentW,
+            outdoorAirSensibleW: rateOf(row, "outdoorAirSensibleCooling"),
+            outdoorAirLatentW: rateOf(row, "outdoorAirLatentCooling"),
+            outdoorAirM3PerS: rateOf(row, "outdoorAirFlow"),
           };
         }
       }
-      const heating = row[IDX.coilHeating]!;
       if (Number.isFinite(heating) && heating > (state.heating?.coilHeatingW ?? -1)) {
         state.heating = { environment, at, coilHeatingW: heating };
       }
@@ -147,7 +155,8 @@ export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoRead
   };
 
   for (let i = dictionaryEnd + 1; i < lines.length; i++) {
-    const line = lines[i]!;
+    const line = lines[i];
+    if (line === undefined) break;
     if (line === DATA_END) {
       sawEnd = true;
       break;
@@ -167,11 +176,16 @@ export function readIdealLoadsDesignDayPeaks(esoText: string): IdealLoadsEsoRead
       if (!at || !environment) return { systems: new Map(), problems: ["EnergyPlus reported an invalid timestep or unnamed design day."] };
     } else if (code >= FIRST_VARIABLE_CODE) {
       const target = codes.get(code);
-      if (!target || !at) continue;
+      if (!target) continue;
+      // A sample with no timestep open could be the peak, so it can't be passed over.
+      if (!at) {
+        target.state.incomplete = true;
+        continue;
+      }
       const next = line.indexOf(",", comma + 1);
       const raw = line.slice(comma + 1, next < 0 ? undefined : next).trim();
       const value = raw ? Number(raw) : Number.NaN;
-      const state = states.get(target.system)!;
+      const { state } = target;
       if (!Number.isFinite(value) || value < 0 || Number.isFinite(state.row[target.variable])) state.incomplete = true;
       else state.row[target.variable] = value;
     } else {

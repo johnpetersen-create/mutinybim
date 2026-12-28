@@ -3,6 +3,8 @@ import {
   clipSegment,
   copyPoint,
   copyText,
+  drawPartSymbol,
+  geometryAt,
   organizationOf,
   partPlanOutline,
   partToWorld,
@@ -15,6 +17,7 @@ import {
   type GroupEntry,
   type ModelState,
   type PartInstance,
+  type PartLabelBox,
   type PlanOutline,
   type Primitive,
   type ServiceLink,
@@ -28,7 +31,8 @@ import { roundWireCorners } from "./wire-corners";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
-import { readControlProtocol, readSwitchLeg } from "../controls/values";
+import { isLowVoltageControl, switchGroups } from "../controls/switch-groups";
+import { readControlEmergencyMode, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
   HASH_MARK_STYLES,
@@ -83,6 +87,7 @@ export interface ResolvedCircuitGraphics {
   readonly style: CircuitGraphicStyle;
   readonly chamferRadiusMm?: number;
   readonly showCircuits: boolean;
+  readonly showSwitchedFixturePower: boolean;
   readonly homeRuns: boolean;
   readonly switchLegs: boolean;
   readonly switchLegLabels: boolean;
@@ -110,7 +115,8 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
     ...(style === "chamfered" && p.chamferRadiusMm !== undefined && Number.isFinite(p.chamferRadiusMm) && p.chamferRadiusMm > 0
       ? { chamferRadiusMm: p.chamferRadiusMm } : {}),
     showCircuits: p.showCircuits ?? true,
-    homeRuns: p.homeRuns ?? true,
+    showSwitchedFixturePower: p.showSwitchedFixturePower === true,
+    homeRuns: p.homeRuns ?? p.showCircuits ?? true,
     switchLegs: p.switchLegs ?? true,
     switchLegLabels: p.switchLegLabels ?? true,
     allCopies: p.allCopies ?? false,
@@ -163,17 +169,23 @@ const HASH_FOOT_MM = 0.75;
 /** Slant factor along wire direction (~60 deg standard NECA 100 conductor slash). */
 const HASH_SLANT = 0.36;
 
+/** `geometryAt` without its own-property check, which slowed busy plans when run for every point of every line. */
+function pointAt(points: readonly Vec2[], index: number): Vec2 {
+  const point = points[index];
+  if (point === undefined) throw new RangeError(`Point ${index + 1} of ${points.length} on this circuit line is missing.`);
+  return point;
+}
+
 /** Evaluate position + unit tangent at fractional arc length `frac` (0..1) along a polyline. */
 function samplePolylineAt(pts: readonly Vec2[], frac: number): { readonly at: Vec2; readonly u: Vec2 } | null {
   if (pts.length < 2) return null;
-  let total = 0;
-  for (let i = 0; i + 1 < pts.length; i++) total += dist(pts[i]!, pts[i + 1]!);
+  const total = pathLength(pts);
   if (total < 1e-6) return null;
   const target = total * Math.max(0, Math.min(1, frac));
   let acc = 0;
   for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
+    const a = pointAt(pts, i);
+    const b = pointAt(pts, i + 1);
     const seg = dist(a, b);
     if (seg < 1e-6) continue;
     if (acc + seg >= target || i === pts.length - 2) {
@@ -441,8 +453,7 @@ function lastCrossT(outline: readonly Outline[], from: Vec2, to: Vec2): number |
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   let best = -1;
-  for (let i = 0; i < outline.length; i++) {
-    const o = outline[i]!;
+  for (const o of outline) {
     if (o.kind === "seg") {
       const ex = o.b.x - o.a.x;
       const ey = o.b.y - o.a.y;
@@ -484,16 +495,22 @@ function trimPolylineEnds(pts: readonly Vec2[], startOutline: readonly Outline[]
   if (startOutline.length > 0) {
     let bestSeg = -1;
     let bestT = 0;
+    let bestFrom: Vec2 | null = null;
+    let bestTo: Vec2 | null = null;
     for (let i = 0; i + 1 < n; i++) {
-      const t = lastCrossT(startOutline, pts[i]!, pts[i + 1]!);
+      const from = pointAt(pts, i);
+      const to = pointAt(pts, i + 1);
+      const t = lastCrossT(startOutline, from, to);
       if (t !== null) {
         bestSeg = i;
         bestT = t;
+        bestFrom = from;
+        bestTo = to;
       }
     }
-    if (bestSeg >= 0) {
-      const exit = lerp(pts[bestSeg]!, pts[bestSeg + 1]!, bestT);
-      if (dist(exit, pts[bestSeg + 1]!) < 0.5) {
+    if (bestFrom && bestTo) {
+      const exit = lerp(bestFrom, bestTo, bestT);
+      if (dist(exit, bestTo) < 0.5) {
         startIdx = bestSeg + 1;
       } else {
         startIdx = bestSeg + 1;
@@ -510,20 +527,23 @@ function trimPolylineEnds(pts: readonly Vec2[], startOutline: readonly Outline[]
     let bestFrom: Vec2 | null = null;
     let bestTo: Vec2 | null = null;
     for (let i = n - 1; i > startIdx; i--) {
-      const t = lastCrossT(endOutline, pts[i]!, pts[i - 1]!);
+      const from = pointAt(pts, i);
+      const to = pointAt(pts, i - 1);
+      const t = lastCrossT(endOutline, from, to);
       if (t !== null) {
         bestSeg = i;
         bestT = t;
-        bestFrom = pts[i]!;
-        bestTo = pts[i - 1]!;
+        bestFrom = from;
+        bestTo = to;
       }
     }
     if (startPt && startIdx < n) {
-      const t = lastCrossT(endOutline, pts[startIdx]!, startPt);
+      const from = pointAt(pts, startIdx);
+      const t = lastCrossT(endOutline, from, startPt);
       if (t !== null) {
         bestSeg = startIdx;
         bestT = t;
-        bestFrom = pts[startIdx]!;
+        bestFrom = from;
         bestTo = startPt;
       }
     }
@@ -543,7 +563,7 @@ function trimPolylineEnds(pts: readonly Vec2[], startOutline: readonly Outline[]
   }
   const out: Vec2[] = [];
   if (startPt) out.push(startPt);
-  for (let i = startIdx; i <= endIdx; i++) out.push(pts[i]!);
+  for (let i = startIdx; i <= endIdx; i++) out.push(pointAt(pts, i));
   if (endPt) out.push(endPt);
   return out.length >= 2 ? out : [...pts];
 }
@@ -680,10 +700,11 @@ export function previewWireCurve(
   chamferRadiusMm?: number,
 ): Vec2[] {
   if (waypoints.length === 0) return [start, end];
+  const firstWaypoint = pointAt(waypoints, 0);
   if (style === "orthogonal" || style === "chamfered") {
     const corners: Vec2[] = [];
     if (waypoints.length === 1) {
-      const bend = waypoints[0]!;
+      const bend = firstWaypoint;
       // Choose the axis aligned with how the drag displaced the midpoint (vertical bar at bend.x vs horizontal bar at bend.y).
       const dxSpan = Math.abs(end.x - start.x);
       const dySpan = Math.abs(end.y - start.y);
@@ -708,22 +729,22 @@ export function previewWireCurve(
     if (style !== "chamfered") return raw;
     return chamferRadiusMm === undefined ? chamferOrthogonalPath(raw, 3.2, 0.5) : roundWireCorners(raw, chamferRadiusMm);
   }
-  if (waypoints.length === 1) return arcThrough(start, waypoints[0]!, end);
+  if (waypoints.length === 1) return arcThrough(start, firstWaypoint, end);
   return splineThrough([start, ...waypoints, end]);
 }
 
 /** Centripetal Catmull-Rom smooth spline passing through every control point in `pts`. */
 function splineThrough(pts: readonly Vec2[], segPieces = 10): Vec2[] {
   if (pts.length <= 2) return [...pts];
-  if (pts.length === 3) return arcThrough(pts[0]!, pts[1]!, pts[2]!);
-  const out: Vec2[] = [pts[0]!];
+  if (pts.length === 3) return arcThrough(pointAt(pts, 0), pointAt(pts, 1), pointAt(pts, 2));
+  const out: Vec2[] = [pointAt(pts, 0)];
   const n = pts.length;
   const knot = (a: Vec2, b: Vec2) => Math.max(1e-3, Math.sqrt(dist(a, b)));
   for (let i = 0; i < n - 1; i++) {
-    const p0 = pts[Math.max(0, i - 1)]!;
-    const p1 = pts[i]!;
-    const p2 = pts[i + 1]!;
-    const p3 = pts[Math.min(n - 1, i + 2)]!;
+    const p0 = pointAt(pts, Math.max(0, i - 1));
+    const p1 = pointAt(pts, i);
+    const p2 = pointAt(pts, i + 1);
+    const p3 = pointAt(pts, Math.min(n - 1, i + 2));
     const t0 = 0;
     const t1 = t0 + knot(p0, p1);
     const t2 = t1 + knot(p1, p2);
@@ -885,7 +906,7 @@ export class DrawnRuns {
 
   add(path: readonly Vec2[]): void {
     for (let i = 0; i + 1 < path.length; i++) {
-      const s = [path[i]!, path[i + 1]!] as const;
+      const s = [pointAt(path, i), pointAt(path, i + 1)] as const;
       for (const k of this.keys(s[0], s[1], 0)) pushTo(this.cells, k, s);
     }
   }
@@ -894,8 +915,8 @@ export class DrawnRuns {
   overlap(path: readonly Vec2[]): number {
     let total = 0;
     for (let i = 0; i + 1 < path.length; i++) {
-      const a = path[i]!;
-      const b = path[i + 1]!;
+      const a = pointAt(path, i);
+      const b = pointAt(path, i + 1);
       const seen = new Set<readonly [Vec2, Vec2]>();
       for (const k of this.keys(a, b, this.tolerance)) {
         for (const s of this.cells.get(k) ?? []) {
@@ -924,17 +945,25 @@ export function collinearOverlap(p: Vec2, q: Vec2, r: Vec2, s: Vec2, tolerance: 
   return hi - lo > tolerance ? hi - lo : 0;
 }
 
-const pathLength = (path: readonly Vec2[]) => path.reduce((s, p, i) => (i === 0 ? 0 : s + dist(path[i - 1]!, p)), 0);
+function pathLength(path: readonly Vec2[]): number {
+  let total = 0;
+  let prev: Vec2 | undefined;
+  for (const p of path) {
+    if (prev) total += dist(prev, p);
+    prev = p;
+  }
+  return total;
+}
 
 /** Round 90° corners of an orthogonal polyline with smooth circular arc fillets. */
 function chamferOrthogonalPath(pts: readonly Vec2[], radiusMm: number, minRadiusMm = 20): Vec2[] {
   if (pts.length < 3 || radiusMm < minRadiusMm) return [...pts];
   const ARC_STEPS = 6;
-  const out: Vec2[] = [pts[0]!];
+  const out: Vec2[] = [pointAt(pts, 0)];
   for (let i = 1; i < pts.length - 1; i++) {
-    const prev = pts[i - 1]!;
-    const curr = pts[i]!;
-    const next = pts[i + 1]!;
+    const prev = pointAt(pts, i - 1);
+    const curr = pointAt(pts, i);
+    const next = pointAt(pts, i + 1);
     const d1 = dist(prev, curr);
     const d2 = dist(curr, next);
     if (d1 < 0.2 || d2 < 0.2) {
@@ -970,7 +999,7 @@ function chamferOrthogonalPath(pts: readonly Vec2[], radiusMm: number, minRadius
       });
     }
   }
-  out.push(pts[pts.length - 1]!);
+  out.push(pointAt(pts, pts.length - 1));
   return out;
 }
 
@@ -981,7 +1010,7 @@ function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, dr
     return radiusMm === undefined ? chamferOrthogonalPath(pts, Math.max(220, step * 1.35)) : roundWireCorners(pts, radiusMm);
   };
   if (waypoints && waypoints.length === 1) {
-    const bend = waypoints[0]!;
+    const bend = pointAt(waypoints, 0);
     const dxSpan = Math.abs(b.point.x - a.point.x);
     const dySpan = Math.abs(b.point.y - a.point.y);
     const midY = (a.point.y + b.point.y) / 2;
@@ -1034,7 +1063,7 @@ function joinPath(style: CircuitGraphicStyle, a: Node, b: Node, waypoints: reado
   if (style === "orthogonal" || style === "chamfered") {
     return squareJoin(a, b, waypoints, drawn, step, style === "chamfered", chamferRadiusMm === undefined ? undefined : chamferRadiusMm * scale);
   }
-  if (waypoints && waypoints.length === 1) return trimPolylineEnds(arcThrough(a.point, waypoints[0]!, b.point), a.outline, b.outline);
+  if (waypoints && waypoints.length === 1) return trimPolylineEnds(arcThrough(a.point, pointAt(waypoints, 0), b.point), a.outline, b.outline);
   if (waypoints && waypoints.length > 1) return trimPolylineEnds(splineThrough([a.point, ...waypoints, b.point]), a.outline, b.outline);
   const pa = exitPoint(a.outline, a.point, b.point);
   const pb = exitPoint(b.outline, b.point, a.point);
@@ -1078,74 +1107,53 @@ function joinPath(style: CircuitGraphicStyle, a: Node, b: Node, waypoints: reado
 }
 
 /** Members joined nearest-neighbour from `start` (ties: the order they were added). Display only. */
-function chain(start: Node, rest: readonly Node[]): Node[] {
-  const out = [start];
+function chain(start: Node, rest: readonly Node[]): [Node, ...Node[]] {
+  const out: [Node, ...Node[]] = [start];
   const left = [...rest];
   let at = start;
-  while (left.length > 0) {
-    let bi = 0;
-    for (let i = 1; i < left.length; i++) if (dist(at.point, left[i]!.point) < dist(at.point, left[bi]!.point)) bi = i;
-    at = left.splice(bi, 1)[0]!;
-    out.push(at);
+  for (let next = left[0]; next; next = left[0]) {
+    let nearest = dist(at.point, next.point);
+    for (const n of left) {
+      const d = dist(at.point, n.point);
+      if (d < nearest) {
+        nearest = d;
+        next = n;
+      }
+    }
+    left.splice(left.indexOf(next), 1);
+    out.push(next);
+    at = next;
   }
   return out;
 }
 
 /**
- * O(V²) Prim's minimum spanning tree rooted at `start` under `metric`.
- * Caches each unvisited node's nearest tree neighbor and updates only against
- * the newly inserted node, preserving exact earliest-added tie-breaking.
+ * Prim's tree in drawing order. The home run, or all controllers already
+ * joined by travelers, are the initial tree. Keep edited spans ahead of
+ * automatic ones. Each new member updates the remaining distances once.
  */
-function primTree(start: Node, rest: readonly Node[], metric: (p: Vec2, q: Vec2) => number): Array<readonly [Node, Node]> {
-  const left = [...rest];
-  const bestDist = left.map((n) => metric(start.point, n.point));
-  const bestParent = left.map(() => start);
+function joinPairs(style: CircuitGraphicStyle, start: Node, rest: readonly Node[], otherRoots: readonly Node[] = [], pinned?: ReadonlySet<string>): Array<readonly [Node, Node]> {
+  const metric = style === "orthogonal" ? (p: Vec2, q: Vec2) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y) : dist;
+  const cost = (a: Node, b: Node) => pinned?.has(bendKey(a.id, b.id)) ? -1 : metric(a.point, b.point);
+  const left = rest.map((node) => ({ node, parent: start, cost: cost(start, node) }));
+  const consider = (next: Node) => {
+    for (const l of left) {
+      const d = cost(next, l.node);
+      if (d < l.cost) {
+        l.cost = d;
+        l.parent = next;
+      }
+    }
+  };
+  otherRoots.forEach(consider);
   const out: Array<readonly [Node, Node]> = [];
-  while (left.length > 0) {
-    let bi = 0;
-    let bd = bestDist[0]!;
-    for (let i = 1; i < left.length; i++) {
-      const d = bestDist[i]!;
-      if (d < bd) {
-        bd = d;
-        bi = i;
-      }
-    }
-    const next = left.splice(bi, 1)[0]!;
-    const parent = bestParent.splice(bi, 1)[0]!;
-    bestDist.splice(bi, 1);
-    out.push([parent, next]);
-    for (let i = 0; i < left.length; i++) {
-      const d = metric(next.point, left[i]!.point);
-      if (d < bestDist[i]!) {
-        bestDist[i] = d;
-        bestParent[i] = next;
-      }
-    }
+  for (let next = left[0]; next; next = left[0]) {
+    for (const l of left) if (l.cost < next.cost) next = l;
+    left.splice(left.indexOf(next), 1);
+    out.push([next.parent, next.node]);
+    consider(next.node);
   }
   return out;
-}
-
-/**
- * Square style: each member joins the nearest one already drawn (square
- * distance), growing a tree out from the home run, so a line never runs back
- * across the room over the lines before it. Ties: the order they were added.
- * Display only, like `chain`.
- */
-function squareTree(start: Node, rest: readonly Node[]): Array<readonly [Node, Node]> {
-  const manhattan = (p: Vec2, q: Vec2) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y);
-  return primTree(start, rest, manhattan);
-}
-
-/** Arc style: minimum spanning tree rooted at `start` (Euclidean distance) so mid-circuit home-runs branch naturally without long loop-back crossings. */
-function arcTree(start: Node, rest: readonly Node[]): Array<readonly [Node, Node]> {
-  return primTree(start, rest, dist);
-}
-
-/** Pairs to join in drawing order: a tree rooted at the home run (Manhattan for square lines, Euclidean for arcs). */
-function joinPairs(style: CircuitGraphicStyle, start: Node, rest: readonly Node[]): Array<readonly [Node, Node]> {
-  if (style === "orthogonal") return squareTree(start, rest);
-  return arcTree(start, rest);
 }
 
 /**
@@ -1159,8 +1167,7 @@ function wireAnchorPoint(model: ModelState, base: Vec2, part: PartInstance, outl
   let allOutside = true;
   let sx = 0;
   let sy = 0;
-  for (let i = 0; i < outline.length; i++) {
-    const o = outline[i]!;
+  for (const o of outline) {
     if (o.kind !== "circle") continue;
     circleCount++;
     const dx = base.x - o.c.x;
@@ -1215,14 +1222,38 @@ export function upstreamLinkOfPart(model: Pick<ModelState, "elements">, partId: 
 
 /** The circuit drawing for one link in model mm, or null when none of its members is shown. */
 function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, typ: boolean, drawn: DrawnRuns, detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic | null {
-  const nodes: Node[] = [];
-  for (const m of link.members) {
-    const part = shown.get(m.elementId);
-    if (part) nodes.push(nodeOf(model, part, m.connector, scale, detail, symbolScale));
-  }
-  if (nodes.length === 0) return null;
   const hint = settings.hints[link.id];
   const hrHint = hint?.homeRun;
+  // A control on another branch (or outside the view) cannot replace a visible feed.
+  // Index only this branch's visible wall controls, using the same leg reader as the dashed paths.
+  const stations = new Map<string, string>();
+  if (settings.switchLegs && !settings.showSwitchedFixturePower && settings.style !== "numbers") {
+    for (const m of link.members) {
+      const part = shown.get(m.elementId);
+      if (!part || !legOf(part) || !isControlDevice(model, part)) continue;
+      const type = model.elements[part.typeId];
+      if (type?.kind === "part_type" && isWallFaceMountable(type.definition)) stations.set(part.id, legOf(part));
+    }
+  }
+  const legs = new Set(stations.values());
+  const switched = new Set<string>();
+  const nodes: Node[] = [];
+  let pinned: Node | undefined;
+  for (const m of link.members) {
+    const part = shown.get(m.elementId);
+    if (!part) continue;
+    const leg = legs.size ? legOf(part) : "";
+    const type = model.elements[part.typeId];
+    if (legs.has(leg) && type?.kind === "part_type" && type.definition.category === "lighting_fixture" &&
+        m.connector !== "unswitched" && readControlEmergencyMode(part, type) !== "unswitched") {
+      switched.add(leg);
+      // Honor a manually placed arrow without reintroducing solid spans to that fixture.
+      if (hrHint?.memberId === part.id) pinned = nodeOf(model, part, m.connector, scale, detail, symbolScale);
+      continue;
+    }
+    nodes.push(nodeOf(model, part, m.connector, scale, detail, symbolScale));
+  }
+  if (nodes.length === 0) return null;
   const rawSource = model.elements[link.source.elementId];
   // When a branch link is fed from a local disconnect switch (e.g. HP-1-1,3,5 -> SD-RTU-1 -> RTU-1),
   // connect equipment -> disconnect with a real branch wire and draw the home-run arrow OUT OF the
@@ -1243,10 +1274,14 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
       nodes.push(discNode);
     }
   }
-  let home = (hrHint?.memberId ? nodes.find((n) => n.id === hrHint.memberId) : undefined) ?? discNode ?? nodes[0]!;
-  if (!hrHint?.memberId && !discNode && sourceAt) {
-    for (const n of nodes) if (dist(n.part.position, sourceAt) < dist(home.part.position, sourceAt)) home = n;
+  const roots = switched.size ? nodes.filter(n => switched.has(stations.get(n.id) ?? "")) : nodes;
+  const explicit = hrHint?.memberId ? nodes.find(n => n.id === hrHint.memberId) : undefined;
+  let root = explicit ?? discNode ?? roots[0];
+  if (!root) throw new Error(`Circuit ${link.id} has no device on this plan to start its home run from.`);
+  if (!explicit && !discNode && sourceAt) {
+    for (const n of roots) if (dist(n.part.position, sourceAt) < dist(root.part.position, sourceAt)) root = n;
   }
+  const home = pinned ?? root;
   const paths: Vec2[][] = [];
   const joins: Array<[string, string]> = [];
   const name = serviceLinkName(model.elements, effectiveLink);
@@ -1322,8 +1357,8 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     };
     drawn.add(hrPath);
   }
-  if (settings.style === "arcs" || settings.style === "orthogonal" || settings.style === "chamfered") {
-    for (const [a, b] of joinPairs(settings.style, home, nodes.filter((n) => n !== home))) {
+  if (settings.showCircuits && (settings.style === "arcs" || settings.style === "orthogonal" || settings.style === "chamfered")) {
+    for (const [a, b] of joinPairs(settings.style, root, nodes.filter((n) => n !== root))) {
       const k = bendKey(a.id, b.id);
       const path = joinPath(settings.style, a, b, spanWaypoints(hint, a.id, b.id), hint?.flipArc?.[k] === true, drawn, scale, spanRadiusOverride(settings, hint, k) ?? settings.chamferRadiusMm);
       if (settings.style === "orthogonal" || settings.style === "chamfered") drawn.add(path);
@@ -1332,7 +1367,7 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     }
   }
   const numbers =
-    settings.style === "numbers" && link.source.positions.length > 0
+    settings.showCircuits && settings.style === "numbers" && link.source.positions.length > 0
       ? nodes.map((n) => {
           const r = n.outline.reduce((m, o) => Math.max(m, o.kind === "circle" ? o.r + dist(o.c, n.point) : Math.max(dist(o.a, n.point), dist(o.b, n.point))), 0);
           const off = r + 1.2 * scale;
@@ -1355,18 +1390,7 @@ function legOf(part: PartInstance): string {
   return readSwitchLeg(part);
 }
 
-function controlProtocolOf(part: PartInstance): string {
-  return readControlProtocol(part);
-}
-
-function isLowVoltageControl(parts: readonly PartInstance[]): boolean {
-  return parts.some((p) => {
-    const proto = controlProtocolOf(p);
-    return proto === "0-10v" || proto === "dali" || proto === "low_voltage";
-  });
-}
-
-function switchLegLabelPoint(node: Node, scale: number, symbolScale: number, hasSubscript: boolean, offset?: Vec2): Vec2 {
+function switchLegLabelPoint(model: ModelState, node: Node, scale: number, symbolScale: number, detail: DetailLevel, offset?: Vec2): Vec2 {
   if (offset) return { x: node.point.x + offset.x, y: node.point.y + offset.y };
   // Compute full visual outline radius around `node.point` and clear subscripts like `$3`, `$4`, `$D` on switches (which sit at +1.55 mm right, -0.7 mm down).
   let maxX = node.point.x;
@@ -1384,12 +1408,18 @@ function switchLegLabelPoint(node: Node, scale: number, symbolScale: number, has
     }
   }
   const s = scale * symbolScale;
-  if (hasSubscript) {
-    // Sit neatly to the upper-right of the switch symbol, well clear of lower-right subscript (`3`, `4`, `D`, `OS`).
-    return { x: Math.max(maxX, node.point.x + 1.6 * s) + 1.15 * s, y: maxY + 0.5 * s };
-  }
+  const hasSubscript = hasSymbolSubscript(model, node.part);
   const r = Math.max(maxX - node.point.x, (maxY - minY) / 2);
-  return { x: node.point.x + r + 1.15 * s, y: node.point.y - (maxY - minY) * 0.15 };
+  let x = (hasSubscript ? Math.max(maxX, node.point.x + 1.6 * s) : node.point.x + r) + 1.15 * s;
+  const y = hasSubscript ? maxY + 0.5 * s : node.point.y - (maxY - minY) * 0.15;
+  // The wire outline excludes text. Use the renderer's padded, rotated
+  // word boxes without expanding the outline where wires terminate.
+  const boxes: PartLabelBox[] = [];
+  drawPartSymbol(model, node.part, () => {}, () => {}, null, detail, {
+    scale, symbolScale, takenBoxes: boxes, showMark: false, skipClearances: true, circle: () => {},
+  });
+  for (const box of boxes) if (box.words) x = Math.max(x, box.max.x);
+  return { x, y };
 }
 
 function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
@@ -1398,12 +1428,8 @@ function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
   return type.definition.symbol.some((p) => p.kind === "text" && p.uprightOffset !== undefined);
 }
 
-/**
- * Dashed switch legs and low-voltage control loops: grouped by `switch_leg` letter
- * so 3-way/4-way switch pairs and occupancy/daylight sensors share one traveler
- * chain to their controlled fixtures and controlled receptacles, with ANSI/NECA 100
- * lowercase switch-leg designations ("a", "b") beside each device.
- */
+/** Dashed switch legs and low-voltage control loops retain the printed letter
+ * and chain multi-way controls within their own branch. */
 function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, drawn: DrawnRuns, circuits: readonly CircuitGraphic[], detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic[] {
   const controllersByLeg = new Map<string, PartInstance[]>();
   const loadsByLeg = new Map<string, PartInstance[]>();
@@ -1434,13 +1460,34 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       });
     }
   }
-  for (const leg of [...controllersByLeg.keys()].sort()) {
-    const ctrls = [...(controllersByLeg.get(leg) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1));
-    const loads = [...(loadsByLeg.get(leg) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1));
-    if (ctrls.length === 0 || loads.length === 0) continue;
-    const key = ctrls.length === 1 ? `switch:${ctrls[0]!.id}` : `switch:${leg}`;
+  // Index cropped letters only for possible cross-supply signal groups,
+  // once per relevant link even when many letters share the same feed.
+  const hiddenLegs = new Map<string, Set<string>>();
+  const hiddenOn = (branch: string, leg: string) => {
+    let letters = hiddenLegs.get(branch);
+    if (!letters) {
+      letters = new Set<string>();
+      const link = model.elements[branch];
+      if (link?.kind === "service_link") for (const m of link.members) {
+        const p = model.elements[m.elementId];
+        if (p?.kind === "part" && !shown.has(p.id)) letters.add(legOf(p));
+      }
+      hiddenLegs.set(branch, letters);
+    }
+    return letters.has(leg);
+  };
+  const groups = [...controllersByLeg.keys()].sort().flatMap(leg =>
+    switchGroups(model.elements, controllersByLeg.get(leg) ?? [], loadsByLeg.get(leg) ?? [], branch => hiddenOn(branch, leg))
+      .map(g => ({ ...g, leg })));
+  for (const { leg, ctrls, loads, split } of groups) {
+    if (!loads.length) continue;
+    ctrls.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const [firstCtrl] = ctrls;
+    if (!firstCtrl) continue;
+    loads.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const key = split || ctrls.length === 1 ? `switch:${firstCtrl.id}` : `switch:${leg}`;
     const byLetter = `switch:${leg}`;
-    const hintKey = !settings.hints[key] && settings.hints[byLetter] ? byLetter : key;
+    const hintKey = !split && !settings.hints[key] && settings.hints[byLetter] ? byLetter : key;
     const hint = settings.hints[hintKey];
     const ctrlNodes = ctrls.map((c) => nodeOf(model, c, "power", scale, detail, symbolScale));
     const loadNodes = loads.map((f) => nodeOf(model, f, "power", scale, detail, symbolScale));
@@ -1453,16 +1500,37 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       paths.push(path);
       joins.push([a.id, b.id]);
     };
-    // Chain controllers first, then route to the loads from the last controller.
-    const orderedCtrls = ctrlNodes.length > 1 ? chain(ctrlNodes[0]!, ctrlNodes.slice(1)) : ctrlNodes;
-    for (let i = 0; i + 1 < orderedCtrls.length; i++) join(orderedCtrls[i]!, orderedCtrls[i + 1]!);
-    const anchorCtrl = orderedCtrls[orderedCtrls.length - 1]!;
-    for (const [a, b] of joinPairs(style, anchorCtrl, loadNodes)) join(a, b);
-    const lowVolt = isLowVoltageControl(ctrls);
+    // Start the traveler chain at a physical end. IDs only break spatial ties.
+    const spatial = [...ctrlNodes].sort((a, b) => a.point.x - b.point.x || a.point.y - b.point.y);
+    let orderedCtrls = chain(geometryAt(spatial, 0), spatial.slice(1));
+    const pinned = hint ? new Set([
+      ...Object.keys(hint.bends ?? {}), ...Object.keys(hint.waypoints ?? {}),
+      ...Object.keys(hint.flipArc ?? {}), ...Object.keys(hint.chamferRadiiMm ?? {}),
+    ]) : undefined;
+    const firstById = ctrlNodes[0];
+    if (ctrlNodes.length > 1 && pinned?.size && firstById) {
+      // Older plans began at the first ID. Keep that order if changing it
+      // would drop an edited traveler between two controllers.
+      const travelerKeys = (nodes: readonly Node[]) => nodes.flatMap((node, i) => {
+        const prev = nodes[i - 1];
+        return prev ? [bendKey(prev.id, node.id)] : [];
+      });
+      const automatic = new Set(travelerKeys(orderedCtrls));
+      const legacy = chain(firstById, ctrlNodes.slice(1));
+      if (travelerKeys(legacy).some(pair => pinned.has(pair) && !automatic.has(pair))) orderedCtrls = legacy;
+    }
+    const [chainStart, ...laterCtrls] = orderedCtrls;
+    let prevCtrl = chainStart;
+    for (const ctrl of laterCtrls) {
+      join(prevCtrl, ctrl);
+      prevCtrl = ctrl;
+    }
+    for (const [a, b] of joinPairs(style, chainStart, loadNodes, laterCtrls, pinned)) join(a, b);
+    const lowVolt = ctrls.some(isLowVoltageControl);
     const numbers = settings.switchLegLabels
       ? [...orderedCtrls, ...loadNodes].map((n) => ({
           memberId: n.id,
-          at: switchLegLabelPoint(n, scale, symbolScale, hasSymbolSubscript(model, n.part), hint?.memberLabelOffsets?.[n.id]),
+          at: switchLegLabelPoint(model, n, scale, symbolScale, detail, hint?.memberLabelOffsets?.[n.id]),
           text: leg,
         }))
       : [];
@@ -1538,7 +1606,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   const symbolScale = view.props?.symbolScale ?? 1;
   // Every circuit on the plan shares one index, so a second circuit's square run steps beside the first's.
   const drawn = new DrawnRuns(RUN_CELL_MM * scale, (SQUARE_RUN_OFFSET_MM / 2) * scale);
-  if (settings.showCircuits) {
+  if (settings.showCircuits || settings.homeRuns) {
     for (const link of [...links.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
       // A circuit wholly inside one typical repeats with it.
       const groups = new Set(link.members.map((m) => model.elements[m.elementId]?.groupId));
@@ -1557,21 +1625,20 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
       for (const c of copies) out.push(once ? withHomeRunLabel(c, "") : c);
     }
     // Combine Multi-Wire Branch Circuits (MWBC, NEC 210.4) sharing a panel + `mwbcGroup` into one multi-arrowhead home run.
-    const mwbcBuckets = new Map<string, number[]>();
+    const mwbcBuckets = new Map<string, { readonly idx: number; readonly g: CircuitGraphic; readonly link: ServiceLink }[]>();
     out.forEach((g, idx) => {
       if (g.kind !== "circuit" || !g.linkId || g.key.includes("@") || !g.homeRun) return;
       const grp = settings.hints[g.linkId]?.mwbcGroup?.trim();
       const link = model.elements[g.linkId];
       if (!grp || link?.kind !== "service_link") return;
-      pushTo(mwbcBuckets, `${link.source.elementId}:${grp}`, idx);
+      pushTo(mwbcBuckets, `${link.source.elementId}:${grp}`, { idx, g, link });
     });
-    for (const indices of mwbcBuckets.values()) {
-      if (indices.length < 2) continue;
-      const linksInGroup = indices.map((idx) => ({ idx, g: out[idx]!, link: model.elements[out[idx]!.linkId!] as ServiceLink }));
+    for (const linksInGroup of mwbcBuckets.values()) {
       linksInGroup.sort((a, b) => (a.link.source.positions[0] ?? 0) - (b.link.source.positions[0] ?? 0));
+      const [leader, ...others] = linksInGroup;
+      if (!leader || others.length === 0) continue;
       const slots = linksInGroup.flatMap((x) => x.link.source.positions).sort((a, b) => a - b);
       const totalHots = linksInGroup.reduce((s, x) => s + linkHotConductors(model.elements, x.link), 0);
-      const leader = linksInGroup[0]!;
       const combinedLabel = serviceLinkName(model.elements, {
         ...leader.link,
         source: { ...leader.link.source, positions: slots },
@@ -1582,8 +1649,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
           ? { ...leader.g.homeRun, label: combinedLabel, arrows: linksInGroup.length, mwbcHots: totalHots }
           : null,
       };
-      for (let i = 1; i < linksInGroup.length; i++) {
-        const sub = linksInGroup[i]!;
+      for (const sub of others) {
         out[sub.idx] = { ...sub.g, homeRun: null };
       }
     }
@@ -1600,6 +1666,8 @@ export interface PaperGraphic {
 }
 
 interface Seg {
+  /** Its place in the list of every segment drawn. */
+  readonly i: number;
   readonly g: number;
   /** Which of the graphic's polylines (paths then the home run). */
   readonly path: number;
@@ -1629,14 +1697,14 @@ function cutPolyline(line: readonly Vec2[], cuts: ReadonlyArray<readonly [number
   let s = 0;
   const inCut = (at: number) => sorted.some(([lo, hi]) => at > lo && at < hi);
   for (let i = 0; i + 1 < line.length; i++) {
-    const a = line[i]!;
-    const b = line[i + 1]!;
+    const a = pointAt(line, i);
+    const b = pointAt(line, i + 1);
     const l = dist(a, b);
     // Break points inside this piece, in order.
     const marks = [0, ...sorted.flatMap(([lo, hi]) => [lo - s, hi - s]).filter((m) => m > 0 && m < l), l].sort((x, y) => x - y);
     for (let k = 0; k + 1 < marks.length; k++) {
-      const m0 = marks[k]!;
-      const m1 = marks[k + 1]!;
+      const m0 = geometryAt(marks, k);
+      const m1 = geometryAt(marks, k + 1);
       if (m1 - m0 < 1e-9) continue;
       const mid = s + (m0 + m1) / 2;
       const p0 = lerp(a, b, m0 / l);
@@ -1655,6 +1723,10 @@ function cutPolyline(line: readonly Vec2[], cuts: ReadonlyArray<readonly [number
   return out;
 }
 
+function missingLine(index: number, count: number): Error {
+  return new RangeError(`Circuit line ${index + 1} of ${count} is missing from this part of the plan.`);
+}
+
 /**
  * Graphics on paper with gaps at crossings: where two different graphics
  * cross (not where they meet at a device), the lower-priority one breaks
@@ -1668,44 +1740,50 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
   polylines.forEach((lines, g) =>
     lines.forEach((line, path) => {
       let s0 = 0;
-      for (let i = 0; i + 1 < line.length; i++) {
-        const a = line[i]!;
-        const b = line[i + 1]!;
-        segs.push({ g, path, a, b, s0 });
-        s0 += dist(a, b);
+      let a: Vec2 | undefined;
+      for (const b of line) {
+        if (a) {
+          segs.push({ i: segs.length, g, path, a, b, s0 });
+          s0 += dist(a, b);
+        }
+        a = b;
       }
     }),
   );
   const CELL = 20;
-  const grid = new Map<string, number[]>();
-  segs.forEach((sg, i) => {
+  const grid = new Map<string, Seg[]>();
+  segs.forEach((sg) => {
     const x0 = Math.floor(Math.min(sg.a.x, sg.b.x) / CELL);
     const x1 = Math.floor(Math.max(sg.a.x, sg.b.x) / CELL);
     const y0 = Math.floor(Math.min(sg.a.y, sg.b.y) / CELL);
     const y1 = Math.floor(Math.max(sg.a.y, sg.b.y) / CELL);
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) pushTo(grid, `${x},${y}`, i);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) pushTo(grid, `${x},${y}`, sg);
   });
-  const ends = polylines.map((lines) => lines.flatMap((l) => (l.length > 0 ? [l[0]!, l[l.length - 1]!] : [])));
+  const ends = polylines.map((lines) => lines.flatMap((l) => {
+    const first = l[0];
+    const last = l[l.length - 1];
+    return first && last ? [first, last] : [];
+  }));
   const nearEnd = (g: number, p: Vec2) => (ends[g] ?? []).some((q) => dist(p, q) < 0.5);
   const cuts = new Map<string, Array<[number, number]>>();
   const seen = new Set<string>();
   for (const bucket of grid.values()) {
     for (let x = 0; x < bucket.length; x++) {
+      const p = bucket[x];
+      if (p === undefined) throw missingLine(x, bucket.length);
       for (let y = x + 1; y < bucket.length; y++) {
-        const i = bucket[x]!;
-        const j = bucket[y]!;
-        const p = segs[i]!;
-        const q = segs[j]!;
+        const q = bucket[y];
+        if (q === undefined) throw missingLine(y, bucket.length);
         if (p.g === q.g) continue;
-        const pair = i < j ? `${i}:${j}` : `${j}:${i}`;
+        const pair = p.i < q.i ? `${p.i}:${q.i}` : `${q.i}:${p.i}`;
         if (seen.has(pair)) continue;
         seen.add(pair);
         const hit = cross(p, q);
         if (!hit) continue;
         const at = lerp(p.a, p.b, hit.t);
         if (nearEnd(p.g, at) || nearEnd(q.g, at)) continue;
-        const gp = graphics[p.g]!;
-        const gq = graphics[q.g]!;
+        const gp = geometryAt(graphics, p.g);
+        const gq = geometryAt(graphics, q.g);
         const pLoses = gp.priority < gq.priority || (gp.priority === gq.priority && gp.key > gq.key);
         const loser = pLoses ? p : q;
         const s = loser.s0 + dist(loser.a, at);
@@ -1824,7 +1902,7 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
     const n = { x: -u.y, y: u.x };
     const text = textLook?.uppercase ? hr.label.toUpperCase() : hr.label;
     const w = Math.max(labelSize, text.length * labelSize * 0.62);
-    const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize)[0]!;
+    const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize)[0];
     const rawLabelAt = hr.labelAt ? toPaper(hr.labelAt) : defaultPos.at;
     const anchor: TextAnchor = hr.labelAt ? "middle" : defaultPos.anchor;
     const labelBoxPaper = textBox(rawLabelAt, w + 0.8, labelSize + 0.6, anchor);
@@ -1882,8 +1960,8 @@ export function circuitHomeRunNear(
   let bestD = tolerance;
   for (const hr of homeRuns) {
     for (let i = 0; i + 1 < hr.pathPaper.length; i++) {
-      const a = hr.pathPaper[i]!;
-      const b = hr.pathPaper[i + 1]!;
+      const a = pointAt(hr.pathPaper, i);
+      const b = pointAt(hr.pathPaper, i + 1);
       const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
       const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2));
       const d = dist(p, lerp(a, b, t));
@@ -1918,15 +1996,16 @@ export function circuitSwitchLegLabelsOnPaper(
   const settings = resolveCircuitGraphics(view);
   const symbolScale = view.props?.symbolScale ?? 1;
   const out: CircuitSwitchLegLabelOnPaper[] = [];
-  for (const g of deriveCircuitGraphics(model, view, shown, scale)) {
+  for (const g of deriveCircuitGraphics(model, view, shown, scale, view.props?.detailLevel ?? "medium")) {
     if (g.kind !== "switch_leg" || g.key.includes("@")) continue;
-    const hint = settings.hints[g.key];
+    const hintKey = g.hintKey ?? g.key;
+    const hint = settings.hints[hintKey];
     for (const num of g.numbers) {
       const part = shown.get(num.memberId);
       if (!part) continue;
       const node = nodeOf(model, part, "power", scale, view.props?.detailLevel ?? "medium", symbolScale);
       out.push({
-        hintKey: g.key,
+        hintKey,
         memberId: num.memberId,
         text: num.text,
         memberAnchorModel: node.point,
@@ -1961,8 +2040,8 @@ export function circuitJoinNear(joins: readonly CircuitJoinOnPaper[], p: Vec2, t
   for (const j of joins) {
     let minD = Infinity;
     for (let i = 0; i + 1 < j.points.length; i++) {
-      const a = j.points[i]!;
-      const b = j.points[i + 1]!;
+      const a = pointAt(j.points, i);
+      const b = pointAt(j.points, i + 1);
       const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
       const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2));
       const d = dist(p, lerp(a, b, t));
@@ -1993,13 +2072,18 @@ function textBox(at: Vec2, w: number, size: number, anchor: TextAnchor): Box {
 
 const boxesMeet = (p: Box, q: Box) => p.min.x < q.max.x && q.min.x < p.max.x && p.min.y < q.max.y && q.min.y < p.max.y;
 
+interface LabelSpot {
+  readonly at: Vec2;
+  readonly anchor: TextAnchor;
+}
+
 /**
  * Where a home run's label may go, in order: past the arrow tip (where it
  * always went), then beside the shaft on either side, then beside the tip.
  * The first one clear of other text wins, so "L1-1" never prints over the
  * panel's own "P1".
  */
-function homeRunLabel(from: Vec2, tip: Vec2, u: Vec2, n: Vec2, w: number, labelSize = LABEL_MM): Array<{ readonly at: Vec2; readonly anchor: TextAnchor }> {
+function homeRunLabel(from: Vec2, tip: Vec2, u: Vec2, n: Vec2, w: number, labelSize = LABEL_MM): readonly [LabelSpot, ...LabelSpot[]] {
   const anchor: TextAnchor = u.x >= -1e-9 ? "start" : "end";
   const mid = lerp(from, tip, 0.5);
   const side = labelSize * 0.9;
@@ -2132,7 +2216,7 @@ function drawCircuitGraphicsInk(
     if (drawLines) {
       for (const line of lines) {
         for (let i = 0; i + 1 < line.length; i++) {
-          const c = clipSegment(line[i]!, line[i + 1]!, min, max);
+          const c = clipSegment(pointAt(line, i), pointAt(line, i + 1), min, max);
           if (c) ctx.prims.push({ kind: "line", a: c[0], b: c[1], pen, ...(dash ? { dash } : {}) });
         }
       }
@@ -2188,7 +2272,7 @@ function drawCircuitGraphicsInk(
             } else {
               const candidates = homeRunLabel(from, tip, u, n, w, labelSize);
               const label = candidates.find((c) => fits(c.at, w, c.anchor, labelSize) && !taken.some((t) => boxesMeet(t, textBox(c.at, w, labelSize, c.anchor))));
-              const fallback = candidates[0]!;
+              const [fallback] = candidates;
               const place = label ?? (fits(fallback.at, w, fallback.anchor, labelSize) ? fallback : null);
               if (place) {
                 ctx.prims.push({ kind: "text", at: place.at, text, size: labelSize, anchor: place.anchor, mask: true, ...textExtras });

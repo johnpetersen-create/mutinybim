@@ -1,4 +1,5 @@
 import {
+  storedField,
   areaRingsProblem,
   elementsOfKind,
   outlineAreaMm2,
@@ -114,6 +115,18 @@ export interface ExteriorLuminaireScheduleRow {
   readonly elementIds: readonly string[];
 }
 
+/** Light the exterior fixtures send above horizontal in normal operation, as mounted and tilted. */
+export interface ExteriorUplight {
+  /** "not_checked" when there is no fixture to read, or a distribution can't answer for the upper half. */
+  readonly status: "none" | "present" | "not_checked";
+  /** Marks of the fixtures that send light up. */
+  readonly marks: readonly string[];
+  /** Marks of the fixtures whose upper half is unknown: an assumed distribution, or one that isn't Type C. */
+  readonly uncheckedMarks: readonly string[];
+  /** A sampled search found no uplight but the angular extent cannot rule it out. */
+  readonly inconclusiveMarks?: readonly string[];
+}
+
 export interface ExteriorSitePhotometricsResult {
   readonly gridSpacingFt: number;
   readonly propertyLineSpacingFt: number;
@@ -124,6 +137,9 @@ export interface ExteriorSitePhotometricsResult {
   readonly avgSpillFc: number;
   readonly spillViolations: number;
   readonly passSpillLight: boolean;
+  readonly uplight: ExteriorUplight;
+  /** Marks of the fixtures whose light distribution was guessed from the family name, so their light levels are a preview. */
+  readonly assumedPhotometryMarks: readonly string[];
   readonly luminaires: readonly ExteriorLuminaireScheduleRow[];
   readonly totalExteriorLuminaires: number;
   readonly totalExteriorWatts: number;
@@ -146,14 +162,24 @@ function roundNum(n: number, digits = 2): number {
   return Math.round(n * k) / k;
 }
 
+/** Keep extra digits when a spill violation would otherwise print as equal to its limit. */
+export function spillFcText(fc: number, limit: number): string {
+  let digits = 2;
+  while (fc > limit && digits < 6 && Number(fc.toFixed(digits)) <= limit) digits++;
+  return fc.toFixed(digits);
+}
+
 function pointInPoly(pt: Vec2, poly: readonly Vec2[]): boolean {
   if (poly.length < 3) return false;
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
+    const a = poly[i];
+    const b = poly[j];
+    if (a === undefined || b === undefined) throw new Error("A site outline is missing a corner.");
+    const xi = a.x;
+    const yi = a.y;
+    const xj = b.x;
+    const yj = b.y;
     const intersect = yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi;
     if (intersect) inside = !inside;
   }
@@ -213,6 +239,50 @@ function directExteriorFc(
   return (candela * lum.photo.llf * transmittance * cosTheta) / distSqFt;
 }
 
+/** Whether a Type C distribution, tilted this far, sends any light above horizontal. */
+function sendsLightUp(lum: PlacedLuminaire): boolean | null {
+  const web = lum.photo.web;
+  const tilt = Math.acos(Math.max(-1, Math.min(1, lum.cosTilt)));
+  // No tabulated direction, including interpolated values, can reach the upper hemisphere.
+  const last = web.verticalAngles.at(-1);
+  if (last !== undefined && last + (tilt * 180) / Math.PI <= 90) return false;
+  if (lum.sinTilt === 0) return web.upwardLumens > 1e-6 ? true : null;
+  // A tilted cutoff can send light above horizontal wholly below the first 1° sample.
+  // Check halfway into this band in the direction that rises most with the tilt.
+  const x0 = -Math.sign(lum.sinTilt) * Math.cos(tilt / 2);
+  const z0 = Math.sin(tilt / 2);
+  if (sampleCandelaDirection(web, x0 * lum.cosTilt - z0 * lum.sinTilt, 0, x0 * lum.sinTilt + z0 * lum.cosTilt) > 1e-6) return true;
+  for (let elevation = 1; elevation < 90; elevation += 2) {
+    const up = Math.sin((elevation * Math.PI) / 180);
+    const out = Math.cos((elevation * Math.PI) / 180);
+    for (let azimuth = 0; azimuth < 360; azimuth += 5) {
+      const x = out * Math.cos((azimuth * Math.PI) / 180);
+      const y = out * Math.sin((azimuth * Math.PI) / 180);
+      // The same turn into the fixture's own axes as directExteriorFc.
+      const candela = sampleCandelaDirection(lum.photo.web, x * lum.cosTilt - up * lum.sinTilt, y, x * lum.sinTilt + up * lum.cosTilt);
+      if (candela > 1e-6) return true;
+    }
+  }
+  // The samples can miss a narrow lobe between adjacent angles.
+  return null;
+}
+
+function uplightOf(lums: readonly PlacedLuminaire[]): ExteriorUplight {
+  const marks: string[] = [];
+  const uncheckedMarks: string[] = [];
+  const inconclusiveMarks: string[] = [];
+  for (const lum of lums) {
+    if (lum.photo.inferredProfile || lum.photo.web.photometricType !== 1) uncheckedMarks.push(lum.mark);
+    else {
+      const up = sendsLightUp(lum);
+      if (up === true) marks.push(lum.mark);
+      else if (up === null) inconclusiveMarks.push(lum.mark);
+    }
+  }
+  const status = marks.length > 0 ? "present" : lums.length === 0 || uncheckedMarks.length > 0 || inconclusiveMarks.length > 0 ? "not_checked" : "none";
+  return { status, marks, uncheckedMarks, ...(inconclusiveMarks.length ? { inconclusiveMarks } : {}) };
+}
+
 /** Determine whether a placed luminaire is an exterior site fixture (pole, bollard, wall pack, or placed outside building slabs). */
 function isExteriorLuminaire(
   model: ModelState,
@@ -248,8 +318,7 @@ function findGradingSurfaceId(model: ModelState): ElementId | null {
   let fallback: ElementId | null = null;
   for (const el of Object.values(model.elements) as BimElement[]) {
     if (String(el.kind) !== "civil.grading_surface") continue;
-    const role = (el as unknown as { readonly role?: string }).role;
-    if (role === "proposed") return el.id;
+    if (storedField(el, "role") === "proposed") return el.id;
     if (!fallback) fallback = el.id;
   }
   return fallback;
@@ -311,8 +380,7 @@ export function evaluateExteriorSitePhotometrics(
   // Ground building outlines (exclude roofs and civil site slabs so paving/turf slabs never mask exterior lighting)
   const buildingOutlines: (readonly Vec2[])[] = [];
   for (const slab of elementsOfKind(model.elements, "slab") as Iterable<Slab>) {
-    const role = (slab as unknown as { readonly role?: string }).role;
-    if (role === "roof") continue;
+    if (storedField(slab, "role") === "roof") continue;
     if (slab.partition?.discipline === "civil") continue;
     if (slab.id.startsWith("site-slab-") || (typeof slab.typeId === "string" && slab.typeId.startsWith("type-slab-civil"))) continue;
     if (Array.isArray(slab.outline) && slab.outline.length >= 3) {
@@ -560,8 +628,9 @@ export function evaluateExteriorSitePhotometrics(
   if (propertyLine && !areaRingsProblem(propertyLine)) {
     let stationMm = 0;
     for (let i = 0; i < propertyLine.length; i++) {
-      const a = propertyLine[i]!;
-      const b = propertyLine[(i + 1) % propertyLine.length]!;
+      const a = propertyLine[i];
+      const b = propertyLine[(i + 1) % propertyLine.length];
+      if (!a || !b) throw new Error("The property line is missing a corner.");
       const segLen = Math.hypot(b.x - a.x, b.y - a.y);
       const steps = Math.max(1, Math.ceil(segLen / plStepMm));
       for (let s = 0; s < steps; s++) {
@@ -573,17 +642,16 @@ export function evaluateExteriorSitePhotometrics(
         for (const lum of exteriorLums) {
           fc += directExteriorFc(lum, x, y, zMm, occlusion);
         }
-        const rounded = roundNum(fc, 2);
-        const fail = rounded > maxPropertyLineFc + 1e-6;
+        const fail = fc > maxPropertyLineFc + 1e-6;
         if (fail) spillViolations++;
-        if (rounded > maxSpillFc) maxSpillFc = rounded;
-        sumSpillFc += rounded;
+        if (fc > maxSpillFc) maxSpillFc = fc;
+        sumSpillFc += fc;
         propertyLinePoints.push({
           xMm: x,
           yMm: y,
           zMm,
           stationFt: roundNum((stationMm + segLen * t) / MM_PER_FT, 1),
-          fc: rounded,
+          fc,
           fail,
         });
       }
@@ -609,10 +677,12 @@ export function evaluateExteriorSitePhotometrics(
     maxPropertyLineFc,
     zones: zoneSummaries,
     propertyLinePoints,
-    maxSpillFc: roundNum(maxSpillFc, 2),
+    maxSpillFc,
     avgSpillFc,
     spillViolations,
     passSpillLight,
+    uplight: uplightOf(exteriorLums),
+    assumedPhotometryMarks: exteriorLums.filter((l) => l.photo.inferredProfile).map((l) => l.mark),
     luminaires,
     totalExteriorLuminaires: exteriorEntries.length,
     totalExteriorWatts: roundNum(totalExteriorWatts, 1),

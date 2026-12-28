@@ -13,7 +13,7 @@ ENV NODE_ENV=production \
     MUTINYBIM_WEB_HOST=0.0.0.0 \
     MUTINYBIM_WEB_PORT=3100 \
     MUTINYBIM_WEB_DATA=/data \
-    NODE_OPTIONS=--max-old-space-size=3072 \
+    NODE_OPTIONS=--max-old-space-size=4608 \
     TSX_TSCONFIG_PATH=apps/mutinybim-web/tsconfig.runtime.json
 
 COPY package.json package-lock.json ./
@@ -28,6 +28,10 @@ RUN npm ci --include=dev --no-audit --no-fund
 # Build the editor into the image so the first page load doesn't wait for it.
 ENV MUTINYBIM_WEB_BUILD=/app/editor-build
 RUN node --import tsx apps/mutinybim-web/src/build-editor.ts
+
+# Build the sample starter into the image so a restart doesn't wait for it. A failure fails the image.
+ENV MUTINYBIM_WEB_STARTER_TEMPLATE=/app/starter-template
+RUN node --import tsx apps/mutinybim-web/src/build-starter-template.ts
 
 # Keep the IFC cutter outside the public editor build. Each cut still uses a
 # fresh, credential-free process and a private scratch directory.

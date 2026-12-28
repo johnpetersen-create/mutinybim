@@ -40,6 +40,8 @@ export interface RevolveOp {
   /** Degrees about the axis (right-handed); `end` > `start`, at most 360 apart. */
   readonly startDeg: number;
   readonly endDeg: number;
+  /** Sides for a full turn. Absent: the program's own. */
+  readonly segments?: number;
 }
 
 /** One cross-section of a loft: a single closed loop (no holes) in its frame. */
@@ -92,9 +94,9 @@ export interface SolidStep {
 
 /** The product a · b of two column-major affine matrices (apply b, then a). */
 export function mulMat4(a: Mat4Tuple, b: Mat4Tuple): Mat4Tuple {
-  const out: number[] = new Array<number>(16).fill(0);
+  const out: { -readonly [K in keyof Mat4Tuple]: Mat4Tuple[K] } = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] = (out[c * 4 + r] ?? 0) + (a[k * 4 + r] ?? 0) * (b[c * 4 + k] ?? 0);
-  return out as unknown as Mat4Tuple;
+  return out;
 }
 
 /** A point moved by a column-major affine matrix. */
@@ -120,6 +122,15 @@ export interface ConvexPieceOptions {
   /** Target cell edge; the grid never has more than `maxCellsPerAxis` cells along an axis. */
   readonly cellMm?: number;
   readonly maxCellsPerAxis?: number;
+  /**
+   * About the most corners a piece keeps. The clash test compares every edge
+   * of two pieces, so two smooth shapes with a thousand edges each take
+   * seconds. A piece with more keeps its farthest corners along this many
+   * directions after scaling each axis to the same span. The piece stays
+   * inside the original hull with the same axis bounds. Shallow clashes can
+   * still be missed, especially on tilted thin shapes. Omit for full coverage.
+   */
+  readonly mostCorners?: number;
 }
 
 export interface SolidProgram {
@@ -182,4 +193,71 @@ export function meshBounds(positions: Float32Array): TriangleMesh["bounds"] {
     if (z > z1) z1 = z;
   }
   return { min: [x0, y0, z0], max: [x1, y1, z1] };
+}
+
+// What a surface that bends is made of (`import-rig.ts` reads one). The kernel keeps it, and may take only types from here.
+
+export interface RigBone {
+  readonly name: string;
+  /** The bone it hangs from, by its place in the list. -1: none. Always before it. */
+  readonly parent: number;
+  /** Where it turns, millimetres. */
+  readonly at: Vec3Tuple;
+}
+
+export interface RigPicture {
+  readonly type: "image/png" | "image/jpeg";
+  readonly bytes: Uint8Array;
+}
+
+export interface RigMaterial {
+  readonly name: string;
+  /** `#rrggbb`, over any picture. */
+  readonly color: string;
+  readonly metalness: number;
+  readonly roughness: number;
+  readonly bothSides: boolean;
+  /** The picture its colors are in, by its place in the list. */
+  readonly picture?: number;
+  /** The picture of which way its surface faces, green up, and how strongly. */
+  readonly normal?: number;
+  readonly normalScale?: number;
+  /** The picture of what shines: green times `roughness`, blue times `metalness`. */
+  readonly shine?: number;
+  /** Not there where its picture is clearer than this, such as between hairs. */
+  readonly cutout?: number;
+  /** Seen through all over, such as a visor: less than 1. */
+  readonly opacity?: number;
+}
+
+/** One movement. Its axes are the part's: x forward, y left, z up. */
+export interface RigMove {
+  readonly name: string;
+  readonly seconds: number;
+  /** Only the bones that turn beside the one they hang from: for each position, the axis times the degrees about it. */
+  readonly turns: readonly { readonly bone: number; readonly by: readonly number[] }[];
+  /** The bone the rest hangs from, and how far it is from its place at each position, millimetres. What the whole figure covers is left out. */
+  readonly center: number;
+  readonly shift: readonly number[];
+  /** The ground covered in one time round, millimetres; 0 when it stays. */
+  readonly travelMm: number;
+}
+
+export interface RiggedBody {
+  readonly bones: readonly RigBone[];
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  /** Two for a point: across, and up from the picture's lower edge. */
+  readonly uvs: Float32Array;
+  /** `BONES_EACH` for a point, strongest first; the weights of a point add up to 1. */
+  readonly boneIndex: Uint16Array;
+  readonly boneWeight: Float32Array;
+  readonly indices: Uint32Array;
+  /** Which triangles wear which material: `from` and `count` are indices. */
+  readonly pieces: readonly { readonly material: number; readonly from: number; readonly count: number }[];
+  readonly materials: readonly RigMaterial[];
+  readonly pictures: readonly RigPicture[];
+  readonly moves: readonly RigMove[];
+  /** What the file held that didn't come in, in words. */
+  readonly notes: readonly string[];
 }

@@ -37,6 +37,13 @@ describe("part parameter units: unit codes beside the v1 names", () => {
       expect(canonicalJson(partTypeDefinitionSchema.parse(def))).toBe(canonicalJson(def));
       for (const p of [...def.typeParams, ...def.instanceParams]) {
         const unit = p.unit ?? "none";
+        // New illustrated roof trusses use the slope code from the shop drawing.
+        if (p.name === "truss_slope" && typeof def.typeValues.truss_data === "string") {
+          expect(p).toMatchObject({ kind: "number", unit: "ft/ft" });
+          expect(paramUnitBinding(p.unit)).toEqual({ kind: "slope", unit: "ft/ft" });
+          expect(formatParam(p, 0.5)).toBe("0.5 ft/ft");
+          continue;
+        }
         expect(isLegacyParamUnit(unit)).toBe(true);
         if (!isLegacyParamUnit(unit)) continue;
         expect(paramUnitBinding(p.unit)).toEqual(PARAM_UNIT_BINDINGS[unit]);

@@ -11,19 +11,19 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.layerSets`](#renderinglayersets): Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.
 - [`rendering.setMaterial`](#renderingsetmaterial): Validates a registered material id and assigns `values["material.id"]` on any number of elements (sent 500 ids per edit), or takes it off with null.
 - [`rendering.setLayerSet`](#renderingsetlayerset): Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.
-- [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
+- [`rendering.defineMaterial`](#renderingdefinematerial): Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, a painting of your own (`paint`, `fit` and `faces`, as PartBuilder.material takes them), and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence.
 - [`rendering.defineLayerSet`](#renderingdefinelayerset): Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). `studSpace: true` on a layer says it is studs with open or insulated space between them: the clash checks then let a post, header, pipe or device box that fits stand there, and say by how much one that doesn't sticks out.
 - [`rendering.libraryEntry`](#renderinglibraryentry): The material library save body for one of the model's own materials: the definition, credit and licence, never the project.
 - [`rendering.removeMaterial`](#renderingremovematerial): Deletes one of the model's own materials.
 - [`rendering.removeLayerSet`](#renderingremovelayerset): Deletes one of the model's own layer sets.
-- [`rendering.setFaceMaterials`](#renderingsetfacematerials): Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, and exteriorSide) on one or more elements.
+- [`rendering.setFaceMaterials`](#renderingsetfacematerials): Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, glass, and exteriorSide) on one or more elements. `glazing` is the glass of a window, a glazed door or a storefront, or of a window, door or wall type: a material of category `glazing` from the add-ons or `rendering.defineMaterial`, drawn in 3D and stills.
 - [`rendering.attachVisualAsset`](#renderingattachvisualasset): Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
 - [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
 - [`rendering.walkthroughPreset`](#renderingwalkthroughpreset): Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk.
 - [`rendering.exportGlbSummary`](#renderingexportglbsummary): Builds a kernel glTF 2.0 binary (.glb) mesh scene for the model, level, or element subset and returns byte/node/material/triangle counts and optional capped base64.
-- [`rendering.visualAssets`](#renderingvisualassets): Lists registered cross-trade 3D visual assets (`kernel.visual_asset`, including curated electrical, mechanical, plumbing, architecture, and site assets) with compact metadata.
+- [`rendering.visualAssets`](#renderingvisualassets): Lists registered 3D visual assets from every trade with compact details.
 - [`rendering.visualAsset`](#renderingvisualasset): Resolves one registered `kernel.visual_asset` entry by id or case-insensitive name, including its full `.glb`/`.gltf` URI and dimensions.
-- [`rendering.attachLibraryAsset`](#renderingattachlibraryasset): Attaches a registered curated or add-on visual asset from `kernel.visual_asset` directly to an existing `part_type` by asset id.
+- [`rendering.attachLibraryAsset`](#renderingattachlibraryasset): Attaches a registered visual asset to an existing `part_type` by asset id.
 - [`rendering.solarPosition`](#renderingsolarposition): Computes deterministic solar altitude, azimuth, sunrise, and sunset for the model's georeferenced site location and True North.
 - [`rendering.setSiteContext`](#renderingsetsitecontext): Authors georeferenced site visual context on the model's SiteElement: terrain-draped imagery, surrounding context massing blocks, and GPU-instanced site scatter groups (trees, bollards, vegetation).
 - [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
@@ -153,7 +153,7 @@ export default defineScript({
 
 ## rendering.setLayerSet
 
-Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs. A cut wall also draws the joints between its layers, in plans and sections at 1:50 or larger with fine detail (the view's `detailLevel`, or `categoryOverrides: { walls: { detailLevel: "fine" } }`); say which face the first layer is on with `rendering.setFaceMaterials(ctx, ids, { exteriorSide })`. See the wall-layer-joints example.
+Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values["material.layer_set"]` on any number of elements (sent 500 ids per edit), driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs. A cut wall also draws the joints between its layers, in plans and sections at 1:50 or larger with fine detail (the view's `detailLevel`, or `categoryOverrides: { walls: { detailLevel: "fine" } }`); say which face the first layer is on with `rendering.setFaceMaterials(ctx, ids, { exteriorSide })`. See the wall-layer-joints example. `documents.setView(ctx, section, { cutFill: "material" })` also fills each layer by its material.
 
 ```ts
 setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void
@@ -183,13 +183,13 @@ export default defineScript({
 
 ## rendering.defineMaterial
 
-Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Returns its id.
+Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, a painting of your own (`paint`, `fit` and `faces`, as PartBuilder.material takes them), and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Words in its id pick how a pattern is drawn: `stone` with `marble` has veins, `insulation` with `foam`, `board` or `jacket` is smooth and any other is wool. Plain `wood` is cut board by board in a Realistic view: each separate piece of a body has its grain along its length. With `floor`, `plank`, `deck` or `siding` in its id it is boards already laid, and keeps their direction. A Realistic view shows a dark color as a coat over the metal, whatever its `metalness`, because no bare metal is dark. Returns its id.
 
 ```ts
 defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string
 ```
 
-Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour
+Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour, paint, texture, painted finish
 
 <details><summary>Example script</summary>
 
@@ -267,7 +267,7 @@ export default defineScript({
 
     // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
     const wallSet = rendering.defineLayerSet(ctx, {
-      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      id: "project.stucco_cmu_ci", name: "White stucco, 38.1 mm XPS ci, 194 mm CMU",
       layers: [
         { material: stucco, thickness: mm(22), function: "finish" },
         { material: xps, thickness: inch(1.5), function: "insulation" },
@@ -278,7 +278,7 @@ export default defineScript({
       provenance: CREDIT,
     });
     const roofSet = rendering.defineLayerSet(ctx, {
-      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      id: "project.cool_roof_polyiso", name: "Cool roof, 101.6 mm polyiso, concrete deck",
       layers: [
         { material: membrane, thickness: mm(1.5), function: "membrane" },
         { material: polyiso, thickness: inch(4), function: "insulation" },
@@ -331,7 +331,7 @@ export default defineScript({
 
 ## rendering.defineLayerSet
 
-Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). `studSpace: true` on a layer says it is studs with open or insulated space between them: the clash checks then let a post, header, pipe or device box that fits stand there, and say by how much one that doesn't sticks out. Left out, only a layer 1 1/2 in. deep or more whose material's category is `"framing"` counts. Boring and notching aren't checked. See wall-stud-space. A built-in set's layers (`rendering.layerSets`) copy straight in. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
+Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function (structure, substrate, insulation, membrane, air_gap, finish, air_barrier, vapor_retarder or `<pack>.<word>`). `studSpace: true` on a layer says it is studs with open or insulated space between them: the clash checks then let a post, header, pipe or device box that fits stand there, and say by how much one that doesn't sticks out. A drain arm or supply stub may come in square through the boards on one face and end there; a pipe or hose bibb that goes through the wall needs a wall opening (building.wallOpening). Left out, only a layer 1 1/2 in. deep or more whose material's category is `"framing"` counts. Boring and notching aren't checked. See wall-stud-space. A built-in set's layers (`rendering.layerSets`) copy straight in. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.
 
 ```ts
 defineLayerSet(ctx: ScriptContext, spec: RenderingProjectLayerSetSpec): string
@@ -417,7 +417,7 @@ export default defineScript({
 
     // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
     const wallSet = rendering.defineLayerSet(ctx, {
-      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      id: "project.stucco_cmu_ci", name: "White stucco, 38.1 mm XPS ci, 194 mm CMU",
       layers: [
         { material: stucco, thickness: mm(22), function: "finish" },
         { material: xps, thickness: inch(1.5), function: "insulation" },
@@ -428,7 +428,7 @@ export default defineScript({
       provenance: CREDIT,
     });
     const roofSet = rendering.defineLayerSet(ctx, {
-      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      id: "project.cool_roof_polyiso", name: "Cool roof, 101.6 mm polyiso, concrete deck",
       layers: [
         { material: membrane, thickness: mm(1.5), function: "membrane" },
         { material: polyiso, thickness: inch(4), function: "insulation" },
@@ -565,13 +565,13 @@ export default defineScript({
 
 ## rendering.setFaceMaterials
 
-Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, and exteriorSide) on one or more elements.
+Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, glass, and exteriorSide) on one or more elements. `glazing` is the glass of a window, a glazed door or a storefront, or of a window, door or wall type: a material of category `glazing` from the add-ons or `rendering.defineMaterial`, drawn in 3D and stills. It changes the look only: thermal and solar values stay as authored. Example `window-glass`.
 
 ```ts
 setFaceMaterials(ctx: ScriptContext, elementIds: string | readonly string[], faces: RenderingFaceMaterialsSpec): void
 ```
 
-Topics: rendering, materials, multi-face, exterior, interior, slab, wall, finish
+Topics: rendering, materials, multi-face, exterior, interior, slab, wall, finish, glass material, window glass
 
 <details><summary>Example script</summary>
 
@@ -597,13 +597,13 @@ export default defineScript({
 
 ## rendering.attachVisualAsset
 
-Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
+Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact. A glTF material with `extras: { finish: "architecture.walnut_wood" }` wears that material, at its real size, in a Realistic view. The server never fetches `uri`: each signed-in person's page loads it, and a guest's page doesn't, so guests see the parametric body. To have guests and colleagues see the file, give the library address (`/api/library/blobs/...`) of a .glb you uploaded yourself as `uri`, and its `sha384:` digest as `digest`: applying the script then keeps a copy with the model, and everyone who can open the model, guests included, can get it. With any other address or digest nothing is kept, and a digest the model has no record of gets nobody a file.
 
 ```ts
 attachVisualAsset(ctx: ScriptContext, partTypeId: string, asset: RenderingVisualAssetSpec): void
 ```
 
-Topics: rendering, gltf, glb, draco, ktx2, visual asset, furniture, mesh, part_type, realistic
+Topics: rendering, gltf, glb, draco, ktx2, visual asset, furniture, mesh, part_type, realistic, digest, guest, kept with the model
 
 <details><summary>Example script</summary>
 
@@ -666,13 +666,13 @@ export default defineScript({
 
 ## rendering.walkthroughPreset
 
-Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk. For Walk together, give each person a separate saved view using opposite startOffset distances [east, north]. Check for obstacles. Each person opts into live avatars in Walk on the same branch. For a checkpoint game, course takes 2 to 32 labeled offsets from the room interior point, a radius (0.2–5 m, default 0.8) and an optional NPC guide (0.1–8 m/s, default 1.4). Check that straight segments are clear. Each player starts fresh on entering Walk. Optional walkProfile sets probe bands above the floor and a maximum step. Samples can miss thin obstacles.
+Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk. Set id to "guest-start" to choose the camera for new hosted guest links. Saving the view grants no access. For Walk together, give each person a separate saved view using opposite startOffset distances [east, north]. Check for obstacles. Each person opts into live avatars in Walk on the same branch. For a checkpoint game, course takes 2 to 32 labeled offsets from the room interior point, a radius (0.2–5 m, default 0.8) and an optional NPC guide (0.1–8 m/s, default 1.4). Check that straight segments are clear. Each player starts fresh on entering Walk. guide.avatar is a part type it wears (PartBuilder.avatar, or a built-in one). Optional walkProfile is the walker's body: probe bands above the floor (samples can miss thin obstacles), maxStep, ledge, radius, walk, sprint, crouch and ladder speeds, jumpSpeed and gravity as distances per second, and abilities (fly, sprint, jump, climb, changeSpeed), each on unless set to false. What it leaves out is a standing adult's. walkProfile.startBehind: true starts the walk seen from behind the walker, false from their eyes. Left out, it starts the way that person last chose. Either way they can switch with 2. walkProfile.wear sets the crew: who people look like when they chose no avatar, such as ["people.construction-woman", "people.construction-man", "people.vest-man"], which the host offers, or your own avatar part types. Each person keeps one of them, guests too, and a choice they made wins. Left out, it is the host's own, people in work clothes; [] is the plain person. On their own these two leave eye height to what each person wears; anything else in walkProfile fixes it. A `discipline` draws the other disciplines see-through, but whoever walks sees all of them solid. To keep some see-through in the walk too, ask for it: `documents.setView(ctx, view, { categoryOverrides: { duct: { halftone: true } } })`.
 
 ```ts
 walkthroughPreset(ctx: ScriptContext, spec: RenderingWalkthroughPresetSpec): string
 ```
 
-Topics: rendering, walkthrough, game walk, walk together, shared walk, multiplayer, avatars, NPC, guide, checkpoint, walk course, game, startOffset, low body, walk profile, probe bands, step height, walkProfile, maxStep, first-person, camera, interior, realistic
+Topics: rendering, walkthrough, guest link, guest-start, game walk, walk together, shared walk, multiplayer, avatars, NPC, guide, checkpoint, walk course, game, startOffset, low body, walk profile, probe bands, step height, gravity, speed, sprint, jump, climb, fly, abilities, walker body, walkProfile, maxStep, see-through, halftone in a walk, first-person, third-person, see yourself, rear camera, follow camera, startBehind, behind the walker, wear, crew, work clothes, what people look like, default avatar, people.construction-man, camera, interior, realistic
 
 <details><summary>Example script</summary>
 
@@ -689,7 +689,7 @@ export default defineScript({
     const viewId = rendering.walkthroughPreset(ctx, {
       roomId,
       eyeHeight: units.m(1.2),
-      walkProfile: { bands: [units.mm(50), units.mm(740)], maxStep: units.mm(13) },
+      walkProfile: { bands: [units.mm(50), units.mm(740)], maxStep: units.mm(13), walkSpeed: units.m(1.5), abilities: { jump: false, climb: false, fly: false }, wear: ["people.construction-man"] },
       startOffset: [units.m(-2), units.m(0)], lookDirectionDeg: 0,
       course: { guide: { name: "Host" }, checkpoints: [
         { label: "Desk", offset: [units.m(0), units.m(0)] },
@@ -735,13 +735,13 @@ export default defineScript({
 
 ## rendering.visualAssets
 
-Lists registered cross-trade 3D visual assets (`kernel.visual_asset`, including curated electrical, mechanical, plumbing, architecture, and site assets) with compact metadata.
+Lists registered 3D visual assets from every trade with compact details. Filter by `domain`, `category`, `materialId`, `componentType`, `catalogKind`, `featured` or `query`. Structural framing, trusses, connectors, steel and footings (`domain: "structural"`) each name the built-in part type to place them with (`partTypeId`), where their zero is (`origin`), and that their sizes are generic (`dimensionBasis`). Example `structural-visual-assets`.
 
 ```ts
 visualAssets(ctx: ScriptContext, filter?: VisualAssetFilter): readonly RenderingVisualAssetSummary[]
 ```
 
-Topics: rendering, visual asset, library, glb, mep, cable tray, conduit, trees, vegetation, catalog
+Topics: rendering, visual asset, library, glb, mep, cable tray, conduit, trees, vegetation, catalog, framing, joist hanger, hold-down, truss, i-joist, glulam, footing, structural
 
 <details><summary>Example script</summary>
 
@@ -789,7 +789,7 @@ export default defineScript({
 
 ## rendering.attachLibraryAsset
 
-Attaches a registered curated or add-on visual asset from `kernel.visual_asset` directly to an existing `part_type` by asset id.
+Attaches a registered visual asset to an existing `part_type` by asset id. An asset with a `partVisualId` is drawn from the part's own sizes and follows them. It goes only on a part with the same parameters and the same outline, and takes no scale or offset. The part's own geometry stays what checks, quantities and drawings read.
 
 ```ts
 attachLibraryAsset(ctx: ScriptContext, partTypeId: string, assetId: string, opts?: AttachLibraryAssetOptions): void
@@ -891,13 +891,13 @@ export default defineScript({
 
 ## rendering.setViewAtmosphere
 
-Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
+Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view. It also sets the mood of a walk: `darkness` (0 to 1, daylight taken away; lamps stay), `fog` ({ visibilityMm, color?, sky? }; `sky: true` is low haze under an open sky), `flicker` (0 to 1, how far lamps dip; never over three flashes a second, and steady for people who ask for less motion) and `flashlight` ({ on?, beamDeg?, reachMm?, brightness?, color? }, which the walker switches with 1). It replaces the view's whole atmosphere; to change one field, spread `ctx.model.get(viewId).props.atmosphere` first. null for `fog` or `flashlight` takes it away. `renderStill` does not draw darkness, fog, flicker or the flashlight.
 
 ```ts
 setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void
 ```
 
-Topics: rendering, atmosphere, lighting, lightingPreset, exposure, hdri, solar, time of day, view, still
+Topics: rendering, atmosphere, lighting, lightingPreset, exposure, hdri, solar, time of day, view, still, mood, look, darkness, dark, fog, haze, flicker, flashlight, torch, walk, night, after hours, lamp color
 
 <details><summary>Example script</summary>
 

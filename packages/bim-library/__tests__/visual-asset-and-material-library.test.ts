@@ -82,6 +82,21 @@ describe("visual_asset & material firm-library items", () => {
     expect(materialItemSchema.safeParse({ ...water, ripples: "unknown" }).success).toBe(false);
   });
 
+  it("keeps what is painted on a material, and how it is laid", () => {
+    const textures = { tileWidthMm: 300, paint: { color: { width: 64, height: 64, marks: [{ kind: "rect" as const, x: 0, y: 0, width: 32, height: 32, fill: "#ff0000" }] } }, fit: "once" as const, faces: ["top" as const] };
+    const item = materialItemSchema.parse({ id: "painted", revision: 1, key: "firm.painted", name: "Painted", color: "#ffffff", textures });
+    expect(materialDefFromItem(item).textures).toEqual(textures);
+  });
+
+  it("keeps what says that a scan is a cut-out, its own color and what stands on it", () => {
+    const leaf = { albedo: "/maple.webp", tileWidthMm: 400, tileHeightMm: 400, scan: true, scanColor: "#8a4a20", tufts: { stem: "firm.bark" } };
+    const lawn = { albedo: "/lawn.webp", tileWidthMm: 1000, scan: true, topped: "firm.blades" };
+    for (const textures of [leaf, lawn]) {
+      const item = materialItemSchema.parse({ id: "maple", revision: 1, key: "firm.maple", name: "Maple", color: "#335522", textures });
+      expect(materialDefFromItem(item).textures).toEqual(textures);
+    }
+  });
+
   it("parses, hashes, converts, and round-trips material items through a LibraryBundle", () => {
     const parsed = materialItemSchema.parse({
       id: "mat-firm-brick-1",

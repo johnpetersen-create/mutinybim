@@ -1,8 +1,10 @@
-import { riserLevels } from "@permitzip/bim-kernel";
+import { riserLevels, visitDiagramNodes } from "@permitzip/bim-kernel";
 import type { DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramLayoutRow, RiserLevel } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
+import { riserBandOf, RISER_GAS_TOLERANCE_MM, RISER_PIPE_TOLERANCE_MM } from "./riser-bands";
+import { isFuelGasKind } from "./gas-riser-layout";
 import { filterRiserLevels } from "./crossing-breaks";
-import { ISOMETRIC_AZIMUTHS, layoutPipingIsometric, type IsometricAzimuth, type IsometricOptions } from "./isometric-layout";
+import { layoutPipingIsometric, type IsometricOptions } from "./isometric-layout";
 import { layoutPipingRiser, type PipingLayout } from "./piping-layout";
 
 /**
@@ -39,35 +41,73 @@ function riserOptionsOf(input: DiagramGraphLayoutInput) {
   };
 }
 
-type IsometricDiagramHints = DiagramGraphLayoutInput["hints"] & {
-  readonly azimuth?: IsometricAzimuth;
-  readonly showFloorDatums?: boolean;
-};
-
 function isometricOptionsOf(input: DiagramGraphLayoutInput): IsometricOptions {
-  const hints = input.hints as IsometricDiagramHints;
-  const az = hints.azimuth && (ISOMETRIC_AZIMUTHS as readonly string[]).includes(hints.azimuth) ? hints.azimuth : undefined;
-  const showFloorDatums = hints.showFloorDatums === true;
+  const { azimuth, showFloorDatums } = input.hints;
   return {
     ...labelsOf(input),
-    ...(az ? { azimuth: az } : {}),
+    ...(azimuth ? { azimuth } : {}),
     ...(input.units ? { units: input.units } : {}),
-    ...(showFloorDatums ? { levels: riserLevels(input.elements), showFloorDatums: true } : {}),
+    ...(showFloorDatums ? { levels: isometricLevelsOf(input), showFloorDatums: true } : {}),
     ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
   };
 }
 
-function filteredRiserLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
+/** The model's levels, less the ceilings unless the view shows them. */
+function levelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
   const all = riserLevels(input.elements);
-  const hints = input.hints as DiagramGraphLayoutInput["hints"] & { readonly showCeilingLevels?: boolean };
-  if (hints.showCeilingLevels === true) return all;
+  if (input.hints.showCeilingLevels) return all;
   const nonStoryIds = new Set<string>();
-  for (const el of Object.values(input.elements)) {
-    if (el.kind === "level" && el.buildingStory === false && !/\broof\b/i.test(el.name)) {
-      nonStoryIds.add(el.id);
-    }
+  for (const level of all) {
+    const el = input.elements[level.id];
+    if (el?.kind === "level" && el.buildingStory === false) nonStoryIds.add(el.id);
   }
   return filterRiserLevels(all, input.roots, nonStoryIds);
+}
+
+/** An isometric's floors only mark its pipes, so a hidden one is left off even where a pipe passes it. */
+function isometricLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
+  const hidden = new Set(input.hints.hidden);
+  return levelsOf(input).filter((l) => !hidden.has(l.id));
+}
+
+function filteredRiserLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
+  const levels = levelsOf(input);
+  const hidden = new Set(input.hints.hidden);
+  if (!hidden.size || !levels.some(l => hidden.has(l.id))) return levels;
+
+  // Show every storey crossed by the visible network, even if a previously
+  // empty floor in the hidden list has since gained a pipe. A bend need
+  // not have its own diagram node, so include actual segment endpoints.
+  const occupied = new Set<string>();
+  let low = Infinity;
+  let high = -Infinity;
+  visitDiagramNodes({ roots: input.roots }, node => {
+    if (node.levelId) occupied.add(node.levelId);
+    if (node.at) {
+      low = Math.min(low, node.at.z);
+      high = Math.max(high, node.at.z);
+    }
+  });
+  for (const pipe of input.graph.pipes ?? []) {
+    low = Math.min(low, pipe.a.z, pipe.b.z);
+    high = Math.max(high, pipe.a.z, pipe.b.z);
+  }
+  let first = levels.length, last = -1;
+  if (low <= high) {
+    // A gas main hung in the ceiling belongs to the supply floor. Reusing
+    // the drain allowance would keep the next storey even when it is empty.
+    const tolerance = input.roots.every(r => isFuelGasKind(r.service)) ? RISER_GAS_TOLERANCE_MM : RISER_PIPE_TOLERANCE_MM;
+    first = riserBandOf(levels, high, null, tolerance);
+    last = riserBandOf(levels, low, null, tolerance);
+  }
+  levels.forEach((l, i) => {
+    if (occupied.has(l.id)) {
+      first = Math.min(first, i);
+      last = Math.max(last, i);
+    }
+  });
+  if (last < first) return levels;
+  return levels.filter((l, i) => !hidden.has(l.id) || (first <= i && i <= last));
 }
 
 const RISER_LABEL = "Plumbing riser diagram";

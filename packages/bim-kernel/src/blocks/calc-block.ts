@@ -28,7 +28,7 @@ export function renderCalcBlock(model: Pick<ModelState, "elements">, calc: CalcB
   const placed = placeCalcSheet(full, calc.template, { ...(subjectId !== undefined ? { subjectId } : {}), ...(calc.options ? { options: calc.options } : {}) }, ctx);
   // A refusal can be fixed by changing a dependency without editing the subject.
   const deps = new Set<ElementId>();
-  if (subjectId !== undefined) addDependencies(full.elements, subjectId, deps);
+  if (subjectId !== undefined) addDependencies(full.elements, subjectId, deps, calc.template);
   if ("refused" in placed) {
     console.error("[bim-kernel/blocks] a calculation block can't be worked out", { template: calc.template, refused: placed.refused });
     return { text: placed.refused, unresolved: [calc.template], dependsOn: [...deps].sort() };

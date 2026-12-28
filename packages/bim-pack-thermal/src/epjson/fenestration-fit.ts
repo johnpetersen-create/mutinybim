@@ -21,14 +21,17 @@ interface UZ {
 /** Lowest top and highest bottom of a wall face over [lo, hi]: where a vertical line meets its outline. */
 function verticalBand(base: readonly UZ[], lo: number, hi: number): { readonly bottom: number; readonly top: number } | null {
   const stations = [lo, hi, ...base.map((p) => p.u).filter((u) => u > lo && u < hi)];
+  const last = base.at(-1);
+  if (!last) return null;
   let bottom = -Infinity;
   let top = Infinity;
   for (const u of stations) {
     let zMin = Infinity;
     let zMax = -Infinity;
-    for (let i = 0; i < base.length; i++) {
-      const p = base[i]!;
-      const q = base[(i + 1) % base.length]!;
+    let previous = last;
+    for (const q of base) {
+      const p = previous;
+      previous = q;
       const uLo = Math.min(p.u, q.u);
       const uHi = Math.max(p.u, q.u);
       if (u < uLo - FIT_TOL_MM / 10 || u > uHi + FIT_TOL_MM / 10) continue;
@@ -106,4 +109,30 @@ export function fitSubSurfaceToBase(baseMm: readonly Vec3[], subMm: readonly Vec
     verticesMm: [at(lo, sill), at(hi, sill), at(hi, head), at(lo, head)],
     areaM2: ((hi - lo) * (head - sill)) / 1e6,
   };
+}
+
+/** How far in from its base's edge a skylight's corner is written, mm. */
+const EDGE_INSET_MM = 2;
+
+/**
+ * A roof opening's corners, with any on an edge of its base moved in by
+ * `EDGE_INSET_MM`. A skylight across a ridge has a side on the edge of both
+ * slopes. With the sun low over one of them, EnergyPlus 26.1 then reports that
+ * the base does not surround it.
+ */
+export function offBaseEdges(baseMm: readonly Vec3[], subMm: readonly Vec3[]): readonly Vec3[] {
+  const mean = (k: 0 | 1 | 2): number => subMm.reduce((sum, v) => sum + v[k], 0) / subMm.length;
+  const middle: Vec3 = [mean(0), mean(1), mean(2)];
+  const away = (v: Vec3, a: Vec3, b: Vec3): number => {
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+    const av = [v[0] - a[0], v[1] - a[1], v[2] - a[2]] as const;
+    const t = Math.max(0, Math.min(1, (av[0] * ab[0] + av[1] * ab[1] + av[2] * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2 || 1)));
+    return Math.hypot(av[0] - ab[0] * t, av[1] - ab[1] * t, av[2] - ab[2] * t);
+  };
+  return subMm.map((v) => {
+    if (!baseMm.some((a, i) => away(v, a, baseMm[(i + 1) % baseMm.length] as Vec3) < EDGE_INSET_MM / 2)) return v;
+    const reach = Math.hypot(v[0] - middle[0], v[1] - middle[1], v[2] - middle[2]);
+    const t = reach > 0 ? Math.min(1, (EDGE_INSET_MM * Math.SQRT2) / reach) : 0;
+    return [v[0] + (middle[0] - v[0]) * t, v[1] + (middle[1] - v[1]) * t, v[2] + (middle[2] - v[2]) * t];
+  });
 }

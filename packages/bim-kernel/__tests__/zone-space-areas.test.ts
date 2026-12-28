@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asElementId, measureZoneSpaceAreas, type BimElement, type Space, type Zone } from "../src";
+import { asElementId, measureSelectedSpaceAreas, measureZoneSpaceAreas, type BimElement, type Space, type Zone } from "../src";
 const id = asElementId;
 const base = { version: 1, authoredRev: {} };
 const square = (x: number) => [{ x, y: 0 }, { x: x + 3000, y: 0 }, { x: x + 3000, y: 4000 }, { x, y: 4000 }];
@@ -47,5 +47,27 @@ describe("measured areas of a zone's explicit spaces", () => {
     expect(measureZoneSpaceAreas({ ...model, a: { ...a, bounds: b.bounds } }, "z")).toMatchObject({ reason: expect.stringContaining("twice") });
     expect(measureZoneSpaceAreas({ ...model, b: { ...b, bounds: a.bounds } }, "z")).toMatchObject({ reason: expect.stringContaining("overlapping") });
     expect(measureZoneSpaceAreas({ ...model, b: { ...b, levelId: id("l2"), bounds: a.bounds } }, "z")).toMatchObject({ areaM2: 24 });
+  });
+});
+
+describe("measured areas of selected spaces", () => {
+  it("proves containment across two room outlines without relying on a stale saved area", () => {
+    const room = model.r;
+    if (room?.kind !== "room") throw new Error("Expected room");
+    const suite: Space = { ...b, bounds: { kind: "rooms", roomIds: [room.id, id("s")] } };
+    const child: Space = { ...a, parentId: suite.id, bounds: { kind: "outline", outline: square(1500) } };
+    const elements = { ...model, a: child, b: suite, s: { ...room, id: id("s"), areaSqM: 100, outline: square(0) } };
+    expect(measureSelectedSpaceAreas(elements, [suite, child])).toMatchObject({
+      problems: [], rows: [{ areaM2: 24, insideId: null }, { areaM2: 12, insideId: suite.id }],
+    });
+    expect(measureSelectedSpaceAreas(model, [suite, child]).problems.join(" ")).toContain("missing room");
+  });
+
+  it("rejects a child spanning a notch in a concave parent even when all four corners lie inside", () => {
+    const outline = ([[-100, -100], [3100, -100], [3100, 4100], [2000, 4100], [2000, 1000], [1000, 1000], [1000, 4100], [-100, 4100]] as const)
+      .map(([x, y]) => ({ x, y }));
+    const parent: Space = { ...b, bounds: { kind: "outline", outline } };
+    const child: Space = { ...a, parentId: parent.id };
+    expect(measureSelectedSpaceAreas({ ...model, b: parent, a: child }, [parent, child]).problems).toHaveLength(1);
   });
 });

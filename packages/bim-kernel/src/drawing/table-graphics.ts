@@ -214,11 +214,13 @@ export function pushKeynoteBadgePrimitives(
       { x: center.x - hw + bevel, y: center.y + hh },
       { x: center.x - hw, y: center.y },
     ];
-    for (let i = 0; i < pts.length; i++) {
+    for (const [i, a] of pts.entries()) {
+      const b = pts[(i + 1) % pts.length];
+      if (!b) continue;
       prims.push({
         kind: "line",
-        a: pts[i]!,
-        b: pts[(i + 1) % pts.length]!,
+        a,
+        b,
         pen: "thin",
         ...owner,
       });

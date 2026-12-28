@@ -193,7 +193,7 @@ describe("what it refuses and what it says", () => {
   it("says it is an engineer's aid, what it leaves out, and where each value comes from", () => {
     const r = run(BASE);
     const info = r.messages("info").join(" ");
-    expect(info).toMatch(/design aid for a licensed engineer, not a finding that the member meets a code/);
+    expect(info).toMatch(/design aid, not a finding that the member meets a code/);
     for (const left of ["load combinations", "uplift", "posts", "notches", "connections"]) expect(info).toContain(left);
     expect(r.values.filter((v) => v.cite.length === 0)).toEqual([]);
     expect(r.citations.map((c) => c.text)).toEqual(expect.arrayContaining([expect.stringContaining("NDS 2018 3.4.2"), "Stated design values: sample numbers for a test"]));
@@ -262,5 +262,30 @@ describe("the calculation block", () => {
     expect([...out]).toEqual([ID, TYPE]);
     // A beam with no type keeps the default: it depends on itself.
     expect(BEAM_TYPE_BLOCK_DEPENDENCY.collect(beam().elements, ID, new Set())).toBe(false);
+  });
+});
+
+describe("the NDS edition", () => {
+  const base = { material: "sawn_lumber", thickness_in: 1.5, depth_in: 9.25, plies: 2, span_ft: 6, dead_plf: 150, live_plf: 300, fb_psi: 1000, fv_psi: 150, fc_perp_psi: 500, e_psi: 1_500_000, emin_psi: 550_000, design_value_source: "SAMPLE", size_factor: 1, compression_edge: "continuously_braced", bearing_length_in: 3, live_deflection_limit: 360, total_deflection_limit: 240 };
+  const cites = (r: ReturnType<typeof run>) => [...r.values.flatMap((v) => v.cite), ...r.steps.flatMap((v) => v.cite), ...r.issues.flatMap((v) => v.cite)].filter((c) => c.source === "code" && c.code === "NDS");
+  const under = (edition: string) => ({ ...base, nds: { edition, source_reference: "Permit record 12" } });
+
+  it("gives the same numbers under 2024 and cites that edition's own clauses", () => {
+    const [plain, now] = [run(base), run(under("2024"))];
+    for (const v of plain.values) expect(now.values.find((x) => x.key === v.key)?.value).toEqual(v.value);
+    expect(new Set(cites(plain).map((c) => c.edition))).toEqual(new Set(["2018"]));
+    expect(new Set(cites(now).map((c) => c.edition))).toEqual(new Set(["2024"]));
+    // Load near a support: 3.4.3.1 in 2018, 3.4.2.2 in 2024.
+    expect(cites(plain).map((c) => c.clause)).toContain("3.4.3.1");
+    expect(cites(now).map((c) => c.clause)).toContain("3.4.2.2");
+    expect(cites(now).map((c) => c.clause)).not.toContain("3.4.3.3");
+    expect(now.values.find((v) => v.key === "nds_edition")?.value).toBe("2024");
+    expect(now.messages("info").join(" ")).toContain("Permit record 12");
+  });
+
+  it("says when no edition was given, and refuses one it does not implement", () => {
+    expect(run(base).messages("info").join(" ")).toContain("Written to the 2018 NDS");
+    expect(run(base).values.some((v) => v.key === "nds_edition")).toBe(false);
+    expect(refusal(under("2015"))).toMatch(/NDS 2015 is not in this release/);
   });
 });

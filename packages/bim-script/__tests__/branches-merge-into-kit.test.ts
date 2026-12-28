@@ -47,6 +47,23 @@ describe("branches kit: branch to branch (#1339)", () => {
     ]);
   });
 
+  it.each(["merge only selected walls", "branch merge", "merge selected elements"])("finds a selective merge for %s", query => {
+    expect(searchReference(query, 3).map(hit => hit.name)).toContain("branches.mergeInto");
+  });
+
+  it("requires a bounded explicit selection and never silently changes it to a full merge", async () => {
+    const target = "Unified set";
+    const includeIds = ["wall-1"];
+    await expect(run(ctx => branches.mergeInto(ctx, { target, includeIds, resolutions: [{ choose: "ours", elementIds: includeIds }] }))).rejects.toThrow(/includeIds/);
+    const out = await run(ctx => branches.mergeInto(ctx, { target, includeIds }));
+    expect(out).toMatchObject({ branchAction: { includeIds } });
+    for (const invalid of [[], [""], [" "], ["wall-1", "wall-1"], undefined]) {
+      const spec = { target, includeIds: invalid };
+      await expect(run(ctx => branches.mergeInto(ctx, spec))).rejects.toThrow(/includeIds/);
+    }
+    await expect(run(ctx => branches.mergeInto(ctx, { target, includeIds, closeSource: true }))).rejects.toThrow(/closeSource/);
+  });
+
   it("refuses unsupported merge options before a limited request can become a full merge", async () => {
     // A variable passes TypeScript's structural check, so the kit itself must check the keys.
     const scoped = { target: "Unified set", onlyIds: ["item-1"] };

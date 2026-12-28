@@ -56,7 +56,7 @@ export function memoryLintStores(): BimLintStores {
     async accept(extra, projectId, modelId, a) {
       const reason = a.reason.trim();
       checkReason(reason);
-      const row: LintAcceptance = { findingId: a.findingId, rule: a.rule, reason, acceptedBy: who(extra), acceptedAt: new Date().toISOString() };
+      const row: LintAcceptance = { findingId: a.findingId, rule: a.rule, reason, acceptedBy: who(extra), acceptedAt: new Date().toISOString(), ...(a.elementIds ? { elementIds: a.elementIds } : {}) };
       acceptedOn(projectId, modelId).set(a.findingId, row);
       return row;
     },

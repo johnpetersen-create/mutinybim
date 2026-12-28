@@ -1,7 +1,8 @@
-import { GLB_COORDINATES, OBJ_COORDINATES, STL_COORDINATES } from "./mesh-coordinates";
+import { firstCoarseFloat32Coordinate, GLB_COORDINATES, OBJ_COORDINATES, scaledMetresPerMm, STL_COORDINATES } from "./mesh-coordinates";
 import type { MeshArtifactManifest } from "./mesh-manifest";
 import { extractExportScene, type CollectedExportMeshScene, type ExportDetail, type ExportMeshOptions, type ExportMeshScene, type ExportUnit } from "./mesh-scene";
 import { writeGlb, writeObj, writeStl } from "./mesh-writers";
+import { USDZ_COORDINATES, USDZ_TRIAL_BYTES, usdzScale, writeUsdz, type UsdzScaleDenominator } from "./mesh-usdz";
 import { registerBuiltinExportTarget, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput } from "./target-point";
 import type { ModelState } from "../types";
 
@@ -10,6 +11,7 @@ import type { ModelState } from "../types";
  * - `glb` (`.glb`, `model/gltf-binary`) — glTF 2.0 binary with PBR materials and vertex normals
  * - `obj` (`.obj`, `model/obj`) — Wavefront OBJ with named object groups and vertex normals
  * - `stl` (`.stl`, `model/stl`) — Binary STL with outward facet normals
+ * - `usdz` (`.usdz`, `model/vnd.usdz+zip`) — static centered, grounded PBR mesh
  *
  * Every writer supports `"model"`, `"level"`, and `"elements"` scopes (including
  * direct `part_type` ids) and produces deterministic bytes for identical inputs.
@@ -32,10 +34,16 @@ function parseMeshOptions(raw: Readonly<Record<string, unknown>> | undefined): E
   const detail = typeof raw.detail === "string" && VALID_DETAILS.has(raw.detail as ExportDetail) ? (raw.detail as ExportDetail) : undefined;
   const centerAtOrigin = typeof raw.centerAtOrigin === "boolean" ? raw.centerAtOrigin : undefined;
   const creaseAngleDeg = typeof raw.creaseAngleDeg === "number" && Number.isFinite(raw.creaseAngleDeg) ? raw.creaseAngleDeg : undefined;
+  const shift = raw.originShiftMm;
+  const originShiftMm = Array.isArray(shift) && shift.length === 3 && shift.every(Number.isFinite)
+    ? [shift[0], shift[1], shift[2]] as const : undefined;
+  const threshold = raw.autoRebaseThresholdMm;
   const unit = typeof raw.unit === "string" && VALID_UNITS.has(raw.unit as ExportUnit) ? (raw.unit as ExportUnit) : undefined;
   const upAxis = raw.upAxis === "y" || raw.upAxis === "z" ? raw.upAxis : undefined;
   return {
     ...(detail !== undefined ? { detail } : {}),
+    ...(originShiftMm ? { originShiftMm } : {}),
+    ...(typeof threshold === "number" && Number.isFinite(threshold) && threshold > 0 ? { autoRebaseThresholdMm: threshold } : {}),
     ...(centerAtOrigin !== undefined ? { centerAtOrigin } : {}),
     ...(creaseAngleDeg !== undefined ? { creaseAngleDeg } : {}),
     ...(unit !== undefined ? { unit } : {}),
@@ -154,6 +162,64 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   },
 };
 
+/** USDZ is always grounded in metres, at full size unless an explicit table
+ * scale is requested. Rebase in float64 before the writer's float32 points. */
+function usdzScene(model: ModelState, scope: ExportScope, detail?: ExportDetail, creaseAngleDeg?: number): CollectedExportMeshScene {
+  return extractExportScene(model, scope, { centerAtOrigin: true, doublePrecision: true, separatePartMaterials: true,
+    ...(detail !== undefined ? { detail } : {}), ...(creaseAngleDeg !== undefined ? { creaseAngleDeg } : {}) });
+}
+
+export const USDZ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
+  id: "usdz",
+  label: "USDZ (static AR model)",
+  extension: ".usdz",
+  mediaType: "model/vnd.usdz+zip",
+  scopes: ["model", "level", "elements"],
+  write: (input) => {
+    const raw = input.options;
+    if (raw?.centerAtOrigin === false || raw?.originShiftMm !== undefined ||
+        (raw?.unit !== undefined && raw.unit !== "m") || (raw?.upAxis !== undefined && raw.upAxis !== "y")) {
+      throw new Error("USDZ always uses metres, Y-up, centered and grounded. Nothing was written.");
+    }
+    const opts = parseMeshOptions(raw);
+    const scale = usdzScale(raw?.scaleDenominator);
+    const scene = usdzScene(input.model, input.scope, opts.detail, opts.creaseAngleDeg);
+    const bytes = writeUsdz(scene, scale);
+    // The writer casts *scaled metres*, not source millimetres, to float32.
+    // A ULP greater than one source mm can collapse a real one-mm edge.
+    const metresPerSourceMm = scaledMetresPerMm(scale);
+    const firstCoarseMetres = firstCoarseFloat32Coordinate(metresPerSourceMm);
+    const coarsePoints = scene.boundsMm && [...scene.boundsMm.min, ...scene.boundsMm.max]
+      .some(n => Math.abs(Math.fround(n * metresPerSourceMm)) >= firstCoarseMetres);
+    const notes = [
+      ...scene.warnings,
+      "Static geometry and material appearance only; animations, external display assets, textures and full BIM model records are not included. Object and material display labels may include marks, type, system or material names, and element IDs. The file name can include project or object names. Not for measuring or setting out: phone tracking drifts. A shared file cannot be recalled.",
+      ...(coarsePoints ? ["Scaled USD float32 points may lose source millimetre precision; thin edges can collapse. Use a smaller extent or a different scale and check the result."] : []),
+      ...(scene.materials.some(m => m.alphaMode === "BLEND") ? ["Translucency is represented by material opacity, not physical glass refraction."] : []),
+      ...(bytes.byteLength > USDZ_TRIAL_BYTES ? ["This file exceeds the size of the initial approximately 2.7 MB phone trial. Device capacity is not established; use a smaller selection if it cannot open. No geometry was silently thinned."] : []),
+    ];
+    return {
+      bytes,
+      fileName: defaultFileName(input, ".usdz", scene),
+      summary: `${summaryFor("USDZ (static AR model)", scene)}, ${scale === 1 ? "full size" : `1:${scale} scale`}, ${bytes.byteLength.toLocaleString("en-US")} bytes`,
+      warnings: notes,
+      counts: countsFor(scene),
+      meshManifest: { ...manifestFor(scene, USDZ_COORDINATES), scaleDenominator: scale },
+      scene,
+    };
+  },
+};
+
+/** Direct native USDZ helper; no browser or external exporter dependency. */
+export function exportUsdz(
+  model: ModelState,
+  scope: ExportScope = { kind: "model" },
+  options: { readonly detail?: ExportDetail; readonly creaseAngleDeg?: number; readonly scaleDenominator?: UsdzScaleDenominator } = {},
+): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
+  const scene = usdzScene(model, scope, options.detail, options.creaseAngleDeg);
+  return { bytes: writeUsdz(scene, usdzScale(options.scaleDenominator)), scene };
+}
+
 /** Direct helper: export `scope` from `model` as a glTF 2.0 Binary (`.glb`) buffer. */
 export function exportGlb(model: ModelState, scope: ExportScope = { kind: "model" }, options: ExportMeshOptions = {}): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
   const scene = extractExportScene(model, scope, { ...options, separatePartMaterials: true, float32Unit: GLB_COORDINATES.unit });
@@ -194,3 +260,4 @@ export function exportStl(
 registerBuiltinExportTarget(GLB_EXPORT_TARGET);
 registerBuiltinExportTarget(OBJ_EXPORT_TARGET);
 registerBuiltinExportTarget(STL_EXPORT_TARGET);
+registerBuiltinExportTarget(USDZ_EXPORT_TARGET);

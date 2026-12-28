@@ -6,11 +6,12 @@
  * routing and calc tools in the host, and stay there.
  */
 import type { AgentToolDescriptor, PackReadScope } from "@permitzip/bim-pack/runtime";
-import { thermalDesignDayBasis } from "@permitzip/bim-pack-thermal";
+import { libraryUseLoads, thermalDesignDayBasis } from "@permitzip/bim-pack-thermal";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { RUN_PERFORMANCE_READ_ROW } from "./routing/performance-read";
 import { DUCT_SIZE_READ_ROW } from "./routing/duct-size-read";
 import { ENERGY_CODE_READ } from "./energy-code/catalog";
+import { DUCT_BLANKS_READ } from "./fabrication/duct-blanks";
 import { CONTROL_READS } from "./controls/reads";
 import { SEQUENCE_READS } from "./sequence/reads";
 import { OUTDOOR_AIR_READ } from "./calc/psychrometrics/outdoor-air-delivery";
@@ -28,6 +29,15 @@ const THERMAL_DESIGN_DAY_BASIS: MechanicalPackRead = {
   run: (model) => thermalDesignDayBasis(model),
 };
 
+const LIBRARY_USE_LOADS: MechanicalPackRead = {
+  id: "mechanical.library_use_loads",
+  label: "Heat per person, lights and equipment for room uses matched by name, linked or unresolved",
+  run(model, _input, scope) {
+    if (!scope?.complete) return { refused: "Use reads.all for room boundaries, space uses and load points." };
+    return libraryUseLoads(model);
+  },
+};
+
 export const MECHANICAL_AGENT_TOOLS: readonly AgentToolDescriptor[] = [];
 
-export const MECHANICAL_PACK_READS: readonly MechanicalPackRead[] = [RUN_PERFORMANCE_READ_ROW, DUCT_SIZE_READ_ROW, THERMAL_DESIGN_DAY_BASIS, OUTDOOR_AIR_READ, ...CONTROL_READS, ...SEQUENCE_READS, ENERGY_CODE_READ];
+export const MECHANICAL_PACK_READS: readonly MechanicalPackRead[] = [RUN_PERFORMANCE_READ_ROW, DUCT_SIZE_READ_ROW, THERMAL_DESIGN_DAY_BASIS, LIBRARY_USE_LOADS, OUTDOOR_AIR_READ, ...CONTROL_READS, ...SEQUENCE_READS, ENERGY_CODE_READ, DUCT_BLANKS_READ];

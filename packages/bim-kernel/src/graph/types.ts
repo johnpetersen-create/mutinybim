@@ -505,6 +505,12 @@ export interface QuantityDelta {
    * this field existed: pricing then matches the whole `group` exactly.
    */
   readonly classification?: { readonly system: string; readonly code: string };
+  /**
+   * "demolition": what the change adds to (or takes off) what is to be taken
+   * out, priced at demolition rates. "existing": something that was there
+   * before the job and stays, so it is not priced. Absent: new work.
+   */
+  readonly work?: "demolition" | "existing";
   readonly delta: number;
   /** bim-units code. */
   readonly unit: string;

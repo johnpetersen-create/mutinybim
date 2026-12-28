@@ -60,6 +60,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       # Before the install: npm ci accepts most of what this catches.
       - name: Check that the lockfiles match package.json
         run: $REPORT --kind lines --name "Lockfiles" -- node scripts/check-lockfiles.mjs
@@ -117,6 +118,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: Install the model server's own dependencies (the typecheck covers it too)
@@ -134,7 +136,7 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Unit tests (${{ matrix.shard }}/10)
+    name: Unit tests (${{ matrix.shard }}/16)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # Pull requests test on ARM, where the suite finishes sooner. Pushes to main test on x64, which
     # most people run, and the Main CI report opens an issue when that fails.
@@ -142,23 +144,25 @@ jobs:
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || 'ubuntu-26.04-arm' }}
     timeout-minutes: 30
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
         # refresh it with `node tools/jest/durations.cjs --from-ci`).
         # The "Unit tests" job below passes only when every shard passed, whatever their number.
-        # To change the number, edit this list and each "10" in this job. More than 10 won't finish
-        # sooner while the longest suite takes about 8 minutes by itself.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        # To change the number, edit this list and each "16" in this job. Pushes to main need this many:
+        # their x64 runners take about 530 minutes of suites, two at a time. Pull requests use the same
+        # number because they read the compiled code that main saves for each shard. More than 20 won't
+        # finish sooner while the longest suite takes about 11 minutes by itself.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
-      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/10)
+      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/16)
       MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
       MUTINYBIM_TEST_S3_KEY: &s3key testkey
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
     services:
       rustfs:
-        image: quay.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+        image: ${{ matrix.shard == 1 && 'quay.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c' || '' }}
         ports: ["127.0.0.1:19000:9000"]
         env:
           RUSTFS_ACCESS_KEY: *s3key
@@ -174,6 +178,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
           # No npm cache: the install takes about 10 seconds with or without one.
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
@@ -199,7 +204,7 @@ jobs:
               'node_modules/convert-source-map/package.json',
               'node_modules/jsesc/package.json'
             ) }}
-          KEY: ${{ steps.node.outputs.node-version }}-${{ matrix.shard }}of10-
+          KEY: ${{ steps.node.outputs.node-version }}-${{ matrix.shard }}of16-
         run: echo "key=jest-$COMPILER-$KEY" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         if: github.event_name != 'push'
@@ -219,7 +224,7 @@ jobs:
         run: |
           WORKERS=$([ "$RUNNER_ARCH" = ARM64 ] && echo 3 || echo 2)
           $REPORT --kind jest --name "Jest" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest --shard=${{ matrix.shard }}/10 --maxWorkers="$WORKERS" --workerIdleMemoryLimit=1GB \
+            npx jest --shard=${{ matrix.shard }}/16 --maxWorkers="$WORKERS" --workerIdleMemoryLimit=1GB \
               --cacheDirectory="$RUNNER_TEMP/jest-cache" \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       # Once a day per shard, and again if the key above changes. Other runs find the key taken and save nothing.
@@ -254,7 +259,7 @@ jobs:
           RESULT: ${{ needs.test.result }}
         run: |
           if [ "$RESULT" != "success" ]; then
-            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/10)\" job above."
+            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/16)\" job above."
             exit 1
           fi
           echo "Every unit-test shard passed."
@@ -274,6 +279,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install" -- bash -c "$INSTALL"
@@ -310,6 +316,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
       - name: "Docker build: download the base image"
@@ -351,6 +358,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install EnergyPlus 26.1.0
         run: |
           $REPORT --kind lines --name "Install EnergyPlus" -- bash -c '
@@ -362,14 +370,15 @@ jobs:
             "$RUNNER_TEMP/energyplus/energyplus" --version'
       - name: Install
         run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
-      # A ducted split as one air loop, a PTAC and a PTHP, the full Showcase export, and CO2 with each outdoor airflow control, simulated on design days: no severe error.
+      # Run the HVAC, Showcase and roof opening exports on design days with the pinned engine.
       - name: EnergyPlus smoke test
         env:
           MUTINYBIM_ENERGYPLUS: required
         run: |
           export MUTINYBIM_ENERGYPLUS_BIN="$RUNNER_TEMP/energyplus/energyplus"
           $REPORT --kind jest --name "EnergyPlus smoke test" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest packages/bim-mcp/__tests__/energyplus-smoke.test.ts packages/bim-mcp/__tests__/energyplus-ventilation.test.ts \
+            npx jest packages/bim-mcp/__tests__/energyplus-smoke.test.ts packages/bim-mcp/__tests__/energyplus-ventilation.test.ts packages/bim-mcp/__tests__/energyplus-staged-units.test.ts \
+              packages/bim-pack-thermal/__tests__/roof-opening-energy.test.ts \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       - name: Upload the full log
         if: failure() || cancelled()
@@ -395,12 +404,21 @@ jobs:
           persist-credentials: false
       # The gitleaks binary from its container image: no license key and no token needed.
       # --redact keeps every secret out of the log, the report and the summary.
+      # Pull requests and the merge queue scan only the commits they would merge, so
+      # a finding on someone else's branch can't block them. In the queue, base_sha is
+      # the entry ahead (or main), and that entry has its own scan. Pushes to main and
+      # manual runs scan every branch.
       - name: gitleaks
+        env:
+          LOG_RANGE: >-
+            ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+            || github.event_name == 'merge_group' && format('{0}..{1}', github.event.merge_group.base_sha, github.event.merge_group.head_sha)
+            || '--all' }}
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifacts/gitleaks" && chmod 777 "$RUNNER_TEMP/ci-artifacts/gitleaks"
           $REPORT --kind gitleaks --name "gitleaks" --json "$RUNNER_TEMP/ci-artifacts/gitleaks/report.json" -- \
             docker run --rm -v "$PWD:/repo" -v "$RUNNER_TEMP/ci-artifacts/gitleaks:/out" ghcr.io/gitleaks/gitleaks:v8.24.2 \
-              git /repo --no-banner --redact --exit-code 1 --report-format json --report-path /out/report.json
+              git /repo --log-opts="--full-history $LOG_RANGE" --no-banner --redact --exit-code 1 --report-format json --report-path /out/report.json
       - name: Upload the full log
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
@@ -437,6 +455,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - name: Install
         run: bash -c "$INSTALL" && mkdir -p "$OUT"
 

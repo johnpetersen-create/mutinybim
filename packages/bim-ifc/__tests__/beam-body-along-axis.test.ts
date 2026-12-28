@@ -129,7 +129,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const originals = beams(model).filter((b) => b.classId !== "struct.beam_precast");
-    const { edge, level, steelCount, moved, stretched, shell } = showcaseBeamInventory(originals);
+    const { edge, level, plates, rafters, steelCount, moved, stretched, shell, feedback } = showcaseBeamInventory(originals);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
@@ -155,13 +155,31 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     if (ratios?.kind !== "list" || ratios.items[1]?.kind !== "number") throw new Error("Missing fall direction");
     expect(ratios.items[1].value * sweepLength).toBeCloseTo(-305, 2);
     expect(of(edge)).toBeUndefined();
-    for (const beam of [...stretched, ...moved, ...shell]) {
+    for (const beam of rafters) {
+      const product = products.get(out.report.globalIds[beam.id] ?? "");
+      if (!product) throw new Error(`${beam.id} was not written`);
+      const solid = extrusionOf(file, product);
+      const profile = file.entities.get(ref(solid, 0));
+      if (profile?.type !== "IFCRECTANGLEPROFILEDEF") throw new Error(`${beam.id} lost its plumb section`);
+      expect(num(profile, 3)).toBeCloseTo(1.5 * 25.4, 3);
+      expect(num(profile, 4)).toBeCloseTo(11.25 * 25.4 * Math.hypot(1, 1 / 3), 3);
+      const axis = file.entities.get(ref(solid, 2))?.args[0];
+      const length = num(solid, 3);
+      if (!length || axis?.kind !== "list" || axis.items[1]?.kind !== "number" || axis.items[2]?.kind !== "number") throw new Error("Missing sloped rafter sweep");
+      const run = beam.end.y - beam.start.y;
+      // The IFC sweep uses local y for rise and local z for the plan run.
+      expect(axis.items[2].value * length).toBeCloseTo(run, 3);
+      expect(axis.items[1].value * length).toBeCloseTo(run / 3, 3);
+      expect(of(beam)).toBeUndefined();
+    }
+    for (const beam of [...stretched, ...moved, ...shell, ...feedback, ...plates]) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
       const solid = extrusionOf(file, product);
       const profile = file.entities.get(ref(solid, 0));
       if (profile?.type !== "IFCRECTANGLEPROFILEDEF") throw new Error(`${beam.id} lost its rectangular profile`);
-      expect([num(profile, 3), num(profile, 4)]).toEqual([beam.widthMm, beam.depthMm]);
+      const section = plates.includes(beam) ? [88.9, 38.1] : [beam.widthMm, beam.depthMm];
+      expect([num(profile, 3), num(profile, 4)]).toEqual(section);
       expect(num(solid, 3)).toBeCloseTo(Math.hypot(beam.end.x - beam.start.x, beam.end.y - beam.start.y), 3);
     }
     for (const beam of meshes) {
@@ -172,7 +190,9 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }, { reason: "it slopes", count: 1 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    // The plain sloped edge and the two wood rafters have no declared precast section.
+    expect(back.report.classes.find((c) => c.label === "Beams")).toMatchObject({ linked: [{ reason: "it slopes", count: 3 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

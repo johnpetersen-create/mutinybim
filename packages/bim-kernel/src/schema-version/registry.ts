@@ -102,6 +102,7 @@ export type UpgradePolicy = (feature: string) => boolean;
 /** No host said what its peers read: only ungated steps run. */
 const UNGATED_ONLY: UpgradePolicy = () => false;
 let activePolicy: UpgradePolicy = UNGATED_ONLY;
+let activeWriter: UpgradePolicy = UNGATED_ONLY;
 /** Inside `withoutUpgrades`: no step runs, gated or not. */
 let suspended = false;
 
@@ -109,15 +110,26 @@ let suspended = false;
  * Decide `fn` with `policy` answering which gated steps may write. The model
  * server passes "every connected peer advertises it"; a client passes "the
  * server advertised it", so its prediction matches what the server will store.
+ *
+ * `writer` answers what the app that wrote the edit reads, which can differ
+ * from everyone connected when it is decided. It only settles whether a field
+ * the edit leaves out was dropped unread (`writerReads`). Absent: `policy`.
  */
-export function withUpgradePolicy<T>(policy: UpgradePolicy, fn: () => T): T {
-  const previous = activePolicy;
+export function withUpgradePolicy<T>(policy: UpgradePolicy, fn: () => T, writer: UpgradePolicy = policy): T {
+  const previous = { policy: activePolicy, writer: activeWriter };
   activePolicy = policy;
+  activeWriter = writer;
   try {
     return fn();
   } finally {
-    activePolicy = previous;
+    activePolicy = previous.policy;
+    activeWriter = previous.writer;
   }
+}
+
+/** Whether the app that wrote the edit reads `feature`. One that doesn't loses the field when it saves the whole record. */
+export function writerReads(feature: string): boolean {
+  return activeWriter(feature);
 }
 
 /**

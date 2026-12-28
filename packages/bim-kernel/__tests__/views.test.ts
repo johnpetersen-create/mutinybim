@@ -9,7 +9,7 @@ import {
   applyChangeset,
   canonicalJson,
   commandSchema,
-  documentIndex,
+  documentIndex, viewPlacement,
   executeCommand,
   isKind,
   missingInputsOf,
@@ -210,7 +210,7 @@ describe("sheets and viewports", () => {
     m = commit(m, { type: "remove_viewport", viewportId: "vp-1" }).model;
     expect(el(m, "s-m101", "sheet").viewIds).toEqual([]);
     m = commit(m, { type: "place_viewport", viewportId: "vp-2", sheetId: "s-m101", viewId: "v-plan", center: { x: 300, y: 250 } }).model;
-    expect(documentIndex(m).viewportByView.get("v-plan")?.id).toBe("vp-2");
+    expect(viewPlacement(documentIndex(m), "v-plan")?.id).toBe("vp-2");
   });
 });
 
@@ -236,7 +236,7 @@ describe("delete_view dependency policy", () => {
     m = commit(m, { type: "place_viewport", viewportId: "vp-1", sheetId: "s-m101", viewId: "v-plan", center: { x: 300, y: 250 } }).model;
     m = commit(m, { type: "add_drawing_item", itemId: "n-1", ownerId: "s-m101", shape: "text", points: [{ x: 40, y: 500 }], text: "SEE NOTE 3" }).model;
     m = commit(m, { type: "delete_sheet", sheetId: "s-m101" }).model;
-    expect(documentIndex(m).viewportByView.size).toBe(0);
+    expect(documentIndex(m).placementsByView.size).toBe(0);
     expect(documentIndex(m).itemsByOwner.get("s-m101")).toBeUndefined();
     expect(refusal(m, { type: "move_viewport", viewportId: "vp-1", center: { x: 1, y: 1 } })).toMatch(/no longer exists/);
   });
@@ -306,7 +306,7 @@ describe("collaborative undo (restore_document_elements)", () => {
       items: ids.map((id) => ({ elementId: id, before: priors[id], expectedVersion: m.elements[id]?.version ?? 0 })),
     }).model;
     expect(el(m, "v-plan", "view").deleted).toBeUndefined();
-    expect(documentIndex(m).viewportByView.get("v-plan")?.id).toBe("vp-1");
+    expect(viewPlacement(documentIndex(m), "v-plan")?.id).toBe("vp-1");
     expect(el(m, "s-m101", "sheet").viewIds).toEqual(["v-plan"]);
 
     const created = commit(m, { type: "create_view", viewId: "v-3d", name: "3D", viewType: "three_d" }).model;

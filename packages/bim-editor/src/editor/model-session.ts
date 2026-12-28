@@ -6,16 +6,21 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, legalRunAngles, openEndsNear, planOrthogonalLRoute, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { gridArcOf, isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, legalRunAngles, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
+import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
+import { askExample } from './meet/ask-example'
+import type { Shown } from './meet/proposed'
+import { WalkLine } from './walk/walk-line'
+import { WalkPeople } from './walk/walk-people'
 import type { CommitOutcome, ConnectionStatus, Presence, SaveState, ScheduleClientPort, ServerMessage, SyncClient } from '@permitzip/bim-sync'
-import type { CategoryView, LoadedReference, ModelViewer3D, Pick, ReferenceItemProperties, ViewerColors, ViewerStats, VisualAssetDecoderConfig } from '@permitzip/bim-viewer-3d'
+import type { CategoryView, LoadedReference, ModelViewer3D, Pick as ViewerPick, ReferenceItemProperties, ViewerColors, ViewerStats, VisualAssetDecoderConfig } from '@permitzip/bim-viewer-3d'
 import type { EditorHostCapabilities, EditorReferencesPort } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import type { RevitElementParameters, RevitParametersResponse, UnplacedElementsResponse, UnplacedElementView } from '../contracts/building-model/revit-parameters-contract'
 import { AWAITING_WRITE_ACCESS, MANAGER_ONLY, MODEL_VIEW_ONLY, connectionProblem, editsPausedMessage, modelArriving, operatorMessage, problemForDenied, type ConnectionProblem } from './operator-messages'
-import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, nearestPlacementFace,
+import { ALIGN_SNAP_MM, GRID_MM, MM_PER_FT, MM_PER_IN, POINT_SNAP_MM, WALL_FACE_SNAP_MM, defaultHeightMm, describeElement, feetInches, dragWallFace, placementFaceAt,
   newElementId, partLabel, snapHint, snapPoint, snapTargets, type SnapTarget } from './placement'
 import { getAngleSnap, getSnapGridMm, snapDragHint, snapToIncrement, type AngleSnapMode } from './snap-grid'
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
@@ -26,7 +31,7 @@ import { hostForPlacement, placementOnSurface, routeStartOnSurface, type RouteSt
 import { toast } from 'sonner'
 import { isStructuralMember, leftBehindNotice, snapMemberMove } from './architecture/member-move'
 import { LOW_VIEW_DEG, connectEndToSideCommand, grabFor, grabHint, isVerticalAxis, isVerticalSegment, sideUnderEnd, type RunGrab } from './run-grab'
-import { resizeRequestFor } from './resize-scope'
+import { resizeRequestFor, type SelectionSize } from './resize-scope'
 import { faceHandleSides, isDrainService, isVerticalDirection, plusSpots, slopedSideHandles, tapOffsetFor, verticalStubElevationMm, type BranchFace } from './plus-tee'
 import type { FaceHandle } from './PlusHandles'
 import { riseHint, type RiseStyle } from './route-rise'
@@ -401,6 +406,10 @@ export { angleLock } from './route-axis'
  * the plan move and the rise. A string is the reason nothing can move.
  */
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
+  for (const id of ids) {
+    const el = view.elements[id]
+    if (el?.kind === 'grid' && gridArcOf(el)) return `Grid ${el.label} follows an arc. To move it, change the arc placement instead of dragging it. To move other elements alone, deselect the grid.`
+  }
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
     return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component' || k === 'column' || k === 'beam'
@@ -416,8 +425,9 @@ export function moveCommandFor(view: { readonly elements: ModelState['elements']
       return k === 'duct_segment' || k === 'tap'
     })
     if (hasLegacyDuct) return 'Nothing in this selection moves on its own; legacy duct moves with its unit.'
-    if (ids.length === 1) {
-      const kind = view.elements[ids[0]!]?.kind
+    const [only] = ids
+    if (ids.length === 1 && only !== undefined) {
+      const kind = view.elements[only]?.kind
       if (typeof kind === 'string') {
         const pretty = (kind.includes('.') ? kind.slice(kind.indexOf('.') + 1) : kind).replace(/_/g, ' ')
         return `${pretty.charAt(0).toUpperCase()}${pretty.slice(1)} cannot be moved by dragging.`
@@ -490,6 +500,26 @@ const loadAirPack = () => import('../contracts/building-model/air-pressure')
 type AirPackModule = Awaited<ReturnType<typeof loadAirPack>>
 const loadRatedRoutes = () => import('@permitzip/bim-kernel/rated-routes')
 type RatedRoutesModule = Awaited<ReturnType<typeof loadRatedRoutes>>
+
+/** The same viewer can still show the previous branch while its replacement is connecting. */
+export function modelForEdit(id: string | null, session: Pick<ModelSession, 'liveModelId' | 'confirmedModel'> | null, shown: ModelState | null): ModelState | null {
+  return id !== null && shown?.modelId === id && session?.liveModelId() === id && session.confirmedModel()?.modelId === id ? shown : null
+}
+
+/** A wall pull's plan is bound to the confirmed authority revision, never to a speculative local view. */
+export function modelForWallPull(id: string | null, session: Pick<ModelSession, 'liveModelId' | 'confirmedModel' | 'syncChannel'> | null, shown: ModelState | null): ModelState | null {
+  if (!modelForEdit(id, session, shown) || !session) return null
+  const confirmed = session.confirmedModel()
+  // With no predictions SyncClient.view() is the confirmed snapshot itself. A replacement
+  // can retain both modelId and revision while the viewer still shows the previous snapshot.
+  if (!confirmed || shown !== confirmed || (session.syncChannel()?.pendingCount() ?? 1) !== 0) return null
+  return confirmed
+}
+
+/** How one edit ended: null once the server has it, or why it wasn't saved. */
+export type Settled = (refused: string | null) => void
+/** An edit joins the undo list when the server has it. Before that, undo would take back the one before it. */
+const STILL_SAVING = 'Your last change is still saving. Try again in a moment.'
 
 /** View/sheet edits and live blocks undo on the document stack, not the model stack. */
 function isDocumentCommand(kernel: KernelModule, command: Command): boolean {
@@ -571,6 +601,15 @@ function touchedIds(written: readonly ElementId[], change: TouchedRecord): Eleme
   return out
 }
 
+/** A walker standing on a floor can be this much under its level: a slab set down for a finish. */
+const ON_FLOOR_MM = 100
+
+/** Who waits to hear how an edit went: null when it is saved, else why not. `tells`: they show that themselves. */
+interface Hearer {
+  readonly hear: (refused: string | null) => void
+  readonly tells: boolean
+}
+
 export class ModelSession {
   viewer: ModelViewer3D | null = null
   private canvasCovered = false
@@ -581,6 +620,8 @@ export class ModelSession {
   private view: ModelState | null = null
   private preview: ModelState | null = null
   private readonly people = new Map<string, Presence>()
+  /** The people walking and meeting in this model. Kept through a dropped line and a change of branch. */
+  readonly walks = new WalkLine({ viewer: () => this.viewer, line: () => this.client, me: () => this.actor.id })
   private disposed = false
   private kernel: KernelModule | null = null
   /** The add-on that says which parts a power pick can land on; loaded with the kernel. */
@@ -642,6 +683,12 @@ export class ModelSession {
   private readonly undoing = new Map<string, { readonly direction: 'undo' | 'redo'; readonly label: string }>()
   /** Idempotency keys submitted by this session so own edits settle onto the undo stack even across socket reconnects. */
   private readonly sentKeys = new Set<string>()
+  /** Who waits to hear how an edit went, by its request key (`submitAndHear`). */
+  private readonly hearing = new Map<string, Hearer>()
+  private readonly queuedEdits = new Set<symbol>()
+  /** Who is sending one now, and the answers that come before its key is known. */
+  private hearNext: { readonly hearer: Hearer; readonly early: Map<string, string | null> } | null = null
+  private opened = Symbol('copy')
   private placement: PlacementSpec | null = null
   private moving: { readonly ids: readonly string[]; readonly levelId: string; readonly from: Vec2; readonly elevationMm: number; host?: PartHost; delta: Vec2 | null } | null = null
   private targets: { readonly view: ModelState; readonly levelId: string; readonly exclude: string; readonly list: SnapTarget[] } | null = null
@@ -747,6 +794,7 @@ export class ModelSession {
   private loadingRefLabel: string | null = null
   /** True while a 2D drawing, sheet, or schedule covers the 3D canvas: route previews skip 3D mesh rebuilds. */
   private is2dDrawingActive = false
+  private showPendingSheet: (() => void) | null = null
   /** Element ids touched by the active live preview (`executeCommand`'s `changedIds`), so 2D overlays avoid full-model scans. */
   private previewChangedIds: readonly string[] | null = null
 
@@ -761,7 +809,24 @@ export class ModelSession {
     /** Where the host says a missing service can be connected, for that plain message. */
     private readonly capabilities?: EditorHostCapabilities | null,
     private readonly visualAssetDecoderConfig?: VisualAssetDecoderConfig,
-  ) {}
+    /** Reads a picture file of the project, for what is painted on its parts. */
+    private readonly projectPicture?: (fileId: string, signal: AbortSignal) => Promise<Uint8Array>,
+    /** Random source for spreading automatic reconnects (injectable in tests). */
+    private readonly reconnectRandom?: () => number,
+  ) {
+    this.walkPeople = references?.walkPeople && new WalkPeople(references.walkPeople)
+  }
+
+  /** The people the host offers to whoever walks. */
+  private readonly walkPeople: WalkPeople | undefined
+
+  /** A picture painted on something: one a loaded surface brings with it, or a file of the project. */
+  readonly readPicture = async (fileId: string, signal: AbortSignal): Promise<Uint8Array> => {
+    const own = this.kernel?.meshFileBodies.picture(this.meshFilesOpen?.modelId ?? null, fileId) ?? this.walkPeople?.picture(fileId)
+    if (own) return own
+    if (!this.projectPicture) throw new Error('this app keeps no pictures')
+    return this.projectPicture(fileId, signal)
+  }
 
   /** Why linked models can't be shown here, in words a person can act on. */
   private referencesUnavailable(): string {
@@ -803,9 +868,10 @@ export class ModelSession {
         this.emitReferenceLoading(this.loadingRefIds.size > 0 ? this.loadingRefLabel : null)
       }
     }
-    if (this.disposed || this.referencesSuspended || this.is2dDrawingActive || !this.viewer || !this.viewerModule) return
+    const viewer = this.viewer
+    if (this.disposed || this.referencesSuspended || this.is2dDrawingActive || !viewer || !this.viewerModule) return
     const needsLoad = this.desiredReferences.some(
-      (r) => this.isReferenceVisible(r.id) && !this.viewer!.hasReference(r.id) && !this.referenceAborts.has(r.id),
+      (r) => this.isReferenceVisible(r.id) && !viewer.hasReference(r.id) && !this.referenceAborts.has(r.id),
     )
     if (needsLoad) {
       if (this.syncingReferences) {
@@ -841,13 +907,15 @@ export class ModelSession {
   set2dDrawingActive(active: boolean): void {
     if (this.is2dDrawingActive === active) return
     this.is2dDrawingActive = active
+    if (active && !this.disposed) this.showPendingSheet?.()
     if (!active && !this.disposed) {
       if (this.accepted && this.view) {
         this.viewer?.setAuthored(this.accepted, this.preview ?? this.view)
       }
-      if (!this.referencesSuspended && this.viewer && this.viewerModule) {
+      const viewer = this.viewer
+      if (!this.referencesSuspended && viewer && this.viewerModule) {
         const needsLoad = this.desiredReferences.some(
-          (r) => this.isReferenceVisible(r.id) && !this.viewer!.hasReference(r.id) && !this.referenceAborts.has(r.id),
+          (r) => this.isReferenceVisible(r.id) && !viewer.hasReference(r.id) && !this.referenceAborts.has(r.id),
         )
         if (needsLoad) {
           void this.syncReferences(this.desiredReferences).catch((err: unknown) => {
@@ -887,6 +955,13 @@ export class ModelSession {
       visualAssetDecoderConfig: this.visualAssetDecoderConfig,
       onStats: (stats) => this.events.onStats(stats),
       colors: this.viewerColors,
+      pictures: ({ fileId }, signal) => this.readPicture(fileId, signal),
+      onPictureProblem: ({ fileId }, why) => {
+        console.error('[model-session] a painted picture failed to load', { fileId, why })
+        this.events.onActivity(`A picture painted in this model can't be shown (${why}), so the color under it shows instead.`)
+      },
+      walkPeople: this.walkPeople,
+      visualFiles: { has: (digest) => this.keepsLook(digest), read: (digest) => this.keptLook(digest) },
     })
     if (this.waitingForContent || this.canvasCovered) viewer.setPaused(true)
     return viewer
@@ -1151,9 +1226,10 @@ export class ModelSession {
       await this.syncReferences(this.desiredReferences)
       return
     }
-    if (this.is2dDrawingActive || !this.viewer || this.desiredReferences.length === 0) return
+    const viewer = this.viewer
+    if (this.is2dDrawingActive || !viewer || this.desiredReferences.length === 0) return
     const needsLoad = this.desiredReferences.some(
-      (r) => this.isReferenceVisible(r.id) && !this.viewer!.hasReference(r.id) && !this.referenceAborts.has(r.id),
+      (r) => this.isReferenceVisible(r.id) && !viewer.hasReference(r.id) && !this.referenceAborts.has(r.id),
     )
     if (needsLoad) {
       await this.syncReferences(this.desiredReferences)
@@ -1256,6 +1332,15 @@ export class ModelSession {
   }
 
   /**
+   * The copy that is open, as it was opened: another one after every switch, also after a switch back, and after the
+   * server put the model back to an earlier state.
+   * Take it before waiting for something, and compare before editing.
+   */
+  openedCopy(): symbol {
+    return this.opened
+  }
+
+  /**
    * Switch to another branch of this model, or back to Main, keeping the 3D view: the viewer,
    * the linked models, the camera and the level shown stay; only the line to the model server
    * and the model it sends are replaced. The view keeps showing what it showed until the new
@@ -1267,6 +1352,7 @@ export class ModelSession {
     if (this.authority && this.authority.modelId === authority.modelId && this.authority.url === authority.url) return null
     const sync = this.syncModule
     if (!sync) {
+      this.opened = Symbol('copy')
       // Still opening: the line isn't up yet, so the new one is simply the one it opens.
       this.authority = authority
       return null
@@ -1277,6 +1363,7 @@ export class ModelSession {
     this.cancelNudge()
     if (this.runDrag) this.endRunDrag(false)
     this.closeLine()
+    this.opened = Symbol('copy')
     this.switchedFrom = this.preview ?? this.view
     this.accepted = null
     this.view = null
@@ -1294,6 +1381,7 @@ export class ModelSession {
     this.emitUndoState()
     this.people.clear()
     this.events.onPresence(new Map())
+    this.walks.dropped()
     this.status = 'connecting'
     this.events.onStatus('connecting')
     this.events.onProblem(null)
@@ -1303,6 +1391,8 @@ export class ModelSession {
 
   /** Close the line to the model server (socket, client, timers) and nothing else. */
   private closeLine() {
+    this.showPendingSheet = null
+    this.answerAll('The model was closed before it answered.')
     this.clearConnectTimer()
     if (this.livenessTimer) clearInterval(this.livenessTimer)
     this.livenessTimer = null
@@ -1335,6 +1425,29 @@ export class ModelSession {
       this.undoSeq = Math.max(this.undoSeq, restored.undoSeq)
       this.emitUndoState()
     }
+    /** The first model, until the shapes in it are worked out. The session is meanwhile as if it hadn't come, and the page answers. */
+    let arriving: ModelState | null = null
+    const show = (view: ModelState) => {
+      arriving = null
+      this.showPendingSheet = null
+      const firstModel = this.view === null
+      this.view = view
+      this.accepted = client.confirmedModel()
+      if (firstModel && this.loadingRefIds.size > 0) this.events.onPhase('')
+      this.redraw()
+      this.askStarterLevel()
+    }
+    const arrive = async (viewer: ModelViewer3D) => {
+      const cancelled = () => client !== this.client || this.disposed || arriving === null
+      this.showPendingSheet = () => { if (arriving && !cancelled()) show(arriving) }
+      // An edit that comes meanwhile leaves little to do again.
+      for (let done: ModelState | null = null; arriving !== null && arriving !== done;) {
+        done = arriving
+        await this.shapesAhead(viewer, done, cancelled)
+        if (cancelled()) return
+      }
+      if (arriving !== null && client === this.client && !this.disposed) show(arriving)
+    }
     const client = new sync.SyncClient(
       {
         send: (data) => {
@@ -1360,21 +1473,21 @@ export class ModelSession {
           if (Date.now() - this.openedAt >= LOADING_SHOWN_AFTER_MS) this.events.onProblem(modelArriving(share))
         },
         onView: (view) => {
-          const firstModel = this.view === null
-          this.view = view
-          this.accepted = client.confirmedModel()
-          if (firstModel && this.loadingRefIds.size > 0) this.events.onPhase('')
-          this.redraw()
-          this.askStarterLevel()
+          if (this.view !== null || !this.viewer || this.is2dDrawingActive) return show(view)
+          const waits = arriving !== null
+          arriving = view
+          if (!waits) void arrive(this.viewer)
         },
         onStatus: (status) => {
           this.status = status
           if (status === 'offline') {
-            this.copyCanWrite = undefined
+            // Someone who can only view still can't edit while the line is down. The next welcome says it again.
+            if (this.copyCanWrite) this.copyCanWrite = undefined
             if (this.copyCanManage !== undefined) this.copyCanManage = null
             // Presence is keyed by server connection ID. A fresh socket receives a fresh roster.
             this.people.clear()
             this.events.onPresence(new Map())
+            this.walks.dropped()
           }
           if (status === 'live') {
             this.deviceOffline = false
@@ -1385,27 +1498,26 @@ export class ModelSession {
           this.events.onStatus(status)
         },
         onSaveState: (state) => this.events.onSaveState(state),
-        onPresence: (connectionId, presence) => {
+        onPresence: (connectionId, presence, guest) => {
           // Motion goes straight to the animation loop. The hub sends a separate
           // ordinary roster update on entry, so no React redraw per footstep.
           // A late packet from a branch we left must not operate anything in the new view.
           if (client !== this.client) return
-          if (presence?.activity.kind === 'idle' && presence.activity.walk) {
-            if (presence.actor.id !== this.actor.id && presence.actor.kind === 'human') {
-              this.viewer?.updateWalker(connectionId, { ...presence.actor, pose: presence.activity.walk })
-            }
-            return
-          }
-          this.viewer?.updateWalker(connectionId, null)
+          if (this.walks.heard(connectionId, presence, guest)) return
           if (presence) this.people.set(connectionId, presence)
           else this.people.delete(connectionId)
           this.events.onPresence(new Map(this.people))
+        },
+        onMeeting: (message) => {
+          if (client === this.client) this.walks.heardMeeting(message)
         },
         onRemoteChange: (revision, actor) => this.events.onActivity(`${actor.name} saved revision ${revision}`),
         onOutcome: (request, outcome, recovered) => this.settleOutcome(request, outcome, recovered),
         onModelReset: (info) => {
           // The client dropped every unsaved edit without answering them one by one.
           this.predictedIds.clear()
+          this.opened = Symbol('copy')
+          this.answerAll('The model was reloaded before this was saved. Try again.')
           this.emitted = null
           this.events.onActivity(
             info.droppedEdits > 0
@@ -1421,6 +1533,8 @@ export class ModelSession {
         onDenied: (reason) => {
           this.halted = true
           this.clearConnectTimer()
+          if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+          this.reconnectTimer = null
           const problem = problemForDenied(reason)
           if (problem.kind !== 'no_model') console.error('[building-model] model server refused live editing', { modelId: authority.modelId, reason })
           this.events.onProblem(problem)
@@ -1450,6 +1564,19 @@ export class ModelSession {
     return this.copyCanManage === false ? MANAGER_ONLY : null
   }
 
+  /** Hosted models send private notes to the owner, even on a view-only
+   * copy. Hosts with no role distinction keep local access. During a new
+   * connection wait for the welcome before displaying a previous copy. */
+  privateNotesVisible(): boolean {
+    if (this.copyCanManage !== undefined) return this.copyCanManage === true
+    return !this.authority || (this.status !== 'connecting' && !this.capabilities?.requireWriteGrant)
+  }
+
+  /** Whether this person manages the model: null while the host hasn't said, and on a host without roles. */
+  managesModel(): boolean | null {
+    return this.copyCanManage ?? null
+  }
+
   /** Require an explicit host grant. A host that says nothing about roles cannot offer this choice. */
   canSetBranchApprovals(): boolean {
     const head = this.confirmedModel()
@@ -1472,10 +1599,15 @@ export class ModelSession {
     })
   }
 
+  /** The model server said this person may only look at this copy. A host needn't be one that asks before it lets anyone edit. */
+  viewOnly(): boolean {
+    return this.copyCanWrite === false
+  }
+
   /** Why Move, Place, Route, Split, drags and nudges are off right now; null while the line is up (or before the model first arrives, which `canEdit` covers). */
   editPausedReason(): string | null {
+    if (this.copyCanWrite === false) return MODEL_VIEW_ONLY
     if (this.capabilities?.requireWriteGrant) {
-      if (this.copyCanWrite === false) return MODEL_VIEW_ONLY
       if (!this.copyCanWrite || !this.accepted || (this.status !== 'live' && this.status !== 'degraded')) return AWAITING_WRITE_ACCESS
     }
     const client = this.client
@@ -1622,10 +1754,17 @@ export class ModelSession {
   private scheduleReconnect() {
     if (this.disposed || this.halted) return
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    // Draw across the bounded window, not a wider window clipped after drawing:
+    // clipping after the draw would make many clients retry at the same bound.
+    const min = Math.max(RECONNECT_MIN_MS, this.reconnectMs * 0.75)
+    const max = Math.min(RECONNECT_MAX_MS, this.reconnectMs * 1.25)
+    const draw = this.reconnectRandom?.() ?? Math.random()
+    const unit = Number.isFinite(draw) ? Math.max(0, Math.min(1, draw)) : 0.5
+    const delay = Math.round(min + (max - min) * unit)
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       void this.openSocket()
-    }, this.reconnectMs)
+    }, delay)
     this.reconnectMs = Math.min(this.reconnectMs * 2, RECONNECT_MAX_MS)
   }
 
@@ -1700,14 +1839,33 @@ export class ModelSession {
     import('../contracts/bim/part-geometry')
       .then((m) => m.initPartGeometry())
       .then(
-        () => {
-          if (!this.disposed) this.redraw()
-        },
+        () => this.redrawShaped(),
         (err: unknown) => {
           console.error('[model-session] geometry engine failed to load', err)
           if (!this.disposed) this.events.onActivity(`Modeled parts show as boxes: the geometry engine didn't load (${err instanceof Error ? err.message : String(err)}). Reload the page to try again.`)
         },
       )
+  }
+
+  /** Redraw once the shapes that changed are worked out. For what comes by itself: an edit is drawn at once. */
+  private async redrawShaped(): Promise<void> {
+    const { viewer, view } = this
+    if (viewer && view && !this.is2dDrawingActive) {
+      const cancelled = () => this.disposed || this.viewer !== viewer || this.view !== view || this.is2dDrawingActive
+      await this.shapesAhead(viewer, view, cancelled)
+      // An edit that came meanwhile has shown them. A sheet opened meanwhile still has to hear of them.
+      if (this.view !== view) return
+    }
+    if (!this.disposed) this.redraw()
+  }
+
+  /** Works out a model's shapes while the page answers. Whatever goes wrong with one is said when it is drawn. */
+  private async shapesAhead(viewer: ModelViewer3D, model: ModelState, cancelled: () => boolean): Promise<void> {
+    try {
+      await viewer.shapesAhead(model, cancelled)
+    } catch (err: unknown) {
+      console.error('[model-session] shapes were not worked out ahead', err)
+    }
   }
 
   /** The elements whose mesh files were last looked for, so a redraw asks again only after the model changes. */
@@ -1717,42 +1875,72 @@ export class ModelSession {
    * Fetch the mesh files the model names that this tab hasn't yet (an imported object's exact shape), each checked
    * against its digest; redraw once any arrive. One that can't be had is said once: its parts draw nothing, never a box.
    */
-  private loadMeshFiles(elements: ModelState['elements']) {
-    if (this.meshFilesFor === elements || !this.kernel) return
+  private loadMeshFiles(model: ModelState) {
+    const { elements, modelId } = model
+    if (!this.kernel || this.disposed || !modelId) return
+    if (this.meshFilesFor === elements && this.meshFilesOpen?.modelId === modelId) return
     this.meshFilesFor = elements
     const kernel = this.kernel
+    if (this.meshFilesOpen?.modelId !== modelId) {
+      // Main and its branches share files. Keep a holder throughout the switch.
+      const closeFiles = kernel.meshFileBodies.open(modelId)
+      this.meshFilesOpen?.close()
+      this.meshFilesTried.clear()
+      const closeModel = kernel.setOpenModel(modelId)
+      this.meshFilesOpen = { modelId, close: () => { closeFiles(); closeModel() } }
+    }
+    const opened = this.meshFilesOpen
+    const current = () => !this.disposed && this.meshFilesOpen === opened
     const port = this.references?.meshFile
-    const wanted = kernel.meshFileDigestsOf(elements).filter((d) => !kernel.meshFileBodies.has(d) && !this.meshFilesTried.has(d))
+    const wanted = kernel.meshFileDigestsOf(elements).filter((d) => !kernel.meshFileBodies.has(modelId, d) && !this.meshFilesTried.has(d))
     if (wanted.length === 0) return
     for (const d of wanted) this.meshFilesTried.add(d)
     const asking = new Set(wanted)
     const store = {
       get: async (digest: string): Promise<Uint8Array | null> => {
-        // One already asked for and not had isn't asked again until the tab reloads.
-        if (!port || !asking.has(digest)) return null
+        // Retry a missing file only on a new branch or a new session.
+        if (!current() || !port || !asking.has(digest)) return null
         const answer = await port({ digest })
-        return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null
+        const bytes = answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null
+        // The page may have switched away and back while this file was on its way.
+        return current() ? bytes : null
       },
     }
-    void kernel.loadMeshFiles(elements, store).then(
+    void kernel.loadMeshFiles(model, store).then(
       ({ loaded, missing: all }) => {
-        if (this.disposed) return
+        if (!current()) return
         const missing = all.filter((m) => asking.has(m.digest))
-        if (loaded > 0) this.redraw()
+        if (loaded > 0) void this.redrawShaped()
         if (missing.length > 0) {
           console.error('[model-session] mesh files missing', missing)
           this.events.onActivity(`${missing.length === 1 ? '1 imported shape' : `${missing.length} imported shapes`} couldn't be loaded (${missing[0]?.why ?? 'missing'}), so ${missing.length === 1 ? 'its parts are' : 'their parts are'} not drawn.`)
         }
       },
-      (err: unknown) => console.error('[model-session] mesh files failed to load', err),
+      (err: unknown) => { if (current()) console.error('[model-session] mesh files failed to load', err) },
     )
   }
 
+  /** Whether the model has a record of this 3D file, a part's detailed look. */
+  private keepsLook(digest: string): boolean {
+    return this.references?.meshFile !== undefined && this.accepted !== null && this.kernel !== null && this.kernel.visualFileNamed(this.accepted.elements, digest) !== null
+  }
+
+  /** That file. The viewer asks when somebody comes near. */
+  private async keptLook(digest: string): Promise<Uint8Array | null> {
+    const port = this.references?.meshFile
+    if (!port || !this.keepsLook(digest)) return null
+    const answer = await port({ digest })
+    if (!answer.ok) throw new Error(`the server answered ${answer.status}`)
+    return new Uint8Array(await answer.arrayBuffer())
+  }
+
   private readonly meshFilesTried = new Set<string>()
+  /** The model this session holds mesh files for, let go when the session ends. */
+  private meshFilesOpen: { readonly modelId: string; readonly close: () => void } | null = null
 
   private redraw() {
     if (!this.accepted || !this.view) return
-    this.loadMeshFiles(this.accepted.elements)
+    this.loadMeshFiles(this.accepted)
     const shown = this.preview ?? this.view
     if (!this.is2dDrawingActive) {
       this.viewer?.setAuthored(this.accepted, shown)
@@ -1827,7 +2015,7 @@ export class ModelSession {
    * when they can't be known (onModel then reports null until the edit is answered).
    */
   private sendToClient(client: SyncClient, command: Command, changed?: readonly ElementId[] | null): ReturnType<SyncClient['submit']> {
-    if (this.capabilities?.requireWriteGrant) {
+    if (this.capabilities?.requireWriteGrant || this.copyCanWrite === false) {
       const reason = this.editPausedReason()
       if (reason) return { ok: false, error: { code: 'forbidden', message: reason, elementIds: [] } }
     }
@@ -1844,6 +2032,12 @@ export class ModelSession {
       if (res.ok) {
         this.predictedIds.set(res.request.idempotencyKey, ids)
         this.sentKeys.add(res.request.idempotencyKey)
+        if (this.hearNext) {
+          const { hearer, early } = this.hearNext
+          const answer = early.get(res.request.idempotencyKey)
+          if (answer === undefined) this.hearing.set(res.request.idempotencyKey, hearer)
+          else hearer.hear(answer)
+        }
       } else if (
         res.error.code === 'forbidden' &&
         /Strict provenance enforcement refused/i.test(res.error.message) &&
@@ -1906,7 +2100,7 @@ export class ModelSession {
   // ------------------------------------------------------------ selection
 
   /** Select what is under the pointer; null when nothing is there. Reading a linked model can fail: that is said, and the answer is undefined. */
-  async selectAt(clientX: number, clientY: number): Promise<Pick | null | undefined> {
+  async selectAt(clientX: number, clientY: number): Promise<ViewerPick | null | undefined> {
     try {
       return await this.pickAndSelect(clientX, clientY)
     } catch (err) {
@@ -1917,7 +2111,7 @@ export class ModelSession {
   }
 
   /** Mark `pick` in the viewer. When a linked model can't be repainted, select nothing, so Properties and Delete don't act on what was selected before. */
-  private async markSelected(pick: Pick | null, token: number): Promise<void> {
+  private async markSelected(pick: ViewerPick | null, token: number): Promise<void> {
     try {
       await this.viewer?.select(pick)
     } catch (err) {
@@ -1931,7 +2125,7 @@ export class ModelSession {
     }
   }
 
-  private async pickAndSelect(clientX: number, clientY: number): Promise<Pick | null | undefined> {
+  private async pickAndSelect(clientX: number, clientY: number): Promise<ViewerPick | null | undefined> {
     this.flushNudge()
     if (!this.viewer) return null
     const cycled = this.planPick
@@ -1963,7 +2157,7 @@ export class ModelSession {
     const token = ++this.selectionToken
     const viewer = this.viewer
     const stale = () => this.disposed || viewer !== this.viewer || token !== this.selectionToken
-    let rawPick: Pick | null
+    let rawPick: ViewerPick | null
     try {
       rawPick = await viewer.pick(clientX, clientY)
     } catch (err) {
@@ -2352,7 +2546,7 @@ export class ModelSession {
   }
 
   /** Resize or reshape what is selected (one piece, or every routed piece of a group) in one edit, with transitions where neighbours keep their size. */
-  resizeGroup(ids: readonly string[], size: RunSize, transition?: FittingChoice): string | null {
+  resizeGroup(ids: readonly string[], size: SelectionSize, transition?: FittingChoice): string | null {
     const view = this.view
     if (!view) return "Live editing isn't connected, so nothing can be resized."
     const req = resizeRequestFor(view, ids, size, newElementId('rs'), transition)
@@ -2981,12 +3175,45 @@ export class ModelSession {
     return { s: limit.accepted, limited, reason: limit.binding ? (limit.binding.code === 'locked' ? limit.binding.message : operatorMessage(limit.binding.code)) : null }
   }
 
-  shareWalk(count: (n: number) => void) {
-    const client = this.client
-    if (!client) return
-    return this.viewer?.shareWalk((walk) => {
-      if (client === this.client) client.publishPresence(walk ? { kind: 'idle', walk } : { kind: 'idle' })
-    }, count)
+  /** This person may ask their assistant for changes here: they can edit, and the server passes requests on. */
+  mayAsk(): boolean {
+    return this.client?.servesAsks() === true && this.copyCanWrite !== false
+  }
+
+  /** Where they walk and what they look at, for their assistant. Undefined when they aren't walking. */
+  askPlace(): AskPlace | undefined {
+    const place = this.viewer?.walkPlace()
+    if (!place) return undefined
+    let level: { readonly name: string; readonly elevationMm: number } | undefined
+    for (const l of elementsOfKind(this.client?.confirmedModel()?.elements ?? {}, 'level')) {
+      if (l.elevationMm <= place.at.z + ON_FLOOR_MM && (!level || l.elevationMm > level.elevationMm)) level = l
+    }
+    return { at: place.at, ...(place.toward ? { toward: place.toward } : {}), ...(level ? { level: level.name } : {}), facing: place.elementId ? [place.elementId] : [] }
+  }
+
+  /** Something they could ask for there. */
+  askExample(place: AskPlace | undefined): string {
+    const facing = place?.facing[0]
+    return askExample(place !== undefined, facing === undefined ? undefined : this.client?.confirmedModel()?.elements[facing]?.kind)
+  }
+
+  private proposedAsked = 0
+
+  /** Show what people in the meeting have to approve, see-through in the building. Nothing of it is in the model. */
+  async showProposed(changes: readonly AskChange[]): Promise<Readonly<Record<string, Shown>>> {
+    const asked = ++this.proposedAsked
+    if (changes.length === 0) {
+      this.viewer?.setProposed(null)
+      return {}
+    }
+    const { proposedSolids } = await import('./meet/proposed')
+    const model = this.client?.confirmedModel()
+    // Something newer to show, or nothing to show it in.
+    if (asked !== this.proposedAsked || !this.viewer || !model) return {}
+    const drawn = await proposedSolids(model, changes, () => asked === this.proposedAsked)
+    if (!drawn || asked !== this.proposedAsked) return {}
+    this.viewer?.setProposed(drawn)
+    return drawn.shown
   }
 
   /** Tell everyone what you're doing (e.g. editing a note, which others then can't open). Never a model edit. */
@@ -3043,6 +3270,32 @@ export class ModelSession {
     })
   }
 
+  /** For when no answer can come any more. */
+  /** Keep undo on the last saved edit while a change waits for the next paint.
+   * A reset or disconnect also cancels the callback's right to submit. */
+  reservePendingEdit() {
+    const token = Symbol('queued edit')
+    this.queuedEdits.add(token)
+    return {
+      active: () => this.queuedEdits.has(token),
+      release: () => { this.queuedEdits.delete(token) },
+    }
+  }
+
+  private answerAll(refused: string) {
+    this.queuedEdits.clear()
+    const waiting = [...this.hearing.values()]
+    this.hearing.clear()
+    for (const { hear } of waiting) hear(refused)
+  }
+
+  private tellHearer(key: string, refused: string | null) {
+    const listener = this.hearing.get(key)
+    this.hearing.delete(key)
+    listener?.hear(refused)
+    this.hearNext?.early.set(key, refused)
+  }
+
   private settleOutcome(request: CommandRequest, outcome: CommitOutcome, recovered = false) {
     const sentHere = this.sentKeys.delete(request.idempotencyKey)
     const mine = request.actor.id === this.actor.id && (sentHere || request.clientSessionId === this.client?.clientSessionId)
@@ -3070,11 +3323,17 @@ export class ModelSession {
         outcome.error.code === 'locked' ||
         (outcome.error.code === 'invalid_value' && outcome.error.message.trim().length > 0)
       const message = notUnderstood || kernelWords ? outcome.error.message : operatorMessage(outcome.error.code)
-      this.events.onActivity(recovered ? `Your change wasn’t saved to ${copyName}.` : notUnderstood ? message : `Your change wasn't saved. ${message}`)
-      this.events.onRefused?.(message)
+      // One that isn't known as sent yet is the one being sent now.
+      const hearer = this.hearing.get(request.idempotencyKey) ?? (sentHere ? undefined : this.hearNext?.hearer)
+      if (!hearer?.tells) {
+        this.events.onActivity(recovered ? `Your change wasn’t saved to ${copyName}.` : notUnderstood ? message : `Your change wasn't saved. ${message}`)
+        this.events.onRefused?.(message)
+      }
       this.emitUndoState()
+      this.tellHearer(request.idempotencyKey, message)
       return
     }
+    this.tellHearer(request.idempotencyKey, null)
     if (!mine) return
     if (recovered) this.events.onActivity(`Saved to ${copyName} at revision ${outcome.revision}.`)
     // A shortcut must never re-enable unattended work. Change the rule explicitly on Main.
@@ -3120,6 +3379,7 @@ export class ModelSession {
 
   /** Undo the person's latest saved change; the model refuses (and says why) if someone has changed it since. */
   undo(): string | null {
+    if (this.queuedEdits.size || this.hearNext || this.hearing.size) return STILL_SAVING
     if (this.newestUndo()?.kind === 'document') {
       const res = this.undoDocumentEdit()
       this.emitUndoState()
@@ -3134,6 +3394,7 @@ export class ModelSession {
   }
 
   redo(): string | null {
+    if (this.queuedEdits.size || this.hearNext || this.hearing.size) return STILL_SAVING
     if (this.newestRedo()?.kind === 'document') {
       const res = this.redoDocumentEdit()
       this.emitUndoState()
@@ -3339,13 +3600,27 @@ export class ModelSession {
     }
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
-      !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
-        ? nearestPlacementFace(this.view, target.levelId, target.raw, linkedCandidates)
+      !this.shiftHeld && !target.planeId && this.view && kernel.snapsToWall(spec.typeId, spec.definition)
+        ? placementFaceAt(this.view, target.levelId, target.raw, linkedCandidates, undefined, undefined, target.offsetMm)
         : null
+    if (typeof wallHit === 'string') {
+      this.viewer?.setGhost(null)
+      this.pendingPlacement = null
+      return wallHit
+    }
     const snapped = wallHit
       ? { point: wallHit.position, kind: 'reference' as const, label: wallHit.label }
       : snapPoint(target.raw, this.snapTargetsFor(target.levelId, []), target.reference, this.workFrame ?? undefined, linkedCandidates, this.effectiveSnapMm())
     const placementRot = wallHit?.rotationDeg ?? spec.rotationDeg
+    const hosted = wallHit
+      ? { host: wallHit.host, curbMm: 0 }
+      : !target.planeId && onSurface && hit
+        ? hostForPlacement(hit, spec.heightMm, spec.definition.category, (id) => standsOnRow(this.view?.elements[id]) !== null, (ref) => this.referenceLabels.get(ref) ?? 'Linked model')
+        : null
+    // Snapping moves the point after the pick, and a pitched roof or a ramp is another height there.
+    const hostTop = this.view && hosted?.host.kind === 'slab' ? hostTopMm(this.view, hosted.host, snapped.point) : null
+    const levelMm = this.levelElevation(target.levelId)
+    const offsetMm = hosted && hostTop !== null && levelMm !== null ? hostTop + hosted.curbMm - levelMm : target.offsetMm
     const type: PartTypeElement = { id: kernel.asElementId(spec.typeId), kind: 'part_type', version: 0, authoredRev: {}, definition: spec.definition }
     const part: PartInstance = {
       id: kernel.asElementId('placement-preview'),
@@ -3355,19 +3630,14 @@ export class ModelSession {
       typeId: type.id,
       levelId: kernel.asElementId(target.levelId),
       position: snapped.point,
-      offsetMm: target.offsetMm,
+      offsetMm,
       rotationDeg: placementRot,
       mark: '',
       values: {},
       ...(wallHit ? { host: wallHit.host } : {}),
     }
     this.ghostFor(part, type, this.levelElevation(target.levelId) ?? elevation)
-    const hosted = wallHit
-      ? { host: wallHit.host, curbMm: 0 }
-      : !target.planeId && onSurface && hit
-        ? hostForPlacement(hit, spec.heightMm, spec.definition.category, (id) => this.view?.elements[id]?.kind === 'slab', (ref) => this.referenceLabels.get(ref) ?? 'Linked model')
-        : null
-    this.pendingPlacement = { position: snapped.point, levelId: target.levelId, offsetMm: target.offsetMm, rotationDeg: placementRot, hosted, ...(target.planeId ? { planeId: target.planeId } : {}) }
+    this.pendingPlacement = { position: snapped.point, levelId: target.levelId, offsetMm, rotationDeg: placementRot, hosted, ...(target.planeId ? { planeId: target.planeId } : {}) }
     return `${wallHit ? `${target.where}, flush on wall face` : target.where}${!wallHit && hosted ? `, standing on ${this.hostLabel(hosted.host)}` : ''} (${snapHint(snapped).toLowerCase()}). Click to place, R or Space to rotate, L to lock the work plane, Esc to stop.`
   }
 
@@ -3389,7 +3659,7 @@ export class ModelSession {
   }
 
   private hostLabel(host: PartHost): string {
-    if (host.kind === 'slab') return 'the slab'
+    if (host.kind === 'slab') return `the ${standsOnWord(this.view?.elements[host.elementId])}`
     if (host.kind === 'linked') return host.name
     if (host.kind === 'linked_wall_face') return host.globalId
     return this.view ? hostName(this.view, host) : host.elementId
@@ -4313,15 +4583,17 @@ export class ModelSession {
     const view = this.view
     const kernel = this.kernel
     if (!r || !view || !kernel) return { mustLeaveAlongIncoming: false }
-    if (r.points.length >= 2) {
-      const a = r.points[r.points.length - 2]!
-      const b = r.points[r.points.length - 1]!
+    const last = r.points.at(-1)
+    const beforeLast = r.points.at(-2)
+    if (last && beforeLast) {
+      const a = beforeLast
+      const b = last
       if (Math.hypot(b.x - a.x, b.y - a.y) > 1) return { incomingDir: { x: b.x - a.x, y: b.y - a.y }, mustLeaveAlongIncoming: false }
       return { mustLeaveAlongIncoming: false }
     }
-    if (r.points.length === 1 && r.from) {
+    if (last && r.from) {
       const a = r.from.point
-      const b = r.points[0]!
+      const b = last
       if (Math.hypot(b.x - a.x, b.y - a.y) > 1) return { incomingDir: { x: b.x - a.x, y: b.y - a.y }, mustLeaveAlongIncoming: false }
       return { mustLeaveAlongIncoming: false }
     }
@@ -4415,7 +4687,7 @@ export class ModelSession {
   /** The final point a free click lands on: an axis from the previous point (X, Y, 45°, or Z up and down), else the grid, the parts or the architect's model. */
   private routePoint(clientX: number, clientY: number, spec: RouteSpec): (Vec2 & { elevationMm?: number }) | null {
     const pts = this.routePoints(clientX, clientY, spec)
-    return pts && pts.length > 0 ? pts[pts.length - 1]! : null
+    return pts?.at(-1) ?? null
   }
 
   private supportsTurnAtStart(): boolean {
@@ -4765,7 +5037,7 @@ export class ModelSession {
       return `${solved.res.error.message}.${joinedErr ? ` Connecting the two ends another way didn't fit either: ${joinedErr}.` : ''}`
     }
     const { res, worked, auto } = solved
-    const lastPt = points && points.length > 0 ? points[points.length - 1]! : null
+    const lastPt = points?.at(-1) ?? null
     this.preview = res.model
     this.previewChangedIds = res.changedIds
     if (!this.is2dDrawingActive) {
@@ -5194,7 +5466,7 @@ export class ModelSession {
     if (!prev || !pointer) return 'Draw towards the obstacle first, so the leg it is in the way of is known.'
     const ahead = this.routePoint(pointer.x, pointer.y, spec)
     if (!ahead || ahead.elevationMm !== undefined) return 'Offsets go around obstacles on a level leg; this leg is going up or down.'
-    let pick: Pick | null
+    let pick: ViewerPick | null
     let box: Awaited<ReturnType<typeof viewer.pickBoxMm>> = null
     try {
       pick = await viewer.pick(clientX, clientY)
@@ -5481,14 +5753,40 @@ export class ModelSession {
     return this.submitCommand({ type: 'save_part_types', label: `Save ${kernel.partGroupName(definition)}`, types }, `Save ${kernel.partGroupName(definition)}`)
   }
 
-  submitCommand(command: Command, undoLabel?: string): string | null {
+  /**
+   * `submitCommand` for something that must not be lost: answers once the
+   * model server has, null when it is saved, else why it was refused.
+   * `tells`: the caller shows that reason, so it isn't shown here as well.
+   */
+  submitAndHear(command: Command, undoLabel?: string, { tells = false }: { readonly tells?: boolean } = {}): Promise<string | null> {
+    return new Promise((hear) => {
+      const refused = this.submitListening(command, undoLabel, hear, tells)
+      if (refused !== null) hear(refused)
+    })
+  }
+
+  /** Callers with their own status display report the outcome themselves. */
+  submitCommand(command: Command, undoLabel?: string, settled?: Settled): string | null {
+    return this.submitListening(command, undoLabel, settled, true)
+  }
+
+  private submitListening(command: Command, undoLabel: string | undefined, hear: Settled | undefined, tells: boolean): string | null {
     const kernel = this.kernel
     const client = this.client
     if (!client || !kernel) return "Live editing isn't connected, so changes can't be saved."
     const before = client.view()
     const predicted = before ? this.decideLikeServer(kernel, before, command) : null
-    const res = this.sendToClient(client, command, predicted?.ok ? touchedIds(predicted.changedIds, predicted) : null)
+    const previous = this.hearNext
+    this.hearNext = hear ? { hearer: { hear, tells }, early: new Map() } : null
+    let res: ReturnType<SyncClient['submit']>
+    try {
+      res = this.sendToClient(client, command, predicted?.ok ? touchedIds(predicted.changedIds, predicted) : null)
+    } finally {
+      this.hearNext = previous
+    }
     if (!res.ok) return res.error.message
+    // A change of type that left values out says which, as the agent hears.
+    if (command.type === 'set_part_type' && predicted?.ok && predicted.summary && predicted.summary.length > 1) this.events.onActivity(`${predicted.summary.join('. ')}.`)
     if (before && predicted?.ok && isDocumentCommand(kernel, command) && command.type !== 'restore_document_elements') {
       const entry: DocumentUndo = { label: undoLabel ?? 'last change', seq: ++this.undoSeq, before: {}, after: {} }
       for (const id of predicted.changedIds) {
@@ -5627,6 +5925,9 @@ export class ModelSession {
     this.container.classList.remove(CLICK_TAKEN_CLASS)
     this.closeLine()
     this.viewer?.dispose()
+    this.walkPeople?.dispose()
+    this.meshFilesOpen?.close()
+    this.meshFilesOpen = null
   }
 }
 

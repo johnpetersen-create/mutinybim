@@ -1,0 +1,24 @@
+{
+  "name": "@permitzip/bim-pack-rail",
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-pack-rail"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "description": "MutinyBIM Railway & Electrification pack (namespace rail): canted track corridors, sleepers, ballast, turnouts, OLE masts & staggered catenary wires, ETCS signaling/balises, kinematic clearance envelope clash checks, cant deficiency lint, QTO schedules, and IFC 4.3 IfcRailway round-trip. Built strictly on the add-on contract.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-pack": "*",
+    "@permitzip/bim-units": "*",
+    "zod": "^4.0.0"
+  }
+}

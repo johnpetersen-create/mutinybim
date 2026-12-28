@@ -92,6 +92,8 @@ export function attachRunFace(model: ModelState, cmd: AttachRunFaceCommand): Exe
       refuse("unsupported_geometry", "Align the opening width along the run on a side, or across the run on top or bottom.", [part.id]);
     }
   }
+  const linked = withLink(part, cmd.connectorId, { elementId: fittingId, port: RUN_FACE_PORT });
+  if (!linked) refuse("profile_incompatible", "Choose a connector on this system.", [part.id]);
   const working = draftElements(model.elements);
   working[segment.id] = { ...segment, branches: [...segment.branches, fittingId] };
   working[fittingId] = {
@@ -100,6 +102,6 @@ export function attachRunFace(model: ModelState, cmd: AttachRunFaceCommand): Exe
     fittingType: TAP_FITTING, position: at.onAxis, host: at.host, label: "Face connection",
     ports: [{ id: RUN_FACE_PORT, position: at.branch, direction: at.outward, size, link: { elementId: part.id, port: cmd.connectorId } }],
   };
-  working[part.id] = withLink(part, cmd.connectorId, { elementId: fittingId, port: RUN_FACE_PORT })!;
+  working[part.id] = linked;
   return finish(reader, working, [segment.id, fittingId, part.id], [], () => []);
 }

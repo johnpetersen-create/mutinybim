@@ -143,5 +143,5 @@ export function evaluateExitWidth(spec: ExitWidthSpec): ExitWidthReport {
       : rows.some((r) => r.status === "unknown") ? "unknown" : "met";
     return { name, occupants, rows, status };
   });
-  return { source: criteria.source.trim(), scenarios: results, review: "Needs licensed review. Confirm criteria and field measurements before relying on these results." };
+  return { source: criteria.source.trim(), scenarios: results, review: "Confirm criteria and field measurements before relying on these results." };
 }

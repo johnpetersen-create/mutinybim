@@ -1,5 +1,6 @@
 import type { ModelState, PartTypeDefinition, ViewType } from '@permitzip/bim-kernel'
 import { defaultHeightMm, type DrawingPlacementSpec } from './placement'
+import { isDrawingOnlyView } from './views-sheets/types'
 import { placeSurfaceFor, type PlaceSurface } from './planned/place-surface'
 
 /**
@@ -37,7 +38,7 @@ export function placeSurfaceNow(s: OpenSurfaceState): PlaceSurfaceNow {
   }
   if (s.openKind === 'model' || !s.view) return { ...placeSurfaceFor({ kind: 'live', label: s.modelMode === 'plan' ? 'the plan' : 'the 3D model' }), on: 'live' }
   const { name, viewType } = s.view
-  if (viewType === 'schedule' || viewType === 'detail' || (viewType === 'three_d' && s.showDrawing)) return { ...placeSurfaceFor({ kind: 'other', label: name }), on: null }
+  if (viewType === 'schedule' || isDrawingOnlyView(s.view) || (viewType === 'three_d' && s.showDrawing)) return { ...placeSurfaceFor({ kind: 'other', label: name }), on: null }
   if (s.showDrawing) return { canPlace: true, label: name, reason: null, on: 'drawing' }
   return { ...placeSurfaceFor({ kind: 'live', label: name }), on: 'live' }
 }

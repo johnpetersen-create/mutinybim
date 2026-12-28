@@ -61,8 +61,9 @@ export const OCCUPANT_DENSITY_SOURCE_POINT = defineExtensionPoint<OccupantDensit
 
 /**
  * `table`: nobody typed a count, so the table's stands. `equal`, `above`,
- * `below`: the typed count beside the table's. `unknown`: there is no table
- * count to compare with; `unknownReason` says why.
+ * `below`: the typed count beside the table's. A typed 0 is `equal` in a room
+ * whose use the table gives no density: both count nobody. `unknown`: there is
+ * no table count to compare with; `unknownReason` says why.
  */
 export type OccupancyRelation = "table" | "above" | "equal" | "below" | "unknown";
 
@@ -89,7 +90,7 @@ export interface SpaceOccupancy {
   readonly designPeople: number | null;
   readonly typed: boolean;
   readonly relation: OccupancyRelation;
-  /** Set only when `relation` is `unknown`. */
+  /** Why there is no table count. Null when there is one. */
   readonly unknownReason: string | null;
   readonly basis: OccupantsBasis | null;
   /** The reason given for a typed count; null when none is recorded. */
@@ -135,10 +136,12 @@ function densityOf(space: Space): OccupancyDensity | null {
 }
 
 /** Why there is no table count, in words. */
-function noTableCount(space: Space, areaM2: number | null): string {
+function noTableCount(space: Space, areaM2: number | null, row: OccupantDensityRow | null | undefined): string {
   const pinned = pinnedUse(space);
   if (!space.use) return "No use is set, so there is no table density to compare with.";
-  if (pinned?.occupantsPerM2 === undefined) return `The table gives no occupant density for "${pinned?.name ?? space.use.name ?? space.use.useId}", so there is no table count to compare with.`;
+  if (!pinned) return `The use "${space.use.name ?? space.use.useId}" has no pinned occupant-density record. Set the use again to check the table count.`;
+  if (pinned.occupantsPerM2 === undefined && !row) return `The use "${pinned.name}" has no table row on file here, so its occupant density is unknown.`;
+  if (pinned.occupantsPerM2 === undefined) return `The table gives no occupant density for "${pinned.name}", so there is no table count to compare with.`;
   if (areaM2 === null) return "The space isn't drawn yet, so its table count can't be worked out.";
   return "Its table count can't be worked out.";
 }
@@ -181,8 +184,12 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
   const { areaM2, occupants: designPeople } = spaceBasis(elements, space);
   const tablePeople = tableOccupants(space, areaM2);
   const typed = space.occupants !== undefined;
+  const pinned = pinnedUse(space);
+  const library = densitySources().filter((s) => s.libraryId === space.use?.libraryId).at(-1);
+  // Only a known row can confirm that the table gives this use no density.
+  const row = pinned && pinned.occupantsPerM2 === undefined ? library?.row(pinned.useId) : undefined;
   const relation: OccupancyRelation =
-    tablePeople === null || designPeople === null ? "unknown" : !typed ? "table" : designPeople === tablePeople ? "equal" : designPeople > tablePeople ? "above" : "below";
+    typed && designPeople === 0 && row?.per1000Ft2 === null ? "equal" : tablePeople === null || designPeople === null ? "unknown" : !typed ? "table" : designPeople === tablePeople ? "equal" : designPeople > tablePeople ? "above" : "below";
   const basis = occupantsBasisOf(space);
   const below = relation === "below";
   const stated = basis?.approval?.status;
@@ -190,9 +197,9 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
   // A count below the table can't be marked as needing no approval, and an approval covers only the shortfall it was recorded for.
   const approval: OccupantsApprovalStatus = approvalLapse ? "required" : below ? (stated === undefined || stated === "not_required" ? "required" : stated) : stated ?? "not_required";
   const needsApproval = below && approval !== "approved";
-  const source = densitySources().filter((s) => s.libraryId === space.use?.libraryId).at(-1) ?? densitySources().at(-1);
+  const source = library ?? densitySources().at(-1);
   const approvalClause = below ? (source?.exception ?? null) : null;
-  const unknownReason = relation === "unknown" ? noTableCount(space, areaM2) : null;
+  const unknownReason = tablePeople === null ? noTableCount(space, areaM2, row) : null;
   const why = `${basisWords(basis)}${approval === "not_required" ? "" : ` ${approvalWords(approval, basis, approvalClause, approvalLapse, tablePeople)}`}`;
 
   let statement: string;
@@ -200,6 +207,8 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
     statement = typed && designPeople !== null ? `${people(designPeople)} entered. ${unknownReason ?? ""} ${why}` : `No count. ${unknownReason ?? ""}`;
   } else if (relation === "table") {
     statement = `${people(tablePeople ?? 0)} by the table.`;
+  } else if (tablePeople === null) {
+    statement = `0 people entered. The table gives no occupant density for "${space.use?.name ?? space.use?.useId ?? ""}", so it counts nobody either.${basis ? ` ${why}` : ""}`;
   } else if (relation === "equal") {
     statement = `${people(designPeople ?? 0)} entered, the same as the table.${basis ? ` ${why}` : ""}`;
   } else {
@@ -207,7 +216,6 @@ export function occupancyOf(elements: Elements, spaceId: string): SpaceOccupancy
     statement = `${people(designPeople ?? 0)} entered, ${gap.toLocaleString("en-US")} ${below ? "fewer" : "more"} than the table's ${(tablePeople ?? 0).toLocaleString("en-US")}. ${why}`;
   }
 
-  const pinned = pinnedUse(space);
   return {
     spaceId: space.id,
     label: spaceLabel(space),

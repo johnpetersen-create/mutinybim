@@ -8,13 +8,13 @@
  * clash check scoped to what the script touched reads every placed part of
  * an edited type, so `checks.clashes(ctx, { scope: "touched" })` finds PG-1's
  * beam in the cornice and nothing on PG-2. `bim_run_script` with
- * `clashes: { scope: "touched" }` reports the same, and applied, the save's
+ * `clashes: { scope: "touched", compare: true }` previews the changes. The save's
  * verification counts it as introduced; run it again with `lower_mm: -300`
  * and it counts it as resolved.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * with the Showcase model open ("run this script"), or
- * `npm run example -- type-edit-touches-instances`.
+ * `npm run example -- type-edit-touches-instances --showcase`.
  */
 import { checks, defineScript } from "@permitzip/bim-script";
 
@@ -46,8 +46,9 @@ export default defineScript({
     ctx.edit({ type: "save_part_types", label: move, types: [{ typeId: TYPE, definition: { ...type.definition, geometry } }] });
 
     // The type is all the script edited; the touched scope still reads PG-1 and PG-2.
-    const found = checks.clashes(ctx, { scope: "touched", types: ["hard"] });
-    ctx.report("G-911 | touched-scope clashes", found.map((f) => [...f.elementIds].sort()));
+    const report = checks.clashReport(ctx, { scope: "touched", types: ["hard"], compare: true });
+    ctx.report("G-911 | touched-scope clashes", report.findings?.map(f => [...f.elementIds].sort()) ?? []);
+    ctx.report("G-911 | clash changes", report.changes);
     ctx.label(move);
   },
 });

@@ -25,7 +25,8 @@ export function axisRectangle(outline: readonly Vec2[]): Box | undefined {
   const size = (box.maxX - box.minX) * (box.maxY - box.minY);
   if (!(size > 0) || !Number.isFinite(size)) return;
   const corners = outline.map(({ x, y }, i) => {
-    const next = outline[(i + 1) % outline.length]!;
+    const next = outline[(i + 1) % outline.length];
+    if (!next) throw new Error("An outline is missing a corner.");
     if ((x === next.x) === (y === next.y)) return -1;
     if ((x !== box.minX && x !== box.maxX) || (y !== box.minY && y !== box.maxY)) return -1;
     return (x === box.maxX ? 2 : 0) + (y === box.maxY ? 1 : 0);
@@ -53,18 +54,19 @@ export function measureFloorRectangles(floors: readonly SlabRectangle[], rooms: 
   const xs = [...new Set(rectangles.flatMap((r) => [r.minX, r.maxX]))].sort((a, b) => a - b);
   const unclaimed: FloorRoomCoverageRegion[] = [], overlap: FloorRoomCoverageRegion[] = [];
   let grossMm2 = 0, netMm2 = 0, slabOverlapMm2 = 0, unclaimedMm2 = 0, overlapMm2 = 0, coveredMm2 = 0, unclaimedCount = 0, overlapCount = 0;
-  for (let i = 1; i < xs.length; i++) {
-    const x0 = xs[i - 1]!, x1 = xs[i]!;
+  for (const [i, x1] of xs.entries()) {
+    const x0 = xs[i - 1];
+    if (x0 === undefined) continue;
     const events: StripEvent[] = rectangles.filter((r) => r.minX <= x0 && x1 <= r.maxX)
       .flatMap((rect) => [{ y: rect.minY, start: true, rect }, { y: rect.maxY, start: false, rect }]);
     events.sort((a, b) => a.y - b.y);
     const active = new Set<string>();
     const nets = new Map<string, number>();
     let outerCount = 0, solidCount = 0, at = 0;
-    while (at < events.length) {
-      const y0 = events[at]!.y;
-      while (events[at]?.y === y0) {
-        const { rect, start } = events[at++]!;
+    for (let lowest = events[at]; lowest; lowest = events[at]) {
+      const y0 = lowest.y;
+      for (let event = events[at]; event?.y === y0; event = events[++at]) {
+        const { rect, start } = event;
         if (rect.role === "room") {
           if (start) active.add(rect.id);
           else active.delete(rect.id);

@@ -13,7 +13,8 @@
   "type": "module",
   "description": "MutinyBIM coordination lint: a derived read over a model revision that says what an edit clashes with (ours and linked models), where equipment sits (outside the building, floating, buried), what is near it, and document checks. Pure TypeScript, no I/O; runs in the browser, on Vercel and on the model server. Never edits. Must not import any host app's code.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./rulesets": "./src/rulesets.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

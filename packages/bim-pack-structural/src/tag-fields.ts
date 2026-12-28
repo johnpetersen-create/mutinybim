@@ -1,7 +1,7 @@
 import type { BimElement, ElementId } from "@permitzip/bim-kernel";
 import type { FieldPathInfo, FieldResolverDef } from "@permitzip/bim-pack/runtime";
 import { elementTypeValue, readElementQuantityValue } from "@permitzip/bim-pack/runtime";
-import { sectionNameOf } from "./frame";
+import { beamLabelOf, sectionNameOf } from "./frame";
 
 /**
  * Structural fields a tag style can print (`{struct.section}`), as a row of
@@ -22,6 +22,7 @@ export function beamCamberInches(elements: Readonly<Record<string, BimElement>>,
 
 const PATHS: readonly FieldPathInfo[] = [
   { path: "struct.section", label: "Member section", on: "class", classes: ["struct.beam_steel", "struct.column_steel", "struct.beam_precast", "struct.column_precast"], example: "W14X22" },
+  { path: "struct.beam_label", label: "Steel beam's section, or any other beam's mark", on: "class", classes: ["struct.beam"], example: "W14X22" },
   { path: "struct.grade", label: "Steel grade as stored on the member", on: "class", classes: ["struct.beam_steel", "struct.column_steel"], example: "A992" },
   { path: "struct.camber", label: "Beam camber, inches (nothing when zero or unset)", on: "class", classes: ["struct.beam"], example: "3/4" },
   { path: "struct.reaction_start", label: "Reaction at the start end, kips", on: "class", classes: ["struct.beam_steel"], example: "15" },
@@ -67,6 +68,10 @@ function resolveStructuralTagField(elements: Readonly<Record<string, BimElement>
       if (!name) return null;
       // The section as stored (W14X22), the way a drawing legend writes it, not the catalogue's typographic label (W14×22).
       return { value: name, text: name };
+    }
+    case "struct.beam_label": {
+      const text = beamLabelOf(elements, el);
+      return text ? { value: text, text } : null;
     }
     case "struct.grade": {
       const text = textOf(elementTypeValue(elements, el, "struct.grade"));

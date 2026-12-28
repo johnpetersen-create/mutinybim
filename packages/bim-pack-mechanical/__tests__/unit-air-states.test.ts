@@ -34,8 +34,8 @@ const PACKS = PackSet.create([
 ]);
 
 /** 60 MBH total at 67 °F wet bulb and 95 °F outdoors, 45 MBH sensible at 80 °F: straight lines, checkable by hand. */
-const rows = (reheat = 0) =>
-  [1600, 2000, 2400].flatMap((airflowCfm) =>
+const rows = (reheat = 0, airflowsCfm: readonly number[] = [1600, 2000, 2400]) =>
+  airflowsCfm.flatMap((airflowCfm) =>
     [57, 62, 67, 72].flatMap((ewbF) =>
       [75, 80, 85].flatMap((edbF) =>
         [75, 95, 105].map((odbF) => {
@@ -49,8 +49,8 @@ const rows = (reheat = 0) =>
 
 const PATH: UnitAirPathSpec = { fan: "blow_through", economizer: true, relief: "barometric", filterMerv: 13, reheat: "hot_gas", heat: "electric", smokeDetectors: ["supply", "return"] };
 
-function unitType(path: UnitAirPathSpec = PATH): PartTypeDefinition {
-  const built = buildCoolingCapacityTables({ basis: "gross", source: "Synthetic table", stages: [{ airflowCfm: 2000, rows: rows(), hotGasReheat: { rows: rows(0.6) } }] });
+function unitType(path: UnitAirPathSpec = PATH, airflowCfm = 2000, reheatRows = rows(0.6)): PartTypeDefinition {
+  const built = buildCoolingCapacityTables({ basis: "gross", source: "Synthetic table", stages: [{ airflowCfm, rows: rows(), hotGasReheat: { rows: reheatRows } }] });
   expect(built.issues).toEqual([]);
   const duct = (id: string, systemKind: "supply_air" | "return_air", flowDirection: "in" | "out", x: number): PartTypeDefinition["connectors"][number] => ({ id, label: id, domain: "duct", systemKind, position: [x, 0, 0], direction: [0, 0, -1], shape: "rect", width: 500, height: 350, flowDirection });
   return {
@@ -63,7 +63,7 @@ function unitType(path: UnitAirPathSpec = PATH): PartTypeDefinition {
     symbol: [],
     connectors: [duct("sa", "supply_air", "out", -600), duct("ra", "return_air", "in", 600)],
     typeParams: [{ name: COOLING_TABLE_SOURCE_PARAM, label: "Source", kind: "text" }, { name: coolingStageAirflowParam(1), label: "Airflow", kind: "number", unit: "cfm" }],
-    typeValues: { [COOLING_TABLE_SOURCE_PARAM]: "Synthetic table", [coolingStageAirflowParam(1)]: 2000 },
+    typeValues: { [COOLING_TABLE_SOURCE_PARAM]: "Synthetic table", [coolingStageAirflowParam(1)]: airflowCfm },
     instanceParams: [...SELECTION_BASIS_PARAM_DEFS, { name: DEHUMIDIFICATION_SETPOINT_PARAM, label: "Setpoint", kind: "number", unit: "%" }],
     curves: built.curves,
     ...unitAirPath(path),
@@ -153,6 +153,63 @@ describe("air states on the schematic", () => {
     // 400 cfm is 189 L/s; 95 °F / 75 °F at sea level holds 14.1 g/kg (ASHRAE psychrometric chart).
     expect(states.rows[0]!.cells.slice(1, 5)).toEqual(["189", "35.0", "23.9", "14.1"]);
     expect(states.airflow).toEqual({ outdoor: "189 L/S", return: "755 L/S", supply: "944 L/S" });
+  });
+
+  it("prints how far a stage runs outside its table, whether its checks pass or fail, in the drawing's units", () => {
+    const at = (values: PartInstance["values"], units: "imperial" | "metric" = "imperial"): string[] => {
+      const { elements, part, def } = elementsWith(values, unitType(PATH, 2440));
+      return [...unitAirStates(elements, part, def, units)!.notes];
+    };
+    const DRY = { ...LOAD, design_room_latent_btuh: 1_000 };
+    const ok = at(DRY);
+    expect(ok[0]).toMatch(/^Selection: NOT VERIFIED/);
+    // Once for each table: normal cooling's and hot gas reheat's.
+    for (const table of ["Cooling stage 1: it runs", "Cooling stage 1, hot gas reheat: it runs"]) expect(ok.filter((n) => n.includes(table))).toHaveLength(1);
+    expect(ok[1]).toMatch(/^Total cooling is not verified: Cooling stage 1: it runs at 2,440 cfm, 1\.7% over .* held at the table's 2,400 cfm\. That isn't published for its airflow, so it isn't verified\./);
+    expect(ok[2]).toBe("Sensible cooling is not verified, for the same reason.");
+    const short = at({ ...LOAD, design_room_sensible_btuh: 80_000 });
+    expect(short[0]).toMatch(/^Selection: FAIL/);
+    expect(short.filter((n) => n.startsWith("Cooling stage 1: it runs at 2,440 cfm, 1.7% over"))).toHaveLength(1);
+    expect(at(DRY, "metric")[1]).toContain("it runs at 1,152 L/s, 1.7% over");
+  });
+
+  it("prints a fractional airflow whole, in the drawing's units", () => {
+    const { elements, part, def } = elementsWith({ ...LOAD, design_room_latent_btuh: 1_000 }, unitType(PATH, 2440.5));
+    const said = (units: "imperial" | "metric") => {
+      const states = unitAirStates(elements, part, def, units)!;
+      return [/runs at (.*?), 1\.7% over .* held at the table's (.*?)\. /.exec(states.notes[1]!)?.slice(1), states.rows.find((r) => r.point === "supply")!.cells[1]];
+    };
+    expect(said("imperial")).toEqual([["2,440.5 cfm", "2,400 cfm"], "2,441"]);
+    // 2,440.5 cfm x 0.4719474 = 1,151.8 L/s, and 2,400 cfm is 1,132.7 L/s.
+    expect(said("metric")).toEqual([["1,152 L/s", "1,133 L/s"], "1,152"]);
+  });
+
+  it("says in the drawing's units which condition is outside the table, and what a short check is short by", () => {
+    const hot = elementsWith({ ...LOAD, design_outdoor_db_f: 110 });
+    const notes = (units: "imperial" | "metric") => unitAirStates(hot.elements, hot.part, hot.def, units)!.notes.join(" ");
+    expect(notes("imperial")).toContain("outdoor temperature 110 °F is outside the published 75 to 105 °F");
+    // 110 °F, 75 °F and 105 °F.
+    expect(notes("metric")).toContain("outdoor temperature 43.3 °C is outside the published 23.9 to 40.6 °C");
+    expect(notes("metric")).not.toMatch(/cfm|Btu|°F/);
+  });
+
+  it.each(["imperial", "metric"] as const)("prints once that a reheat mode's own table is held, though its check falls short: %s", (units) => {
+    // Normal cooling is published at the unit's 2,000 cfm. Hot gas reheat is published at 1,960 cfm alone, 2.0% under it.
+    const type = unitType(PATH, 2000, rows(0.6, [1960]));
+    const notes = (latent: number): readonly string[] => {
+      const { elements, part, def } = elementsWith({ ...LOAD, design_room_sensible_btuh: 12_000, design_room_latent_btuh: latent, [DEHUMIDIFICATION_SETPOINT_PARAM]: 55 }, type);
+      const states = unitAirStates(elements, part, def, units)!;
+      expect(states.rows.filter((r) => r.point === "mode").map((r) => r.cells[0])).toContain("Leaving, hot gas reheat");
+      return states.notes;
+    };
+    const [runs, held] = units === "metric" ? ["944 L/s", "925 L/s"] : ["2,000 cfm", "1,960 cfm"];
+    const short = notes(9_000);
+    expect(short[0]).toMatch(/^Selection: FAIL/);
+    // Short on moisture, holding the setpoint, and with normal cooling enough.
+    for (const said of [short, notes(6_000), notes(500)]) {
+      const about = said.join(" ").match(/Cooling stage 1, hot gas reheat: it runs at [^.]*?, 2\.0% over the highest airflow in its table\. Its capacity is held at the table's [^.]*\./g) ?? [];
+      expect(about).toEqual([`Cooling stage 1, hot gas reheat: it runs at ${runs}, 2.0% over the highest airflow in its table. Its capacity is held at the table's ${held}.`]);
+    }
   });
 
   it("says what is missing instead of assuming it, and draws no states for a unit that keeps none", () => {

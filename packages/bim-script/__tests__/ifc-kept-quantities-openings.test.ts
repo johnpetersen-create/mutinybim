@@ -3,7 +3,7 @@
  *
  * An imported wall's kept net quantities stop describing it once an opening is cut in it, and both readers say so
  * from the same check (`keptSetsCurrent`): `ifc.keptSets` reports them out of date, and the IFC writer leaves them
- * out with a warning. A solid 4 × 3 × 0.2 m wall with NetSideArea 12 m² and NetVolume 2.4 m³ gets a 1 × 2 m opening;
+ * out with a warning and writes the takeoff's in their place. A solid 4 × 3 × 0.2 m wall with NetSideArea 12 m² and NetVolume 2.4 m³ gets a 1 × 2 m opening;
  * then a resize; then undoing the opening brings them back as current. A second imported wall nobody touches is the
  * control. Synthetic STEP only.
  */
@@ -63,12 +63,14 @@ async function kitRead(model: ModelState, wallId: string): Promise<{ kept: IfcKe
   return out;
 }
 
-/** The writer's view: whether each wall's quantity set is in the file, and the warnings. */
+/** The writer's view: how many walls have a quantity set in the file, their net quantities (smallest first), and the warnings. */
 function written(model: ModelState) {
   const exported = exportIfc({ model, project: PROJECT, timeStamp: STAMP });
+  const numbers = (name: string) => [...exported.text.matchAll(new RegExp(`'${name}',\\$,\\$,([0-9.]+),`, "g"))].map((m) => Number(Number(m[1]).toFixed(6))).sort((a, b) => a - b);
   return {
     qtoSets: exported.text.match(/'Qto_WallBaseQuantities'/g)?.length ?? 0,
-    netArea: (exported.text.match(/'NetSideArea',\$,\$,12\./g) ?? []).length,
+    netAreas: numbers("NetSideArea"),
+    netVolumes: numbers("NetVolume"),
     warnings: exported.report.warnings.join("\n"),
   };
 }
@@ -99,11 +101,11 @@ describe("an opening cut into an imported wall: its kept net quantities, read by
       expect(read.kept.quantitiesCurrent).toBe(true);
       expect(read.area).toMatchObject({ kind: "quantity", value: 12 });
     }
-    expect(written(log.head)).toMatchObject({ qtoSets: 2, netArea: 2 });
+    expect(written(log.head)).toMatchObject({ qtoSets: 2, netAreas: [12, 12], netVolumes: [2.4, 2.4] });
     expect(written(log.head).warnings).not.toMatch(/kept from imported files left out/);
   });
 
-  it("a 1 × 2 m opening withholds the cut wall's stale net quantities, with a warning; the control wall's stay; undo brings them back", async () => {
+  it("a 1 × 2 m opening replaces the cut wall's stale net quantities with the takeoff's, with a warning; the control wall's stay; undo brings them back", async () => {
     const { log, cut, control } = landed();
     const opening = log.ok({ type: "create_hosted", elementId: "cut-opening", kind: "opening", openingType: "window", hostId: cut, s: 2000, side: 1, size: { widthMm: 1000, heightMm: 2000 }, values: { "opening.sill_mm": 500 } });
 
@@ -113,22 +115,24 @@ describe("an opening cut into an imported wall: its kept net quantities, read by
     expect(cutRead.area).toMatchObject({ kind: "quantity", value: 12 });
     expect((await kitRead(log.head, control)).kept.quantitiesCurrent).toBe(true);
     const afterCut = written(log.head);
-    expect(afterCut).toMatchObject({ qtoSets: 1, netArea: 1 });
+    // The cut wall's are the takeoff's now: 4 × 3 m less the 1 × 2 m opening, 0.2 m thick.
+    expect(afterCut).toMatchObject({ qtoSets: 2, netAreas: [10, 12], netVolumes: [2, 2.4] });
     expect(afterCut.warnings).toMatch(/1 quantity set kept from imported files left out/);
 
     log.ok({ type: "undo", revision: opening.revision });
     expect((await kitRead(log.head, cut)).kept.quantitiesCurrent).toBe(true);
-    expect(written(log.head)).toMatchObject({ qtoSets: 2, netArea: 2 });
+    expect(written(log.head)).toMatchObject({ qtoSets: 2, netAreas: [12, 12], netVolumes: [2.4, 2.4] });
     expect(written(log.head).warnings).not.toMatch(/kept from imported files left out/);
   });
 
-  it("a resize withholds them too; the control wall's stay", async () => {
+  it("a resize replaces them too; the control wall's stay", async () => {
     const { log, cut, control } = landed();
     log.ok({ type: "set_element_thickness", elementIds: [cut], thicknessMm: 300 });
     expect((await kitRead(log.head, cut)).kept.quantitiesCurrent).toBe(false);
     expect((await kitRead(log.head, control)).kept.quantitiesCurrent).toBe(true);
     const after = written(log.head);
-    expect(after).toMatchObject({ qtoSets: 1, netArea: 1 });
+    // Its face is the same; its volume is the takeoff's at 0.3 m.
+    expect(after).toMatchObject({ qtoSets: 2, netAreas: [12, 12], netVolumes: [2.4, 3.6] });
     expect(after.warnings).toMatch(/1 quantity set kept from imported files left out/);
   });
 });

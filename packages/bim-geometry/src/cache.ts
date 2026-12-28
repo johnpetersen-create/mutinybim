@@ -1,4 +1,4 @@
-import type { ConvexPieces, SolidEngine, SolidProgram, TriangleMesh } from "./program";
+import type { ConvexPieceOptions, ConvexPieces, SolidEngine, SolidProgram, TriangleMesh } from "./program";
 
 /**
  * Meshes by content key. A thousand placed parts of one size ask for the same
@@ -25,11 +25,11 @@ export class MeshCache {
     });
   }
 
-  /** The convex pieces for `key`, building them from `program()` only when they aren't cached. */
-  pieces(key: string, program: () => SolidProgram): ConvexPieces {
+  /** The convex pieces for `key`, building them from `program()` only when they aren't cached. Different options need a different key. */
+  pieces(key: string, program: () => SolidProgram, options?: ConvexPieceOptions): ConvexPieces {
     return this.lru(this.pieceEntries, key, () => {
       this.pieceCount++;
-      return this.engine.convexPieces(program());
+      return this.engine.convexPieces(program(), options);
     });
   }
 

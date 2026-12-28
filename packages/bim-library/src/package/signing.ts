@@ -1,4 +1,4 @@
-import { canonicalBytes, payloadDigest, readSignatureEnvelope, writeSignatureEnvelope, type SignatureEnvelope } from "@permitzip/bim-kernel";
+import { canonicalBytes, isForbiddenSignatureAlgorithm, payloadDigest, readSignatureEnvelope, writeSignatureEnvelope, type ContentDigestAlgorithm, type SignatureEnvelope } from "@permitzip/bim-kernel";
 import { PackageFormatError, fileHash, fileText, type PackageFiles } from "./files";
 import { PACKAGE_MANIFEST_PATH, PACKAGE_SIGNATURES_DIR, packageManifestSchema, type PackageManifestInput } from "./manifest";
 
@@ -54,11 +54,22 @@ export function readSignatures(files: PackageFiles): ReadSignature[] {
   });
 }
 
+/** Why a package signature with `alg` is refused, in words. */
+export function forbiddenAlgorithmWords(alg: string): string {
+  return `"${alg}" signatures aren't accepted on packages: neither CNSA 2.0 nor CNSA 1.0 approves it. Sign with ml-dsa-87 (mutiny pack sign).`;
+}
+
+/** One problem per signature whose algorithm is forbidden for new packages (Ed25519, P-256, RSA-2048 and the like). */
+export function forbiddenSignatureProblems(files: PackageFiles): string[] {
+  return readSignatures(files).flatMap((s) => (s.ok && isForbiddenSignatureAlgorithm(s.envelope.alg) ? [`${s.path}: ${forbiddenAlgorithmWords(s.envelope.alg)}`] : []));
+}
+
 /** The files with one more signature (`signatures/<n>.json`, the next number). The envelope must be over this package's payload. */
 export function withPackageSignature(files: PackageFiles, envelope: SignatureEnvelope): Map<string, Uint8Array> {
   const manifest = readManifestJson(files);
   if (!manifest.ok) throw new PackageFormatError(manifest.reason);
   if (envelope.payloadDigest !== packageDigest(manifest.json)) throw new PackageFormatError("This signature is over something other than this package's manifest.");
+  if (isForbiddenSignatureAlgorithm(envelope.alg)) throw new PackageFormatError(forbiddenAlgorithmWords(envelope.alg));
   const out = new Map(files);
   out.set(`${PACKAGE_SIGNATURES_DIR}${signaturePaths(files).length + 1}.json`, new TextEncoder().encode(`${JSON.stringify(writeSignatureEnvelope(envelope), null, 2)}\n`));
   return out;
@@ -68,12 +79,18 @@ export function withPackageSignature(files: PackageFiles, envelope: SignatureEnv
  * Writes `mutinybim.json` for these files: each content entry's hash is
  * computed from its file (the `pack` step). Strict: the manifest must parse.
  * Any old signatures are dropped, since they no longer cover the new manifest.
+ * `hash` picks the content hash: `sha256` by default, which every reader
+ * accepts; `mutiny pack build` passes `sha512`.
  */
-export function assemblePackage(manifest: Omit<PackageManifestInput, "contents"> & { readonly contents: readonly { readonly type: string; readonly id: string; readonly path: string }[] }, files: PackageFiles): Map<string, Uint8Array> {
+export function assemblePackage(
+  manifest: Omit<PackageManifestInput, "contents"> & { readonly contents: readonly { readonly type: string; readonly id: string; readonly path: string }[] },
+  files: PackageFiles,
+  options: { readonly hash?: ContentDigestAlgorithm } = {},
+): Map<string, Uint8Array> {
   const contents = manifest.contents.map((c) => {
     const bytes = files.get(c.path);
     if (!bytes) throw new PackageFormatError(`The manifest lists ${c.path}, which isn't in the package.`);
-    return { ...c, hash: fileHash(bytes) };
+    return { ...c, hash: fileHash(bytes, options.hash ?? "sha256") };
   });
   const full = { ...manifest, contents };
   const parsed = packageManifestSchema.safeParse(full);

@@ -138,6 +138,34 @@ describe("ScheduleGrid grouped (itemize: false) and typeParams editing", () => {
     ]);
   });
 
+  it("carries the displayed plan through confirmation when one item is locked", async () => {
+    const connection = createMockScheduleConnection({ actor: ACTOR, schedules: [groupedAirSchedule()] });
+    const open = connection.open.bind(connection);
+    const save = jest.fn();
+    connection.open = (target, listener) => ({
+      ...open(target, listener),
+      preview: async () => ({
+        previewKey: "two-unlocked",
+        typeScope: [],
+        groupedRows: [{ columnHeading: "Zone", rowKey: "grouped:24x24 Plaque", itemCount: 2, lockedCount: 1, message: "Changes 2 of 3 items. 1 is locked." }],
+        refusals: [],
+      }),
+      edit: async (batch) => {
+        save(batch);
+        return { ok: true, revision: 2, refusals: [] };
+      },
+    });
+    render(<ScheduleGrid connection={connection} target={{ viewId: "sched-air-grouped" }} title="Air Device Schedule (By Type)" />);
+    const grid = await ready();
+    moveTo(grid, 0, 3);
+    typeInto(grid, "West Wing");
+    const dialog = await screen.findByRole("alertdialog", { name: "Apply these changes?" });
+    expect(dialog).toHaveTextContent("Changes 2 of 3 items. 1 is locked.");
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ previewKey: "two-unlocked" })));
+  });
+
   it("prompts grouped-row confirmation when editing a <varies> instance column, updates all items, and restores <varies> on undo", async () => {
     const { connection } = setup();
     const grid = await ready();

@@ -15,6 +15,8 @@ import {
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
+import { chartAxis, clock, dayNames, hourKey, SUMMARY_KEY, unique } from "./saved-days";
+import { roomCapacitanceNotes } from "./epjson/room-capacitance";
 import type { ThermalSolveResult } from "./solver/types";
 import type { VentilationResult, VentilationRoomResult, VentilationUnitResult } from "./solver/ventilation-readback";
 import { thermalResultWatch } from "./unit-air-record";
@@ -22,28 +24,6 @@ import { thermalResultWatch } from "./unit-air-record";
 /** The saved CO2 and outdoor airflow of a unit, and of a room (`analysisResultOf`). */
 export const UNIT_VENTILATION_ANALYSIS = "thermal.unit_ventilation";
 export const ROOM_AIR_QUALITY_ANALYSIS = "thermal.room_air_quality";
-
-const SUMMARY_KEY = "day";
-const hourKey = (hour: number): string => `hour_${hour}`;
-
-/** "07/21 18:05" as 18.0833. */
-function clock(at: string): number {
-  const [, h = "0", m = "0"] = /(\d+):(\d+)$/.exec(at) ?? [];
-  return Math.round((Number(h) + Number(m) / 60) * 1e4) / 1e4;
-}
-
-/** EnergyPlus names a design day "ID - LABEL". The id alone names the mode. */
-function dayNames(days: readonly string[]): ReadonlyMap<string, string> {
-  const used = new Set<string>();
-  return new Map(days.map((day, i) => {
-    const id = (day.split(" - ")[0] ?? "").replace(/[^A-Za-z0-9_.-]+/g, "_").slice(0, 40);
-    const name = /^[A-Za-z]/.test(id) && !used.has(id) ? id : `day_${i + 1}`;
-    used.add(name);
-    return [day, name];
-  }));
-}
-
-const unique = (items: readonly string[]): readonly string[] => [...new Set(items)];
 
 function unitValues(u: VentilationUnitResult, mode: string): readonly AnalysisValue[] {
   const why = (u.reason ?? "Not reported.").slice(0, 400);
@@ -113,7 +93,7 @@ function runNotes(run: VentilationResult): readonly string[] {
  * The commands that save a run's CO2 and outdoor airflow, one record for each
  * unit and each room. Put them last in the batch, with the air states.
  */
-export function ventilationCommands(model: ModelState, result: Pick<ThermalSolveResult, "status" | "engineVersion" | "watchedElementIds" | "ventilation">, run: { readonly ranAt: string }): readonly Command[] {
+export function ventilationCommands(model: ModelState, result: Pick<ThermalSolveResult, "status" | "engineVersion" | "watchedElementIds" | "ventilation" | "roomCapacitance">, run: { readonly ranAt: string }): readonly Command[] {
   const found = result.status === "succeeded" ? result.ventilation : undefined;
   if (!found || found.rooms.length === 0) return [];
   const modes = dayNames(unique(found.rooms.map((r) => r.designDay)));
@@ -125,7 +105,7 @@ export function ventilationCommands(model: ModelState, result: Pick<ThermalSolve
     watchedIds: [...watch.watchedIds], watchedKinds: [...(watch.watchedKinds ?? [])], ranOnInputs,
     values: values.slice(0, ANALYSIS_RESULT_LIMITS.values), notes: unique(notes).map((n) => n.slice(0, 600)).slice(0, ANALYSIS_RESULT_LIMITS.notes),
   });
-  const shared = runNotes(found);
+  const shared = [...runNotes(found), ...(result.roomCapacitance ? roomCapacitanceNotes(result.roomCapacitance) : [])];
   const units = unique(found.units.map((u) => u.equipmentId)).flatMap((id) => {
     const days = found.units.filter((u) => u.equipmentId === id);
     const [first] = days;
@@ -182,13 +162,6 @@ export const UNIT_VENTILATION_CHART_ID = "thermal.unit_ventilation";
 export const VENTILATION_CHART_SHOWS = ["co2", "outdoor_air"] as const;
 export type VentilationChartShows = (typeof VENTILATION_CHART_SHOWS)[number];
 
-function axis(values: readonly number[], steps: readonly number[]): { readonly max: number; readonly step: number } {
-  // Room above the lines for the legend.
-  const top = Math.max(1e-9, ...values) * 1.25;
-  const step = steps.find((s) => top / s <= 8) ?? top / 8;
-  return { max: Math.ceil(top / step) * step, step };
-}
-
 /**
  * A unit's saved run over one design day: its CO2 sensor against its most
  * crowded room, or its outdoor airflow against what its rooms need. Params:
@@ -218,13 +191,13 @@ export const UNIT_VENTILATION_CHART: ChartKind = {
     const series = (co2 ? [line("worst_room", "Room with the most CO2", true), line("sensor", "What the unit's CO2 sensor reads")] : [line("outdoor_air", "Outdoor air", true), line("required", "What its rooms need for the people in them"), line("control_minimum", "Minimum the control asks for")]).filter((s) => s.points.length > 0);
     if (series.length === 0) return { reason: `${mark}: ${saved.reasons[0] ?? "the run reported no values"}` };
     const all = series.flatMap((s) => s.points.map((p) => p.y));
-    const y = axis(all, co2 ? [100, 200, 250, 500, 1000] : [20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]);
+    const y = chartAxis(all, co2 ? [100, 200, 250, 500, 1000] : [20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]);
     return {
       title: `${mark}: ${co2 ? "CO2" : "OUTDOOR AIR"}, ${day.designDay}${saved.status === "out_of_date" ? " (OUT OF DATE)" : ""}`,
       x: { label: "Hour of the day", min: 0, max: 24, step: 3 },
       y: { label: co2 ? "CO2 (ppm)" : `Outdoor air (${metric ? "L/s" : "cfm"})`, min: 0, max: y.max, step: y.step },
       series, markers: [],
-      note: `${saved.run ?? ""}. ${saved.notes[0] ?? ""}${saved.status === "out_of_date" ? " The model changed after this run." : ""}`,
+      note: `${saved.run ?? ""}. ${saved.notes[0] ?? ""}${co2 ? "" : " The need counts everyone in the run, not the code's diversity (D) or system efficiency (Ev)."}${saved.status === "out_of_date" ? " The model changed after this run." : ""}`,
     };
   },
 };

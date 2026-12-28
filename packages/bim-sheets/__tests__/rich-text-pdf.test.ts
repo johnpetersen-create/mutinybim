@@ -37,12 +37,14 @@ function commit(head: ModelState, command: { readonly type: string } & Record<st
   return d.model;
 }
 
+const ROOT = "√(10^6)";
 const SAMPLE: NoteParagraph[] = [
   { runs: [{ text: "GENERAL NOTES", bold: true, underline: true }], align: "center" },
   { runs: [{ text: "Coordinate all ductwork with the structure and the " }, { text: "architect", italic: true }, { text: " before fabrication." }], list: { kind: "numbered", level: 0 } },
   { runs: [{ text: "Seal all " }, { text: "supply", bold: true }, { text: " and return joints to SMACNA seal class A." }], list: { kind: "numbered", level: 0 } },
   { runs: [{ text: "Hangers at 8'-0\" O.C. maximum, ±1/4\"." }], list: { kind: "bullet", level: 1 } },
   { runs: [{ text: "Verify every dimension in the field before ordering equipment; report discrepancies to the engineer." }], align: "justify" },
+  { runs: [{ text: ROOT }, { text: ROOT, bold: true }, { text: ROOT, italic: true }, { text: ROOT, bold: true, italic: true }] },
 ];
 
 function sceneWithNote(rotation = 0): SheetScene {
@@ -112,6 +114,41 @@ function svgTextRuns(scene: SheetScene, paperHeightMm: number): Array<{ x: numbe
 }
 
 describe("rich note PDF output", () => {
+  it("preserves a square root in every SVG and embedded PDF note face", async () => {
+    const scene = sceneWithNote();
+    expect(sceneToSvg(scene).split(ROOT)).toHaveLength(5);
+    const pdf = await renderSheetPdf(scene, { title: "M-001", modelRevision: scene.revision, snapshotSha256: "t", renderer: "test" });
+    const doc = await PDFDocument.load(pdf.bytes);
+    const fonts = doc.getPage(0).node.Resources()?.lookup(PDFName.of("Font"), PDFDict);
+    const faces = new Set<string>();
+    for (const [, ref] of fonts?.entries() ?? []) {
+      const font = doc.context.lookup(ref, PDFDict);
+      const name = font.lookup(PDFName.of("BaseFont"))?.toString() ?? "";
+      if (!name.includes("MutinyBIMNotes-") || faces.has(name)) continue;
+      const map = font.lookup(PDFName.of("ToUnicode"));
+      if (!(map instanceof PDFRawStream)) throw new Error(`Missing Unicode map for ${name}`);
+      expect(new TextDecoder().decode(decodePDFRawStream(map).decode())).toMatch(/<[0-9a-f]+>\s*<221a>/i);
+      faces.add(name);
+    }
+    expect(faces.size).toBe(4);
+  });
+
+  it("prints masked dimension text after the last rich note without lifting ordinary text", async () => {
+    const base = sceneWithNote();
+    const scene: SheetScene = {
+      ...base,
+      primitives: [
+        { kind: "text", at: { x: 64, y: 84 }, text: "12", size: 2.5, anchor: "start", mask: true, aboveNotes: true },
+        { kind: "text", at: { x: 32, y: 40 }, text: "34", size: 2.5, anchor: "start" },
+      ],
+    };
+    const pdf = await renderSheetPdfWith(scene, { title: "M-001", modelRevision: scene.revision, snapshotSha256: "t", renderer: "test" }, null, nodeNoteFonts());
+    const runs = await pdfTextRuns(pdf.bytes);
+    expect(runs[0]?.x).toBeCloseTo(32 * MM_TO_PT, 2);
+    expect(runs[1]?.font).toContain("MutinyBIMNotes");
+    expect(runs[runs.length - 1]?.x).toBeCloseTo(64 * MM_TO_PT, 2);
+  });
+
   it("keeps multiline notes literal beside a field table with identical pipe separators in SVG and PDF", async () => {
     const lines = ["North | Verify opening", "South | Check finish"];
     let m = commit(createDemoModel(), { type: "create_sheet", sheetId: "s-1", number: "A-101", name: "Notes" });

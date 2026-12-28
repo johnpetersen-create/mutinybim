@@ -1,4 +1,5 @@
 import { p3 } from "../routing/geometry";
+import type { SurfacePiece } from "../materials/surface";
 import type { RunPoint } from "../routing/types";
 
 /**
@@ -11,11 +12,20 @@ import type { RunPoint } from "../routing/types";
 export interface WorldMesh {
   /** A watertight body can be capped at the faces of a 3D crop box. */
   readonly closed?: boolean;
+  /** A height surface has a cut profile but no enclosed volume to fill. */
+  readonly surface?: boolean;
   /** World millimetres, x, y, z per vertex. */
   readonly positions: Float64Array;
   readonly indices: Uint32Array;
   /** Edges with their two triangles (t1 = -1 on an open boundary) and whether the faces meet at a crease. */
   readonly edges: readonly MeshEdge[];
+  /** What its triangles show, by triangle where they differ: `of[t]` is a place in `list`. Without `of`, all show the first. */
+  readonly surfaces?: { readonly list: readonly SurfacePiece[]; readonly of?: Uint16Array };
+}
+
+/** What a mesh's triangle says of its surface. */
+export function triangleSurface(mesh: WorldMesh, t: number): SurfacePiece | undefined {
+  return mesh.surfaces?.list[mesh.surfaces.of?.[t] ?? 0];
 }
 
 export interface MeshEdge {
@@ -85,6 +95,91 @@ export function meshEdges(localPositions: ArrayLike<number>, indices: Uint32Arra
   return out;
 }
 
+const closedMeshes = new WeakMap<Uint32Array, boolean>();
+
+/**
+ * Whether a mesh has an inside, so a cut through it can be filled: every edge of a triangle is met by an edge of
+ * another. Two triangles that share an edge's corners by number meet there, whichever way each is wound: the cut is
+ * filled even-odd, which doesn't read the winding, so a closed body with a triangle turned over still fills. This
+ * doesn't say every face looks outward. The edges left over are matched by where they are, and have to run opposite
+ * ways. So a body whose faces keep their own corners (a flat-shaded sweep and its end caps) is closed all the same,
+ * and an open sheet or a tube without its ends is not. Worked out once per index buffer, as the edges are.
+ */
+export function meshIsClosed(mesh: WorldMesh): boolean {
+  if (mesh.closed) return true;
+  if (mesh.surface || mesh.edges.length === 0) return false;
+  const hit = closedMeshes.get(mesh.indices);
+  if (hit !== undefined) return hit;
+  const closed = openEdgesMeet(mesh);
+  closedMeshes.set(mesh.indices, closed);
+  return closed;
+}
+
+function openEdgesMeet({ positions, indices, edges }: WorldMesh): boolean {
+  const places = new Map<string, number>();
+  const placeOf = (i: number): number => {
+    const key = `${positions[3 * i]},${positions[3 * i + 1]},${positions[3 * i + 2]}`;
+    const place = places.get(key) ?? places.size;
+    places.set(key, place);
+    return place;
+  };
+  // How many more triangles run along each pair of places one way than the other.
+  const runs = new Map<string, number>();
+  for (const e of edges) {
+    if (e.t1 >= 0) continue;
+    const a = placeOf(e.a);
+    const b = placeOf(e.b);
+    if (a === b) continue;
+    const forward = [0, 1, 2].some((k) => indices[3 * e.t0 + k] === e.a && indices[3 * e.t0 + ((k + 1) % 3)] === e.b);
+    const key = a < b ? `${a},${b}` : `${b},${a}`;
+    const left = (runs.get(key) ?? 0) + (forward === a < b ? 1 : -1);
+    if (left === 0) runs.delete(key);
+    else runs.set(key, left);
+  }
+  return runs.size === 0;
+}
+
+/** A bar or rod is drawn with flats that turn less than this at each corner. */
+export const FLAT_TURN_DEG = 40;
+
+const roundedMeshes = new WeakMap<Uint32Array, readonly MeshEdge[]>();
+
+/**
+ * The mesh with only its creases sharper than `FLAT_TURN_DEG` drawn: a bar or rod made of flats reads as round, by its outline.
+ * Triangles that keep their own corners meet where those corners are. Worked out once per index buffer, as the edges are.
+ */
+export function roundedMesh(mesh: WorldMesh): WorldMesh {
+  const hit = roundedMeshes.get(mesh.indices);
+  if (hit) return { ...mesh, edges: hit };
+  const softCos = Math.cos((FLAT_TURN_DEG * Math.PI) / 180);
+  const { positions, indices } = mesh;
+  const place = (i: number) => `${positions[3 * i]},${positions[3 * i + 1]},${positions[3 * i + 2]}`;
+  const soft = (t0: number, t1: number) => {
+    const n0 = triNormal(positions, indices, t0);
+    const n1 = triNormal(positions, indices, t1);
+    return n0.x * n1.x + n0.y * n1.y + n0.z * n1.z > softCos;
+  };
+  const loose = new Map<string, MeshEdge[]>();
+  const edges: MeshEdge[] = [];
+  for (const e of mesh.edges) {
+    if (e.t1 >= 0) {
+      edges.push(e.sharp && soft(e.t0, e.t1) ? { ...e, sharp: false } : e);
+      continue;
+    }
+    const key = [place(e.a), place(e.b)].sort().join(" ");
+    const met = loose.get(key);
+    if (met) met.push(e);
+    else loose.set(key, [e]);
+  }
+  for (const met of loose.values()) {
+    const [first, second] = met;
+    if (first && second && met.length === 2) edges.push({ ...first, t1: second.t0, sharp: !soft(first.t0, second.t0) });
+    else edges.push(...met);
+  }
+  roundedMeshes.set(indices, edges);
+  return { ...mesh, edges };
+}
+
 export function worldTriNormal(mesh: WorldMesh, t: number): RunPoint {
   return triNormal(mesh.positions, mesh.indices, t);
 }
@@ -99,30 +194,49 @@ interface P2 {
 }
 
 /**
- * A plane through a triangle mesh. Locate crossings in the caller's frame
- * and join them in the cut's 2D projection, retaining the caller's depth
+ * A plane through a triangle mesh. Locate crossings in the caller's frame,
+ * retaining open profiles as well as closed cuts and the caller's depth
  * or world coordinates for clipping. Count an on-plane vertex on one side
  * only so neighbouring triangles meet there.
  */
+export function meshCutSegments<T, Q extends P2>(
+  indices: Uint32Array,
+  vertices: readonly T[],
+  distance: (point: T) => number,
+  crossing: (a: T, b: T, t: number) => Q,
+): Array<[Q, Q]> {
+  const corner = (at: number): T => {
+    const index = indices[at];
+    const point = index === undefined ? undefined : vertices[index];
+    if (point === undefined) throw new Error("A mesh triangle is missing one of its corners.");
+    return point;
+  };
+  const segments: Array<[Q, Q]> = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = corner(i);
+    const b = corner(i + 1);
+    const c = corner(i + 2);
+    const da = distance(a);
+    const db = distance(b);
+    const dc = distance(c);
+    const hits: Q[] = [];
+    if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
+    if ((db < 0) !== (dc < 0)) hits.push(crossing(b, c, db / (db - dc)));
+    if ((dc < 0) !== (da < 0)) hits.push(crossing(c, a, dc / (dc - da)));
+    const from = hits[0];
+    const to = hits[1];
+    if (hits.length === 2 && from && to && Math.hypot(from.u - to.u, from.v - to.v) > 1e-6) segments.push([from, to]);
+  }
+  return segments;
+}
+
 export function meshCutLoops<T, Q extends P2>(
   indices: Uint32Array,
   vertices: readonly T[],
   distance: (point: T) => number,
   crossing: (a: T, b: T, t: number) => Q,
 ): Q[][] {
-  const segments: Array<[Q, Q]> = [];
-  for (let i = 0; i < indices.length; i += 3) {
-    const hits: Q[] = [];
-    for (let k = 0; k < 3; k++) {
-      const a = vertices[indices[i + k]!]!;
-      const b = vertices[indices[i + ((k + 1) % 3)]!]!;
-      const da = distance(a);
-      const db = distance(b);
-      if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
-    }
-    if (hits.length === 2 && Math.hypot(hits[0]!.u - hits[1]!.u, hits[0]!.v - hits[1]!.v) > 1e-6) segments.push([hits[0]!, hits[1]!]);
-  }
-  return chainLoops(segments, 0.01);
+  return chainLoops(meshCutSegments(indices, vertices, distance, crossing), 0.01);
 }
 
 /** Chain unordered segments into closed loops (endpoints matched within `tol`). Open chains are dropped. */

@@ -23,6 +23,11 @@
  *
  * Every random number comes from a hash of the pixel, the sample and the
  * frame, so the same scene and settings give the same pixels.
+ *
+ * A read past the end of an array counts as NaN (`?? NaN`), so a damaged mesh
+ * spoils pixels and the render still finishes: a bad material spoils those
+ * that see it, a bad vertex index can spoil the whole picture. The reads stay
+ * inline because they run for every ray, box and triangle.
  */
 
 /** Triangles in model millimetres (Z up), ready to trace. */
@@ -143,16 +148,17 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
   const cen = new Float32Array(triCount * 3);
   let sMinX = Infinity, sMinY = Infinity, sMinZ = Infinity, sMaxX = -Infinity, sMaxY = -Infinity, sMaxZ = -Infinity;
   for (let t = 0; t < triCount; t += 1) {
-    const a = idx[t * 3]! * 3, b = idx[t * 3 + 1]! * 3, c = idx[t * 3 + 2]! * 3;
+    const a = (idx[t * 3] ?? NaN) * 3, b = (idx[t * 3 + 1] ?? NaN) * 3, c = (idx[t * 3 + 2] ?? NaN) * 3;
     for (let k = 0; k < 3; k += 1) {
-      const lo = Math.min(pos[a + k]!, pos[b + k]!, pos[c + k]!);
-      const hi = Math.max(pos[a + k]!, pos[b + k]!, pos[c + k]!);
+      const pa = pos[a + k] ?? NaN, pb = pos[b + k] ?? NaN, pc = pos[c + k] ?? NaN;
+      const lo = Math.min(pa, pb, pc);
+      const hi = Math.max(pa, pb, pc);
       cMin[t * 3 + k] = lo;
       cMax[t * 3 + k] = hi;
       cen[t * 3 + k] = (lo + hi) * 0.5;
     }
-    sMinX = Math.min(sMinX, cMin[t * 3]!); sMinY = Math.min(sMinY, cMin[t * 3 + 1]!); sMinZ = Math.min(sMinZ, cMin[t * 3 + 2]!);
-    sMaxX = Math.max(sMaxX, cMax[t * 3]!); sMaxY = Math.max(sMaxY, cMax[t * 3 + 1]!); sMaxZ = Math.max(sMaxZ, cMax[t * 3 + 2]!);
+    sMinX = Math.min(sMinX, cMin[t * 3] ?? NaN); sMinY = Math.min(sMinY, cMin[t * 3 + 1] ?? NaN); sMinZ = Math.min(sMinZ, cMin[t * 3 + 2] ?? NaN);
+    sMaxX = Math.max(sMaxX, cMax[t * 3] ?? NaN); sMaxY = Math.max(sMaxY, cMax[t * 3 + 1] ?? NaN); sMaxZ = Math.max(sMaxZ, cMax[t * 3 + 2] ?? NaN);
   }
   const order = u32(triCount);
   for (let i = 0; i < triCount; i += 1) order[i] = i;
@@ -165,18 +171,18 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
   const rightArea = new Float32Array(BINS);
   const rightCount = new Uint32Array(BINS);
   const stack: number[] = [0, 0, triCount];
-  while (stack.length > 0) {
-    const end = stack.pop()!;
-    const start = stack.pop()!;
-    const node = stack.pop()!;
+  for (;;) {
+    const end = stack.pop(), start = stack.pop(), node = stack.pop();
+    if (end === undefined || start === undefined || node === undefined) break;
     let bx0 = Infinity, by0 = Infinity, bz0 = Infinity, bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
     let cx0 = Infinity, cy0 = Infinity, cz0 = Infinity, cx1 = -Infinity, cy1 = -Infinity, cz1 = -Infinity;
     for (let i = start; i < end; i += 1) {
-      const t = order[i]! * 3;
-      bx0 = Math.min(bx0, cMin[t]!); by0 = Math.min(by0, cMin[t + 1]!); bz0 = Math.min(bz0, cMin[t + 2]!);
-      bx1 = Math.max(bx1, cMax[t]!); by1 = Math.max(by1, cMax[t + 1]!); bz1 = Math.max(bz1, cMax[t + 2]!);
-      cx0 = Math.min(cx0, cen[t]!); cy0 = Math.min(cy0, cen[t + 1]!); cz0 = Math.min(cz0, cen[t + 2]!);
-      cx1 = Math.max(cx1, cen[t]!); cy1 = Math.max(cy1, cen[t + 1]!); cz1 = Math.max(cz1, cen[t + 2]!);
+      const t = (order[i] ?? NaN) * 3;
+      const cx = cen[t] ?? NaN, cy = cen[t + 1] ?? NaN, cz = cen[t + 2] ?? NaN;
+      bx0 = Math.min(bx0, cMin[t] ?? NaN); by0 = Math.min(by0, cMin[t + 1] ?? NaN); bz0 = Math.min(bz0, cMin[t + 2] ?? NaN);
+      bx1 = Math.max(bx1, cMax[t] ?? NaN); by1 = Math.max(by1, cMax[t + 1] ?? NaN); bz1 = Math.max(bz1, cMax[t + 2] ?? NaN);
+      cx0 = Math.min(cx0, cx); cy0 = Math.min(cy0, cy); cz0 = Math.min(cz0, cz);
+      cx1 = Math.max(cx1, cx); cy1 = Math.max(cy1, cy); cz1 = Math.max(cz1, cz);
     }
     const nb = node * 6;
     nodeBounds[nb] = bx0; nodeBounds[nb + 1] = by0; nodeBounds[nb + 2] = bz0;
@@ -211,23 +217,24 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
     }
     const scale = BINS / span;
     for (let i = start; i < end; i += 1) {
-      const t = order[i]! * 3;
-      const b = Math.min(BINS - 1, Math.floor((cen[t + axis]! - lo) * scale));
-      binCount[b]! += 1;
+      const t = (order[i] ?? NaN) * 3;
+      const b = Math.min(BINS - 1, Math.floor(((cen[t + axis] ?? NaN) - lo) * scale));
+      binCount[b] = (binCount[b] ?? NaN) + 1;
       const o = b * 6;
-      binBounds[o] = Math.min(binBounds[o]!, cMin[t]!); binBounds[o + 1] = Math.min(binBounds[o + 1]!, cMin[t + 1]!); binBounds[o + 2] = Math.min(binBounds[o + 2]!, cMin[t + 2]!);
-      binBounds[o + 3] = Math.max(binBounds[o + 3]!, cMax[t]!); binBounds[o + 4] = Math.max(binBounds[o + 4]!, cMax[t + 1]!); binBounds[o + 5] = Math.max(binBounds[o + 5]!, cMax[t + 2]!);
+      binBounds[o] = Math.min(binBounds[o] ?? NaN, cMin[t] ?? NaN); binBounds[o + 1] = Math.min(binBounds[o + 1] ?? NaN, cMin[t + 1] ?? NaN); binBounds[o + 2] = Math.min(binBounds[o + 2] ?? NaN, cMin[t + 2] ?? NaN);
+      binBounds[o + 3] = Math.max(binBounds[o + 3] ?? NaN, cMax[t] ?? NaN); binBounds[o + 4] = Math.max(binBounds[o + 4] ?? NaN, cMax[t + 1] ?? NaN); binBounds[o + 5] = Math.max(binBounds[o + 5] ?? NaN, cMax[t + 2] ?? NaN);
     }
     // Sweep from the right for areas and counts, then from the left for the best split.
     {
       let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, n = 0;
       for (let b = BINS - 1; b > 0; b -= 1) {
         const o = b * 6;
-        if (binCount[b]! > 0) {
-          x0 = Math.min(x0, binBounds[o]!); y0 = Math.min(y0, binBounds[o + 1]!); z0 = Math.min(z0, binBounds[o + 2]!);
-          x1 = Math.max(x1, binBounds[o + 3]!); y1 = Math.max(y1, binBounds[o + 4]!); z1 = Math.max(z1, binBounds[o + 5]!);
+        const inBin = binCount[b] ?? NaN;
+        if (inBin > 0) {
+          x0 = Math.min(x0, binBounds[o] ?? NaN); y0 = Math.min(y0, binBounds[o + 1] ?? NaN); z0 = Math.min(z0, binBounds[o + 2] ?? NaN);
+          x1 = Math.max(x1, binBounds[o + 3] ?? NaN); y1 = Math.max(y1, binBounds[o + 4] ?? NaN); z1 = Math.max(z1, binBounds[o + 5] ?? NaN);
         }
-        n += binCount[b]!;
+        n += inBin;
         rightCount[b] = n;
         rightArea[b] = n > 0 ? area(x0, y0, z0, x1, y1, z1) : 0;
       }
@@ -238,14 +245,15 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
       let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, n = 0;
       for (let b = 0; b < BINS - 1; b += 1) {
         const o = b * 6;
-        if (binCount[b]! > 0) {
-          x0 = Math.min(x0, binBounds[o]!); y0 = Math.min(y0, binBounds[o + 1]!); z0 = Math.min(z0, binBounds[o + 2]!);
-          x1 = Math.max(x1, binBounds[o + 3]!); y1 = Math.max(y1, binBounds[o + 4]!); z1 = Math.max(z1, binBounds[o + 5]!);
+        const inBin = binCount[b] ?? NaN;
+        if (inBin > 0) {
+          x0 = Math.min(x0, binBounds[o] ?? NaN); y0 = Math.min(y0, binBounds[o + 1] ?? NaN); z0 = Math.min(z0, binBounds[o + 2] ?? NaN);
+          x1 = Math.max(x1, binBounds[o + 3] ?? NaN); y1 = Math.max(y1, binBounds[o + 4] ?? NaN); z1 = Math.max(z1, binBounds[o + 5] ?? NaN);
         }
-        n += binCount[b]!;
-        const rn = rightCount[b + 1]!;
+        n += inBin;
+        const rn = rightCount[b + 1] ?? NaN;
         if (n === 0 || rn === 0) continue;
-        const cost = n * area(x0, y0, z0, x1, y1, z1) + rn * rightArea[b + 1]!;
+        const cost = n * area(x0, y0, z0, x1, y1, z1) + rn * (rightArea[b + 1] ?? NaN);
         if (cost < bestCost) {
           bestCost = cost;
           bestSplit = b;
@@ -265,14 +273,13 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
       let i = start;
       let j = end - 1;
       while (i <= j) {
-        const t = order[i]! * 3;
-        const b = Math.min(BINS - 1, Math.floor((cen[t + axis]! - lo) * scale));
+        const at = order[i] ?? NaN;
+        const b = Math.min(BINS - 1, Math.floor(((cen[at * 3 + axis] ?? NaN) - lo) * scale));
         if (b <= bestSplit) {
           i += 1;
         } else {
-          const tmp = order[i]!;
-          order[i] = order[j]!;
-          order[j] = tmp;
+          order[i] = order[j] ?? NaN;
+          order[j] = at;
           j -= 1;
         }
       }
@@ -287,12 +294,13 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
   }
   const triGeom = f32(triCount * 9);
   for (let i = 0; i < triCount; i += 1) {
-    const t = order[i]!;
-    const a = idx[t * 3]! * 3, b = idx[t * 3 + 1]! * 3, c = idx[t * 3 + 2]! * 3;
+    const t = order[i] ?? NaN;
+    const a = (idx[t * 3] ?? NaN) * 3, b = (idx[t * 3 + 1] ?? NaN) * 3, c = (idx[t * 3 + 2] ?? NaN) * 3;
+    const ax = pos[a] ?? NaN, ay = pos[a + 1] ?? NaN, az = pos[a + 2] ?? NaN;
     const o = i * 9;
-    triGeom[o] = pos[a]!; triGeom[o + 1] = pos[a + 1]!; triGeom[o + 2] = pos[a + 2]!;
-    triGeom[o + 3] = pos[b]! - pos[a]!; triGeom[o + 4] = pos[b + 1]! - pos[a + 1]!; triGeom[o + 5] = pos[b + 2]! - pos[a + 2]!;
-    triGeom[o + 6] = pos[c]! - pos[a]!; triGeom[o + 7] = pos[c + 1]! - pos[a + 1]!; triGeom[o + 8] = pos[c + 2]! - pos[a + 2]!;
+    triGeom[o] = ax; triGeom[o + 1] = ay; triGeom[o + 2] = az;
+    triGeom[o + 3] = (pos[b] ?? NaN) - ax; triGeom[o + 4] = (pos[b + 1] ?? NaN) - ay; triGeom[o + 5] = (pos[b + 2] ?? NaN) - az;
+    triGeom[o + 6] = (pos[c] ?? NaN) - ax; triGeom[o + 7] = (pos[c + 1] ?? NaN) - ay; triGeom[o + 8] = (pos[c + 2] ?? NaN) - az;
   }
   const diagonalMm = triCount > 0 ? Math.hypot(sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ) : 1;
   return { mesh, nodeBounds, nodeData, nodeCount: triCount > 0 ? nodeCount : 0, triGeom, triOrder: order, diagonalMm, lights: buildLights(mesh, triGeom, order, options.shared === true) };
@@ -310,13 +318,15 @@ function buildLights(mesh: TraceMesh, triGeom: Float32Array, order: Uint32Array,
   const tris: number[] = [];
   const power: number[] = [];
   for (let i = 0; i < order.length; i += 1) {
-    const m = mesh.triMaterials[order[i]!]! * 3;
+    const m = (mesh.triMaterials[order[i] ?? NaN] ?? NaN) * 3;
     const lum = luminance(emission[m] ?? 0, emission[m + 1] ?? 0, emission[m + 2] ?? 0);
     if (!(lum > 0)) continue;
     const q = i * 9;
-    const cx = triGeom[q + 4]! * triGeom[q + 8]! - triGeom[q + 5]! * triGeom[q + 7]!;
-    const cy = triGeom[q + 5]! * triGeom[q + 6]! - triGeom[q + 3]! * triGeom[q + 8]!;
-    const cz = triGeom[q + 3]! * triGeom[q + 7]! - triGeom[q + 4]! * triGeom[q + 6]!;
+    const e1x = triGeom[q + 3] ?? NaN, e1y = triGeom[q + 4] ?? NaN, e1z = triGeom[q + 5] ?? NaN;
+    const e2x = triGeom[q + 6] ?? NaN, e2y = triGeom[q + 7] ?? NaN, e2z = triGeom[q + 8] ?? NaN;
+    const cx = e1y * e2z - e1z * e2y;
+    const cy = e1z * e2x - e1x * e2z;
+    const cz = e1x * e2y - e1y * e2x;
     const area = Math.hypot(cx, cy, cz) / 2;
     if (!(area > 0)) continue;
     tris.push(i);
@@ -328,11 +338,11 @@ function buildLights(mesh: TraceMesh, triGeom: Float32Array, order: Uint32Array,
   const cdf = shared ? new Float64Array(new SharedArrayBuffer(n * 8)) : new Float64Array(n);
   let total = 0;
   for (let i = 0; i < n; i += 1) {
-    t[i] = tris[i]!;
-    total += power[i]!;
+    t[i] = tris[i] ?? NaN;
+    total += power[i] ?? NaN;
     cdf[i] = total;
   }
-  for (let i = 0; i < n; i += 1) cdf[i] = cdf[i]! / total;
+  for (let i = 0; i < n; i += 1) cdf[i] = (cdf[i] ?? NaN) / total;
   cdf[n - 1] = 1;
   return { tris: t, cdf, power: total };
 }
@@ -343,7 +353,7 @@ function pickLight(cdf: Float64Array, u: number): number {
   let hi = cdf.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (cdf[mid]! > u) hi = mid;
+    if ((cdf[mid] ?? NaN) > u) hi = mid;
     else lo = mid + 1;
   }
   return lo;
@@ -370,15 +380,18 @@ let hitV = 0;
 const traversal = new Uint32Array(128);
 const traversalT = new Float64Array(128);
 
-/** Entry distance of the ray into node `o`'s box, or Infinity when it misses within (tMin, tMax). */
-function boxEntry(nb: Float32Array, o: number, ox: number, oy: number, oz: number, ix: number, iy: number, iz: number, tMin: number, tMax: number): number {
-  let t0 = (nb[o]! - ox) * ix, t1 = (nb[o + 3]! - ox) * ix;
+/**
+ * Entry distance of the ray into a box, or Infinity when it misses within (tMin, tMax). It takes the
+ * six bounds, not the array, to stay small enough for V8 to inline at every call: that is worth about 5% of a render.
+ */
+function boxEntry(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, ox: number, oy: number, oz: number, ix: number, iy: number, iz: number, tMin: number, tMax: number): number {
+  let t0 = (x0 - ox) * ix, t1 = (x1 - ox) * ix;
   let lo = t0 < t1 ? t0 : t1, hi = t0 < t1 ? t1 : t0;
-  t0 = (nb[o + 1]! - oy) * iy; t1 = (nb[o + 4]! - oy) * iy;
+  t0 = (y0 - oy) * iy; t1 = (y1 - oy) * iy;
   if (t0 > t1) { const t = t0; t0 = t1; t1 = t; }
   if (t0 > lo) lo = t0;
   if (t1 < hi) hi = t1;
-  t0 = (nb[o + 2]! - oz) * iz; t1 = (nb[o + 5]! - oz) * iz;
+  t0 = (z0 - oz) * iz; t1 = (z1 - oz) * iz;
   if (t0 > t1) { const t = t0; t0 = t1; t1 = t; }
   if (t0 > lo) lo = t0;
   if (t1 < hi) hi = t1;
@@ -400,20 +413,21 @@ function intersect(scene: TraceScene, ox: number, oy: number, oz: number, dx: nu
   const nd = scene.nodeData;
   const g = scene.triGeom;
   const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
-  const rootT = boxEntry(nb, 0, ox, oy, oz, ix, iy, iz, tMin, tMax);
+  const rootT = boxEntry(nb[0] ?? NaN, nb[1] ?? NaN, nb[2] ?? NaN, nb[3] ?? NaN, nb[4] ?? NaN, nb[5] ?? NaN, ox, oy, oz, ix, iy, iz, tMin, tMax);
   if (rootT === Infinity) return false;
   let sp = 0;
   traversal[sp] = 0;
   traversalT[sp++] = rootT;
   while (sp > 0) {
     sp -= 1;
-    if (traversalT[sp]! > hitT) continue;
-    const node = traversal[sp]!;
-    const first = nd[node * 2]!;
-    const count = nd[node * 2 + 1]!;
+    if ((traversalT[sp] ?? NaN) > hitT) continue;
+    const node = traversal[sp] ?? NaN;
+    const first = nd[node * 2] ?? NaN;
+    const count = nd[node * 2 + 1] ?? NaN;
     if (count === 0) {
-      const ta = boxEntry(nb, first * 6, ox, oy, oz, ix, iy, iz, tMin, hitT);
-      const tb = boxEntry(nb, (first + 1) * 6, ox, oy, oz, ix, iy, iz, tMin, hitT);
+      const a = first * 6, b = a + 6;
+      const ta = boxEntry(nb[a] ?? NaN, nb[a + 1] ?? NaN, nb[a + 2] ?? NaN, nb[a + 3] ?? NaN, nb[a + 4] ?? NaN, nb[a + 5] ?? NaN, ox, oy, oz, ix, iy, iz, tMin, hitT);
+      const tb = boxEntry(nb[b] ?? NaN, nb[b + 1] ?? NaN, nb[b + 2] ?? NaN, nb[b + 3] ?? NaN, nb[b + 4] ?? NaN, nb[b + 5] ?? NaN, ox, oy, oz, ix, iy, iz, tMin, hitT);
       if (sp + 2 > traversal.length) continue;
       if (ta <= tb) {
         if (tb !== Infinity) { traversal[sp] = first + 1; traversalT[sp++] = tb; }
@@ -426,13 +440,13 @@ function intersect(scene: TraceScene, ox: number, oy: number, oz: number, dx: nu
     }
     for (let i = first; i < first + count; i += 1) {
       const q = i * 9;
-      const e1x = g[q + 3]!, e1y = g[q + 4]!, e1z = g[q + 5]!;
-      const e2x = g[q + 6]!, e2y = g[q + 7]!, e2z = g[q + 8]!;
+      const e1x = g[q + 3] ?? NaN, e1y = g[q + 4] ?? NaN, e1z = g[q + 5] ?? NaN;
+      const e2x = g[q + 6] ?? NaN, e2y = g[q + 7] ?? NaN, e2z = g[q + 8] ?? NaN;
       const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
       const det = e1x * px + e1y * py + e1z * pz;
       if (det > -1e-12 && det < 1e-12) continue;
       const inv = 1 / det;
-      const sx = ox - g[q]!, sy = oy - g[q + 1]!, sz = oz - g[q + 2]!;
+      const sx = ox - (g[q] ?? NaN), sy = oy - (g[q + 1] ?? NaN), sz = oz - (g[q + 2] ?? NaN);
       const u = (sx * px + sy * py + sz * pz) * inv;
       if (u < 0 || u > 1) continue;
       const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
@@ -601,13 +615,14 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           }
           if (!hit) {
             skyRadiance(lighting, dz, sky);
-            lr += tr * sky[0]!; lg += tg * sky[1]!; lb += tb * sky[2]!;
+            lr += tr * (sky[0] ?? NaN); lg += tg * (sky[1] ?? NaN); lb += tb * (sky[2] ?? NaN);
             break;
           }
           const leaf = hitTri;
-          const tri = order[leaf]!;
-          const m = triMat[tri]! * 6;
-          const ar = mats[m]!, ag = mats[m + 1]!, ab = mats[m + 2]!, alpha = mats[m + 3]!, metal = mats[m + 4]!, rough = mats[m + 5]!;
+          const tri = order[leaf] ?? NaN;
+          const material = triMat[tri] ?? NaN;
+          const m = material * 6;
+          const ar = mats[m] ?? NaN, ag = mats[m + 1] ?? NaN, ab = mats[m + 2] ?? NaN, alpha = mats[m + 3] ?? NaN, metal = mats[m + 4] ?? NaN, rough = mats[m + 5] ?? NaN;
           const hx = ox + dx * hitT, hy = oy + dy * hitT, hz = oz + dz * hitT;
           // See-through: continue straight on, tinted, with probability 1 - alpha.
           if (alpha < 0.999 && rand() > alpha && passes < 8) {
@@ -621,17 +636,19 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           }
           // Geometric normal facing the ray; smooth shading normal on the same side.
           const q = leaf * 9;
-          let gx = g[q + 4]! * g[q + 8]! - g[q + 5]! * g[q + 7]!;
-          let gy = g[q + 5]! * g[q + 6]! - g[q + 3]! * g[q + 8]!;
-          let gz = g[q + 3]! * g[q + 7]! - g[q + 4]! * g[q + 6]!;
+          const e1x = g[q + 3] ?? NaN, e1y = g[q + 4] ?? NaN, e1z = g[q + 5] ?? NaN;
+          const e2x = g[q + 6] ?? NaN, e2y = g[q + 7] ?? NaN, e2z = g[q + 8] ?? NaN;
+          let gx = e1y * e2z - e1z * e2y;
+          let gy = e1z * e2x - e1x * e2z;
+          let gz = e1x * e2y - e1y * e2x;
           const gl = Math.hypot(gx, gy, gz) || 1;
           gx /= gl; gy /= gl; gz /= gl;
           if (gx * dx + gy * dy + gz * dz > 0) { gx = -gx; gy = -gy; gz = -gz; }
-          const ia = idx[tri * 3]! * 3, ib = idx[tri * 3 + 1]! * 3, ic = idx[tri * 3 + 2]! * 3;
+          const ia = (idx[tri * 3] ?? NaN) * 3, ib = (idx[tri * 3 + 1] ?? NaN) * 3, ic = (idx[tri * 3 + 2] ?? NaN) * 3;
           const w = 1 - hitU - hitV;
-          let nx = nrm[ia]! * w + nrm[ib]! * hitU + nrm[ic]! * hitV;
-          let ny = nrm[ia + 1]! * w + nrm[ib + 1]! * hitU + nrm[ic + 1]! * hitV;
-          let nz = nrm[ia + 2]! * w + nrm[ib + 2]! * hitU + nrm[ic + 2]! * hitV;
+          let nx = (nrm[ia] ?? NaN) * w + (nrm[ib] ?? NaN) * hitU + (nrm[ic] ?? NaN) * hitV;
+          let ny = (nrm[ia + 1] ?? NaN) * w + (nrm[ib + 1] ?? NaN) * hitU + (nrm[ic + 1] ?? NaN) * hitV;
+          let nz = (nrm[ia + 2] ?? NaN) * w + (nrm[ib + 2] ?? NaN) * hitU + (nrm[ic + 2] ?? NaN) * hitV;
           let nl = Math.hypot(nx, ny, nz);
           if (!(nl > 1e-6)) { nx = gx; ny = gy; nz = gz; nl = 1; }
           nx /= nl; ny /= nl; nz /= nl;
@@ -639,8 +656,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           if (nx * gx + ny * gy + nz * gz < 0.2) { nx = gx; ny = gy; nz = gz; }
           // A glowing surface: its light, from either face, weighed against the light sample that could also have found it.
           if (emission) {
-            const e = triMat[tri]! * 3;
-            const er = emission[e]!, eg = emission[e + 1]!, eb = emission[e + 2]!;
+            const e = material * 3;
+            const er = emission[e] ?? NaN, eg = emission[e + 1] ?? NaN, eb = emission[e + 2] ?? NaN;
             if (er + eg + eb > 0) {
               let mis = 1;
               if (bouncePdf > 0 && lights) {
@@ -678,23 +695,25 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           // Next-event estimation toward one glowing triangle, picked by power, a point uniform on it.
           if (!specular && lights && emission) {
             const j = pickLight(lights.cdf, rand());
-            const lt = lights.tris[j]!;
+            const lt = lights.tris[j] ?? NaN;
             const r1 = rand(), r2 = rand();
             const su = Math.sqrt(r1);
             const bu = su * (1 - r2), bv = su * r2;
             const lq = lt * 9;
-            const qx = g[lq]! + g[lq + 3]! * bu + g[lq + 6]! * bv;
-            const qy = g[lq + 1]! + g[lq + 4]! * bu + g[lq + 7]! * bv;
-            const qz = g[lq + 2]! + g[lq + 5]! * bu + g[lq + 8]! * bv;
+            const l1x = g[lq + 3] ?? NaN, l1y = g[lq + 4] ?? NaN, l1z = g[lq + 5] ?? NaN;
+            const l2x = g[lq + 6] ?? NaN, l2y = g[lq + 7] ?? NaN, l2z = g[lq + 8] ?? NaN;
+            const qx = (g[lq] ?? NaN) + l1x * bu + l2x * bv;
+            const qy = (g[lq + 1] ?? NaN) + l1y * bu + l2y * bv;
+            const qz = (g[lq + 2] ?? NaN) + l1z * bu + l2z * bv;
             let lx = qx - px0, ly = qy - py0, lz = qz - pz0;
             const d2 = lx * lx + ly * ly + lz * lz;
             const d = Math.sqrt(d2);
             if (lt !== leaf && d > eps * 4 && (!box || insideBox(box, qx, qy, qz))) {
               lx /= d; ly /= d; lz /= d;
               const cos = nx * lx + ny * ly + nz * lz;
-              let lnx = g[lq + 4]! * g[lq + 8]! - g[lq + 5]! * g[lq + 7]!;
-              let lny = g[lq + 5]! * g[lq + 6]! - g[lq + 3]! * g[lq + 8]!;
-              let lnz = g[lq + 3]! * g[lq + 7]! - g[lq + 4]! * g[lq + 6]!;
+              let lnx = l1y * l2z - l1z * l2y;
+              let lny = l1z * l2x - l1x * l2z;
+              let lnz = l1x * l2y - l1y * l2x;
               const lnl = Math.hypot(lnx, lny, lnz) || 1;
               lnx /= lnl; lny /= lnl; lnz /= lnl;
               const cosL = Math.abs(lnx * lx + lny * ly + lnz * lz);
@@ -704,8 +723,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
                   blocked = intersect(scene, px0, py0, pz0, lx, ly, lz, Math.max(eps, clipLo), clipHi, true);
                 }
                 if (!blocked) {
-                  const e = triMat[order[lt]!]! * 3;
-                  const er = emission[e]!, eg = emission[e + 1]!, eb = emission[e + 2]!;
+                  const e = (triMat[order[lt] ?? NaN] ?? NaN) * 3;
+                  const er = emission[e] ?? NaN, eg = emission[e + 1] ?? NaN, eb = emission[e + 2] ?? NaN;
                   const lightPdf = (luminance(er, eg, eb) / lights.power) * d2 / cosL;
                   // The bounce ray may find this light too unless the path ends here.
                   const bsdfPdf = depth < bounces ? cos * invPi : 0;
@@ -784,6 +803,6 @@ function linearToSrgb8(c: number): number {
 /** Expose, tone map (ACES filmic) and encode linear radiance as 8-bit sRGB, 3 bytes per pixel. */
 export function toneMap(radiance: Float32Array, exposure: number): Uint8Array {
   const out = new Uint8Array(radiance.length);
-  for (let i = 0; i < radiance.length; i += 1) out[i] = linearToSrgb8(aces(radiance[i]! * exposure));
+  for (let i = 0; i < radiance.length; i += 1) out[i] = linearToSrgb8(aces((radiance[i] ?? NaN) * exposure));
   return out;
 }

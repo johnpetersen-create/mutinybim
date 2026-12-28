@@ -143,9 +143,15 @@ function phasesOf(v: number | null): 1 | 3 | null {
 /** "120/208Y 3PH 4W", "277/480 V 1Ø 3W", "480V 3PH 3W" written in a voltage-system parameter. */
 export function parseVoltageSystem(text: string): VoltageSystem | null {
   const t = text.toUpperCase();
-  const volts = [...t.matchAll(/\d{3}/g)].map((m) => Number(m[0]));
-  const ll = volts.length > 0 ? Math.max(...volts) : null;
-  if (ll === null) return null;
+  // A partial number can fall into a supported band (12470 → 124 → 120).
+  // Reject grouped voltages and kV labels before reading whole volt tokens.
+  if (/\d[.,\s]\d{3}|KV\b/.test(t)) return null;
+  let ll = 0;
+  for (const [token] of t.matchAll(/\d{3,}/g)) {
+    if (token.length > 3) return null;
+    ll = Math.max(ll, Number(token));
+  }
+  if (!ll) return null;
   const phases = /(^|[^0-9])1\s*(PH|Ø|PHASE)/.test(t) ? 1 : /(^|[^0-9])3\s*(PH|Ø|PHASE)|Y/.test(t) ? 3 : null;
   const wires = /([234])\s*W/.exec(t)?.[1];
   if (phases === null) return null;
@@ -218,6 +224,27 @@ function alternateConnector(connectors: readonly ResolvedConnector[]): string | 
   return connectors.find((c) => isElectricalCircuitConnector(c) && ALTERNATE.test(c.id))?.id ?? null;
 }
 
+/** A three-wire distribution circuit can connect gear to gear or a step-down
+ * transformer. This nameplate alone never enables utilization or sizing. */
+const GEAR_4160 = /^4160(?:\s*V)?\s*3[- ]?(?:P|PH(?:ASE)?|Ø)\s*3[- ]?W(?:IRE)?$/i;
+function threeWireGear(voltage: number | null, phases: number | null, wires: number | null | undefined): VoltageSystem | null {
+  if ((voltage ?? 4160) !== 4160 || (phases ?? 3) !== 3 || (wires ?? 3) !== 3) return null;
+  return { lineToLine: 4160, lineToNeutral: null, phases: 3, wires: 3 };
+}
+
+function transformerPrimary(type: PartTypeElement, part: PartInstance, phases: number | null): VoltageSystem | null {
+  const text = str(type, part, "primary_system");
+  const voltage = num(type, part, "primary_voltage");
+  const primaryPhases = num(type, part, "primary_phases");
+  if (text ? GEAR_4160.test(text) : voltage === 4160) {
+    return threeWireGear(voltage, primaryPhases ?? phases, num(type, part, "primary_wires"));
+  }
+  if (voltage !== null && voltage > 1000) return null;
+  if (text) return parseVoltageSystem(text);
+  const pph = phasesOf(primaryPhases) ?? phasesOf(phases) ?? 3;
+  return voltage !== null ? voltageSystemFrom(voltage, pph, pph === 3 ? 3 : 2) : null;
+}
+
 /**
  * What a part supplies, when it is distribution equipment: the electrical
  * equipment category with a readable voltage system. Reads, in order, a
@@ -229,7 +256,8 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   if (!type || type.definition.category !== "electrical_equipment") return null;
   const kva = ratingKva(type, part);
   const kind = kindOf(type, kva);
-  const phases = phasesOf(num(type, part, "phases"));
+  const phaseCount = num(type, part, "phases");
+  const phases = phasesOf(phaseCount);
   const wires = num(type, part, "wires") ?? undefined;
   const connectors = resolveConnectors(type.definition, part.values);
   const input = kind === "generator" ? null : inputConnector(connectors);
@@ -247,20 +275,26 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
   const spaces = num(type, part, "circuits", "spaces", "poles");
   const name = partName(type, part);
   if (kind === "transformer") {
-    const primaryText = str(type, part, "primary_system");
     const secondaryText = str(type, part, "secondary_system");
-    const pv = num(type, part, "primary_voltage");
     const sv = num(type, part, "secondary_voltage", "voltage");
-    const pph = phasesOf(num(type, part, "primary_phases")) ?? phases ?? 3;
     const sph = phasesOf(num(type, part, "secondary_phases")) ?? phases ?? 3;
-    const supply = primaryText ? parseVoltageSystem(primaryText) : pv !== null ? voltageSystemFrom(pv, pph, pph === 3 ? 3 : 2) : null;
+    const supply = transformerPrimary(type, part, phaseCount);
+    if (sv !== null && sv > 1000) return null;
     const system = secondaryText ? parseVoltageSystem(secondaryText) : sv !== null ? voltageSystemFrom(sv, sph) : null;
     if (!supply || !system) return null;
     return { kind, name, system, supply, spaces: null, busA: null, mainA: null, kva, input, alternateInput: null, port: "secondary", ocpdRole: "passthrough" };
   }
   const text = str(type, part, "voltage_system");
   const v = num(type, part, "voltage");
-  const system = text ? parseVoltageSystem(text) : v !== null && phases !== null ? voltageSystemFrom(v, phases, wires) : null;
+  // Only an explicit system enables a 4160 V distribution bus. A numeric
+  // nameplate by itself does not authorize links, loads or circuit sizing.
+  let system: VoltageSystem | null;
+  if (text && GEAR_4160.test(text)) {
+    system = hasPositions(kind) ? threeWireGear(v, phaseCount, wires) : null;
+  } else {
+    if (v !== null && v > 1000) return null;
+    system = text ? parseVoltageSystem(text) : v !== null && phases !== null ? voltageSystemFrom(v, phases, wires) : null;
+  }
   if (!system) return null;
   if (!hasPositions(kind)) {
     if (kind === "disconnect") {
@@ -610,11 +644,14 @@ export function ratedVoltageOn(d: ElectricalDemand, system: VoltageSystem): numb
  */
 export function feederRefusal(who: string, supply: VoltageSystem, poles: number | null, sourceName: string, system: VoltageSystem): string | null {
   const offered = `${sourceName} is ${voltageSystemLabel(system)}`;
-  if (supply.lineToLine !== system.lineToLine) return `${who} needs ${voltageSystemLabel(supply)}; ${offered}, so it can't feed it`;
+  const hots = hotConductors(supply);
+  // A one-hot feeder uses only the line-to-neutral voltage checked below.
+  // On high-leg delta we cannot tell which leg is selected from a pole count.
+  if (hots === 1 && system.phases === 3 && system.lineToLine === 240 && system.wires === 4) return `${offered}. Verify the selected leg's voltage before feeding ${who} from a high-leg delta system`;
+  if (hots > 1 && supply.lineToLine !== system.lineToLine) return `${who} needs ${voltageSystemLabel(supply)}; ${offered}, so it can't feed it`;
   if (supply.phases > system.phases) return `${who} is ${supply.phases === 3 ? "3-phase" : "1-phase"}; ${offered}, so it can't feed it`;
   if (supply.lineToNeutral !== null && system.lineToNeutral === null) return `${who} needs a neutral; ${offered}, so it can't feed it`;
   if (supply.lineToNeutral !== null && system.lineToNeutral !== null && supply.lineToNeutral !== system.lineToNeutral) return `${who} needs ${voltageSystemLabel(supply)}; ${offered}, so it can't feed it`;
-  const hots = hotConductors(supply);
   if (poles !== null && poles !== hots) return `${who} has ${hots} hot conductor${hots === 1 ? "" : "s"}, so its feeder breaker needs ${hots} pole${hots === 1 ? "" : "s"}, not ${poles}`;
   return null;
 }

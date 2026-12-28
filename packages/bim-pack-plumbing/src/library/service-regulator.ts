@@ -14,7 +14,7 @@ export function gasServiceRegulators(version: string): LibraryEntry[] {
     const radius = (large ? 2.15 : 1.51) * inch;
     const head = (large ? 6.66 : 6.07) * inch - radius;
     const vent = (large ? 10.05 : 9.92) * inch - radius;
-    const gasSizes = large ? [50.8] : [31.75, 38.1];
+    const [smallest, largest] = large ? [50.8, 50.8] : [31.75, 38.1];
 
     cylinder(iron, 0, 0, h / 2, radius * 0.74, h);
     for (const end of [10, h - 10]) cylinder(iron, 0, 0, end, radius * 0.86, 20);
@@ -40,11 +40,11 @@ export function gasServiceRegulators(version: string): LibraryEntry[] {
       definition: {
         familyName: "Utility gas service pressure reducer", typeName: body, category: "pipe_accessory",
         geometry, typeParams: [
-          { name: "connection_size", label: "Nominal gas connection", kind: "length", unit: "mm", min: gasSizes[0]!, max: gasSizes[gasSizes.length - 1]! },
+          { name: "connection_size", label: "Nominal gas connection", kind: "length", unit: "mm", min: smallest, max: largest },
           { name: "inlet_pressure_psi", label: "Project inlet pressure", kind: "number", unit: "psi", min: 0, max: 80 },
           { name: "outlet_pressure_psi", label: "Delivery setpoint", kind: "number", unit: "psi", min: 1.5, max: 3 },
           { name: "service_stage", label: "Regulation stage", kind: "text" },
-        ], typeValues: { connection_size: gasSizes[0]!, inlet_pressure_psi: 25, outlet_pressure_psi: 2, service_stage: "Utility service" },
+        ], typeValues: { connection_size: smallest, inlet_pressure_psi: 25, outlet_pressure_psi: 2, service_stage: "Utility service" },
         instanceParams: [{ name: "room", label: "Location", kind: "text" }],
         connectors: [
           { id: "in", label: "Utility inlet", domain: "pipe", systemKind: "natural_gas", flowDirection: "in",
@@ -62,7 +62,7 @@ export function gasServiceRegulators(version: string): LibraryEntry[] {
       manufacturer: "BelGAS", model: "P302H · " + body, material: iron, geometry, access: ["top", 305],
       sheet: "https://damapi.marshbellofram.com/uploads/P300_Spec_Sheet_2916795edd.pdf",
       reference: "P300 pp. 124–126. P302H relieving, olive 655-788-005 spring (1.5–3 psig), ⅜ in orifice (80 psig max inlet). 1 in NPT vent. Verify utility approval, capacity, vent protection, termination and overpressure protection. Cast profile and fasteners schematic.",
-      ...(!large ? { sizes: { param: "connection_size", mm: gasSizes } } : {}),
+      ...(!large ? { sizes: { param: "connection_size", mm: [smallest, largest] } } : {}),
     })];
   });
 }

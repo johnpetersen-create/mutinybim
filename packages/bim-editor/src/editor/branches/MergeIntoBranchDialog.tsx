@@ -4,7 +4,8 @@ import { useId, useState } from 'react'
 import type { BranchRef } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Field, FieldHint, Label, NativeSelect, Spinner } from '@permitzip/bim-ui'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
-import { isOpenBranch, type BranchMergeIntoReply } from './useBranches'
+import { NotDeletedRecords } from '../merge/NotDeletedRecords'
+import { isOpenBranch, type BranchMergeIntoReply, type MergeIntoExpect } from './useBranches'
 
 export interface MergeIntoBranchDialogProps {
   /** The branch whose work is merged (the open branch); null: the dialog is closed. */
@@ -12,8 +13,8 @@ export interface MergeIntoBranchDialogProps {
   /** Every listed branch; the target is picked from the open ones other than the source. Main is never offered. */
   readonly branches: readonly BranchRef[]
   readonly onOpenChange: (open: boolean) => void
-  /** Preview (nothing saved) or apply with the heads the person saw; throws an Error with words to show when refused. */
-  readonly onMerge: (input: { readonly source: string; readonly target: string; readonly preview: boolean; readonly expect?: { readonly sourceHead: number; readonly targetHead: number } }) => Promise<BranchMergeIntoReply>
+  /** Preview (nothing saved) or apply with the heads and starts the person saw; throws an Error with words to show when refused. */
+  readonly onMerge: (input: { readonly source: string; readonly target: string; readonly preview: boolean; readonly expect?: MergeIntoExpect }) => Promise<BranchMergeIntoReply>
   /** Called after a merge lands. */
   readonly onMerged?: (reply: BranchMergeIntoReply) => void
 }
@@ -57,7 +58,7 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
       source: source.branchId,
       target,
       preview: mode === 'preview',
-      ...(mode === 'merge' && preview ? { expect: { sourceHead: preview.sourceHead, targetHead: preview.targetHead } } : {}),
+      ...(mode === 'merge' && preview ? { expect: { sourceHead: preview.sourceHead, targetHead: preview.targetHead, sourceStart: preview.sourceStart, targetStart: preview.targetStart } } : {}),
     })
       .then((reply) => {
         if (mode === 'merge' && reply.status === 'merged') {
@@ -124,6 +125,7 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
               <Badge variant="secondary">{preview.edits.length} changed</Badge>
               <Badge variant="secondary">{preview.deletes.length} removed</Badge>
               {preview.conflicts.length > 0 ? <Badge variant="destructive">{preview.conflicts.length} conflicts</Badge> : null}
+              {preview.notDeleted?.length ? <Badge variant="outline">{preview.notDeleted.length} not removed</Badge> : null}
             </div>
             <p className="text-(--mutiny-muted)">{preview.message}</p>
             {preview.conflicts.length > 0 ? (
@@ -136,6 +138,7 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
                 {preview.conflicts.length > 5 ? <li>And {preview.conflicts.length - 5} more.</li> : null}
               </ul>
             ) : null}
+            {preview.notDeleted?.length ? <NotDeletedRecords records={preview.notDeleted} testId="merge-into-not-deleted" /> : null}
           </div>
         ) : null}
         {error ? (

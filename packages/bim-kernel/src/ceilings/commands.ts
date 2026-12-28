@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { fineLengthText, lengthText, pitchText, unitSystemOf, type UnitSystem } from "../display-units";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
@@ -272,7 +272,7 @@ function plural(n: number, one: string, many = `${one}s`): string {
 function describe(c: Ceiling, units: UnitSystem): string {
   const f = ceilingForm(c);
   const s = ceilingSlope(c);
-  const rise = s ? `, rising ${Math.round(Math.abs(s.pitch) * 12 * 10) / 10} in 12` : "";
+  const rise = s ? `, rising ${pitchText(Math.abs(s.pitch), units)}` : "";
   const holes = c.holes?.length ? ` less ${plural(c.holes.length, "opening")}` : "";
   const own = storedCeilingThicknessMm(c);
   const thick = own !== null ? `, ${fineLengthText(own, units)} thick` : "";

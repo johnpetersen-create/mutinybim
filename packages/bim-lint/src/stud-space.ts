@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fineLengthText, hostState, hostVoidsOf, isStudSpaceLayer, layerBandsMm, lengthText, lineJoinsOf, materialIn, organizationOf, phasesCoexist, sizeWidth, wallBodyProfile, wallRecessOf, type BimElement, type LayerBand, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
+import { fineLengthText, hostState, hostVoidsOf, isStudSpaceLayer, layerBandsMm, lengthText, lineJoinsOf, materialIn, organizationOf, phasesCoexist, sizeWidth, wallBodyProfile, wallRecessOf, type BimElement, type LayerBand, type ModelState, type PortRef, type RunSize, type UnitSystem } from "@permitzip/bim-kernel";
 import type { Aabb, Convex } from "./geometry/convex";
 import { middleBase, voidBase, voidBox } from "./geometry/wall-cuts";
 import { clashSize, convexHull2, wallHeightsAt } from "./shapes";
@@ -15,6 +15,10 @@ import { clashSize, convexHull2, wallHeightsAt } from "./shapes";
  * A layer is stud space only when it says so (the kernel's
  * `isStudSpaceLayer`). When none does, or the layers can't be placed across
  * the wall (`layerBandsMm`), the wall is solid as before.
+ *
+ * A pipe may also come in: a trap arm or a supply stub runs square through the
+ * boards on one face and ends in the studs, where it turns or meets its riser
+ * (`comesIn`). Its fittings there are read the same way.
  *
  * This is geometry alone. Holes and notches in the studs and plates
  * themselves aren't checked, so a fit says nothing about whether the framing
@@ -43,8 +47,16 @@ export interface StudOverrun {
   readonly how: "mounted" | "loose" | "line";
 }
 
-/** `fits`: wholly in the stud space. `over`: in it, but not wholly. Null: neither, so it meets the wall as a solid. */
-export type StudSpaceFit = { readonly fits: true } | { readonly over: StudOverrun } | null;
+/** Where a pipe that fits between the studs' sides leaves the wall all the same: into an opening, or out of its free end. */
+export interface StudExit {
+  /** The opening it reaches into; absent when it is the wall's end. */
+  readonly openingId?: string;
+  /** How far along the wall, mm. Absent when it runs right across the opening. */
+  readonly byMm?: number;
+}
+
+/** `fits`: wholly in the stud space. `over`: in it, but not wholly. `leaves`: a pipe that comes out of it along the wall. Null: none of these, so it meets the wall as a solid. */
+export type StudSpaceFit = { readonly fits: true } | { readonly over: StudOverrun } | { readonly leaves: StudExit } | null;
 
 interface StudBand {
   /** Offsets from the wall's centre line, positive to its left, mm. */
@@ -101,6 +113,111 @@ function axisOf(el: BimElement, across: (p: { readonly x: number; readonly y: nu
   return { driftMm, steep: rise > level, radiusMm: round ? (sizeWidth(clashSize(el.size, el.insulation)) / 2) * square : 0 };
 }
 
+type Across = (p: { readonly x: number; readonly y: number }) => number;
+/** A line at most this far off square to the wall (45 degrees) comes in through its face. One nearer the wall's own direction cuts a slot along it. */
+const SQUARE = Math.SQRT1_2 - 1e-3;
+
+/** Whether a straight run is square enough to the wall to come in through its face. `drift`: how far it travels across the wall. */
+const isSquare = (run: Extract<BimElement, { kind: "run_segment" }>, drift: number) =>
+  Math.abs(drift) >= SQUARE * Math.hypot(run.end.x - run.start.x, run.end.y - run.start.y, run.end.z - run.start.z);
+
+/** The same, for a run and a wall. */
+export function squareToWall(run: Extract<BimElement, { kind: "run_segment" }>, wall: Wall): boolean {
+  const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y, length = Math.hypot(dx, dy);
+  return length > 0 && isSquare(run, ((run.end.x - run.start.x) * -dy + (run.end.y - run.start.y) * dx) / length);
+}
+
+/** A pipe's or conduit's radius where it may touch something; null for a duct, whose sides don't pass between studs like a pipe's. */
+function roundRadius(size: RunSize, insulation: Parameters<typeof clashSize>[1]): number | null {
+  const outer = clashSize(size, insulation);
+  return outer.shape === "pipe" || outer.shape === "round" ? sizeWidth(outer) / 2 : null;
+}
+
+interface FittingAcross {
+  /** Its ports that look at a face of the wall: which way each looks, and what it is joined to. */
+  readonly facing: readonly { readonly way: 1 | -1; readonly radiusMm: number; readonly link: PortRef | undefined }[];
+  /** Its other ports: where each stands across the wall. */
+  readonly others: readonly { readonly offMm: number; readonly radiusMm: number }[];
+}
+
+/** A fitting's ports as the wall sees them; null when one isn't round. `turn` gives a direction's share across the wall. */
+function fittingAcross(el: Extract<BimElement, { kind: "run_fitting" }>, across: Across, turn: Across): FittingAcross | null {
+  const facing: FittingAcross["facing"][number][] = [], others: FittingAcross["others"][number][] = [];
+  for (const port of el.ports) {
+    const radiusMm = roundRadius(port.size, el.insulation), way = turn(port.direction);
+    if (radiusMm === null) return null;
+    if (Math.abs(way) >= SQUARE) facing.push({ way: way > 0 ? 1 : -1, radiusMm, link: port.link });
+    else others.push({ offMm: across(port.position), radiusMm: radiusMm * Math.sqrt(1 - way * way) });
+  }
+  return { facing, others };
+}
+
+/** A stack's double branch: fixtures on both sides of the wall drain into it, so a line that comes in on one side ends there. */
+const endsLine = (f: FittingAcross) => f.others.length >= 2;
+
+/** Whether the line that goes on from `link`, straight through its fittings, comes out of the wall on that side. */
+function comesOut(model: ModelState, link: PortRef | undefined, way: 1 | -1, half: number, across: Across, turn: Across): boolean {
+  const seen = new Set<string>();
+  for (let next = link; next && !seen.has(next.elementId); ) {
+    seen.add(next.elementId);
+    const el = model.elements[next.elementId];
+    if (el?.kind === "run_segment") {
+      const end = next.port === "start" ? "end" : "start", far = across(el[end]);
+      if (far * way > half + FIT_SLACK_MM) return true;
+      if ((far - across(el[next.port === "start" ? "start" : "end"])) * way <= 0) return false;
+      next = el.links[end];
+    } else if (el?.kind === "run_fitting") {
+      const ports = fittingAcross(el, across, turn);
+      if (!ports || endsLine(ports)) return false;
+      next = ports.facing.find((p) => p.way === way)?.link;
+    } else return false;
+  }
+  return false;
+}
+
+/**
+ * Whether a pipe, or a fitting on one, comes into the wall through a face of it and stays in the studs at `band`:
+ * square to the wall, no wider than the studs are deep, through boards alone, and not part of a line that goes on out
+ * of the other face.
+ */
+function comesIn(model: ModelState, el: BimElement, band: StudBand, lo: number, hi: number, half: number, across: Across, turn: Across): boolean {
+  const depth = band.hi - band.lo + FIT_SLACK_MM;
+  const past = { left: hi > band.hi + FIT_SLACK_MM, right: lo < band.lo - FIT_SLACK_MM };
+  if ((past.left && half - band.hi > MAX_BOARDS_MM) || (past.right && band.lo + half > MAX_BOARDS_MM)) return false;
+  if (el.kind === "run_segment") {
+    if (el.flex || past.left === past.right) return false;
+    const radius = roundRadius(el.size, el.insulation);
+    const drift = turn({ x: el.end.x - el.start.x, y: el.end.y - el.start.y });
+    if (radius === null || radius * 2 > depth || !isSquare(el, drift)) return false;
+    const way = past.left ? -1 : 1;
+    return !comesOut(model, drift * way > 0 ? el.links.end : el.links.start, way, half, across, turn);
+  }
+  if (el.kind !== "run_fitting") return false;
+  const ports = fittingAcross(el, across, turn);
+  if (!ports?.facing.length || ports.facing.some((p) => p.radiusMm * 2 > depth)) return false;
+  // A leg up or along the wall must fit the studs, or stand wholly outside the wall (the outlet of a stop at its face).
+  if (ports.others.some((o) => (o.offMm + o.radiusMm > band.hi + FIT_SLACK_MM || o.offMm - o.radiusMm < band.lo - FIT_SLACK_MM) && Math.abs(o.offMm) - o.radiusMm < half - FIT_SLACK_MM)) return false;
+  const middle = across(el.position);
+  return ([[past.left, 1], [past.right, -1]] as const).every(([out, side]) => !out ||
+    ((middle * side >= half - FIT_SLACK_MM || ports.facing.some((p) => p.way === side)) &&
+      (endsLine(ports) || !ports.facing.some((p) => p.way === -side && comesOut(model, p.link, p.way, half, across, turn)))));
+}
+
+/** The outline on the wall's face of what lies between its two faces, from points that say how far across the wall they are. */
+function betweenFaces(solids: readonly (readonly { readonly x: number; readonly y: number; readonly d: number }[])[], half: number): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (const points of solids) for (const [i, p] of points.entries()) {
+    if (Math.abs(p.d) <= half) out.push({ x: p.x, y: p.y });
+    // A line between two of a convex solid's points stays in it, so it meets each face inside the solid.
+    for (const q of points.slice(i + 1)) for (const face of [half, -half]) {
+      if ((p.d - face) * (q.d - face) >= 0) continue;
+      const t = (face - p.d) / (q.d - p.d);
+      out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    }
+  }
+  return out;
+}
+
 /** Lowest and highest point of a convex outline at a station within it. */
 function heightsOf(outline: readonly { readonly x: number; readonly y: number }[], s: number): readonly [number, number] {
   let lo = Infinity, hi = -Infinity;
@@ -121,7 +238,8 @@ function heightsOf(outline: readonly { readonly x: number; readonly y: number }[
  *
  * It fits when its whole body lies between the two sides of the stud layer,
  * wherever the wall's top and base run. A part mounted on a face may also
- * pass through the boards on that face. It is `over` when it stands in the
+ * pass through the boards on that face, and a pipe through those it comes in
+ * by (`comesIn`). It is `over` when it stands in the
  * studs without fitting them: a line whose axis stays between their sides, or
  * anything partly in them that stays within the wall's faces.
  *
@@ -138,7 +256,8 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const length = Math.hypot(dx, dy);
   if (!length) return null;
-  const across = (p: { readonly x: number; readonly y: number }) => ((p.x - wall.start.x) * -dy + (p.y - wall.start.y) * dx) / length;
+  const turn: Across = (d) => (d.x * -dy + d.y * dx) / length;
+  const across: Across = (p) => turn({ x: p.x - wall.start.x, y: p.y - wall.start.y });
 
   let mount: 1 | -1 | 0 = 0;
   if (el.kind === "part" && el.host?.kind === "wall_face" && el.host.elementId === wall.id) {
@@ -148,14 +267,17 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
   }
 
   let lo = Infinity, hi = -Infinity;
-  const seen: { x: number; y: number }[] = [];
+  const seen: { x: number; y: number; d: number }[] = [];
+  const solids: (typeof seen)[] = [];
   for (const piece of pieces) {
+    const from = seen.length;
     for (const p of piece.points) {
       const d = across(p);
       lo = Math.min(lo, d);
       hi = Math.max(hi, d);
-      seen.push({ x: ((p.x - wall.start.x) * dx + (p.y - wall.start.y) * dy) / length, y: p.z });
+      seen.push({ x: ((p.x - wall.start.x) * dx + (p.y - wall.start.y) * dy) / length, y: p.z, d });
     }
+    solids.push(seen.slice(from));
   }
   if (!(hi > lo)) return null;
   const middle = (lo + hi) / 2, half = wall.thickness / 2;
@@ -176,6 +298,10 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
   if (!best) return null;
   const { band, over, side } = best;
   const fits = over <= FIT_SLACK_MM;
+  if (!fits && !mount && layers.studs.some((b) => comesIn(model, el, b, lo, hi, half, across, turn))) {
+    const exit = exitOf(model, el, wall, wallBox, length, convexHull2(betweenFaces(solids, half)), false);
+    return exit === "none" ? { fits: true } : exit === "solid" ? null : { leaves: exit };
+  }
   if (!fits) {
     const along = axis && Math.abs(middle - (band.lo + band.hi) / 2) + axis.driftMm / 2 <= (band.hi - band.lo) / 2 + FIT_SLACK_MM;
     const inFaces = (mount === 1 || hi <= half + FIT_SLACK_MM) && (mount === -1 || lo >= -half - FIT_SLACK_MM);
@@ -183,7 +309,8 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
     const meetsStuds = hi > band.lo + FIT_SLACK_MM && lo < band.hi - FIT_SLACK_MM;
     if (!along && !(inFaces && meetsStuds && (mount || !acrossWall))) return null;
   }
-  if (!staysIn(model, el, wall, wallBox, length, convexHull2(seen), axis?.steep ?? false)) return null;
+  const exit = exitOf(model, el, wall, wallBox, length, convexHull2(seen), axis?.steep ?? false);
+  if (exit !== "none") return exit !== "solid" && fits && (el.kind === "run_segment" || el.kind === "run_fitting") ? { leaves: exit } : null;
   if (fits) return { fits: true };
 
   const edge = side === 1 ? band.hi : -band.lo;
@@ -219,24 +346,41 @@ export function withinWallHeights(wall: Wall, wallBox: Aabb, length: number, out
   });
 }
 
-/** Whether it leaves the wall only where the framing carries on, and meets none of the wall's openings. `outline` is its outline on the wall's face, in stations and elevations. */
-function staysIn(model: ModelState, el: BimElement, wall: Wall, wallBox: Aabb, length: number, outline: readonly { readonly x: number; readonly y: number }[], steep: boolean): boolean {
-  if (outline.length < 3) return false;
+/**
+ * Whether it leaves the wall only where the framing carries on, and meets none of the wall's openings: "none". Else where
+ * it comes out along the wall, or "solid" when it is over its top or under its base. `outline` is its outline on the
+ * wall's face, in stations and elevations.
+ */
+function exitOf(model: ModelState, el: BimElement, wall: Wall, wallBox: Aabb, length: number, outline: readonly { readonly x: number; readonly y: number }[], steep: boolean): StudExit | "none" | "solid" {
+  if (outline.length < 3) return "solid";
   const reach = voidBox({ profile: outline });
-  if (reach.x0 < -FIT_SLACK_MM || reach.x1 > length + FIT_SLACK_MM) {
+  const past = Math.max(-reach.x0, reach.x1 - length);
+  if (past > FIT_SLACK_MM) {
     const ends = lineJoinsOf(model.elements, wall.id)?.cleanups;
-    if (reach.x0 < -FIT_SLACK_MM && (ends?.[0].style ?? "free") === "free") return false;
-    if (reach.x1 > length + FIT_SLACK_MM && (ends?.[1].style ?? "free") === "free") return false;
+    if ((reach.x0 < -FIT_SLACK_MM && (ends?.[0].style ?? "free") === "free") || (reach.x1 > length + FIT_SLACK_MM && (ends?.[1].style ?? "free") === "free")) return { byMm: past };
   }
-  if (!steep && !withinWallHeights(wall, wallBox, length, outline, FIT_SLACK_MM)) return false;
+  if (!steep && !withinWallHeights(wall, wallBox, length, outline, FIT_SLACK_MM)) return "solid";
   const org = organizationOf(model);
   for (const v of hostVoidsOf(model.elements, wall.id)) {
     const cut = model.elements[v.elementId];
     if (v.profile.length < 3 || (cut && (!phasesCoexist(org, cut, el) || !phasesCoexist(org, cut, wall)))) continue;
     const box = voidBox(v), base = voidBase(wall, middleBase(wall, wallBox), length, v.profile);
-    if (reach.x1 > box.x0 + FIT_SLACK_MM && reach.x0 < box.x1 - FIT_SLACK_MM && reach.y1 > base + box.y0 + FIT_SLACK_MM && reach.y0 < base + box.y1 - FIT_SLACK_MM) return false;
+    if (reach.x1 > box.x0 + FIT_SLACK_MM && reach.x0 < box.x1 - FIT_SLACK_MM && reach.y1 > base + box.y0 + FIT_SLACK_MM && reach.y0 < base + box.y1 - FIT_SLACK_MM) {
+      const across = reach.x0 <= box.x0 && reach.x1 >= box.x1;
+      return { openingId: v.elementId, ...(across ? {} : { byMm: Math.min(reach.x1 - box.x0, box.x1 - reach.x0) }) };
+    }
   }
-  return true;
+  return "none";
+}
+
+/** What to say of a pipe that is between the studs but comes out of the wall along it, and what to do. `opening`: what it reaches into, in words. */
+export function studExitWords(exit: StudExit, name: string, wallName: string, opening: string | null, units: UnitSystem): { readonly message: string; readonly hint: string } {
+  if (exit.byMm === undefined) return { message: `${name} runs across ${opening ?? "an opening"} in ${wallName}`, hint: "take it over or under the opening, in the studs beside it" };
+  const by = exit.byMm < 25.4 ? fineLengthText(exit.byMm, units) : lengthText(exit.byMm, units);
+  const away = `move it at least ${lengthText(exit.byMm, units, { round: "up" })} along the wall`;
+  return opening === null
+    ? { message: `${name} comes ${by} out of the end of ${wallName}`, hint: `${away}, clear of its end stud` }
+    : { message: `${name} reaches ${by} into ${opening} in ${wallName}`, hint: `${away}, clear of the opening and the studs beside it` };
 }
 
 /** What to say of something too deep for the studs it stands in, or off their centre, and what to do: the same words in every clash rule. */

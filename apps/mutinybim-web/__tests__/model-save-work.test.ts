@@ -129,7 +129,7 @@ test("a save after the kept bytes are dropped, also half way through one, writes
   const host = await project(store, 2, 5);
   const copies = (await host.registry.list(modelId)).map(branch => branch.modelId);
   const target = path.join(dir, `${modelId}.json`);
-  const { bytes } = (await (store as unknown as { open: Map<string, Promise<{ bytes: ModelFileBytes }>> }).open.get(modelId))!;
+  const { bytes } = await (store as unknown as { open: Map<string, { opening: Promise<{ bytes: ModelFileBytes }> }> }).open.get(modelId)!.opening;
   const exact = async () => expect(await readFile(target, "utf8")).toBe(JSON.stringify({ format: "mutinybim-web/model@2", host: await host.snapshot() }));
   for (const [i, on] of [modelId, ...copies].entries()) {
     expect(bytes.keptBytes).toBeGreaterThan(0);

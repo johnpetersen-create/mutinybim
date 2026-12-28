@@ -7,6 +7,8 @@ import type { NoteLeader } from "./rich-text";
 import { crossingsWith, curveLength, curveOf, dist, endsOf, intersect, paramOf, piecePoints, withEndMoved, type Curve } from "./detail-curves";
 import { EndIndex, type EndName } from "./detail-lines";
 import { upgradeForEdit, type MigrationStep } from "./drafting-migrations";
+import { leadersOf, noteHasRefs } from "./anchor-resolution";
+import type { AnchorRef } from "./annotations";
 import { derivedId } from "../derived-id";
 import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
@@ -27,7 +29,7 @@ import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 export type ModifyOp =
   /** `disjoin`: lines joined to what moves stay put instead of stretching to follow. */
   | { readonly op: "move"; readonly delta: Vec2; readonly disjoin?: boolean }
-  | { readonly op: "copy"; readonly delta: Vec2 }
+  | { readonly op: "copy"; readonly delta: Vec2; /** Dimensions and notes that follow something not copied with them keep where they point now, as fixed positions, instead of refusing the copy. */ readonly detachReferences?: boolean }
   | { readonly op: "rotate"; readonly center: Vec2; readonly angleDeg: number; readonly copy?: boolean }
   | { readonly op: "scale"; readonly center: Vec2; readonly factor: number }
   | { readonly op: "mirror"; readonly a: Vec2; readonly b: Vec2; readonly copy?: boolean }
@@ -102,8 +104,8 @@ export type ModifyStep =
   | ({ readonly type: "update_drawing_item"; readonly itemId: string; readonly points?: Vec2[]; readonly detailGroup?: string | null; readonly dim?: NonNullable<DrawingItem["dim"]> } & { readonly [K in keyof DetailUpdate]?: NonNullable<DetailUpdate[K]> })
   /** A note moved with the geometry it points at: its box and every leader tip travel together. */
   | { readonly type: "move_text_note"; readonly itemId: string; readonly at: Vec2; readonly leaders: NoteLeader[] }
-  | { readonly type: "copy_drawing_items"; readonly itemIds: string[]; readonly offset: Vec2; readonly idPrefix: string }
-  | { readonly type: "add_drawing_item"; readonly itemId: string; readonly shape: DrawingItem["shape"]; readonly points: Vec2[]; readonly dim?: NonNullable<DrawingItem["dim"]>; readonly lineStyle?: DrawingItem["lineStyle"]; readonly ccw?: boolean; readonly closed?: boolean; readonly component?: NonNullable<DrawingItem["component"]>; readonly fill?: DrawingItem["fill"]; readonly batt?: DrawingItem["batt"]; readonly category?: DrawingItem["category"]; readonly detailGroup?: string }
+  | { readonly type: "copy_drawing_items"; readonly itemIds: string[]; readonly offset: Vec2; readonly idPrefix: string; readonly detachReferences?: boolean }
+  | { readonly type: "add_drawing_item"; readonly itemId: string; readonly shape: DrawingItem["shape"]; readonly points: Vec2[]; readonly dim?: NonNullable<DrawingItem["dim"]>; readonly lineStyle?: DrawingItem["lineStyle"]; readonly ccw?: boolean; readonly closed?: boolean; readonly component?: NonNullable<DrawingItem["component"]>; readonly fill?: DrawingItem["fill"]; readonly batt?: DrawingItem["batt"]; readonly category?: DrawingItem["category"]; readonly detailGroup?: string; readonly styleRef?: string }
   | { readonly type: "delete_drawing_item"; readonly itemId: string };
 
 export type ModifyPlan = { readonly ok: true; readonly steps: ModifyStep[]; readonly summary: string } | { readonly ok: false; readonly reason: string };
@@ -122,7 +124,7 @@ function carriedLeaders(it: DrawingItem, f: (p: Vec2) => Vec2): NoteLeader[] {
   const note = it.note;
   if (!note) return [];
   return [...(note.leader ? [note.leader] : []), ...(note.leaders ?? [])].map((l) => {
-    if (l.anchor) return l;
+    if (l.anchor || l.ref) return l;
     return { ...l, to: r3(f(l.to)), ...(l.elbow ? { elbow: r3(f(l.elbow)) } : {}) };
   });
 }
@@ -211,7 +213,7 @@ export function expandDetailGroups(items: readonly DrawingItem[], ids: readonly 
   return { items: out, missing };
 }
 
-const styleOf = (it: DrawingItem) => ({ ...(it.lineStyle ? { lineStyle: it.lineStyle } : {}), ...(it.category ? { category: it.category } : {}) });
+const styleOf = (it: DrawingItem) => ({ ...(it.lineStyle ? { lineStyle: it.lineStyle } : {}), ...(it.category ? { category: it.category } : {}), ...(it.styleRef ? { styleRef: it.styleRef } : {}) });
 
 /** The stored points (and direction) of the piece of a line or arc from t0 to t1. */
 function piece(it: DrawingItem, c: Curve, t0: number, t1: number): { points: Vec2[]; ccw?: boolean } {
@@ -575,7 +577,49 @@ function planChamfer(items: readonly DrawingItem[], op: Extract<ModifyOp, { op: 
   };
 }
 
-function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split" | "split_gap" }>, idPrefix: string): ModifyPlan {
+/** The items that follow `target` (a dimension's references, a note's leader references), with each reference remapped, or why that can't be done. */
+function remapFollowers(all: readonly DrawingItem[], target: string, remap: (ref: { readonly elementId: string; readonly anchor: string; readonly index?: number }) => { readonly elementId: string; readonly anchor: string; readonly index?: number } | string): ModifyStep[] | string {
+  const steps: ModifyStep[] = [];
+  for (const f of all) {
+    if (f.deleted || f.id === target) continue;
+    if (f.dim?.refs?.some((r) => r?.elementId === target)) {
+      let bad: string | null = null;
+      let changed = false;
+      const refs = f.dim.refs.map((r) => {
+        if (!r || r.elementId !== target) return r;
+        const m = remap(r);
+        if (typeof m === "string") {
+          bad = m;
+          return r;
+        }
+        if (m.elementId !== r.elementId || m.anchor !== r.anchor || m.index !== r.index) changed = true;
+        return { ...r, ...m } as AnchorRef;
+      });
+      if (bad) return bad;
+      if (changed) steps.push({ type: "update_drawing_item", itemId: f.id, dim: { ...f.dim, refs } });
+    }
+    if (f.note && leadersOf(f.note).some((l) => l.ref?.elementId === target)) {
+      let bad: string | null = null;
+      let changed = false;
+      const leaders = leadersOf(f.note).map((l) => {
+        if (!l.ref || l.ref.elementId !== target) return l;
+        const m = remap(l.ref);
+        if (typeof m === "string") {
+          bad = m;
+          return l;
+        }
+        if (m.elementId !== l.ref.elementId || m.anchor !== l.ref.anchor || m.index !== l.ref.index) changed = true;
+        return { ...l, ref: m };
+      });
+      if (bad) return bad;
+      const at = f.points[0];
+      if (at && changed) steps.push({ type: "move_text_note", itemId: f.id, at, leaders });
+    }
+  }
+  return steps;
+}
+
+function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split" | "split_gap" }>, idPrefix: string, all: readonly DrawingItem[] = []): ModifyPlan {
   if (it.shape === "circle") return { ok: false, reason: "A circle has no ends to split between. Draw it as two arcs." };
   const ta = paramOf(c, op.at);
   let cuts: [number, number];
@@ -591,12 +635,23 @@ function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split
   if (lo <= T_EPS || hi >= 1 - T_EPS) return { ok: false, reason: op.op === "split_gap" ? "The gap runs past an end. Click nearer the middle or use a smaller gap." : "Click a point between the ends to split there." };
   const first = piece(it, c, 0, lo);
   const second = piece(it, c, hi, 1);
+  // The first piece keeps the id, so what followed the original's far end must follow the second piece; what can't be placed refuses.
+  const secondId = derivedId(`${idPrefix}-${it.id}`);
+  const last = it.points.length - 1;
+  const followers = remapFollowers(all, it.id, (ref) => {
+    if (ref.index !== undefined) return ref.index === last && last > 0 ? { ...ref, elementId: secondId } : ref;
+    if (ref.anchor === "end") return { ...ref, elementId: secondId };
+    if (ref.anchor === "mid" || (ref.anchor === "center" && it.shape !== "arc")) return `Something follows the middle of this ${it.shape}, and a split leaves no middle to follow. Detach it first (detach_drawing_item_references), or have it follow an end.`;
+    return ref;
+  });
+  if (typeof followers === "string") return { ok: false, reason: followers };
   const summary = op.op === "split_gap" ? `Split the ${it.shape} with a ${Math.round(op.gap)} gap` : op.to ? `Split the ${it.shape} and delete the piece between` : `Split the ${it.shape}`;
   return {
     ok: true,
     steps: [
       { type: "update_drawing_item", itemId: it.id, points: first.points },
-      { type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${it.id}`), shape: it.shape, points: second.points, ...styleOf(it), ...(it.detailGroup ? { detailGroup: it.detailGroup } : {}), ...(second.ccw !== undefined ? { ccw: second.ccw } : {}) },
+      { type: "add_drawing_item", itemId: secondId, shape: it.shape, points: second.points, ...styleOf(it), ...(it.detailGroup ? { detailGroup: it.detailGroup } : {}), ...(second.ccw !== undefined ? { ccw: second.ccw } : {}) },
+      ...followers,
     ],
     summary,
   };
@@ -637,7 +692,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
       return done([...followed, ...noteSteps], `Move ${what}`);
     }
     case "copy":
-      return { ok: true, steps: [{ type: "copy_drawing_items", itemIds: items.map((i) => i.id), offset: operation.delta, idPrefix }], summary: `Copy ${what}` };
+      return { ok: true, steps: [{ type: "copy_drawing_items", itemIds: items.map((i) => i.id), offset: operation.delta, idPrefix, ...(operation.detachReferences ? { detachReferences: true } : {}) }], summary: `Copy ${what}` };
     case "array": {
       if (operation.count < 2 || operation.count > 100) return { ok: false, reason: "An array has 2 to 100 copies, counting the original." };
       const steps: ModifyStep[] = [];
@@ -678,6 +733,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
             const at = it.points[0];
             if (!at) continue;
             const moved = r3(t.f(at));
+            if (makesCopies && noteHasRefs(it.note)) return { ok: false, reason: "A copied note's leader would still follow the original drawing. Detach its leader first (detach_drawing_item_references)." };
             if (makesCopies) {
               steps.push({ type: "copy_drawing_items", itemIds: [it.id], offset: sub(moved, at), idPrefix: `${idPrefix}-${k}` });
               // The copy's leaders were only shifted by the copy; turn them with the rest of the copied detail.
@@ -697,7 +753,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
           const next = transformItem(it, t.f, t.turn, t.flips);
           const ccw = it.shape === "arc" && t.flips ? it.ccw === false : it.ccw;
           if (makesCopies) {
-            steps.push({ type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${k}-${it.id}`), shape: it.shape, points: next.points, ...(it.lineStyle ? { lineStyle: it.lineStyle } : {}), ...(ccw !== undefined ? { ccw } : {}), ...(it.closed !== undefined ? { closed: it.closed } : {}), ...(next.component ? { component: next.component } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.batt ? { batt: it.batt } : {}), ...(it.category ? { category: it.category } : {}), ...(group ? { detailGroup: group } : {}), ...(dim ? { dim } : {}) });
+            steps.push({ type: "add_drawing_item", itemId: derivedId(`${idPrefix}-${k}-${it.id}`), shape: it.shape, points: next.points, ...(it.lineStyle ? { lineStyle: it.lineStyle } : {}), ...(ccw !== undefined ? { ccw } : {}), ...(it.closed !== undefined ? { closed: it.closed } : {}), ...(next.component ? { component: next.component } : {}), ...(it.fill ? { fill: it.fill } : {}), ...(it.batt ? { batt: it.batt } : {}), ...(it.category ? { category: it.category } : {}), ...(it.styleRef ? { styleRef: it.styleRef } : {}), ...(group ? { detailGroup: group } : {}), ...(dim ? { dim } : {}) });
           } else {
             changes.push({ before: it, points: next.points, ...(it.shape === "arc" && ccw !== undefined ? { ccw } : {}), ...(next.component ? { component: next.component } : {}), ...(dim && dim !== it.dim ? { dim } : {}) });
           }
@@ -707,6 +763,14 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
         const own = withFollow(all, changes, true);
         if (typeof own === "string") return { ok: false, reason: own };
         steps.push(...own);
+        // A mirror reverses handedness, so what follows the left face of a mirrored item must now follow its right one (and the reverse).
+        if (operation.op === "mirror") {
+          for (const it of items) {
+            const swapped = remapFollowers(all.filter((f) => !picked.has(f.id as string)), it.id, (ref) => (ref.anchor === "edge_left" ? { ...ref, anchor: "edge_right" } : ref.anchor === "edge_right" ? { ...ref, anchor: "edge_left" } : ref));
+            if (typeof swapped === "string") return { ok: false, reason: swapped };
+            steps.push(...swapped);
+          }
+        }
       }
       const verb = operation.op === "rotate" ? `Rotate ${what} ${operation.angleDeg}°` : operation.op === "mirror" ? `Mirror ${what}` : operation.op === "scale" ? `Scale ${what} by ${operation.factor}` : `Polar array ${what} ${operation.count} times`;
       return { ok: true, steps, summary: makesCopies && operation.op !== "polar_array" ? `${verb} as a copy` : verb };
@@ -788,7 +852,7 @@ export function planModify(items: readonly DrawingItem[], operation: ModifyOp, i
       if (n !== 1) return { ok: false, reason: "Split one element at a time." };
       const got = lineOrArc(items[0], "Split");
       if (typeof got === "string") return { ok: false, reason: got };
-      return planSplit(got.it, got.c, operation, idPrefix);
+      return planSplit(got.it, got.c, operation, idPrefix, all);
     }
     case "move_end": {
       if (n !== 1) return { ok: false, reason: "Drag one end at a time." };

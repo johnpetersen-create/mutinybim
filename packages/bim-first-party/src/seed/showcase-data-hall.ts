@@ -256,9 +256,9 @@ export function showcaseDataHall(): readonly Command[] {
 
   // Primary E-W Girders (20) & Secondary N-S Beams (18) — every end lands directly on a grid column
   for (const gy of gyDefs) {
-    for (let i = 0; i < gxDefs.length - 1; i++) {
-      const a = gxDefs[i]!;
-      const b = gxDefs[i + 1]!;
+    for (const [i, a] of gxDefs.entries()) {
+      const b = gxDefs[i + 1];
+      if (!b) break; // the last line of columns starts no girder
       const bmId = `bm-dh-ew-${gy.key}-${i + 1}`;
       shellStageIds.push(bmId);
       structCmds.push({
@@ -276,9 +276,9 @@ export function showcaseDataHall(): readonly Command[] {
     }
   }
   for (const gx of gxDefs) {
-    for (let i = 0; i < gyDefs.length - 1; i++) {
-      const a = gyDefs[i]!;
-      const b = gyDefs[i + 1]!;
+    for (const [i, a] of gyDefs.entries()) {
+      const b = gyDefs[i + 1];
+      if (!b) break; // the last line of columns starts no beam
       const bmId = `bm-dh-ns-${gx.key}-${i + 1}`;
       shellStageIds.push(bmId);
       structCmds.push({
@@ -498,9 +498,9 @@ export function showcaseDataHall(): readonly Command[] {
     ...[164, 172].flatMap((x, xi) =>
       [1, 10, 19].map((y, yi) => led(`lt-dc-mt-${xi}-${yi}`, x, y, `FMT-${xi * 3 + yi + 1}`)),
     ),
-    // NOC / Operations Center (x=212..232, y=24..52): 2×4 uniform office-level grid (>= 25 fc avg)
+    // NOC / Operations Center (x=212..232, y=24..52): 2×5 grid for the office target of its use (>= 30 fc avg), clear of the return grille at y=39
     ...[217, 227].flatMap((x, xi) =>
-      [28, 35, 42, 48].map((y, yi) => led(`lt-dc-noc-${xi}-${yi}`, x, y, `FNC-${xi * 4 + yi + 1}`)),
+      [26.8, 31.2, 35.6, 42.4, 49.2].map((y, yi) => led(`lt-dc-noc-${xi}-${yi}`, x, y, `FNC-${xi * 5 + yi + 1}`)),
     ),
     // Ops Office & Break Room (x=212..232, y=-4..24): 2×4 uniform office-level grid (>= 25 fc avg)
     ...[217, 227].flatMap((x, xi) =>
@@ -866,7 +866,6 @@ export function showcaseDataHall(): readonly Command[] {
       elementId: "roof-dh-flat",
       levelId: "L2",
       kind: "architecture.roof",
-      name: "Building B Data Center Flat TPO Roof",
       placement: {
         kind: "area",
         outline: [
@@ -883,7 +882,7 @@ export function showcaseDataHall(): readonly Command[] {
         "architecture.roof_thickness_mm": 220,
         "architecture.roof_base_offset_mm": 0,
       },
-    } as unknown as Command,
+    },
 
     // Grids, Columns, Foundations & Structural Steel Framing
     ...gridCmds,
@@ -1296,6 +1295,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
   );
 
   const buswayIds = idsBy((el) => el.kind === "run_segment" && el.id.startsWith("show-hall-busway"));
+  const [firstBuswayId] = buswayIds;
   const crahIds = idsBy((el) => el.kind === "part" && el.id.startsWith("dc-crah-"));
 
   return [
@@ -1330,7 +1330,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
     ...classify("firm:uniformat_ii", "D30", coolingIds),
     ...classify("firm:uniformat_ii", "D50", powerGearIds),
     // Live Construction Admin: Showcase RFI (Q-101) + Approved-as-Noted Submittal with Cut-Sheet Divergence (SUB-26-01)
-    ...(buswayIds.length > 0
+    ...(firstBuswayId !== undefined
       ? [
           {
             type: "add_question" as const,
@@ -1381,7 +1381,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
           {
             type: "record_determination" as const,
             determinationId: "det-campus-busway-basis",
-            subject: { kind: "element" as const, id: buswayIds[0]! },
+            subject: { kind: "element" as const, id: firstBuswayId },
             key: "firm:data_hall.tier3_2n_busway",
             title: "Tier III 2N Overhead Busway Elevation & Clearance Basis",
             value: "10'-4\" AFF / 2N Concurrently Maintainable",
@@ -1598,6 +1598,63 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
             decidedBy: "K. Example, PE",
             decidedAt: "2026-09-01T12:00:00Z",
             edition: "2019",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-nds",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.nds",
+            title: "Structural Code of Record — NDS 2018",
+            value: "NDS 2018",
+            inputs: [
+              { key: "instrument", value: "NDS" },
+              { key: "edition", value: "2018" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active design standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2018",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-sdpws",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.sdpws",
+            title: "Structural Code of Record — SDPWS 2021",
+            value: "SDPWS 2021",
+            inputs: [
+              { key: "instrument", value: "SDPWS" },
+              { key: "edition", value: "2021" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active design standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2021",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-irc",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.irc",
+            title: "Structural Code of Record — IRC 2021",
+            value: "IRC 2021",
+            inputs: [
+              { key: "instrument", value: "IRC" },
+              { key: "edition", value: "2021" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active code setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2021",
             confidence: "high" as const,
           },
           {

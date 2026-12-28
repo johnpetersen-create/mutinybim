@@ -160,14 +160,16 @@ function ChangeKindBlocked({ message, onClose }: { readonly message: string; rea
 /**
  * Lane B's Versions slot (`VersionsList.renderExtra`): each saved version or
  * issued set classifies the range from the version listed below it up to
- * itself. "Now" has nothing to classify until it is saved.
+ * itself. "Now" has nothing to classify until it is saved. A host with no
+ * change orders keeps no classifications either, so its rows show nothing.
  */
 export function useChangeKindSlot(input: { readonly projectId: string; readonly modelId: string | null; readonly entries: readonly VersionEntry[] | null; readonly channel: BranchChannel | null; readonly model: ModelState | null; readonly store?: ModelStore }): (entry: VersionEntry) => ReactNode {
   const { projectId, modelId, entries, channel, model, store } = input
-  const { load, reload } = useChangeSignificance(projectId, modelId !== null)
+  const available = useEditorHost().data.changeOrders !== undefined
+  const { load, reload } = useChangeSignificance(projectId, available && modelId !== null)
   return useCallback(
     (entry: VersionEntry) => {
-      if (!modelId || !entries || entry.kind === 'now') return null
+      if (!available || !modelId || !entries || entry.kind === 'now') return null
       const at = entries.findIndex((e) => e.key === entry.key)
       const older = entries.slice(at + 1).find((e) => e.kind !== 'now' && e.revision < entry.revision)
       const target = versionRangeTarget(modelId, older?.revision ?? 0, entry.revision)
@@ -175,6 +177,6 @@ export function useChangeKindSlot(input: { readonly projectId: string; readonly 
       if (store) return <ModelFromStore store={store}>{(shown) => <ChangeKind projectId={projectId} target={target} load={load} onReload={reload} channel={channel} model={shown} />}</ModelFromStore>
       return <ChangeKind projectId={projectId} target={target} load={load} onReload={reload} channel={channel} model={model} />
     },
-    [projectId, modelId, entries, channel, model, store, load, reload],
+    [available, projectId, modelId, entries, channel, model, store, load, reload],
   )
 }

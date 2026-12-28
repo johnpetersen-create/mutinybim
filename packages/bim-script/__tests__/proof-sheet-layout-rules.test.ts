@@ -7,7 +7,7 @@
  * inspectSheetLayout no outOfBounds (it measured from the border, without the drawing area's 6 mm band). And a
  * schedule whose footer notes ran down onto the schedule under it passed both. Also: a long title block value fits.
  */
-import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, DRAFTING_CAD_STANDARDS_FEATURE, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { defineScript, documents, drafting, runScript, sliceModel, units, type ProofSheetReport, type SheetLayoutInspection } from "../src";
 
 const empty = (): ModelState => ({
@@ -23,10 +23,10 @@ interface Out {
   readonly proof: ProofSheetReport;
 }
 
-async function layoutAndProof(build: Parameters<typeof defineScript>[0]["run"]): Promise<Out & { readonly bad?: ProofSheetReport }> {
+async function layoutAndProof(build: Parameters<typeof defineScript>[0]["run"], features: readonly string[] = []): Promise<Out & { readonly bad?: ProofSheetReport }> {
   const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run: build });
   const model = empty();
-  const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], []), values: {}, scriptHash: "sha256:proof-layout-rules" });
+  const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], features), values: {}, scriptHash: "sha256:proof-layout-rules" });
   if (out.kind !== "edits") throw new Error(`expected edits, got ${out.kind}`);
   const bad = out.report?.find((r) => r.label === "bad")?.value as ProofSheetReport | undefined;
   return { ...(out.report?.find((r) => r.label === "out")?.value as Out), ...(bad ? { bad } : {}) };
@@ -43,6 +43,21 @@ describe("proofSheet and inspectSheetLayout use the drawing area an edit is warn
       ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sh), proof: documents.proofSheet(ctx, sh) });
     });
 
+  it("reports one collision with the total area of the separate title and north arrow", async () => {
+    const { layout, proof } = await layoutAndProof(ctx => {
+      const sh = documents.sheet(ctx, { number: "A-101", name: "Floor Plan" });
+      const crop = { from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(9600), y: units.mm(4800) } };
+      for (const [name, y] of [["upper", 150], ["lower", 255]] as const) {
+        const v = documents.planView(ctx, { level: "L1", name, scale: 48, crop });
+        documents.place(ctx, sh, v, { x: units.mm(300), y: units.mm(y) }, 48);
+      }
+      ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sh), proof: documents.proofSheet(ctx, sh) });
+    });
+    // The lower frame starts at y = 205. Title reaches 213.5, arrow reaches 221.
+    expect(layout.overlaps).toMatchObject([{ overlapAreaMm2: 120 * 8.5 + 12 * 16 }]);
+    expect(proof.findings.filter(f => f.kind === "viewport_overlap")).toHaveLength(1);
+  });
+
   it("finds sheet note text under a bottom title strip without counting the empty width of another note", async () => {
     const { layout, proof } = await layoutAndProof(ctx => {
       const titleBlockRow = documents.titleBlockDefinition({
@@ -57,6 +72,74 @@ describe("proofSheet and inspectSheetLayout use the drawing area an edit is warn
     expect(layout.outOfBounds).toHaveLength(1);
     expect(proof.counts.note_overhang).toBe(1);
     expect(proof.findings).toEqual([expect.objectContaining({ kind: "note_overhang", ids: [layout.outOfBounds[0]?.id] })]);
+  });
+
+  describe("a sheet's own lists and tables", () => {
+    const keynotes = Array.from({ length: 6 }, (_, i) => ({ key: String(i + 1), text: `KEYNOTE ${i + 1}` }));
+
+    it.each([false, true])("checks a note against printed table words, leaving blank paper usable (labelsOnly=%s)", async labelsOnly => {
+      const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+      const check = (x: number, y: number) => layoutAndProof(ctx => {
+        const sheet = documents.sheet(ctx, { number: "A-302", name: "FINISHES" });
+        documents.keynoteList(ctx, sheet, at(120, 160), { title: "FINISH KEYNOTES", keynotes, keyScope: "all_defined" });
+        drafting.note(ctx, { view: sheet, at: at(x, y), width: units.mm(90), text: "VERIFY" });
+        ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sheet), proof: documents.proofSheet(ctx, sheet, { labelsOnly }) });
+      });
+      for (const [x, y, words] of [[121, 161, "FINISH KEYNOTES"], [134, 171, "KEYNOTE 1"]] as const) {
+        const { layout, proof } = await check(x, y);
+        expect(layout.overlaps).toHaveLength(1);
+        expect(proof.findings).toEqual([expect.objectContaining({
+          kind: "collision", ids: expect.arrayContaining(layout.items.map(item => item.id)), message: expect.stringContaining(words),
+        })]);
+      }
+      // The same row still occupies this paper, but its text ends left of the note.
+      const clear = await check(222, 171);
+      expect(clear.layout.overlaps).toHaveLength(1);
+      expect(clear.proof.findings).toEqual([]);
+    });
+
+    it.each([false, true])("checks the white mask past a short note line against the table title (labelsOnly=%s)", async labelsOnly => {
+      const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+      const check = (mask: boolean) => layoutAndProof(ctx => {
+        const sheet = documents.sheet(ctx, { number: "M-01", name: "Notes" });
+        documents.keynoteList(ctx, sheet, at(120, 160), { title: "SUPPLY NOTES", keynotes: [{ key: "1", text: "GRILLE" }], keyScope: "all_defined" });
+        // Only the first line reaches across the table, and it prints above it.
+        drafting.note(ctx, {
+          view: sheet, at: at(85, 151), width: units.mm(120), textHeight: units.mm(3), mask,
+          text: "VERIFY DUCT CLEARANCE BEFORE INSTALLATION\nA\nB\nC",
+        });
+        ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sheet), proof: documents.proofSheet(ctx, sheet, { labelsOnly }) });
+      }, [DRAFTING_CAD_STANDARDS_FEATURE]);
+
+      expect((await check(false)).proof.findings).toEqual([]);
+      const { layout, proof } = await check(true);
+      expect(proof.findings).toContainEqual(expect.objectContaining({
+        kind: "collision", ids: expect.arrayContaining(layout.items.map(item => item.id)), message: expect.stringContaining("SUPPLY NOTES"),
+      }));
+    });
+
+    /** An ARCH D sheet's border runs from 12.7 to 596.9 mm down the paper. */
+    const listAt = (y: number) =>
+      layoutAndProof((ctx) => {
+        const sheet = documents.sheet(ctx, { number: "A-301", name: "ELEVATIONS" });
+        documents.keynoteList(ctx, sheet, { x: units.mm(500), y: units.mm(y) }, { title: "ELEVATION KEYNOTES", keynotes, keyScope: "all_defined" });
+        drafting.note(ctx, { view: sheet, at: { x: units.mm(60), y: units.mm(y) }, width: units.mm(150), text: "MARK | QTY | NOTE\nP1 | 4 | ONE\nP2 | 6 | TWO\nP3 | 8 | THREE" });
+        ctx.report("out", { layout: documents.inspectSheetLayout(ctx, sheet), proof: documents.proofSheet(ctx, sheet) });
+      });
+
+    it("are flagged in both when they run past the border", async () => {
+      const { layout, proof } = await listAt(585);
+      expect(layout.outOfBounds.map((o) => o.reason)).toEqual([expect.stringMatching(/^bottom edge/), expect.stringMatching(/^bottom edge/)]);
+      expect(proof.counts.note_overhang).toBe(2);
+      expect(proof.findings.flatMap((f) => f.ids).sort()).toEqual(layout.outOfBounds.map((o) => o.id).sort());
+      expect(proof.findings.map((f) => f.message)).toContainEqual(expect.stringMatching(/^Keynote list "ELEVATION KEYNOTES" on sheet A-301 runs past the bottom /));
+    });
+
+    it("pass in both on the sheet", async () => {
+      const { layout, proof } = await listAt(300);
+      expect(layout.outOfBounds).toEqual([]);
+      expect(proof.findings).toEqual([]);
+    });
   });
 
   it("flags the reported frame (top edge 14.39 mm) in both", async () => {

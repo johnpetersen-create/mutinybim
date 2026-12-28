@@ -7,10 +7,17 @@
  * the kernel.
  */
 export * from "./pack";
+export { SHOWCASE_FAN_CHECKLIST } from "./commissioning-example";
 export * from "./automation/controls";
 export * from "./automation/review";
 export * from "./automation/drawing-set";
 export { unitEnergyReport, type UnitEnergyGroup, type UnitEnergyReport, type UnitEnergyRow } from "./automation/drawing-energy";
+export { UNIT_OPERATION_DIAGRAM } from "./automation/drawing-operation";
+export { CAPACITY_TABLE_DIAGRAM } from "./automation/drawing-capacity-table";
+export { DUCT_CUT_LIST_DIAGRAM } from "./fabrication/drawing";
+export { ductBlanks, jointLengths, savedCutList, type DuctBlank, type DuctBlanks, type NotLaidOut } from "./fabrication/duct-blanks";
+export { cutListCsv, DUCT_BLANKS_EXPORT_TARGET } from "./fabrication/export-target";
+export { ductCutListSchema, DUCT_CUT_LIST_TYPE, type DuctCutListSpec } from "./fabrication/record";
 export { rtuOperation, simulateRtu } from "./automation/sequence";
 export { MECHANICAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { MECHANICAL_LINKED_REFERENCE } from "./linked-reference";
@@ -29,6 +36,7 @@ export * from "./connections/adapter";
 export * from "./connections/tree";
 export * from "./connections/translate";
 export * from "./fields/mechanical";
+export { CLEARANCE_FIELD_PROVIDER } from "./fields/clearance";
 export * from "./fields/pressurization";
 export * from "./fields/thermal";
 export * from "./fields/ventilation";
@@ -36,6 +44,10 @@ export * from "./fields/ventilation-inputs";
 export * from "./routing/duct-design-commands";
 export * from "./routing/duct-sizing";
 export * from "./calc/acoustics";
+export * from "./calc/dwelling-ventilation";
+export * from "./calc/dryer-exhaust";
+export * from "./calc/fabric-duct";
+export { FABRIC_DUCT_PARAM } from "./fields/fabric-duct";
 export * from "./calc/mechanical/plugins";
 export * from "./calc/mechanical/makeup-air";
 export * from "./calc/mechanical/pressurization";
@@ -46,7 +58,7 @@ export { occupancyBelowTableRule } from "./lint/occupancy";
 export { energyCodeOptionRule } from "./lint/energy-code";
 export * from "./lint/balance";
 export { MECHANICAL_END_TYPES } from "./connections/end-types";
-export { evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "./calc/unit-cooling";
+export { evaluateUnitCoolingLoad, unitsServingSpaces, zoneAirflowsFromRooms, type UnitCoolingCheck } from "./calc/unit-cooling";
 export { mechanicalStarterTypes, supersededMechanicalStarterTypes } from "./library/mechanical";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ADDON_UI } from "./ui";
@@ -62,6 +74,7 @@ export * from "./heat-gain/kitchen";
 // Round 14 M14: route checks on the Checklist, kitchen heat on the room, top / bottom taps.
 export * from "./lint/route-crossings";
 export * from "./lint/opposed-takeoffs";
+export { EQUIPMENT_SERVICE_SPACE_RULE_ID, serviceSpaceRule } from "./lint/service-space";
 export * from "./facets/heat-gain-row";
 export * from "./connections/taps-faces";
 export * from "./diagrams/air-schematic";
@@ -104,3 +117,4 @@ export * from "./blocks/load-report-table";
 export * from "./calc/load-report";
 export { thermalDesignDayLoadsCalc, THERMAL_DESIGN_DAY_CALCS, type DesignDayLoadsDetail, type DesignDaySpaceLoadRow } from "./calc/thermal-loads-plugin";
 export { MECHANICAL_MATERIAL, MECHANICAL_MATERIALS } from "./materials";
+export { MECHANICAL_EFFECTS } from "./controls/effects";

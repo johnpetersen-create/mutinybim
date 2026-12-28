@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { WalkKey } from "./walk-keys";
+import type { LookKey, WalkKey } from "./walk-keys";
 
 /** Seconds to reach the orbit point (the point the last zoom or click chose) from any distance: the speed follows the distance. */
 const WALK_SECONDS_TO_ORBIT_POINT = 2;
@@ -40,6 +40,10 @@ export function releaseWalkOnBlur(walk: WalkMotion, target: Window): () => void 
   return () => target.removeEventListener("blur", release);
 }
 
+/** How fast a held arrow key turns and tilts the view, radians a second. */
+export const KEY_TURN_RADPS = 1.7;
+export const KEY_TILT_RADPS = 1.3;
+
 /**
  * The keys held for a walk and the speed they have eased to (scene metres a
  * second, world axes). The host reports each key press and release; the frame
@@ -47,6 +51,8 @@ export function releaseWalkOnBlur(walk: WalkMotion, target: Window): () => void 
  */
 export class WalkMotion {
   private readonly held = new Set<WalkKey>();
+  /** The arrow keys held to look around. */
+  readonly look = new Set<LookKey>();
   private readonly velocity = new THREE.Vector3();
   /** The person's pace as a multiple of the distance-led speed (`walkSpeedFor`), 1 by default. The right-button wheel and the host's slider set it. */
   speedScale = 1;
@@ -62,6 +68,7 @@ export class WalkMotion {
   /** Every key let go at once (the walk ended, the window lost focus): the camera eases to a stop. */
   releaseAll(): void {
     this.held.clear();
+    this.look.clear();
   }
 
   /** The camera is at rest: no speed left (keys may be held for a walk that is not on). */
@@ -72,7 +79,14 @@ export class WalkMotion {
   /** Stops at once (the view changes under the walk): nothing eases anywhere. */
   stop(): void {
     this.held.clear();
+    this.look.clear();
     this.velocity.set(0, 0, 0);
+  }
+
+  /** How far the view turns (left) and tilts (up) in `delta` seconds, radians. */
+  turn(delta: number): { left: number; up: number } {
+    const held = (key: LookKey) => Number(this.look.has(key));
+    return { left: KEY_TURN_RADPS * delta * (held("left") - held("right")), up: KEY_TILT_RADPS * delta * (held("up") - held("down")) };
   }
 
   /**

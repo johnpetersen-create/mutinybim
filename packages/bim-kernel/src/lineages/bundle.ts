@@ -2,6 +2,7 @@ import type { Changeset } from "../changeset";
 import { signoffFields, signoffRecordHash, type SignoffRecord } from "../responsibility/signoff-chain";
 import { readLineage } from "./branch";
 import type { Lineage } from "./types";
+import { isRecord } from "../stored-record";
 
 /**
  * Lineage bundles, format v1 (D1, federation): a lineage carried to another
@@ -41,12 +42,6 @@ export interface LineageBundle {
 
 export type BundleRead = { readonly ok: true; readonly value: LineageBundle } | { readonly ok: false; readonly problems: readonly string[] };
 
-type Raw = Readonly<Record<string, unknown>>;
-
-function isRecord(v: unknown): v is Raw {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 const HEX64 = /^[0-9a-f]{64}$/;
 
 function wholeAtLeast(v: unknown, min: number): v is number {
@@ -82,6 +77,11 @@ function readChangesets(raw: unknown, after: number, problems: string[]): Change
   return raw as Changeset[];
 }
 
+/** A sign-off record's shape. Its hash, checked after, proves the fields are the ones signed. */
+function isSignoffShape(r: unknown): r is SignoffRecord {
+  return isRecord(r) && wholeAtLeast(r.seq, 1) && typeof r.recordKind === "string" && typeof r.prevHash === "string" && typeof r.recordHash === "string" && isRecord(r.payload);
+}
+
 function readSignoffs(raw: unknown, problems: string[]): SignoffRecord[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -89,13 +89,11 @@ function readSignoffs(raw: unknown, problems: string[]): SignoffRecord[] {
     return [];
   }
   const out: SignoffRecord[] = [];
-  raw.forEach((r, i) => {
-    if (!isRecord(r) || !wholeAtLeast(r.seq, 1) || typeof r.recordKind !== "string" || typeof r.prevHash !== "string" || typeof r.recordHash !== "string" || !isRecord(r.payload)) {
+  raw.forEach((record: unknown, i) => {
+    if (!isSignoffShape(record)) {
       problems.push(`sign-off record ${i + 1} needs its sequence, kind, payload and hashes`);
       return;
     }
-    // Shape checked; the hash below proves the fields are the ones signed.
-    const record = r as unknown as SignoffRecord;
     let hash: string | null = null;
     try {
       hash = signoffRecordHash(record.prevHash, signoffFields(record));

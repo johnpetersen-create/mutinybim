@@ -1,7 +1,7 @@
 import { executeCommand, withTypeInstances, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
-import type { Severity } from "@permitzip/bim-lint";
-import { evaluateClashes } from "./kit-checks";
+import { finish, stepsWithin, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashSteps } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 import { parseScriptOutput, type ScriptOutput } from "./output";
 
@@ -9,8 +9,8 @@ import { parseScriptOutput, type ScriptOutput } from "./output";
  * Automatic Self-Clash Guard for `@permitzip/bim-script`.
  *
  * Whenever a script creates or edits routed runs or placed parts
- * (`run_segment`, `run_fitting`, `part`), evaluates hard clashes
- * (`clash-hard`, `clash-self`) scoped to the elements created/edited by the
+ * (`run_segment`, `run_fitting`, `part`), evaluates hard and self clashes
+ * (including registered add-on rules) scoped to the elements touched by the
  * script itself and produces concise structured warnings so agents immediately
  * see if their own routed pipes/ducts/equipment clash before applying.
  */
@@ -20,7 +20,8 @@ export type SelfClashKind = (typeof SELF_CLASH_KINDS)[number];
 const SELF_CLASH_KIND_SET: ReadonlySet<string> = new Set(SELF_CLASH_KINDS);
 
 export interface SelfClashWarning {
-  readonly rule: "clash-hard" | "clash-self";
+  /** Lint rule ID matching the key in `byRule`, including add-on rules. */
+  readonly rule: string;
   readonly severity: Severity;
   /** Element ids participating in the clash. */
   readonly elements: readonly string[];
@@ -65,7 +66,7 @@ export interface SelfClashOptions {
 }
 
 /**
- * Evaluates hard/self clashes (`clash-hard`, `clash-self`) on an already-computed
+ * Evaluates hard/self clashes on an already-computed
  * post-script model, scoped strictly to `touchedIds` whose element kind is
  * `run_segment`, `run_fitting`, or `part`.
  */
@@ -74,6 +75,11 @@ export function evaluateSelfClashesOnModel(
   touchedIds: readonly string[],
   options: SelfClashOptions = {},
 ): SelfClashReport {
+  return finish(selfClashStepsOnModel(after, touchedIds, options));
+}
+
+/** Yield between checks without replaying a script that already produced this model. */
+export function* selfClashStepsOnModel(after: ModelState, touchedIds: readonly string[], options: SelfClashOptions = {}): Steps<SelfClashReport> {
   // An edited part type reshapes its placed parts: they are checked as touched.
   const reach = withTypeInstances(after.elements, touchedIds);
   const cut = touchedScopeWarning(reach);
@@ -96,8 +102,9 @@ export function evaluateSelfClashesOnModel(
   }
 
   const checkedSet = new Set(checkedIds);
-  const rawFindings = withPackSet(options.packs, () =>
-    evaluateClashes(
+  const rawFindings = yield* stepsWithin(
+    (run) => withPackSet(options.packs, run),
+    clashSteps(
       after,
       {
         ruleset: "coordination",
@@ -123,7 +130,7 @@ export function evaluateSelfClashesOnModel(
   const warnings: SelfClashWarning[] = filtered.slice(0, maxWarnings).map((f) => {
     const touchedElements = f.elementIds.filter((id) => checkedSet.has(id));
     return {
-      rule: f.rule === "clash-self" ? "clash-self" : "clash-hard",
+      rule: f.rule,
       severity: f.severity,
       elements: f.elementIds,
       touchedElements,
@@ -164,6 +171,15 @@ export function evaluateSelfClashes(
   rawOutput: ScriptOutput | unknown,
   options: SelfClashOptions = {},
 ): SelfClashReport {
+  return finish(selfClashSteps(before, rawOutput, options));
+}
+
+/** `evaluateSelfClashes` in small steps, for a host that must let other work in between (`inTurns`). */
+export function* selfClashSteps(
+  before: ModelState,
+  rawOutput: ScriptOutput | unknown,
+  options: SelfClashOptions = {},
+): Steps<SelfClashReport> {
   const output: ScriptOutput = parseScriptOutput(rawOutput);
   if (output.kind !== "edits" || output.batches.length === 0) {
     return {
@@ -195,7 +211,8 @@ export function evaluateSelfClashes(
     }),
   );
 
-  return evaluateSelfClashesOnModel(head, [...touched], options);
+  yield;
+  return yield* selfClashStepsOnModel(head, [...touched], options);
 }
 
 /** Formats a concise error message when `failOnSelfClash: true` rejects a run. */

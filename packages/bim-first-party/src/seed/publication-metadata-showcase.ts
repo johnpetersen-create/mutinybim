@@ -13,16 +13,18 @@ const claims: readonly PublicationClaim[] = [
 
 export function publicationMetadataShowcaseCommands(model: ModelState): readonly Command[] {
   const { report } = preparePublicationReview(model, { claims, draft: { number: "G-704", name: "PUBLICATION METADATA REVIEW" } });
+  const { draft } = report;
+  if (!draft) throw new Error("showcase: G-704 needs the publication draft it prints");
   const sheetId = "sheet-g704-publication-review";
   const paragraph = (text: string, bold = false) => ({ runs: [{ text, bold }] });
   return [
     { type: "create_sheet", sheetId, number: "G-704", name: "PUBLICATION METADATA REVIEW", discipline: "general", group: "Coordination",
-      sortOrder: 704, fields: { ...report.draft!.fields, issue_purpose: "DRAFT / NOT ISSUED" },
+      sortOrder: 704, fields: { ...draft.fields, issue_purpose: "DRAFT / NOT ISSUED" },
     },
     { type: "create_text_note", itemId: "note-g704-publication-review", ownerId: sheetId, width: 445, textSize: 4, at: { x: 90, y: 112 },
       paragraphs: [paragraph("SYNTHETIC PUBLICATION DRAFT  /  NOT ISSUED", true),
         paragraph("Native draft title block fields come from these source-reviewed facts. This sheet does not issue a package."),
-        paragraph(`Physical site for this draft: ${report.draft!.fields.address}`),
+        paragraph(`Physical site for this draft: ${draft.fields.address}`),
         ...report.fields.map(({ label, state }) => paragraph(`${label}: ${state}`)),
         paragraph("Client address is withheld. The drawing project code is not substituted for the unconfirmed contract identifier."),
         paragraph("The contact is registry-only and never printed. The physical site and drawing code are approved for this draft."),

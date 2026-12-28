@@ -1,6 +1,7 @@
-import { branchAcceptsEdits, branchModelId, isQuestionRecordKind, MAIN_LINE_ID, parseBranchModelId, questionIdsRepliedTo, questionRecordsOf, questionsFromOtherLines, type BimElement, type BranchRef, type QuestionLine } from "@permitzip/bim-kernel";
+import { branchAcceptsEdits, branchModelId, isQuestionRecordKind, MAIN_LINE_ID, questionIdsRepliedTo, questionRecordsOf, questionsFromOtherLines, type BimElement, type BranchRef, type QuestionLine } from "@permitzip/bim-kernel";
 import type { SliceBranchQuestions } from "@permitzip/bim-script";
 import { STATE_AT_MAX_IDS, type AgentSession } from "@permitzip/bim-sync";
+import { baseModelOf, inTime, openLine, SCRIPT_BRANCH_WAIT_MS } from "./branch-reader";
 import { resolveBranchTarget } from "./branches";
 import type { ModelAccess } from "./host";
 
@@ -30,7 +31,7 @@ export interface BranchQuestionLimits {
 }
 
 /** What a script reads with `reads.branchQuestions`. */
-export const SCRIPT_BRANCH_QUESTION_LIMITS: BranchQuestionLimits = { branches: 100, questions: 50, replies: 3, opens: 20, waitMs: 20_000 };
+export const SCRIPT_BRANCH_QUESTION_LIMITS: BranchQuestionLimits = { branches: 100, questions: 50, replies: 3, opens: 20, waitMs: SCRIPT_BRANCH_WAIT_MS };
 /** What every model summary carries. */
 export const SUMMARY_BRANCH_QUESTION_LIMITS: BranchQuestionLimits = { branches: 100, questions: 10, replies: 1, opens: 5, waitMs: 3_000 };
 
@@ -40,8 +41,6 @@ const AT_ONCE = 4;
 const NAMED_UNREAD = 10;
 /** Most changed records one branch is asked for this way; a branch that changed more is opened instead. */
 const CHANGED_AT_ONCE = 2_000;
-/** An area no level can be named, so only what belongs to the whole model loads: questions do, the geometry stays on the server. */
-const NO_AREA = "(no level)";
 
 interface Line {
   readonly id: string;
@@ -49,20 +48,8 @@ interface Line {
   readonly modelId: string;
 }
 
-const baseModelOf = (modelId: string): string => parseBranchModelId(modelId)?.baseModelId ?? modelId;
-
 type Reader = { readonly withModel: ModelAccess["withModel"] };
 type Target = { readonly project_id: string };
-
-/** Opens one line as the caller; null when it isn't theirs to read (or the host opened something else). */
-async function openLine<T>(host: Reader, extra: unknown, target: Target, line: Line, work: (session: AgentSession) => T): Promise<T | null> {
-  try {
-    return await host.withModel(extra, { project_id: target.project_id, model_id: line.modelId, level: NO_AREA, ...(line.id === MAIN_LINE_ID ? { branch: "main" } : {}) }, async (session) =>
-      session.model().modelId === line.modelId ? work(session) : null);
-  } catch {
-    return null;
-  }
-}
 
 type QuestionRecords = QuestionLine["elements"];
 type LineEnd = "main" | { readonly branchId: string };
@@ -104,17 +91,6 @@ async function someAtOnce<T>(items: readonly T[], endsAt: number, work: (item: T
     }
   };
   await inTime(Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, lane)), endsAt);
-}
-
-/** The answer if it comes by `endsAt`; undefined when it is late or fails. */
-async function inTime<T>(answer: Promise<T>, endsAt: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), Math.max(0, endsAt - Date.now())); });
-  try {
-    return await Promise.race([answer.catch(() => undefined), late]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export type BranchQuestionsRead = { readonly ok: true; readonly read: SliceBranchQuestions } | { readonly ok: false; readonly message: string };
@@ -212,7 +188,7 @@ export async function canStillReadLines(host: Reader, extra: unknown, target: Ta
   const baseModelId = baseModelOf(modelId);
   let open = 0;
   await someAtOnce(lineIds, Date.now() + SCRIPT_BRANCH_QUESTION_LIMITS.waitMs, async (id) => {
-    if (await openLine(host, extra, target, { id, name: id, modelId: id === MAIN_LINE_ID ? baseModelId : branchModelId(baseModelId, id) }, () => true)) open += 1;
+    if (await openLine(host, extra, target, { id, modelId: id === MAIN_LINE_ID ? baseModelId : branchModelId(baseModelId, id) }, () => true)) open += 1;
   });
   return open === lineIds.length;
 }

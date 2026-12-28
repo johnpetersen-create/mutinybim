@@ -366,8 +366,8 @@ describe("IFC -> plan background", () => {
   });
 
   it("a vertical section cuts the wall to its true thickness and height, in the section's frame", () => {
-    // Cut across the wall at x = 10 ft, from 5 ft south to 5 ft north, looking west.
-    for (const direction of [1, -1] as const) {
+    // Cut across the wall at x = 10 ft, from 5 ft south to 5 ft north. Looking west (1) south is at the left. Looking east (-1) north is.
+    for (const [direction, from, to] of [[1, 5, 5.5], [-1, 4.5, 5]] as const) {
       const { plan, stats } = cutIfcSection(api, modelId, {
         id: "t",
         file: "feet-wall.ifc",
@@ -378,9 +378,9 @@ describe("IFC -> plan background", () => {
       });
       expect(stats.cut).toBe(1);
       const wall = extent(layer(plan, "cut:IFCWALL"));
-      // u = distance along the cut from its start: the wall's 6" (y = 0..0.5 ft) sits 5 ft along; v = elevation 0..10 ft.
-      expect(wall.minX).toBeCloseTo(5 * FT, 0);
-      expect(wall.maxX).toBeCloseTo(5.5 * FT, 0);
+      // u = distance along the cut from the end at the viewer's left to the wall's 6" (y = 0..0.5 ft). v = elevation 0..10 ft.
+      expect(wall.minX).toBeCloseTo(from * FT, 0);
+      expect(wall.maxX).toBeCloseTo(to * FT, 0);
       expect(wall.minY).toBeCloseTo(0, 0);
       expect(wall.maxY).toBeCloseTo(10 * FT, 0);
     }

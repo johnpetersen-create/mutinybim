@@ -6,17 +6,20 @@
  * is the caller's (a view index); without one, a sheet scope covers nothing,
  * so it can never approve more than the lead meant.
  *
- * Every answer is per element; nothing here scans the model.
+ * Every answer is per element; nothing here scans the model. What part types
+ * are drawn from is read once, and only when a stored file is among them.
  */
 import { activeCategoryRegistry } from "../categories/registry";
 import { elementClass } from "../categories/element";
 import { resolveField } from "../fields/resolver";
 import { GLOBAL_PARTITION, partitionOf } from "../partition";
+import { MESH_FILE_KIND, meshFileIdsOf } from "../part-model/mesh-file";
 import { disciplineOfStoredCategory } from "../parts";
 import { connectorDomainOf, systemRules } from "../routing/rules";
 import type { MepSystem } from "../routing/types";
 import { isWalkedService, serviceById } from "../services/registry";
 import type { ScheduleValueFilter } from "../schedules/definition";
+import { elementsOfKind } from "../store";
 import type { BimElement, ModelState, Partition } from "../types";
 import type { CoverageContext } from "./types";
 
@@ -82,8 +85,19 @@ export interface ModelCoverageOptions {
 export function modelCoverageContext(model: Pick<ModelState, "elements">, options: ModelCoverageOptions = {}): CoverageContext {
   const { elements } = model;
   const registry = activeCategoryRegistry();
+  // A stored file is reviewed with the part type drawn from it: nobody approves a file by itself.
+  let files: Map<string, string> | null = null;
+  const fileDiscipline = (id: string) => {
+    if (!files) {
+      files = new Map();
+      for (const type of elementsOfKind(elements, "part_type")) for (const file of meshFileIdsOf(type.definition)) {
+        if (!files.has(file)) files.set(file, reviewPartition(type).discipline);
+      }
+    }
+    return files.get(id);
+  };
   return {
-    disciplineOf: (el) => reviewPartition(el).discipline,
+    disciplineOf: (el) => (String(el.kind) === MESH_FILE_KIND ? fileDiscipline(el.id) : undefined) ?? reviewPartition(el).discipline,
     classOf: (el) => elementClass(elements, el, registry) ?? undefined,
     isA: (classId, ancestor) => classId === ancestor || registry.lineage(classId).includes(ancestor),
     systemsOf: (el) => {

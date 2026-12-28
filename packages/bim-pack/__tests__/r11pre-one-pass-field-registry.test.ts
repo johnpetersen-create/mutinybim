@@ -11,7 +11,7 @@
  * The registries built in one pass equal the three-pass ones (fingerprint
  * and every class's fields) for first-party sets and an outside add-on.
  */
-import { builtinRegistry, fieldProviderRegistry, fieldProviderRegistryBuilder, packClassRegistry, packParameterField, PARAMETER_SET_POINT, withPackParameters, type Registry } from "@permitzip/bim-kernel";
+import { addUseFields, builtinRegistry, fieldProviderRegistry, fieldProviderRegistryBuilder, packClassRegistry, packParameterField, PARAMETER_SET_POINT, withPackParameters, type Registry } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet, type Pack } from "@permitzip/bim-kernel/packs";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { STRUCTURAL_PACK } from "@permitzip/bim-pack-structural";
@@ -25,17 +25,17 @@ function outsidePack(): Pack {
   return built.pack;
 }
 
-/** Round 10's composition: the provider registry, then the classes, then the parameters, each built. */
+/** Round 10's composition: the provider registry, then the classes, then the parameters, each built, with the walk settings last. */
 function threePass(set: PackSet): Registry {
   return withPackSet(set, () => {
     const withClasses = packClassRegistry(fieldProviderRegistryBuilder().build(), set);
     const sets = set.packItems(PARAMETER_SET_POINT);
-    if (sets.length === 0) return withClasses;
     const b = withClasses.extend();
     for (const s of sets) {
       const source = `provider:pack:${s.id.slice(0, Math.max(0, s.id.indexOf(".")))}` as const;
       for (const p of s.parameters) b.addField({ ...packParameterField(p), source });
     }
+    addUseFields(b, set);
     return b.build();
   });
 }

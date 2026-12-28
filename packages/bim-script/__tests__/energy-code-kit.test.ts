@@ -9,7 +9,7 @@ import { MECHANICAL_PACK } from "@permitzip/bim-pack-mechanical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { PackSet, bindModelPacks } from "@permitzip/bim-pack";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, documents, equipment, mechanical, parts, runScript, searchReference, sliceModel, units, type EnergyCodeData, type EnergyCodeGiven, type HvacRatings, type ProvisionSetInput, type ScriptContext } from "../src";
+import { building, controls, defineScript, documents, equipment, mechanical, parts, runScript, searchReference, sliceModel, units, type EnergyCodeData, type EnergyCodeGiven, type HvacRatings, type ProvisionSetInput, type ScriptContext } from "../src";
 
 const packs = PackSet.create([MECHANICAL_PACK]);
 
@@ -41,10 +41,10 @@ const unit = (ratings: HvacRatings = RATINGS, code: EnergyCodeData = CODE) => {
   p.box({ length: units.in(84), width: units.in(48), height: units.in(42) });
   return p.hvacRatings(ratings).energyCodeData(code).build();
 };
-function place(ctx: ScriptContext, code?: EnergyCodeData): void {
+function place(ctx: ScriptContext, code?: EnergyCodeData) {
   ctx.edit({ type: "save_part_types", label: "Unit", types: [{ typeId: "test.energy-code", definition: unit(RATINGS, code) }] });
   const level = building.level(ctx, { name: "Test roof", elevation: units.ft(40) });
-  equipment.place(ctx, { level, type: "test.energy-code", at: { x: units.ft(500), y: units.ft(500) }, mark: "RTU-X" });
+  return equipment.place(ctx, { level, type: "test.energy-code", at: { x: units.ft(500), y: units.ft(500) }, mark: "RTU-X" });
 }
 
 describe("PartBuilder.energyCodeData", () => {
@@ -78,6 +78,16 @@ describe("mechanical.energyCodeCheck", () => {
     const [report] = r.value ?? [];
     expect(report).toMatchObject({ ok: true, code: { id: "iecc_2021", chosen: "named" }, climateZone: "4A", occupancy: "all_other", occupancyAssumed: true });
     expect(report?.openItems).toContainEqual(expect.objectContaining({ unit: "RTU-X", provision: "economizer", section: "C403.5" }));
+  });
+
+  it("reads an economizer limit set in the sequence", async () => {
+    const at = (setpoint: string) => inScript((ctx) => {
+      const device = place(ctx, { ...CODE, economizer: "air", economizerHighLimit: "fixed_dry_bulb" });
+      controls.addPoints(ctx, { device, points: [{ purpose: "economizer.high_limit", name: "Economizer high limit", tag: "ECON-HI", type: "AV", units: "°F", setpoint }] });
+      return mechanical.energyCodeCheck(ctx, { units: ["RTU-X"], code: "iecc_2021", climateZone: "4A" });
+    });
+    const limit = async (setpoint: string) => { const r = await at(setpoint); expect(r.error).toBeUndefined(); return r.value?.units[0]?.checks.find((c) => c.id === "economizer_high_limit")?.provided; };
+    expect([await limit("65"), await limit("70")]).toEqual(["yes", "no"]);
   });
 
   it("keeps the building row open in both script results and sheet data when reviewing a type", async () => {

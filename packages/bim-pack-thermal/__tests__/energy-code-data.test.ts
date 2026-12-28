@@ -4,7 +4,8 @@
  *
  * What an energy-code check reads from a unit, and what it leaves unstated.
  */
-import { buildCoolingCapacityTables, coolingStageAirflowParam, COOLING_TABLE_SOURCE_PARAM, readEnergyCodeUnitData } from "../src";
+import { buildCoolingCapacityTables, coolingStageAirflowParam, COOLING_TABLE_SOURCE_PARAM, readEnergyCodeUnitData, type SequenceControlSetting } from "../src";
+import { measure } from "@permitzip/bim-units";
 import { partTypeWith, syntheticSpec } from "./synthetic-unit-table";
 
 describe("reading a unit's data", () => {
@@ -43,6 +44,25 @@ describe("reading a unit's data", () => {
     expect(at({ economizer_high_limit_f: 75 }, {}, { economizer_high_limit_f: 65 })).toEqual([65, 0]);
     // A setting that can't be read is not replaced by the unit's own.
     expect(at({ economizer_high_limit_f: "high" }, { economizer_high_limit_f: 65 })).toEqual([undefined, 1]);
+  });
+
+  it("reads the limits the energy model runs with, from the unit's data and its sequence, and settles nothing they disagree on", () => {
+    const sequence = (F: number | null, btuLb: number | null): readonly SequenceControlSetting[] => [
+      ...(F === null ? [] : [{ id: "economizer.high_limit" as const, value: measure("temperature", F, "degF"), recordId: "p1" as SequenceControlSetting["recordId"] }]),
+      ...(btuLb === null ? [] : [{ id: "economizer.high_limit_enthalpy" as const, value: measure("specific_enthalpy", btuLb, "Btu/lb"), recordId: "p2" as SequenceControlSetting["recordId"] }]),
+    ];
+    const at = (values: Record<string, number>, stated: readonly SequenceControlSetting[]) => {
+      const d = readEnergyCodeUnitData({ def: plain, values: { economizer: true, ...values }, sequence: stated });
+      return [d.highLimitF?.value, d.highLimitBtuLb?.value, d.issues.length];
+    };
+    expect(at({}, sequence(65, 28))).toEqual([65, 28, 0]);
+    expect(at({ economizer_high_limit_f: 65 }, sequence(65, 28))).toEqual([65, 28, 0]);
+    expect(at({ economizer_high_limit_f: 65 }, sequence(70, 28))).toEqual([undefined, 28, 1]);
+    expect(at({ economizer_high_limit_btu_lb: 26 }, sequence(65, 28))).toEqual([65, undefined, 1]);
+    // An unusable value in the unit's data is never replaced by the sequence's, and takes nothing from the other limit.
+    expect(at({ economizer_high_limit_btu_lb: 0 }, sequence(65, 28))).toEqual([65, undefined, 1]);
+    // Out of range in the sequence.
+    expect(at({}, sequence(720, 28))).toEqual([undefined, 28, 1]);
   });
 
   it("reads an economizer from a yes or no, or from the outdoor air section the energy model reads", () => {

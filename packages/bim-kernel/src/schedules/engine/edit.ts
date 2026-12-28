@@ -3,6 +3,7 @@ import { quantityValues } from "../../elements/quantity-values";
 import { fromSI } from "@permitzip/bim-units";
 import { parseCommand } from "../../command-core";
 import type { Command } from "../../commands";
+import { organizationLocksForWrite } from "../../organization/rules";
 import { draftElements, elementsOfKind } from "../../store";
 import type { BimElement } from "../../types";
 import type { Elements, FieldType, FieldWriteTarget } from "./fields";
@@ -42,7 +43,7 @@ export type CellEditPlan =
       readonly affectedElementIds: readonly string[];
       /** The question to ask before committing, null when the edit only touches the row's own elements. */
       readonly confirm: string | null;
-    } & ({ readonly scope: "instance" } | { readonly scope: "type"; readonly typeLabel: string }))
+    } & ({ readonly scope: "instance"; readonly lockedCount?: number } | { readonly scope: "type"; readonly typeLabel: string }))
   | { readonly ok: false; readonly reason: string };
 
 /** Which argument names the element a command edits. */
@@ -198,11 +199,28 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
     return { ok: true, commands, scope, typeLabel: names, affectedElementIds: affected.length > 0 ? affected : typeIds, confirm };
   }
 
+  // A combined row leaves out the items a lock holds and says so, instead of
+  // the whole row being refused at commit. One item keeps the commit's own refusal.
+  const held = rowElements.length > 1 ? lockedOf(elements, rowElements) : new Set<string>();
+  const open = held.size > 0 ? rowElements.filter((el) => !held.has(el.id)) : rowElements;
+  if (open.length === 0) return { ok: false, reason: `All ${rowElements.length} items on this row are locked, so none can be changed. Unlock them first.` };
   const commands: Command[] = [];
-  for (const el of rowElements) {
+  for (const el of open) {
     const c = commandFor(target, el, v.value, "instance");
     if (!c.ok) return c;
     commands.push(c.command);
   }
-  return { ok: true, commands, scope, affectedElementIds: rowElements.map((el) => el.id), confirm: rowElements.length > 1 ? `Changes all ${rowElements.length} items on this row` : null };
+  const confirm =
+    held.size > 0
+      ? `Changes ${open.length} of ${rowElements.length} items on this row. ${held.size === 1 ? "1 is locked and stays as it is" : `${held.size} are locked and stay as they are`}.`
+      : rowElements.length > 1
+        ? `Changes all ${rowElements.length} items on this row`
+        : null;
+  return { ok: true, commands, scope, affectedElementIds: open.map((el) => el.id), ...(held.size ? { lockedCount: held.size } : {}), confirm };
+}
+
+/** The row's items a group, element or category lock holds: the same check the commit makes. */
+function lockedOf(elements: Elements, rowElements: readonly BimElement[]): Set<string> {
+  const locks = organizationLocksForWrite(elements, rowElements.map((el) => el.id));
+  return new Set(locks.map((lock) => lock.elementId));
 }

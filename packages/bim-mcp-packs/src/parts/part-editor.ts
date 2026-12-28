@@ -7,6 +7,7 @@ import {
   definitionTypes,
   exampleFloorDrain,
   exampleRooftopUnit,
+  clearanceBounds,
   localBounds,
   partDefinition,
   partDefinitionFieldsSchema,
@@ -151,7 +152,7 @@ export function registerBimPartEditorTools(server: McpServer): void {
             })),
             ...(definition.clearances?.length
               ? {
-                  clearances: resolveClearances(definition.clearances, undefined, b, (d) => resolveDim(definition, {}, d)).map((z) => ({
+                  clearances: resolveClearances(definition.clearances, undefined, clearanceBounds(prims), (d) => resolveDim(definition, {}, d)).map((z) => ({
                     id: z.id,
                     name: z.name,
                     face: z.face,

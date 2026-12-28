@@ -145,7 +145,7 @@ describe("pipe dimension data (published dimensional standards)", () => {
 
 const PIPE_FAMILIES = fittingFamilies().filter((f) => f.domain === "pipe");
 
-function syntheticElements(material: "copper" | "pvc" | "black_steel" | "csst", kind: MepSystem["systemKind"]): { elements: Record<string, BimElement>; system: MepSystem; host: RunSegment; branchSeg: RunSegment } {
+function syntheticElements(material: "copper" | "pex" | "pvc" | "black_steel" | "csst", kind: MepSystem["systemKind"]): { elements: Record<string, BimElement>; system: MepSystem; host: RunSegment; branchSeg: RunSegment } {
   const size: RunSize = { shape: "pipe", nominalMm: 2 * IN, material };
   const base = { version: 0, authoredRev: {}, domain: "pipe" as const, systemId: "sys" as ElementId, levelId: "lvl" as ElementId };
   const system: MepSystem = { id: "sys" as ElementId, kind: "mep_system", version: 0, authoredRev: {}, name: "S", systemKind: kind, domain: "pipe" };
@@ -155,14 +155,20 @@ function syntheticElements(material: "copper" | "pvc" | "black_steel" | "csst", 
 }
 
 describe("pipe fitting families as data", () => {
-  it("every pipe family offers a joint, has materials and services, and a parametric take-out", () => {
+  it("pipe families declare materials, services and either jointed construction or a continuous bend", () => {
     expect(PIPE_FAMILIES.length).toBeGreaterThan(35);
     for (const f of PIPE_FAMILIES) {
       expect(f.pipe).toBeDefined();
       expect(f.pipe?.materials.length).toBeGreaterThan(0);
       expect(f.pipe?.services.length).toBeGreaterThan(0);
-      expect(f.params.find((p) => p.key === "joint")?.kind).toBe("choice");
-      expect(f.params.some((p) => p.key === "takeout_mm")).toBe(true);
+      if (f.pipe?.continuousBend) {
+        expect(f.pipe.form).toBe("bend");
+        expect(f.pipe.joints).toEqual([]);
+        expect(f.params.map((p) => p.key)).toEqual(["r_over_d"]);
+      } else {
+        expect(f.params.find((p) => p.key === "joint")?.kind).toBe("choice");
+        expect(f.params.some((p) => p.key === "takeout_mm")).toBe(true);
+      }
     }
     const ids = PIPE_FAMILIES.map((f) => f.id);
     for (const want of ["dwv.sanitary_tee", "dwv.combo_wye_eighth", "dwv.quarter_bend_long_sweep", "dwv.quarter_bend_short_sweep", "dwv.eighth_bend", "dwv.sixteenth_bend", "dwv.closet_bend", "dwv.cleanout_tee", "dwv.p_trap", "dwv.vent_tee", "dwv.test_tee", "pipe.water.elbow_90", "pipe.water.tee", "pipe.valve.ball", "pipe.valve.prv", "pipe.gas.drip_leg", "pipe.gas.cock", "pipe.gas.csst_tee"]) {
@@ -172,7 +178,7 @@ describe("pipe fitting families as data", () => {
 
   it("bends: take-out R tan(θ/2) with R = r/D x OD, ports on the body's faces, a closed mesh", () => {
     for (const fam of PIPE_FAMILIES.filter((f) => f.pipe?.form === "bend")) {
-      const material = fam.pipe?.materials.includes("copper") ? "copper" : fam.pipe?.materials.includes("pvc") ? "pvc" : fam.pipe?.materials[0] === "csst" ? "csst" : "black_steel";
+      const material = fam.pipe?.materials[0] === "pex" ? "pex" : fam.pipe?.materials.includes("copper") ? "copper" : fam.pipe?.materials.includes("pvc") ? "pvc" : fam.pipe?.materials[0] === "csst" ? "csst" : "black_steel";
       const { elements } = syntheticElements(material, "other");
       const angle = fam.angles === "45" ? 45 : fam.angles === "22.5" ? 22.5 : 90;
       const rad = (angle * Math.PI) / 180;
