@@ -6,8 +6,11 @@
  */
 import {
   applyReferenceDisplay,
+  changedReferenceCategories,
   linkedContextSolids,
+  referenceDisplayPreset,
   resolveReferenceDisplay,
+  withCategoriesShown,
   type LinkedSurfaceElement,
   type LinkedSurfaceSource,
   type ReferenceDisplay,
@@ -102,6 +105,40 @@ describe("an exact class set on its own is an exception, field by field", () => 
     expect(printed3d(stored({ IFCSLAB: { visible: true } }), slab)).toEqual(["IfcSlabStandardCase"]);
     expect(printed3d(stored({ IFCSLAB: { visible: true }, IFCSLABSTANDARDCASE: { halftone: false } }), slab)).toEqual(["IfcSlabStandardCase"]);
     expect(printed3d(stored({ IFCSLAB: { visible: true }, IFCSLABSTANDARDCASE: { visible: false } }), slab)).toEqual([]);
+  });
+});
+
+describe("lines drawn inside an element follow its category", () => {
+  it("a joint with a pen of its own takes the category's tone and keeps the pen", () => {
+    const ref: SheetReference = { ...background("IFCWALL", "IFCWALL:LAYER_JOINT"), strokes: { cut: { pen: "wide", tone: "ink" }, "cut:IFCWALL:LAYER_JOINT": { pen: "thin", tone: "ink" } } };
+    const draw = (display: ReferenceDisplay) => applyReferenceDisplay(ref, resolveReferenceDisplay(display, "drawing", "architecture"))?.strokes;
+    expect(draw(stored({ IFCWALL: { halftone: false } }))).toMatchObject({ "cut:IFCWALL": { pen: "wide", tone: "ink" }, "cut:IFCWALL:LAYER_JOINT": { pen: "thin", tone: "ink" } });
+    expect(draw(stored({ IFCWALL: { halftone: true } }, false))).toMatchObject({ "cut:IFCWALL": { pen: "wide", tone: "halftone" }, "cut:IFCWALL:LAYER_JOINT": { pen: "thin", tone: "halftone" } });
+  });
+});
+
+describe("a setting that changes nothing isn't a change", () => {
+  const changed = (categories: Categories, surface: "drawing" | "3d" = "3d") => changedReferenceCategories(stored(categories), surface);
+
+  it("leaves out an empty entry and a plain show", () => {
+    expect(changed({ IFCPUMP: {}, IFCWALL: { visible: true }, IFCWALLSTANDARDCASE: { visible: true } })).toEqual([]);
+    expect(changedReferenceCategories(undefined, "3d")).toEqual([]);
+  });
+
+  it("keeps a colour, a hide, a show inside a hidden category and a request for overhead", () => {
+    const categories: Categories = { IFCPUMP: { halftone: true }, IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { visible: true }, IFCSLAB: { visible: true } };
+    expect(changed(categories)).toEqual(Object.keys(categories));
+    expect(changed(categories, "drawing")).toEqual(["IFCPUMP", "IFCWALL", "IFCWALLSTANDARDCASE"]);
+  });
+
+  it("does not make a link read Custom", () => {
+    expect(referenceDisplayPreset(stored({ IFCPUMP: {}, IFCWALL: { visible: true } }))).toBe("halftone");
+    expect(referenceDisplayPreset(stored({ IFCSLAB: { visible: true } }))).toBe("custom");
+  });
+
+  it("is not left behind when hidden categories show again", () => {
+    const shown = withCategoriesShown(stored({ IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { visible: true }, IFCSLAB: { visible: true } }));
+    expect(shown).toEqual(stored({ IFCSLAB: { visible: true } }));
   });
 });
 

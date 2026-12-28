@@ -8,7 +8,7 @@
  */
 import '@testing-library/jest-dom'
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
-import { asElementId, type Command, type ReferenceDisplay, type ViewElement } from '@permitzip/bim-kernel'
+import { asElementId, type Command, type ReferenceCategoryDisplay, type ReferenceDisplay, type ViewElement } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { LinkedModelDisplayFields, LinkedModelDisplaySelect } from '../src/editor/linked-display/LinkedModelDisplayControls'
 import { linkedPickVisibility } from '../src/editor/linked-display/linked-pick-visibility'
@@ -129,6 +129,43 @@ describe.each(['light', 'dark'] as const)('the category rows in %s mode', (schem
     await choose('Walls of Services', 'Halftone')
     expect(saved).toEqual([{ visible: true, halftone: false, categories: { IFCWALL: { halftone: true } } }])
   })
+
+  const STANDARD = 'Walls (IFCWALLSTANDARDCASE only) of Services'
+  const standard = (own: ReferenceCategoryDisplay, category: ReferenceCategoryDisplay = hidden): ReferenceDisplay => ({ visible: true, halftone: false, categories: { IFCWALL: category, IFCWALLSTANDARDCASE: own } })
+
+  it.each([['Halftone', true], ['Full colour', false]])('walls shown inside a hidden category stay shown when set to %s', async (choice, halftone) => {
+    const { saved } = openRows(standard({ visible: true, halftone: !halftone }))
+    await choose(STANDARD, choice)
+    expect(saved).toEqual([standard({ visible: true, halftone })])
+  })
+
+  it('an exception that only sets a colour reads Hidden while its category is hidden, and a colour brings it back', async () => {
+    const { saved } = openRows(standard({ halftone: true }))
+    expect(screen.getByRole('combobox', { name: STANDARD })).toHaveTextContent('Hidden')
+    await choose(STANDARD, 'Halftone')
+    expect(saved).toEqual([standard({ visible: true, halftone: true })])
+  })
+
+  it('a plain show inside a hidden category reads as the model draws, and Like the model still removes it', async () => {
+    const { saved } = openRows(standard({ visible: true }))
+    expect(screen.getByRole('combobox', { name: STANDARD })).toHaveTextContent('Full colour')
+    await choose(STANDARD, 'Like the model')
+    expect(saved).toEqual([{ visible: true, halftone: false, categories: { IFCWALL: hidden } }])
+  })
+
+  it("an exception's overhead tick follows its category, which decides it", () => {
+    openRows({ visible: true, halftone: false, categories: { IFCSLAB: hidden, IFCSLABSTANDARDCASE: { visible: true, halftone: true } } })
+    const tick = screen.getByRole('checkbox', { name: 'Print overhead floors (IFCSLABSTANDARDCASE only) of Services' })
+    expect(tick).toBeChecked()
+    expect(tick).toBeDisabled()
+  })
+
+  it('a setting that changes nothing is not counted and has no row', () => {
+    const { toggle } = openRows({ visible: true, halftone: false, categories: { IFCPUMP: {}, IFCWALLSTANDARDCASE: { visible: true } } })
+    expect(toggle).toHaveTextContent(/^By category$/)
+    expect(screen.queryByRole('combobox', { name: STANDARD })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Pumps of Services' })).toBeNull()
+  })
 })
 
 describe("the linked model's card", () => {
@@ -169,6 +206,7 @@ describe('right-click › Hide category', () => {
   it('on a plain wall says that every wall goes, and on a class that covers no other just names it', () => {
     const untouched: ReferenceDisplay = { visible: true, halftone: true }
     expect(hideCategory('IfcWall', untouched).action.label).toBe('Hide category (IFCWALL: all walls) in this view')
+    expect(hideCategory('IfcOpeningElement', untouched).action.label).toBe('Hide category (IFCOPENINGELEMENT: all openings) in this view')
     expect(hideCategory('IfcPipeSegment', untouched).action.label).toBe('Hide category (IFCPIPESEGMENT) in this view')
   })
 
