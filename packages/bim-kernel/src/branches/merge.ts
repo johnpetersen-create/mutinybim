@@ -20,6 +20,7 @@ import { finish, guard, withReportingSettings, type ExecuteResult } from "../com
 import { TrackedReader } from "../model";
 import { mergedPhaseOrderProblem } from "../organization/phase-order";
 import { currentSchemaVersion, schemaSteps, schemaVersionOf } from "../schema-version/registry";
+import { GLOBAL_PARTITION, isGlobalByKind } from "../partition";
 import { draftElements } from "../store";
 import { treeNetwork } from "../tree-network";
 import { MAX_VIEW_HIDDEN_ELEMENTS, MAY_BE_ON_SEVERAL_SHEETS, type DrawingItem, type Viewport } from "../documents";
@@ -312,12 +313,15 @@ function normalizeSchemaForMerge(el: BimElement | null): BimElement | null {
   return record;
 }
 
-/** A record's content without the per-side bookkeeping (version counters, authored-revision stamps, or quiet schema representation differences). */
+/**
+ * A record's content without the per-side bookkeeping (version counters, authored-revision stamps, or quiet schema
+ * representation differences). A level or part type stored without a partition reads as one that states the global partition.
+ */
 function content(el: BimElement | null): string {
   const norm = normalizeSchemaForMerge(el);
   if (norm === null) return "null";
   const { version: _v, authoredRev: _a, ...rest } = norm;
-  return canonicalJson(rest);
+  return canonicalJson(isGlobalByKind(norm) ? { ...rest, partition: GLOBAL_PARTITION } : rest);
 }
 
 /** Whether two records hold the same content for merging (bookkeeping such as version counters ignored). */

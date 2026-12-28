@@ -181,7 +181,12 @@ const PARALLEL_SUPPLY: Row = [
   "parallel-supply-flow", "warning", "systems", 1, undefined,
   "Stored pipe flow counts from one source on a shared supply header",
 ];
+const WATER_DROP: Row = [
+  "water-straight-drop", "info", "systems", 1, undefined,
+  "An open domestic water drop turns under its own main",
+];
 const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => {
+  if (row[0] === "stale-print-before-issue") return [WATER_DROP, row];
   if (row[0] === "edited-operator-view") return [row, LOST_ANCHOR];
   if (row[0] === "system-without-terminals") return [row, PARALLEL_SUPPLY];
   return [row];

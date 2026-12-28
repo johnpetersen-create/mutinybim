@@ -235,6 +235,17 @@ function componentBox(model: ModelState, el: Component): PlanBox | null {
   return measuredBody(model, el, (box) => {
     growBox(box, { x: el.position.x - reach, y: el.position.y - reach });
     growBox(box, { x: el.position.x + reach, y: el.position.y + reach });
+    // One placed along a path (a stationed centreline) draws the whole path, not only its start.
+    if (el.placement?.kind !== "path") return;
+    let from = el.placement.start;
+    for (const segment of el.placement.segments) {
+      const sagitta = segment.kind === "arc" ? (Math.abs(segment.bulge) * Math.hypot(segment.to.x - from.x, segment.to.y - from.y)) / 2 : 0;
+      for (const end of [from, segment.to]) {
+        growBox(box, { x: end.x - sagitta, y: end.y - sagitta });
+        growBox(box, { x: end.x + sagitta, y: end.y + sagitta });
+      }
+      from = segment.to;
+    }
   });
 }
 

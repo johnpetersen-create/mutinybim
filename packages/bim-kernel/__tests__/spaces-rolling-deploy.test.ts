@@ -21,6 +21,7 @@ import {
   executeCommand,
   recomputeDerived,
   validateModel,
+  withUpgradePolicy,
   type BimElement,
   type Command,
   type ModelState,
@@ -31,13 +32,15 @@ import { executeSpaceDesignCommand, type SpaceDesignCommand } from "../src/space
 const L1 = asElementId("L1");
 
 function base(): ModelState {
-  const level: BimElement = { id: L1, kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 };
-  let model: ModelState = { modelId: "rd", revision: 0 as ModelState["revision"], elements: { [L1]: level }, connections: [], settings: DEFAULT_SETTINGS };
+  let model: ModelState = { modelId: "rd", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const run = (c: Command) => {
-    const r = executeCommand(model, c);
+    const r = withUpgradePolicy(() => true, () => executeCommand(model, c));
     if (!r.ok) throw new Error(`${c.type}: ${r.error.message}`);
     model = r.model;
   };
+  run({ type: "create_level", levelId: L1, name: "Level 1", elevationMm: 0 });
+  // Something for the plan to draw, so that comparing two plans isn't comparing two empty ones.
+  run({ type: "create_element", elementId: "w1", kind: "wall", levelId: L1, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 9000, y: 0 } }, size: { thicknessMm: 200, heightMm: 3000 } });
   run({ type: "create_view", viewId: "v-plan", name: "Level 1 plan", viewType: "floor_plan", props: { level: "Level 1" } });
   return model;
 }
@@ -61,12 +64,22 @@ describe("rolling deploy: an older client receiving spaces, zones and underlays"
     const before = base();
     // The wire is JSON: the old reader gets plain records of kinds it doesn't know.
     const after: ModelState = JSON.parse(JSON.stringify(withSpatialDesign(before))) as ModelState;
-    expect(Object.values(after.elements).map((e) => e.kind).sort()).toEqual(["drawing_underlay", "level", "space", "view", "zone"]);
+    expect(Object.values(after.elements).map((e) => e.kind).sort()).toEqual(["drawing_underlay", "level", "space", "view", "wall", "zone"]);
 
     expect(() => recomputeDerived(after)).not.toThrow();
     expect(validateModel(after)).toEqual(validateModel(before));
     expect(networkOf(after).connectionsOf(asElementId("s1"))).toEqual([]);
-    expect(canonicalJson(buildViewScene(after, "v-plan").scene.primitives)).toBe(canonicalJson(buildViewScene(before, "v-plan").scene.primitives));
+    // This version knows spaces and prints a room's own name and number on its plan, as it should; an older one can't.
+    // With that label hidden, nothing else on the plan may differ.
+    const primitives = (m: ModelState) => buildViewScene(m, "v-plan").scene.primitives;
+    const withoutRoomLabels = (m: ModelState): ModelState => {
+      const r = executeCommand(m, { type: "set_view_properties", viewId: "v-plan", props: { hiddenCategories: ["space_labels"] } });
+      if (!r.ok) throw new Error(r.error.message);
+      return r.model;
+    };
+    expect(primitives(before).length).toBeGreaterThan(0);
+    expect(() => primitives(after)).not.toThrow();
+    expect(canonicalJson(primitives(withoutRoomLabels(after)))).toBe(canonicalJson(primitives(withoutRoomLabels(before))));
   });
 
   it("keeps the records byte for byte through a round trip, so the next client still has them", () => {

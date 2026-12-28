@@ -61,7 +61,7 @@ const CUSTOM_LUMINAIRE: PartTypeDefinition = {
   source: { kind: "cut_sheet", fileName: "test.pdf" },
 };
 
-it("finds switched lighting and toggles only the extra fixture lines on the plan", async () => {
+it("finds switched lighting and toggles fixture lines and curves without changing manual home runs", async () => {
   expect(searchReference("switched lighting", 3).map(hit => hit.name)).toContain("switched-lighting");
   const viewId = "view-elec-ctrl";
   const hints = { ckt: { homeRun: { memberId: "switch", tipOffset: { x: 450, y: 750 } } } };
@@ -69,13 +69,13 @@ it("finds switched lighting and toggles only the extra fixture lines on the plan
     { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
     { type: "create_view", viewId, name: "Controls", viewType: "ceiling_plan", props: { level: "L1", discipline: "electrical", circuitGraphics: { style: "arcs", hints } } },
   ]);
-  for (const [showCircuits, showSwitchedFixturePower] of [[true, true], [true, false], [false, false]] as const) {
+  for (const [showCircuits, showSwitchedFixturePower, curvedHomeRuns] of [[true, true, true], [true, false, false], [false, false, true]] as const) {
     const slice = sliceModel(model, switchedLighting.manifest.reads, [], Object.values(PROTOCOL_FEATURES));
-    const result = await runScript(switchedLighting, { slice, values: { showCircuits, showSwitchedFixturePower }, scriptHash: "switched-lighting" });
+    const result = await runScript(switchedLighting, { slice, values: { showCircuits, showSwitchedFixturePower, curvedHomeRuns }, scriptHash: "switched-lighting" });
     if (result.kind !== "edits") throw new Error("Expected a view edit");
     model = runCmds(model, result.batches);
     expect(model.elements[viewId]).toMatchObject({ props: { circuitGraphics: {
-      style: "arcs", hints, showCircuits, homeRuns: true, switchLegs: true, showSwitchedFixturePower,
+      style: "arcs", hints, showCircuits, homeRuns: true, switchLegs: true, showSwitchedFixturePower, curvedHomeRuns,
     } } });
   }
 });

@@ -66,3 +66,23 @@ it("retains a positioned add-on with an incomplete body even when its insertion 
   const complete = packs(() => ({ ...style, form: "prisms", blocks: [far] }));
   expect(withPackSet(complete, () => reachesPlanBox(scene, positioned, crop))).toBe(false);
 });
+
+it("keeps a path component when the crop sees a distant segment or only an arc bulge", () => {
+  const start = { x: 0, y: 0 };
+  const component = {
+    id: "line", kind: "component", version: 1, authoredRev: {}, category: "paving", typeName: "Station line",
+    position: start, size: { x: 1, y: 1 }, rotationDeg: 0,
+    placement: {
+      kind: "path", start, levelId: "L1", offsetMm: 0, lateral: "center",
+      segments: [
+        { kind: "line", to: { x: 100000, y: 0 } },
+        { kind: "arc", to: { x: 120000, y: 0 }, bulge: 1 },
+      ],
+    },
+  } as unknown as BimElement;
+  const state = { ...model, elements: freezeElements({ line: component }) };
+  const sees = (x: number, y: number) => reachesPlanBox(state, component, { minX: x - 10, maxX: x + 10, minY: y - 10, maxY: y + 10 });
+  expect(sees(50000, 0)).toBe(true);
+  expect(sees(110000, -10000)).toBe(true);
+  expect(sees(110000, 50000)).toBe(false);
+});

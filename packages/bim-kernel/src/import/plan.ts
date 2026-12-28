@@ -394,6 +394,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       kind: "level",
       version: 0,
       authoredRev: {},
+      partition: GLOBAL_PARTITION,
       name,
       elevationMm: Math.round(storey.elevationMm * 10) / 10,
       source: { referenceId: opts.referenceId, storeyId: storey.sourceId, storeyName: storey.name },

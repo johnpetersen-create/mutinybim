@@ -8214,6 +8214,8 @@ export interface CircuitGraphicsSettingsSpec {
   readonly style?: "arcs" | "chamfered" | "orthogonal" | "numbers" | "off";
   /** Use showCircuits: false, homeRuns: true to keep arrows without branch lines or numbers. */
   readonly showCircuits?: boolean; readonly homeRuns?: boolean; readonly switchLegs?: boolean;
+  /** Curve automatic home runs and center the circuit label above the arrow. Explicitly positioned arrows keep their geometry. */
+  readonly curvedHomeRuns?: boolean;
   /** Set true to draw solid branch lines to switched lights as well as switch legs. Defaults to false. */
   readonly showSwitchedFixturePower?: boolean;
   readonly switchLegLabels?: boolean; readonly allCopies?: boolean;
@@ -9008,7 +9010,7 @@ export interface ClashCheckSpec {
   readonly structureClearance?: Measure;
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
-  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for air terminals and devices made for a ceiling. */
+  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["water-straight-drop"] to review open water drops that turn below the main. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for air terminals and devices made for a ceiling. */
   readonly onlyRules?: readonly string[];
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
@@ -9806,6 +9808,28 @@ export interface SteerSlewInput {
 export type SteerSlewCheck =
   | { readonly ok: true; readonly verdict: "clear" | "blocked" | "not proven"; readonly checkedRange: { readonly leg: number; readonly toRad: number } | null }
   | { readonly ok: false; readonly reason: "shape" | "seal" | "physics" | "receiving" };
+/** Caller-declared steering; Measure lengths and velocities, radians and seconds. No model inventory. */
+type VehicleSteerRect = readonly [xmin: Measure, xmax: Measure, ymin: Measure, ymax: Measure];
+type VehicleSteerWheelRates = readonly [fl: number, fr: number, rl: number, rr: number];
+interface VehicleSteerBase {
+  readonly start: { readonly x: Measure; readonly y: Measure; readonly yaw: number };
+  readonly obstacles: readonly { readonly id: string; readonly rect: VehicleSteerRect }[];
+  readonly maxTurningDiameter: Measure;
+}
+export type VehicleSteerInput = VehicleSteerBase & (
+  | { readonly kind: "all-wheel"; readonly body: VehicleSteerRect; readonly frontAxle: Measure; readonly rearAxle: Measure;
+      readonly halfTrack: Measure; readonly steerLimit: number; readonly program: readonly { readonly duration: number; readonly mode: "crab" | "all-wheel"; readonly speed: Measure; readonly front: number; readonly rear: number }[] }
+  | { readonly kind: "articulated"; readonly frontBody: VehicleSteerRect; readonly rearBody: VehicleSteerRect; readonly frontAxle: Measure; readonly rearAxle: Measure;
+      readonly hingeLimit: number; readonly program: readonly { readonly duration: number; readonly speed: Measure; readonly hinge: number }[] }
+  | { readonly kind: "differential"; readonly body: VehicleSteerRect; readonly wheelRadius: Measure; readonly track: Measure;
+      readonly program: readonly { readonly duration: number; readonly left: number; readonly right: number }[] }
+  | { readonly kind: "mecanum"; readonly body: VehicleSteerRect; readonly wheelRadius: Measure; readonly halfLength: Measure; readonly halfWidth: Measure;
+      readonly wheelLimit: VehicleSteerWheelRates; readonly program: readonly ({ readonly duration: number } & ({ readonly wheels: VehicleSteerWheelRates } | { readonly command: { readonly vx: Measure; readonly vy: Measure; readonly w: number } }))[] }
+);
+export type VehicleSteerWitnessCheck =
+  | { readonly ok: true; readonly verdict: "Clear" | "Blocked" | "Not proven"; readonly verifiedRange: readonly [0, number] | null;
+      readonly clearRange: readonly [0, number] | null; readonly turning: "met" | "short" | "not proven" }
+  | { readonly ok: false; readonly reason: "shape" | "schema" | "digest" | "stale" | "travel" | "gate" | "turning" | "offtrack" | "cell" | "contact" | "prefix" | "verdict"; readonly index?: number };
 export interface HeldTrackInput {
   /** Dimensionless tangent-half-angle, not degrees. Supported quarter-turn from 0 to 1. */
   readonly range: readonly [number, number];
@@ -11590,6 +11614,14 @@ export interface LoadScenariosResult {
   readonly reviewedModel: { readonly id: string; readonly revision: number };
 }
 export interface PlaceLoadScenariosOptions { readonly id?: string; readonly title?: string; readonly textSize?: Measure }
+/** Breaker minimum, table ground and the complete manual conductors for electrical.setBranchWire. */
+export interface BranchWireResult {
+  readonly edition: string;
+  readonly minimum: string;
+  readonly tableGround: string;
+  readonly conductors: { readonly sets: number; readonly phaseSize: string; readonly material: "cu" | "al"; readonly neutralSize?: string; readonly groundSize: string };
+}
+
 /** What is in one outlet, device or junction box, for electrical.boxFill. Give 0 or an empty list for a part that isn't there. */
 export interface BoxFillSpec {
   readonly box?: string;

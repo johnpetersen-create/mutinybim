@@ -164,15 +164,16 @@ export interface LevelSyncPlan {
   readonly changes: boolean;
 }
 
-const fromStorey = (level: Level, referenceId: string, storeyId: string): boolean =>
-  level.source?.referenceId === referenceId && level.source.storeyId === storeyId;
-
 /**
  * What syncing these storeys would do. Matching, in order, for each storey:
  * the level already made from it; else a level a person drew (or one of this
  * linked model's whose storey is gone) with the same name, ignoring case,
  * punctuation and leading zeros; else one at the same elevation; else a new
  * level. Each level is matched at most once.
+ *
+ * Older imports made levels without a stored partition, which syncs didn't see.
+ * Levels that state theirs are tried first, by name and then by height, so a
+ * model's syncs keep to the levels they have been updating.
  */
 export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>, referenceId: string, storeys: readonly SyncStorey[]): LevelSyncPlan {
   const levels = modelLevels(model);
@@ -180,9 +181,20 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
   const wanted = new Set(storeys.map((s) => s.storeyId));
   const sorted = [...storeys].sort((a, b) => a.elevationMm - b.elevationMm);
   // Levels tied to a storey of this linked model that is still there are that storey's, not up for matching.
-  for (const s of sorted) {
-    const own = levels.find((l) => fromStorey(l, referenceId, s.storeyId));
-    if (own) claimed.add(own.id);
+  // Index once per plan. Preserve the first match in model order for duplicate source records.
+  const byStorey = new Map<string, Level>();
+  const stated: Level[] = [];
+  const legacy: Level[] = [];
+  for (const level of levels) {
+    const source = level.source;
+    if (source?.referenceId === referenceId && wanted.has(source.storeyId)) {
+      if (!byStorey.has(source.storeyId)) {
+        byStorey.set(source.storeyId, level);
+        claimed.add(level.id);
+      }
+    } else if (!source || source.referenceId === referenceId) {
+      (level.partition ? stated : legacy).push(level);
+    }
   }
   // Up for matching: levels a person drew, and this linked model's levels whose storey is gone (the architect re-made it).
   // Another linked model's levels are that model's.
@@ -201,7 +213,7 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
   const rows: LevelSyncRow[] = [];
   for (const s of sorted) {
     const elevationMm = round(s.elevationMm);
-    const own = levels.find((l) => fromStorey(l, referenceId, s.storeyId));
+    const own = byStorey.get(s.storeyId);
     if (own) {
       const moved = Math.abs(own.elevationMm - elevationMm) >= MOVE_EPS_MM;
       // A storey renamed by the architect renames a level still called what the storey was; a name a person gave stays.
@@ -218,11 +230,21 @@ export function planLevelSync(model: Pick<ModelState, "elements"> & Partial<Pick
       continue;
     }
     const wantedName = normalizeLevelName(s.name);
-    const match =
-      levels.find((l) => free(l) && normalizeLevelName(l.name) === wantedName) ??
-      levels
-        .filter((l) => free(l) && Math.abs(l.elevationMm - elevationMm) < SAME_FLOOR_MM)
-        .sort((a, b) => Math.abs(a.elevationMm - elevationMm) - Math.abs(b.elevationMm - elevationMm))[0];
+    const matchAmong = (some: readonly Level[]) => {
+      let nearest: Level | undefined;
+      let distance = SAME_FLOOR_MM;
+      for (const level of some) {
+        if (claimed.has(level.id)) continue;
+        if (normalizeLevelName(level.name) === wantedName) return level;
+        const gap = Math.abs(level.elevationMm - elevationMm);
+        if (gap < distance) {
+          nearest = level;
+          distance = gap;
+        }
+      }
+      return nearest;
+    };
+    const match = matchAmong(stated) ?? matchAmong(legacy);
     if (match && match === starter) {
       rows.push(replaceStarter(s, elevationMm));
       continue;
@@ -308,6 +330,35 @@ interface LevelChange {
 }
 
 /**
+ * An older import's copy of a level (`withoutOldCopies`) is told by the level's storey, or by its name. A sync can give
+ * the level a new storey id and a rename a new name, so the copy takes the level's storey then: without either it would
+ * be listed again, at a height long out of date. Nothing else of it changes. The name counts only for a copy whose own
+ * storey has no level: two buildings in one file can each have a "Ground".
+ */
+function keepOldCopiesTied(reader: TrackedReader, working: Record<string, BimElement>, all: readonly BimElement[], changes: readonly LevelChange[]): ElementId[] {
+  const oldCopies = all.filter((el): el is Level => el.kind === "level" && !el.partition && el.source !== undefined);
+  if (oldCopies.length === 0) return [];
+  const storeyKey = (source: LevelSource) => JSON.stringify([source.referenceId, source.storeyId]);
+  const taken = new Set(all.flatMap((el) => (el.kind === "level" && el.partition && el.source ? [storeyKey(el.source)] : [])));
+  const tied: ElementId[] = [];
+  for (const c of changes) {
+    const source = c.source ?? c.level.source;
+    if (!c.level.partition || !source || (c.name === c.level.name && !c.source)) continue;
+    const was = c.level.source?.referenceId === source.referenceId ? c.level.source.storeyId : undefined;
+    const name = c.level.name.toLowerCase();
+    for (const old of oldCopies) {
+      if (old.source?.referenceId !== source.referenceId || old.source.storeyId === source.storeyId) continue;
+      const byName = old.name.toLowerCase() === name && !taken.has(storeyKey(old.source));
+      if (old.source.storeyId !== was && !byName) continue;
+      reader.get(old.id);
+      working[old.id] = { ...old, source };
+      tied.push(old.id);
+    }
+  }
+  return tied;
+}
+
+/**
  * Apply level changes to a working copy: the levels themselves, what stands on
  * moved levels, and every name reference on renamed ones. Refuses when a moved
  * level's runs connect to something that stays put.
@@ -390,6 +441,7 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
     // Going back to the name (null) is no explicit value, so only a set story or datum is authored.
     if (story !== storyBefore && story !== undefined) authored.push({ elementId: level.id, field: "buildingStory", value: story });
   }
+  touched.push(...keepOldCopiesTied(reader, working, all, changes));
   return { touched: [...new Set(touched)], authored };
 }
 
