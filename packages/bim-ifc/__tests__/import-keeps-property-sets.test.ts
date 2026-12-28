@@ -10,7 +10,7 @@
  * Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IFC_SET_KIND, executeCommand, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
+import { IFC_SET_KIND, OPENING_CUT_KEYS, executeCommand, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfc4Architecture, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -283,6 +283,27 @@ describe("kept sets an export can trust", () => {
     expect(exported.text).not.toContain("'NetSideArea',$,$,13.11");
     expect(exported.text).toContain("'Qto_DoorBaseQuantities'");
     expect(exported.report.warnings.join("\n")).toMatch(/1 quantity set kept from imported files left out/);
+  });
+
+  it("recalculates the wall area when a rough opening widens and restores the original quantities when the cut is cleared", () => {
+    const model = landedFrom(wallWithDoor());
+    const wall = only(model, "wall");
+    const door = only(model, "opening");
+    const edit = (base: ModelState, start: number | null) => {
+      const done = withUpgradePolicy(() => true, () => executeCommand(base, { type: "set_element_values", elementIds: [door.id], values: { [OPENING_CUT_KEYS.start]: start } }));
+      if (!done.ok) throw new Error(JSON.stringify(done.error));
+      return done.model;
+    };
+    const widened = edit(model, 100);
+    expect(keptSetsCurrent(wall, widened.elements)).toBe(false);
+    const exported = exportIfc({ model: widened, project: PROJECT, timeStamp: STAMP });
+    const net = /IFCQUANTITYAREA\('NetSideArea',\$,\$,([0-9.]+),/.exec(exported.text)?.[1];
+    expect(Number(net)).toBeCloseTo(15 - 2.1, 3);
+    const reopened = landedFrom(exported.text);
+    expect(only(reopened, "opening")).toMatchObject({ values: { [OPENING_CUT_KEYS.start]: 100 } });
+    expect(keptSetsCurrent(only(reopened, "wall"), reopened.elements)).toBe(true);
+    expect(keptSetsCurrent(wall, edit(widened, null).elements)).toBe(true);
+    expect(keptSetsCurrent(wall, edit(widened, 0).elements)).toBe(true);
   });
 
   it("only what shapes a door's hole makes its wall's kept quantities out of date: a fire rating doesn't, a sill, a move or a width does", () => {

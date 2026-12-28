@@ -1,7 +1,7 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalJson } from "../canonical";
 import { elementTypeValue } from "../elements/types";
-import { OPENING_SHAPE_KEY, openingSillMm } from "../hosting/rows";
+import { OPENING_SHAPE_KEY, openingCutOf, openingSillMm } from "../hosting/rows";
 import { elementsOfKind } from "../store";
 import { landingRecord } from "./extension-origins";
 import type { BimElement, ElementId, IfcKeptProperty, IfcKeptScalar, IfcKeptSet, IfcKeptSetEntry, IfcKeptSetRef, IfcKeptValue, ImportProvenance, ModelElementBase } from "../types";
@@ -142,14 +142,18 @@ function recordOf(elements: Readonly<Record<string, BimElement>> | readonly BimE
 }
 
 /**
- * What of an opening shapes the hole it cuts in its host: its kind of opening, its place along the host, its size,
- * its sill (its own, else its type's, else the default) and its shape. Not its mark, fire rating or other values:
- * those don't change the host's net area or volume. Its place in plan (`position`) follows the offset.
+ * The opening's kind, offset, size, effective sill, shape and extra cut around a leaf or frame determine
+ * the hole in its host. Its mark and fire rating leave the host's net area and volume unchanged.
+ * Its place in plan (`position`) follows the offset.
  */
 function openingCut(o: BimElement, elements: Readonly<Record<string, BimElement>>): unknown {
   if (o.kind !== "opening") return ownFields(o);
   const shape: unknown = elementTypeValue(elements, o, OPENING_SHAPE_KEY);
-  return { id: o.id, openingType: o.openingType, offset: o.offset, width: o.width, height: o.height, sill: openingSillMm(o, elements), shape: shape ?? null };
+  const hole = { id: o.id, openingType: o.openingType, offset: o.offset, width: o.width, height: o.height, sill: openingSillMm(o, elements), shape: shape ?? null };
+  // Keep the existing stamp for ordinary cuts. Older stamps cannot certify a larger hole because they
+  // recorded only the fill size. Use the same effective margins as the host's void and its takeoff.
+  const cut = openingCutOf(o, elements);
+  return cut.start || cut.end || cut.above || cut.below ? { ...hole, cut } : hole;
 }
 
 /** What shapes the holes `elements` holds in `hostId`, in id order (`openingCut`). */
