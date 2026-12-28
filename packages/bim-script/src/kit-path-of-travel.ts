@@ -125,6 +125,8 @@ export interface PathOfTravelRoute {
   readonly points?: readonly PlanPoint[];
   /** How far the start moved to where the body fits. */
   readonly startMoved?: Measure;
+  /** How far the route ends from the selected requested destination. */
+  readonly targetMoved?: Measure;
   /** Least distance to an outline, measured out to half the route width plus 300 mm. */
   readonly minClearance?: Measure;
   /** True when no outline is within that range and minClearance is a lower bound. */
@@ -329,6 +331,7 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
         ...(within !== undefined ? { withinLimit: within } : {}),
         points: r.route.map(pt),
         startMoved: len(r.startMovedMm),
+        targetMoved: len(r.targetMovedMm),
         minClearance: measure("length", r.minClearanceMm, "mm"),
         minClearanceIsLowerBound: r.minClearanceIsLowerBound,
         through: r.through.map((id) => doorName.get(id) ?? id),

@@ -63,3 +63,33 @@ describe("legacy electrical tools follow a panel's own demand profile", () => {
     expect(report.rules).toContain("can't be used");
   });
 });
+
+describe("the panel report with a load missing below (#1215)", () => {
+  beforeAll(() => installFirstPartyAddOns());
+
+  it("marks the totals as recorded only, names the gap and gives no sizing until it is filled", () => {
+    const b = referenceBuilding();
+    const node = (panel: string) => (describeElectrical(b.head, necElectricalRules("2023"), "NEC 2023", panel, true) as { nodes: Record<string, unknown>[] }).nodes[0]!;
+    const before = node("MDP");
+    expect(before.sizing_a).toBeGreaterThan(0);
+    b.place("u", "receptacle", { voltage: 120 }, "U-1");
+    b.ok({ type: "create_service_link", linkId: "c-u", sourceId: "l1", positions: [17], members: [{ elementId: "u" }] });
+    expect(node("MDP")).toMatchObject({
+      incomplete: true,
+      missing_load_count: 1,
+      missing_loads: [{ circuit_id: "c-u", element_ids: ["u"], says: "L1-17: U-1 has no load to count" }],
+      connected_va: before.connected_va,
+      demand_va: before.demand_va,
+      sizing_va: null,
+      sizing_a: null,
+      minimum_device_a: null,
+      capacity: { limit_a: null, headroom_a: null },
+      circuits: expect.arrayContaining([expect.objectContaining({ circuit_id: "f-t1", incomplete: true })]),
+    });
+    // H1's own load is complete: its sizing stays, and only the shared supply's spare is unknown.
+    expect(node("H1")).toMatchObject({ missing_load_count: 1, sizing_a: expect.any(Number), capacity: { headroom_a: null } });
+    expect(node("H1")).not.toHaveProperty("incomplete");
+    b.ok({ type: "set_parameters", id: "u", scope: "instance", values: { load_va: 0 } });
+    expect(node("MDP")).toEqual({ ...before, circuits: node("MDP").circuits });
+  });
+});

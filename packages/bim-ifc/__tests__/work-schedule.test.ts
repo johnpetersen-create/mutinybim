@@ -8,7 +8,7 @@
 import { asElementId, plannedProgressAt, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, readStep, type StepToken } from "../src";
 import { ifcDateTime, isoDays } from "../src/work-schedule";
-import { exportTo } from "@permitzip/bim-kernel/formats";
+import { exportReportOf, exportTo } from "@permitzip/bim-kernel/formats";
 import "../src/formats";
 import { PROJECT_ID, TIME_STAMP, syntheticModel } from "./c5i-model";
 
@@ -185,7 +185,12 @@ describe("construction stages as an IFC work schedule", () => {
 describe("through the IFC format point", () => {
   const m = model();
   it("adds the counts, a sentence and the stages to look at", () => {
-    const res = exportTo("ifc", { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "model" }, options: { include4d: true } });
+    const input = { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "model" }, options: { include4d: true } } as const;
+    const res = exportTo("ifc", input);
+    const preview = exportReportOf("ifc", input);
+    expect(preview.counts).toEqual(res.row.counts);
+    expect(preview.summary).toBe(res.row.summary);
+    expect(preview.warnings).toEqual(res.row.warnings);
     expect(res.row.counts).toMatchObject({ workSchedules: 1, tasks: 5, milestones: 1, taskSequences: 4, taskAssignments: 5 });
     expect(res.row.summary).toContain("a work schedule of 5 tasks (1 milestone), 4 links and 5 assigned products");
     expect(res.row.warnings).toEqual(expect.arrayContaining([

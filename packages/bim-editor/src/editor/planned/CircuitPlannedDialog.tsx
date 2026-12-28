@@ -181,6 +181,7 @@ export function CircuitPlannedDialog({
                   {after.report.name} after this: <span className="font-medium tabular-nums">{kva(after.report.connectedVa)} kVA = {Math.round(after.report.connectedA)} A</span>
                   {!after.refused && after.report.capacity.limitA !== null ? ` of ${Math.round(after.report.capacity.limitA)} A` : ''} connected
                   {after.refused && ` · ${after.refused}`}
+                  {!after.refused && after.report.capacity.incomplete && ` · ${after.report.capacity.reason}.`}
                 </p>
               )}
             </>

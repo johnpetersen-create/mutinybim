@@ -6251,7 +6251,7 @@ export interface PathOfTravelSpec { readonly level: string; readonly from: reado
 export interface PathOfTravelNarrowest { readonly width: Measure; readonly at: PlanPoint; readonly between: readonly [string | null, string | null] }
 /** reached: fits, checked exactly. no_route: starts inside something (exact). not_found: none found at the grid step (not a proof). not_checked: outside the area searched, or inside the outline of something in approximate. */
 export interface PathOfTravelRoute { readonly from: string; readonly status: "reached" | "no_route" | "not_found" | "not_checked"; readonly clear: boolean; readonly message: string;
-  readonly to?: string; readonly length?: Measure; readonly withinLimit?: boolean; readonly points?: readonly PlanPoint[]; readonly startMoved?: Measure;
+  readonly to?: string; readonly length?: Measure; readonly withinLimit?: boolean; readonly points?: readonly PlanPoint[]; readonly startMoved?: Measure; readonly targetMoved?: Measure;
   /** A lower bound of half the route width plus 300 mm when no outline is in range. */
   readonly minClearance?: Measure; readonly minClearanceIsLowerBound?: boolean;
   readonly through?: readonly string[]; readonly narrowest?: PathOfTravelNarrowest | null; readonly inside?: string }
@@ -10026,6 +10026,12 @@ export interface RoutedTensionMember {
   readonly capN: number;
   readonly mode: "taut" | "declared-slack";
   readonly slackLimitM?: number;
+}
+/** Synthetic fixed-profile deck/lip and anchor discharge; angles in degrees, forces N. */
+export interface DockLevellerFixture {
+  liftDeg: number; springNmRad: readonly [number, number]; pivotMu: readonly [number, number];
+  lipWeightN: readonly [number, number]; camThroughDeg: number; anchorChartEnd: number;
+  footLimitN: number; deckSeatLimitN: number; lipSeatLimitN: number; camLimitN: number; depth: number;
 }
 export interface RoutedTensionFixture { graph: CordJointGraph; members: readonly RoutedTensionMember[] }
 export interface UseCheckSpec {
@@ -17626,6 +17632,21 @@ export type ImportDecision =
   | { readonly kind: "pipe_size"; readonly product: string; readonly nominalMm: number; readonly outsideMm: number; readonly drawnMm: number };
 /** What a person chose for an imported element, as ifc.importChoices reads it. Empty choices: it came in as the file says. */
 export interface IfcImportChoicesRead { readonly elementId: string; readonly ifcGlobalId: string | null; readonly choices: readonly ImportDecision[] }
+/** One IFC class in ifc.exportReport's coverage: products written as that class, and how many carry a property set or a quantity set of their own (not their type's). */
+export interface ExportClassCoverage { readonly elements: number; readonly withPropertySet: number; readonly withQuantitySet: number }
+/** What an IFC export of the whole model would write, as ifc.exportReport reads it from the writer: no file is written. */
+export interface IfcExportReportRead {
+  readonly revision: number; readonly schema: string; readonly summary: string;
+  /** The export answer's counts: elements, openings, storeys, spaces, zones, systems, types, propertySets, quantitySets… */
+  readonly counts: Readonly<Record<string, number>>;
+  /** What the file holds by IFC entity name ("IfcWall": 12). */
+  readonly byEntity: Readonly<Record<string, number>>;
+  /** What stays out of the file, by kind, and why. */
+  readonly skipped: readonly { readonly kind: string; readonly label: string; readonly count: number; readonly reason: string }[];
+  readonly coverage: Readonly<Record<string, ExportClassCoverage>>;
+  /** The writer's own words, unchanged. */
+  readonly warnings: readonly string[]; readonly notes: readonly string[];
+}
 /** What an IFC file says of one object, for ifc.importChecks: its entity, the storey GlobalId of one explicit containment, the one system GlobalId it is assigned to directly, and a flat slab's bottom and thickness (mm). Leave out what it doesn't say unambiguously. */
 export interface IfcImportFileReads { readonly entity?: string | null; readonly storeyId?: string | null; readonly systemId?: string | null; readonly slabBottomMm?: number | null; readonly slabThicknessMm?: number | null }
 /** One check: preserved (kept), changed (another value), unread (the file didn't say it), not_carried (the record carries none). file and landed: an IFC entity, a GlobalId or mm. */

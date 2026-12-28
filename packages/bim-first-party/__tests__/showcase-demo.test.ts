@@ -1799,6 +1799,7 @@ describe("createShowcaseDemoModel", () => {
       "G-473",
       "G-474",
       "G-477",
+      "G-478",
       "G-700",
       "G-704",
       "G-705",
@@ -1840,6 +1841,7 @@ describe("createShowcaseDemoModel", () => {
       "G-928",
       "G-930",
       "G-931",
+      "G-932",
       "G-933",
       "G-934",
       "G-935",
@@ -2237,6 +2239,9 @@ describe("createShowcaseDemoModel", () => {
         const drive = type?.kind === "part_type" ? driveOf(type.definition) : null;
         expect(drive?.controls?.map((c) => c.param)).toEqual(["raise", "extend"]);
         expect(drive).toMatchObject({ rolled: "rolled", steered: "steer", seatBody: "deck", standing: true, grips: { left: { kind: "bar" }, right: { kind: "bar" } } });
+      } else if (sh.number === "G-478") {
+        const svg = sceneToSvg(scene);
+        for (const text of ["Both seats", "MET", "Lip limit", "SHORT", "Cam ends", "NOT PROVEN", "lip seat load N"]) expect(svg).toContain(text);
       } else if (sh.number === "G-447") {
         // A room that works as it is wired: its switch, its breakers and its thermostat, read from the model's own links.
         const svg = sceneToSvg(scene);
@@ -2539,6 +2544,14 @@ describe("createShowcaseDemoModel", () => {
         const wall = RECORDED_IFC_RECORD_EVIDENCE.rows[0];
         expect(wall?.state === "checked" && text.includes(wall.globalId)).toBe(true);
         expect(text).toContain(`at revision ${RECORDED_IFC_RECORD_EVIDENCE.revision}, project ${RECORDED_IFC_RECORD_EVIDENCE.project.id}`);
+      } else if (sh.number === "G-932") {
+        // One table of IFC export coverage by class, recorded from ifc.exportReport, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("HAS A QUANTITY SET OF ITS OWN");
+        expect(text).toContain("IfcWall");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g932-ifc-export-coverage")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-931") {
         // One table of the partitions' face area, waste and boards, plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);

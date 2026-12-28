@@ -257,6 +257,22 @@ describe("kept sets an export can trust", () => {
     return found[0] as BimElement;
   };
 
+  it("leaves an empty set out of both the coverage and the file counts when the quantity has no settled unit", () => {
+    const model = landedFrom(wallWithDoor());
+    const wall = only(model, "wall");
+    if (wall.kind !== "wall" || !wall.provenance) throw new Error("no imported wall");
+    const unset: IfcKeptSet = {
+      kind: "quantities", name: "Qto_WallBaseQuantities",
+      properties: [{ name: "Unsettled", value: { kind: "quantity", quantity: "length", value: 4000 } }],
+    };
+    const edited = { ...wall, provenance: { ...wall.provenance, ifcSets: [unset] } };
+    const { report, text } = exportIfc({ model: { ...model, elements: { ...model.elements, [wall.id]: edited } }, project: PROJECT, timeStamp: STAMP });
+    expect(text).not.toContain("'Qto_WallBaseQuantities'");
+    expect(report.coverage.IfcWall).toMatchObject({ elements: 1, withQuantitySet: 0 });
+    expect(report.counts.quantitySets).toBe(text.match(/=IFCELEMENTQUANTITY\(/g)?.length ?? 0);
+    expect(report.counts.propertySets).toBe(text.match(/=IFCPROPERTYSET\(/g)?.length ?? 0);
+  });
+
   it("a door in a wall is as it landed right after a plain import, and both keep their quantity sets in an export", () => {
     const model = landedFrom(wallWithDoor());
     const door = only(model, "opening");

@@ -26,6 +26,7 @@ import {
   hostedOpenings,
   sharedKeptSetIds,
   isLiveElement,
+  parseContentDigest,
   LINT_SETTINGS_FIRM_ID,
   LINT_SETTINGS_PROJECT_ID,
   MAX_PROTOCOL_FEATURES,
@@ -191,6 +192,12 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /** The host exporter's project for generated product identities. Absent for a standalone run. */
+  readonly exportProjectId?: string;
+  /** The runner cannot fit the model's complete solid geometry in its input. */
+  readonly exportMeshLimit?: true;
+  /** Digests already in the model whose surface files the host has but the isolated runner cannot receive. */
+  readonly exportUnavailableSurfaces?: readonly string[];
   /** The host loaded one level or zone of the model, so what lies outside it is missing whatever the reads name. */
   readonly areaOnly?: true;
   /** Stair reads include registered slab cutters. Record confirmed absences and implicit story coverage. */
@@ -554,6 +561,9 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  exportProjectId: z.string().min(1).optional(),
+  exportMeshLimit: z.literal(true).optional(),
+  exportUnavailableSurfaces: z.array(z.string().refine((digest) => !!parseContentDigest(digest))).optional(),
   areaOnly: z.literal(true).optional(),
   arrivalReads: z.object({ missingSlabs: z.array(z.string()), stories: z.boolean() }).optional(),
   includePrivateNotes: z.boolean().optional(),

@@ -145,6 +145,20 @@ export interface SkinFile {
   readonly pictures: readonly Uint8Array[];
 }
 
+/** A separate, checked file for geometry workers. Retain the rig, material boundaries
+ * and attribution, without passing texture files, their references or movement clips.
+ * A placed part supplies its own pose, so all bone weights must be preserved. */
+export function skinGeometryFile(file: SkinFile): SkinFile | string {
+  const { bones, materials, source } = file.info;
+  return writeSkinFile({
+    positions: file.positions, normals: file.normals, uvs: file.uvs, indices: file.indices,
+    boneIndex: file.boneIndex, boneWeight: file.boneWeight, bones, pieces: file.pieces,
+    materials: materials.map(({ name, color, metalness, roughness, bothSides, opacity }) =>
+      ({ name, color, metalness, roughness, bothSides, ...(opacity === undefined ? {} : { opacity }) })),
+    pictures: [], moves: [], notes: [],
+  }, source);
+}
+
 /** Whether these bytes say they are one. */
 export function isSkinFile(bytes: Uint8Array): boolean {
   return bytes.length >= HEADER_BYTES && [...MAGIC].every((c, i) => bytes[i] === c.charCodeAt(0));

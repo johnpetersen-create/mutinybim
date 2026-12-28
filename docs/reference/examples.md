@@ -13850,6 +13850,40 @@ export default defineScript({
 });
 ```
 
+## Check dock leveller support transfer
+
+Replay the three declared cases on G-478. Compare both seats, a lower lip seat limit and an incomplete cam range. Equipment ratings are separate.
+
+Run it: `npm run example -- check-dock-leveller`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-dock-leveller.ts`](../../packages/bim-script/examples/check-dock-leveller.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Separate synthetic support-transfer study shown as recorded reports on G-478.
+ * It does not derive equipment ratings or capacity from the visual dock asset. */
+import { checks, defineScript, type DockLevellerFixture } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare declared dock leveller support transfers." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const fixture: DockLevellerFixture = {
+      liftDeg: 12, springNmRad: [1100, 1130], pivotMu: [.1, .2], lipWeightN: [400, 404],
+      camThroughDeg: 16, anchorChartEnd: 2, footLimitN: 700, deckSeatLimitN: 910,
+      lipSeatLimitN: 230, camLimitN: 550, depth: 6,
+    };
+    const good = await checks.dockLeveller(fixture);
+    const replay = await checks.dockLeveller(fixture, { receipt: good.receipt });
+    const short = await checks.dockLeveller({ ...fixture, lipSeatLimitN: 155 });
+    const unknown = await checks.dockLeveller({ ...fixture, camThroughDeg: 8 });
+    ctx.report("Both seats", { verdict: replay.verdict, reason: replay.reason });
+    ctx.report("Lip limit", { verdict: short.verdict, reason: short.reason });
+    ctx.report("Cam ends", { verdict: unknown.verdict, reason: unknown.reason });
+  },
+});
+```
+
 ## Check a scissor lift through its full angle range
 
 Replays the three declarations printed on G-446. A 200 mm minimum ram length works. A 400 mm minimum fails between the endpoints. A beam moved over the platform blocks the deck. These synthetic sections do not measure the playable lift or certify capacity.
@@ -44232,6 +44266,61 @@ export default defineScript({
 });
 ```
 
+## Read what an IFC export would write
+
+Runs the IFC writer without writing a file and reports its schema, counts, what it leaves out, and coverage by IFC class: which classes carry property and quantity sets of their own. Showcase G-932 shows it. Makes no edits.
+
+Run it: `npm run example -- ifc-export-report`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-export-report.ts`](../../packages/bim-script/examples/ifc-export-report.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Read what an IFC export of the model would write, before any file exists.
+ *
+ * `ifc.exportReport` runs the same IFC writer as
+ * `documents.exportModel(ctx, { format: "ifc" })` on the model as this
+ * script has it, drops the file and keeps the writer's report: the schema,
+ * the counts, the file's entities by name, what it leaves out and why, and
+ * coverage by IFC class (how many elements of each class carry a property set
+ * and a quantity set of their own).
+ *
+ * The script prints the coverage as a table per IFC class, and names the
+ * walls, slabs, beams, columns and footings that would leave with no quantity
+ * set. On Showcase, sheet G-932 shows the same coverage for ten classes. Run
+ * it: `npm run example -- ifc-export-report --showcase`. Writes no file and
+ * makes no edit.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const TAKEOFF_CLASSES = ["IfcWall", "IfcSlab", "IfcBeam", "IfcColumn", "IfcFooting"];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // It walks the whole model like an export, so read it once and keep it.
+    const r = ifc.exportReport(ctx);
+    ctx.report("IFC export", {
+      schema: r.schema, summary: r.summary, elements: r.counts.elements ?? 0,
+      propertySets: r.counts.propertySets ?? 0, quantitySets: r.counts.quantitySets ?? 0, warnings: r.warnings.length,
+    });
+    const classes = Object.entries(r.coverage);
+    if (classes.length === 0) {
+      ctx.report("Coverage by IFC class", "Nothing to write yet: draw a wall or a slab, or run with --showcase.");
+      return;
+    }
+    ctx.report("Coverage by IFC class", classes.map(([ifcClass, c]) => ({ ifcClass, ...c })));
+    const short = TAKEOFF_CLASSES.flatMap((name) => {
+      const c = r.coverage[name];
+      return c && c.withQuantitySet < c.elements ? [`${name}: ${c.elements - c.withQuantitySet} of ${c.elements} with no quantity set`] : [];
+    });
+    ctx.report("Building elements with no quantity set", short.length > 0 ? short : "none");
+    ctx.report("Left out of the file", r.skipped.slice(0, 5).map((s) => `${s.count} ${s.label}: ${s.reason}`));
+  },
+});
+```
+
 ## Plumbing fixtures and lockers on a staff room plan
 
 Recognise a double sink, lavatory, WC, shower and floor drain from calibrated vectors. Connect five fixtures to a sanitary branch and report six lockers separately.
@@ -53243,6 +53332,40 @@ export default defineScript({
       seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
       narrowest: text(r.narrowest?.width), between: r.narrowest?.between.join(" | "), through: r.through?.join(", "),
     })));
+  },
+});
+```
+
+## Check whether a reached route reaches its requested point
+
+Builds a wall and reports a relocated plan target, an exact target, a fixed-phase checkpoint refusal, a fixed door and an obstructed door. The displacement is measured to the actual selected destination. A layout check, not a code determination.
+
+Run it: `npm run example -- path-of-travel-endpoints`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/path-of-travel-endpoints.ts`](../../packages/bim-script/examples/path-of-travel-endpoints.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check whether a reached route actually reaches its requested point." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const level = building.level(ctx, { name: "Endpoint example", elevation: mm(0) });
+    const walls = building.walls(ctx, { level, points: [at(3150, -2000), at(3150, 2000)], thickness: mm(300), height: mm(3000) });
+    const base = { level, width: mm(800), grid: mm(50), area: { min: at(-1000, -2000), max: at(4000, 2000) } };
+    const from = { at: at(0, 0), label: "Start" };
+    const near = { at: at(2950, 0), label: "Near wall" };
+    const exact = { at: at(2450, 0), label: "Exact point" };
+    ctx.report("Vicinity route", building.pathOfTravel(ctx, { ...base, from: [from], to: [{ at: at(3150, 0), label: "Inside wall" }, near] }).routes[0]);
+    ctx.report("Exact route", building.pathOfTravel(ctx, { ...base, from: [from], to: [exact] }).routes[0]);
+    ctx.report("Fixed phase checkpoint", building.pathOfTravelInPhases(ctx, { ...base, from, to: near, phaseIds: ["phase-new"] }).phases[0]);
+    building.door(ctx, { wall: walls.element(1), along: mm(2000), width: mm(914), height: mm(2134), mark: "D1" });
+    ctx.report("Fixed door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"] }).routes[0]);
+    ctx.report("Blocked door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"], keepOut: [{ label: "Obstruction", outline: [at(3075, -100), at(3225, -100), at(3225, 100), at(3075, 100)] }] }).routes[0]);
   },
 });
 ```

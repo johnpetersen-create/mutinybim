@@ -1,8 +1,9 @@
-import { asElementId, checkImportedObject, elementLevel, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { ExportTargetError, exportReportOf, exportTargets, type ExportClassCoverage, type ExportSkippedKind } from "@permitzip/bim-kernel/formats";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 export interface IfcProfileRunRead {
@@ -136,6 +137,31 @@ export interface IfcImportChoicesRead {
   readonly choices: readonly ImportDecision[];
 }
 
+/** What an IFC export of the whole model would write, skip and say, as `ifc.exportReport` reads it from the writer itself. */
+export interface IfcExportReportRead {
+  /** The model revision read (with this script's own edits so far). */
+  readonly revision: number;
+  /** The file's schema ("IFC4X3_ADD2"). */
+  readonly schema: string;
+  /** The export's own one-line summary, as the export answer gives it. */
+  readonly summary: string;
+  /** The same counts the export answer gives: elements, openings, storeys, spaces, property and quantity sets… */
+  readonly counts: Readonly<Record<string, number>>;
+  /** What the file would hold by IFC entity name ("IfcWall": 12). */
+  readonly byEntity: Readonly<Record<string, number>>;
+  /** What stays out of the file, by kind: how many and why. */
+  readonly skipped: readonly ExportSkippedKind[];
+  /**
+   * By IFC class: building elements written as that class, and how many carry a property set or a quantity set of
+   * their own (sets on their type aren't counted).
+   */
+  readonly coverage: Readonly<Record<string, ExportClassCoverage>>;
+  /** The writer's own words, unchanged: proxies, adjusted predefined types, left-out records. */
+  readonly warnings: readonly string[];
+  /** What the writer leaves out by design, which isn't a warning. */
+  readonly notes: readonly string[];
+}
+
 /**
  * What an IFC file says of one object, as `ifc.importChecks` compares it. Leave out (or null) anything the file
  * doesn't say unambiguously: that check is then `unread`, never guessed.
@@ -183,6 +209,47 @@ export interface IfcImportChecksRead {
 const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, storeyId: true, systemId: true, slabBottomMm: true, slabThicknessMm: true });
 
 export const ifc = {
+  /**
+   * What an IFC export of the whole model would write: its schema, counts, entities by name, what it leaves out and
+   * why, which IFC classes carry their own property and quantity sets, and the writer's warnings and notes. It runs
+   * the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as this script has it now (its own
+   * edits included), drops the file and keeps the report. Writes no file and makes no edit. Needs reads: { all: true }.
+   * It walks the whole model like an export does, so call it once and keep the result.
+   */
+  exportReport(ctx: ScriptContext): IfcExportReportRead {
+    return onCompleteWorking(ctx, "ifc.exportReport", (model) => {
+      const slice = sliceOf(ctx);
+      if (slice?.exportMeshLimit) throw new ScriptRunError("The model's imported meshes exceed this script runner's memory allowance for an accurate report. Read the host's IFC export report instead.");
+      const writer = exportTargets().find((d) => d.id === "ifc");
+      if (!writer?.report) throw new ScriptRunError('ifc.exportReport: this host has no IFC writer that can report what it would write. documents.exportModel(ctx, { format: "ifc" }) still asks the host for the file.');
+      let row;
+      try {
+        row = exportReportOf("ifc", {
+          model,
+          project: { id: slice?.exportProjectId ?? (model.modelId || "model"), name: model.modelId || "Building Model" },
+          // A report has no file, so no time stamp is written; writers never read a clock.
+          timeStamp: "1970-01-01T00:00:00.000Z",
+          scope: { kind: "model" },
+        }, slice?.exportUnavailableSurfaces);
+      } catch (err) {
+        if (err instanceof ExportTargetError) throw new ScriptRunError(`ifc.exportReport: ${err.message}`);
+        throw err;
+      }
+      return {
+        revision: row.revision,
+        schema: row.schema ?? "",
+        summary: row.summary,
+        counts: row.counts,
+        byEntity: row.byEntity ?? {},
+        skipped: row.skipped ?? [],
+        coverage: row.coverage ?? {},
+        warnings: row.warnings,
+        notes: row.notes ?? [],
+      };
+    }, "ifc.exportReport reads the whole model, as an IFC export writes it: set reads: { all: true } and run the script again.");
+  },
+
+
   /**
    * What the person chose at import for an element where its IFC file was unclear; or, with no id, every element
    * this script reads that came in by such a choice. Choosing happens in the app's import (Propose changes), never
@@ -365,8 +432,15 @@ export const ifc = {
     return onWorking(ctx, "ifc.importChecks", (model) => {
       // A record the slice left out would read as "not carried". Refuse instead of concluding.
       const slice = sliceOf(ctx);
-      if (slice && !elementLevel(model.elements, el) && !sliceHoldsAll(slice, "level")) {
-        throw new ScriptReadError('To check the storey with ifc.importChecks, include "level" in reads.kinds or set reads.all to true.');
+      if (slice) {
+        const source = importLevelSource(model.elements, el);
+        if (source.kind === "missing-host" && !sliceHoldsAll(slice, "wall")) {
+          throw new ScriptReadError(`To check the storey with ifc.importChecks, read the host wall ${source.hostId} too.`);
+        }
+        // A name is unique only if we can see every level. An explicit ID needs just that level.
+        if (!sliceHoldsAll(slice, "level") && (source.kind !== "id" || model.elements[source.id]?.kind !== "level")) {
+          throw new ScriptReadError('To check the storey with ifc.importChecks, set reads.levels to true and run without a level or zone filter.');
+        }
       }
       const systemId = (el.kind === "run_segment" || el.kind === "run_fitting") ? el.systemId : undefined;
       if (systemId && !model.elements[systemId]) {

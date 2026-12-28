@@ -4,7 +4,7 @@ import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
 import { RUNNER_CONTRACT, sliceAsModel, type DiscoveryRequest, type RunnerLimits, type ScriptRunRequest, type ScriptRunResult, type ScriptRunner } from "@permitzip/bim-script";
 import { buildScriptRunner } from "./build";
 import { prepareRun } from "./supervisor";
-import { discoveryLimits, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
+import { discoveryLimits, requestFileFor, RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "./result";
 import { createRunnerTempDir, removeRunnerTempDir } from "./temp-dir";
 
 export { RUNNER_TEMP_PREFIX, STALE_RUNNER_DIR_MS, runnerTempDirPrefix, sweepStaleRunnerDirs } from "./temp-dir";
@@ -194,7 +194,7 @@ export class LocalScriptRunner implements ScriptRunner {
     const { ready, armIdle } = this.rotateStandby(this.runStandby, () => prepareRun(options));
     let supervised;
     try {
-      supervised = await ready.run({ source: request.source, scriptHash: request.scriptHash, values: request.values, slice: request.slice });
+      supervised = await ready.run(requestFileFor(request, this.limits).run);
     } finally {
       armIdle();
     }

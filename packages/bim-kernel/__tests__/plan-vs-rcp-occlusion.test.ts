@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  buildSheetSceneFor,
   buildViewScene,
   planCommit,
   withUpgradePolicy,
@@ -7,6 +8,7 @@ import {
   type ModelState,
   type PartTypeDefinition,
 } from "../src";
+import { withoutHiddenLines } from "../src/drawing/proof-viewports";
 
 let seq = 0;
 function runAll(model: ModelState, cmds: readonly Command[]): ModelState {
@@ -106,5 +108,95 @@ describe("Floor plan vs RCP hidden-line depth ordering (looking down vs looking 
     const rcpMaskIdx = rcpPrims.reduce((acc, p, i) => (p.kind === "fill" && p.grey === 1 ? i : acc), -1);
     expect(rcpFirstLineIdx).toBeGreaterThanOrEqual(0);
     expect(rcpMaskIdx).toBeGreaterThan(rcpFirstLineIdx);
+  });
+});
+
+describe("double-line rise symbols in hidden-line floor plans", () => {
+  function plan(shape: "round" | "rect" | "roundTap", crossing: boolean | "half" = false) {
+    const m: ModelState = { modelId: "rise", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const duct = { type: "route_run", levelId: "L1", domain: "duct", system: { id: "ea", kind: "exhaust_air", name: "Exhaust air" } } as const;
+    const commands: Command[] = [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+    ];
+    if (shape === "roundTap") {
+      // A same-size top branch gets a smaller neck and a transition before
+      // the full-size riser. Leave its top open, with no elbow covering it.
+      const size = { shape: "round", diameter: 200 } as const;
+      commands.push(
+        { ...duct, idPrefix: "trunk", elevationMm: 1200, size, points: [{ x: 500, y: 3000 }, { x: 5500, y: 3000 }] },
+        { ...duct, idPrefix: "rise", elevationMm: 2400, size, riseStyle: "vertical",
+          from: { kind: "run_branch", segmentId: "trunk-s1", face: "top" },
+          points: [{ x: 3000, y: 3000 }, { x: 3000, y: 5300 }] },
+      );
+    } else {
+      commands.push({
+        ...duct, idPrefix: "rise", elevationMm: 1200, riseStyle: "vertical",
+        size: shape === "round" ? { shape, diameter: 200 } : { shape, width: 200, height: 200 },
+        points: [{ x: 500, y: 3000 }, { x: 3000, y: 3000 }, { x: 3000, y: 3000, elevationMm: 2400 }],
+      });
+    }
+    if (crossing) {
+      const x = crossing === "half" ? 3250 : 3000;
+      commands.push({
+        ...duct, idPrefix: "over", elevationMm: 3000, size: { shape: "rect", width: 500, height: 200 },
+        points: [{ x, y: 500 }, { x, y: 5500 }],
+      });
+    }
+    commands.push({
+      type: "create_view", viewId: "floor", name: "Plan", viewType: "floor_plan",
+      crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } },
+      props: { level: "Level 1", scale: 48, visualStyle: "hidden_line" },
+    });
+    let model = runAll(m, commands);
+    if (shape === "roundTap") {
+      const pieces = Object.values(model.elements).filter(el => el.id.startsWith("rise-"));
+      expect(pieces.some(el => el.kind === "run_fitting" && el.fittingType === "transition")).toBe(true);
+      const turn = pieces.filter(el => el.kind === "run_fitting" ? el.fittingType === "elbow" : el.kind === "run_segment" && el.start.z === el.end.z);
+      model = runAll(model, [{ type: "delete_elements", ids: turn.map(el => el.id), policy: "disconnect" }]);
+    }
+    // Print Proof skips occluded linework, but must keep the same exposed
+    // vector rims as the full drawing. Draw the proof first to avoid cache reuse.
+    const sheet = runAll(model, [
+      { type: "create_sheet", sheetId: "sheet", number: "M-201", name: "Rises" },
+      { type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "floor", center: { x: 300, y: 250 } },
+    ]);
+    const proof = buildSheetSceneFor(sheet, "sheet", { projectName: "Rises", [withoutHiddenLines]: true });
+    const full = buildSheetSceneFor(sheet, "sheet", { projectName: "Rises" });
+    expect(proof.primitives.filter(p => p.kind !== "line")).toEqual(full.primitives.filter(p => p.kind !== "line"));
+    const { primitives: prims, paper } = buildViewScene(model, "floor")!.scene;
+    const mask = prims.reduce((last, p, i) => p.kind === "fill" && p.grey === 1 ? i : last, -1);
+    expect(mask).toBeGreaterThanOrEqual(0);
+    // The rise is at the centre of the crop. Count just its interior strokes on top of the masks.
+    const inside = (v: { x: number; y: number }) => Math.max(Math.abs(v.x - paper.x / 2), Math.abs(v.y - paper.y / 2)) <= 100 / 48 + 1e-6;
+    const ink = prims.slice(mask + 1);
+    return {
+      rim: ink.filter(p => p.kind === "circle" && inside(p.at)),
+      strokes: ink.filter(p => p.kind === "line" && p.pen === "thin" && inside(p.a) && inside(p.b) && !p.dash),
+    };
+  }
+
+  it("prints the round rim and both arcs of the S above the connected leg", () => {
+    const { rim, strokes } = plan("round");
+    expect(rim).toHaveLength(1);
+    expect(strokes).toHaveLength(20);
+  });
+
+  it("sees past a top tap's own transition and still respects a higher crossing", () => {
+    const { rim, strokes } = plan("roundTap");
+    expect(rim).toHaveLength(1);
+    expect(strokes).toHaveLength(20);
+    expect(plan("roundTap", true)).toEqual({ rim: [], strokes: [] });
+    // Only half of the S remains to the left of the crossing's edge.
+    const half = plan("roundTap", "half");
+    expect(half.rim).toHaveLength(0);
+    expect(half.strokes).toHaveLength(10);
+  });
+
+  it("prints the diagonal and three hatch lines of a rectangular rise", () => {
+    expect(plan("rect").strokes).toHaveLength(4);
+  });
+
+  it("still hides the rise under an unrelated higher duct", () => {
+    expect(plan("round", true)).toEqual({ rim: [], strokes: [] });
   });
 });

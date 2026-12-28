@@ -5,8 +5,8 @@ import type { BlockDependencyDef, PlayValuesRow } from "@permitzip/bim-pack/runt
 import { printableCalcText as print } from "../calc-words";
 import { evidenceOf, selectedProduct } from "./cfs-catalog";
 import { cfsDeckFasteners } from "./cfs-deck-fasteners";
-import { braceSpacing, cfsDeckOf, type CfsDeckRead } from "./cfs-deck-from-model";
-import { cfsDeckCutList, type CfsDeckCutRow, type CfsDeckMember } from "./cfs-deck-members";
+import { braceSpacing, cfsDeckDrawing, cfsDeckOf, type CfsDeckRead } from "./cfs-deck-from-model";
+import { cfsDeckCutList, type CfsDeckCutRow } from "./cfs-deck-members";
 import {
   CFS_FLOOR_CLASS, CFS_ROOF_CLASS, CFS_TRUSS_LOADS, cfsDeckGuestKeys, cfsDeckGuestRecord, cfsDeckKind, drawnDeckDimensions, drawnDeckSection, isCfsDeck, readCfsDeckSettings, type CfsDeckKind,
 } from "./cfs-deck-settings";
@@ -21,11 +21,10 @@ import type { CfsTakeoffRow } from "./cfs-wall-views";
  */
 
 const LABEL: Readonly<Record<CfsDeckKind, string>> = { floor: "Steel floor framing", roof: "Steel roof framing" };
-const drawn = (read: CfsDeckRead | null): readonly CfsDeckMember[] => (read && !read.saved && !read.duplicateOf ? read.members : []);
 
 export const CFS_DECK_BODIES: readonly ClassSolidsRow[] = ([["floor", CFS_FLOOR_CLASS], ["roof", CFS_ROOF_CLASS]] as const).map(([kind, classId]) => ({
   classId, label: LABEL[kind],
-  solids: (el, ctx) => drawn(cfsDeckOf(ctx.elements, el)).map((m): ClassSolidPart => ({
+  solids: (el, ctx) => cfsDeckDrawing(ctx.elements, el).map((m): ClassSolidPart => ({
     shape: { form: "prisms", category: "structure", role: "architecture", blocks: m.pieces.map((p) => ({ outline: [...p.outline], z0: p.z0, z1: p.z1, ...(p.tilt ? { tilt0: p.tilt, tilt1: p.tilt } : {}) })) },
   })),
 }));
@@ -35,7 +34,7 @@ export const CFS_DECK_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = ([["floor
   planGraphics(el, ctx) {
     if (ctx.detail === "coarse") return [];
     const out: PlanGraphic[] = [];
-    for (const m of drawn(cfsDeckOf(ctx.elements, el))) {
+    for (const m of cfsDeckDrawing(ctx.elements, el)) {
       // A post is a cut C; the rest are seen from above, with the web hidden under the top flange.
       if (m.role === "post") { for (const p of m.pieces) out.push({ form: "polyline", points: [...p.outline], closed: true, pen: "cut" }); continue; }
       out.push({ form: "polyline", points: [...m.outline], closed: true, pen: "thin" });

@@ -83,6 +83,8 @@ import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
 export type { AssemblyFireEvidenceInput, AssemblyFireEvidenceReport, AssemblyFireEvidenceSpec } from "./kit-fire-evidence";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
+import { dockLeveller } from "./kit-dock-leveller";
+export type { DockLevellerFixture } from "@permitzip/bim-moves";
 import { steerSlew, type SteerSlewCheck } from "./kit-steer-slew";
 export type { SteerSlewCheck };
 export type { SteerSlewInput } from "@permitzip/bim-moves";
@@ -1712,6 +1714,7 @@ export const checks = {
     });
   },
   routedTension,
+  dockLeveller,
   uses,
   /** Attach the current sprinkler evidence tag to every dependent code note. */
   sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {

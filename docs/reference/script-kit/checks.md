@@ -17,6 +17,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.trailerHitch`](#checkstrailerhitch): Check how far a trailer folds at its hitch along a declared path, such as backing up to a dock.
 - [`checks.drivenMotion`](#checksdrivenmotion): Check a declared tree of rotating, sliding or plumb frames over ranges in metres and degrees.
 - [`checks.move`](#checksmove): Check the whole straight translation of one placed part, built of boxes or upright convex solids, in its local axes.
+- [`checks.dockLeveller`](#checksdockleveller): Check declared synthetic dock leveller deck/lip motion and simultaneous distinct seat reactions using the joint graph.
 - [`checks.routedTension`](#checksroutedtension): Check a cord through eyes or rollers, or an open belt, over declared motion.
 - [`checks.uses`](#checksuses): Whether things people use on placed parts can be opened all the way where they stand: a panel on hinges, a drawer or a rack that slides out.
 - [`checks.exitWidth`](#checksexitwidth): Compare assigned occupants per exit with supplied width factors, physical minima and a per-exit credit cap.
@@ -569,6 +570,48 @@ export default defineScript({
     ctx.report("door-leaf", { state: swing.state, meets: swing.contacts[0]?.obstacleId ?? null, meetsAtDeg: swing.firstContactDeg?.hiDeg ?? null,
       freeDeg: swing.prefix.travelDeg, provenGapMm: swing.minimumClearance?.lowerMm ?? null,
       measuredGapMm: swing.minimumClearance?.upperMm ?? null, unresolvedCount: swing.unresolved.length });
+  },
+});
+```
+
+</details>
+
+## checks.dockLeveller
+
+Check declared synthetic dock leveller deck/lip motion and simultaneous distinct seat reactions using the joint graph. Angles in degrees, spring torque N m/rad, geometry fixed in metres, loads in newtons. Only met proves the declared transfer within supplied limits; short witnesses a limit failure, and not proven leaves it unresolved. Pass a previous receipt with the same fixture to replay. No site, truck, occupant, equipment rating, real clearance or structural-capacity approval.
+
+```ts
+dockLeveller(fixture: DockLevellerFixture, replay?: { receipt: unknown }): Promise<{ receipt: unknown; verdict: "met" | "short" | "not proven" | "rejected"; reason: string | null }>
+```
+
+Topics: dock leveller, dock leveler, deck, lip, support transfer, joint graph, G-478
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Separate synthetic support-transfer study shown as recorded reports on G-478.
+ * It does not derive equipment ratings or capacity from the visual dock asset. */
+import { checks, defineScript, type DockLevellerFixture } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare declared dock leveller support transfers." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const fixture: DockLevellerFixture = {
+      liftDeg: 12, springNmRad: [1100, 1130], pivotMu: [.1, .2], lipWeightN: [400, 404],
+      camThroughDeg: 16, anchorChartEnd: 2, footLimitN: 700, deckSeatLimitN: 910,
+      lipSeatLimitN: 230, camLimitN: 550, depth: 6,
+    };
+    const good = await checks.dockLeveller(fixture);
+    const replay = await checks.dockLeveller(fixture, { receipt: good.receipt });
+    const short = await checks.dockLeveller({ ...fixture, lipSeatLimitN: 155 });
+    const unknown = await checks.dockLeveller({ ...fixture, camThroughDeg: 8 });
+    ctx.report("Both seats", { verdict: replay.verdict, reason: replay.reason });
+    ctx.report("Lip limit", { verdict: short.verdict, reason: short.reason });
+    ctx.report("Cam ends", { verdict: unknown.verdict, reason: unknown.reason });
   },
 });
 ```

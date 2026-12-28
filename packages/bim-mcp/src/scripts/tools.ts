@@ -1340,7 +1340,9 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         ...(pointClouds ? { pointClouds } : {}),
       }), readSurfaces, script);
     return {
-      slice,
+      // The same trusted destination used for file preflight and approved writes. Whole-model reports
+      // need it because an imported product may own another product's project-derived GlobalId.
+      slice: slice.complete ? { ...slice, exportProjectId: exportProjectIdFor(helpers, args, head) } : slice,
       head,
       readSurfaces,
       branch: branchRef?.branchId ?? session.branch?.()?.branchId,
