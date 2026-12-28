@@ -471,7 +471,7 @@ cost.wallPaintReview :: wallPaintReview(saved: WallPaintTakeoff, now: WallPaintT
 ctx.acceptGhosts :: acceptGhosts(ghosts: readonly GhostPlacement[], label: string): void
 ctx.analyze :: analyze(request: ScriptAnalysisRequest): void
 ctx.calc :: calc(request: { calc: string; inputs: unknown; necEdition?: "2020" | "2023"; nec_edition?: "2020" | "2023"; plumbingEdition?: string; plumbing_edition?: string; fuelGasEdition?: string; fuel_gas_edition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }
-ctx.calcs :: calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean }[]
+ctx.calcs :: calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean; references: { count: number; kinds: { published?: number; hand?: number; other_tool?: number } } }[]
 ctx.consequences :: consequences(): { added: number; changed: number; deleted: number; groups: { family: string; label: string; elements: number; operations: { type: string; count: number }[]; files?: string[]; sample: { id: string; kind: string; name?: string; summary?: string; fields?: { field: string; before: string; after: string; shape?: 'point' | 'object' }[]; moreFields?: number }[]; more: number }[]; deletes: boolean; exportsFiles: boolean; bulk: boolean; signoffs: boolean; settingsChanged?: string[]; unmappedOperations?: string[] }
 ctx.decisions :: readonly decisions: { record(...); supersede(...); query(...); storybook(...); why(...); dependsOn(...) }
 ctx.decisions.dependsOn :: decisions.dependsOn(target: string | NodeRef | ProposedEdit, opts?: { limit?: number; includePrivateNotes?: boolean }): ScriptDependsOnResult

@@ -4,6 +4,8 @@ These are opt-in developer checks. They do not change the editor, add MCP tools,
 
 This is the bim-formal workspace package. It runs from a MutinyBIM checkout: some checks read the kernel, the editor, the IFC package and the model server's import code from the repository. The old `tools/formal-verification` paths still work through shims. The EnergyPlus and MutinyBench benchmarks stay in [tools/formal-verification/benchmarks](../../tools/formal-verification/benchmarks/README.md).
 
+The package's own tests use `node:test`. Root Jest runs every `*.test.mjs` and `*.test.mts` file here through [`__tests__/node-tests.test.js`](__tests__/node-tests.test.js), so CI runs them with the other packages' tests. That runs no solver, Alloy or Java check: those stay opt-in.
+
 ## Relational checks (#4 and #9)
 
 Get the standalone [Alloy 6.2.0 release jar](https://github.com/AlloyTools/org.alloytools.alloy/releases/tag/v6.2.0) and Java 17 or newer. The checkout does not install or include either. The runner checks the release jar's SHA-256 and uses its SAT4J solver. No network is needed for a run.

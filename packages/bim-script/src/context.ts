@@ -1,4 +1,4 @@
-import type { CalcDomain, RunRequest, RunResult } from "@permitzip/bim-calc";
+import type { CalcDomain, CalcReferenceSummary, RunRequest, RunResult } from "@permitzip/bim-calc";
 import {
   GRAPH_DETERMINATIONS_FEATURE,
   isReadonlyArray,
@@ -108,6 +108,13 @@ export interface ScriptCalcInfo {
   readonly summary: string;
   /** It reads the model (it is run on the script's working copy). */
   readonly readsModel: boolean;
+  /**
+   * How many reference cases check it against a value worked out some other
+   * way (a published worked example, a hand calculation, another program),
+   * by kind. `{ count: 0, kinds: {} }` when it has none yet. Agreement on one
+   * input, not proof the calc is right everywhere.
+   */
+  readonly references: CalcReferenceSummary;
 }
 
 /** One calculation run from a script: the calc and its inputs, and an edition when the job names one. The model is the script's working copy. */
@@ -1027,7 +1034,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     calcs() {
-      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true }));
+      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({
+        id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true,
+        // Keep both levels of the registered summary private to the registry.
+        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds } },
+      }));
     },
     calc(asked) {
       const request = withCodeEditionNames(asked);

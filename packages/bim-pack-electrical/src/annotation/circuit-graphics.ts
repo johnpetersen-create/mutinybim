@@ -33,6 +33,7 @@ import {
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
 import { roundWireCorners } from "./wire-corners";
+import { crossesThrough, drawControlLine, wireHalfGap, type WireSegment } from "./wire-strokes";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
@@ -1706,14 +1707,7 @@ export interface PaperGraphic {
   readonly lines: readonly (readonly Vec2[])[];
 }
 
-interface Seg {
-  /** Its place in the list of every segment drawn. */
-  readonly i: number;
-  readonly g: number;
-  /** Which of the graphic's polylines (paths then the home run). */
-  readonly path: number;
-  readonly a: Vec2;
-  readonly b: Vec2;
+interface Seg extends WireSegment {
   /** Arc length along that polyline where the segment starts. */
   readonly s0: number;
 }
@@ -1769,9 +1763,9 @@ function missingLine(index: number, count: number): Error {
 }
 
 /**
- * Graphics on paper with gaps at crossings: where two different graphics
+ * Graphics on paper with gaps at crossings: where two spans
  * cross (not where they meet at a device), the lower-priority one breaks
- * `CROSSING_GAP_MM` either side; equal priorities break the one whose key
+ * at least `CROSSING_GAP_MM` either side. Equal priorities break the one whose key
  * sorts later, so the result is the same every time. Pieces are bucketed on
  * a paper grid so a busy plan doesn't compare every pair.
  */
@@ -1783,7 +1777,7 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
       let s0 = 0;
       let a: Vec2 | undefined;
       for (const b of line) {
-        if (a) {
+        if (a && (a.x !== b.x || a.y !== b.y)) {
           segs.push({ i: segs.length, g, path, a, b, s0 });
           s0 += dist(a, b);
         }
@@ -1800,12 +1794,6 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
     const y1 = Math.floor(Math.max(sg.a.y, sg.b.y) / CELL);
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) pushTo(grid, `${x},${y}`, sg);
   });
-  const ends = polylines.map((lines) => lines.flatMap((l) => {
-    const first = l[0];
-    const last = l[l.length - 1];
-    return first && last ? [first, last] : [];
-  }));
-  const nearEnd = (g: number, p: Vec2) => (ends[g] ?? []).some((q) => dist(p, q) < 0.5);
   const cuts = new Map<string, Array<[number, number]>>();
   const seen = new Set<string>();
   for (const bucket of grid.values()) {
@@ -1815,21 +1803,26 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
       for (let y = x + 1; y < bucket.length; y++) {
         const q = bucket[y];
         if (q === undefined) throw missingLine(y, bucket.length);
-        if (p.g === q.g) continue;
+        if (p.g === q.g && p.path === q.path && Math.abs(p.i - q.i) <= 1) continue;
         const pair = p.i < q.i ? `${p.i}:${q.i}` : `${q.i}:${p.i}`;
         if (seen.has(pair)) continue;
         seen.add(pair);
         const hit = cross(p, q);
         if (!hit) continue;
         const at = lerp(p.a, p.b, hit.t);
-        if (nearEnd(p.g, at) || nearEnd(q.g, at)) continue;
+        if (!crossesThrough(segs, p, q, hit.t, hit.u, at)) continue;
         const gp = geometryAt(graphics, p.g);
         const gq = geometryAt(graphics, q.g);
-        const pLoses = gp.priority < gq.priority || (gp.priority === gq.priority && gp.key > gq.key);
+        // On the same link keep its arrow shaft continuous across other
+        // spans. Otherwise break the later path in drawing order.
+        const pLoses = p.g === q.g
+          ? q.path === gp.paths.length && p.path !== q.path
+          : gp.priority < gq.priority || (gp.priority === gq.priority && gp.key > gq.key);
         const loser = pLoses ? p : q;
         const s = loser.s0 + dist(loser.a, at);
         const key = `${loser.g}:${loser.path}`;
-        pushTo(cuts, key, [s - gapMm, s + gapMm]);
+        const halfGap = wireHalfGap(p, q, gapMm);
+        pushTo(cuts, key, [s - halfGap, s + halfGap]);
       }
     }
   }
@@ -2263,9 +2256,13 @@ function drawCircuitGraphicsInk(
       drawLines && marks !== "off" && source.kind === "circuit" ? circuitConductorMarks(model, source.linkId, marks) : conductorMarks;
     if (drawLines) {
       for (const line of lines) {
+        if (dash) {
+          drawControlLine(ctx.prims, line, dash, min, max);
+          continue;
+        }
         for (let i = 0; i + 1 < line.length; i++) {
           const c = clipSegment(pointAt(line, i), pointAt(line, i + 1), min, max);
-          if (c) ctx.prims.push({ kind: "line", a: c[0], b: c[1], pen, ...(dash ? { dash } : {}) });
+          if (c) ctx.prims.push({ kind: "line", a: c[0], b: c[1], pen });
         }
       }
       const drawSpanHashes =
