@@ -1030,7 +1030,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes(), ...[exactSlabs.layersNote(converted)].filter((n): n is string => n !== null)],
+    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes(), ...[exactSlabs.layersNote(converted), exactSlabs.edgesNote(converted)].filter((n): n is string => n !== null)],
     summary,
     ...(sizeGroups.size ? { pipeSizeReview: {
       total: sizeGroups.size,

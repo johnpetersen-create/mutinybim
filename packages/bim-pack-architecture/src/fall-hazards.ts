@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementLevel, faceExtent, planAreaCoverage, recordsOfKinds, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { elementLevel, faceExtent, partIsSlab, planAreaCoverage, recordsOfKinds, type BimElement, type ModelState, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { convexHull2, pointsInBand, pointInPolygon, type Aabb } from "@permitzip/bim-lint";
 import { scanEdgeStations, type EdgeStation } from "./building-code";
 import { modelScene, ringEdges, slabRings, slabTop, type CodeScene, type RingEdge } from "./building-code-geometry";
@@ -192,6 +192,9 @@ function segmentBoxDistance(a: Vec2, b: Vec2, box: { readonly min: Vec2; readonl
 }
 
 /** The slabs and roofs to walk, each with why it was left out when it was. */
+/** Why a slab brought in from IFC as a part is left out: listed, so the review never says nothing of it. */
+export const SLAB_PART_NOT_WALKED = "An imported slab kept as a generic model: its edges are not walked.";
+
 function surfaces(model: ModelState, spec: FallHazardSpec): { readonly list: Surface[]; readonly skipped: { id: string; reason: string }[] } {
   const elements = model.elements;
   const skipped: { id: string; reason: string }[] = [];
@@ -201,13 +204,22 @@ function surfaces(model: ModelState, spec: FallHazardSpec): { readonly list: Sur
     for (const id of [...wanted].sort()) {
       const el = Object.hasOwn(elements, id) ? elements[id] : undefined;
       if (!el) skipped.push({ id, reason: "No element has this id." });
+      else if (el.kind === "part" && partIsSlab(elements, el)) continue; // listed with its reason below, on the same terms as the others
       else if (el.kind !== "slab" && String(el.kind) !== ROOF_KIND) skipped.push({ id, reason: `A ${String(el.kind)}: only slabs and roofs are walked.` });
     }
   }
   const roofs: { surface: Surface; box: ReturnType<typeof bounds>; maxUnderside: number }[] = [];
   const list: Surface[] = [];
-  const records = recordsOfKinds(elements, ["slab", ROOF_KIND]).filter((el) => !wanted || wanted.has(el.id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const records = recordsOfKinds(elements, ["slab", ROOF_KIND, "part"])
+    .filter((el) => (el.kind !== "part" || partIsSlab(elements, el)) && (!wanted || wanted.has(el.id)))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const el of records) {
+    if (el.kind === "part") {
+      const levelId = elementLevel(elements, el)?.id ?? null;
+      if (levels && (!levelId || !levels.has(levelId))) continue;
+      skipped.push({ id: el.id, reason: SLAB_PART_NOT_WALKED });
+      continue;
+    }
     if (el.kind === "slab") {
       const slab = el as Slab;
       const levelId = elementLevel(elements, slab)?.id ?? null;

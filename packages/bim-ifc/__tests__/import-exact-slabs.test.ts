@@ -284,6 +284,18 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
     expect(got.parts).toHaveLength(1);
     expect(got.plan.report.classes.filter((c) => c.converted > 0).map((c) => [c.label, c.converted]).sort()).toEqual(expect.arrayContaining([["Generic models", 1]]));
     expect(got.plan.report.stayLinked).toBe(0);
+    // The report says the checks that walk slab edges don't walk this one's, and says nothing of the flat slab.
+    expect(got.plan.report.notes).toContain("1 slab came in as a generic model of its exact shape: the fall-hazard review and the guard check don't walk its own edges, so look at it yourself");
+  });
+
+  it("the report names how many slabs came in as generic models, and says nothing when none did", () => {
+    const two = start();
+    slab(two, [brep(two, hipPlate())]);
+    slab(two, [brep(two, hipPlate())]);
+    expect(read(text(two)).plan.report.notes).toContain("2 slabs came in as generic models of their exact shape: the fall-hazard review and the guard check don't walk their own edges, so look at them yourself");
+    const flat = start();
+    slab(flat, [flat.extrude(flat.rect(4000, 3000), 200)], ".FLOOR.");
+    expect(read(text(flat)).plan.report.notes.filter((n) => /fall-hazard/.test(n))).toEqual([]);
   });
 });
 

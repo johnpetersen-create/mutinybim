@@ -94,6 +94,16 @@ export class ExactSlabs {
    * The report's note on slabs that came in as generic models while the file gives each several materials in layers:
    * a generic model holds no layers, so each came in without them and names no one material. Null: none did.
    */
+  /**
+   * The report's note on slabs that came in as generic models: the fall-hazard review and the guard check don't walk
+   * their own edges, so the person knows to look at them. Null: none did.
+   */
+  edgesNote(converted: { has(sourceId: string): boolean }): string | null {
+    const n = [...this.refused.values()].filter(({ product }) => converted.has(product.sourceId)).length;
+    if (n === 0) return null;
+    return `${n} slab${n === 1 ? "" : "s"} came in as ${n === 1 ? "a generic model" : "generic models"} of ${n === 1 ? "its" : "their"} exact shape: the fall-hazard review and the guard check don't walk ${n === 1 ? "its" : "their"} own edges, so look at ${n === 1 ? "it" : "them"} yourself`;
+  }
+
   layersNote(converted: { has(sourceId: string): boolean }): string | null {
     const n = [...this.refused.values()].filter(({ product }) => converted.has(product.sourceId) && slabLayersLeftOff(product)).length;
     if (n === 0) return null;

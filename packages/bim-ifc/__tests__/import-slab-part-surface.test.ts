@@ -18,7 +18,7 @@ import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { IndexState } from "../../bim-lint/src/index-state";
 import { partApproximation } from "../../bim-lint/src/shapes";
 import { convexHull2, elementShape, LintEngine, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
-import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, GUARD_HEIGHT_RULE, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
+import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, fallHazards, GUARD_HEIGHT_RULE, SLAB_PART_NOT_WALKED, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -566,5 +566,36 @@ describe("messages about a slab part in a metric model", () => {
     });
     expect(found.length).toBeGreaterThan(0);
     for (const f of found) expect(f.message).not.toMatch(/\d['"]|\bin\.|\bft\b/);
+  });
+});
+
+describe("the fall-hazard review and a slab part", () => {
+  // A plate on Level 1 brought in as a part, a native deck on Level 2, and a rooftop unit: a generic part that is no slab.
+  const reviewed = () => {
+    setPartMeshProvider(null);
+    const deck: Command = { type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 200 }, placement: { kind: "area", outline: rect(0, 0, 6000, 4000).map(([x, y]) => ({ x, y })) } };
+    const model = landed(file([{ outline: rect(8000, 0, 12_000, 4000), zb: 2800, th: 200 }]), [deck, unit("u", 1000, 1000, 3000, true)]);
+    const [plate] = slabParts(model);
+    const review = (spec: { levelIds?: readonly string[]; ids?: readonly string[] }) => withPackSet(packs, () => fallHazards(model, { guardHeightMm: 1067, minDropMm: 760, ...spec }));
+    return { plate: plate!, review };
+  };
+
+  it("lists a slab part as not walked, with its reason, and no other part", () => {
+    const { plate, review } = reviewed();
+    const all = review({});
+    expect(all.surfaces.map((x) => x.id)).toEqual(["deck"]);
+    expect(all.skipped).toEqual([{ id: plate.id, reason: SLAB_PART_NOT_WALKED }]);
+  });
+
+  it("follows the level and id filters, and gives its own reason when it is asked for by id", () => {
+    const { plate, review } = reviewed();
+    expect(review({ levelIds: ["L2"] }).skipped).toEqual([]);
+    expect(review({ levelIds: ["L1"] }).skipped).toEqual([{ id: plate.id, reason: SLAB_PART_NOT_WALKED }]);
+    expect(review({ ids: ["deck"] }).skipped).toEqual([]);
+    // Ids that can't be walked at all come first, then the records in id order, as for slabs and roofs.
+    expect(review({ ids: [plate.id, "u"] }).skipped).toEqual([
+      { id: "u", reason: "A part: only slabs and roofs are walked." },
+      { id: plate.id, reason: SLAB_PART_NOT_WALKED },
+    ]);
   });
 });
