@@ -5,8 +5,10 @@ import type { PackReadDef, PackReadScope, RuleDef } from "@permitzip/bim-pack/ru
 import { qty, to } from "@permitzip/bim-units";
 import { z } from "zod";
 import { CIVIL_PACK_ID } from "./ids";
-import { offsetLengthMm, offsetPoint, roadStationAt, selfCrossing, stripAreaMm2 } from "./road-geometry";
-import { alignmentPath, pathOfStrip, readRoadStrip, ROAD_STRIP_KIND, roadStrips, stripProblem, stripSection, type RoadStrip, type RoadStripUse } from "./roads";
+import { offsetLengthMm, offsetPoint, roadStationAt, selfCrossing } from "./road-geometry";
+import { junctionReads, ROAD_JUNCTION_KIND, readRoadJunction, roadJunctions, stripPieces } from "./road-junction-solve";
+import { alignmentPath, pathOfStrip, readRoadStrip, ROAD_STRIP_KIND, roadStrips, stripProblem, stripSection, type RoadStrip, type RoadStripUse } from "./road-strips";
+import { stripAreaOf } from "./roads";
 import { civilStationText } from "./stationing";
 
 /** What one road is made of and how much of it there is, read from its strips and centreline as they are now. */
@@ -64,7 +66,7 @@ export interface RoadReport {
 
 export const ROAD_NOT_CHECKED: readonly string[] = [
   "Widths, falls, curve radii, sight distance and grades against a road standard.",
-  "Whether another road crosses this one, and the ground beside it.",
+  "The ground beside the road. civil.road_network finds roads that meet with no junction.",
   "Vertical curves: grades change at the profile's points.",
 ];
 
@@ -89,9 +91,8 @@ export function roadReport(model: ModelState, input: { readonly roadId: string; 
     const elementId = asElementId(strip.id);
     const problem = stripProblem(elements, strip, units);
     if (problem) problems.push({ problem: "not_drawn", elementIds: [elementId], message: `${strip.name} isn't drawn: ${problem}.` });
-    const path = problem ? null : pathOfStrip(elements, strip);
-    const section = stripSection(strip);
-    const area = path && !("problem" in path) ? stripAreaMm2(path, section) : null;
+    const el = elements[elementId];
+    const area = problem || !el ? null : stripAreaOf(elements, el);
     const stated = strip.values?.[MATERIAL_ID_KEY];
     const materialId = typeof stated === "string" ? stated : null;
     return {
@@ -123,6 +124,10 @@ export function roadReport(model: ModelState, input: { readonly roadId: string; 
   listed("unknown_material", quantities.filter((s) => s.materialId !== null && s.materialName === null), (names) => `The material named for ${names} isn't in the model or its add-ons.`);
   listed("no_depth", quantities.filter((s) => s.depthMm === null), (names) => `No depth is given for ${names}, so there's no volume.`);
 
+  // A cut can reach the end of a road. Sample the same remaining pieces
+  // as the drawing and quantities so the strip cannot reappear at that end.
+  const pieces = new Map(road && input.stationsMm?.length
+    ? strips.map(strip => [strip.id, stripPieces(elements, strip, road)] as const) : []);
   const sections: { stationMm: number; station: string; points: RoadSectionPoint[] }[] = [];
   for (const stationMm of input.stationsMm ?? []) {
     if (!Number.isFinite(stationMm)) return { refused: "Give a finite station in mm." };
@@ -132,7 +137,7 @@ export function roadReport(model: ModelState, input: { readonly roadId: string; 
     if (!at) return { refused: `${civilStationText(stationMm, units)} isn't on ${first.roadName}.` };
     sections.push({
       stationMm, station: civilStationText(stationMm, units),
-      points: strips.flatMap((s) => {
+      points: strips.filter((s) => pieces.get(s.id)?.some(piece => stationMm >= piece.fromMm - 1 && stationMm <= piece.toMm + 1)).flatMap((s) => {
         const c = stripSection(s);
         const edge = (offsetMm: number, rise: number, which: "near" | "far"): RoadSectionPoint => ({ offsetMm, elevationMm: at.z + rise, ...offsetPoint(at, offsetMm), elementId: asElementId(s.id), edge: which });
         const near = edge(c.innerOffsetMm, c.innerRiseMm, "near"), far = edge(c.outerOffsetMm, c.outerRiseMm, "far");
@@ -152,22 +157,23 @@ export const ROAD_STRIP_MEASURE_RULE: MeasureRuleDef = {
   label: "Road strips",
   kinds: [ROAD_STRIP_KIND],
   measures: [
-    { key: "qto.area", kind: "area", unit: "m2", from: "plan area along the centreline", label: "Area", primary: true },
+    { key: "qto.area", kind: "area", unit: "m2", from: "plan area along the centreline, without what a junction takes", label: "Area", primary: true },
     { key: "qto.length", kind: "length", unit: "m", from: "plan length along the strip's middle", label: "Length" },
     { key: "qto.volume", kind: "volume", unit: "m3", from: "plan area times the stated depth", label: "Volume" },
     { key: "qto.count", kind: "count", unit: "ea", from: "one per strip", label: "Count" },
   ],
   measure(el, elements): Readonly<Record<string, number>> {
     const strip = readRoadStrip(el);
-    const path = strip && pathOfStrip(elements, strip);
-    if (!strip || !path || "problem" in path || stripProblem(elements, strip, "metric") !== null) return { "qto.count": 1 };
-    const area = stripAreaMm2(path, stripSection(strip));
+    const area = strip && stripAreaOf(elements, el);
+    if (!strip || area === null || stripProblem(elements, strip, "metric") !== null) return { "qto.count": 1 };
     return { "qto.area": area / 1e6, "qto.length": area / strip.widthMm / 1000, ...(strip.depthMm !== undefined ? { "qto.volume": (area * strip.depthMm) / 1e9 } : {}), "qto.count": 1 };
   },
   reads(el, elements): readonly string[] {
     const strip = readRoadStrip(el);
     const level = strip && alignmentPath(elements, strip.alignmentId)?.path.levelId;
-    return strip ? [strip.alignmentId, ...(level ? [level] : [])] : [];
+    // A junction takes part of the strip, and moves with either of its roads.
+    const joined = strip ? roadJunctions(elements).filter((j) => j.throughRoadId === strip.roadId || j.sideRoadId === strip.roadId) : [];
+    return strip ? [...new Set([strip.alignmentId, ...(level ? [level] : []), ...joined.flatMap((j) => [j.id, ...junctionReads(elements, j)])])].filter((id) => id !== el.id) : [];
   },
 };
 
@@ -219,6 +225,7 @@ export function roadQuantitiesSheetSpec(model: ModelState, request: CalcSheetBui
   const length = (m: number | null): string => (m === null ? "not known" : lengthText(m * 1000, units));
   const level = alignmentPath(model.elements, report.alignmentId)?.path.levelId;
   const materials = report.strips.flatMap((s) => (s.materialId && model.elements[projectMaterialRecordId(s.materialId)] ? [projectMaterialRecordId(s.materialId)] : []));
+  const joined = roadJunctions(model.elements).filter((j) => j.throughRoadId === roadId || j.sideRoadId === roadId);
   const cut = report.sections[0];
   // Two strips that meet at one height share a row.
   const edges: { offsetMm: number; elevationMm: number; names: string[] }[] = [];
@@ -234,7 +241,7 @@ export function roadQuantitiesSheetSpec(model: ModelState, request: CalcSheetBui
     inputs: [{ key: "problems", label: "To sort out", unit: "1", bind: { from: "typed", value: report.problems.length }, basis: report.problems.length === 0 ? "nothing found" : "see below" }],
     lookups: [], steps: [], checks: [],
     citations: [
-      { section: "Read from", note: `The road's strips along its centreline${report.fromStationMm === null || report.toStationMm === null ? "" : `, ${civilStationText(report.fromStationMm, units)} to ${civilStationText(report.toStationMm, units)}`}. Lengths and areas are in plan. Volume is that area times the stated depth.` },
+      { section: "Read from", note: `The road's strips along its centreline${report.fromStationMm === null || report.toStationMm === null ? "" : `, ${civilStationText(report.fromStationMm, units)} to ${civilStationText(report.toStationMm, units)}`}. Lengths and areas are in plan, without what a junction takes. Volume is that area times the stated depth.` },
       { section: "Not checked", note: report.notChecked.join(" ") },
     ],
     sections: [
@@ -252,7 +259,7 @@ export function roadQuantitiesSheetSpec(model: ModelState, request: CalcSheetBui
       ...(report.problems.length > 0 ? [{ title: "To sort out", headers: ["No.", "What"], rows: report.problems.map((p, i) => [String(i + 1), p.message]) }] : []),
     ],
     result: { key: "problems", label: "To sort out" },
-    reads: [...new Set<ElementId>([asElementId(report.alignmentId), ...(level ? [level] : []), ...report.strips.map((s) => s.elementId), ...materials])],
+    reads: [...new Set<ElementId>([asElementId(report.alignmentId), ...(level ? [level] : []), ...report.strips.map((s) => s.elementId), ...joined.flatMap((j) => [asElementId(j.id), ...junctionReads(model.elements, j)]), ...materials])],
   };
 }
 
@@ -262,8 +269,8 @@ export const ROAD_QUANTITIES_SHEET: CalcSheetTemplateRow = {
   discipline: "civil",
   subjectKinds: ["component"],
   build: (model, request) => roadQuantitiesSheetSpec(model, request),
-  // A strip laid out later has no id to watch yet.
-  additionalReads: (_model, request) => (el: BimElement) => readRoadStrip(el)?.alignmentId === request.subjectId,
+  // A strip or junction laid out later has no id to watch yet.
+  additionalReads: (_model, request) => (el: BimElement) => readRoadStrip(el)?.alignmentId === request.subjectId || readRoadJunction(el) !== null,
 };
 
 /** Every road in the model, by id, with the centreline each follows. */
@@ -281,7 +288,7 @@ export const CIVIL_ROAD_REPORT_READ = {
   run(model: ModelState, input: unknown, scope?: PackReadScope): RoadReport | { readonly refused: string } {
     const parsed = reportInput.safeParse(input);
     if (!parsed.success) return { refused: "civil.road_report takes a road's id and up to 200 stations." };
-    const missing = scope?.complete ? [] : [ROAD_STRIP_KIND, "component", "level"].filter((kind) => !scope?.holdsAll(kind));
+    const missing = scope?.complete ? [] : [ROAD_STRIP_KIND, ROAD_JUNCTION_KIND, "component", "level"].filter((kind) => !scope?.holdsAll(kind));
     if (missing.length > 0) return { refused: `A road report needs every ${missing.join(", ")} in the script's reads. Add them to reads.kinds, or use reads: { all: true }.` };
     const { roadId, stationsMm } = parsed.data;
     return roadReport(model, { roadId, ...(stationsMm ? { stationsMm } : {}) });

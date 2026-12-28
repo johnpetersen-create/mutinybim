@@ -2,6 +2,7 @@ import { NEC_IGNITABLE_MATERIAL } from "@permitzip/bim-calc";
 import { faultCurrentAt, faultCurrentKA } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
+import { planSymbolConcern } from "./plan-symbol";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
 import { containsPoint, elementsOfKind, evaluateDiagram, hasPartPlanSymbol, lengthText, paramValue, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
@@ -46,6 +47,30 @@ const controlPlanSymbol: RuleDef = {
       rule: "lighting-control-plan-symbol", severity: "warning", elementIds: [el.id], at: atOf(ctx, el.id),
       message: `${name} has no plan symbol. Use a matching built-in switch, dimmer or sensor, or add a plan symbol to the custom control.`,
       fix: { tool: "bim_run_script", hint: "Find a matching control with parts.starterTypes or give the custom type a plan symbol. Keep the control wiring and switch leg." },
+    });
+  },
+};
+
+const electricalPlanSymbol: RuleDef = {
+  id: "electrical-plan-symbol-review",
+  version: 1,
+  pack: "placement",
+  severity: "warning",
+  title: "A boxed disconnect label or a fixture drawn over a downlight",
+  scope: "element",
+  kinds: ["part"],
+  previewOnPlacement: true,
+  dependencyIds: (_, el) => el.kind === "part" ? [el.typeId] : [],
+  run(ctx, el) {
+    if (el.kind !== "part" || el.planned !== undefined) return;
+    const type = ctx.model.elements[el.typeId];
+    if (type?.kind !== "part_type") return;
+    const concern = planSymbolConcern(type, el, ctx.model.elements);
+    if (!concern) return;
+    ctx.emit({
+      rule: "electrical-plan-symbol-review", severity: "warning", elementIds: [el.id], at: atOf(ctx, el.id),
+      message: `${clip(el.mark || type.definition.typeName, 34)} ${concern}. Compare the plan with the source legend and schedule.`,
+      fix: { tool: "bim_run_script", hint: "Confirm the project symbol before updating the shared type. For a stock disconnect, scope parts.refreshBuiltins to that type. For a fixture, keep only the intended plan layers." },
     });
   },
 };
@@ -399,7 +424,7 @@ const demandAreaReview: RuleDef = {
 };
 
 /** Distribution, then NEC 240.24(D), then fault current, then local equipment disconnects (the order the Coordination panel groups them). */
-export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview, controlPlanSymbol];
+export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview, controlPlanSymbol, electricalPlanSymbol];
 
 export const processRules: readonly RuleDef[] = [
   {

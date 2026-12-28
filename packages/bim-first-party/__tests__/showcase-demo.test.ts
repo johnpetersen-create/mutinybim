@@ -1720,6 +1720,7 @@ describe("createShowcaseDemoModel", () => {
       "C-129",
       "C-131",
       "C-133",
+      "C-135",
       "C-301",
       "C-302",
       "C-303",
@@ -1797,6 +1798,7 @@ describe("createShowcaseDemoModel", () => {
       "G-467",
       "G-468",
       "G-469",
+      "G-471",
       "G-473",
       "G-474",
       "G-477",
@@ -2337,6 +2339,11 @@ describe("createShowcaseDemoModel", () => {
         // A grouped schedule row with one locked marker. showcase-grouped-row-locks.test.ts edits the row and undoes it.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["GROUPED ROW EDIT WITH A LOCKED ITEM", "ZONE MARKERS (ONE ROW)", "ZONE MARKERS (EACH ITEM)", "ZM-2"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-471") {
+        // The script replay reads the two saved starts on this actual sheet.
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CHECK THE TWO SAVED STARTS", "CLOCK-A", "CLOCK-B", "check-timed-vehicle-pair"]) expect(printed).toContain(text);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-473") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["DECLARED PLANAR START POSES", "Left: remote bollard", "check-articulated-yard"]) expect(printed).toContain(text);
@@ -3408,7 +3415,11 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain("STA 0+00.00 ft  /  GRADE EXCEEDED");
         expect(plain).toContain("SU-30  /  2% grade + gap  /  TERRAIN NOT EVALUATED");
         expect(plain).toContain("STA 0+00.00 ft  /  OFF SURFACE");
-        expect(plain.match(/TERRAIN NOT EVALUATED/g)).toHaveLength(1);
+        expect(plain).toContain("SU-30  /  Low first  /  TERRAIN CONFLICT");
+        expect(plain).toContain("SU-30  /  High first  /  TERRAIN CONFLICT");
+        expect(plain).toContain("SU-30  /  Exact step  /  TERRAIN NOT EVALUATED");
+        expect(plain).toContain("SU-30  /  Equal heights  /  TERRAIN PASS");
+        expect(plain.match(/TERRAIN NOT EVALUATED/g)).toHaveLength(2);
       }
       if (sh.number === "C-109") {
         const plain = svg.replace(/\u00a0/g, " ");
@@ -3515,6 +3526,8 @@ describe("createShowcaseDemoModel", () => {
         // The live schedule points to both read-only examples for load details.
         expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-outage");
         expect(svg.replace(/\u00a0/g, " ")).toContain("standby-sources");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-supply-path");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Seed MDP to RTU-1: modeled path (3 steps).");
         expect(svg).toMatch(/\d+(?:\.\d+)?\s*kVA/i);
       }
       if (sh.number === "M-501") {

@@ -1,4 +1,4 @@
-import { stackCapacityDfu } from "./drain-capacity";
+import { stackRowFor } from "./drain-capacity";
 import { PIPE_DESIGN_DEFAULTS, PIPE_MATERIALS, PIPE_SPEC_IDS, pipeSpec, slopeColumn, slopeMeets } from "@permitzip/bim-kernel";
 import { flowTestSupplyPsi, hazenWilliamsPsiPer100Ft, hunterStyleGpm, interpolateTable } from "../../routing/pipe/hydraulics";
 import { z } from "zod";
@@ -411,10 +411,7 @@ export const sizeDrainCalc = defineCalc({
     } else {
       cite = [ipcCite(ed, "branch_stack"), ipcCite(ed, "stack_reduction")];
       const intervals = input.branch_intervals ?? 1;
-      const row = TABLE_710_1_2.find((r) => {
-        const total = stackCapacityDfu(r, intervals);
-        return total !== null && total >= dfu && (input.max_interval_dfu === undefined || (r.oneInterval !== null && r.oneInterval >= input.max_interval_dfu));
-      });
+      const row = stackRowFor(dfu, intervals, input.max_interval_dfu);
       size = row?.nominalIn ?? null;
       if (row) steps.push({ label: "Stack", detail: `${dfu} DFU over ${intervals} branch interval${intervals === 1 ? "" : "s"}${input.max_interval_dfu !== undefined ? `, ${input.max_interval_dfu} DFU into one interval` : ""}: ${nominalLabel(row.nominalIn)} in.`, cite });
       if (input.branch_intervals === undefined) issues.push({ severity: "info", message: "Sized as three branch intervals or fewer; give branch_intervals for a taller stack.", cite });

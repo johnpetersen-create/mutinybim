@@ -1,7 +1,7 @@
 import { decodeGradingRecord, gradingSurfaceQuery, GRADING_SURFACE_KIND } from "./surfaces";
 import { footprintRise } from "./swept-footprint";
 import { z } from "zod";
-import { asElementId, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
+import { asElementId, elementKindTable, isLiveElement, kernelKindRow, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 import { querySurfaceElevations } from "@permitzip/bim-pack/runtime";
 import type { DesignVehicleSpec, SweptPathResult } from "./swept-path";
 
@@ -38,7 +38,7 @@ export const sweptPathTerrainSchema = sweptPathLimitsSchema.extend({
 export type SweptPathTerrainOptions = Readonly<z.infer<typeof sweptPathTerrainSchema>>;
 
 type ConflictKind = "grade_exceeded" | "cross_slope_exceeded" | "high_centred"
-  | "front_overhang_strike" | "rear_overhang_strike" | "off_surface" | "ambiguous_surface";
+  | "front_overhang_strike" | "rear_overhang_strike" | "off_surface" | "ambiguous_surface" | "sampled_support_budget";
 
 export interface SweptPathTerrainConflict {
   readonly kind: ConflictKind;
@@ -83,6 +83,7 @@ export interface SweptPathTerrainResult {
 
 type Dimensions = Pick<DesignVehicleSpec, "widthFt" | "trackWidthFt" | "wheelbaseFt" | "frontOverhangFt" | "rearOverhangFt">;
 type Support = (point: Vec2) => number;
+type GroundSample = { readonly status: "supported"; readonly elevationMm: number } | { readonly status: "off_surface" | "ambiguous_surface" | "unsupported_surface" };
 const worst = (a: number, b: number) => Math.abs(a) >= Math.abs(b) ? a : b;
 
 // Rotate the overhang line with the vehicle pitch. Beyond vertical there is no
@@ -100,10 +101,10 @@ function overhangHeight(run: number, pitch: number, degrees: number): number {
  */
 function checkBody(
   dims: Dimensions, rear: Vec2, heading: number, hitch: Support | undefined, last: boolean,
-  limits: SweptPathLimits, sample: (path: Vec2[]) => (number | null)[],
+  limits: SweptPathLimits, sample: (path: Vec2[]) => GroundSample[],
   terrain: ReturnType<typeof gradingSurfaceQuery>,
   flag: (kind: ConflictKind, marginMm: number) => void,
-): { report: BodyReport; support: Support; wheelGapMm: number } | "off_surface" | "ambiguous_surface" {
+): { report: BodyReport; support: Support; wheelGapMm: number } | "off_surface" | "ambiguous_surface" | "sampled_support_budget" {
   const length = dims.wheelbaseFt * FT;
   const track = trackWidthMmOf(dims);
   const frontEnd = dims.frontOverhangFt * FT;
@@ -128,7 +129,12 @@ function checkBody(
   const edge = dims.widthFt * FT / 2;
   for (const y of [-edge, edge]) positions.push({ x: -rearEnd, y }, { x: length + frontEnd, y });
   const path = positions.map(({ x, y }) => point(x, y));
-  const z = sample(path);
+  const samples = sample(path);
+  if (samples.some(p => p.status === "ambiguous_surface")) return "ambiguous_surface";
+  const coverageProblem = samples.some(p => p.status === "unsupported_surface") ? "sampled_support_budget" : "off_surface";
+  // Exhausted exact-support budgets are uncovered slots, not heights or
+  // clear verdicts. Preserve measurable axle conflicts if another probe is missing.
+  const z = samples.map(p => p.status === "supported" ? p.elevationMm : null);
   // Each probe keeps its own slot, even if the terrain ends between two wheels.
   const axle = (x: number, support?: Support) => {
     const i = offsets.indexOf(x) * 3;
@@ -140,7 +146,7 @@ function checkBody(
     return { mid: (left + right) / 2, slope: (left - right) / track };
   };
   const r = axle(0), f = axle(length, hitch);
-  if (!r || !f) return "off_surface";
+  if (!r || !f) return coverageProblem;
   const support = (p: Vec2) => {
     const dx = p.x - rear.x, dy = p.y - rear.y;
     const t = (dx * c + dy * s) / length;
@@ -170,7 +176,7 @@ function checkBody(
   if (peak === "ambiguous_surface") return peak;
   if (limits.maxGradePct !== undefined) flag("grade_exceeded", (limits.maxGradePct / 100 - Math.abs(grade)) * length);
   if (limits.maxCrossSlopePct !== undefined) flag("cross_slope_exceeded", (limits.maxCrossSlopePct / 100 - Math.abs(cross)) * track);
-  if (missingProbe || peak === null) return "off_surface";
+  if (missingProbe || peak === null) return coverageProblem;
   rise = Math.max(rise, peak);
   const clearance = limits.groundClearanceMm === undefined ? null : limits.groundClearanceMm - rise;
   if (clearance !== null) flag("high_centred", clearance);
@@ -213,10 +219,15 @@ export function evaluateSweptPathTerrain(
   // before walking the stations. Neither can provide a usable wheel height.
   const rejected = !terrain && selected && String(selected.kind) === GRADING_SURFACE_KIND ? decodeGradingRecord(selected) : null;
   const ambiguous = rejected && !rejected.ok && rejected.overlappingFaces;
-  // The kernel batch preserves uncovered slots and visits only the selected surface.
-  const sample = (path: Vec2[]) => querySurfaceElevations(elements, path, {
-    elementId, includeSlope: false,
-  }).map(p => p?.elevationMm ?? null);
+  // The same live-record and registered surface face gate as the kernel
+  // sampler, without consulting its tolerant Civil height to decide support.
+  // Other registered surface kinds retain their existing batch sampler.
+  const civil = !!selected && String(selected.kind) === GRADING_SURFACE_KIND;
+  const registered = isLiveElement(selected) && !!(elementKindTable().row(selected.kind)?.surfaceQuery ?? kernelKindRow(selected.kind)?.surfaceQuery);
+  const sample = (path: Vec2[]): GroundSample[] => civil
+    ? path.map(p => registered && terrain ? terrain.sampledSupportAt(p.x, p.y) : { status: "off_surface" })
+    : querySurfaceElevations(elements, path, { elementId, includeSlope: false }).map(p =>
+      p ? { status: "supported", elevationMm: p.elevationMm } : { status: "off_surface" });
 
   let peakWheelMismatch: SweptPathTerrainResult["peakWheelMismatch"] = null;
   const stations = result.poses.map((pose): Station => {

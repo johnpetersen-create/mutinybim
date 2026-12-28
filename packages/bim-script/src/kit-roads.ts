@@ -6,7 +6,7 @@ import type { PlanPoint } from "./kit-building";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
-/** `civil.alignment`, `civil.road` and `civil.roadReport`: commands and a read of the civil add-on, in lengths. */
+/** `civil.alignment`, `civil.road`, `civil.junction` and what they read back: commands and reads of the civil add-on, in lengths. */
 
 export type RoadStripUse = "lane" | "shoulder" | "parking" | "cycle_lane" | "median" | "gutter" | "curb" | "sidewalk" | "verge";
 
@@ -135,6 +135,60 @@ export interface RoadGroundReport {
 const GROUND_KEYS = knownOptionKeys<RoadGroundSpec>({ road: true, ground: true, at: true, slopes: true, every: true });
 const GRADE_KEYS = knownOptionKeys<GradeRoadSpec>({ road: true, ground: true, at: true, slopes: true, every: true, name: true, id: true, replace: true });
 const SLOPE_KEYS = knownOptionKeys<NonNullable<RoadGroundSpec["slopes"]>>({ cut: true, fill: true, maxDistance: true });
+/** Where a side road ends on a through road, for `civil.junction`. */
+export interface JunctionSpec {
+  readonly name: string;
+  readonly id?: string;
+  /** The road that runs on. Its lanes aren't touched. */
+  readonly through: string;
+  /** The road that ends. Its centreline runs to the through road's. */
+  readonly side: string;
+  /** Which end of the side road is at the junction. Default: the nearer one. */
+  readonly end?: "start" | "end";
+  /** Radius of the lane edge at each corner, or one for each, looking from the side road toward the through road. */
+  readonly radius: Measure | { readonly left: Measure; readonly right: Measure };
+  /** The mouth's paving. Default: the side road's lane beside its centreline. */
+  readonly depth?: Measure;
+  readonly material?: string;
+  /** Change the junction with this id. Default false: an existing one is refused. */
+  readonly replace?: boolean;
+}
+
+/** One element of a junction. A figure is null when it can't be read, never zero. */
+export interface RoadJunctionPart {
+  readonly elementId: string; readonly name: string; readonly corner: "left" | "right" | null; readonly use: RoadStripUse | "mouth";
+  readonly materialId: string | null; readonly materialName: string | null;
+  readonly areaM2: number | null; readonly depthMm: number | null; readonly volumeM3: number | null;
+}
+export interface RoadJunctionReport {
+  readonly junctionId: string; readonly name: string; readonly throughRoadId: string; readonly sideRoadId: string; readonly sideEnd: "start" | "end";
+  /** Where the centrelines meet. Null, like the figures below, when the junction can't be worked out. */
+  readonly at: { readonly x: number; readonly y: number } | null;
+  readonly throughStationMm: number | null;
+  /** Station where the side road's lanes stop. */
+  readonly mouthStationMm: number | null;
+  /** 90 when square. */
+  readonly angleDeg: number | null;
+  /** From the through road's lane edge into the side road, + up. */
+  readonly mouthGradePct: number | null;
+  readonly corners: readonly { readonly corner: "left" | "right"; readonly radiusMm: number; readonly throughStationMm: number; readonly sideStationMm: number }[];
+  readonly parts: readonly RoadJunctionPart[];
+  readonly problems: readonly string[];
+  readonly notChecked: readonly string[];
+}
+
+/** How the roads in a model join. */
+export interface RoadNetwork {
+  readonly nodes: readonly { readonly nodeId: string; readonly kind: "junction" | "end"; readonly name: string; readonly x: number; readonly y: number; readonly roadIds: readonly string[] }[];
+  /** One stretch of one road between two nodes, by station. */
+  readonly edges: readonly { readonly edgeId: string; readonly roadId: string; readonly name: string; readonly fromNode: string; readonly toNode: string; readonly fromStationMm: number; readonly toStationMm: number; readonly lengthM: number }[];
+  /** Roads that touch or cross in plan with no junction between them. */
+  readonly unjoined: readonly { readonly roadIds: readonly [string, string]; readonly x: number; readonly y: number; readonly message: string }[];
+  readonly notRead: readonly { readonly id: string; readonly message: string }[];
+}
+
+const JUNCTION_KEYS = knownOptionKeys<JunctionSpec>({ name: true, id: true, through: true, side: true, end: true, radius: true, depth: true, material: true, replace: true });
+const RADIUS_KEYS = knownOptionKeys<{ readonly left: Measure; readonly right: Measure }>({ left: true, right: true });
 const ALIGNMENT_KEYS = knownOptionKeys<AlignmentSpec>({ name: true, id: true, level: true, points: true, startStation: true, profile: true });
 const POINT_KEYS = knownOptionKeys<AlignmentSpec["points"][number]>({ x: true, y: true, radius: true });
 const PROFILE_KEYS = knownOptionKeys<NonNullable<AlignmentSpec["profile"]>[number]>({ station: true, elevation: true });
@@ -218,4 +272,21 @@ export function gradeRoadSurface(ctx: ScriptContext, spec: GradeRoadSpec): strin
   const surfaceId = spec.id ?? ctx.id("graded");
   ctx.edit({ type: "civil.grade_road", surfaceId, name: spec.name, ...groundAsk(spec, "civil.gradeRoad"), ...(spec.replace !== undefined ? { replace: spec.replace } : {}) } as PackCommand);
   return surfaceId;
+}
+
+export function joinRoads(ctx: ScriptContext, spec: JunctionSpec): string {
+  const helper = "civil.junction";
+  assertKnownOptions(spec, JUNCTION_KEYS, helper);
+  const r = spec.radius;
+  const paired = r && typeof r === "object" && !("kind" in r);
+  if (paired) assertKnownOptions(r, RADIUS_KEYS, `${helper} radius`);
+  const [left, right] = paired ? [r.left, r.right] : [r, r];
+  const junctionId = spec.id ?? ctx.id("junction");
+  ctx.edit({
+    type: "civil.layout_junction", junctionId, name: spec.name, throughRoadId: spec.through, sideRoadId: spec.side,
+    leftRadiusMm: mm(left, `${helper}: radius`), rightRadiusMm: mm(right, `${helper}: radius`),
+    ...(spec.end !== undefined ? { sideEnd: spec.end } : {}), ...(spec.depth !== undefined ? { depthMm: mm(spec.depth, `${helper}: depth`) } : {}),
+    ...(spec.material !== undefined ? { materialId: spec.material } : {}), ...(spec.replace !== undefined ? { replace: spec.replace } : {}),
+  } as PackCommand);
+  return junctionId;
 }

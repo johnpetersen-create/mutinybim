@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
-import { CREATE_FEATURE_LINE, IMPORT_LANDXML_SURFACES } from "@permitzip/bim-pack-civil";
+import { CREATE_FEATURE_LINE, DESIGN_VEHICLES, IMPORT_LANDXML_SURFACES, trackWidthMmOf } from "@permitzip/bim-pack-civil";
 
 // C-107 is a separate test pad east of the campus. Both lanes start flat,
 // then rise 6% (north) and 12% (south) from easting 600 m. LandXML is N,E,Z.
@@ -66,6 +66,7 @@ export function showcaseSweptTerrain(): readonly Command[] {
     note("replay", 527, 3.5, "Grade only   /   Run civil-swept-terrain on Showcase to compare both SU-30 routes and a read-time custom truck on route B. Saved lines are unchanged."),
     note("pads", 94, 3.5, "Pads   /   The west pad's top is flush with the ground. The east pad rises 152 mm above it. Both show over the ground in 3D views and stills."),
     ...clearanceCases(),
+    ...seamStudy(),
   ];
 }
 
@@ -124,17 +125,70 @@ function clearanceCases(): readonly Command[] {
     { type: "create_view", viewId, name: "SU-30 terrain clearance", viewType: "floor_plan",
       crop: { min: { x: 617000, y: 389000 }, max: { x: 661000, y: 411000 } },
       props: {
-        discipline: "civil", level: "Level 1", scale: 65, groupDisplay: { [groupId]: "show" },
+        discipline: "civil", level: "Level 1", scale: 70, groupDisplay: { [groupId]: "show" },
         civilSite: { mode: "grading", maskBuildingInterior: false, showLegend: false, showSweptPath: true },
       },
     },
     { type: "create_sheet", sheetId, number: "C-108", name: "TRUCK CLEARANCE STUDIES", discipline: "civil", group: "Civil", sortOrder: 58 },
-    { type: "place_viewport", viewportId: "vp-c108", sheetId, viewId, center: { x: 385, y: 300 }, scale: 65, title: "none" },
+    { type: "place_viewport", viewportId: "vp-c108", sheetId, viewId, center: { x: 385, y: 272 }, northArrowOffsetMm: { x: -108, y: -45 }, scale: 70, title: "none" },
     note("title", 42, "SU-30   /   Measured conflicts and missing ground", true),
     note("top", 65, "Top row   /   The 5% slope between assumed wheel centers exceeds the 3% limit. At 1800 mm measured spacing both wheels stay level. The crest rises 304.8 mm against 250 mm clearance."),
     note("middle", 84, "Second row   /   The 10% grade exceeds the 5% limit. The 2% grade does not. Both have a 100 mm gap with unknown ground."),
     note("trench", 103, "Third row   /   The 880 mm trench falls between stations 1524 mm apart. Both that request and the default 300 mm check flag the 6% grade limit at 3.6 m."),
-    note("bottom", 510, "Bottom row   /   A 20% slope beyond each end of the vehicle tests the front and rear overhangs independently."),
-    note("replay", 528, "Synthetic limits. Heavy outlines show the first conflict from the front axle start. Run civil-swept-terrain and verify ground between samples."),
+    note("bottom", 510, "Fourth row   /   A 20% slope tests each overhang.    Bottom row   /   2% cross slope limit. The left wheel is 0.0005 mm north of the seam, then on it."),
+    note("replay", 528, "Synthetic limits. Run civil-swept-terrain to repeat the face-order seam study with a 2200 mm track. Verify ground between samples."),
+  ];
+}
+
+// Each viewport isolates one of the four alternate surfaces. The SU-30
+// overlay and the script's measured carrier test the same left-wheel seam.
+function seamStudy(): readonly Command[] {
+  const groupId = "group-c108-seam", ox = 690000, oy = 397500;
+  const cases = [
+    { id: "low", label: "Low first", seam: 1099.9995, upper: 100, reverse: false },
+    { id: "high", label: "High first", seam: 1099.9995, upper: 100, reverse: true },
+    { id: "exact", label: "Exact step", seam: 1100, upper: 100, reverse: false },
+    { id: "flat", label: "Equal heights", seam: 1100, upper: 0, reverse: false },
+  ] as const;
+  const surfaces = cases.map(({ id, seam, upper, reverse }) => {
+    const strips = [[-4000,seam,0],[seam,4000,upper]] as const;
+    const points = strips.flatMap(([lo,hi,z],i) =>
+      [[-6500,lo],[6500,lo],[6500,hi],[-6500,hi]].map(([x=0,y=0],j) =>
+        `<P id="${i*4+j+1}">${oy+y} ${ox+x} ${z}</P>`));
+    const faces = ["1 2 3","1 3 4","5 6 7","5 7 8"];
+    if (reverse) faces.reverse();
+    return `<Surface name="C108 seam ${id}"><Definition surfType="TIN"><Pnts>${points.join("")}</Pnts><Faces>${faces.map(f=>`<F>${f}</F>`).join("")}</Faces></Definition></Surface>`;
+  });
+  const landXml = `<LandXML version="1.2"><Units><Metric linearUnit="millimeter"/></Units><Surfaces>${surfaces.join("")}</Surfaces></LandXML>`;
+  // Offset the preset truck from the script route to locate its left
+  // wheels at y = 1100 mm and keep both bumpers on the 13 m test pad.
+  const yMm = oy + 1100 - trackWidthMmOf(DESIGN_VEHICLES.su_30) / 2;
+  const views = cases.flatMap(({ id, label }, i): Command[] => {
+    const viewId = "view-c108-seam-" + id, line = "fl-c108-seam-" + id;
+    const surfaceId = "gs-c108-seam-" + id, group = groupId + "-" + id;
+    return [
+      { type: "create_group", groupId: group, name: "C-108 seam " + label, defaultVisibility: "hide" },
+      { type: CREATE_FEATURE_LINE, id: line, name: "SU-30  /  " + label, levelId: "L1", role: "swept_path",
+        sweptPathTerrain: { surfaceId, maxCrossSlopePct: 2 },
+        vertices: [1800, 3000].map(x => ({ xMm: ox + x, yMm, relativeToSurfaceId: surfaceId })) },
+      { type: "assign_elements_to_group", groupId: group, ids: [surfaceId, line] },
+      { type: "create_view", viewId, name: "Seam support " + label, viewType: "floor_plan",
+        crop: { min: { x: ox - 12000, y: oy - 4800 }, max: { x: ox + 15600, y: oy + 4800 } },
+        props: {
+          discipline: "civil", level: "Level 1", scale: 165, groupDisplay: { [group]: "show" },
+          civilSite: { mode: "grading", maskBuildingInterior: false, showLegend: false, showSweptPath: true },
+        },
+      },
+      { type: "place_viewport", viewportId: "vp-c108-seam-" + id, sheetId: "sheet-c108", viewId,
+        center: { x: 124 + i * 174, y: 468 }, northArrowOffsetMm: { x: 17, y: -45 }, scale: 165, title: "none" },
+    ];
+  });
+  return [
+    { type: "create_group", groupId, name: "C-108 sampled seam script study", defaultVisibility: "hide" },
+    { type: IMPORT_LANDXML_SURFACES, landXml, levelId: "L1" },
+    { type: CREATE_FEATURE_LINE, id: "fl-c108-seam", name: "Sampled seam carrier (script)", levelId: "L1", role: "swept_path",
+      vertices: [0,1200].map(x=>({xMm:ox+x,yMm:oy,relativeToSurfaceId:"gs-c108-seam-low"})) },
+    { type: "assign_elements_to_group", groupId, ids: ["fl-c108-seam"] },
+    ...views,
   ];
 }

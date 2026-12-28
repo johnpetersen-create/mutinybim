@@ -99,6 +99,7 @@ import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseBucketCuts, showcaseBucketCutSheet, showcaseBucketGround } from "./showcase-bucket-cut";
 import { showcaseRoad } from "./showcase-road";
 import { showcaseRoadGrading } from "./showcase-road-grading";
+import { showcaseRoadJunction } from "./showcase-road-junction";
 import { showcaseSiteYield } from "./showcase-site-yield";
 import { showcaseCadastralParcel } from "./showcase-cadastral-parcel";
 import { showcaseMassingOptions, showcaseMassingOptionsSheet } from "./showcase-massing-options";
@@ -156,7 +157,7 @@ import {
   stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
 import { unitAirPath } from "@permitzip/bim-pack-thermal";
-import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics, evaluateNormalPhotometrics, modeledSupplyPaths } from "@permitzip/bim-pack-electrical";
 import { convert, measureIn, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
 import { SCHOOL_LIGHTING_2020, SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, standardNoteParagraphs } from "@permitzip/bim-library";
 import {
@@ -252,6 +253,7 @@ import { EXCLUDE_WALK_GAME, showcaseWalkGameSheet } from "./showcase-walk-game";
 import { showcaseDoorHardwareSheet } from "./showcase-door-hardware";
 import { showcaseMovesSheet } from "./showcase-moves";
 import { showcaseCarrySheet } from "./showcase-carry";
+import { showcaseTimedVehiclePairSheet } from "./showcase-timed-vehicle-pair";
 import { showcaseServiceSheet } from "./showcase-service";
 import { showcaseLadderSheet } from "./showcase-ladder";
 import { showcaseServiceCallSheet } from "./showcase-service-call";
@@ -3859,6 +3861,12 @@ function buildShowcase(modelId: string): ModelState {
   const steamSupply = serviceById("mechanical.steam_supply")?.lineCode;
   const steamReturn = serviceById("mechanical.steam_condensate_return")?.lineCode;
   const condensateDrain = systemLineCode(m.elements, "sys-cond");
+  // E-201 carries a labelled seed result, not a live assertion after edits.
+  const seedSupply = modeledSupplyPaths(m, { sourceId: "mdp", loadIds: ["rtu-1"] }, WHOLE_MODEL_READ_SCOPE);
+  const seedRtuPath = "rows" in seedSupply ? seedSupply.rows[0] : undefined;
+  const seedRtuText = seedRtuPath?.status === "connected"
+    ? `Seed MDP to RTU-1: modeled path (${seedRtuPath.steps.length} steps).`
+    : "Seed MDP to RTU-1: path not established.";
   m = runCmds(m, [
     // ---- First-Class View Templates (Kernel Bedrock — live-bound across discipline plans) ----
     {
@@ -5617,7 +5625,7 @@ function buildShowcase(modelId: string): ModelState {
           sort: [], groups: [], itemize: true, grandTotals: false,
           presentation: { kind: "list" },
           display: { textSizeMm: 2.3, emptyText: "—" },
-          footerNotes: ["Connectivity only. Check the standby role on UPS-A1. Run electrical-outage and standby-sources with showcase = true."],
+          footerNotes: ["Connectivity only. Check UPS-A1; run electrical-outage and standby-sources (showcase = true).", seedRtuText + " Recheck with electrical-supply-path, not energization."],
         },
       },
     },
@@ -9254,6 +9262,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDoorHardwareSheet());
   // G-456: crates to lift with a forklift, and a gate it passes empty and not with the long one on.
   m = runCmds(m, showcaseCarrySheet());
+  // G-471: actual saved starts for two simultaneous declared drives.
+  m = runCmds(m, showcaseTimedVehiclePairSheet());
   // G-457: two circuit boards in their boxes, one turned around, and how far each plug lands from its opening.
   m = runCmds(m, showcasePlugCheckParts());
   m = runCmds(m, showcasePlugCheckSheet());
@@ -9822,6 +9832,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseStreetReference());
   // C-131: a street graded into a slope.
   m = runCmds(m, showcaseRoadGrading());
+  // C-129: a side street joined to a through street.
+  m = runCmds(m, showcaseRoadJunction());
   // M-214: roof exhaust fans curb-mounted over shaft openings in their host cap slabs; a host with an opening is not a host that is gone.
   m = runCmds(m, showcaseFanOverShaft());
   m = runCmds(m, showcaseFanOverShaftSheet());

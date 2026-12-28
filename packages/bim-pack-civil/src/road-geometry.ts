@@ -55,7 +55,7 @@ export interface RoadPath {
 
 const wrap = (rad: number): number => Math.atan2(Math.sin(rad), Math.cos(rad));
 
-function headingAt(piece: PathPiece, s: number): number {
+export function pathHeadingAt(piece: PathPiece, s: number): number {
   if (piece.kind === "line") return Math.atan2(piece.to.y - piece.from.y, piece.to.x - piece.from.x);
   const dir = Math.sign(piece.sweep);
   return piece.startAngle + (dir * s) / piece.radiusMm + (dir * Math.PI) / 2;
@@ -94,7 +94,7 @@ export function roadPath(path: PathPlacement, levelMm: number, range: { readonly
   for (const piece of all) {
     const start = Math.max(fromMm, at), end = Math.min(toMm, at + piece.lengthMm);
     if (end - start > ROAD_TOLERANCE_MM) {
-      const turn = before ? wrap(headingAt(piece, 0) - headingAt(before.piece, before.piece.lengthMm)) : 0;
+      const turn = before ? wrap(pathHeadingAt(piece, 0) - pathHeadingAt(before.piece, before.piece.lengthMm)) : 0;
       if (Math.abs(turn) > (ROAD_JOINT_MAX_DEG * Math.PI) / 180) return { problem: "sharp_corner", stationMm: at, turnDeg: (turn * 180) / Math.PI };
       turns.push(turn);
       pieces.push({ startMm: start, lengthMm: end - start, curvature: piece.kind === "arc" ? Math.sign(piece.sweep) / piece.radiusMm : 0, piece, fromMm: start - at });
@@ -135,7 +135,7 @@ function frame(road: RoadPath, index: number, stationMm: number): RoadStation {
   const s = stationMm - p.startMm;
   const atStart = s < ROAD_TOLERANCE_MM && index > 0, atEnd = p.lengthMm - s < ROAD_TOLERANCE_MM && index + 1 < road.pieces.length;
   const turn = atStart ? (road.turns[index] ?? 0) : atEnd ? (road.turns[index + 1] ?? 0) : 0;
-  const heading = headingAt(p.piece, p.fromMm + s) + (atStart ? -turn / 2 : turn / 2);
+  const heading = pathHeadingAt(p.piece, p.fromMm + s) + (atStart ? -turn / 2 : turn / 2);
   return {
     stationMm, point: pointAt(p.piece, p.fromMm + s), left: { x: -Math.sin(heading), y: Math.cos(heading) },
     stretch: 1 / Math.cos(turn / 2), z: road.levelMm + profileElevationAt(road.path, stationMm),
@@ -200,7 +200,9 @@ export function stripBody(road: RoadPath, section: StripSection, depthMm: number
   for (let i = 0; i + 1 < rings.length; i++) {
     for (let k = 0; k < 4; k++) {
       const a = i * 4 + k, b = i * 4 + ((k + 1) % 4);
-      indices.push(a, a + 4, b, b, a + 4, b + 4);
+      // The underside is split along the same line as the top. Otherwise a strip that climbs round a curve has more or less than its depth between them.
+      if (k === 2) indices.push(a, a + 4, b + 4, a, b + 4, b);
+      else indices.push(a, a + 4, b, b, a + 4, b + 4);
     }
   }
   const end = (rings.length - 1) * 4;
@@ -209,6 +211,13 @@ export function stripBody(road: RoadPath, section: StripSection, depthMm: number
     positionsMm: rings.flatMap((ring) => ring.flatMap((p) => [p.x, p.y, p.z])), indices,
     convex: rings.slice(1).map((r1, i) => ({ r0: rings[i] ?? r1, r1 })),
   };
+}
+
+/** Several bodies as one. */
+export function mergeBodies(bodies: readonly StripBody[]): StripBody {
+  let base = 0;
+  const indices = bodies.flatMap((b) => { const from = base; base += b.positionsMm.length / 3; return b.indices.map((i) => i + from); });
+  return { positionsMm: bodies.flatMap((b) => b.positionsMm), indices, convex: bodies.flatMap((b) => b.convex) };
 }
 
 /** The first station where the road between two offsets runs over itself in plan, or null. */

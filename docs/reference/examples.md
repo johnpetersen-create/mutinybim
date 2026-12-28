@@ -13843,6 +13843,57 @@ export default defineScript({
 });
 ```
 
+## Two machines share one clock
+
+Reads the two saved starts on G-471. Two declared vehicles cross on straight drives. A delayed crossing keeps a gap; simultaneous motion reaches contact. Replays both receipts; no model-obstacle search.
+
+Run it: `npm run example -- check-timed-vehicle-pair --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/check-timed-vehicle-pair.ts`](../../packages/bim-script/examples/check-timed-vehicle-pair.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Delayed and simultaneous straight crossings of two declared vehicles.
+ * Reads only the two saved starts; changes nothing. The shapes and clock are declared. */
+import { checks, defineScript, units, type TimedVehicleSpec } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Two machines crossing on a shared clock." },
+  reads: { kinds: ["part"] },
+  parameters: {},
+  async run(ctx) {
+    const { mm, m } = units;
+    const saved = ctx.model.ofKind("part");
+    const find = (mark: string, typeId: string) => {
+      const matches = saved.filter(p => p.mark === mark && p.typeId === typeId);
+      return matches.length === 1 ? matches[0] : undefined;
+    };
+    const left = find("CLOCK-A", "showcase-clock-a-type"), right = find("CLOCK-B", "showcase-clock-b-type");
+    if (!left || !right || left.levelId !== right.levelId) {
+      ctx.report("Open G-471", "Use the two named start boxes on Showcase sheet G-471, on one level.");
+      return;
+    }
+    // The boxes and schedules are declared (not a complete model-body read).
+    const spec = (p: NonNullable<typeof left>, startS = 0): TimedVehicleSpec | null => {
+      const pos = p.position, heading = p.rotationDeg, offset = p.offsetMm, id = p.mark;
+      if (typeof id !== "string" || !pos || typeof pos !== "object" || !("x" in pos && "y" in pos) ||
+          typeof pos.x !== "number" || typeof pos.y !== "number" || typeof heading !== "number" || typeof offset !== "number") return null;
+      return { id, pieces: [{ id, x: [m(-1), m(1)], y: [mm(-500), mm(500)], z: [mm(offset), mm(offset + 1000)] }],
+        start: { x: mm(pos.x), y: mm(pos.y), headingDeg: heading }, startS,
+        legs: [{ kind: "straight", length: m(10), speed: units.of("velocity", 1, "m/s") }] };
+    };
+    const a = spec(left);
+    for (const startS of [5, 0]) {
+      const b = spec(right, startS);
+      if (!a || !b) { ctx.report("Check saved starts", "The declared axle poses are unavailable."); return; }
+      const input = [a, b] as const;
+      const { witness } = await checks.timedVehiclePair(input);
+      const { check } = await checks.timedVehiclePair(input, { witness });
+      ctx.report("B starts at " + startS + " s", check.ok ? check.answer : check.reason);
+    }
+  },
+});
+```
+
 ## Check declared vehicle steering and replay the proof
 
 Compare a differential-drive spin with a remote post and a diagonal post that strikes the corner during the turn. Reports Clear and Blocked, independently replayed against each declaration. G-479 shows the declared start rectangles and recorded answers. No model or sheet is read; changes nothing.
@@ -27946,6 +27997,31 @@ export default defineScript({
 });
 ```
 
+## Review electrical symbols against the drawing legend
+
+Checks for boxed disconnect labels and overlapping downlight symbols. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.
+
+Run it: `npm run example -- electrical-plan-symbols --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/electrical-plan-symbols.ts`](../../packages/bim-script/examples/electrical-plan-symbols.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Compare the source PDF's legend, schedules and plan with the rendered sheet.
+// This report cannot see the reference or decide which symbol a project requires.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const review = checks.clashReport(ctx, { scope: "all", onlyRules: ["electrical-plan-symbol-review"], maxFindings: 20 });
+    ctx.report("Electrical symbols for visual review", {
+      total: review.total, findings: review.findings, notChecked: review.not_checked, warning: review.warning,
+    });
+  },
+});
+```
+
 ## Check lighting control symbols
 
 Checks lighting controls for missing plan symbols and lists available starter types. See the switches, dimmers and occupancy sensors on Showcase E-102.
@@ -28058,6 +28134,31 @@ function buildPlant(ctx: ScriptContext): void {
   ctx.edit({ type: "create_service_link", linkId: "ckt-rtu1", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 }, description: "RTU-1" });
   ctx.edit({ type: "create_service_link", linkId: "ckt-ltg", sourceId: hp.id, positions: [7], members: [{ elementId: f1.id }, { elementId: f2.id }], electrical: { ratingA: 20 }, description: "Office lighting" });
 }
+```
+
+## Check modeled power connections from a named source
+
+On E-201, traces the native MDP links to RTU-1 and HP-1, and reports an exact source, link and port witness only for a supported single-path radial chain. Reads the whole model; changes nothing. Not energized state or a rating.
+
+Run it: `npm run example -- electrical-supply-path --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/electrical-supply-path.ts`](../../packages/bim-script/examples/electrical-supply-path.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Reads the native MDP tree represented on E-201. No physical switching,
+ * voltage, protection, equipment rating or energized-state claim. */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Positive modeled path from MDP", ctx.read("electrical.supply_path", {
+      sourceId: "mdp",
+      loadIds: ["rtu-1", "hp-1"],
+    }));
+  },
+});
 ```
 
 ## Fire-alarm panel, devices and circuits
@@ -32132,7 +32233,7 @@ export default defineScript({
 
 ## Truck terrain on C-107 and C-108
 
-Reads nine SU-30 paths, compares default and requested 5 ft sampling over a trench, and checks a custom yard truck on ramp B. Reports grade and clearance conflicts alongside missing ground.
+Reads nine SU-30 paths, compares default and requested 5 ft sampling over a trench, and checks a custom yard truck on ramp B. Reports grade and clearance conflicts, missing ground, and a separate four-face seam study with reversed face orders, exact step and equal-height controls.
 
 Run it: `npm run example -- civil-swept-terrain --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/civil-swept-terrain.ts`](../../packages/bim-script/examples/civil-swept-terrain.ts).
 
@@ -32212,6 +32313,24 @@ export default defineScript({
       ctx.report("C-108 shoulder · measured wheel spacing", {
         assumed: compare(vehicle),
         measured: compare({ ...vehicle, trackWidthFt: 1800 / 304.8 }),
+      });
+    }
+
+    // Identical path, measured wheel centres and four-face decoded geometry.
+    // Alternate stored surfaces differ only in face order or the seam control.
+    if (ctx.model.find("fl-c108-seam")) {
+      const vehicle = { id:"seam-carrier",name:"Synthetic seam carrier",widthFt:2500/304.8,trackWidthFt:2200/304.8,
+        wheelbaseFt:4000/304.8,frontOverhangFt:800/304.8,rearOverhangFt:900/304.8,maxSteerAngleDeg:32 };
+      const compare = (suffix: string) => {
+        const surfaceId = "gs-c108-seam-" + suffix;
+        const result = civil.sweptPath(ctx,{vehicle,featureLineId:"fl-c108-seam",terrain:{surfaceId,maxCrossSlopePct:2}});
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row=>row.key===key)?.value??null;
+        return {surfaceId,status:value("status"),firstConflictMm:value("terrain_first_conflict_mm"),
+          findings:result.run.issues.filter(issue=>issue.severity==="error").map(issue=>issue.message)};
+      };
+      ctx.report("C-108 sampled seam · same face geometry in reversed order",{
+        lowFirst:compare("low"),highFirst:compare("high"),exactStep:compare("exact"),equalHeight:compare("flat"),
       });
     }
 
@@ -32547,6 +32666,62 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(97), y: mm(60) });
     // Live: moving the street or changing the ground redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.road_ground", { x: mm(182), y: mm(20) }, { subjectId: alignment, title: "BANK LANE CUT AND FILL", options: { ground, cutRun: slopes.cut, fillRun: slopes.fill, maxDistance: 20_000 } });
+  },
+});
+```
+
+## Join a side street to a through street
+
+Two streets that share a curb and sidewalk, a T-junction with a different radius at each corner, and a sheet with its plan and live quantities. It reads the roads as nodes and edges, before and after.
+
+Run it: `npm run example -- road-junction`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/road-junction.ts`](../../packages/bim-script/examples/road-junction.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-junction
+ * Lays two streets, finds that they meet with no junction, joins them, and puts the plan and live quantities on a sheet.
+ * The widths, falls and radii are made up: use your own road standard's.
+ */
+import { building, civil, defineScript, documents, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-130", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay two streets, join them with a T-junction, and list the junction's paving and corners on a new sheet." });
+    const level = building.level(ctx, { name: "Junction study", elevation: m(160) });
+    const high = civil.alignment(ctx, { name: "High Street", level, points: [{ x: m(0), y: m(0) }, { x: m(90), y: m(0) }], profile: [{ station: m(0), elevation: m(0) }, { station: m(90), elevation: m(0.9) }] });
+    // The side street's centreline runs to the through street's.
+    const well = civil.alignment(ctx, { name: "Well Lane", level, points: [{ x: m(45), y: m(-45) }, { x: m(45), y: m(0) }], profile: [{ station: m(0), elevation: m(0.9) }, { station: m(45), elevation: m(0.45) }] });
+
+    const asphalt = "civil.asphalt_paving", concrete = "civil.concrete_sidewalk";
+    const lane = (width: number): RoadStripSpec => ({ use: "lane", width: m(width), fall: 2, depth: mm(200), material: asphalt });
+    // The strips outside the lanes are the same on both streets, so they can turn the corner.
+    const edge: RoadStripSpec[] = [
+      { use: "curb", width: mm(150), step: mm(125), depth: mm(400), material: concrete },
+      { use: "sidewalk", width: m(2), fall: -2, depth: mm(100), material: concrete },
+    ];
+    const through = civil.road(ctx, { alignment: high, name: "High Street", both: [lane(3.5), ...edge] });
+    const side = civil.road(ctx, { alignment: well, name: "Well Lane", both: [lane(3), ...edge] });
+    ctx.report("Before", { unjoined: civil.roadNetwork(ctx).unjoined.map((u) => u.message) });
+
+    const junction = civil.junction(ctx, { name: "High Street at Well Lane", through, side, radius: { left: m(6), right: m(8) } });
+    const read = civil.junctionReport(ctx, junction), network = civil.roadNetwork(ctx);
+    ctx.report("After", {
+      stationM: (read.throughStationMm ?? NaN) / 1000, lanesStopAtM: (read.mouthStationMm ?? NaN) / 1000, gradePct: read.mouthGradePct?.toFixed(2),
+      parts: read.parts.map((p) => `${p.name}: ${p.areaM2?.toFixed(2)} m²`),
+      stretches: network.edges.map((e) => `${e.name}, ${e.lengthM.toFixed(1)} m`), unjoined: network.unjoined.length, problems: read.problems,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "High Street at Well Lane plan", scale: 300, discipline: "civil", crop: { from: { x: m(25), y: m(-24) }, to: { x: m(67), y: m(9) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HIGH STREET AT WELL LANE", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(80) });
+    // Live: moving either street, or changing a strip, redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.road_junction", { x: mm(182), y: mm(20) }, { subjectId: junction, title: "HIGH STREET AT WELL LANE" });
   },
 });
 ```

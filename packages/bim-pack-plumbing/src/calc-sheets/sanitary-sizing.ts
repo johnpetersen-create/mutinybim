@@ -99,7 +99,7 @@ export function sanitarySizingSpec(model: Pick<ModelState, "elements">, request:
   ];
 
   const citations: CalcSheetCitation[] = [
-    { section: `${codeLabel}: Tables 710.1(1) and 710.1(2); 704.1 and 704.2`, note: "A drawn slope reads the table column it meets. 3 in. least below a water closet, drawn or in a typical unit." },
+    { section: `${codeLabel}: Tables 710.1(1) and 710.1(2); 704.1 and 704.2`, note: "A drawn slope reads the table column it meets. A stack is sized by its total and by the most entering one branch interval. 3 in. least below a water closet, drawn or in a typical unit." },
   ];
 
   return {

@@ -129,6 +129,9 @@
     "connector-shape-size-mismatch",
     "connector-touching-not-joined"
   ],
+  "packages/bim-lint/__tests__/electrical-plan-symbol.test.ts": [
+    "electrical-plan-symbol-review"
+  ],
   "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
     "lighting-control-plan-symbol"
   ],
@@ -236,6 +239,9 @@
   ],
   "packages/bim-pack-civil/__tests__/road-grading.test.ts": [
     "civil.road_surface_out_of_date"
+  ],
+  "packages/bim-pack-civil/__tests__/road-junctions.test.ts": [
+    "civil.road_junction_broken"
   ],
   "packages/bim-pack-civil/__tests__/roads.test.ts": [
     "civil.road_not_drawn"

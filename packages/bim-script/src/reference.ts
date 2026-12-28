@@ -9808,6 +9808,26 @@ export interface SteerSlewInput {
 export type SteerSlewCheck =
   | { readonly ok: true; readonly verdict: "clear" | "blocked" | "not proven"; readonly checkedRange: { readonly leg: number; readonly toRad: number } | null }
   | { readonly ok: false; readonly reason: "shape" | "seal" | "physics" | "receiving" };
+/** Upright boxes in the axle frame. Give lengths and speeds as measures,
+ * headings in degrees and the shared clock in seconds. */
+export interface TimedVehicleSpec {
+  readonly id: string;
+  readonly pieces: readonly { readonly id: string; readonly x: readonly [Measure, Measure]; readonly y: readonly [Measure, Measure]; readonly z: readonly [Measure, Measure] }[];
+  readonly start: { readonly x: Measure; readonly y: Measure; readonly headingDeg: number };
+  readonly startS?: number | readonly [number, number];
+  readonly legs: readonly (
+    | { readonly kind: "straight"; readonly length: Measure; readonly speed: Measure }
+    | { readonly kind: "wait"; readonly durationS: number }
+    | { readonly kind: "arc"; readonly side: "left" | "right"; readonly radius: Measure; readonly deg: number; readonly speed: Measure }
+  )[];
+}
+export type TimedVehiclePairSpec = readonly [TimedVehicleSpec, TimedVehicleSpec];
+export type TimedVehiclePairCheck =
+  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: true; readonly answer:
+      | { readonly state: "clear"; readonly a: string; readonly b: string; readonly gapMm: number; readonly whenS: number }
+      | { readonly state: "blocked"; readonly a: string; readonly b: string; readonly gapMm: number; readonly bracketS: readonly [number, number] }
+      | { readonly state: "not-proven"; readonly reason: string } };
 /** Caller-declared steering; Measure lengths and velocities, radians and seconds. No model inventory. */
 type VehicleSteerRect = readonly [xmin: Measure, xmax: Measure, ymin: Measure, ymax: Measure];
 type VehicleSteerWheelRates = readonly [fl: number, fr: number, rl: number, rr: number];
@@ -14882,6 +14902,58 @@ export interface CivilPlantingMixItem {
   readonly atLeast?: number;
   /** Plant schedule values, as schedule gives them for one plant. */
   readonly schedule?: CivilPlantingLayoutSpec["schedule"];
+}
+
+/** Where a side road ends on a through road, for civil.junction. */
+export interface JunctionSpec {
+  readonly name: string;
+  readonly id?: string;
+  /** The road that runs on. Its lanes aren't touched. */
+  readonly through: string;
+  /** The road that ends. Its centreline runs to the through road's. */
+  readonly side: string;
+  /** Which end of the side road is at the junction. Default: the nearer one. */
+  readonly end?: "start" | "end";
+  /** Radius of the lane edge at each corner, or one for each, looking from the side road toward the through road. */
+  readonly radius: Measure | { readonly left: Measure; readonly right: Measure };
+  /** The mouth's paving. Default: the side road's lane beside its centreline. */
+  readonly depth?: Measure;
+  readonly material?: string;
+  /** Change the junction with this id. Default false: an existing one is refused. */
+  readonly replace?: boolean;
+}
+
+/** One element of a junction. A figure is null when it can't be read, never zero. */
+export interface RoadJunctionPart {
+  readonly elementId: string; readonly name: string; readonly corner: "left" | "right" | null; readonly use: RoadStripUse | "mouth";
+  readonly materialId: string | null; readonly materialName: string | null;
+  readonly areaM2: number | null; readonly depthMm: number | null; readonly volumeM3: number | null;
+}
+export interface RoadJunctionReport {
+  readonly junctionId: string; readonly name: string; readonly throughRoadId: string; readonly sideRoadId: string; readonly sideEnd: "start" | "end";
+  /** Where the centrelines meet. Null, like the figures below, when the junction can't be worked out. */
+  readonly at: { readonly x: number; readonly y: number } | null;
+  readonly throughStationMm: number | null;
+  /** Station where the side road's lanes stop. */
+  readonly mouthStationMm: number | null;
+  /** 90 when square. */
+  readonly angleDeg: number | null;
+  /** From the through road's lane edge into the side road, + up. */
+  readonly mouthGradePct: number | null;
+  readonly corners: readonly { readonly corner: "left" | "right"; readonly radiusMm: number; readonly throughStationMm: number; readonly sideStationMm: number }[];
+  readonly parts: readonly RoadJunctionPart[];
+  readonly problems: readonly string[];
+  readonly notChecked: readonly string[];
+}
+
+/** How the roads in a model join. */
+export interface RoadNetwork {
+  readonly nodes: readonly { readonly nodeId: string; readonly kind: "junction" | "end"; readonly name: string; readonly x: number; readonly y: number; readonly roadIds: readonly string[] }[];
+  /** One stretch of one road between two nodes, by station. */
+  readonly edges: readonly { readonly edgeId: string; readonly roadId: string; readonly name: string; readonly fromNode: string; readonly toNode: string; readonly fromStationMm: number; readonly toStationMm: number; readonly lengthM: number }[];
+  /** Roads that touch or cross in plan with no junction between them. */
+  readonly unjoined: readonly { readonly roadIds: readonly [string, string]; readonly x: number; readonly y: number; readonly message: string }[];
+  readonly notRead: readonly { readonly id: string; readonly message: string }[];
 }
 
 export interface CivilPlantingLayoutSpec {
