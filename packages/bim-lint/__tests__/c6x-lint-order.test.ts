@@ -221,13 +221,13 @@ describe("c6x-lint-order", () => {
     // Pin terminal demand, closed linked faces and the full dedicated footprint
     // without changing the historical fixture or relaxing the other fields.
     const expected = WITH_LOST_ANCHOR.map((row): Row => {
-      // A framing part through a roof or an exterior wall, any part through a roof, and what stands in a wall's studs.
+      // A framing part through a roof or an exterior wall, any part through a roof, and what stands in a wall's studs or in its recesses.
       // Then parts with cuts, slopes and bends measured as their real shape, and what lies along a slope inside a roof.
       // Circular sections at square ends and parallel barrels use the actual outside radius.
       // Round and oval sections near the clearance are read as a range between what holds them and their sampled corners.
-      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 12, row[4], row[5]];
+      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 13, row[4], row[5]];
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
-      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 12, row[4], row[5]];
+      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 13, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
       if (row[0] === "outside-building") return [row[0], row[1], row[2], 9, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
