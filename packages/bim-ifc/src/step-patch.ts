@@ -32,6 +32,17 @@ function afterQuoted(text: string, i: number): number {
   return end + close.length;
 }
 
+/** What is written, with each comment outside a text as a space, as the reader takes it. */
+function withoutComments(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    const next = afterQuoted(text, i);
+    out += next > i && text.charAt(i) === "/" ? " " : text.slice(i, Math.max(next, i + 1));
+    i = Math.max(next, i + 1);
+  }
+  return out.trim();
+}
+
 /** The items of the list whose opening bracket is at `open`, as [start, end) without surrounding space. */
 function listItems(text: string, open: number): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -160,17 +171,17 @@ export class StepPatch {
     return text;
   }
 
-  /** A record's attributes, as written. */
+  /** A record's attributes, as written but without comments. */
   args(id: number): readonly string[] {
     const text = this.record(id);
-    return listItems(text, text.indexOf("(")).map(([a, b]) => text.slice(a, b));
+    return listItems(text, text.indexOf("(")).map(([a, b]) => withoutComments(text.slice(a, b)));
   }
 
   setArg(id: number, index: number, value: string): void {
     const text = this.record(id);
     const span = listItems(text, text.indexOf("("))[index];
     if (!span) throw new StepPatchError(`#${id} has no attribute ${index + 1}.`);
-    const before = REF.exec(text.slice(...span));
+    const before = REF.exec(withoutComments(text.slice(...span)));
     const after = REF.exec(value);
     if (before) {
       const list = this.users.get(Number(before[1]));
@@ -208,15 +219,20 @@ export class StepPatch {
   }
 
   private itemSpans(id: number, index: number): { readonly value: string; readonly spans: Array<[number, number]> } {
-    const value = this.args(id)[index] ?? "";
-    if (!value.startsWith("(")) throw new StepPatchError(`#${id} has no list where one is needed.`);
-    return { value, spans: listItems(value, 0) };
+    const text = this.record(id);
+    const span = listItems(text, text.indexOf("("))[index];
+    const value = span ? text.slice(...span) : "";
+    // Comments can stand before the list.
+    let open = 0;
+    while (/[\s/]/.test(value.charAt(open))) open = Math.max(afterQuoted(value, open), open + 1);
+    if (value.charAt(open) !== "(") throw new StepPatchError(`#${id} has no list where one is needed.`);
+    return { value, spans: listItems(value, open) };
   }
 
-  /** The items of an attribute that is a list, as written. */
+  /** The items of an attribute that is a list, as written but without comments. */
   items(id: number, index: number): readonly string[] {
     const { value, spans } = this.itemSpans(id, index);
-    return spans.map(([a, b]) => value.slice(a, b));
+    return spans.map(([a, b]) => withoutComments(value.slice(a, b)));
   }
 
   /** Change one item of a list attribute and keep the rest as written. */
