@@ -66,6 +66,8 @@ import {
   MAX_SCRIPT_EXPORTS,
   acceptsRecordEvidence,
   RECORD_EVIDENCE_SCOPE_ERROR,
+  acceptsWorkSchedule,
+  WORK_SCHEDULE_SCOPE_ERROR,
   cadZipIssue,
   MAX_SCRIPT_LAYOUT_POINTS,
   MAX_SCRIPT_SITE_ZONES,
@@ -967,6 +969,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         if (target !== "ifc" || (request.schema !== "IFC4" && request.schema !== "IFC4X3_ADD2")) throw new ScriptRunError("Use schema IFC4 or IFC4X3_ADD2 with an IFC export.");
         if (request.schema === "IFC4" && cleanScope.kind !== "model") throw new ScriptRunError("IFC4 requires the whole model.");
       }
+      if (request.include4d !== undefined) {
+        if (typeof request.include4d !== "boolean") throw new ScriptRunError("ctx.export include4d is true or false.");
+        if (request.include4d && !acceptsWorkSchedule(target, cleanScope.kind, request.schema)) throw new ScriptRunError(WORK_SCHEDULE_SCOPE_ERROR);
+      }
       let recordEvidenceIds: readonly string[] | undefined;
       if (request.recordEvidenceIds !== undefined) {
         if (!acceptsRecordEvidence(target, cleanScope.kind)) throw new ScriptRunError(RECORD_EVIDENCE_SCOPE_ERROR);
@@ -982,6 +988,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         label: cleanLabel,
         ...(request.fileName?.trim() ? { fileName: request.fileName.trim().slice(0, 160) } : {}),
         ...(request.schema !== undefined ? { schema: request.schema } : {}),
+        ...(request.include4d === true ? { include4d: true } : {}),
         ...(recordEvidenceIds ? { recordEvidenceIds } : {}),
         ...(request.detail !== undefined ? { detail: request.detail } : {}),
         ...(request.centerAtOrigin !== undefined ? { centerAtOrigin: request.centerAtOrigin } : {}),

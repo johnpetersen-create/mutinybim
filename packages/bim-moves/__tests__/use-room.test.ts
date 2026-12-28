@@ -93,6 +93,19 @@ it("slides a tray out and measures along its track", () => {
   expect(ask(beam).state).toBe("blocked");
 });
 
+it.each([599, 600, 601])("600 mm use travel with %i mm measured room keeps contact and unknown distinct", gap => {
+  const def = cabinet({ uses: [use("tray", "The sliding panel", "tray", "pull", 600)] });
+  const m = scene({ SCREEN: [WIDE, [-280 - gap - 50, -280 - gap], TALL] }, { def });
+  const question = { kind: "use", partId: "cabinet", use: "tray" } as const;
+  const complete = checkUseMove(m, question, []);
+  expect(complete.state).toBe(gap === 599 ? "blocked" : "clear");
+  expect(complete.needsMm).toBe(600);
+  if (gap === 599) expect(complete.hasMm).toBeCloseTo(599, 6);
+  const incomplete = checkUseMove(m, question, [{ id: "unloaded-link" }]);
+  expect(incomplete.state).toBe(gap === 599 ? "blocked" : "not-proven");
+  expect(incomplete.notChecked).toContainEqual(expect.objectContaining({ id: "unloaded-link" }));
+});
+
 it("never calls it clear on the drawn corners of a round piece", () => {
   // A round table top 2 m across that slides 700 out, drawn with 48 corners. A rail square to the middle of one of its flats is 2 mm inside the round and just clear of the flat.
   const def = cabinet(), model = def.model as PartModel3, t = Math.PI / 48;

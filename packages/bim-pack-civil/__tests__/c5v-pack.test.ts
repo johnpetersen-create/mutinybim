@@ -122,6 +122,7 @@ describe("civil pack contract", () => {
       "civil.grading_surfaces",
       "civil.replay_bucket_cuts",
       "civil.site_diagnostics",
+      "civil.utility_ground_profile",
       "civil.site_constraints",
       "civil.site_evidence_pins",
       "civil.plant_list",

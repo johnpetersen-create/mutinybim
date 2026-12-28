@@ -16,7 +16,7 @@ import {
   partTypeProtocolFeatures,
   knownHostingMode,
   readPartCategory,
-  storedPartTypeDefinitionSchema,
+  mergedPartTypeDefinitionSchema,
   type MergeConflict,
   PIPES_ADDON_PRODUCTS_FEATURE,
   serverOnlyCommandRefusal,
@@ -1126,8 +1126,8 @@ export class SyncHub {
       if (value == null) continue;
       // Older merge hosts can omit the kind. A comparison reports only the second side's kind.
       if (!knownPart && !(typeof value === "object" && "geometry" in value && "connectors" in value)) continue;
-      const definition = storedPartTypeDefinitionSchema.safeParse(value);
-      if (!definition.success) return "This comparison carries an unreadable part definition. Reload the page to open the current model.";
+      const definition = mergedPartTypeDefinitionSchema.safeParse(value);
+      if (!definition.success) return "One version has an unreadable part definition. Check the part in each version before trying again.";
       // A category or mounting a newer version wrote reads as generic or blank everywhere, so it is no reason to refuse.
       const { category, hosting, ...rest } = definition.data;
       const mode = knownHostingMode(hosting);
@@ -1147,6 +1147,7 @@ export class SyncHub {
     const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
     const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     const readsSquareDepth = peerHas(peer, PROTOCOL_FEATURES.beamsDepthSquare);
+    const readsBeamMounts = peerHas(peer, PROTOCOL_FEATURES.partsBeamFollowXY);
     for (const el of elements) {
       if (!readsMarkerLevel && el.kind === "view" && !el.deleted && el.props?.markerLevelId !== undefined) {
         return "This model has a section or elevation with a separate marker level. Reload the page to update the app, then open the model again";
@@ -1159,6 +1160,9 @@ export class SyncHub {
       }
       if (!readsLists && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.filters.some(isListFilter)) {
         return "This model has a schedule with a list filter that this version of the app can't read. Reload the page to update the app, then open the model again";
+      }
+      if (!readsBeamMounts && el.kind === "part" && el.host?.kind === "element" && el.host.followXY !== undefined) {
+        return "This model has a setting for how a part moves with a beam. Reload the page to update the app, then open the model again";
       }
       // A level beam is the same either way, so an older app keeps working in a model with no sloped one.
       if (!readsSquareDepth && el.kind === "beam" && beamDepthScale(el) !== 1) {

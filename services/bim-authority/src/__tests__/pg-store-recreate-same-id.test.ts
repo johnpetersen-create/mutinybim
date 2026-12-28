@@ -30,7 +30,7 @@ const EPOCH = "2026-11-24 00:00:00+00";
 const ACTOR = { id: "agent-1", name: "Agent", kind: "agent" as const };
 
 /** Minimal in-memory simulation of the Postgres `bim.models` + `bim.elements` tables for `writeRun` and `loadHeadTimed`. */
-function inMemoryPg(modelId: string, initialRevision: number, initialElements: readonly BimElement[]) {
+function inMemoryPg(initialRevision: number, initialElements: readonly BimElement[]) {
   let revision = initialRevision;
   const elements = new Map<string, BimElement>(initialElements.map((el) => [el.id, el]));
 
@@ -193,7 +193,7 @@ describe("pg-store persistence for delete + recreate under the same element id",
       size: { widthMm: 200, heightMm: 2700 },
     });
 
-    const db = inMemoryPg("demo-site", initial.model.revision, Object.values(initial.model.elements));
+    const db = inMemoryPg(initial.model.revision, Object.values(initial.model.elements));
     const store = new PostgresCommitStore(db.sql, { modelId: "demo-site", owner: "auth-1", ownerMachine: "m1", leaseTtlMs: 10_000 });
     const inner = store as unknown as StoreInternals;
     inner.term = { owner: "auth-1", generation: 1, expiresAt: new Date(Date.now() + 60_000) };

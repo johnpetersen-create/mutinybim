@@ -57,3 +57,24 @@ it("toggles one sheet only, leaving the printable scene and placed items alone",
   expect(sheetAlignmentGuides(model.elements.a as Sheet)).toEqual(sheetAlignmentGuides(model.elements.b as Sheet));
   expect(scene().primitives).toEqual(before.primitives);
 });
+
+it("centers four 7-inch clear spans inside ARCH D cells and snaps both margins", () => {
+  const grid = sheetAlignmentGuides({ props: { showAlignmentGuides: true } })!;
+  expect(grid.clearColumns).toHaveLength(4);
+  // 914.4 mm paper minus two 12.7 mm borders, 100 mm strip and two 6 mm pads.
+  // Each 194.25 mm cell leaves 8.225 mm on each side of the clear span.
+  for (const [i, { left, right }] of grid.clearColumns.entries()) {
+    expect(left).toBeCloseTo(26.925 + i * 194.25, 6);
+    expect(right - left).toBeCloseTo(177.8, 6);
+    expect((left + right) / 2).toBeCloseTo(grid.columnCenters[i]!);
+    for (const x of [left, right]) {
+      const point = { x: x - 1, y: 0 };
+      expect(snapSheetDelta(grid, { min: point, max: point }, { x: 0, y: 0 }, 2).x).toBeCloseTo(1);
+    }
+  }
+  const box = { min: { x: 0, y: 0 }, max: { x: 177.8, y: 50 } };
+  const move = snapSheetDelta(grid, box, { x: 222, y: 0 }, 2);
+  expect(move.x).toBeCloseTo(221.175);
+  expect(move.x + box.max.x).toBeCloseTo(398.975);
+  expect(sheetAlignmentGuides({ props: { titleBlock: "ansi_b_mutinybim", showAlignmentGuides: true } })?.clearColumns).toEqual([]);
+});

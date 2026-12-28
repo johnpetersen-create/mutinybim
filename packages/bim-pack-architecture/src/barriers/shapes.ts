@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  hostSolidBlocks, hostVoidsOf, layerBandsMm, layerSetOf, layerStackMm, levelOf, lineJoinsOf, materialIn, resolveElementMaterial, tiltedZ, wallBaseAtMm, wallBodyProfile,
+  hostSolidBlocks, hostVoidsOf, layerBandsMm, layerSetOf, layerStackMm, levelOf, lineJoinsOf, materialIn, resolveElementMaterial, tiltedZ, wallBaseAtMm, wallBodyProfile, wallCutsOf,
   type BimElement, type MaterialLayer, type PartInstance, type Wall,
 } from "@permitzip/bim-kernel";
 import {
@@ -57,6 +57,8 @@ export function bodiesOf(elements: Elements, el: BimElement): readonly Convex[] 
 
 /** A strip of wall this narrow only keeps two openings apart in the model. Nothing is flashed to it. */
 const LEAST_STRIP_MM = 3;
+/** A piece of the wall that only touches a layer is not part of it: the wall behind a recess stands in slices. */
+const TOUCH_MM = 0.01;
 
 type WallFrame = { readonly wall: Wall; readonly u: { readonly x: number; readonly y: number }; readonly left: { readonly x: number; readonly y: number }; readonly floorMm: number };
 
@@ -117,10 +119,14 @@ function wallLayer(elements: Elements, frame: WallFrame, name: string | undefine
     const structure = read.bands.filter((b) => b.layer.function === "structure").flatMap((b) => [b.outerMm, b.innerMm]);
     if (structure.length > 0) core = (Math.min(...structure) + Math.max(...structure)) / 2;
   }
+  // A layer with a hole part way through it is no flat sheet.
+  if (wallCutsOf(elements, wall).recesses.some((r) => Math.max(r.side * outerMm, r.side * innerMm) > wall.thickness / 2 - r.depthMm + TOUCH_MM)) {
+    return `a recess is cut into ${name === undefined ? "it" : "that layer"}, and a sheet with a recess can't be measured yet`;
+  }
   const mid = (outerMm + innerMm) / 2, thickness = Math.abs(outerMm - innerMm);
   const across = (p: P3) => dot2({ x: p.x - wall.start.x, y: p.y - wall.start.y }, left) - mid;
   const sign = side === 0 ? 1 : side;
-  const panels = wallBodies(elements, frame).flatMap((body) => sheetPanel(pointsInBand(body, across, thickness / 2, 0), p3(left.x * sign, left.y * sign, 0), thickness) ?? [])
+  const panels = wallBodies(elements, frame).flatMap((body) => sheetPanel(pointsInBand(body, across, thickness / 2, TOUCH_MM), p3(left.x * sign, left.y * sign, 0), thickness) ?? [])
     .filter(({ ring }) => [ring.map((p) => p.x * u.x + p.y * u.y), ring.map((p) => p.z)].every((at) => Math.max(...at) - Math.min(...at) > LEAST_STRIP_MM));
   const coreAt = core === null ? undefined : p3(wall.start.x + left.x * core, wall.start.y + left.y * core, frame.floorMm);
   return panels.length > 0 ? { panels, bodies: panels.map((p) => p.solid), ...(layer ? { layer } : {}), ...(coreAt ? { coreAt } : {}) } : "it has no body to measure";

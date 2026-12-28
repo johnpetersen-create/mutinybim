@@ -10,7 +10,7 @@
  * Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { IFC_SET_KIND, executeCommand, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
+import { IFC_SET_KIND, OPENING_CUT_KEYS, executeCommand, keptQuantitiesHold, keptSetsFingerprint, withoutGroupPhasesAndStage, keptSetsCurrent, keptSetsOf, keptValueText, landImport, validateModel, withUpgradePolicy, type BimElement, type IfcKeptSet, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfc4Architecture, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -257,6 +257,22 @@ describe("kept sets an export can trust", () => {
     return found[0] as BimElement;
   };
 
+  it("leaves an empty set out of both the coverage and the file counts when the quantity has no settled unit", () => {
+    const model = landedFrom(wallWithDoor());
+    const wall = only(model, "wall");
+    if (wall.kind !== "wall" || !wall.provenance) throw new Error("no imported wall");
+    const unset: IfcKeptSet = {
+      kind: "quantities", name: "Qto_WallBaseQuantities",
+      properties: [{ name: "Unsettled", value: { kind: "quantity", quantity: "length", value: 4000 } }],
+    };
+    const edited = { ...wall, provenance: { ...wall.provenance, ifcSets: [unset] } };
+    const { report, text } = exportIfc({ model: { ...model, elements: { ...model.elements, [wall.id]: edited } }, project: PROJECT, timeStamp: STAMP });
+    expect(text).not.toContain("'Qto_WallBaseQuantities'");
+    expect(report.coverage.IfcWall).toMatchObject({ elements: 1, withQuantitySet: 0 });
+    expect(report.counts.quantitySets).toBe(text.match(/=IFCELEMENTQUANTITY\(/g)?.length ?? 0);
+    expect(report.counts.propertySets).toBe(text.match(/=IFCPROPERTYSET\(/g)?.length ?? 0);
+  });
+
   it("a door in a wall is as it landed right after a plain import, and both keep their quantity sets in an export", () => {
     const model = landedFrom(wallWithDoor());
     const door = only(model, "opening");
@@ -283,6 +299,50 @@ describe("kept sets an export can trust", () => {
     expect(exported.text).not.toContain("'NetSideArea',$,$,13.11");
     expect(exported.text).toContain("'Qto_DoorBaseQuantities'");
     expect(exported.report.warnings.join("\n")).toMatch(/1 quantity set kept from imported files left out/);
+  });
+
+  it("recalculates the wall area when a rough opening widens and restores the original quantities when the cut is cleared", () => {
+    const model = landedFrom(wallWithDoor());
+    const wall = only(model, "wall");
+    const door = only(model, "opening");
+    const edit = (base: ModelState, start: number | null) => {
+      const done = withUpgradePolicy(() => true, () => executeCommand(base, { type: "set_element_values", elementIds: [door.id], values: { [OPENING_CUT_KEYS.start]: start } }));
+      if (!done.ok) throw new Error(JSON.stringify(done.error));
+      return done.model;
+    };
+    const widened = edit(model, 100);
+    expect(keptSetsCurrent(wall, widened.elements)).toBe(false);
+    const exported = exportIfc({ model: widened, project: PROJECT, timeStamp: STAMP });
+    const net = /IFCQUANTITYAREA\('NetSideArea',\$,\$,([0-9.]+),/.exec(exported.text)?.[1];
+    expect(Number(net)).toBeCloseTo(15 - 2.1, 3);
+    const reopened = landedFrom(exported.text);
+    expect(only(reopened, "opening")).toMatchObject({ values: { [OPENING_CUT_KEYS.start]: 100 } });
+    expect(keptSetsCurrent(only(reopened, "wall"), reopened.elements)).toBe(true);
+    const savedDoor = only(reopened, "opening");
+    const savedWall = only(reopened, "wall");
+    if (savedDoor.kind !== "opening" || savedWall.kind !== "wall" || !savedWall.provenance) throw new Error("Imported door or wall missing");
+    // Recreate the stored pre-margin host stamp, including the ordinary door sill and shape.
+    const { id, openingType, offset, width, height } = savedDoor;
+    const oldStamp = keptSetsFingerprint(withoutGroupPhasesAndStage(savedWall), [{ id, openingType, offset, width, height, sill: 0, shape: null }]);
+    const legacyWall = { ...savedWall, provenance: { ...savedWall.provenance, ifcSetsOf: oldStamp } };
+    const legacy = { ...reopened, elements: { ...reopened.elements, [savedWall.id]: legacyWall } };
+    for (const saved of [legacy, reopened]) {
+      const clear = withUpgradePolicy(() => true, () => executeCommand(saved, {
+        type: "set_element_values", elementIds: [savedDoor.id], values: { [OPENING_CUT_KEYS.start]: null },
+      }));
+      if (!clear.ok) throw new Error(JSON.stringify(clear.error));
+      const group = withUpgradePolicy(() => true, () => executeCommand(clear.model, { type: "create_group", groupId: "east", name: "East" }));
+      if (!group.ok) throw new Error(JSON.stringify(group.error));
+      const filed = withUpgradePolicy(() => true, () => executeCommand(group.model, { type: "assign_elements_to_group", ids: [savedWall.id], groupId: "east" }));
+      if (!filed.ok) throw new Error(JSON.stringify(filed.error));
+      const current = filed.model.elements[savedWall.id];
+      if (current?.kind !== "wall") throw new Error("Missing cleared wall");
+      expect(keptQuantitiesHold(current, filed.model.elements)).toBe(false);
+      const fresh = exportIfc({ model: filed.model, project: PROJECT, timeStamp: STAMP });
+      expect(Number(/IFCQUANTITYAREA\('NetSideArea',\$,\$,([0-9.]+),/.exec(fresh.text)?.[1])).toBeCloseTo(13.11, 3);
+    }
+    expect(keptSetsCurrent(wall, edit(widened, null).elements)).toBe(true);
+    expect(keptSetsCurrent(wall, edit(widened, 0).elements)).toBe(true);
   });
 
   it("only what shapes a door's hole makes its wall's kept quantities out of date: a fire rating doesn't, a sill, a move or a width does", () => {

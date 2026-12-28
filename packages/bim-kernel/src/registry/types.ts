@@ -22,6 +22,9 @@ export const RELATIONSHIP_ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 /** A field's own path (no relationship steps): `mark`, `param.gas_input`, `load.wsfu_total`. */
 export const FIELD_PATH_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
 
+/** Building fabric stays fixed when equipment mounted on it is adjusted. */
+export const BUILDING_FABRIC_DISCIPLINES = ["architecture", "structure"] as const;
+
 /**
  * The ten class disciplines stored before the registry (frozen ids). Each is
  * a registered row now: the kernel's shared rows (`disciplines/types.ts`)
@@ -29,8 +32,7 @@ export const FIELD_PATH_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
  * discipline (`ClassDiscipline` is open); readers label it from the registry.
  */
 export const CLASS_DISCIPLINES = [
-  "architecture",
-  "structure",
+  ...BUILDING_FABRIC_DISCIPLINES,
   "civil",
   "mechanical",
   "plumbing",

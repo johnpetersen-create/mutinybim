@@ -58,6 +58,18 @@ function lengthSpecial(text: string, profile: DisplayProfile | undefined): numbe
   return null;
 }
 
+function lengthText(text: string): string {
+  return text.includes(",") ? text.replace(/^[+-]?\d{1,3}(?:,\d{3})+(?!\d)/, (whole) => whole.replaceAll(",", "")) : text;
+}
+
+/** True if the numeric input would rely on a default unit, including station notation. */
+export function isBareMeasure(input: string, kind: Kind): boolean {
+  const text = input.trim();
+  if (kind === "length" && STATION.test(lengthText(text))) return true;
+  const number = NUMBER.exec(text);
+  return number !== null && !(number[7] ?? "").trim();
+}
+
 /** Parses to coherent SI for `kind`. */
 export function parseToSI(input: string, kind: Kind, profile?: DisplayProfile): number {
   let text = input.trim();
@@ -78,7 +90,7 @@ export function parseToSI(input: string, kind: Kind, profile?: DisplayProfile): 
   }
   if (kind === "length") {
     // Feet and inches are read before NUMBER gets a chance to handle commas.
-    const length = text.includes(",") ? text.replace(/^[+-]?\d{1,3}(?:,\d{3})+(?!\d)/, (whole) => whole.replaceAll(",", "")) : text;
+    const length = lengthText(text);
     const special = lengthSpecial(length, profile);
     if (special !== null) return special;
   }

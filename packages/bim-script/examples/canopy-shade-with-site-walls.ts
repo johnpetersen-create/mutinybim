@@ -35,6 +35,7 @@ export default defineScript({
 
     const shade = () => {
       const bounds = building.spaceBoundaries(ctx);
+      if (!("shadingSurfaces" in bounds)) throw new Error("Expected the whole building's boundaries, not one room's.");
       const overWindow = bounds.shadingSurfaces.filter((s) => s.sourceElementId === canopy);
       const compiled = thermal.compileEpJson(ctx, { includeEpJson: false });
       return {

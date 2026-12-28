@@ -7,6 +7,7 @@
  */
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { building, structural } from "@permitzip/bim-script";
+import { cfsDeckDrawing } from "../src/cfs/cfs-deck-from-model";
 import { cfsDeckOf, cfsWallOf } from "../src";
 import { edit, empty, floor, FT, ft, inch, roof, shed, SKYLIGHT, withCodes } from "./fixtures/steel-deck";
 
@@ -40,6 +41,13 @@ describe.each([
   it("reads as it would from nothing after any element it could depend on changes, goes or comes back", async () => {
     const els = (await make()).elements as Elements;
     const set = els[id]!;
+    if (id !== "SW") {
+      const geometry = cfsDeckDrawing(els, set);
+      expect(geometry.length).toBeGreaterThan(0);
+      expect(geometry).toEqual(cfsDeckOf(els, set)?.members);
+      expect(cfsDeckDrawing({ [id]: set }, set)).toEqual([]);
+      expect(cfsDeckDrawing(els, set)).toEqual(geometry);
+    }
     const before = read(els, set);
     expect(before).not.toBeNull();
     for (const key of Object.keys(els).filter((k) => k !== id)) {

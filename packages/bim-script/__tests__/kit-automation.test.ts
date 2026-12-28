@@ -35,6 +35,9 @@ describe("Building automation in the script kit", () => {
       expect(hits).toContain(name);
       expect(ctxFirstKitCalls().has(name)).toBe(true);
     }
+    for (const query of ["rooftop sensor assignment", "BACnet points", "fan proof"]) {
+      expect(searchReference(query)[0]?.name).toBe("automation.review");
+    }
     for (const alarm of ["OA-TRACK", "RELIEF-TRACK", "EA-TRACK", "EF-FAIL"]) {
       expect(searchReference(alarm).slice(0,5).map(e => e.name)).toContain("automation.simulate");
     }

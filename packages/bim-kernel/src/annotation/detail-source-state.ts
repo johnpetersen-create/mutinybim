@@ -2,6 +2,7 @@ import { canonicalJson } from "../canonical";
 import { sha256HexOf } from "../authorship/canonical";
 import { MAX_EDIT_BATCH_STEPS } from "../commands";
 import { PREVIEW_VIEW, scratchDetail } from "./detail-scratch";
+import type { ViewCommand } from "../commands/views";
 import type { ModelState } from "../types";
 import { captureDetailAssembly, detailAssemblyDefProblems, detailViewItems } from "./detail-assembly-capture";
 import { detailAssemblyCommands, type DetailAssemblyDef } from "./detail-assemblies";
@@ -61,7 +62,7 @@ export interface DetailUpdatePlanOptions {
  * Callers show `detailLocalState` first and ask before doing this to a copy
  * that was modified.
  */
-export function detailUpdateCommand(model: Pick<ModelState, "elements">, viewId: string, def: DetailAssemblyDef, opts: DetailUpdatePlanOptions): { readonly ok: true; readonly command: Record<string, unknown> & { readonly type: "batch_edits" } } | { readonly ok: false; readonly message: string } {
+export function detailUpdateCommand(model: Pick<ModelState, "elements">, viewId: string, def: DetailAssemblyDef, opts: DetailUpdatePlanOptions): { readonly ok: true; readonly command: { readonly type: "batch_edits"; readonly label: string; readonly commands: readonly ViewCommand[] } } | { readonly ok: false; readonly message: string } {
   const view = model.elements[viewId];
   if (view?.kind !== "view" || view.deleted || view.viewType !== "detail") return { ok: false, message: "This detail is no longer in the model, so it cannot be updated." };
   const local = detailLocalState(model, viewId);
@@ -82,8 +83,8 @@ export function detailUpdateCommand(model: Pick<ModelState, "elements">, viewId:
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "The newer detail could not be placed." };
   }
-  const commands = [
-    ...detailViewItems(model, viewId).map((item) => ({ type: "delete_drawing_item", itemId: item.id })),
+  const commands: ViewCommand[] = [
+    ...detailViewItems(model, viewId).map((item): ViewCommand => ({ type: "delete_drawing_item", itemId: item.id })),
     ...adds,
     { type: "set_view_crop", viewId, fit: true },
     { type: "set_view_properties", viewId, props: { detailSource: opts.source } },

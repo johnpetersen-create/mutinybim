@@ -4,7 +4,7 @@ import { ARCHITECTURE_CLASSES } from "./classes";
 import { isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
 import { asSweep, sweepLengthMm, sweepSectionSize } from "./sweep";
-import { FIRE_RESISTANCE_RATING } from "./ratings";
+import { FIRE_RESISTANCE_RATING, writtenFireRating } from "./ratings";
 import { valueOf } from "./values";
 
 /**
@@ -90,8 +90,11 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
       group: "Ratings",
       deps: READS_TYPE,
       read: (el, ctx) => {
-        const hours = FIRE_RESISTANCE_RATING.read?.(el, ctx.elements) ?? null;
-        return hours === null ? null : (FIRE_RESISTANCE_RATING.format?.(hours) ?? `${hours} h`);
+        // Typed text that doesn't read as a rating prints as typed, marked, so it can't pass for a door with none.
+        const written = writtenFireRating(ctx.elements, el, "schedule");
+        if (written === null) return null;
+        if ("raw" in written) return `${written.raw} (not read)`;
+        return FIRE_RESISTANCE_RATING.format?.(written.hours) ?? `${written.hours} h`;
       },
     },
     { path: "type", label: "Type", classes: ARCHITECTURE_CLASS_IDS, valueType: "text", writer: locked("Pick another type in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => typeNameOf(el, ctx.elements) },

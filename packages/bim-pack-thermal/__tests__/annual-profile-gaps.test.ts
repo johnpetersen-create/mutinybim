@@ -3,6 +3,29 @@
 import { parseAnnualEnergyResults } from "../src";
 
 describe("gaps in the annual energy profile", () => {
+  it("leaves negative summary consumption missing unless another reading covers that month", () => {
+    const summaryJson = { monthlyKwh: [100, -100, ...Array(10).fill(100)] };
+    const partial = parseAnnualEnergyResults({ summaryJson }, 100);
+    expect(partial.totalSiteKwh).toBe(1100);
+    expect(partial.monthlyKwh[1]).toBe(0);
+    expect(partial.missingMonths).toEqual([2]);
+    expect(partial.incompleteYear).toBe(true);
+
+    const tabularCsv = "Monthly Electricity\n,Month,Electricity [kWh]\n,February,100";
+    const full = parseAnnualEnergyResults({ summaryJson, tabularCsv }, 100);
+    expect(full.totalSiteKwh).toBe(1200);
+    expect(full.monthlyKwh[1]).toBe(100);
+    expect(full.missingMonths).toEqual([]);
+    expect(full.incompleteYear).toBeUndefined();
+  });
+
+  it("credits the table for an invalid summary month but preserves a measured zero", () => {
+    const tabularCsv = "Monthly Electricity\n,Month,Electricity [kWh]\n,January,100";
+    const parse = (value: string) => parseAnnualEnergyResults({ summaryJson: { monthlyKwh: [value] }, tabularCsv }, 100);
+    expect(parse("-1")).toMatchObject({ source: "energyplus_csv", totalSiteKwh: 100 });
+    expect(parse("0")).toMatchObject({ source: "energyplus_json", totalSiteKwh: 0 });
+  });
+
   it("distinguishes a blank February from a measured zero in March even with an annual total", () => {
     const monthlyKwh = [100, null, 0, ...Array(9).fill(100)];
     const report = parseAnnualEnergyResults({ summaryJson: { totalSiteKwh: 1000, monthlyKwh } }, 100);

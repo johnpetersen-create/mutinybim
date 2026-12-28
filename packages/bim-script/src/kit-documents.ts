@@ -6,6 +6,7 @@ import { runClashCheck } from "./kit-checks";
 import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type DecisionReachSpec } from "./finding-trace";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
+import { submittalCoverage, type SubmittalCoverage, type SubmittalCoverageScope } from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
@@ -313,8 +314,14 @@ import {
   ScheduleDefinitionError,
   scheduleAggregation,
   storedScheduleFields,
+  stageScheduleCsvFill,
+  SCHEDULE_CSV_MAX_COLUMNS,
+  ScheduleCsvError,
+  type ScheduleCsvFillSpec,
+  type ScheduleCsvReceipt,
   type ActivityStageMap,
-  type ColumnValues,
+  beginScheduleEdits,
+  scheduleCellAt,
   type NativeStageDateRebaseReview,
   type RowSet,
   type ScheduleReads,
@@ -322,14 +329,16 @@ import {
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
+export type { ScheduleCsvCell, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
 export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
+export type { DuplicateMark, TagAuditRow, TagAuditPlacement, TagAuditSchedule, TaggedNotScheduled } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues, MAX_SCRIPT_PDF_SHEETS, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
@@ -350,11 +359,12 @@ import { cost } from "./kit-cost";
 import { applyBcfImportIn, bcfQuestionsForExport, previewBcfImportIn, readBcfTopics, type BcfImportApplied, type BcfImportScriptOptions } from "./kit-bcf";
 import { pcfLinework, pcfLineworkBlock, type PcfLineworkRead, type PcfLineworkSpec, type PlacePcfLineworkOptions } from "./pcf-reads";
 export type { PcfLineworkRead, PcfLineworkSpec, PlacePcfLineworkOptions } from "./pcf-reads";
-import { safetyZonesForExport, type SafetyZoneSet } from "./kit-site-zones";
+import { safetyZonesForExport, type SafetyZonePeriod, type SafetyZoneSet } from "./kit-site-zones";
 import { layoutPoints, layoutPointsForExport, type LayoutPointRow, type LayoutPointSet, type LayoutPointsSpec } from "./kit-layout-points";
 
 export type { KeynoteConsistencyOptions, KeynoteConsistencyReport, SheetKeynoteLocation } from "./keynote-consistency";
 import { isModel3dTarget, pictureMeasures, resolveModel3dTarget, view3dForAnnotation, type BodySpot, type Model3dTarget, type ModelPoint3 } from "./view3d-targets";
+import { recordEvidenceRows, type RecordEvidenceList } from "@permitzip/bim-kernel";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { conflictOf, conflictQuestionText, conflictRefs, conflictTable, type ConflictSpec, type ConflictTable } from "./conflicts";
 export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from "./conflicts";
@@ -364,7 +374,7 @@ import { underlayControlReview, type UnderlayControlReview, type UnderlayControl
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
-import { billOfMaterialsSchedule } from "./kit-bill-of-materials";
+import { billOfMaterialsSchedule, longLeadTimelineSchedule } from "./kit-bill-of-materials";
 import { spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
 import { commissioningChecklistBlock, commissioningChecklistRead } from "./kit-commissioning";
@@ -505,6 +515,8 @@ export interface ScheduleCellEditResult {
   readonly scopes: readonly ("instance" | "type")[];
   /** What the editor would ask before a grouped or type edit, e.g. "Changes 2 of 3 items on this row. 1 is locked and stays as it is." */
   readonly confirm: readonly string[];
+  /** With pasted CSV text: every data line's status (applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply), its cells as supplied with the prior value, and the mapping used. */
+  readonly csv?: ScheduleCsvReceipt;
 }
 
 export interface ScheduleRowsOptions {
@@ -1047,7 +1059,11 @@ export interface ProfileCrossingInput {
 /** One tabular station data band along the bottom of a profile view. */
 export interface ProfileBandInput {
   readonly label: string;
-  readonly values: readonly { readonly station: Measure; readonly text: string }[];
+  /** Use elevation for levels that follow project units, text for literal labels. */
+  readonly values: readonly (
+    | { readonly station: Measure; readonly text: string; readonly elevation?: never }
+    | { readonly station: Measure; readonly elevation: Measure; readonly text?: never }
+  )[];
 }
 
 /** Station-elevation profile view specification with independent horizontal and vertical scales (e.g. `1" = 50' H, 1" = 5' V` -> `horizontalScale: 600, verticalScale: 60`). */
@@ -1568,6 +1584,25 @@ export interface ProofSheetSpec {
   readonly maxFindings?: number;
 }
 
+/** `documents.tagAudit`'s input (#2149). */
+export interface TagAuditSpec {
+  /** The schedule, or schedules, whose rows should be tagged: id or name, such as "Door Schedule". */
+  readonly schedule: string | readonly string[];
+  /** The set to read tags on: sheet ids, numbers or titles. Absent: every sheet. */
+  readonly sheets?: readonly string[];
+  /** Rows to return, 1 to 2000 (default 500). Every count, and every id list but `rows`, stays complete. */
+  readonly maxRows?: number;
+}
+
+const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
+
+/** `documents.tagAudit`'s answer. Every count lists the element ids behind it. */
+export interface TagAuditReport extends Omit<TagAuditResult, "rows"> {
+  readonly rows: TagAuditResult["rows"];
+  /** True when `rows` was cut to `maxRows`. */
+  readonly rowsTruncated: boolean;
+}
+
 /** `documents.siteSummarySheet`'s input. The pro forma assumptions are the script's own and are never stored. */
 export interface SiteSummarySheetSpec {
   /** The new sheet's number, like "G-011". */
@@ -1941,6 +1976,8 @@ export interface VerticalViewSpec {
   readonly sortOrder?: number;
   /** Optional parent plan view id that owns/references this section or elevation cut. */
   readonly referencingView?: string;
+  /** Limit the mark to referencingView, for example on a comparison sheet. */
+  readonly markOnSourceOnly?: boolean;
   /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan). */
   readonly showInDisciplines?: readonly string[];
   readonly hide?: ViewProps["hiddenCategories"];
@@ -2238,6 +2275,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
 }
 
 function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spec: VerticalViewSpec): string {
+  if (spec.markOnSourceOnly && !spec.referencingView) throw new ScriptRunError("markOnSourceOnly requires referencingView.");
   const viewId = spec.id ?? ctx.id("view");
   const start = { x: mm(spec.from.x, `${viewType} start x`), y: mm(spec.from.y, `${viewType} start y`) };
   const end = { x: mm(spec.to.x, `${viewType} end x`), y: mm(spec.to.y, `${viewType} end y`) };
@@ -2268,6 +2306,7 @@ function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spe
       ...(spec.tailExt !== undefined ? { tailExtMm: mm(spec.tailExt, "Section tail extension") } : {}),
       ...(spec.splitGap !== undefined ? { splitGap: spec.splitGap } : {}),
       ...(spec.referencingView ? { referencingViewId: spec.referencingView } : {}),
+      ...(spec.markOnSourceOnly ? { markOnSourceOnly: true } : {}),
       ...(spec.showInDisciplines ? { showInDisciplines: [...spec.showInDisciplines] } : {}),
     },
   };
@@ -2391,9 +2430,25 @@ interface TemplateScheduleSpec {
   readonly id?: string;
 }
 
+/** What a submittal or one of its items is offered for (`documents.addSubmittal`). */
+export interface SubmittalBasisSpec {
+  readonly elementIds?: readonly string[];
+  readonly typeIds?: readonly string[];
+  readonly requirementRefs?: readonly string[];
+}
+function basisCommand(b: SubmittalBasisSpec): Record<string, string[]> {
+  return {
+    ...(b.elementIds?.length ? { elementIds: [...b.elementIds] } : {}),
+    ...(b.typeIds?.length ? { typeIds: [...b.typeIds] } : {}),
+    ...(b.requirementRefs?.length ? { requirementRefs: [...b.requirementRefs] } : {}),
+  };
+}
+const COVERAGE_OPTIONS = knownOptionKeys<{ readonly scope: SubmittalCoverageScope }>({ scope: true });
+const COVERAGE_SCOPE_OPTIONS = knownOptionKeys<SubmittalCoverageScope>({ typeIds: true, elementIds: true, categories: true, classes: true, requirementRefs: true });
+
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, metrics: true, recordEvidenceIds: true, schema: true, zones: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
@@ -2471,19 +2526,6 @@ function refuseScheduleCategory(category: unknown): void {
   throw new ScriptRunError(`documents.schedule ${what}${instead} category takes: ${SCHEDULE_CATEGORIES.join(", ")}.`);
 }
 
-function cellAt(values: ColumnValues | undefined, i: number): number | string | boolean | null {
-  if (!values) return null;
-  if (values.type === "quantity") {
-    const v = values.values[i];
-    return v === undefined || Number.isNaN(v) ? null : v;
-  }
-  if (values.type === "boolean") {
-    const v = values.values[i] ?? -1;
-    return v === -1 ? null : v === 1;
-  }
-  return values.values[i] ?? null;
-}
-
 function rowsOut(
   name: string,
   set: RowSet,
@@ -2523,7 +2565,7 @@ function rowsOut(
         displayEntries.push([c.id, SCHEDULE_VARIES_TEXT]);
         continue;
       }
-      const raw = cellAt(set.values.get(c.id), i);
+      const raw = scheduleCellAt(set.values.get(c.id), i);
       cellsEntries.push([c.id, rawDifferences?.has(c.id) ? SCHEDULE_VARIES_TEXT : unitMode === "display" ? scheduleColumnDisplayValue(c, colDef, profile, raw) : raw]);
       displayEntries.push([c.id, formatSchedulePaperCell(c, colDef, profile, raw)]);
     }
@@ -2557,6 +2599,48 @@ function rowsOut(
     displayTotals: Object.fromEntries(displayTotalsEntries),
     totalRows: set.window?.totalRows ?? set.rowCount,
   };
+}
+
+// A writer can accept a cell's shape but refuse its stored value at edit time.
+// If the script catches that refusal, keep neither queued nor working edits.
+function applyScheduleCells(ctx: ScriptContext, commands: readonly Command[]): void {
+  if (!commands.length) return;
+  withWorkingEdits(ctx, "documents.editScheduleCells", () => {
+    for (const command of commands) ctx.edit(command);
+  });
+}
+
+const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match: true, columns: true, apply: true });
+const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
+const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
+
+/**
+ * Pasted CSV text into a schedule's own editable columns (documents.editScheduleCells with
+ * `{ csv, match, columns, apply }`): every line gets a status, and only the chosen lines that
+ * match one row and read cleanly write, through the same column writers as a typed cell edit.
+ * The text is read strictly and never evaluated.
+ */
+function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvFillSpec): ScheduleCellEditResult {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError("Give a list of cell edits or a CSV fill.");
+  assertKnownOptions(spec, CSV_FILL_OPTIONS, "documents.editScheduleCells CSV");
+  if (spec.match && typeof spec.match === "object") assertKnownOptions(spec.match, CSV_MATCH_OPTIONS, "documents.editScheduleCells match");
+  if (isReadonlyArray(spec.columns) && spec.columns.length <= SCHEDULE_CSV_MAX_COLUMNS) for (const map of spec.columns) {
+    if (map && typeof map === "object") assertKnownOptions(map, CSV_COLUMN_OPTIONS, "documents.editScheduleCells column");
+  }
+  const staged = onWorking(ctx, "documents.editScheduleCells", (model) => {
+    const view = viewIn(model, schedule, "schedule view");
+    if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+    const def = storedDefinition(view);
+    if (def.source.kind === "static") throw new ScriptRunError(`${view.name} is a static table: its cells are typed in, not read from elements. A CSV fills a schedule of elements.`);
+    try {
+      return stageScheduleCsvFill(openRows(model, def, view.id, sliceOf(ctx)), spec);
+    } catch (error) {
+      if (error instanceof ScheduleCsvError) throw new ScriptRunError(error.message);
+      throw error;
+    }
+  });
+  applyScheduleCells(ctx, staged.commands);
+  return { edited: staged.receipt.counts.applied, affectedElementIds: staged.affectedElementIds, scopes: staged.commands.length ? ["instance"] : [], confirm: [], csv: staged.receipt };
 }
 
 function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
@@ -2603,8 +2687,14 @@ function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, 
  * the whole model a script and the sheet read the same value; on part of it, a stack's fixture units
  * (or any value walked over the model) come out smaller with no sign they are, so refuse instead.
  */
-export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined, what: "Schedule" | "Chart" = "Schedule"): string | null {
-  if (!reads || slice.complete || slice.reads.all) return null;
+export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "areaOnly" | "reads">, name: string, reads: ScheduleReads | undefined, what: "Schedule" | "Chart" = "Schedule"): string | null {
+  if (!reads) return null;
+  // A host may load every record within a level or zone. Even reads.all then
+  // cannot establish that a key occurs on only one row of the full schedule.
+  if (slice.areaOnly && (reads.whole || reads.connections || reads.kinds.length)) {
+    return `${what} "${name}" needs records beyond this area. Run without a level or zone filter.`;
+  }
+  if (slice.complete || slice.reads.all) return null;
   const why = `so its values could differ from what the sheet prints`;
   if (reads.whole) return `${what} "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
   const missing = reads.kinds.filter((kind) => !sliceHoldsAll(slice, kind));
@@ -2908,6 +2998,8 @@ export interface ExportModelSpec {
   readonly recordEvidenceIds?: readonly string[];
   /** IFC only. IFC4 requires the whole model and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
+  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as a work schedule (tasks, dates, links and assigned elements). `metadata.counts` gains `tasks`, `milestones`, `taskSequences` and `taskAssignments`. */
+  readonly include4d?: boolean;
   /** Geometry detail level for 3D mesh/CAD exports (default `"fine"` for mesh, `"medium"` for CAD). */
   readonly detail?: "fine" | "medium" | "coarse";
   /** Shift horizontal center to `(0, 0)` with base at `z = 0` (defaults to `true` for a single element or part type, `false` for multi-element/model). */
@@ -2926,8 +3018,8 @@ export interface ExportModelSpec {
   readonly points?: LayoutPointSet | readonly LayoutPointRow[];
   /** `layout-points-csv` only: coordinate column order, `"northing_easting"` (default) or `"easting_northing"`. */
   readonly columns?: "northing_easting" | "easting_northing";
-  /** `site-zones-geojson` only: the zones to write, the result of `civil.safetyZones` or its `items`. */
-  readonly zones?: SafetyZoneSet | readonly ScriptSiteZone[];
+  /** `site-zones-geojson` only: the zones to write, the result of `civil.safetyZones`, a period of `civil.safetyZoneSeries`, or their `items`. */
+  readonly zones?: SafetyZoneSet | SafetyZonePeriod | readonly ScriptSiteZone[];
   /** `bcf` only: the questions to write as BCF 3.0 topics, by id or number. Omitted: every question in the model; an empty list is refused. */
   readonly questions?: readonly string[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
@@ -3294,6 +3386,46 @@ export const documents = {
   },
 
   /**
+   * Tag audit across the set (#2149): reads each row of a schedule against the marks that print on floor and ceiling
+   * plans placed on sheets. `rows` gives each row's mark and every (sheet, plan, tag) that prints it.
+   * `scheduledNotTagged` lists rows whose mark prints on no placed plan (a tag the plan hides, or one only in a plan
+   * on no sheet, does not count). `markedByPlanOnly` lists doors and windows whose mark prints only as the plan's own
+   * mark, where no tag labels them (`tagId: null`). `taggedNotScheduled` lists printed marks on elements of the
+   * schedule's kind (its source before its filters) that are no row of it. `duplicateMarks` lists one mark on more
+   * than one row of the same schedule; a schedule whose rows each stand for several elements (a type schedule)
+   * reports none. `noMark` lists rows with no mark. `sheets` limits the set to those sheets. Automatic part marks and
+   * older model-level tags do not count yet. Reports only; it fixes nothing (`documents.autoTag` adds tags).
+   * Read-only; needs `reads: { all: true }`.
+   */
+  tagAudit(ctx: ScriptContext, spec: TagAuditSpec): TagAuditReport {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") {
+      throw new ScriptRunError('documents.tagAudit(ctx, spec) takes your script\'s ctx, then { schedule: "Door Schedule" }.');
+    }
+    assertKnownOptions(spec, TAG_AUDIT_OPTIONS, "documents.tagAudit");
+    const refs = typeof spec.schedule === "string" ? [spec.schedule] : isReadonlyArray(spec.schedule) ? spec.schedule : [];
+    const invalidRef = (ref: unknown) => typeof ref !== "string" || !ref.trim();
+    if (refs.length === 0 || [...refs].some(invalidRef)) throw new ScriptRunError('documents.tagAudit needs schedule: a schedule id or name, such as "Door Schedule", or a list of them.');
+    if (spec.sheets !== undefined && (!isReadonlyArray(spec.sheets) || [...spec.sheets].some(invalidRef))) throw new ScriptRunError("documents.tagAudit: sheets must be a list of sheet ids, numbers or titles.");
+    if (spec.maxRows !== undefined && !Number.isFinite(spec.maxRows)) throw new ScriptRunError("documents.tagAudit: maxRows must be a finite number.");
+    return onCompleteWorking(ctx, "documents.tagAudit", (model) => {
+      const ids = refs.map((ref) => {
+        const view = viewIn(model, ref, "schedule view");
+        if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+        return view.id;
+      });
+      const sheetIds = spec.sheets?.map((ref) => resolveSheetElement(ctx, model, ref).id);
+      let r: TagAuditResult;
+      try {
+        r = kernelTagAudit(model, { scheduleIds: ids, ...(sheetIds ? { sheetIds } : {}) });
+      } catch (err) {
+        throw new ScriptRunError(`documents.tagAudit: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const max = Math.max(1, Math.min(2000, Math.round(spec.maxRows ?? 500)));
+      return { ...r, rows: r.rows.slice(0, max), rowsTruncated: r.rows.length > max };
+    });
+  },
+
+  /**
    * A one-page site summary on a new sheet: zoning fit, yield, cost and carbon, each figure with its source and
    * state. Zoning and yield come from the civil site statistics of the parcel; cost from `cost.proForma` when the
    * script gives its own assumptions, with the amounts withheld unless `showAmounts` is true; carbon always reads
@@ -3419,6 +3551,8 @@ export const documents = {
   },
   /** Creates a live bill of materials schedule: one row per part type, linked cut sheets, LONG LEAD against `longLeadOver`. */
   billOfMaterialsSchedule,
+  /** Creates a live long-lead timeline schedule: long-lead types by 4D stage, with NEED BY (stage start) and ORDER BY dates. */
+  longLeadTimelineSchedule,
   /** One sheet per prefab pipe spool, each printing its cut list, fittings and joints live; optionally a spool schedule sheet. */
   spoolSheets,
   /** Creates a live asset register schedule: one row per placed part, MISSING for each value the model doesn't hold, gaps totalled. */
@@ -3496,7 +3630,7 @@ export const documents = {
   titleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDefinition {
     return buildTitleBlockDefinition(spec);
   },
-  /** Visible title block guides in paper mm. Hidden sheets have no snap targets. */
+  /** Visible guides in paper mm, including clear column edges for details and schedules. Hidden sheets have no snap targets. */
   alignmentGuides(ctx: ScriptContext, sheet: string): AlignmentGrid | null {
     return onWorking(ctx, "documents.alignmentGuides", model => sheetAlignmentGuides(resolveSheetElement(ctx, model, sheet)));
   },
@@ -3598,7 +3732,7 @@ export const documents = {
     });
     const record = { ...(spec.notation ? { notation: spec.notation } : {}), ...(spec.references ? { references } : {}) };
     if (Object.keys(record).length === 0) throw new ScriptRunError("documents.structuralAnnotation: give a notation, references, or both.");
-    ctx.edit({ type: "set_view_properties", viewId, props: { structuralAnnotation: record } } as never);
+    ctx.edit({ type: "set_view_properties", viewId, props: { structuralAnnotation: record } });
   },
   /**
    * How a plan prints its grid heads (`view.props.gridHeads`). New plans jog overlapping bubbles apart in the
@@ -3774,10 +3908,13 @@ export const documents = {
             bands: spec.bands.map(
               (b): ProfileBandRow => ({
                 label: b.label,
-                values: b.values.map((v, i) => ({
-                  stationMm: mm(v.station, `Band ${b.label} value ${i + 1} station`),
-                  text: v.text,
-                })),
+                values: b.values.map((v, i) => {
+                  const where = `Band ${b.label} value ${i + 1}`;
+                  const stationMm = mm(v.station, `${where} station`);
+                  if (v.elevation === undefined && typeof v.text === "string") return { stationMm, text: v.text };
+                  if (v.elevation !== undefined && v.text === undefined) return { stationMm, elevationMm: mm(v.elevation, `${where} elevation`) };
+                  throw new ScriptRunError(`${where} needs either text or an elevation.`);
+                }),
               }),
             ),
           }
@@ -4531,8 +4668,12 @@ export const documents = {
    * supporting type-scoped `part_type` `typeParams` columns and grouped
    * (`itemize: false`) rows. Type edits affect all instances, including locked ones. An instance
    * write updates only unlocked items on the selected row in one script edit.
+   * Or pass pasted CSV text, `{ csv, match, columns, apply }`: lines match rows by
+   * a key column, quantities need a unit (`unit` or `unitFrom`), a blank cell is
+   * left alone, and only the listed lines write. `result.csv` has every line's status.
    */
-  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult {
+  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvFillSpec): ScheduleCellEditResult {
+    if (!isReadonlyArray(edits)) return scheduleCellsFromCsv(ctx, schedule, edits);
     if (edits.length === 0) throw new ScriptRunError("editScheduleCells requires at least one cell edit.");
     const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
       const view = viewIn(model, schedule, "schedule view");
@@ -4546,11 +4687,13 @@ export const documents = {
       const affected = new Set<string>();
       const scopes = new Set<"instance" | "type">();
       const confirm: string[] = [];
+      const planCell = beginScheduleEdits(session);
       for (const e of edits) {
+        if (!e || typeof e.row !== "string" || typeof e.column !== "string" || e.value === undefined) throw new ScriptRunError("Each schedule cell edit needs a row key, a column and a value.");
         const col = columns.find((c) => c.id === e.column) ?? columns.find((c) => c.heading.toLowerCase() === e.column.toLowerCase());
         if (!col) throw new ScriptRunError(`No column "${e.column}" in schedule "${view.name}".`);
         const raw = typeof e.value === "object" && e.value !== null && "value" in e.value ? e.value.value : e.value;
-        const plan = session.planEdit({ rowKey: e.row, columnId: col.id, value: raw });
+        const plan = planCell({ rowKey: e.row, columnId: col.id, value: raw });
         if (!plan.ok) throw new ScriptRunError(plan.reason);
         commands.push(...plan.commands);
         for (const id of plan.affectedElementIds) affected.add(id);
@@ -4559,7 +4702,7 @@ export const documents = {
       }
       return { commands, affectedElementIds: [...affected], scopes: [...scopes], confirm };
     });
-    for (const cmd of planned.commands) ctx.edit(cmd);
+    applyScheduleCells(ctx, planned.commands);
     return { edited: edits.length, affectedElementIds: planned.affectedElementIds, scopes: planned.scopes, confirm: planned.confirm };
   },
   /** Link cited activities to native stages in a planned-only report. Incomplete model slices never return stage totals. */
@@ -4751,8 +4894,11 @@ export const documents = {
       readonly title: string;
       readonly revision?: string;
       readonly elementIds?: readonly string[];
+      /** Element or part type ids the submittal is offered for. */
+      readonly typeIds?: readonly string[];
       readonly requirementRefs?: readonly string[];
-      readonly items: readonly { readonly id: string; readonly label: string; readonly externalRefs?: readonly { readonly provider: string; readonly ref: string }[] }[];
+      /** Each item may say what it is offered for; absent, the submittal's own elements, types and requirements. */
+      readonly items: readonly { readonly id: string; readonly label: string; readonly offeredFor?: SubmittalBasisSpec; readonly externalRefs?: readonly { readonly provider: string; readonly ref: string }[] }[];
     },
   ): string {
     const submittalId = spec.id ?? ctx.id("sub");
@@ -4763,15 +4909,39 @@ export const documents = {
       ...(spec.revision ? { revision: spec.revision } : {}),
       offeredFor: {
         ...(spec.elementIds?.length ? { elementIds: [...spec.elementIds] } : {}),
+        ...(spec.typeIds?.length ? { typeIds: [...spec.typeIds] } : {}),
         ...(spec.requirementRefs?.length ? { requirementRefs: [...spec.requirementRefs] } : {}),
       },
       items: spec.items.map((item) => ({
         id: item.id,
         label: item.label,
+        ...(item.offeredFor ? { offeredFor: basisCommand(item.offeredFor) } : {}),
         ...(item.externalRefs?.length ? { externalRefs: item.externalRefs.map((r) => ({ provider: r.provider, ref: r.ref })) } : {}),
       })),
     });
     return submittalId;
+  },
+  /**
+   * Which products and requirements have a submittal (#2303). `scope` says what should be submitted: type ids, single
+   * elements, part categories, classes, requirement keys, or any mix. Covered means named by a current submittal or
+   * item, whatever its review says; the states are listed beside it, and an approved substitution reads
+   * `covered: "divergence"`. Also lists items naming nothing in the model or nothing in scope, items still pending,
+   * and items sent back on one revision that no later revision has (a revision supersedes the earlier record through
+   * a `supersedes` link). Reads only; it never sets a review state. Needs `reads: { all: true }`.
+   */
+  submittalCoverage(ctx: ScriptContext, spec: { readonly scope: SubmittalCoverageScope }): SubmittalCoverage {
+    const helper = "documents.submittalCoverage";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, COVERAGE_OPTIONS, helper);
+    if (typeof spec.scope !== "object" || spec.scope === null || Array.isArray(spec.scope)) throw new ScriptRunError(`${helper} takes { scope: { typeIds, elementIds, categories, classes, requirementRefs } }.`);
+    assertKnownOptions(spec.scope, COVERAGE_SCOPE_OPTIONS, `${helper} scope`);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return submittalCoverage(model.elements, spec.scope);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
   },
   /** Record an approved product / cut-sheet divergence from the contract design basis (never infers responsibility). */
   recordDivergence(
@@ -5008,6 +5178,26 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Open the saved question and its selected decisions before reviewing evidence.");
     return clarificationEvidenceReview(sliceAsModel(slice), spec);
+  },
+  /**
+   * List every document anchor one record cites, in record order, each beside the value it supports
+   * (`key = value unit`), with its digest and the place in words (`Page 2`, `Clearances!B3`). Sources that disagree
+   * stay on separate rows. Reads the script's model as it is now, so a decision recorded earlier in the same run is
+   * listed. Opens no file and checks no bytes. Refuses an unknown or deleted id and an element that is not a record.
+   */
+  recordEvidence(ctx: ScriptContext, recordId: string): RecordEvidenceList {
+    if (typeof recordId !== "string" || !recordId.trim()) throw new ScriptRunError('Name the record: documents.recordEvidence(ctx, "det-g019-clearance").');
+    return onWorking(ctx, "documents.recordEvidence", (model) => {
+      const slice = sliceOf(ctx);
+      if (!Object.hasOwn(model.elements, recordId) && slice && (!slice.complete || slice.areaOnly)) {
+        throw new ScriptRunError(`No record "${recordId}" in what this script reads. Check the id, or add its kind (such as "determination") to reads.kinds.`);
+      }
+      try {
+        return recordEvidenceRows(model, recordId);
+      } catch (err) {
+        throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+      }
+    });
   },
   /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. */
   applyDecisionTemplate(
@@ -5552,9 +5742,9 @@ export const documents = {
       }
       const out = detailUpdateCommand(model, viewId, definition, { idPrefix: ctx.id("upd"), replaceLocalChanges: opts?.replaceLocalChanges === true, source: { ...source, placedDigest: detailDrawingDigest(definition) } });
       if (!out.ok) throw new ScriptRunError(out.message);
-      return out.command.commands as readonly Record<string, unknown>[];
+      return out.command.commands;
     });
-    for (const step of planned) ctx.edit(step as never);
+    for (const step of planned) ctx.edit(step);
     return { itemCount: definition.items.length };
   },
   /** Lists available specification sheets, live discipline legends, and 2D detail assemblies from the built-in library and active packs. */
@@ -7095,6 +7285,7 @@ export const documents = {
         label: spec.label?.trim() || defaultLabel,
         ...(spec.fileName?.trim() ? { fileName: spec.fileName.trim() } : {}),
         ...(spec.schema !== undefined ? { schema: spec.schema } : {}),
+        ...(spec.include4d !== undefined ? { include4d: spec.include4d } : {}),
         ...(spec.recordEvidenceIds !== undefined ? { recordEvidenceIds: spec.recordEvidenceIds } : {}),
         ...(spec.detail !== undefined ? { detail: spec.detail } : {}),
         ...(spec.centerAtOrigin !== undefined ? { centerAtOrigin: spec.centerAtOrigin } : {}),

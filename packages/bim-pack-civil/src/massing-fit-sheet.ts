@@ -1,6 +1,6 @@
 import { asElementId, unitSystemOf, type ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
-import { evaluateMassingFit, type MassingFitInput, type MassingFitResult } from "./massing-fit";
+import { evaluateUncheckedMassingFit, type MassingFitInput, type MassingFitResult, type UncheckedMassingFitInput } from "./massing-fit";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
 import { siteYieldInputFromSheet, siteYieldSheetOptions } from "./site-yield-sheet";
 import { isZoneOfCivilClass } from "./site-zoning";
@@ -34,14 +34,14 @@ export function massingFitSheetOptions(input: MassingFitInput): { readonly subje
 }
 
 /** The fit's input back from a block. A value of the wrong type passes through, so the read refuses it by name. */
-export function massingFitInputFromSheet(subjectId: string, options: Readonly<Record<string, unknown>> = {}): MassingFitInput {
+export function massingFitInputFromSheet(subjectId: string, options: Readonly<Record<string, unknown>> = {}): UncheckedMassingFitInput {
   const parcelId = options.parcelId as string;
   const y = siteYieldInputFromSheet(parcelId, options);
   return {
     parcelId, groupId: subjectId, display: y.display,
     ...(y.buildableZoneId !== undefined ? { buildableZoneId: y.buildableZoneId } : {}),
-    ...(y.controls !== undefined && Object.keys(y.controls).length > 0 ? { controls: y.controls } : {}),
-    ...(options.targetGrossMm2 !== undefined ? { targetGrossMm2: options.targetGrossMm2 as number } : {}),
+    ...(Object.keys(y.controls).length > 0 ? { controls: y.controls } : {}),
+    ...(options.targetGrossMm2 !== undefined ? { targetGrossMm2: options.targetGrossMm2 } : {}),
   };
 }
 
@@ -113,7 +113,7 @@ export const MASSING_FIT_SHEET: CalcSheetTemplateRow = {
     if (!request.subjectId) return { refused: "Pick the group that holds the massing option." };
     if (typeof request.options?.parcelId !== "string") return { refused: "Massing fit: name the parcel (a civil.parcel zone) the option sits on." };
     const options = request.options.display === "model" ? { ...request.options, display: unitSystemOf(model) } : request.options;
-    const fit = evaluateMassingFit(model, massingFitInputFromSheet(request.subjectId, options), { complete: true, holdsAll: () => true });
+    const fit = evaluateUncheckedMassingFit(model, massingFitInputFromSheet(request.subjectId, options), { complete: true, holdsAll: () => true });
     if ("refused" in fit) return { refused: `Massing fit: ${fit.refused}` };
     if (fit.state === "blocked") return { refused: `Massing fit: ${fit.reasons.join(" ")}` };
     return massingFitSheetSpec(model, fit);

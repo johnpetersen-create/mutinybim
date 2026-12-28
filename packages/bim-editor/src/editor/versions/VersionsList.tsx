@@ -23,10 +23,11 @@ export interface VersionsListProps {
   readonly onSaveVersion: (name: string) => Promise<void>
   /** Lane O's slot on each row. */
   readonly renderExtra?: (entry: VersionEntry) => ReactNode
+  readonly rowId?: (key: string) => string
 }
 
 /** Building Model › Manage › Versions: the versions you can start a branch from. */
-export function VersionsList({ state, onRetry, cantEditReason, onNewBranchFrom, onSaveVersion, renderExtra }: VersionsListProps) {
+export function VersionsList({ state, onRetry, cantEditReason, onNewBranchFrom, onSaveVersion, renderExtra, rowId }: VersionsListProps) {
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -116,7 +117,7 @@ export function VersionsList({ state, onRetry, cantEditReason, onNewBranchFrom, 
           ) : null}
           <ItemGroup className="gap-2">
             {state.entries.map((entry) => (
-              <VersionRow key={entry.key} entry={entry} {...(cantEditReason ? { cantStartReason: cantEditReason } : { onNewBranch: onNewBranchFrom })} {...(renderExtra ? { renderExtra } : {})} />
+              <VersionRow key={entry.key} entry={entry} {...(cantEditReason ? { cantStartReason: cantEditReason } : { onNewBranch: onNewBranchFrom })} {...(renderExtra ? { renderExtra } : {})} {...(rowId ? { anchorId: rowId(entry.key) } : {})} />
             ))}
           </ItemGroup>
         </>

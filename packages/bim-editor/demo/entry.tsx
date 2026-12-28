@@ -95,6 +95,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     underlays: config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined,
     linked: config.authority === 'in-process' && config.linkedModels
       ? { ...createDemoLinkedModels(displayName), ifcImport: createDemoProposals({ userId, displayName }) } : undefined,
+    // One named person per browser here, so their private "reviewed up to here" marker can stay in it.
+    ...(external ? {} : { browserReviewProgress: () => window.localStorage }),
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
   })
   let signingOut = false

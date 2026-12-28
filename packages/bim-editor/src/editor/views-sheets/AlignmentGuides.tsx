@@ -3,15 +3,20 @@ import { type AlignmentGrid } from '@permitzip/bim-kernel'
 /** Editor-only overlay. Neither markups nor printable drawing primitives own these lines. */
 export function AlignmentGuides({ grid }: { grid: AlignmentGrid | null }) {
   if (!grid) return null
-  const { columns, rows, columnCenters, rowCenters, headerRows } = grid
+  const { columns, clearColumns, rows, columnCenters, rowCenters, headerRows } = grid
   // One path even on a dense grid. Leave a small break at column boundaries.
   const headers = headerRows.flatMap(y => columns.slice(1).map((x, i) => {
+    const span = clearColumns[i]
+    if (span) return `M${span.left} ${y}H${span.right}`
     const left = columns[i] ?? x
     const inset = Math.min(3, (x - left) * 0.1)
     return `M${left + inset} ${y}H${x - inset}`
   }))
   return (
-    <g data-testid="alignment-guides" aria-hidden="true" className="pointer-events-none text-primary print:hidden" stroke="currentColor" opacity={0.7}>
+    <g data-testid="alignment-guides" aria-hidden="true" className="pointer-events-none text-primary print:hidden" stroke={clearColumns.length ? 'var(--mutiny-viewer-hover, currentColor)' : 'currentColor'} opacity={0.7}>
+      {clearColumns.flatMap(({ left, right }) => [left, right]).map(x => (
+        <line key={'margin' + x} x1={x} x2={x} y1={rows[0]} y2={rows.at(-1)} vectorEffect="non-scaling-stroke" />
+      ))}
       {[...columns, ...columnCenters].map((x, i) => (
         <line key={'x' + i} x1={x} x2={x} y1={rows[0]} y2={rows.at(-1)} vectorEffect="non-scaling-stroke" strokeDasharray={i < columns.length ? '7 4' : '2 4'} />
       ))}

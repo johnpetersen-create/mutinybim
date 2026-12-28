@@ -26,6 +26,7 @@ export default [
     plugins: { "@typescript-eslint": tseslint, "permitzip-mutinybim-data": mutinybimOutsideDataPlugin },
     rules: {
       "permitzip-mutinybim-data/no-unchecked-json": "error",
+      "permitzip-mutinybim-data/no-cast-to-never": "error",
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-non-null-assertion": "error",
       "no-restricted-syntax": [

@@ -167,10 +167,14 @@ CI compares with the base of the PR or merge group. Local checks use the commit
 where your branch left `main`, and print it. They never fetch. If your copy
 of `main` is missing or older than your branch, they stop with the command to run.
 
-`npm run typecheck` checks the packages, web app, thermal worker and model
-server in turn, and stops at the first one with errors. To check one, run
-`npm run typecheck:packages`, `typecheck:web`, `typecheck:thermal-worker` or
-`typecheck:authority`.
+`npm run typecheck` checks the packages, web app, meetings app, thermal worker
+and model server in turn, and stops at the first one with errors. To check one,
+run `npm run typecheck:packages`, `typecheck:web`, `typecheck:meetings`,
+`typecheck:thermal-worker` or `typecheck:authority`.
+
+One test lists the few TypeScript files in Git that are left out, and why. It
+fails if any other isn't in the file list of a tsconfig these commands use. Being
+imported isn't enough. Add a new folder to the `include` list of one of them.
 
 TypeScript 7 (`@typescript/native` in `package.json`) does all the type
 checking. The package named `typescript` is version 6, installed only because
@@ -185,9 +189,11 @@ files in the UI packages and web client.
 
 Narrow nullable values before use. Check replies, files and parsed JSON with a
 schema before treating them as a domain type (see "Data from outside" in
-[AGENTS.md](AGENTS.md)) and avoid double casts through `unknown`. ESLint records existing
-exceptions in `eslint-suppressions.json` by file and rule. The two cast checks
-share one count. New paths start at zero, including renamed files.
+[AGENTS.md](AGENTS.md)). Avoid double casts through `unknown`, and casts to
+`never`, which fits any type. ESLint records existing exceptions in
+`eslint-suppressions.json` by file and rule. The two casts that
+`no-restricted-syntax` refuses share one count. New files start at zero. A file
+that Git sees as renamed keeps its count.
 When you remove a violation, run
 `npx eslint packages services apps --prune-suppressions` and commit the
 decrease. CI rejects increases even if you regenerate the file. Only the pull

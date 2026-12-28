@@ -160,3 +160,61 @@ fly deploy --dockerfile services/thermal-worker/Dockerfile
 
 - This service (`@permitzip/thermal-worker`) is licensed under the **Apache License, Version 2.0** (see [`LICENSE`](./LICENSE)).
 - This worker invokes `"EnergyPlus version 26.1.0" software`, distributed under a BSD-3-Clause license by the Alliance for Sustainable Energy, LLC and the U.S. Department of Energy. Neither the U.S. Department of Energy nor the Alliance for Sustainable Energy endorses or sponsors this service.
+
+## Annual charts on sheets
+
+A chart can opt into EnergyPlus updates through its table source. This example uses
+one zone. Substitute the exact EnergyPlus zone key and the prior monthly values
+for your study. The illustrative seed stays visible as typed data until a full
+annual run has been saved.
+
+```ts
+const periods = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const profile = (mode: string) => ({
+  op: "energy", inputs: [["ZONE_101_OFFICE", "Zone Air System Sensible " + mode + " Energy"]],
+});
+const view = charts.create(ctx, {
+  name: "Monthly sensible energy",
+  data: { source: "table", params: {
+    columns: [{ id: "period", label: "Month" }, { id: "heat", label: "Heating", unit: "kWh" },
+      { id: "cool", label: "Cooling", unit: "kWh" }],
+    rows: periods.map(month => [month, 1, 1]),
+    annualStudy: { version: 1, zones: 1, digits: 1, profiles: [profile("Heating"), profile("Cooling")] },
+  } },
+  layers: [
+    { mark: "bar", fields: { x: "period", y: "heat" }, label: "Heating" },
+    { mark: "bar", fields: { x: "period", y: "cool" }, label: "Cooling" },
+  ],
+});
+```
+
+Run `thermal.runEnergyPlus` with annual weather and writeback enabled. On approval,
+the chart links to `thermal.annual_series`. Later saves replace its analysis record.
+The worker needs Node with `node:sqlite` enabled (22.13+ on Node 22). Deploy the
+worker, script host and chart reader together. Allow time for the simulation and
+SQLite reduction in the HTTP client. The worker returns only the requested points.
+
+Each input is a pair of output key and variable name. An empty key denotes a meter.
+For a calendar year, use two profiles with the same unit and period labels.
+
+| Operation | Source and reported value |
+| --- | --- |
+| energy | Sum hourly joules as monthly kWh |
+| hourlyPeak | Largest combined hourly mean kW each month |
+| duration | Combined hourly means ranked high to low, 41 points from 0 to 8760 hours in 219-hour steps, ordinary years only |
+| coolingPeak | Peak combined timestep cooling rate in MBH, from watts |
+| hoursAbove | Hours with one percentage reading strictly above the specified limit |
+| netDrying | Monthly kg from room humidity ratio followed by pairs of supply mass flow and humidity ratio. Negative means net moisture added. |
+
+The optional energy share scales both series. Cost charts specify two areas with
+direct and ideal energy, their shares of common energy, a monthly fixed fee, rate
+and COP. The fee is split by usage in each scenario. The second series adds ideal
+energy divided by COP. This is an estimate using the supplied tariff assumptions.
+
+Billing charts instead require one billEnergy or billDemand profile for
+Electricity:Facility, 13 bill boundary dates (end exclusive), 12 observed values
+and the exact historical zone names. Use a separate historical run with 15-minute
+timesteps, matching weather dates and month labels based on the end dates.
+Only simulated kWh or peak interval kW change. A sizing day, incomplete timeline,
+missing output, incompatible zone count or mismatched bill period leaves the
+affected chart alone. Check the warnings before publishing.

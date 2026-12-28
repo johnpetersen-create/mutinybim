@@ -163,3 +163,14 @@ describe("the sheet a section's title points back to", () => {
     expect(referencingSheet(model, model.elements["near-0"] as ViewElement)?.sheetNumber).toBe("A-1");
   });
 });
+
+it.each(["section", "elevation"] as const)("keeps a source-only %s mark off other same-floor plans", (viewType) => {
+  const source = { ...plan({}), viewId: "source", name: "Source" };
+  const model = run([LEVEL, plan({}), source, ...[false, true].map((limited) => ({
+    type: "create_view" as const, viewType, viewId: limited ? "limited" : "shared", name: limited ? "Limited" : "Shared",
+    props: { section: { start: at(2, 5), end: at(18, 5), direction: 1 as const, depthMm: 5 * FT,
+      referencingViewId: "source", ...(limited ? { markOnSourceOnly: true } : {}) } },
+  }))]);
+  expect(marks(model)).toEqual(["shared"]);
+  expect(planReferenceViews(model, model.elements["source"] as ViewElement).map(v => v.id).sort()).toEqual(["limited", "shared"]);
+});

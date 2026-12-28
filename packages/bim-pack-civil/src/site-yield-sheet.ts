@@ -3,7 +3,7 @@ import type { CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permi
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
 import { isZoneOfCivilClass } from "./site-zoning";
-import { evaluateSiteYield, type SiteYieldInput, type SiteYieldResult } from "./site-yield";
+import { evaluateUncheckedSiteYield, type SiteYieldInput, type SiteYieldResult, type UncheckedSiteYieldInput } from "./site-yield";
 
 /**
  * The site yield study as a live calculation sheet (`CALC_SHEET_POINT`), so a
@@ -59,9 +59,9 @@ export function siteYieldSheetOptions(input: SiteYieldInput): { readonly subject
  * wrong type is passed on as it is, so the read refuses it by name; an absent
  * one stays absent, so the study reports it missing instead of assuming it.
  */
-export function siteYieldInputFromSheet(subjectId: string, options: Readonly<Record<string, unknown>> = {}): SiteYieldInput {
+export function siteYieldInputFromSheet(subjectId: string, options: Readonly<Record<string, unknown>> = {}): UncheckedSiteYieldInput & { readonly controls: Readonly<Record<string, unknown>> } {
   const has = (key: string) => options[key] !== undefined;
-  const v = (key: string) => options[key] as never;
+  const v = (key: string) => options[key];
   const verified = (key: string) => (has(key) ? { verified: v(key) } : {});
   const controls: Record<string, unknown> = {};
   if (has("maxHeightMm") || has("maxHeightSource")) controls.maxHeightMm = { value: v("maxHeightMm"), source: v("maxHeightSource"), ...verified("maxHeightVerified") };
@@ -84,7 +84,7 @@ export function siteYieldInputFromSheet(subjectId: string, options: Readonly<Rec
     display: v("display"),
     ...(has("buildableZoneId") ? { buildableZoneId: v("buildableZoneId") } : {}),
     ...(has("basis") ? { basis: v("basis") } : {}),
-    controls: controls as SiteYieldInput["controls"],
+    controls,
     floorToFloor,
     ...(has("efficiency") ? { efficiency: v("efficiency") } : {}),
     ...(has("unitSizeMm2") ? { unitSizeMm2: v("unitSizeMm2") } : {}),
@@ -163,7 +163,7 @@ export const SITE_YIELD_SHEET: CalcSheetTemplateRow = {
     if (!request.subjectId) return { refused: "Pick the parcel (a civil.parcel zone) this yield study is for." };
     // Live sheets can follow a unit switch. Preserve explicit display choices on saved blocks.
     const options = request.options?.display === "model" ? { ...request.options, display: unitSystemOf(model) } : request.options;
-    const study = evaluateSiteYield(model, siteYieldInputFromSheet(request.subjectId, options), { complete: true, holdsAll: () => true });
+    const study = evaluateUncheckedSiteYield(model, siteYieldInputFromSheet(request.subjectId, options), { complete: true, holdsAll: () => true });
     if ("refused" in study) return { refused: `Site yield study: ${study.refused}` };
     if (study.state === "blocked") return { refused: `Site yield study: ${study.reasons.join(" ")}` };
     return siteYieldSheetSpec(study);

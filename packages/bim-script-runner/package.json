@@ -35,6 +35,7 @@
   "peerDependencies": {
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-geometry": "*",
+    "@permitzip/bim-ifc": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
     "@permitzip/bim-moves": "*",

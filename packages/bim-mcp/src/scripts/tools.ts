@@ -128,9 +128,10 @@ import {
   sliceBranchContext,
   withBranchRouting,
 } from "../branches";
+import type { Extra } from "../caller";
 import { libraryPartTypesFor } from "./library-parts";
 import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
-import { confirmedExportModel, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
+import { confirmedExportModel, exportProjectIdFor, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { exportScopeIssue } from "./export-files";
 import { acceptingText } from "./apply-args";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
@@ -1144,7 +1145,7 @@ function linkedSliceCoverage(available: readonly LinkedSurfaceSource[] | undefin
 
 /** A missing review store leaves waiting status unknown. The branch list and access checks stay authoritative. */
 async function waitingProposals(helpers: ScriptToolHelpers, extra: unknown, projectId: string, session: AgentSession, branches: readonly BranchRef[]) {
-  const actions = await helpers.branches?.(extra as never, projectId);
+  const actions = await helpers.branches?.(extra as Extra, projectId);
   try {
     return await actions?.proposals?.({ session, branches });
   } catch {
@@ -1339,7 +1340,9 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         ...(pointClouds ? { pointClouds } : {}),
       }), readSurfaces, script);
     return {
-      slice,
+      // The same trusted destination used for file preflight and approved writes. Whole-model reports
+      // need it because an imported product may own another product's project-derived GlobalId.
+      slice: slice.complete ? { ...slice, exportProjectId: exportProjectIdFor(helpers, args, head) } : slice,
       head,
       readSurfaces,
       branch: branchRef?.branchId ?? session.branch?.()?.branchId,
@@ -2122,7 +2125,7 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
   const current = session.branch();
   if (!current || !session.branchesAvailable()) return [];
   try {
-    const [log, list] = await Promise.all([session.request({ type: "history_log", limit: 200, includeBranches: true }), listSessionBranches(session as never)]);
+    const [log, list] = await Promise.all([session.request({ type: "history_log", limit: 200, includeBranches: true }), listSessionBranches(session)]);
     if (log.type !== "history_log_result") return [];
     const ids = new Set((log.branchCommits[current.branchId] ?? []).map((c) => c.mergedFromBranchId).filter((id): id is string => id !== undefined && id !== current.branchId));
     return [...ids].map((id) => list.find((b) => b.branchId === id)?.name ?? id);
@@ -2133,7 +2136,7 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
 
 /** The host's plan for a proposal from the target's branch (nothing saved), or null for a host that plans none. */
 async function planBranchProposal(helpers: ScriptToolHelpers, extra: unknown, projectId: string, target: ModelArgs, pinSessionRevision = true): Promise<BranchProposalPlanResult | null> {
-  const actions = await helpers.branches?.(extra as never, projectId);
+  const actions = await helpers.branches?.(extra as Extra, projectId);
   const plan = actions?.planProposal?.bind(actions);
   if (!plan) return null;
   const planned = await duringBranchChecks(() => helpers.withModel(extra, target, (session) => plan({ session })));
@@ -2827,9 +2830,9 @@ async function applyAnalysisWritebacks(args: {
     }
 
     const chunks: Command[][] = [];
-    // Saved analysis records go in their own batch, last: a model server that doesn't store them yet still takes the loads.
-    const records = commands.filter((c) => c.type === "save_analysis_result");
-    for (const group of [commands.filter((c) => c.type !== "save_analysis_result"), records]) {
+    // Link charts only after their saved records. Older servers can still accept the loads first.
+    const savesResult = (c: Command) => c.type === "save_analysis_result" || (c.type === "set_view_properties" && !!c.props.chart);
+    for (const group of [commands.filter(c => !savesResult(c)), commands.filter(savesResult)]) {
       for (let offset = 0; offset < group.length; offset += MAX_EDIT_BATCH_STEPS) chunks.push(group.slice(offset, offset + MAX_EDIT_BATCH_STEPS) as Command[]);
     }
 
@@ -3851,7 +3854,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             }
           : {};
         const exportTarget = exportRequests.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : undefined;
-        const exportIssue = !readOnly && exportRequests.length ? (helpers.exportDestinationIssue?.(exportTarget ?? args) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exportRequests)) : undefined;
+        const exportIssue = !readOnly && exportRequests.length ? (helpers.exportDestinationIssue?.(exportTarget ?? args) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exportRequests, exportProjectIdFor(helpers, args, "after" in got.change ? got.change.after : run.head))) : undefined;
         const plannedExports = !readOnly && exportRequests.length > 0 && got.output.kind !== "branch_action"
           ? scriptExportManifest(exportTarget ?? args, got.output.kind, run.slice.revision, exportRequests) : undefined;
         // What this server does on apply (the gate the apply asks), beside `approval`, the result's risk tier.
@@ -4624,7 +4627,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               return json({ status: "refused", message: "Could not confirm publication. Read the review again before retrying." });
             }
           }
-          const branchActions = await helpers.branches(extra as never, normArgs.project_id);
+          const branchActions = await helpers.branches(extra as Extra, normArgs.project_id);
           const branchResult = await helpers.withModel(
             extra,
             { project_id: normArgs.project_id, model_id: normArgs.model_id, ...(normArgs.branch !== undefined ? { branch: normArgs.branch } : {}) },
@@ -4961,7 +4964,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             return json({ status: "stale_preview", message: "The exact action inputs no longer match the recorded review. Preview again.", next: RERUN_PREVIEW, nothing_changed: true, ...unattempted });
           }
         }
-        const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(normArgs, run.head.modelId)) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exports)) : undefined;
+        const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(normArgs, run.head.modelId)) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exports, exportProjectIdFor(helpers, normArgs, "after" in got.change ? got.change.after : run.head))) : undefined;
         if (exportIssue) return json({ status: "refused", message: exportIssue, nothing_changed: true, ...unattempted });
         const previewHash = hashApprovalPreview({
           kind: "verified-script-run", scriptId: resolved.script.kept?.id ?? null, sourceHash: resolved.script.seed,
@@ -5130,7 +5133,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           effectiveRebasedFrom = args.base_revision;
 
           if (activeExports.length && "after" in retryGot.change) {
-            const issue = await exportScopeIssue(retryGot.change.after, activeExports);
+            const issue = await exportScopeIssue(retryGot.change.after, activeExports, exportProjectIdFor(helpers, normArgs, retryGot.change.after));
             if (issue) return json({ status: "refused", message: issue, nothing_changed: true });
           }
           const secondAttempt = await attemptEdit(
@@ -5215,7 +5218,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (!got.check.ok) return json({ status: "refused", message: "The parts don't pass the kit's checks.", checks: checkLines(got.check), nothing_changed: true });
         const requestedExports = got.output.exports ?? [];
         const partTarget = requestedExports.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : args;
-        const partScopeIssue = (requestedExports.length ? helpers.exportDestinationIssue?.(partTarget) ?? await exportScopeIssue(run.head, requestedExports) : undefined) ?? partExportScopeError(got.output);
+        const partScopeIssue = (requestedExports.length ? helpers.exportDestinationIssue?.(partTarget) ?? await exportScopeIssue(run.head, requestedExports, exportProjectIdFor(helpers, args, run.head)) : undefined) ?? partExportScopeError(got.output);
         if (partScopeIssue) return json({ status: "refused", message: partScopeIssue, nothing_changed: true });
         if (requestedExports.length > 0 && args.base_revision !== run.slice.revision) {
           return json({ status: "stale_preview", message: "The file destination or model revision differs from the part preview. Preview it again.", next: RERUN_PREVIEW, nothing_changed: true });
@@ -5497,7 +5500,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
   });
   const exports = output.exports ?? [];
   const analyses = output.analyses ?? [];
-  const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(args, verdict.head.modelId)) ?? await exportScopeIssue(verdict.change.after, exports)) : undefined;
+  const exportIssue = exports.length ? (helpers.exportDestinationIssue?.(exportSourceArgs(args, verdict.head.modelId)) ?? await exportScopeIssue(verdict.change.after, exports, exportProjectIdFor(helpers, args, verdict.change.after))) : undefined;
   if (exportIssue) return json({ status: "refused", message: exportIssue, nothing_changed: true });
   const plan = helpers.reviewScriptPlan?.(verdict.head, verdict.change.after, verdict.change.changedIds);
   const declined = await ask({ ...editsProposal(exports.length ? { ...args, model_id: verdict.head.modelId } : onLine(args, verdict.head.modelId), output.label, verdict.change, { baseRevision: activeRevision, previewHash, outputHash: args.output_hash }, exports, plan, undefined, undefined, analyses), tier: "ask_every_time" }, freshness(verdict.head, args));
@@ -5553,7 +5556,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       });
     }
     if (exports.length) {
-      const issue = await exportScopeIssue(retryVerdict.change.after, exports);
+      const issue = await exportScopeIssue(retryVerdict.change.after, exports, exportProjectIdFor(helpers, args, retryVerdict.change.after));
       if (issue) return json({ status: "refused", message: issue, nothing_changed: true });
     }
     activeHead = retryVerdict.head;

@@ -39,7 +39,7 @@ export default defineScript({
     documents.place(ctx, sheet, overall, { x: mm(180), y: mm(290) });
     documents.place(ctx, sheet, viewId, { x: mm(500), y: mm(290) });
     ctx.report("Callout", { sheet, overall, viewId, calloutId });
-    ctx.render({ kind: "sheet", targetId: sheet, maxPx: 1800 });
+    ctx.render({ kind: "sheet", targetId: sheet, label: "Window plan detail", maxPx: 1800 });
     ctx.label("Window plan with a live detail reference");
   },
 });

@@ -50,7 +50,7 @@ export const GATE_DOORS: readonly GateDoor[] = [
   { id: "D-F4", wallHours: null, rating: null, operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, expect: RULE_IDS.hardwareSetMissing, fix: [setValues(["D-F4"], { "openings.hardware_set": "HW-F4" })] },
   { id: "D-F5", wallHours: null, rating: null, operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: S("closer", "positive_latch", "none", "none", "RH"), expect: RULE_IDS.handingMismatch, fix: [saveSet("HW-F5", { ...STD, handed: "LH" }, "HW-F5")] },
   { id: "D-F6", wallHours: null, rating: null, operation: "DOUBLE_DOOR_SINGLE_SWING", handing: null, pair: true, set: STD, expect: RULE_IDS.pairHardwareMissing, fix: [saveSet("HW-F6", { ...STD, pairHardware: "coordinator" }, "HW-F6")] },
-  { id: "D-F7", wallHours: null, rating: "45-minute", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, expect: RULE_IDS.doorRatingUnreadable, fix: [setValues(["D-F7"], { "arch.fire_rating": "45 min" })] },
+  { id: "D-F7", wallHours: null, rating: "45 mn", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, expect: RULE_IDS.doorRatingUnreadable, fix: [setValues(["D-F7"], { "arch.fire_rating": "45 min" })] },
   { id: "D-F8", wallHours: 3, rating: "90 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, expect: RULE_IDS.ratingNotChecked, fix: [setValues(["W-F8"], { "arch.fire_resistance": 2 })] },
 
   // OP-7 exit doors. Side +1 swings INWARD.

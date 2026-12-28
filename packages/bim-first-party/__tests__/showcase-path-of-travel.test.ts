@@ -28,6 +28,7 @@ describe("Showcase A-1099 path of travel", () => {
     const read = planObstaclesInBand(model, "L1", { bottomMm: 50, topMm: 2000 });
     for (const r of study.routes) {
       if (r.status !== "reached") continue;
+      expect(r.targetMovedMm).toBe(0);
       expect(r.minClearanceMm).toBeGreaterThanOrEqual(406.5 - 1e-6);
       for (let k = 0; k + 1 < r.route.length; k++) {
         let d = Infinity;
@@ -59,6 +60,7 @@ describe("Showcase A-1099 path of travel", () => {
     expect(study.unread).toContain("gs-existing-grade");
     const note = showcasePathOfTravel(model).find((c) => c.type === "create_text_note");
     expect(JSON.stringify(note)).toContain("Incomplete check.");
+    expect(JSON.stringify(note)).toContain("Reached door target shift: max 0 mm.");
     expect(JSON.stringify(note)).toContain("gs-existing-grade");
   });
 

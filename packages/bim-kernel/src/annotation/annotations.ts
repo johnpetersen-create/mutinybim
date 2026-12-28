@@ -26,7 +26,7 @@ import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, 
 import { fieldProviderRegistry } from "../fields/providers";
 import { directClassesOf } from "../registry/recognition";
 import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolvableFieldPath } from "../fields/resolver";
-import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
+import { fillTemplate, parseFieldTemplate, type TemplateFieldSpan, type TemplatePart } from "../fields/template";
 import { drawnTarget, landsOnBody } from "./drawn-target";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
@@ -259,6 +259,20 @@ export function tagSpecNeedsMaskLeaderPeers(spec: TagSpec): boolean {
   return spec.mask !== undefined || spec.leaderOverride !== undefined || spec.template === "name_number";
 }
 export const leaderSchema = z.object({ to: vec2, elbow: vec2.optional(), arrow: z.enum(LEADER_ARROWS).optional() }).strict();
+
+/** Fixed angular dimensions have one vertex and two distinct rays. Opposite rays measure 180 degrees. */
+export function angularDimensionProblem(spec: Pick<DimSpec, "direction" | "chain">, points: readonly Vec2[]): string | null {
+  const [vertex, a, b] = points;
+  if (points.length !== 3 || !vertex || !a || !b) return "an angular dimension takes `points: [vertex, onFirstArm, onSecondArm]`.";
+  if (spec.chain !== undefined || spec.direction !== undefined) return "an angular dimension has no `chain` or `direction`.";
+  const first = sub(a, vertex), second = sub(b, vertex);
+  const la = len(first), lb = len(second);
+  if (!(la > 1e-6) || !(lb > 1e-6)) return "each arm point of an angular dimension must be away from the vertex.";
+  const cross = first.x * second.y - first.y * second.x;
+  const dot = first.x * second.x + first.y * second.y;
+  if (Math.abs(cross) <= 1e-9 * la * lb && dot > 0) return "the two arms of an angular dimension point the same way, so there is no angle to show.";
+  return null;
+}
 
 /** How many stored points each dimension kind takes: [min, max]. */
 export function dimensionPointRange(spec: Pick<DimSpec, "kind" | "chain">): [number, number] {
@@ -1507,25 +1521,48 @@ export interface TagRenderOptions extends TagFieldOptions {
 
 /** A style's lines filled in for one element. A line whose every field is empty is left out. */
 export function renderTagStyleLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}): string[] {
+  return styleLines(model, el, lines, opts);
+}
+
+function styleLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}, printed?: string[], firstLineOnly = false): string[] {
   const out: string[] = [];
+  const spans: TemplateFieldSpan[] | undefined = printed ? [] : undefined;
   for (const line of lines) {
-    // The shared template language: {field.path} and [optional groups] that drop when a field inside is empty.
+    if (spans) spans.length = 0;
     const kept = keepFallbackLine(line);
     const parsed = parseFieldTemplate(kept.template);
+    let text: string;
     if (parsed.ok) {
-      const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts));
-      if ((filled.any || kept.keep) && filled.text.trim()) out.push(...filled.text.trim().split("\n"));
-      continue;
+      const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts), spans);
+      if (!filled.any && !kept.keep) continue;
+      text = filled.text;
+    } else {
+      let any = tagTemplateFields(line).length === 0;
+      let delta = 0;
+      text = line.replace(/\{([^{}]{1,60})\}/g, (token: string, raw: string, index: number) => {
+        const path = raw.trim();
+        const v = tagFieldValue(model, el, path, opts);
+        if (v) {
+          any = true;
+          spans?.push({ path, start: index + delta, end: index + delta + v.length });
+        }
+        delta += v.length - token.length;
+        return v;
+      });
+      if (!any) continue;
     }
-    const fields = tagTemplateFields(line);
-    let any = fields.length === 0;
-    const text = line.replace(/\{([^{}]{1,60})\}/g, (_m, raw: string) => {
-      const v = tagFieldValue(model, el, raw.trim(), opts);
-      if (v) any = true;
-      return v;
-    });
-    // A field may wrap its own long text, a slab note say: each line of it is a line of the tag.
-    if (any && text.trim()) out.push(...text.trim().split("\n"));
+    const trimmed = text.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split("\n");
+    out.push(...parts);
+    // Columns keep only the first rendered line. A partial mark does not identify a schedule row.
+    if (printed && spans) {
+      const end = firstLineOnly ? text.length - text.trimStart().length + (parts[0]?.length ?? 0) : text.length;
+      for (const span of spans) {
+        const value = text.slice(span.start, span.end).trim();
+        if (value && value === text.slice(span.start, Math.min(span.end, end)).trim()) printed.push(span.path);
+      }
+    }
   }
   if (out.length > 0 && opts.prefix) out[0] = `${opts.prefix}${out[0]}`;
   if (out.length > 0 && opts.suffix) out[out.length - 1] = `${out[out.length - 1]}${opts.suffix}`;
@@ -1684,6 +1721,10 @@ function appendDetailRefLine(model: Pick<ModelState, "elements">, spec: TagSpec,
 
 /** Side-by-side compartment texts when the tag's style defines `columns`; null otherwise. */
 export function tagColumns(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
+  return renderTagColumns(model, spec);
+}
+
+function renderTagColumns(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec, printed?: string[]): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
@@ -1692,11 +1733,11 @@ export function tagColumns(model: Pick<ModelState, "elements"> & { readonly sett
   for (let i = 0; i < style.columns.length; i++) {
     const col = style.columns[i];
     if (col === undefined) throw new Error(`Column ${i + 1} of this tag style is missing. Edit the style and set it again.`);
-    const lines = renderTagStyleLines(model, el, [col], {
+    const lines = styleLines(model, el, [col], {
       units: style.units,
       ...(i === 0 && style.prefix ? { prefix: style.prefix } : {}),
       ...(i === style.columns.length - 1 && style.suffix ? { suffix: style.suffix } : {}),
-    });
+    }, printed, true);
     const text = lines[0]?.trim() ?? "";
     if (text) rendered.push(text);
   }
@@ -1708,11 +1749,15 @@ export function tagColumns(model: Pick<ModelState, "elements"> & { readonly sett
  * A ceiling's height prints in the model's units (`settings.unitSystem`): feet and inches when it has none.
  */
 export function tagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
+  return renderTagLines(model, spec);
+}
+
+function renderTagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec, printed?: string[]): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
   if (style) {
-    const lines = renderTagStyleLines(model, el, style.lines, { units: style.units, prefix: style.prefix, suffix: style.suffix });
+    const lines = styleLines(model, el, style.lines, { units: style.units, prefix: style.prefix, suffix: style.suffix }, printed);
     if (lines.length > 0) return appendDetailRefLine(model, spec, lines);
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
@@ -1723,8 +1768,16 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     if (text) return appendDetailRefLine(model, spec, [text]);
   }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
-  const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
-  const param = (name: string): string => tagFieldValue(model, el, name);
+  const mark = () => {
+    const text = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
+    if (text) printed?.push("mark");
+    return text;
+  };
+  const param = (name: string) => {
+    const value = tagFieldValue(model, el, name);
+    if (value) printed?.push(name);
+    return value;
+  };
   const typeName = partType?.kind === "part_type" ? partType.definition.typeName : "typeName" in el && typeof el.typeName === "string" ? el.typeName : "";
   const baseLines = ((): string[] => {
     switch (template) {
@@ -1735,43 +1788,50 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark() || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
         if (text) return [text];
         if (el.kind === "run_segment") return [sizeLabel(el.size, unitSystemOf(model))];
-        return [mark || "?"];
+        return [mark() || "?"];
       }
       case "duct_size_insulation":
       case "pipe_size_insulation":
         if (el.kind === "run_segment") return [`${insulatedSizeLabel(el.size, el.insulation)}${verticalRunTagSuffix(model, el)}`];
         if (el.kind === "run_fitting" && el.ports[0]) return [insulatedSizeLabel(el.ports[0].size, el.insulation)];
-        return [mark || "?"];
+        return [mark() || "?"];
       case "air_terminal": {
         const rawFlow = param("cfm") || param("airflow");
         const flow = Number(rawFlow);
         const text = Number.isFinite(flow) && unitSystemOf(model) === "metric" ? quantityText(model, "flow_air", flow, "cfm") : `${rawFlow} CFM`;
-        return [mark || typeName || "?", ...(rawFlow ? [text] : [])];
+        return [mark() || typeName || "?", ...(rawFlow ? [text] : [])];
       }
       case "equipment":
-        return [mark || typeName || "?"];
+        return [mark() || typeName || "?"];
       case "fixture":
-        return [mark || typeName || "?"];
+        return [mark() || typeName || "?"];
       case "mark":
         if (el.kind === "ceiling") return [ceilingHeightText(el, unitSystemOf(model))];
-        return [mark || "?"];
+        return [mark() || "?"];
       case "fields":
         return (spec.fields ?? ["mark"]).map((f) => param(f) || "-");
       case "name_number": {
         const lines = [param("name"), param("number")].filter((l) => l !== "");
-        return lines.length > 0 ? lines : [mark || "?"];
+        return lines.length > 0 ? lines : [mark() || "?"];
       }
       default:
-        return [mark || "?"];
+        return [mark() || "?"];
     }
   })();
   return appendDetailRefLine(model, spec, baseLines);
+}
+
+/** Follow the same columns, style, template and fallback as the tag head. A rating can equal a mark without being one. */
+export function tagPrintsMark(model: ModelState, spec: TagSpec): boolean {
+  const printed: string[] = [];
+  if (!renderTagColumns(model, spec, printed)) renderTagLines(model, spec, printed);
+  return printed.includes("mark");
 }
 
 function autoTemplate(model: Pick<ModelState, "elements">, el: BimElement): TagTemplate {

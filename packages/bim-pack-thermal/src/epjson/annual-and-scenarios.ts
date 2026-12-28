@@ -149,7 +149,7 @@ function finiteNum(v: unknown, fallback = 0): number {
   return fallback;
 }
 
-// The selected facility meters report consumption. Signed net export is a different meter.
+// Monthly site totals and facility meters report consumption. Signed net export is a different meter.
 function isConsumption(value: number): boolean {
   return Number.isFinite(value) && value >= 0;
 }
@@ -460,9 +460,32 @@ function isDesignDayOrSizingTimestamp(raw: string): boolean {
   return false;
 }
 
+// A damaged primary key can still have a measured alternate, including zero.
+function annualCategories(eu: Record<string, unknown>) {
+  function firstReading(...values: unknown[]): number | undefined {
+    for (const value of values) {
+      const reading = finiteNum(value, Number.NaN);
+      if (Number.isFinite(reading)) return reading;
+    }
+    return undefined;
+  }
+  return {
+    heatingKwh: firstReading(eu.heatingKwh, eu.heating),
+    coolingKwh: firstReading(eu.coolingKwh, eu.cooling),
+    lightingKwh: firstReading(eu.lightingKwh, eu.interiorLightingKwh, eu.lighting),
+    equipmentKwh: firstReading(eu.equipmentKwh, eu.interiorEquipmentKwh, eu.equipment),
+    fansKwh: firstReading(eu.fansKwh, eu.fans),
+    pumpsKwh: firstReading(eu.pumpsKwh, eu.pumps),
+    heatRejectionKwh: firstReading(eu.heatRejectionKwh, eu.heatRejection),
+    waterSystemsKwh: firstReading(eu.waterSystemsKwh, eu.waterSystems),
+    otherKwh: firstReading(eu.otherKwh, eu.other),
+  };
+}
+
 // A worker summary may contain only space loads or HVAC sizing. Only the
 // annual fields read by this parser can establish JSON as a report source.
-function hasAnnualReading(summary: Record<string, unknown>): boolean {
+function hasAnnualReading(summary: Record<string, unknown>, categories: ReturnType<typeof annualCategories> | undefined): boolean {
+  if (categories && Object.values(categories).some((value) => value !== undefined)) return true;
   const reported = (raw: unknown) => Number.isFinite(finiteNum(raw, Number.NaN));
   // Site totals use the first defined key, even when its value is null.
   const site = summary.totalSiteKwh !== undefined ? summary.totalSiteKwh
@@ -470,21 +493,15 @@ function hasAnnualReading(summary: Record<string, unknown>): boolean {
     : summary.totalSiteKbtu;
   if (reported(site)) return true;
   // A blank or invalid primary field must not hide a measured alternate.
-  // Only demand and comfort hours require nonnegative readings here.
   if ([
     summary.unmetHeatingHours, summary.timeSetpointNotMetHeatingHours,
     summary.unmetCoolingHours, summary.timeSetpointNotMetCoolingHours,
     summary.peakDemandKw, summary.peakElectricDemandKw,
   ].some((raw) => finiteNum(raw, Number.NaN) >= 0)) return true;
-  if (Array.isArray(summary.monthlyKwh) && summary.monthlyKwh.slice(0, 12).some(reported)) return true;
+  if (Array.isArray(summary.monthlyKwh) && summary.monthlyKwh.slice(0, 12).some((raw) => isConsumption(finiteNum(raw, NaN)))) return true;
   const eu = summary.endUses;
   return isPlainRecord(eu) && [
-    eu.heatingKwh ?? eu.heating, eu.coolingKwh ?? eu.cooling,
-    eu.lightingKwh ?? eu.interiorLightingKwh ?? eu.lighting,
-    eu.equipmentKwh ?? eu.interiorEquipmentKwh ?? eu.equipment,
-    eu.fansKwh ?? eu.fans, eu.pumpsKwh ?? eu.pumps,
-    eu.heatRejectionKwh ?? eu.heatRejection, eu.waterSystemsKwh ?? eu.waterSystems,
-    eu.otherKwh ?? eu.other, eu.electricityTotalKwh ?? eu.electricity,
+    eu.electricityTotalKwh ?? eu.electricity,
     eu.fuelTotalKwh ?? eu.naturalGasKwh ?? eu.fuel,
   ].some(reported);
 }
@@ -566,9 +583,11 @@ export function parseAnnualEnergyResults(
 
   let source: AnnualEnergyReport["source"] = tabularCsv || meterCsv ? "energyplus_csv" : "energyplus_json";
 
+  const eu = isPlainRecord(summaryJson) && isPlainRecord(summaryJson.endUses) ? summaryJson.endUses : undefined;
+  const categories = eu ? annualCategories(eu) : undefined;
   // 1. Parse structured JSON (either direct worker schema or eplustbl.json-like structure)
   if (isPlainRecord(summaryJson)) {
-    if (source === "energyplus_csv" && hasAnnualReading(summaryJson)) source = "energyplus_json";
+    if (source === "energyplus_csv" && hasAnnualReading(summaryJson, categories)) source = "energyplus_json";
     if (summaryJson.totalSiteKwh !== undefined) {
       noteSiteTotal(finiteNum(summaryJson.totalSiteKwh, NaN));
     } else if (summaryJson.totalSiteEnergyGJ !== undefined) {
@@ -584,23 +603,13 @@ export function parseAnnualEnergyResults(
     if (Array.isArray(summaryJson.monthlyKwh)) {
       for (let i = 0; i < Math.min(12, summaryJson.monthlyKwh.length); i += 1) {
         const val = finiteNum(summaryJson.monthlyKwh[i], NaN);
-        if (!Number.isFinite(val)) continue;
+        if (!isConsumption(val)) continue;
         monthly[i] = val;
         summaryMonths.add(i);
       }
     }
 
-    const eu = isPlainRecord(summaryJson.endUses) ? summaryJson.endUses : undefined;
     if (eu) {
-      heatingKwh = finiteNum(eu.heatingKwh ?? eu.heating, 0);
-      coolingKwh = finiteNum(eu.coolingKwh ?? eu.cooling, 0);
-      lightingKwh = finiteNum(eu.lightingKwh ?? eu.interiorLightingKwh ?? eu.lighting, 0);
-      equipmentKwh = finiteNum(eu.equipmentKwh ?? eu.interiorEquipmentKwh ?? eu.equipment, 0);
-      fansKwh = finiteNum(eu.fansKwh ?? eu.fans, 0);
-      pumpsKwh = finiteNum(eu.pumpsKwh ?? eu.pumps, 0);
-      heatRejectionKwh = finiteNum(eu.heatRejectionKwh ?? eu.heatRejection, 0);
-      waterSystemsKwh = finiteNum(eu.waterSystemsKwh ?? eu.waterSystems, 0);
-      otherKwh = finiteNum(eu.otherKwh ?? eu.other, 0);
       const electricity = finiteNum(eu.electricityTotalKwh ?? eu.electricity, NaN);
       if (Number.isFinite(electricity)) electricityTotalKwh = electricity;
       const combinedFuel = eu.fuelTotalKwh ?? eu.fuel;
@@ -838,6 +847,20 @@ export function parseAnnualEnergyResults(
     unmetHeatingHours ??= systemHeatingHours;
     unmetCoolingHours ??= systemCoolingHours;
     peakDemandKw ??= monthlyPeakKw;
+  }
+
+  // The summary and table describe the same year. Keep each reported
+  // summary value (including zero) and use the table for gaps.
+  if (categories) {
+    heatingKwh = categories.heatingKwh ?? heatingKwh;
+    coolingKwh = categories.coolingKwh ?? coolingKwh;
+    lightingKwh = categories.lightingKwh ?? lightingKwh;
+    equipmentKwh = categories.equipmentKwh ?? equipmentKwh;
+    fansKwh = categories.fansKwh ?? fansKwh;
+    pumpsKwh = categories.pumpsKwh ?? pumpsKwh;
+    heatRejectionKwh = categories.heatRejectionKwh ?? heatRejectionKwh;
+    waterSystemsKwh = categories.waterSystemsKwh ?? waterSystemsKwh;
+    otherKwh = categories.otherKwh ?? otherKwh;
   }
 
   // 3. Parse EnergyPlus meter CSV (`eplusmtr.csv`)

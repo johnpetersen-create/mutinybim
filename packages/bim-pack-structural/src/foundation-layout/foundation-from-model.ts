@@ -138,13 +138,13 @@ function partBasis(elements: Elements, id: string): unknown {
  */
 export function foundationBasis(model: Pick<ModelState, "elements">, el: BimElement, version = 2, parts: readonly string[] = []): string {
   const { elements } = model, r = half;
-  if (el.kind === "wall") { const on = valueOf(el, WALL_SUPPORT_KEY), footing = typeof on === "string" ? elements[on] : undefined; return sha384Digest(canonicalBytes({ v: 2, stem: partBasis(elements, el.id), footing: footing ? foundationBasis(model, footing) : null } as never)); }
+  if (el.kind === "wall") { const on = valueOf(el, WALL_SUPPORT_KEY), footing = typeof on === "string" ? elements[on] : undefined; return sha384Digest(canonicalBytes({ v: 2, stem: partBasis(elements, el.id), footing: footing ? foundationBasis(model, footing) : null })); }
   const hosts = [foundationForOf(el), ...idsOf(el, FOUNDATION_ALSO_KEY)].map((id) => {
     const host = id ? elements[id] : undefined;
     const read = !id || !host ? null : host.kind === "wall" ? foundationWallOf(elements, id) : foundationColumnOf(model, id);
     return !read || typeof read === "string" ? null : "start" in read ? [r(read.start.x), r(read.start.y), r(read.end.x), r(read.end.y), r(read.thicknessMm), r(read.baseMm), ...(version > 1 && read.arc ? [r(read.arc.center.x), r(read.arc.center.y), Math.sign(read.arc.sweep)] : [])] : [r(read.at.x), r(read.at.y), r(read.baseMm)];
   });
-  return sha384Digest(canonicalBytes({ v: version, outline: (outlineOf(elements, el) ?? []).map((p) => [r(p.x), r(p.y)]), thickness: r(el.kind === "component" ? drawnFootingThicknessMm(elements, el) : null), top: r(el.kind === "component" ? footingTopMm(elements, el) : null), hosts, ...(version > 1 ? { meets: idsOf(el, FOUNDATION_WITH_KEY).map((id) => { const o = elements[id]; return o ? [(outlineOf(elements, o) ?? []).map((p) => [r(p.x), r(p.y)]), r(footingTopMm(elements, o))] : null; }), parts: parts.map((id) => partBasis(elements, id)) } : {}) } as never));
+  return sha384Digest(canonicalBytes({ v: version, outline: (outlineOf(elements, el) ?? []).map((p) => [r(p.x), r(p.y)]), thickness: r(el.kind === "component" ? drawnFootingThicknessMm(elements, el) : null), top: r(el.kind === "component" ? footingTopMm(elements, el) : null), hosts, ...(version > 1 ? { meets: idsOf(el, FOUNDATION_WITH_KEY).map((id) => { const o = elements[id]; return o ? [(outlineOf(elements, o) ?? []).map((p) => [r(p.x), r(p.y)]), r(footingTopMm(elements, o))] : null; }), parts: parts.map((id) => partBasis(elements, id)) } : {}) }));
 }
 const digestOf = (v: unknown): string => sha384Digest(canonicalBytes(z.json().parse(v))).slice(-32);
 /** A digest of a stated object as its kept text reads, where a value left out isn't there at all. */

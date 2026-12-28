@@ -11,10 +11,11 @@ import { documents } from "./kit-documents";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { lengthOptionIn } from "./length-option";
 import { levelOf } from "./levels";
+import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec } from "./kit-roads";
-import { markSafetyZone, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
+import { markSafetyZone, safetyZoneSeries, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -194,6 +195,9 @@ export interface CivilGroundcoverSpec {
 const SITE_PLACEMENT_KEYS = { level: true, at: true, rotationDeg: true, onSlab: true, mark: true, id: true } as const;
 const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
 const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
+const SWEPT_PATH_OPTIONS = knownOptionKeys<CivilSweptPathSpec>({
+  vehicle: true, featureLineId: true, centerlineFt: true, clearanceBufferFt: true, terrain: true, stepFt: true,
+});
 const SITE_DIAGNOSTICS_OPTIONS = knownOptionKeys<CivilSiteDiagnosticsSpec>({ surfaceId: true, minCoverFt: true, minVerticalClearanceIn: true, minHorizontalClearanceFt: true });
 const SITE_UTILITIES_OPTIONS = knownOptionKeys<CivilSiteUtilitiesSpec>({ surfaceId: true, waterCover: true, sewerCover: true, stormCover: true, dryCover: true, minHorizontalSep: true, minVerticalSep: true });
 const PLANT_SPREAD_OPTIONS = knownOptionKeys<CivilPlantSpreadSpec>({ plantIds: true, parcelIds: true });
@@ -418,11 +422,14 @@ export interface CivilSweptPathTerrain extends CivilSweptPathLimits {
 }
 /** Custom read-time vehicle dimensions in feet, steering angle in degrees.
  * Width and wheelbase: 0.1–100 ft. Overhangs: 0–100 ft. Steer: 3–80° inclusive.
- * Trailer kingpin offset is signed (positive forward), ±100 ft. */
+ * Trailer kingpin offset is signed (positive forward), ±100 ft.
+ * trackWidthFt is the wheel spacing, center to center, from 0.1 ft to the body width.
+ * It defaults to 0.88 of the body width. */
 export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
   readonly id: string;
   readonly name: string;
   readonly widthFt: number;
+  readonly trackWidthFt?: number;
   readonly wheelbaseFt: number;
   readonly frontOverhangFt: number;
   readonly rearOverhangFt: number;
@@ -433,6 +440,7 @@ export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
     readonly frontOverhangFt: number;
     readonly rearOverhangFt: number;
     readonly widthFt: number;
+    readonly trackWidthFt?: number;
   };
 }
 export interface CivilSweptPathSpec {
@@ -872,6 +880,62 @@ const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBound
 /** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
 export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
 
+/** What `civil.utilityGroundProfile` samples: one grading surface above 1 to 16 straight pipes. */
+export interface CivilUtilityGroundProfileSpec {
+  /** The grading surface's id (`gs-…`). No other surface is used, even where this one has a gap. */
+  readonly surface: string;
+  /** Straight pipe run segment ids, 1 to 16, each once. */
+  readonly segments: readonly string[];
+  /** Most distance between stations (50 mm to 100 m). A bare number is mm. Stations fall evenly, both ends included. */
+  readonly spacing: Measure | number;
+  /** A stated vertical uncertainty of the ground, either side. Absent: unknown, not zero, and no cover range is given. */
+  readonly verticalUncertainty?: Measure | number;
+}
+
+/** One sampled station. Elevations are model elevations in mm. */
+export interface CivilGroundProfileStation {
+  /** Start a new ground line here when the interval crosses missing or conflicting terrain. */
+  readonly breakBefore?: true;
+  readonly stationMm: number;
+  readonly pointMm: { readonly x: number; readonly y: number };
+  /** Null where the surface has no face. */
+  readonly groundMm: number | null;
+  readonly crownMm: number;
+  readonly invertMm: number;
+  /** Ground minus crown at this station only, or null without ground. */
+  readonly coverMm: number | null;
+  readonly coverRangeMm: { readonly low: number; readonly high: number } | null;
+}
+
+export type CivilGroundProfileSegment =
+  | {
+      readonly id: string;
+      readonly state: "not_read";
+      readonly reason: "not_found" | "not_a_straight_pipe" | "no_level" | "outer_diameter_unknown" | "half_recorded_inverts" | "no_plan_length";
+      readonly message: string;
+    }
+  | {
+      readonly id: string;
+      readonly state: "read";
+      readonly lengthMm: number;
+      readonly outerDiameterMm: number;
+      readonly diameterBasis: "recorded_outer_diameter" | "pipe_table";
+      readonly invertBasis: "recorded_inverts" | "pipe_geometry";
+      readonly samples: readonly CivilGroundProfileStation[];
+      readonly coverage: { readonly requested: number; readonly known: number; readonly missingStationsMm: readonly number[] };
+    };
+
+const GROUND_PROFILE_OPTIONS = knownOptionKeys<CivilUtilityGroundProfileSpec>({ surface: true, segments: true, spacing: true, verticalUncertainty: true });
+
+export interface CivilUtilityGroundProfile {
+  readonly surfaceId: string;
+  readonly spacingMm: number;
+  readonly verticalUncertaintyMm: number | null;
+  readonly segments: readonly CivilGroundProfileSegment[];
+  /** Sampled stations are not continuous ground and not a minimum-cover decision. */
+  readonly note: string;
+}
+
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
   | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
@@ -1220,7 +1284,15 @@ export const civil = {
   safetyZones(ctx: ScriptContext, spec: SafetyZonesSpec = {}): SafetyZoneSet {
     return safetyZones(ctx, spec);
   },
-  /** Mark zones, spaces or slabs as site safety zones, with an optional time window. A different kind or window already stored is refused unless `replace: true`. */
+  /**
+   * The site safety zones in force period by period, as the 4D schedule plans them: a new period each day a
+   * zone's window opens or closes or a construction stage is planned to start or finish. Each period lists the
+   * stages on site and the zones in force; give a period to `documents.exportModel` as `zones` for its file.
+   */
+  safetyZoneSeries(ctx: ScriptContext, spec: SafetyZoneSeriesSpec = {}): SafetyZoneSeries {
+    return safetyZoneSeries(ctx, spec);
+  },
+  /** Mark zones, spaces or slabs as site safety zones, with an optional time window or a construction stage to follow. A different kind, window or stage already stored is refused unless `replace: true`. */
   markSafetyZone(ctx: ScriptContext, spec: MarkSafetyZoneSpec): readonly string[] {
     return markSafetyZone(ctx, spec);
   },
@@ -1580,6 +1652,22 @@ export const civil = {
     assertKnownOptions(options, SITE_DIAGNOSTICS_OPTIONS, "civil.siteDiagnostics");
     const { surfaceId, minCoverFt, minVerticalClearanceIn, minHorizontalClearanceFt } = options;
     return ctx.read("civil.site_diagnostics", { surfaceId, minCoverFt, minVerticalClearanceIn, minHorizontalClearanceFt });
+  },
+
+  /**
+   * Ground, crown and invert at even stations along chosen straight pipes, from one grading surface
+   * (`civil.utility_ground_profile`). Recorded inverts at both ends win over the pipe's geometry. A pipe with one
+   * recorded invert, an unknown outside diameter or no level is listed as not read, with the reason. Ground is null
+   * where the surface has no face. Feed the stations to `documents.profileView`. Samples are not a minimum-cover check.
+   */
+  utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): CivilUtilityGroundProfile {
+    assertKnownOptions(spec, GROUND_PROFILE_OPTIONS, "civil.utilityGroundProfile");
+    return ctx.read("civil.utility_ground_profile", {
+      surfaceId: spec.surface,
+      segmentIds: [...spec.segments],
+      spacingMm: lengthMm(spec.spacing, "Station spacing"),
+      ...(spec.verticalUncertainty === undefined ? {} : { verticalUncertaintyMm: lengthMm(spec.verticalUncertainty, "Vertical uncertainty") }),
+    });
   },
 
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
@@ -2071,6 +2159,7 @@ export const civil = {
 
   /** Runs kinematic swept-path analysis for a preset or custom vehicle (`civil.swept_path`). */
   sweptPath(ctx: ScriptContext, spec: CivilSweptPathSpec = {}): RunResult {
+    assertKnownOptions(spec, SWEPT_PATH_OPTIONS, "civil.sweptPath");
     return ctx.calc({
       calc: "civil.swept_path",
       inputs: {
@@ -2149,6 +2238,39 @@ export const civil = {
    */
   plant(ctx: ScriptContext, spec: CivilPlantSpec): PlacedPart {
     return placePlant(ctx, "civil.plant", spec);
+  },
+
+  /**
+   * Reads one parcel boundary from a GeoJSON or WKT file in the saved site's projected CRS and places it in the model
+   * through the site frame (base point, true north, linear unit and grid scale). Reports corners, area, perimeter and the
+   * grid and model coordinates; with `compareZoneId`, the farthest gap to a parcel already drawn. Refuses a file in
+   * another CRS (nothing is reprojected), more than one feature, holes, a self-crossing ring and files over 1 MiB or
+   * 1000 corners. With `keepOnLevel` it proposes one `civil.parcel` zone, saved only when the person applies the run;
+   * without it nothing is written. A reference, not a survey. Async: await it.
+   */
+  async reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CivilCadastralParcel> {
+    const fn = "civil.reviewCadastralParcel";
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${fn} needs a parcel options object.`);
+    assertKnownOptions(spec, CADASTRAL_PARCEL_OPTIONS, fn);
+    if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
+      throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
+    }
+    const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const toleranceMm = spec.tolerance !== undefined ? lengthMm(spec.tolerance, `${fn} tolerance`) : undefined;
+    const model = onCompleteWorking(ctx, fn, (m) => m);
+    let review: CivilCadastralParcel;
+    try {
+      review = await reviewParcelFile(model, spec, {
+        ...(toleranceMm !== undefined ? { toleranceMm } : {}),
+        ...(levelId !== undefined ? { levelId } : {}),
+        zoneId: spec.zoneId ?? (levelId !== undefined ? ctx.id("parcel") : ""),
+      });
+    } catch (error) {
+      if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
+      throw error;
+    }
+    if (review.proposedZone) ctx.edit(review.proposedZone);
+    return review;
   },
 
   /**

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  connectorRoleOf, elementsOfKind, isLiveElement, leafSpaceIndex, linksOf, orderedPartSections, partNode, runNeighbours,
+  connectorRoleOf, elementsOfKind, isLiveElement, leafSpaceIndex, runNodeConnected, orderedPartSections, partNode, runNeighbours,
   spaceAreaM2, spaceAt, zoneSpaceIds, zonesServedBy,
+  isPlaced,
   type ElementId, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition, type ServiceLink,
 } from "@permitzip/bim-kernel";
 import { readHvacProductData } from "@permitzip/bim-pack-thermal";
@@ -74,6 +75,8 @@ interface Trace {
   readonly kind: AirStream;
   readonly visited: ReadonlySet<string>;
   readonly terminals: ReadonlyMap<ElementId, PartInstance>;
+  /** Watch for placement on drawings only. These aren't part of the commissioned air path. */
+  readonly placementReads?: readonly ElementId[];
   /** False: something on the way could not be followed, so a total would be wrong. */
   readonly complete: boolean;
 }
@@ -96,17 +99,25 @@ function plenumGrilles(elements: ModelState["elements"], part: PartInstance, rea
   }
   const visited = new Set<string>();
   const terminals = new Map<ElementId, PartInstance>();
+  const placementReads: ElementId[] = [];
   for (const el of elementsOfKind(elements, "part")) {
     const type = isLiveElement(el) ? elements[el.typeId] : undefined;
     if (type?.kind !== "part_type" || type.definition.category !== "air_terminal") continue;
     const necks = type.definition.connectors.filter(c => c.domain === "duct" && c.systemKind === "return_air" && !c.openAsDesigned && !el.links?.[c.id]);
-    const room = necks.length ? spaceAt(elements, el.levelId, el.position) : undefined;
+    if (!necks.length) continue;
+    if (!isPlaced(el)) {
+      // A planned grille can be placed in any served room. Its placeholder
+      // has no location, and placement changes just the grille itself.
+      if (served.size) placementReads.push(el.id);
+      continue;
+    }
+    const room = spaceAt(elements, el.levelId, el.position);
     if (!room || !served.has(room.id)) continue;
     for (const id of [el.id, el.typeId, room.id]) reads.add(id);
     for (const c of necks) visited.add(partNode(el.id, c.id));
     terminals.set(el.id, el);
   }
-  return { kind: "return_air", visited, terminals, complete };
+  return { kind: "return_air", visited, terminals, complete, placementReads };
 }
 
 function traceTerminals(elements: ModelState["elements"], part: PartInstance, def: PartTypeDefinition, kind: AirStream, reads: Set<ElementId>, discharge = false): Trace {
@@ -128,15 +139,7 @@ function traceTerminals(elements: ModelState["elements"], part: PartInstance, de
       complete = false;
       continue;
     }
-    // A port left pointing at a disconnected peer is not a physical path. Inspect only the
-    // current connector on equipment so an unrelated service cannot spoil this balance.
-    for (const [port, link] of linksOf(el)) {
-      if (el.kind === "part" && port !== node.slice(hash + 1)) continue;
-      const peer = elements[link.elementId];
-      if (!peer || !linksOf(peer).some(([id, back]) => id === link.port && back.elementId === el.id && back.port === port)) {
-        complete = false;
-      }
-    }
+    if (!runNodeConnected(elements, node)) complete = false;
     if (el.kind === "run_segment" || el.kind === "run_fitting") {
       reads.add(el.systemId);
       const system = elements[el.systemId];
@@ -173,7 +176,7 @@ function traceTerminals(elements: ModelState["elements"], part: PartInstance, de
       continue;
     }
     const neighbours = runNeighbours(elements, node);
-    if (!neighbours.length || (el.kind === "run_segment" && (!el.links.start || !el.links.end))) complete = false;
+    if (!neighbours.length) complete = false;
     pending.push(...neighbours);
   }
   return { kind, visited, terminals, complete };
@@ -183,7 +186,13 @@ function terminalFlows(elements: ModelState["elements"], trace: Trace) {
   const outlets: Array<{ id: ElementId; levelId: ElementId; mark: string; cfm: number | null; spaceId: ElementId | null }> = [];
   let complete = trace.complete;
   let total = 0;
-  for (const { id, mark, levelId, position } of trace.terminals.values()) {
+  for (const terminal of trace.terminals.values()) {
+    // A service link survives unplacement. Its member has no physical outlet until placed again.
+    if (!isPlaced(terminal)) {
+      complete = false;
+      continue;
+    }
+    const { id, mark, levelId, position } = terminal;
     const result = resolveAirTerminalFlow(elements, id);
     // A room-facing opening is not another duct collar. Count only complete, connected necks of this service.
     const necks = result.connectors.filter(c => c.role === trace.kind && !c.openAsDesigned);
@@ -367,7 +376,7 @@ export function exhaustByRoom(elements: ModelState["elements"]): DrawnExhaust {
     }
   }
   for (const { part, def } of parts) {
-    if (def.category !== "air_terminal" || reached.has(part.id) || !exhausts(def, c => connectorRoleOf(elements, part, c.id) === "load")) continue;
+    if (def.category !== "air_terminal" || !isPlaced(part) || reached.has(part.id) || !exhausts(def, c => connectorRoleOf(elements, part, c.id) === "load")) continue;
     const room = spaceAt(elements, part.levelId, part.position);
     if (room && isLiveElement(room)) roomOf(room.id).uncounted.push(`${part.mark || part.id} isn't connected to an exhaust fan`);
   }

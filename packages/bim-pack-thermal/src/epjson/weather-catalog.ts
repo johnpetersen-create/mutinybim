@@ -269,9 +269,11 @@ function round1(v: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
-function round2(v: number): number {
-  const r = Math.round(v * 100) / 100;
-  return Object.is(r, -0) ? 0 : r;
+// Keep the original starter files byte-for-byte when the old precision is lossless.
+// Custom stations can include quarter-hour offsets and more precise coordinates.
+function locationField(value: number, digits: number): string {
+  const fixed = value.toFixed(digits);
+  return Number(fixed) === value ? fixed : String(value);
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -475,7 +477,7 @@ export function synthesizeClimateZoneEpw(stationOrRef: BuiltInWeatherStation | s
   }
 
   const lines: string[] = [
-    `LOCATION,${station.city},${station.region},${station.country},MutinyBIM_Starter_TMY,${station.wmoStation},${station.latitudeDeg.toFixed(2)},${station.longitudeDeg.toFixed(2)},${station.timeZoneOffsetHours.toFixed(1)},${station.elevationM.toFixed(1)}`,
+    `LOCATION,${station.city},${station.region},${station.country},MutinyBIM_Starter_TMY,${station.wmoStation},${locationField(station.latitudeDeg, 2)},${locationField(station.longitudeDeg, 2)},${locationField(station.timeZoneOffsetHours, 1)},${locationField(station.elevationM, 1)}`,
     "DESIGN CONDITIONS,0",
     "TYPICAL/EXTREME PERIODS,0",
     `GROUND TEMPERATURES,1,0.5,,,,${groundTemps.join(",")}`,
@@ -662,10 +664,10 @@ function normalizeOverrideEntry(ref: string, raw: WeatherAssetData | string): We
       ...(parsed.wmoStation ? { wmoStation: parsed.wmoStation } : {}),
       ...(parsed.valid
         ? {
-            latitudeDeg: round2(parsed.latitudeDeg),
-            longitudeDeg: round2(parsed.longitudeDeg),
-            elevationM: round1(parsed.elevationM),
-            timeZoneOffsetHours: round1(parsed.timeZoneOffsetHours),
+            latitudeDeg: parsed.latitudeDeg,
+            longitudeDeg: parsed.longitudeDeg,
+            elevationM: parsed.elevationM,
+            timeZoneOffsetHours: parsed.timeZoneOffsetHours,
           }
         : {}),
     },

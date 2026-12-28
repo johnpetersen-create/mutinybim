@@ -416,6 +416,37 @@ describe("roofs, order and refusals", () => {
   });
 });
 
+it("measures the layers behind a recess whole, and says which layer the recess is cut into", async () => {
+  const areas = async (angle: number, depthIn: number | null) => {
+    const { model } = await run(script((ctx) => {
+      const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      const material = (id: string) => rendering.defineMaterial(ctx, { id: `project.${id}`, name: id, color: "#888888" });
+      const set = rendering.defineLayerSet(ctx, { id: "project.w", name: "Wall", layers: [
+        { material: material("board"), thickness: inch(1) }, { material: material("core"), thickness: inch(5), function: "structure" },
+      ] });
+      const wall = building.wall(ctx, { id: "wall", level, from: { x: ft(0), y: ft(0) }, to: { x: ft(20 * Math.cos(angle)), y: ft(20 * Math.sin(angle)) }, height: ft(10), thickness: inch(6) });
+      rendering.setFaceMaterials(ctx, wall, { exteriorSide: "right" });
+      rendering.setLayerSet(ctx, wall, set);
+      for (const layer of ["board", "core"]) barriers.piece(ctx, { element: wall, layer: `project.${layer}`, controls: "air", name: layer });
+    }));
+    const wall = Object.values(model.elements).find((el) => el.kind === "wall");
+    if (wall?.kind !== "wall") throw new Error("no wall");
+    // No command cuts a recess yet, so the wall is given one.
+    const cuts = depthIn === null ? [] : [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 500, topMm: 1500, depthMm: depthIn * 25.4 } as const];
+    const solution = barriersOf({ ...model, elements: { ...model.elements, [wall.id]: { ...wall, cuts } } });
+    return Object.fromEntries(solution.pieces.map((s) => [s.label, s.problem ?? Math.round(s.panels.reduce((sum, panel) => sum + panel.areaMm2, 0) / 1000)]));
+  };
+  const face = Math.round((240 * 120 * 25.4 ** 2) / 1000);
+  const cut = expect.stringMatching(/^a recess is cut into that layer/);
+  for (const angle of [0, 0.3, 1.1, 2.7]) {
+    expect(await areas(angle, null)).toEqual({ board: face, core: face });
+    expect(await areas(angle, 3)).toEqual({ board: face, core: cut });
+    // Its back lies right on the board, so the wall beside the recess touches the board there.
+    expect(await areas(angle, 5)).toEqual({ board: face, core: cut });
+    expect(await areas(angle, 5.5)).toEqual({ board: cut, core: cut });
+  }
+});
+
 it("costs nothing in a model with no barrier records", () => {
   expect(barriersOf(EMPTY)).toBe(barriersOf({ ...EMPTY, elements: {} }));
 });

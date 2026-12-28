@@ -140,6 +140,14 @@ describe("applyConsequences", () => {
     expect(lines.join("\n")).not.toContain("{");
   });
 
+  it("reads a recess cut into a wall as a change of its shape, not of a property", async () => {
+    const before = await twoWalls();
+    const [first] = walls(before);
+    const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+    const after: ModelState = { ...before, elements: { ...before.elements, [first!.id]: { ...first!, cuts } } };
+    expect(applyConsequences({ before, after, operations: [] }).groups.map((g) => g.family)).toEqual(["geometry"]);
+  });
+
   it("counts only the net change: a delete staged on an element the run created reads as a staged delete, not a deleted element", async () => {
     const before = empty();
     const after = await twoWalls();
@@ -261,6 +269,19 @@ describe("visible consequences", () => {
       if (status === "accepted") expect(consequenceLines(c).join(" ")).toContain("accepted");
     }
   });
+});
+
+it("leaves an import's check value out of a sample, unless it is all that changed", () => {
+  const wall = (level: string, ifcSetsOf: string) => ({ id: "w", version: 1, kind: "wall", partition: { level }, provenance: { source: "file", ifcSetsOf } }) as unknown as BimElement;
+  const read = (after: BimElement) => {
+    const c = applyConsequences({ before: { settings: DEFAULT_SETTINGS, elements: { w: wall("Level 1", "aaaa") } }, after: { settings: DEFAULT_SETTINGS, elements: { w: after } }, operations: ["update_level"] });
+    expect(c.changed).toBe(1);
+    return consequenceLines(c).join("\n");
+  };
+  const renamed = read(wall("Ground floor", "bbbb"));
+  expect(renamed).toContain("partition.level");
+  expect(renamed).not.toMatch(/ifcSetsOf|more/);
+  expect(read(wall("Level 1", "bbbb"))).toContain("provenance.ifcSetsOf");
 });
 
 describe("readable samples", () => {

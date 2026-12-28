@@ -114,7 +114,7 @@ import { isAnnotationShape, styledItemPlan, type StyledItemPlan } from "./graphi
 import type { SheetRevision } from "../documents";
 import type { RunFitting, RunPoint } from "../routing/types";
 import { paddedLabelBox, PageExtent, resolvePartPlan } from "./part-outline";
-import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
+import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRiseDropSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type RiseDropSymbolOptions, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
 import { boxAround, boxCorners, halfInModel, pageAxes, pageBoxInWindow, pageCornersInModel, pageIsSquare, UNTURNED, type PageAxes } from "./page-axes";
 import { partClearances } from "../spatial";
 import { clearanceLabel, type PlacedClearance } from "../part-model/clearance";
@@ -122,6 +122,8 @@ import { partGeometryEpoch } from "../part-model/mesh-provider";
 import { marksSupports } from "../parts";
 import { textUnderColour } from "./text-over-colour";
 import { flexPlanPoints, flexPoints } from "../routing/flex";
+import { isPlumbRiserSegment } from "../routing/geometry";
+import { collectRiserSpine } from "../routing/run-direction";
 import { INSULATION_DASH, insulationSectionCuts } from "./insulation";
 import { draftingItemShown, insulationHiddenInView } from "../view-categories";
 export { draftingItemShown } from "../view-categories";
@@ -879,6 +881,8 @@ type PlanLine = (a: Vec2, b: Vec2, pen: Pen, dash?: number[], color?: string) =>
 
 /** A model element's linework, held until hidden lines are resolved. */
 interface PendingLine {
+  /** A rise symbol belongs to the fitting but prints at the top of its vertical leg. */
+  readonly riseNear?: number;
   readonly a: Vec2;
   readonly b: Vec2;
   readonly pen: Pen;
@@ -1048,13 +1052,18 @@ function generatedTagsShown(view: Pick<ViewElement, "props">): boolean {
   return categoryLook(view, "tags").visible && categoryLook(view, draftingCategoryId("tags")).visible;
 }
 
+/** Whether a plan prints each door's and window's own mark where no placed tag labels it (the `opening_tags` switch under the Tags switches). */
+export function openingMarksShown(view: Pick<ViewElement, "props">): boolean {
+  return generatedTagsShown(view) && categoryLook(view, "opening_tags").visible;
+}
+
 /**
  * Whether a plan prints the labels it makes itself, the same for the printed and the live plan: not with the view's tags
  * off, and not on an element this view already tags (a tag on another view says nothing here).
  */
 export function planGeneratedLabels(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, taggedHere: ReadonlySet<string>) {
   const tagsShown = generatedTagsShown(view);
-  const openingTagsShown = tagsShown && categoryLook(view, "opening_tags").visible;
+  const openingTagsShown = openingMarksShown(view);
   return {
     /** A label among an element's plan graphics. */
     label: (el: BimElement, look?: Pick<CategoryLook, "halftone">): boolean => {
@@ -1206,13 +1215,30 @@ function drawPlan(
   const runsLabeled = runLabelsShown(view);
   const marksShown = partMarksShown(view);
   const spacesLabeled = spaceLabelsShown(view);
-  const openingTagsShown = tagsShown && categoryLook(view, "opening_tags").visible;
+  const openingTagsShown = openingMarksShown(view);
   // An element tagged in this view shows its tag, not the plan's own size label as well.
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
   // Auto-tag asks how the plan prints once these carry tags: their own labels give way.
   if (assumeTagged) for (const id of assumeTagged) taggedHere.add(id);
   const generated = planGeneratedLabels(model, view, taggedHere);
   const pending: PendingLine[] = [];
+  const rises: Array<(index: FaceIndex, top: ReadonlyMap<string, number>) => void> = [];
+  // A top tap can start with a smaller neck. Its transition and the vertical
+  // piece above it are the same rise, but a horizontal turn or branch is not.
+  const riseTops = new Map<string, number>();
+  const riseTop = (id: string, top: ReadonlyMap<string, number>) => {
+    const known = riseTops.get(id);
+    if (known !== undefined) return known;
+    const leg = model.elements[id];
+    if (leg?.kind !== "run_segment" || !leg.links.start || !leg.links.end || !isPlumbRiserSegment(leg)) return top.get(id);
+    const { segments, inline } = collectRiserSpine(model.elements, leg);
+    let nearest = -Infinity;
+    for (const piece of segments.keys()) nearest = Math.max(nearest, top.get(piece) ?? -Infinity);
+    for (const fitting of inline) nearest = Math.max(nearest, top.get(fitting) ?? -Infinity);
+    if (nearest === -Infinity) return undefined;
+    for (const piece of segments.keys()) riseTops.set(piece, nearest);
+    return nearest;
+  };
   const pendingInline: { at: Vec2; text: string; size: number; tone: Tone; paperDeg: number; owner: string }[] = [];
   const labels = planRunLabels(p, takenPartBoxes);
   const pendingRunLabels: { at: Vec2; text: string; size: number; anchor: "start" | "middle" | "end"; tone: Tone; style?: TextDrawStyle; owner: string }[] = [];
@@ -1434,6 +1460,33 @@ function drawPlan(
     };
     // Looking up, the runs below the ceiling print screened.
     const line = lineToned(ceiling && el.kind === "run_segment" ? "halftone" : tone);
+    const riseSymbol = (el.kind === "run_fitting" || el.kind === "run_segment") && !ceiling && hidesEdges(display.style) ? (symbol: RiseDropSymbolOptions, legId?: string) => {
+      // Print Proof omits strokes, but an exposed round rim is a circle.
+      if (p.noHiddenLines && symbol.shape !== "round") return;
+      rises.push((index, top) => {
+        const legTop = legId ? riseTop(legId, top) : undefined;
+        const riseNear = Math.max(top.get(el.id) ?? legTop ?? Infinity, legTop ?? -Infinity);
+        // Keep a vector rim unless a nearer face may clip it. In that case send
+        // the rim through the same hidden-line splitter as the interior strokes.
+        const { center: c, radius: r } = symbol;
+        let clipped = false;
+        if (symbol.shape === "round") {
+          index.over({ minU: c.x - r, minV: c.y - r, maxU: c.x + r, maxV: c.y + r }, riseNear, face => {
+            clipped = (top.get(face.owner) ?? -Infinity) > riseNear;
+            return clipped;
+          });
+        }
+        if (clipped && p.noHiddenLines) return;
+        drawing(p, { elementId: el.id });
+        drawRiseDropSymbol({
+          ...symbol,
+          circle: clipped ? undefined : (at, radius, pen) => circleIn(p, at, radius, projectionPen(pen), tone, elementDash),
+          line: (a, b, pen) => {
+            if (!p.noHiddenLines) pending.push({ a, b, pen: projectionPen(pen), tone, dash: elementDash, owner: el.id, category, riseNear });
+          },
+        });
+      });
+    } : undefined;
     const elGraphicsCtx = look.detailLevel ? { ...graphicsCtx, detail: look.detailLevel } : graphicsCtx;
     if (!isUnderlayBelow && !aboveCut?.(el) && generated.key(el, look)) {
       const key = planKeyOf(el, elGraphicsCtx);
@@ -1657,6 +1710,7 @@ function drawPlan(
           singleLinePen: el.domain === "duct" ? "wide" : "medium",
           clipBounds: { min: p.min, max: p.max },
           fittingIsSingleLine,
+          riseSymbol,
           circle: (c, r, pen) => circleIn(p, c, r, projectionPen(pen), tone),
           ...(displayOffset ? { displayOffset } : {}),
           ...(endOffs?.start ? { startDisplayOffset: endOffs.start } : {}),
@@ -1681,6 +1735,7 @@ function drawPlan(
           detail: effectiveDetail,
           singleLineBelowMm: look.singleLineBelowMm,
           singleLinePen: el.domain === "duct" ? "wide" : "medium",
+          riseSymbol,
           circle: (c, r, pen) => circleIn(p, c, r, projectionPen(pen), tone),
           ...(displayOffset ? { displayOffset } : {}),
           showInsulation: !runInsulationHidden(view),
@@ -1778,7 +1833,7 @@ function drawPlan(
       }
     }
   }
-  if (!fillsFaces(style) && pending.length === 0 && pendingInline.length === 0 && maskedRunOwners.size === 0) {
+  if (!fillsFaces(style) && pending.length === 0 && pendingInline.length === 0 && rises.length === 0 && maskedRunOwners.size === 0) {
     const idx = flushParts();
     emitRunLabels();
     drawPlanForegroundUnderlays();
@@ -1860,6 +1915,8 @@ function drawPlan(
       if (mark?.kind === "text") p.prims[i] = markBesideMasks(mark, masks);
     }
   }
+  // Run masks must be painted before the rim and interior of a rise.
+  for (const rise of rises) rise(index, top);
   // Exact local 3D depth along curved/sloped flex runs so a drop collar below an overhead main never pokes above that main.
   const flexNearAt = (el: Extract<BimElement, { kind: "run_segment" }>, u: number, v: number): number => {
     const pts = flexPoints(el);
@@ -1901,7 +1958,7 @@ function drawPlan(
     }
     const ownerEl = model.elements[l.owner];
     const fallbackNear = ownerEl?.kind === "opening" ? floor + ownerEl.height : Infinity;
-    const near = top.get(l.owner) ?? fallbackNear;
+    const near = l.riseNear ?? top.get(l.owner) ?? fallbackNear;
     const isFlexRun = ownerEl?.kind === "run_segment" && Boolean(ownerEl.flex);
     const near0 = isFlexRun ? flexNearAt(ownerEl, l.a.x, l.a.y) : near;
     const near1 = isFlexRun ? flexNearAt(ownerEl, l.b.x, l.b.y) : near;
@@ -3222,7 +3279,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
     const gs = styleOf?.(s.owner)?.style;
     if (gs?.fill !== undefined) {
       const resolved = styleOf?.(s.owner);
-      if (resolved) styledCuts.push(styledCutOf(s.owner, resolved, display.pen(s.category, "cut", stylePenOf(gs.cutPen) ?? "heavy", s.owner), tone, x.cuts, x.cutFills, x.cutOutlines));
+      if (resolved) styledCuts.push(styledCutOf(s.owner, resolved, display.pen(s.category, "cut", stylePenOf(gs.cutPen) ?? "heavy", s.owner), tone, x));
       continue;
     }
     if (s.role === "architecture") {
@@ -3231,9 +3288,10 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
       for (const poly of x.cuts) {
         const ring = hull2(poly.map((q) => ({ x: q.u, y: q.v })));
         if (ring.length < 3) continue;
-        polygonIn(p, ring, cutPen, tone);
+        if (!x.cutEdges) polygonIn(p, ring, cutPen, tone);
         archCutFills.push({ owner: s.owner, poly: ring, tone, materials });
       }
+      for (const { a, b } of x.cutEdges ?? []) lineIn(p, { x: a.u, y: a.v }, { x: b.u, y: b.v }, cutPen, tone);
       for (const poly of x.cutFills) {
         const ring = hull2(poly.map((q) => ({ x: q.u, y: q.v })));
         if (ring.length >= 3) archCutFills.push({ owner: s.owner, poly: ring, tone, materials });
@@ -3264,7 +3322,7 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
     drawing(p, { elementId: c.owner });
     const resolved = styleOf?.(c.owner);
     if (resolved?.style.fill !== undefined) {
-      styledCuts.push(styledCutOf(c.owner, resolved, display.pen("structure", "cut", stylePenOf(resolved.style.cutPen) ?? "heavy", c.owner), c.tone, [c.poly.map((q) => ({ u: q.x, v: q.y, near: 0 }))], [], []));
+      styledCuts.push(styledCutOf(c.owner, resolved, display.pen("structure", "cut", stylePenOf(resolved.style.cutPen) ?? "heavy", c.owner), c.tone, { cuts: [c.poly.map((q) => ({ u: q.x, v: q.y, near: 0 }))], cutFills: [], cutOutlines: [] }));
       continue;
     }
     polygonIn(p, c.poly, stylePenOf(resolved?.style.cutPen) ? display.pen("structure", "cut", stylePenOf(resolved?.style.cutPen) ?? "heavy", c.owner) : display.pen("structure", "cut", "heavy"), c.tone);
@@ -3343,16 +3401,25 @@ interface StyledCut {
   readonly tone: Tone;
   /** Convex pieces filled, in the view's drawing frame. */
   readonly pieces: readonly (readonly Vec2[])[];
-  /** Cut polygons whose edges are the element's outline. */
-  readonly rings: readonly (readonly Vec2[])[];
+  /** The element's outline where it is cut as polygons. */
+  readonly edges: readonly (readonly [Vec2, Vec2])[];
   /** True outlines of a mesh cut. */
   readonly loops: readonly (readonly Vec2[])[];
 }
 
 type CutPoint = { readonly u: number; readonly v: number };
+type CutLines = {
+  readonly cuts: readonly (readonly CutPoint[])[];
+  /** The outline of `cuts`, where they are pieces that meet inside the element. */
+  readonly cutEdges?: readonly { readonly a: CutPoint; readonly b: CutPoint }[];
+  readonly cutFills: readonly (readonly CutPoint[])[];
+  readonly cutOutlines: readonly (readonly CutPoint[])[];
+};
 
-function styledCutOf(owner: string, resolved: ResolvedGraphicStyle, pen: Pen, tone: Tone, cuts: readonly (readonly CutPoint[])[], cutFills: readonly (readonly CutPoint[])[], cutOutlines: readonly (readonly CutPoint[])[]): StyledCut {
-  const hull = (poly: readonly CutPoint[]) => hull2(poly.map((q) => ({ x: q.u, y: q.v })));
+function styledCutOf(owner: string, resolved: ResolvedGraphicStyle, pen: Pen, tone: Tone, cut: CutLines): StyledCut {
+  const { cuts, cutEdges, cutFills, cutOutlines } = cut;
+  const at = (q: CutPoint): Vec2 => ({ x: q.u, y: q.v });
+  const hull = (poly: readonly CutPoint[]) => hull2(poly.map(at));
   const rings = cuts.map(hull).filter((r) => r.length >= 3);
   const pieces = [...rings, ...cutFills.map(hull).filter((r) => r.length >= 3)];
   const st = resolved.style;
@@ -3366,8 +3433,8 @@ function styledCutOf(owner: string, resolved: ResolvedGraphicStyle, pen: Pen, to
     pen,
     tone,
     pieces,
-    rings,
-    loops: cutOutlines.map((l) => l.map((q) => ({ x: q.u, y: q.v }))),
+    edges: cutEdges ? cutEdges.map(({ a, b }) => [at(a), at(b)] as const) : rings.flatMap((ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length] as Vec2] as const)),
+    loops: cutOutlines.map((l) => l.map(at)),
   };
 }
 
@@ -3387,18 +3454,14 @@ function styledOutlineSegments(cuts: readonly StyledCut[]) {
   const q = (v: number) => Math.round(v / EDGE_EPS_MM);
   const seen = new Set<string>();
   for (const c of cuts) {
-    for (const ring of c.rings) {
-      for (let i = 0; i < ring.length; i++) {
-        const a = ring[i] as Vec2;
-        const b = ring[(i + 1) % ring.length] as Vec2;
-        if (length(sub(b, a)) < EDGE_EPS_MM) continue;
-        const ka = `${q(a.x)},${q(a.y)}`;
-        const kb = `${q(b.x)},${q(b.y)}`;
-        const key = `${ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`}|${c.pen}|${c.tone}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ owner: c.owner, a, b, pen: c.pen, tone: c.tone });
-      }
+    for (const [a, b] of c.edges) {
+      if (length(sub(b, a)) < EDGE_EPS_MM) continue;
+      const ka = `${q(a.x)},${q(a.y)}`;
+      const kb = `${q(b.x)},${q(b.y)}`;
+      const key = `${ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`}|${c.pen}|${c.tone}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ owner: c.owner, a, b, pen: c.pen, tone: c.tone });
     }
   }
   return out;

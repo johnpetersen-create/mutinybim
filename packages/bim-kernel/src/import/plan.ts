@@ -33,7 +33,7 @@ import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
-import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { objectCheckProbes, openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import { pipeMaterialGroupId, pipeMaterialSelection, pipeMaterialToken, pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
@@ -874,12 +874,15 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     }
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
-      recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
+      recordImportObjectEvidence(convertedRows, product, {
+        outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120),
+        ...(source.duplicateSourceIds?.includes(product.sourceId) ? { ambiguousSource: true as const } : {}),
+      });
       if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {
         const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id))
           : choice.rule.id === "kernel.opening" && own.kind === "opening" ? openingFieldProbes(product)
           : [];
-        if (probes.length > 0) fieldProbes.set(own.id, probes);
+        fieldProbes.set(own.id, [...probes, ...objectCheckProbes(product, own.kind, opts.referenceId, source.id)]);
       }
     }
     if (!own) linkedEvidence(product, "its conversion did not create an editable element");

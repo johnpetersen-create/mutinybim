@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { currencyMinorDigits, isCurrencyCode, money, type MoneyAmount } from "@permitzip/bim-units";
+import { currencyMinorDigits, decimalRatio, roundMinorRatio, isCurrencyCode, money, type MoneyAmount } from "@permitzip/bim-units";
 import { z } from "zod";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
 
@@ -24,27 +24,12 @@ export type CurrencyEvidenceRequest = z.input<typeof request>;
 
 type Rounding = z.output<typeof rounding>;
 
-function scaledRate(value: string) {
-  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value);
-  const whole = match?.[1];
-  if (!match || whole === undefined) throw new Error("FX exchange rate must be a positive finite number.");
-  const fraction = match[2] ?? "";
-  const places = fraction.length - Number(match[3] ?? 0);
-  const coefficient = BigInt(whole + fraction);
-  return places >= 0 ? { numerator: coefficient, denominator: 10n ** BigInt(places) }
-    : { numerator: coefficient * 10n ** BigInt(-places), denominator: 1n };
-}
-
 /** Exchange a quoted major-unit amount once at the target currency's final precision. */
-function convertExactCurrency(original: MoneyAmount, to: string, method: Rounding, fraction: ReturnType<typeof scaledRate>): MoneyAmount {
+function convertExactCurrency(original: MoneyAmount, to: string, method: Rounding, fraction: ReturnType<typeof decimalRatio>): MoneyAmount {
   const absolute = BigInt(Math.abs(original.minor));
   const numerator = absolute * fraction.numerator * 10n ** BigInt(currencyMinorDigits(to));
   const denominator = fraction.denominator * 10n ** BigInt(currencyMinorDigits(original.currency));
-  const quotient = numerator / denominator;
-  const doubledRemainder = (numerator % denominator) * 2n;
-  const tiesUp = method === "half-away-from-zero" || quotient % 2n === 1n;
-  const up = doubledRemainder > denominator || doubledRemainder === denominator && tiesUp;
-  const signed = (quotient + (up ? 1n : 0n)) * (original.minor < 0 ? -1n : 1n);
+  const signed = roundMinorRatio(numerator, denominator, method) * (original.minor < 0 ? -1n : 1n);
   if (signed > BigInt(Number.MAX_SAFE_INTEGER) || signed < BigInt(Number.MIN_SAFE_INTEGER)) {
     throw new Error("The converted amount is larger than the exact minor-unit range.");
   }
@@ -60,7 +45,7 @@ export function prepareCurrencyEvidence(input: unknown) {
   const { scenario, asOf, basis: approved, rate, rounding: method } = request.parse(input);
   if (rate.from !== approved.currency || rate.from === rate.to) throw new Error("Supply a directional rate from the approved currency to a different target currency.");
   if (rate.effectiveDate > asOf || rate.publishedOn > asOf) throw new Error("This rate was not available for the requested as-of date. Supply a dated rate that was available.");
-  const ratio = scaledRate(rate.targetPerSource);
+  const ratio = decimalRatio(rate.targetPerSource);
   const seen = new Set<string>();
   const lines = approved.lines.map((line) => {
     if (seen.has(line.id)) throw new Error(`The approved amount ${line.id} was entered twice.`);
@@ -75,7 +60,7 @@ export function prepareCurrencyEvidence(input: unknown) {
 /** Keep the original API while using the decimal representation of its numeric quote. */
 export function convertPinnedMajorQuote(original: MoneyAmount, target: string, rate: number): MoneyAmount {
   if (!Number.isFinite(rate) || rate <= 0) throw new Error("FX exchange rate must be a positive finite number.");
-  return convertExactCurrency(original, target, "half-away-from-zero", scaledRate(String(rate)));
+  return convertExactCurrency(original, target, "half-away-from-zero", decimalRatio(String(rate)));
 }
 
 export type CurrencyEvidenceReceipt = ReturnType<typeof prepareCurrencyEvidence>;

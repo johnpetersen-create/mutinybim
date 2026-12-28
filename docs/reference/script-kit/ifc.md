@@ -6,6 +6,7 @@ Data an imported IFC object kept when it became a native element: every property
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), and the writer's `warnings` and `notes` unchanged.
 - [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
 - [`ifc.keptValue`](#ifckeptvalue): One property or quantity an imported element kept from its IFC file, by set and name (`ifc.keptValue(ctx, id, "Pset_WallCommon", "FireRating")`), as `ifc.keptSets` reads it: `{ kind: "single", value, measure, unit? }`, a list's `values`, a range's `lower`/`upper`/`setPoint`, a choice's `values` and `enumeration`, a table's `defining`/`defined`, a group's `properties`, or a quantity's `value` and `unit`.
@@ -15,7 +16,73 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.fittingInsulation`](#ifcfittinginsulation): How an IFC export writes each fitting's insulation: `shell` is `radius_elbow` (a smooth radius duct elbow's one continuous tube) or `conical_tap` (a conical tap on a flat face of a bare rectangular trunk, the cone and its collar offset square to their own surfaces between the tap's own trim planes); null when the file keeps the covering's thickness and material with no shape, and `reason` then says why in the words the export's warning for that fitting ends with ("the trunk wrap is exported without a cutout for this tap", "the layer would fold over the inside of this bend", …).
 - [`ifc.flex`](#ifcflex): A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open).
 - [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
+- [`ifc.importChecks`](#ifcimportchecks): Whether an element brought in from an IFC file kept what the file says of it.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
+
+## ifc.exportReport
+
+What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), and the writer's `warnings` and `notes` unchanged. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Showcase sheet G-932 shows the coverage table.
+
+```ts
+exportReport(ctx: ScriptContext): IfcExportReportRead
+```
+
+Topics: ifc, export, export report, coverage, property set, quantity set, base quantities, qto, pset, IfcWall, IfcBuildingElementProxy, proxy, byEntity, skipped, warnings, schema, IFC4X3_ADD2, G-932
+
+Search phrases: what will the IFC export write, check the IFC export before exporting, which walls have no quantity set in IFC, IFC export coverage by class, will my walls export as IfcWall or proxies, IFC export report in a script, count IFC entities before export, base quantities missing from the IFC export
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Read what an IFC export of the model would write, before any file exists.
+ *
+ * `ifc.exportReport` runs the same IFC writer as
+ * `documents.exportModel(ctx, { format: "ifc" })` on the model as this
+ * script has it, drops the file and keeps the writer's report: the schema,
+ * the counts, the file's entities by name, what it leaves out and why, and
+ * coverage by IFC class (how many elements of each class carry a property set
+ * and a quantity set of their own).
+ *
+ * The script prints the coverage as a table per IFC class, and names the
+ * walls, slabs, beams, columns and footings that would leave with no quantity
+ * set. On Showcase, sheet G-932 shows the same coverage for ten classes. Run
+ * it: `npm run example -- ifc-export-report --showcase`. Writes no file and
+ * makes no edit.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const TAKEOFF_CLASSES = ["IfcWall", "IfcSlab", "IfcBeam", "IfcColumn", "IfcFooting"];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // It walks the whole model like an export, so read it once and keep it.
+    const r = ifc.exportReport(ctx);
+    ctx.report("IFC export", {
+      schema: r.schema, summary: r.summary, elements: r.counts.elements ?? 0,
+      propertySets: r.counts.propertySets ?? 0, quantitySets: r.counts.quantitySets ?? 0, warnings: r.warnings.length,
+    });
+    const classes = Object.entries(r.coverage);
+    if (classes.length === 0) {
+      ctx.report("Coverage by IFC class", "Nothing to write yet: draw a wall or a slab, or run with --showcase.");
+      return;
+    }
+    ctx.report("Coverage by IFC class", classes.map(([ifcClass, c]) => ({ ifcClass, ...c })));
+    const short = TAKEOFF_CLASSES.flatMap((name) => {
+      const c = r.coverage[name];
+      return c && c.withQuantitySet < c.elements ? [`${name}: ${c.elements - c.withQuantitySet} of ${c.elements} with no quantity set`] : [];
+    });
+    ctx.report("Building elements with no quantity set", short.length > 0 ? short : "none");
+    ctx.report("Left out of the file", r.skipped.slice(0, 5).map((s) => `${s.count} ${s.label}: ${s.reason}`));
+  },
+});
+```
+
+</details>
 
 ## ifc.importChoices
 
@@ -77,7 +144,7 @@ export default defineScript({
 
 ## ifc.keptSets
 
-Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own. An element drawn in this model has none. `quantitiesCurrent` is false once the element was edited after import, or had a door or window added to it or taken out: an IFC export then leaves out its kept quantity sets and the lengths, areas and volumes in its kept property sets (they described the shape it had), and keeps writing the rest. The model's own fields still win in an export. Read-only.
+Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own. An element drawn in this model has none. `quantitiesCurrent` is false once the element was edited after import, or had a door or window added to it or taken out: an IFC export then leaves out its kept quantity sets and the lengths, areas and volumes in its kept property sets (they described the shape it had), and keeps writing the rest. Renaming its level (`update_level`, `sync_levels`), or changing its group, its construction stage or the phases it is created and demolished in, is no edit of it; moving it to another level is. The model's own fields still win in an export. Read-only.
 
 ```ts
 keptSets(ctx: ScriptContext, elementId: string): IfcKeptSetsRead
@@ -103,8 +170,9 @@ Search phrases: what did the IFC file say about this wall, read the imported pro
  * `ifc.keptSets` lists them; `ifc.keptValue` reads one by set and name.
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
- * and the sizes in its property sets too. On an empty model
- * the wall isn't there, so the script reports that and stops. Makes no edits.
+ * and the sizes in its property sets too. Renaming its level, or
+ * changing its group, phase or construction stage, is no edit of it.
+ * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 
@@ -162,8 +230,9 @@ Search phrases: fire rating from the IFC file, one imported IFC property, import
  * `ifc.keptSets` lists them; `ifc.keptValue` reads one by set and name.
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
- * and the sizes in its property sets too. On an empty model
- * the wall isn't there, so the script reports that and stops. Makes no edits.
+ * and the sizes in its property sets too. Renaming its level, or
+ * changing its group, phase or construction stage, is no edit of it.
+ * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 
@@ -539,6 +608,87 @@ export default defineScript({
       });
       ctx.report(label, { ...run, standing: review.standing });
     }
+  },
+});
+```
+
+</details>
+
+## ifc.importChecks
+
+Whether an element brought in from an IFC file kept what the file says of it. Pass what the file states (`{ entity, storeyId, systemId, slabBottomMm, slabThicknessMm }`; leave out anything it doesn't say unambiguously). Returns `{ elementId, ifcGlobalId, checks }`, each check `{ field, label, status, file, landed, sourceField }` with status `preserved`, `changed`, `unread` or `not_carried`. Class is checked against the landed class's registered IFC entity; storey only against a level made from that storey (a level matched by name or height carries none); system for a pipe or duct run or fitting; bottom and thickness for a flat slab. Compares one record, not a whole file. Read the level (`levels: true`) and a run's system.
+
+```ts
+importChecks(ctx: ScriptContext, elementId: string, file: IfcImportFileReads): IfcImportChecksRead
+```
+
+Topics: ifc, import, import report, receipt, fidelity, class, storey, system, slab, IfcBuildingStorey, IfcDistributionSystem, round trip
+
+Search phrases: did the import keep the IFC class, check the storey of an imported object, is the imported duct still in its system, import report object checks, slab bottom after IFC import
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-checks --showcase
+ *
+ * Checks whether objects brought in from an IFC file kept what the file
+ * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
+ * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ *
+ * `ifc.importChecks(ctx, id, file)` compares what you say the file states
+ * (its IFC entity, the storey of one explicit containment, the one system
+ * it is assigned to directly, a flat slab's bottom and thickness in mm)
+ * with the landed record. Each check comes back `preserved`, `changed`,
+ * `unread` (you left it out: the file doesn't say it unambiguously) or
+ * `not_carried` (a level matched to the storey only by name and height
+ * carries no storey). It compares one record; it doesn't check a whole
+ * file. On an empty model the objects aren't there, so the script reports
+ * that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
+const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+// What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
+const FILE = [
+  { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
+  { id: "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2", file: { entity: "IfcWallStandardCase" } },
+  { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
+  { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
+  { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
+      "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
+      "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+    ],
+    levels: true,
+  },
+  parameters: {},
+  run(ctx) {
+    const present = FILE.filter(({ id }) => ctx.model.find(id));
+    if (present.length === 0) {
+      ctx.report("No imported objects", "This model has no G-934 import check objects. Run with --showcase.");
+      return;
+    }
+    if (present.length !== FILE.length) {
+      ctx.report("Missing G-934 objects", FILE.filter(({ id }) => !ctx.model.find(id)).map(({ id }) => id));
+    }
+    const results = present.map(({ id, file }) => ifc.importChecks(ctx, id, file));
+    ctx.report("Object checks", results.map((r) => ({
+      element: r.elementId,
+      checks: r.checks.map((c) => `${c.field}: ${c.status}`),
+    })));
+    ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
+      .filter((c) => c.status === "changed" || c.status === "not_carried")
+      .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
   },
 });
 ```

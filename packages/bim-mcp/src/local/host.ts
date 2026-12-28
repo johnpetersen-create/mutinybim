@@ -9,7 +9,7 @@ import { demoPointCloudLinks, localPointClouds, type LocalPointCloudLink } from 
 import { MemoryScriptLibrary } from "./library";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, type EnergyPlusAnalysisHandlerConfig } from "../scripts/analysis-runner";
 import { MemoryScriptPreviewStore } from "../scripts/previews";
-import { localScriptFileExporter } from "./export-files";
+import { localExportProjectId, localScriptFileExporter } from "./export-files";
 import type { PresentationRenderer } from "../render/job";
 import { renderViewsApart } from "../render/views";
 import type { LocalModelServer } from "./model-server";
@@ -138,6 +138,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
       ...(context?.signal ? { signal: context.signal } : {}),
     }),
     exportFiles: localScriptFileExporter(options.exportsDir, undefined, options.renderer),
+    exportProjectId: localExportProjectId,
     runAnalyses:
       options.runAnalyses ??
       createDefaultThermalAnalysisRunner({

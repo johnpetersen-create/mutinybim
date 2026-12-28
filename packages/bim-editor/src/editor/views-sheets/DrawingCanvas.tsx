@@ -93,6 +93,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
 import { DrawingTools } from '../layout/Workspace'
 import { ToolHintBar } from '../ToolHintBar'
 import { CLOSES_AT_ONCE } from '../menu-close'
+import { onShortcutReset } from '../input/shortcut-chords'
+import { keyOwnedByPicker } from '../input/key-owned-by-picker'
+import { useDrawingShortcuts, type Aliases } from '../drawing-shortcuts'
 import { CreateSimilarChord } from '../create-similar'
 import { ScheduleColumnGrips } from './ScheduleColumnGrips'
 import {
@@ -219,6 +222,8 @@ interface Props {
   readonly propertiesShortcut?: string | null
   /** The drawing tool, when the ribbon owns it (its Annotate tab); the canvas then draws no tool buttons of its own. */
   readonly tool?: DrawingTool
+  readonly drawingAliases?: Aliases
+  readonly onTagAll?: () => void
   readonly onToolChange?: (tool: DrawingTool) => void
   /** Which drawing tools apply here (a sheet, a detail view, a view opened on a sheet), as they change. */
   readonly onToolsAvailable?: (tools: readonly DrawingTool[]) => void
@@ -272,16 +277,6 @@ interface Props {
   readonly suppressHint?: boolean
   /** Active trade-agnostic scalar heatmap overlay (space density, pressurization, velocity, critical path, or illuminance) projected onto 2D plan views. */
   readonly scalarHeatmap?: ScalarHeatmapOverlay | null
-}
-
-/** Pickers, menus and dialogs: their own keys (Enter picks an option, a letter jumps to one). */
-const PICKER_SELECTOR = '[role=combobox], [role=listbox], [role=option], [role=menu], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=dialog], [role=alertdialog], [aria-haspopup]:not([aria-haspopup=false])'
-
-/** A key aimed at a focused picker or overlay outside the drawing, which typed length entry must not take. */
-function keyOwnedByPicker(target: EventTarget | null, paper: Element | null): boolean {
-  if (!(target instanceof Element)) return false
-  const owner = target.closest(PICKER_SELECTOR)
-  return owner !== null && !(paper !== null && owner.contains(paper))
 }
 
 type ModelNudgeKey = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown'
@@ -379,7 +374,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onSheetKey, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onSheetKey, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -1119,6 +1114,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
     }
   }, [tool, plineSketch])
   const similarChord = useRef(new CreateSimilarChord())
+  useEffect(() => onShortcutReset(() => similarChord.current.reset()), [])
 
   const cancelBoundary = useCallback(() => {
     const kind = boundary?.kind
@@ -1213,6 +1209,21 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
     [plineSketch, toStored, items, model, send],
   )
 
+  // Let in-progress edits and typed dimensions finish before switching tools.
+  const busyDrawing = drag || noteEdit || tracing || placing || plineSketch || boundary || scheduleCellEdit ||
+    draft.pending || draftInput.preview.typedLength || tool === 'markup'
+  useDrawingShortcuts(canEdit && !busyDrawing && drawingAliases ? ownerId : null, drawingAliases, action => {
+    if (action === 'tagAll') {
+      if (!onTagAll) return false
+      setTool('select')
+      onTagAll()
+    } else {
+      if (!tools.some(t => t.tool === action)) return false
+      setTool(action)
+    }
+    return true
+  }, overlayRef)
+
   const targetViewId = target.kind === 'detail' ? target.viewId : null
 
   useEffect(() => {
@@ -1239,6 +1250,7 @@ export function DrawingCanvas({ target, model, shapes, modelCoverage = 'visible-
         }
         return
       }
+      if (e.key.length === 1 && keyOwnedByPicker(e.target, paperRef.current)) return
       // The Draw space and Place layers own Enter, Backspace and Esc while they are on.
       if (tracing || (placing && modelView)) return
       if (keyTakenByModelTool(e)) return

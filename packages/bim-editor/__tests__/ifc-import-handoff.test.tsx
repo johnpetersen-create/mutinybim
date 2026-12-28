@@ -81,3 +81,18 @@ it.each(['light', 'dark'] as const)('shows bounded outcomes and the exact local 
   })
   expect(JSON.parse(contents)).toEqual(ifcHandoffReceipt(report, 'proposal-9'))
 })
+
+it('counts object differences once and leaves the storey ID and object names out of the handoff', () => {
+  const sourceId = '0cHeCkStOrEyL1dQX3x8v1'
+  const row = { outcome: 'converted', sourceId: 'wall-guid', entity: 'IfcWall', name: 'West privacy screen', elementId: 'wall-id', classLabel: 'Walls' }
+  const storey = { field: 'storey', label: 'Building storey', sourceField: 'IFC containment', outcome: 'not-carried',
+    sourceValue: { kind: 'global-id', value: sourceId }, branchValue: null }
+  const changed = { field: 'class', label: 'IFC class', sourceField: 'Written entity', outcome: 'changed',
+    sourceValue: { kind: 'ifc-entity', value: 'IfcWallStandardCase' }, branchValue: { kind: 'ifc-entity', value: 'IfcWall' } }
+  for (const objectChecks of [[storey], [changed], [storey, changed]]) {
+    const detailed = importReportSchema.parse({ ...report, objectEvidence: { rows: [{ ...row, objectChecks }], total: 1 } })
+    const receipt = ifcHandoffReceipt(detailed, 'proposal-9')
+    expect(receipt?.counts).toMatchObject({ native: 0, native_with_differences: 1 })
+    expect(JSON.stringify(receipt)).not.toMatch(/privacy screen|0cHeCk|wall-guid|IFC containment/)
+  }
+})

@@ -2,6 +2,7 @@
 import {
   ANALYSIS_RESULT_LIMITS,
   analysisInputDigest,
+  type analysisResultOf,
   asElementId,
   isLiveElement,
   type AnalysisWatch,
@@ -40,6 +41,17 @@ export function thermalResultWatch(model: Pick<ModelState, "elements">, watched:
     kinds.add(kind);
   }
   return { watchedIds: named().sort(), watchedKinds: [...kinds].sort() };
+}
+
+/** Annual linked charts use the same input watches as a thermal writeback.
+ * A generic analysis result sharing their name is not an EnergyPlus run. */
+export function annualSimulation(
+  record: ReturnType<typeof analysisResultOf>, subjectId: string, analysis: string, count: number,
+): record is NonNullable<typeof record> {
+  return !!record && record.subjectId === subjectId && record.analysis === analysis &&
+    record.source === "simulation" && record.engine === "EnergyPlus" && !!record.engineVersion.trim() &&
+    !!record.inputDigest && READ_WHOLE.every(k => record.watchedKinds.includes(k)) &&
+    record.values.length === count && record.values.every(v => v.mode === "annual" && Number.isFinite(v.value));
 }
 
 function notesOf(model: ModelState, unit: UnitAirStatesResult, run: readonly string[]): readonly string[] {

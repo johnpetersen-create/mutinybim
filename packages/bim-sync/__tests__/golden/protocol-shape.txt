@@ -87,6 +87,7 @@ packsOutsidePins = packs:outside_pins
 packsPins = packs:pins
 pagedBoot = boot:paged
 partitionClassDisciplines = partition:class_disciplines
+partsBeamFollowXY = parts:beam_follow_xy
 partsBehaviors = parts:behaviors_1
 partsClassSolids = parts:class_solids
 partsConnectorDispositions = parts:connector_dispositions
@@ -121,6 +122,7 @@ partsWallFaceHost = parts:wall_face_host
 pipesAddonProducts = pipes:addon_products
 pipesOpenSpecs = pipes:open_specs
 placementAnchors = placement:anchors
+profileBandElevation = views:profile-band-elevation
 projectParameters = organization:project_parameters
 projectPublication = organization:project_publication
 questionsAnswers = questions:answers
@@ -294,6 +296,7 @@ organization:project_publication
 organization:setup
 packs:pins
 partition:class_disciplines
+parts:beam_follow_xy
 parts:behaviors_1
 parts:connector_dispositions
 parts:connector_end_types
@@ -389,6 +392,7 @@ views:linked_hidden_elements
 views:marker_level
 views:placements
 views:profile
+views:profile-band-elevation
 views:range_and_browser
 views:site_imagery
 views:surface_colors
@@ -488,6 +492,7 @@ organization:project_publication
 organization:setup
 packs:pins
 partition:class_disciplines
+parts:beam_follow_xy
 parts:behaviors_1
 parts:connector_dispositions
 parts:connector_end_types
@@ -583,6 +588,7 @@ views:linked_hidden_elements
 views:marker_level
 views:placements
 views:profile
+views:profile-band-elevation
 views:range_and_browser
 views:site_imagery
 views:surface_colors

@@ -9,6 +9,8 @@ import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { kitExampleSource } from "../src/example-source";
 import { DEFAULT_SETTINGS, PART_HOSTING_MODES, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
+// Hosts load the IFC writer onto the kernel's export point; ifc.exportReport's example reads it.
+import "@permitzip/bim-ifc";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { typeCheck } from "./support/type-check";
 
@@ -84,6 +86,21 @@ describe("kit reference declarations and examples", () => {
         const visual: string | undefined = hangers[0]?.partVisualId;
       `],
       ["/ex/structural-visual-assets.ts", kitExampleSource("structural-visual-assets")],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
+  it("declares source-only marks for both vertical view kinds", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/marks.ts", `
+        import type { ScriptContext, VerticalViewSpec } from "@permitzip/bim-script";
+        import { documents } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext, cut: VerticalViewSpec;
+        const spec: VerticalViewSpec = { ...cut, referencingView: "A105", markOnSourceOnly: true };
+        documents.sectionView(ctx, spec);
+        documents.elevationView(ctx, spec);
+      `],
     ]);
     expect(typeCheck(files)).toEqual([]);
   }, 120_000);

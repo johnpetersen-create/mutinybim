@@ -313,6 +313,29 @@ describe("Psychrometric processes: mixAir, sensibleProcess, coilProcess, ervProc
     expect(cooled.totalWatts).toBeCloseTo(cooled.sensibleWatts + cooled.latentWatts, 6);
   });
 
+  it.each([10, 0, -5])("recovers a saturated %i °C outlet from the sensible part of a cooling coil load", (dryBulbC) => {
+    const entering = psychrometricState({ dryBulbC: 26, relativeHumidity: 0.6, elevationM: 1200 });
+    const leaving = psychrometricState({ dryBulbC, relativeHumidity: 1, elevationM: 1200 });
+    const airflowM3PerS = 0.75;
+    const coil = coilProcess(entering, leaving, airflowM3PerS);
+    const result = sensibleProcess(entering, { sensibleWatts: coil.sensibleWatts, airflowM3PerS });
+    expect(result.leaving.dryBulbC).toBeCloseTo(dryBulbC, 7);
+    expect(result.sensibleWatts).toBeCloseTo(coil.sensibleWatts, 5);
+    expect(result.latentWatts).toBeCloseTo(coil.latentWatts, 5);
+    expect(result.condensateKgPerS).toBeCloseTo(coil.condensateKgPerS, 9);
+  });
+
+  it("keeps dry cooling at constant humidity and refuses cooling below the temperature range", () => {
+    const entering = psychrometricState({ dryBulbC: 26, relativeHumidity: 0.6 });
+    const airflowM3PerS = entering.specificVolumeM3PerKg; // 1 kg dry air per second
+    const dry = sensibleProcess(entering, { sensibleWatts: -4000, airflowM3PerS });
+    expect(dry.condensed).toBe(false);
+    expect(dry.leaving.humidityRatioKgPerKg).toBe(entering.humidityRatioKgPerKg);
+    expect(dry.sensibleWatts).toBeCloseTo(-4000, 6);
+    // At −100 °C almost all moisture has dropped out. The sensible limit is about 126.8 kW.
+    expect(() => sensibleProcess(entering, { sensibleWatts: -128000, airflowM3PerS })).toThrow(RangeError);
+  });
+
   it("Station 9 ERV (-33 °C OA / 21 °C EA, 85% sensible effectiveness, 60 L/s)", () => {
     const outdoor = psychrometricState({ dryBulbC: -33, relativeHumidity: 0.8 });
     const exhaust = psychrometricState({ dryBulbC: 21, relativeHumidity: 0.4 });

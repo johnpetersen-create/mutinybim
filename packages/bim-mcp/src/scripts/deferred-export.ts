@@ -2,7 +2,7 @@
 import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, metricSetDigest, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { RENDER_QUALITY_TIER, flythroughFrameCount, type PresentationRenderJob, type ScriptExportRequest } from "@permitzip/bim-script";
 import type { ModelAccess, ModelArgs, PinnedSheetAccess, ScriptExportedFile, ScriptToolHost } from "../host";
-import { exportScriptRequests } from "./export-files";
+import { defaultExportProjectId, exportScriptRequests } from "./export-files";
 
 type ExportTarget = { readonly project_id: string; readonly model_id?: string };
 type ExportBasis = Pick<ModelState, "revision" | "modelId">;
@@ -24,6 +24,7 @@ export function scriptExportManifest(
       scope: r.scope,
       file_name: r.fileName ?? null,
       options: {
+        ...(r.include4d === undefined ? {} : { include4d: r.include4d }),
         ...(r.detail === undefined ? {} : { detail: r.detail }),
         ...(r.centerAtOrigin === undefined ? {} : { center_at_origin: r.centerAtOrigin }),
         ...(r.unit === undefined ? {} : { unit: r.unit }),
@@ -75,7 +76,7 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "sheets" ? `sheets in order: ${r.scope.sheetIds.join(", ")}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.zip && "ZIP with embedded pictures and PDF pages, including content outside visual crops", r.version, r.mode, r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"), r.points && `${r.points.length} points`, r.columns?.replace("_", ", "), r.zones && `${r.zones.length} zones`,
+    const settings = [r.include4d && "construction schedule with planned dates and element assignments", r.zip && "ZIP with embedded pictures and PDF pages, including content outside visual crops", r.version, r.mode, r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"), r.points && `${r.points.length} points`, r.columns?.replace("_", ", "), r.zones && `${r.zones.length} zones`,
       r.target === "bcf" && (r.questions ? `questions ${r.questions.slice(0, 8).join(", ")}${r.questions.length > 8 ? ` and ${r.questions.length - 8} more` : ""}` : "every question"),
       r.metrics && `metric set ${r.metrics.id}, ${r.metrics.metrics.length} metrics`].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
@@ -145,6 +146,27 @@ export async function confirmedExportModel(
   });
 }
 
+/**
+ * The project ID these files will be written under: the host exporter's (`exportProjectId`), else the default
+ * exporter's. The scope check before approval needs it, since generated IFC GlobalIds depend on it (#2786).
+ */
+export function exportProjectIdFor(helpers: Pick<ScriptToolHost, "exportFiles" | "exportProjectId">, args: ExportTarget & { readonly branch?: string }, model: ModelState): string {
+  if (!helpers.exportFiles || !helpers.exportProjectId) return defaultExportProjectId(model);
+  let target: ExportTarget = args;
+  try {
+    target = exportTargetOf(args, model);
+  } catch {
+    // The export itself refuses a source that isn't the selected model; the check goes on with the arguments as given.
+  }
+  return helpers.exportProjectId(target, model);
+}
+
+/** The destination a host's exporter is given: the exact model the files come from, a branch copy rather than its base. */
+function exportTargetOf(args: ExportTarget & { readonly branch?: string }, model: ModelState): ExportTarget {
+  const source = exportSourceArgs(args, model.modelId);
+  return { project_id: args.project_id, ...(source.model_id ? { model_id: source.model_id } : {}) };
+}
+
 export async function writeScriptExports(
   helpers: ScriptToolHost,
   extra: unknown,
@@ -157,8 +179,7 @@ export async function writeScriptExports(
   // Approval commits the export independently of the caller's connection.
   const signal = approvedWrite ? undefined : callerSignal;
   // Name the exact model the files come from: a branch copy, not the base id the caller passed.
-  const source = exportSourceArgs(args, model.modelId);
-  const target: ExportTarget = { project_id: args.project_id, ...(source.model_id ? { model_id: source.model_id } : {}) };
+  const target = exportTargetOf(args, model);
   const issue = helpers.exportDestinationIssue?.(target);
   if (issue) throw new Error(issue);
   return helpers.exportFiles

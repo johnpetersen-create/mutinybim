@@ -2,7 +2,8 @@
  * A live quantity change table on a sheet (#2274, Showcase G-935).
  *
  * Reads the quantity change the named elements make to the model as it stands
- * (cost.quantityChange): the model without them against the model with them.
+ * (cost.quantityChange): the model without them against the model with them,
+ * and counts those elements per kind.
  * Then it puts the same table on a new sheet as a live block
  * (cost.quantityChangeBlock with documents.placeCalcBlock). The block keeps
  * only the two issue names and the element ids; each time the sheet draws or
@@ -35,6 +36,7 @@ export default defineScript({
       elements: change.present,
       notInModel: change.missing,
       lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
+      addedByKind: change.elements.byKind.map((row) => `${row.added} ${row.kind}`),
       digest: change.digest,
     });
     if (change.present.length === 0) {

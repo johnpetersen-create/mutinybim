@@ -1,7 +1,8 @@
 import { modelSpaceLocator, serviceLabel, withModelSpaceParts, type BimElement, type ElementId, type SpaceLocator } from "@permitzip/bim-kernel";
 import { qty, to, type Quantity } from "@permitzip/bim-units";
 import { lookupTable } from "@permitzip/bim-kernel/policy";
-import { KITCHEN_HEAT_TABLE_SLOT, kitchenHeatOfPart, kitchenHeatOfSpace, kitchenHeatRows, kitchenHeatTableScope, type KitchenHeatSources } from "../heat-gain/kitchen";
+import { hoodLabel, HOODED_WORDS, UNHOODED_WORDS } from "../heat-gain/hood-labels";
+import { KITCHEN_HEAT_TABLE_SLOT, kitchenHeatOfPart, kitchenHeatOfSpace, kitchenHeatRowFor, kitchenHeatRows, kitchenHeatTableScope, type KitchenHeatSources } from "../heat-gain/kitchen";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -68,25 +69,30 @@ export function spaceHeatGainNeed(elements: Elements, spaceId: ElementId, source
   };
 }
 
-const HOODED_WORDS: ReadonlySet<string> = new Set(["hooded", "under hood", "under a hood"]);
-const UNHOODED_WORDS: ReadonlySet<string> = new Set(["unhooded", "not hooded", "no hood"]);
-
 /**
  * A pasted equipment row's Heat gain cell, before it is a part: the row's first
  * phrase ("Fryer, gas, hooded" → Fryer) must be an appliance the table names, and
  * a hood phrase picks the row when the table splits by hood. No match: null.
  */
 export function draftHeatGainCell(description: string, sources: KitchenHeatSources): { readonly text: string; readonly title: string } | null {
-  const phrases = description.split(",").map((p) => p.trim().toLowerCase()).filter((p) => p.length > 0);
-  const name = phrases[0];
+  const [first, ...qualifiers] = description.split(",").filter((p) => p.trim().length > 0);
+  const name = first?.trim().toLowerCase();
   if (name === undefined) return null;
   const table = lookupTable(KITCHEN_HEAT_TABLE_SLOT, sources.stage, sources);
   if (!table) return null;
-  const rows = kitchenHeatRows(table).filter((r) => r.appliance.toLowerCase() === name);
-  if (rows.length === 0) return null;
-  const hooded = phrases.some((p) => HOODED_WORDS.has(p)) ? true : phrases.some((p) => UNHOODED_WORDS.has(p)) ? false : null;
-  const row = rows.find((r) => r.hooded === hooded) ?? rows.find((r) => r.hooded === null);
-  if (!row) return { text: "Say hooded or not hooded", title: `'${table.name}' has a ${rows[0]?.appliance ?? name} row for each: add "hooded" or "not hooded" to the description` };
+  const rows = kitchenHeatRows(table);
+  const appliance = rows.find((r) => r.appliance.toLowerCase() === name)?.appliance;
+  if (!appliance) return null;
+  const phrases = qualifiers.map(hoodLabel);
+  const yes = phrases.some((p) => HOODED_WORDS.has(p));
+  const no = phrases.some((p) => UNHOODED_WORDS.has(p));
+  if (yes && no) return { text: "Say hooded or not hooded", title: `Remove the conflicting hood description for ${appliance} before selecting a row in '${table.name}'.` };
+  const hooded = yes || no ? yes : null;
+  const row = kitchenHeatRowFor(rows, { appliance, hooded });
+  if (!row) {
+    if (hooded === null) return { text: "Say hooded or not hooded", title: `Specify whether ${appliance} is under a hood to select a row in '${table.name}'.` };
+    return { text: "No row in the table", title: `Add a row for ${appliance}, ${hooded ? "hooded" : "not hooded"}, to '${table.name}'.` };
+  }
   const total = qty("thermal_power", row.sensibleBtuh + row.latentBtuh, "Btu/h");
   return { text: `${btuh(total)} Btu/h`, title: `${kitchenHeatTableScope(table, sources) === "project" ? "Project" : "Firm"} table '${table.name}': ${row.sensibleBtuh.toLocaleString("en-US")} sensible, ${row.latentBtuh.toLocaleString("en-US")} latent` };
 }

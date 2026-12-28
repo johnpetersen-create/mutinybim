@@ -131,6 +131,20 @@ describe("building.stemWall", () => {
     expect(status.message).toMatch(/no longer in the model/);
   });
 
+  it("refuses a copy that would keep a fixed footing link on another level", async () => {
+    const m = await withFooting();
+    await script(m, (ctx) => void building.structuralWall(ctx, { id: "w1", level: "L1", from: { x: ft(2), y: ft(0) }, to: { x: ft(12), y: ft(0) }, thickness: inch(8), height: ft(4), kind: "stem" }));
+    await script(m, (ctx) => void building.setWallSupport(ctx, { wall: "w1-1", footing: "cf1", associative: false }));
+    expect(wallOf(m, "w1-1").placement.baseSurface).toBeUndefined();
+    const copy = (ctx: ScriptContext) => void building.copyToLevels(ctx, { ids: ["w1-1"], levels: [{ level: "L2", idMap: { "w1-1": "w2-1" } }] });
+    expect(await refusal(m, copy)).toMatch(/Supporting footing.*cf1/);
+    expect(wallOf(m, "w1-1").values?.["struct.wall_support_id"]).toBe("cf1");
+    expect(m.head.elements["w2-1"]).toBeUndefined();
+    await script(m, (ctx) => void building.setWallSupport(ctx, { wall: "w1-1", footing: null }));
+    await script(m, copy);
+    expect(wallOf(m, "w2-1").values?.["struct.wall_support_id"]).toBeUndefined();
+  });
+
   it("stands a wall on a footing afterward, and frees it without moving it", async () => {
     const m = await withFooting();
     await script(m, (ctx) => void building.structuralWall(ctx, { id: "w1", level: "L1", from: { x: ft(2), y: ft(0) }, to: { x: ft(12), y: ft(0) }, thickness: inch(8), height: ft(4), kind: "stem" }));

@@ -14,7 +14,7 @@ import { serve } from "./server-flows";
 const load = createRequire(__filename);
 
 interface BrowserCost {
-  readonly wallMs: number; readonly mainMs: number; readonly longestMs: number;
+  readonly wallMs: number; readonly waitMainMs: number; readonly mainMs: number; readonly longestMs: number;
   readonly requests: number; readonly kB: number; readonly heapMB: number; readonly serverCpuMs: number; readonly serverBlockMs: number;
 }
 

@@ -110,6 +110,22 @@ describe("documents enlargedPlan, callout, sectionView, elevationView, setCrop",
     expect(m.elements["co-sec"]?.kind).toBe("drawing_item");
   });
 
+  it.each(["sectionView", "elevationView"] as const)("requires a parent plan for a source-only %s mark", async (method) => {
+    const script = defineScript({
+      kind: "layout", reads: { levels: true }, parameters: {},
+      run(ctx) {
+        documents[method](ctx, {
+          name: "Without parent", markOnSourceOnly: true,
+          from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(10), y: units.ft(0) },
+        });
+      },
+    });
+    await expect(runScript(script, {
+      slice: sliceModel(baseModel(), script.manifest.reads, [], Object.values(PROTOCOL_FEATURES)),
+      values: {}, scriptHash: "no-parent",
+    })).rejects.toThrow("markOnSourceOnly requires referencingView");
+  });
+
   it("can move a plan marker off a filtered section and scope a new elevation independently", async () => {
     const model = baseModel();
     const script = defineScript({

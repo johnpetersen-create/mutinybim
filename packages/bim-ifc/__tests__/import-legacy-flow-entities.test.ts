@@ -10,6 +10,7 @@
  * stayed linked as "Risers can't be edited here yet". It now reads the
  * product as the entity its type names, and still knows the general one.
  */
+import { checkImportedObject, importObjectCheckRows, landImport, planIfcImport } from "@permitzip/bim-kernel";
 import { importIfc, readIfcSource } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
@@ -65,6 +66,23 @@ describe("importIfc: an IFC2X3 flow element whose type says what it is", () => {
     const result = plan(oneTerminal("IFCSANITARYTERMINALTYPE"));
     expect(result.records.filter((r) => r.kind === "part")).toHaveLength(1);
     expect(result.report.classes.find((c) => c.label === "Plumbing fixtures")).toMatchObject({ converted: 1, linked: [] });
+  });
+
+  it("reports the actual IFC2X3 terminal occurrence and keeps the inferred subtype for conversion only", () => {
+    const model = hostModel([]);
+    const source = readIfcSource(oneTerminal("IFCSANITARYTERMINALTYPE"), {
+      sourceId: "ver-1", label: "Legacy terminal", disciplines: ["plumbing"], collectObjectEvidence: true,
+    });
+    expect(source.products[0]).toMatchObject({ entity: "IfcSanitaryTerminal", writtenEntity: "IfcFlowTerminal" });
+    const proposal = planIfcImport(source, { model, referenceId: "ref", sourceKey: "legacy" });
+    const landed = landImport(model, proposal.records).model;
+    const [receipt] = importObjectCheckRows(proposal, landed);
+    expect(receipt?.entity).toBe("IfcFlowTerminal");
+    const element = receipt && landed.elements[receipt.elementId];
+    if (element?.kind !== "part") throw new Error("Missing landed terminal");
+    const check = checkImportedObject({ entity: "IfcFlowTerminal" }, element, landed)?.find((c) => c.field === "class");
+    expect(check).toMatchObject({ sourceValue: { value: "IfcFlowTerminal" }, outcome: "changed" });
+    expect(receipt?.objectChecks?.find((c) => c.field === "class")).toEqual(check);
   });
 
   it("maps both occurrences of one legacy diffuser type to the same native type", () => {

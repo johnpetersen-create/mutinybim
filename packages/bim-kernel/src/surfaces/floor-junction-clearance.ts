@@ -24,12 +24,12 @@ export function slabCutKinds(): readonly string[] {
   return set.memo("kernel.slab-cut-kinds", () => set.items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("slab")).map(row => row.kind));
 }
 
-function hasPotentialHostedCut(elements: Elements, slab: Slab): boolean {
+export function hasPotentialHostedCut(elements: Elements, slab: Slab): boolean {
   const kinds = slabCutKinds();
   // A cutter can consult other model records. Its declared host and kind are available even in a scoped read.
   return kinds.length > 0 && hostedIds(elements, slab.id).some(id => {
     const child = elements[id];
-    return child && kinds.includes(child.kind);
+    return !child || kinds.includes(child.kind);
   });
 }
 

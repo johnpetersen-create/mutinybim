@@ -15,7 +15,9 @@ import {
   modelToPaperPoint,
   type SheetReference,
   paperToDrawing,
+  partToWorld,
   planAutoPartMarks,
+  planSymbolResize,
   unitSystemOf,
   viewModelLevel,
   visiblePlanParts,
@@ -56,6 +58,7 @@ import { parseLength } from '../views-sheets/draft/draft-input'
 import { clipOf, clipWords, copiedHint, currentClip, pasteCommand, pasteIds, rememberClip, typingIn } from '../views-sheets/draft/copy-paste'
 import { snapMemberMove } from '../architecture/member-move'
 import type { ModelEditBridge } from './bridge'
+import { PlanSymbolGrips } from './PlanSymbolGrips'
 import { dragToModel, idsAt, idsInBox, outlineOnPaper, paperOffsetFor, toleranceMm } from './drawing-pick'
 import { useDedupedHint } from './use-deduped-hint'
 import {
@@ -1534,7 +1537,21 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
   const gripId = bridge.canEdit && !drag ? (bridge.selectedIds.length === 1 ? bridge.selectedIds[0] : hover?.length === 1 ? hover[0] : undefined) : undefined
   const gripAnswer = useMemo(() => (gripId ? gripFor(model, asElementId(gripId)) : null), [model, gripId])
   const gripOutline = gripId && gripAnswer ? outlineOnPaper(index, view, gripId) : null
-  const gripAt = gripOutline && gripOutline.length > 0 ? { x: Math.max(...gripOutline.map((q) => q.x)) + 3 * paperMmPerPx, y: Math.min(...gripOutline.map((q) => q.y)) - 3 * paperMmPerPx } : null
+  const resize = useMemo(() => {
+    if (!gripId || bridge.selectedIds.length !== 1 || tool !== 'select' || wallEndDrag || selectedWire || wireMenu) return null
+    const part = shownPlanParts.get(gripId)
+    if (!part || isElementLockedInModel(model, part)) return null
+    const axes = planSymbolResize(model, view.view, part, view.frame.scale)
+    if (!axes) return null
+    const center = modelToPaperPoint(view, { ...part.position, z: 0 })
+    const axis = (x: number, y: number) => {
+      const end = modelToPaperPoint(view, { ...partToWorld(part, { x, y }), z: 0 })
+      return { x: end.x - center.x, y: end.y - center.y }
+    }
+    return { id: part.id, axes, frame: { center, u: axis(1, 0), v: axis(0, 1) } }
+  }, [bridge.selectedIds.length, gripId, model, selectedWire, shownPlanParts, tool, view, wallEndDrag, wireMenu])
+  const gripGap = (resize ? 14 : 3) * paperMmPerPx
+  const gripAt = gripOutline && gripOutline.length > 0 ? { x: Math.max(...gripOutline.map((q) => q.x)) + gripGap, y: Math.min(...gripOutline.map((q) => q.y)) - gripGap } : null
   const gripDrop = (d: GripDrop): string | null => submitGripDrop(model, d, newElementId('lnk'), bridge.submit)
 
   return (
@@ -2016,6 +2033,17 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
           </g>
         )
       })()}
+      {resize && (
+        <PlanSymbolGrips
+          key={[resize.id, model.revision, clipId, view.frame.scale].join(':')}
+          {...resize}
+          clipId={clipId}
+          pixel={paperMmPerPx}
+          units={unitSystemOf(model)}
+          submit={bridge.submit}
+          paperOf={paperOf}
+        />
+      )}
       {gripId && gripAnswer && gripAt && (
         <Suspense fallback={null}>
           <PlanConnectGrip

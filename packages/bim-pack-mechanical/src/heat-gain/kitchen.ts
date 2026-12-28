@@ -1,6 +1,7 @@
 import { elementsOfKind, paramValue, type BimElement, type ElementId, type PartInstance, type SpaceLocator } from "@permitzip/bim-kernel";
 import { lookupTable, type LookupTable } from "@permitzip/bim-kernel/policy";
 import { qty, type Quantity } from "@permitzip/bim-units";
+import { hoodLabel, HOODED_WORDS, UNHOODED_WORDS } from "./hood-labels";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -90,9 +91,9 @@ const yes = (cell: number | string | null): boolean | null => {
   if (cell === 1) return true;
   if (cell === 0) return false;
   if (typeof cell !== "string") return null;
-  const t = cell.trim().toLowerCase();
-  if (["yes", "y", "hooded", "true"].includes(t)) return true;
-  if (["no", "n", "unhooded", "false"].includes(t)) return false;
+  const t = hoodLabel(cell);
+  if (HOODED_WORDS.has(t) || ["yes", "y", "true"].includes(t)) return true;
+  if (UNHOODED_WORDS.has(t) || ["no", "n", "false"].includes(t)) return false;
   return null;
 };
 
@@ -125,7 +126,7 @@ export function kitchenHeatRows(table: LookupTable): KitchenHeatRow[] {
 }
 
 /** The row for an appliance: same name (any case), the hood matching, or a row that doesn't say. */
-function rowFor(rows: readonly KitchenHeatRow[], a: KitchenAppliance): KitchenHeatRow | null {
+export function kitchenHeatRowFor(rows: readonly KitchenHeatRow[], a: { readonly appliance: string; readonly hooded: boolean | null }): KitchenHeatRow | null {
   const name = a.appliance.toLowerCase();
   const same = rows.filter((r) => r.appliance.toLowerCase() === name);
   return same.find((r) => r.hooded === a.hooded) ?? same.find((r) => r.hooded === null) ?? null;
@@ -146,7 +147,7 @@ export function kitchenHeatOfSpace(elements: Elements, spaceId: ElementId, locat
   let sensible = 0;
   let latent = 0;
   for (const a of appliances) {
-    const r = rowFor(rows, a);
+    const r = kitchenHeatRowFor(rows, a);
     if (!r) {
       missing.push({ partId: a.partId, message: `${a.mark} (${a.appliance}, ${hoodWord(a.hooded)}) has no row in '${table.name}': add a ${a.appliance} row to the table` });
       continue;
@@ -179,7 +180,7 @@ export function kitchenHeatOfPart(elements: Elements, partId: ElementId, sources
   if (!a) return { kind: "none" };
   const table = lookupTable(KITCHEN_HEAT_TABLE_SLOT, sources.stage, sources);
   if (!table) return { kind: "needs_table", message: KITCHEN_HEAT_NEEDS_TABLE };
-  const r = rowFor(kitchenHeatRows(table), a);
+  const r = kitchenHeatRowFor(kitchenHeatRows(table), a);
   if (!r) return { kind: "needs_row", message: `${a.mark} (${a.appliance}, ${hoodWord(a.hooded)}) has no row in '${table.name}': add a ${a.appliance} row to the table` };
   const line: KitchenHeatLine = { ...a, sensible: qty("thermal_power", r.sensibleBtuh, "Btu/h"), latent: qty("thermal_power", r.latentBtuh, "Btu/h"), row: r.hooded === null ? r.appliance : `${r.appliance}, ${hoodWord(r.hooded)}` };
   return { kind: "heat", line, scope: kitchenHeatTableScope(table, sources), tableName: table.name };

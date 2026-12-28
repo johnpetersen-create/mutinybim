@@ -43,6 +43,7 @@ import {
   ELEMENTS_CREATE_POLYLINE_FEATURE,
   GRIDS_ARC_FEATURE,
   HOST_VOID_POINT,
+  slabCutKinds,
   LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
@@ -119,6 +120,8 @@ import {
   partOnPartRef,
   planLevelSync,
   positionOnNewLevel,
+  previewCreationPhase,
+  previewDemolitionPhase,
   previewGroupAssignment,
   previewWallGapRepair,
   querySurfaceElevation,
@@ -153,6 +156,7 @@ import {
   type Command,
   type FloorRoomCoverage,
   type GroupAssignmentReview,
+  type PhaseFieldReview,
   type LevelSyncPlan,
   type LoadAnchor,
   type LoadService,
@@ -223,6 +227,7 @@ import { pathOfTravel, pathOfTravelInPhases } from "./kit-path-of-travel";
 import { daylight } from "./kit-daylight";
 import { roomConstraints } from "./kit-room-constraints";
 import { furnitureList } from "./kit-furniture-list";
+import { roomProgramComparison, spaceAdjacency } from "./kit-room-program";
 import { turningSpace } from "./kit-turning-space";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
 export type { CopyTargetSpec, CopyToLevelsResult, CopyToLevelsSpec, LevelCopyResult } from "./kit-level-copy";
@@ -1868,7 +1873,7 @@ function placedPartIds(parts: SetPartHostSpec["parts"]): string[] {
 const SET_HOST_OPTIONS = knownOptionKeys<SetPartHostSpec>({ parts: true, onSlab: true, curb: true });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, curb: true, onWall: true, onPart: true, onPointComponent: true, mount: true, zone: true, discipline: true, id: true,
+  values: true, onSlab: true, curb: true, onWall: true, onBeam: true, onPart: true, onPointComponent: true, mount: true, zone: true, discipline: true, id: true,
 });
 
 /** `equipment.setClass`: the parts (or the part type whose placed parts) take the class; null clears it. */
@@ -2080,6 +2085,15 @@ const SLAB_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["tag", "barSize", 
 const DECK_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["spanDirectionDeg", "profile", "gauge", "deckType", "reference", "instructions"]);
 const COLUMN_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["footing", "basePlate", "basePlateSize", "note", "gradeNote"]);
 
+const GROUP_REVIEW_OPTIONS = knownOptionKeys<{ ids: readonly string[]; group: string }>({ ids: true, group: true });
+const PHASE_REVIEW_OPTIONS = knownOptionKeys<{ ids: readonly string[]; phase: string | null }>({ ids: true, phase: true });
+
+function reviewScopeIssue(ctx: ScriptContext): string | null {
+  const slice = sliceOf(ctx);
+  if (slice?.areaOnly) return "Review the whole model without a level or zone filter so all selected elements and locks are visible.";
+  return slice?.complete === true ? null : "Include all model kinds (set reads: { all: true }) so the review sees phase order and the current group, category and element locks.";
+}
+
 export const building = {
   /** Record the flag and its evidence together. Replacing an existing decision requires its exact id. */
   setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string {
@@ -2142,6 +2156,10 @@ export const building = {
   /** What a layout in one room works round: outline, doors with their swings and clear paths, windows, what stands on the floor, and keep-clear zones with what stands in each. Read-only. */
   roomConstraints,
   furnitureList,
+  /** For named pairs of spaces, what lies between them on plan and whether a door or open opening crosses it, checked as required, preferred or prohibited. Read-only. */
+  spaceAdjacency,
+  /** Counts and measures the supplied spaces per space use against a brief's counts and areas. Read-only. */
+  roomProgramComparison,
   turningSpace,
   /** Daylight factor and illuminance per room on a workplane grid, overcast or sunny from the site and a date and time; rooms it can't study listed with why. Read-only. */
   daylight,
@@ -2253,12 +2271,20 @@ export const building = {
     ctx.edit({ type: "add_architecture", levelId: levelOf(ctx, spec.level), walls: [], openings: [], casework: [], rooms: [{ roomId, number: spec.number, name: spec.name, outline: spec.outline.map((p, i) => planMm(p, `Room corner ${i + 1}`)) }] });
     return roomId;
   },
-  /** Read only. Finds unclaimed/overlapping plan area on one rectangular slab, considering only the supplied rooms. */
+  /** Read only. Finds unclaimed/overlapping plan area on one slab of any straight-edged outline (notched, with openings, diagonal or sloped), considering only the supplied rooms. */
   floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage {
-    if (!sliceOf(ctx)?.reads.levels && !sliceOf(ctx)?.reads.all) {
+    const slice = sliceOf(ctx);
+    if (!slice || (!slice.reads.levels && !slice.reads.all)) {
       return { status: "not_checked", slabId, reason: "Set reads.levels to true so room and slab levels can be compared.", excluded: [] };
     }
-    return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
+    return onWorking(ctx, "building.floorRoomCoverage", (model) => {
+      // A cut hosted on the slab changes its floor. Its record must be in the read to be seen.
+      const missing = slabCutKinds().filter((kind) => !sliceHoldsAll(slice, kind));
+      if (missing.length) {
+        return { status: "not_checked", slabId, reason: `Add ${missing.join(", ")} to reads.kinds, or use reads.all, so cuts hosted on the slab are seen.`, excluded: [] };
+      }
+      return floorRoomCoverage(model.elements, slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
+    });
   },
   /** Traces one space's values and named native section surfaces at a probe point, without editing. */
   roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport {
@@ -2347,8 +2373,24 @@ export const building = {
   },
   /** One review of assigning the eligible selected ids to one existing group; does not write. */
   groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
-    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds (set reads: { all: true }) before reviewing group assignment, so the review sees the current group, category and element locks." };
+    assertKnownOptions(spec, GROUP_REVIEW_OPTIONS, "building.groupAssignmentReview");
+    const issue = reviewScopeIssue(ctx);
+    if (issue) return { ok: false, message: issue };
     return onWorking(ctx, "building.groupAssignmentReview", (model) => previewGroupAssignment(model, spec.ids, spec.group));
+  },
+  /** One review of changing only Built in on the selected ids: a row and reason for each, and a set_element_phases command for the eligible ones. Does not write. */
+  creationPhaseReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly phase: string }): PhaseFieldReview {
+    assertKnownOptions(spec, PHASE_REVIEW_OPTIONS, "building.creationPhaseReview");
+    const issue = reviewScopeIssue(ctx);
+    if (issue) return { ok: false, message: issue };
+    return onWorking(ctx, "building.creationPhaseReview", (model) => previewCreationPhase(model, spec.ids, spec.phase));
+  },
+  /** One review of setting, or with null clearing, only Demolished in on the selected ids. Does not write. */
+  demolitionPhaseReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly phase: string | null }): PhaseFieldReview {
+    assertKnownOptions(spec, PHASE_REVIEW_OPTIONS, "building.demolitionPhaseReview");
+    const issue = reviewScopeIssue(ctx);
+    if (issue) return { ok: false, message: issue };
+    return onWorking(ctx, "building.demolitionPhaseReview", (model) => previewDemolitionPhase(model, spec.ids, spec.phase));
   },
   /** Makes the model's levels match the storeys, as one edit (levels are matched by name and height first). */
   syncLevels(ctx: ScriptContext, spec: LevelSyncSpec): void {
@@ -5723,6 +5765,14 @@ export interface PlacedPart {
   readonly command: PlacePart;
 }
 
+/** A beam station measures plan distance from the start. It does not snap the device. */
+export interface BeamMountSpec {
+  readonly beam: string;
+  readonly station: Measure;
+  readonly followXY?: boolean;
+}
+const BEAM_MOUNT_OPTIONS = knownOptionKeys<BeamMountSpec>({ beam: true, station: true, followXY: true });
+
 /**
  * Mounts a part flush onto a wall's interior or exterior finish face (`wall_face` host).
  * Local `+Y` faces out of the wall into the room so wall-anchored symbols (receptacles,
@@ -5814,6 +5864,8 @@ export interface PlaceSpec {
   readonly onPart?: string;
   /** Mount relative to the base of a native component with point placement. */
   readonly onPointComponent?: string;
+  /** Keep the supplied plan point and level height. Opt in to moving with a straight beam in plan. */
+  readonly onBeam?: BeamMountSpec;
   /** Registered discipline for this instance. Omit to use the part category’s discipline. */
   readonly discipline?: PlacePart["discipline"];
   readonly zone?: string;
@@ -5951,7 +6003,7 @@ export const equipment = {
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
     assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
-    if ([spec.onSlab, spec.onWall, spec.onPart, spec.onPointComponent].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall`, `onPart` or `onPointComponent`, not more.");
+    if ([spec.onSlab, spec.onWall, spec.onBeam, spec.onPart, spec.onPointComponent].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall`, `onBeam`, `onPart` or `onPointComponent`, not more.");
     if (spec.curb !== undefined && !spec.onSlab) throw new ScriptRunError("equipment.place: `curb` is the height above the slab or roof it stands on; pass `onSlab` too.");
     if (spec.curb !== undefined && spec.height) throw new ScriptRunError("equipment.place: `curb` seats the part on its slab or roof, so it takes no `height`. Use one or the other.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
@@ -5971,7 +6023,15 @@ export const equipment = {
       const why = def ? placeValueRefusal(def, spec.type, spec.values) : null;
       if (why) throw new ScriptRunError(why);
     }
-    const host: PartHost | undefined = wallMount ? wallMount.host : partMount ? partMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
+    let host: PartHost | undefined = wallMount?.host ?? partMount?.host;
+    if (spec.onSlab) host = { kind: "slab", elementId: spec.onSlab };
+    if (spec.onBeam !== undefined) {
+      assertKnownOptions(spec.onBeam, BEAM_MOUNT_OPTIONS, "equipment.place onBeam");
+      const { beam, station, followXY } = spec.onBeam;
+      if (ctx.model.find(beam)?.kind !== "beam") throw new ScriptRunError('onBeam needs a beam ID. Include "beam" in reads.kinds.');
+      if (followXY !== undefined && typeof followXY !== "boolean") throw new ScriptRunError("Set followXY to true or false.");
+      host = { kind: "element", elementId: beam, stationMm: mm(station, "Beam station"), ...(followXY ? { followXY } : {}) };
+    }
     const rotationDeg = wallMount ? wallMount.rotationDeg : partMount ? partMount.rotationDeg : spec.rotationDeg;
     const command: PlacePart = {
       type: "place_part",

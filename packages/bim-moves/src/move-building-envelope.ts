@@ -119,7 +119,9 @@ export function moveWallAroundOpenings(m: ModelState, e: Extract<BimElement, {ki
   };
   const own = standsWith(e);
   if ([...voids.map(v => v.elementId), ...joins.cleanups.flatMap(c => c.with)].some(id => standsWith(m.elements[id]) !== own)) return null;
-  const blocks: MovePrism[] = [...hostSolidBlocks(m.elements, e, e.height, profile) ?? []];
+  // A recess is filled: a slide into one isn't proven either way, with a doorway beside it or not.
+  const { cuts: _recesses, ...whole } = e;
+  const blocks: MovePrism[] = [...hostSolidBlocks(m.elements, whole, e.height, profile) ?? []];
   if (!blocks.length) return null;
   const { start, u, faces } = joins, half = e.thickness / 2;
   const spans: { a: number; b: number; lo: number; hi: number }[] = [];

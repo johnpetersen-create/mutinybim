@@ -259,7 +259,7 @@ const text = (n: number | null): string => (n === null ? '' : String(n))
 export function readDraft(nec: NecEdition | null, text: string, buildingType?: BuildingType): EquipmentDraftRow[] {
   if (!text.trim()) return []
   const multi = parseEquipmentRequirements(text, { nec, ...(buildingType ? { buildingType } : {}) })
-  const mappedSet = new Set(Object.values(multi.mappedFields))
+  const mappedSet = new Set<string>(Object.values(multi.mappedFields))
   const hasExtendedField = [
     'operatingWeightLb',
     'fla',
@@ -279,7 +279,7 @@ export function readDraft(nec: NecEdition | null, text: string, buildingType?: B
     'location',
     'manufacturer',
     'modelNumber',
-  ].some((f) => mappedSet.has(f as never))
+  ].some((f) => mappedSet.has(f))
   if (hasExtendedField && multi.rows.length > 0) {
     return multi.rows.map((r) => draftRowFromMultiDiscipline(r))
   }

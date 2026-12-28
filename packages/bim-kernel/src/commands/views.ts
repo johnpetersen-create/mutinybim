@@ -62,6 +62,7 @@ import {
   VIEW_MARKER_LEVEL_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
+  PROFILE_BAND_ELEVATION_FEATURE,
   VIEW_PLACEMENTS_FEATURE,
   MAY_BE_ON_SEVERAL_SHEETS,
   VIEW_RANGE_AND_BROWSER_FEATURE,
@@ -117,7 +118,7 @@ import { noteLabel, richTextNoteSchema, type NoteLeader } from "../annotation/ri
 import { detachNoteReferences, leadersOf, noteHasRefs, resolveReference } from "../annotation/anchor-resolution";
 import { NOTE_FIELDS, checkLeaderRouting, executeTextNoteCommand, isTextNoteCommand, noteFieldValue, textNoteCommandSchemas } from "../annotation/text-note-commands";
 import { DOCUMENT_FIELDS, documentFieldValue, propValue } from "../document-fields";
-import { ANCHORS, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
+import { ANCHORS, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
 import { DRAFTING_COMPONENT_OPTIONS_FEATURE, componentFormOf, componentOptionProblems } from "../annotation/component-forms";
 import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_LINE_COLOUR_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
@@ -178,7 +179,11 @@ const sectionSchema = z.object({
   tailExtMm: z.number().finite().min(-50000).max(50000).optional(),
   splitGap: z.boolean().optional(),
   referencingViewId: id.optional(),
+  markOnSourceOnly: z.boolean().optional(),
   showInDisciplines: z.array(z.string().min(1).max(64)).max(20).readonly().optional(),
+}).refine((cut) => !cut.markOnSourceOnly || !!cut.referencingViewId, {
+  message: "A source-only mark needs a referencing plan.",
+  path: ["referencingViewId"],
 });
 
 const profileSeriesSchema = z
@@ -234,7 +239,10 @@ const profileBandSchema = z
   .object({
     label: z.string().trim().min(1).max(80),
     values: z
-      .array(z.object({ stationMm: z.number().finite(), text: z.string().trim().max(40) }).strict())
+      .array(z.union([
+        z.object({ stationMm: z.number().finite(), text: z.string().trim().max(40) }).strict(),
+        z.object({ stationMm: z.number().finite(), elevationMm: z.number().finite() }).strict(),
+      ]))
       .max(500)
       .readonly(),
   })
@@ -604,6 +612,22 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  // The stored write also covers duplication and undo. An older peer may
+  // keep measured cells in place but cannot receive a new or changed one.
+  const bands = (restored.props as ViewProps | undefined)?.profile?.bands;
+  if (bands && !peersReadStoredFeature(PROFILE_BAND_ELEVATION_FEATURE)) {
+    const previous = current?.kind === restored.kind && !current.deleted
+      ? (current.props as ViewProps | undefined)?.profile?.bands : undefined;
+    for (const [index, band] of bands.entries()) {
+      for (const [column, cell] of band.values.entries()) {
+        if (cell.elevationMm === undefined) continue;
+        const before = previous?.[index]?.values[column];
+        if (before?.elevationMm !== cell.elevationMm || before.stationMm !== cell.stationMm) {
+          return "Measured profile elevations need a newer model server. Update the server before saving this profile.";
+        }
+      }
+    }
+  }
   // Restore and collaborative undo accept document records, including template add-on fields.
   if ((restored.props as ViewProps | undefined)?.walkProfile != null && (restored.kind !== "view" || restored.viewType !== "three_d")) {
     return "Only a 3D view can carry a walk profile.";
@@ -2017,6 +2041,11 @@ function checkPoints(shape: DrawingItem["shape"], points: readonly Vec2[], text:
     const [lo, hi] = dimensionPointRange(dim);
     if (points.length < lo || points.length > hi) fail(`A ${dim.kind.replace(/_/g, " ")} dimension${dim.chain ? ` (${dim.chain})` : ""} needs ${lo === hi ? lo : `${lo} to ${hi}`} points; it has ${points.length}.`, [itemId]);
     if ((dim.refs?.length ?? 0) > points.length) fail("A dimension has more references than points.", [itemId]);
+    // References can supply the real arms in place of these stored fallback points.
+    if (dim.kind === "angular" && !dim.refs?.some(Boolean)) {
+      const problem = angularDimensionProblem(dim, points);
+      if (problem) fail(problem, [itemId]);
+    }
     const moves = dimTextMovesProblem(dim, points.length);
     if (moves) fail(moves, [itemId]);
     if ((dim.kind === "linear" || dim.kind === "aligned") && !dim.chain) {

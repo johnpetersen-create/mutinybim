@@ -391,10 +391,16 @@ describe("Wave 3 Track C unified @permitzip/bim-script thermal & mechanical API"
 
         const req = thermal.runEnergyPlus(ctx, {
           label: "Annual detailed HVAC run",
+          hvacOptions: { doasControls: { outside: {
+            airflowM3s: 0.6, selectionAirflowM3s: 0.6, supplyC: 21, dewPointC: 11,
+            coolingW: 18000, sensibleHeatRatio: 0.62, lowSpeedFraction: 0.65, reheatLimitW: 8100,
+            recoveryFraction: 0.4, heatPumpW: 12000, heatingCop: 3, heatingBelowC: 15, compressorLockoutC: -7, trimW: 18000,
+          } } },
           hvacMode: "auto",
           annual: true,
         });
         expect(req.options?.hvacMode).toBe("auto");
+        expect(req.options?.hvacOptions).toMatchObject({ doasControls: { outside: { dewPointC: 11 } } });
         expect(req.options?.annual).toBe(true);
         expect(req.options?.designDayOnly).toBe(false);
       },

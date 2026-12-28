@@ -4,7 +4,7 @@ import { notTheRecordedCode } from '@permitzip/bim-calc'
 import { useMemo, useState } from 'react'
 import { CircleAlert, CircleDot, Info, Pencil, Plus, Scale, TriangleAlert, Unplug, X } from 'lucide-react'
 import { type ModelState } from '@permitzip/bim-kernel'
-import { countEstimatesAtCommand, electricalNodeDisplayReport, distributionEquipment, hasIncompleteLoad, hasPositions, panelSchedule, spareCapacityReading, unassignedElectricalEstimates, type PanelCircuit, type PanelSlot } from '@permitzip/bim-pack-electrical'
+import { countEstimatesAtCommand, electricalNodeDisplayReport, distributionEquipment, hasIncompleteLoad, missingLoadText, hasPositions, panelSchedule, spareCapacityReading, unassignedElectricalEstimates, type PanelCircuit, type PanelSlot } from '@permitzip/bim-pack-electrical'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -434,7 +434,7 @@ function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnT
         )}
         {nec.problem && <span className="text-danger-600">{nec.problem}</span>}
       </div>
-      {incomplete && <p className="text-danger-600" data-testid="panel-view-incomplete">Incomplete loads. Check circuits and feeders before sizing or assessing spare capacity.</p>}
+      {incomplete && <p className="text-danger-600" data-testid="panel-view-incomplete">Incomplete loads. Check circuits and feeders before sizing or assessing spare capacity.{report.capacity.missing?.length ? ` ${missingLoadText(report.capacity.missing)}.` : ''}</p>}
       {d.areaBasis && <p data-testid="panel-view-demand-area">{d.areaBasis.review}</p>}
       {showDemand && d.lines.length > 0 && (
         <p className="text-muted-foreground" data-testid="panel-view-demand-lines">

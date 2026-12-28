@@ -14,6 +14,7 @@ import {
   paramValue,
   partNode,
   performanceCurveIssues,
+  placementOf,
   pointInPolygon,
   runNeighbours,
   spaceLabel,
@@ -53,6 +54,7 @@ import {
   fanPowerW,
   heatingCopFromRatings,
   readHvacProductData,
+  heatingSectionType,
   type HvacHeatingType,
   type HvacProductData,
   type HvacRatingConfiguration,
@@ -81,6 +83,7 @@ import { createReturnPathWriter, type CompiledReturnPlenum, type ReturnPlenumInp
 import { measureIn, qty } from "@permitzip/bim-units";
 import type { UnitControlId } from "../unit-controls";
 import { readUnitOperation, type UnitOperation, type UnitOperationInput } from "../unit-operating-model";
+import { checkDoasControls, doasControlIds, writeDoasControls, type DoasControls } from "./doas-controls";
 import { writeStagedDxCoil } from "./staged-dx-coil";
 import {
   conflictWarnings,
@@ -119,6 +122,8 @@ export interface HvacTopologyZoneInput {
 }
 
 export interface HvacTopologyOptions {
+  /** Opt in by equipment element id. Applies to direct, all-outdoor DX heat pumps with electric trim. */
+  readonly doasControls?: Readonly<Record<string, DoasControls>>;
   /** `"auto"` (default) compiles real HVAC loops when equipment serves zones and falls back to IdealLoads for unserved zones. */
   readonly mode?: "auto" | "detailed" | "ideal_loads";
   /** Optional fallback curve library consulted after `organizationOf(model)` and inline part curves. */
@@ -554,7 +559,7 @@ const DEFAULT_HP_HEAT_EIRFT: PerformanceCurve = {
 };
 
 /** Constant reverse-cycle defrost EIR (the EnergyPlus example-file heat pump value). */
-const DEFAULT_HP_DEFROST_EIRFT: PerformanceCurve = {
+const DEFAULT_HP_DEFROST_EIRFT: PerformanceCurve & { kind: "biquadratic" } = {
   kind: "biquadratic",
   independentVars: ["entering_wb_c", "outdoor_db_c"],
   independentUnits: ["degC", "degC"],
@@ -1000,20 +1005,27 @@ function findSpaceContainingPart(
   // Explicit space_id parameter wins. A room split into sub-rooms is in the energy model as its
   // sub-rooms: a unit naming it goes to the sub-room it sits in.
   const explicitSpace = part.values["space_id"] ?? part.values["thermal.space_id"] ?? part.values["mechanical.space_id"];
+  const placement = placementOf(part);
+  const hint = placement.state === "planned" ? placement.spaceHint : undefined;
+  const spaceId = typeof explicitSpace === "string" && model.elements[explicitSpace]?.kind === "space"
+    ? asElementId(explicitSpace)
+    : hint;
   let within: ReadonlySet<ElementId> | undefined;
-  if (typeof explicitSpace === "string" && model.elements[explicitSpace]?.kind === "space") {
-    const leaves = leavesOf(explicitSpace as ElementId);
+  if (spaceId !== undefined) {
+    const leaves = leavesOf(spaceId);
     const [only] = leaves;
     if (only !== undefined && leaves.length === 1) return only;
     within = new Set(leaves);
   }
+  // A planned part has no point to resolve a split room or guess a missing one.
+  if (placement.state === "planned") return undefined;
 
   for (const sp of spaces) {
     if (within && !within.has(sp.id)) continue;
-    if (sp.levelId && part.levelId && sp.levelId !== part.levelId) continue;
+    if (sp.levelId && placement.levelId && sp.levelId !== placement.levelId) continue;
     const outlines = spaceOutlinesBySpaceId.get(sp.id) ?? [];
     for (const poly of outlines) {
-      if (poly.length >= 3 && pointInPolygon(part.position, poly)) {
+      if (poly.length >= 3 && pointInPolygon(placement.position, poly)) {
         return sp.id;
       }
     }
@@ -1083,6 +1095,11 @@ export function compileHvacTopologyToEpJson(
 
   const zoneBySpaceId = new Map<ElementId, HvacTopologyZoneInput>();
   for (const z of zones) zoneBySpaceId.set(z.spaceId, z);
+
+  const controlIds = doasControlIds(options.doasControls);
+  if (options.mode === "ideal_loads" && controlIds.length) {
+    throw new Error("DOAS controls require auto or detailed HVAC mode.");
+  }
 
   // Ideal-loads-only fast path
   if (options.mode === "ideal_loads") {
@@ -1335,6 +1352,8 @@ export function compileHvacTopologyToEpJson(
     readonly byZone: ReadonlySet<ElementId>;
     /** Rooms it reaches by a link, a terminal box or a diffuser. */
     readonly direct: ReadonlySet<ElementId>;
+    /** The full service path reaches rooms absent from this export. */
+    readonly hasExcludedRooms: boolean;
     /** Includes supply terminals outside the export scope. */
     readonly reachesSupplyDiffuser: boolean;
     /** Supply diffusers in the exported rooms, by space. */
@@ -1351,6 +1370,15 @@ export function compileHvacTopologyToEpJson(
     if (cached) return cached;
     const byZone = new Set<ElementId>();
     const direct = new Set<ElementId>();
+    let hasExcludedRooms = false;
+    const includeRoom = (id: ElementId, group: Set<ElementId>) => {
+      if (!zoneBySpaceId.has(id)) {
+        hasExcludedRooms = true;
+        return false;
+      }
+      group.add(id);
+      return true;
+    };
     const terminalCfm = new Map<ElementId, number>();
     const terminalCfmMissing = new Set<ElementId>();
     const diffusers = new Map<ElementId, Set<ElementId>>();
@@ -1362,8 +1390,7 @@ export function compileHvacTopologyToEpJson(
       if (!sp) return;
       const supply = childRp.kind === "air_terminal" && hasSupply(childRp);
       if (supply) reachesSupplyDiffuser = true;
-      if (!zoneBySpaceId.has(sp)) return;
-      direct.add(sp);
+      if (!includeRoom(sp, direct)) return;
       if (!supply) return;
       diffusers.set(sp, (diffusers.get(sp) ?? new Set<ElementId>()).add(childRp.part.id));
       const cfm = readNum(childRp.part.values.airflow) ?? readNum(paramValue(childRp.def, childRp.part.values, "airflow"));
@@ -1374,7 +1401,7 @@ export function compileHvacTopologyToEpJson(
     // 1. Explicit Zone.servedBy
     for (const z of zonesServedByPart(rp.part.id)) {
       for (const sid of zoneSpacesOf(zoneSpaceIds(z))) {
-        if (zoneBySpaceId.has(sid)) byZone.add(sid);
+        includeRoom(sid, byZone);
       }
     }
     // 2. Logical air/zone-serving ServiceLink members (direct spaces, zones, VAV boxes, terminals, or cascaded AHUs)
@@ -1389,11 +1416,11 @@ export function compileHvacTopologyToEpJson(
         if (!el) continue;
         if (el.kind === "space") {
           for (const sid of zoneSpacesOf([el.id])) {
-            if (zoneBySpaceId.has(sid)) direct.add(sid);
+            includeRoom(sid, direct);
           }
         } else if (el.kind === "zone") {
           for (const sid of zoneSpacesOf(zoneSpaceIds(el))) {
-            if (zoneBySpaceId.has(sid)) byZone.add(sid);
+            includeRoom(sid, byZone);
           }
         } else if (el.kind === "part") {
           const childRp = resolvedParts.get(el.id);
@@ -1427,7 +1454,7 @@ export function compileHvacTopologyToEpJson(
       }
     }
     for (const sp of terminalCfmMissing) terminalCfm.delete(sp);
-    const reach: UnitReach = { byZone, direct, reachesSupplyDiffuser, diffusers, linked, terminalCfm };
+    const reach: UnitReach = { byZone, direct, hasExcludedRooms, reachesSupplyDiffuser, diffusers, linked, terminalCfm };
     reachCache.set(rp.part.id, reach);
     return reach;
   };
@@ -1657,8 +1684,16 @@ export function compileHvacTopologyToEpJson(
       assumedByLocation.push(`${rp.part.mark || rp.part.id} (${zoneNames.join(", ")})`);
     }
   };
-  const inScope = (rp: Pick<ResolvedPart, "part">): boolean =>
-    scope.levelId === undefined || rp.part.levelId === undefined || rp.part.levelId === scope.levelId;
+  const inScope = ({ part }: Pick<ResolvedPart, "part">): boolean => {
+    if (scope.levelId === undefined) return true;
+    const placement = placementOf(part);
+    if (placement.state === "placed") return placement.levelId === scope.levelId;
+    // plan_part may store the lowest level even when the assigned room is upstairs.
+    const id = findSpaceContainingPart(model, part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
+    const room = id === undefined ? undefined : model.elements[id];
+    const level = room?.kind === "space" ? room.levelId ?? placement.levelHint : placement.levelHint;
+    return level === scope.levelId;
+  };
   const NO_EXPORTED_TARGET = "its service connections or assigned zones reach no thermal zone in this export. Check missing targets and the selected level";
   const recordUnmapped = (rp: ResolvedPart, kind: HvacTopologyEquipmentSummary["kind"], reason: string, detail: EquipmentDetail = {}): void => {
     // A level can contain only the exhaust side of a served zone. Keep
@@ -1826,9 +1861,11 @@ export function compileHvacTopologyToEpJson(
       const runs = runBy(stat, rp.part.id);
       return [{ ...stat, zone, via: runs.get(rp.part.id), runsOther: runs.size > 0 && !runs.has(rp.part.id) }];
     });
+    // A room assignment is usable for simulation before the sensor has a physical location.
+    const controlMark = (t: PlacedStat) => placementOf(t.part).state === "planned" ? `${t.mark} (planned, room assigned)` : t.mark;
     const named = (list: readonly PlacedStat[]): string => {
       const kinds = [...new Set(list.map((t) => t.what))];
-      const marks = list.map((t) => t.mark).join(", ");
+      const marks = list.map(controlMark).join(", ");
       return kinds.length === 1 ? `${kinds.join("")}${list.length > 1 ? "s" : ""} ${marks}` : `sensors ${marks}`;
     };
     // Wired to the unit's own controller comes before sharing a panel with it.
@@ -1849,12 +1886,12 @@ export function compileHvacTopologyToEpJson(
       const thermostats = free.filter((t) => t.what === "thermostat");
       const lone = thermostats.length > 0 ? thermostats : free;
       const [sensor] = lone;
-      if (sensor && lone.length === 1) return { zone: sensor.zone, basis: "thermostat", detail: `${named(lone)} is in it` };
+      if (sensor && lone.length === 1) return { zone: sensor.zone, basis: "thermostat", detail: placementOf(sensor.part).state === "planned" ? `${named(lone)} is assigned to it` : `${named(lone)} is in it` };
     }
     // Sensors in several rooms are linked to it: only those rooms can run it.
     const among = linkedZones.length > 0 ? linkedZones : servedZones;
-    const ofRooms = linkedZones.length > 0 ? ` of the ${linkedZones.length} rooms with linked sensors (${linked.map((t) => t.mark).join(", ")})` : "";
-    const noSensor = linkedZones.length > 0 ? "" : inRooms.length === 0 ? "no thermostat or room temperature sensor modelled in its rooms" : `${named(inRooms)} ${inRooms.length === 1 ? "is" : "are"} in its rooms but not linked to it`;
+    const ofRooms = linkedZones.length > 0 ? ` of the ${linkedZones.length} rooms with linked sensors (${linked.map(controlMark).join(", ")})` : "";
+    const noSensor = linkedZones.length > 0 ? "" : inRooms.length === 0 ? "no thermostat or room temperature sensor modelled in its rooms" : `${named(inRooms)} ${inRooms.length === 1 ? "is" : "are"}${inRooms.some(t => placementOf(t.part).state === "planned") ? " assigned to" : " in"} its rooms but not linked to it`;
     const because = (...reasons: readonly string[]): string => reasons.filter(Boolean).map((r) => `; ${r}`).join("");
     const byArea = (a: HvacTopologyZoneInput, b: HvacTopologyZoneInput): number => (b.floorAreaM2 ?? 0) - (a.floorAreaM2 ?? 0) || byLex(a.zoneName, b.zoneName);
     const loads = among.flatMap((z) => {
@@ -2674,6 +2711,8 @@ export function compileHvacTopologyToEpJson(
   };
 
 
+  const cascadedSources = new Set(doasCascadeTarget.values());
+  const controlledDoas = new Set<string>();
   const emitAirLoop = (rp: ResolvedPart, isDoas: boolean): void => {
     const { spaces: servedSpaceIds, linked, terminalCfm } = spacesServedByEquipment(rp);
     let mappedBy: HvacEquipmentMappedBy = "served";
@@ -2730,6 +2769,18 @@ export function compileHvacTopologyToEpJson(
       usedNames,
     );
     airLoopNameByPartId.set(rp.part.id, loopName);
+    const control = isDoas && options.doasControls && Object.hasOwn(options.doasControls, rp.part.id) ? options.doasControls[rp.part.id] : undefined;
+    if (control) {
+      if (cascadedSources.has(rp.part.id)) {
+        throw new Error(`${loopName}: DOAS feeds another air handler. Provide a dedicated outdoor-air equipment list to avoid duplicating outdoor air.`);
+      }
+      const source = heatingOf(rp)?.value;
+      if (source !== undefined && source !== "heat_pump") {
+        throw new Error(`${loopName}: DOAS heat pump controls conflict with the modeled heating type ${source}.`);
+      }
+      warnings.push(...checkDoasControls(control, loopName));
+      controlledDoas.add(rp.part.id);
+    }
     const operation = isDoas ? undefined : operationOf(rp);
     const economizerControl = operation ? use(planEconomizer(operation), operation, ECONOMIZER_CONTROLS) : undefined;
     const highLimit = economizerControl?.limit;
@@ -2823,8 +2874,8 @@ export function compileHvacTopologyToEpJson(
       return_air_node_name: supplyInletNode,
       mixed_air_node_name: oaMixedNode,
       actuator_node_name: oaInletNode,
-      minimum_outdoor_air_flow_rate: "Autosize",
-      maximum_outdoor_air_flow_rate: "Autosize",
+      minimum_outdoor_air_flow_rate: control?.airflowM3s ?? "Autosize",
+      maximum_outdoor_air_flow_rate: control?.airflowM3s ?? "Autosize",
       ...(highLimit ? economizerControllerFields(highLimit) : { economizer_control_type: "NoEconomizer" }),
       // The full minimum whenever the unit runs: ventilation is not scaled by occupancy fraction.
       minimum_outdoor_air_schedule_name: "AlwaysOn",
@@ -2853,11 +2904,13 @@ export function compileHvacTopologyToEpJson(
     // 3b. Cooling Coil (Chilled Water vs DX Two-Speed)
     const coolSec = findSectionByRole(rp.sections, /cooling_coil|dx_coil|chw_coil|evaporator/);
     const useChwCoil = chwCoolingFor(rp);
+    let controlledNodes: string[] | undefined;
     let coolingCoilType: "Coil:Cooling:Water" | "Coil:Cooling:DX:TwoSpeed";
     let usedChwLoopName: string | undefined;
 
     const coolSchedName = resolveScheduleFromModel(ctx, coolSec?.scheduleKey ?? rp.def.scheduleKey, schedName);
     const afterCoolNode = `${loopName}_CoolCoilOutNode`;
+    const afterHeatNode = `${loopName}_HeatCoilOutNode`;
     if (useChwCoil) {
       coolingCoilType = "Coil:Cooling:Water";
       usedChwLoopName = chwLoopName;
@@ -2915,7 +2968,7 @@ export function compileHvacTopologyToEpJson(
       const plf = resolveAndCompileCurve(ctx, `${coilName}_PLFFPLR`, ["plf_fplr", "eir_fplr", "part_load_fraction"], rp, coolSec, DEFAULT_DX_PLFFPLR);
       loopCurves.push(capFt, capFf, eirFt, eirFf, plf);
 
-      putObj(objects, "Coil:Cooling:DX:TwoSpeed", coilName, {
+      const coolingCoil = {
         availability_schedule_name: coolSchedName,
         high_speed_gross_rated_total_cooling_capacity: "Autosize",
         high_speed_rated_sensible_heat_ratio: "Autosize",
@@ -2934,24 +2987,68 @@ export function compileHvacTopologyToEpJson(
         low_speed_rated_air_flow_rate: "Autosize",
         low_speed_total_cooling_capacity_function_of_temperature_curve_name: capFt,
         low_speed_energy_input_ratio_function_of_temperature_curve_name: eirFt,
-      });
-      // EnergyPlus 26.1 accepts a DX coil system on an air branch. Its sensor
-      // reads the coil outlet where the mixed-air manager sets the temperature.
-      const systemName = `${coilName}_System`;
-      putObj(objects, "CoilSystem:Cooling:DX", systemName, {
-        availability_schedule_name: coolSchedName,
-        dx_cooling_coil_system_inlet_node_name: prevAirNode,
-        dx_cooling_coil_system_outlet_node_name: afterCoolNode,
-        dx_cooling_coil_system_sensor_node_name: afterCoolNode,
-        cooling_coil_object_type: coolingCoilType,
-        cooling_coil_name: coilName,
-      });
-      branchComponents.push({
-        component_object_type: "CoilSystem:Cooling:DX",
-        component_name: systemName,
-        component_inlet_node_name: prevAirNode,
-        component_outlet_node_name: afterCoolNode,
-      });
+      };
+      if (control) {
+        // The ordered section roles identify both the primary and the supplemental stage. Both
+        // can be called heating_coil. Their media and schedules are independent.
+        let heating: PartSection | undefined;
+        let trim: PartSection | undefined;
+        for (const section of rp.sections) {
+          if (!["heating_coil", "heat_pump", "electric_heat"].includes(section.role)) continue;
+          const medium = heatingSectionType(section)?.value;
+          if (medium === "electric_resistance" || (section.role === "electric_heat" && !medium)) {
+            if (trim || section.role === "heat_pump") throw new Error(loopName + ": ambiguous DOAS electric trim.");
+            trim = section;
+          } else if (!heating && !trim && section.role !== "electric_heat" && (!medium || medium === "heat_pump")) {
+            heating = section;
+          } else {
+            throw new Error(loopName + ": DOAS requires one DX heating stage before electric trim.");
+          }
+        }
+        const stageSchedule = (section: PartSection | undefined, fallback: string) => {
+          if (!section?.scheduleKey) return fallback;
+          const key = section.scheduleKey;
+          if (!ctx.org.operatingScheduleByKey.has(key) && !lookupInLibrary(ctx.options.scheduleLibrary, key)) {
+            throw new Error(loopName + ": missing DOAS stage schedule " + key + ".");
+          }
+          return resolveScheduleFromModel(ctx, key, fallback);
+        };
+        const heatingSchedule = stageSchedule(heating, schedName);
+        const trimSchedule = stageSchedule(trim, heatingSchedule);
+        const heatingCurves = {
+          capacity: resolveAndCompileCurve(ctx, loopName + "_HeatCapFT", ["heating_cap_ft", "heat_cap_ft"], rp, heating, DEFAULT_HP_HEAT_CAPFT),
+          eir: resolveAndCompileCurve(ctx, loopName + "_HeatEIRFT", ["heating_eir_ft", "heat_eir_ft"], rp, heating, DEFAULT_HP_HEAT_EIRFT),
+          defrost: resolveAndCompileCurve(ctx, loopName + "_DefrostEIRFT", ["defrost_eir_ft"], rp, heating, {
+            ...DEFAULT_HP_DEFROST_EIRFT, coefficients: [1, 0, 0, 0, 0, 0],
+          }),
+        };
+        loopCurves.push(...Object.values(heatingCurves));
+        const path = writeDoasControls(control, {
+          name: loopName, index: controlledDoas.size, inlet: prevAirNode, cold: afterCoolNode, outlet: afterHeatNode,
+          schedule: schedName, coolingSchedule: coolSchedName, heatingSchedule, trimSchedule, coolingCoil, heatingCurves,
+        }, (kind, name, fields) => putObj(objects, kind, name, fields));
+        controlledNodes = path.setpointNodes;
+        branchComponents.push(...path.components);
+      } else {
+        putObj(objects, "Coil:Cooling:DX:TwoSpeed", coilName, coolingCoil);
+        // EnergyPlus 26.1 accepts a DX coil system on an air branch. Its sensor
+        // reads the coil outlet where the mixed-air manager sets the temperature.
+        const systemName = `${coilName}_System`;
+        putObj(objects, "CoilSystem:Cooling:DX", systemName, {
+          availability_schedule_name: coolSchedName,
+          dx_cooling_coil_system_inlet_node_name: prevAirNode,
+          dx_cooling_coil_system_outlet_node_name: afterCoolNode,
+          dx_cooling_coil_system_sensor_node_name: afterCoolNode,
+          cooling_coil_object_type: coolingCoilType,
+          cooling_coil_name: coilName,
+        });
+        branchComponents.push({
+          component_object_type: "CoilSystem:Cooling:DX",
+          component_name: systemName,
+          component_inlet_node_name: prevAirNode,
+          component_outlet_node_name: afterCoolNode,
+        });
+      }
     }
     prevAirNode = afterCoolNode;
 
@@ -2961,18 +3058,24 @@ export function compileHvacTopologyToEpJson(
       isPartLinkedTo(rp, boilers, /heating_water|hot_water|hw|hydronic/) ||
       hasAnyConnectorSystem(rp.def, /heating_water|hot_water|hw/) ||
       (heatSec !== undefined && /hw|water|hydronic/.test(`${heatSec.role} ${heatSec.name}`.toLowerCase()));
+    // Hot gas reheat uses the refrigerant circuit. A gas connector or burner still indicates fuel.
+    const fuelText = (text: string) => control ? text.replace(/\bhot[ -]+gas[ -]+reheat\b/g, "") : text;
     const useFuelHeat =
       !linkedHw &&
       (hasAnyConnectorSystem(rp.def, /gas|fuel/) ||
-        (heatSec !== undefined && /fuel|gas|furnace|burner/.test(`${heatSec.role} ${heatSec.name}`.toLowerCase())) ||
-        /\bgas\b|\bfurnace\b/.test(rp.textKey));
+        (heatSec !== undefined && /fuel|gas|furnace|burner/.test(fuelText(`${heatSec.role} ${heatSec.name}`.toLowerCase()))) ||
+        /\bgas\b|\bfurnace\b/.test(fuelText(rp.textKey)));
     const useHwCoil = linkedHw || (hasModeledHw && !useFuelHeat && rp.kind === "ahu");
-    let heatingCoilType: "Coil:Heating:Water" | "Coil:Heating:Electric" | "Coil:Heating:Fuel";
+    let heatingCoilType: HvacTopologyAirLoopSummary["heatingCoilType"];
     let usedHwLoopName: string | undefined;
 
     const heatSchedName = resolveScheduleFromModel(ctx, heatSec?.scheduleKey ?? rp.def.scheduleKey, schedName);
-    const afterHeatNode = `${loopName}_HeatCoilOutNode`;
-    if (useHwCoil) {
+    if (control) {
+      if (useHwCoil || useFuelHeat || useChwCoil || hasEnergyRecovery) {
+        throw new Error(`${loopName}: DOAS controls require DX cooling, heat pump and electric trim without a recovery wheel.`);
+      }
+      heatingCoilType = "Coil:Heating:DX:SingleSpeed";
+    } else if (useHwCoil) {
       heatingCoilType = "Coil:Heating:Water";
       usedHwLoopName = hwLoopName;
       const coilName = `${loopName}_HeatingCoil_HW`;
@@ -3084,7 +3187,7 @@ export function compileHvacTopologyToEpJson(
         availability_schedule_name: fanSchedName,
         fan_total_efficiency: roundN(fanEff, 3),
         pressure_rise: roundN(fanDeltaP, 1),
-        maximum_flow_rate: "Autosize",
+        maximum_flow_rate: control?.airflowM3s ?? "Autosize",
         fan_power_minimum_flow_rate_input_method: "Fraction",
         fan_power_minimum_flow_fraction: 0.3,
         motor_efficiency: 0.9,
@@ -3102,7 +3205,7 @@ export function compileHvacTopologyToEpJson(
         availability_schedule_name: fanSchedName,
         fan_total_efficiency: roundN(fanEff, 3),
         pressure_rise: roundN(fanDeltaP, 1),
-        maximum_flow_rate: "Autosize",
+        maximum_flow_rate: control?.airflowM3s ?? "Autosize",
         motor_efficiency: 0.9,
         motor_in_airstream_fraction: 1.0,
         air_inlet_node_name: prevAirNode,
@@ -3128,7 +3231,7 @@ export function compileHvacTopologyToEpJson(
     });
 
     const satC = isDoas
-      ? (options.defaultDoasSupplyAirTempC ?? 18.3)
+      ? (control?.supplyC ?? options.defaultDoasSupplyAirTempC ?? 18.3)
       : (options.defaultSupplyAirTempC ?? 12.8);
     const satSchedName = `${loopName}_SAT_Schedule`;
     putObj(objects, "Schedule:Constant", satSchedName, {
@@ -3142,7 +3245,7 @@ export function compileHvacTopologyToEpJson(
     });
     // The coils, and the economizer's mixed air, hold the supply setpoint less the draw-through fan's heat.
     putObj(objects, "NodeList", `${loopName}_CoilSetpointNodes`, {
-      nodes: [oaMixedNode, afterCoolNode, afterHeatNode].map((node_name) => ({ node_name })),
+      nodes: [oaMixedNode, ...(controlledNodes ?? [afterCoolNode, afterHeatNode])].map((node_name) => ({ node_name })),
     });
     putObj(objects, "SetpointManager:MixedAir", `${loopName}_CoilSetpoints`, {
       control_variable: "Temperature",
@@ -3163,6 +3266,19 @@ export function compileHvacTopologyToEpJson(
     const centralTerminals: HvacTerminalSummary[] = [];
     const autosizedTerminal: HvacSizingRow = { source: "autosized", detail: "autosized from the zone's design load" };
 
+    const fixedFlows = new Map<ElementId, number>();
+    if (control) {
+      for (const z of servedZones) {
+        const cfm = terminalCfm.get(z.spaceId);
+        // A scope filter must never move the omitted rooms' airflow to the visible one.
+        const singleRoom = servedZones.length === 1 && !reachOf(rp).hasExcludedRooms;
+        const flow = cfm === undefined && singleRoom ? control.airflowM3s : (cfm ?? 0) * CFM_TO_M3S;
+        if (!(flow > 0)) throw new Error(`${loopName}: specify each room's DOAS diffuser flow.`);
+        fixedFlows.set(z.spaceId, flow);
+      }
+      const total = [...fixedFlows.values()].reduce((sum, flow) => sum + flow, 0);
+      if (Math.abs(total / control.airflowM3s - 1) > 0.001) throw new Error(`${loopName}: terminal flows must equal DOAS airflow.`);
+    }
     for (const z of servedZones) {
       const termInNode = `${loopName}_${z.zoneName}_TermInNode`;
       const termOutNode = `${loopName}_${z.zoneName}_TermOutNode`;
@@ -3264,7 +3380,7 @@ export function compileHvacTopologyToEpJson(
           availability_schedule_name: schedName,
           air_inlet_node_name: termInNode,
           air_outlet_node_name: termOutNode,
-          maximum_air_flow_rate: "Autosize",
+          maximum_air_flow_rate: fixedFlows.get(z.spaceId) ?? "Autosize",
         });
         putObj(objects, "ZoneHVAC:AirDistributionUnit", aduName, {
           air_distribution_unit_outlet_node_name: termOutNode,
@@ -3282,7 +3398,8 @@ export function compileHvacTopologyToEpJson(
           equipmentId: rp.part.id,
           equipmentMark: rp.part.mark,
         });
-        centralTerminals.push({ zoneName: z.zoneName, object: "AirTerminal:SingleDuct:ConstantVolume:NoReheat", name: termName, airflow: autosizedTerminal });
+        centralTerminals.push({ zoneName: z.zoneName, object: "AirTerminal:SingleDuct:ConstantVolume:NoReheat", name: termName,
+          airflow: control ? { source: "design_data", detail: `${fixedFlows.get(z.spaceId)} m³/s outdoor air` } : autosizedTerminal });
       }
 
       if (!isDoas) primaryAirLoopServedSpaces.add(z.spaceId);
@@ -3307,7 +3424,7 @@ export function compileHvacTopologyToEpJson(
     putObj(objects, "AirLoopHVAC", loopName, {
       ...(waterCoilControllers.length > 0 ? { controller_list_name: `${loopName}_Controllers` } : {}),
       availability_manager_list_name: availListName,
-      design_supply_air_flow_rate: "Autosize",
+      design_supply_air_flow_rate: control?.airflowM3s ?? "Autosize",
       branch_list_name: branchListName,
       supply_side_inlet_node_name: supplyInletNode,
       demand_side_outlet_node_name: demandOutletNode,
@@ -3318,14 +3435,14 @@ export function compileHvacTopologyToEpJson(
     putObj(objects, "Sizing:System", `SizingSystem_${loopName}`, {
       airloop_name: loopName,
       type_of_load_to_size_on: isDoas ? "VentilationRequirement" : "Sensible",
-      design_outdoor_air_flow_rate: "Autosize",
+      design_outdoor_air_flow_rate: control?.airflowM3s ?? "Autosize",
       central_heating_maximum_system_air_flow_ratio: hasVavTerminals ? 0.3 : 1.0,
       preheat_design_temperature: 7.0,
       preheat_design_humidity_ratio: 0.008,
       precool_design_temperature: roundN(satC, 2),
       precool_design_humidity_ratio: 0.008,
       central_cooling_design_supply_air_temperature: roundN(satC, 2),
-      central_heating_design_supply_air_temperature: isDoas ? 21.1 : 35.0,
+      central_heating_design_supply_air_temperature: isDoas ? control?.supplyC ?? 21.1 : 35.0,
       type_of_zone_sum_to_use: "NonCoincident",
       "100_outdoor_air_in_cooling": isDoas ? "Yes" : "No",
       "100_outdoor_air_in_heating": isDoas ? "Yes" : "No",
@@ -3338,17 +3455,21 @@ export function compileHvacTopologyToEpJson(
     const sourceDoasId = doasCascadeTarget.get(rp.part.id);
     const cascadeFromAirLoop = sourceDoasId ? airLoopNameByPartId.get(sourceDoasId) : undefined;
 
-    // A central air handler (chilled water, VAV or a DOAS) holds a supply-air setpoint; nothing on it is hard-sized from its data yet.
+    // Without an explicit DOAS selection, the central loop retains design-day sizing.
     const central: HvacSizingRow = { source: "autosized", detail: "Sizing:System from the zones' design-day loads; this central air handler's ratings are not read" };
     recordMapped(rp, equipmentKindOf(rp, isDoas), servedZones.map((z) => z.zoneName), mappedBy, {
       systemObject: "AirLoopHVAC",
       systemName: loopName,
       airLoopName: loopName,
       terminals: centralTerminals,
-      ...zoneSupplyOf(servedZones, terminalCfm),
-      controlZoneDetail: `none: the supply air is held at ${roundN(satC, 1)} °C (SetpointManager:Scheduled); the terminals control each zone`,
-      sizing: { coolingCapacity: central, heatingCapacity: central, airflow: central },
-      outdoorAir: `Controller:OutdoorAir, minimum autosized from the zones' outdoor-air requirements; ${economizerControl ? `economizer (${economizerControl.from}), ${economizerControl.text}` : isDoas ? "100% outdoor air" : "no economizer"}${hasEnergyRecovery ? "; HeatExchanger:AirToAir:SensibleAndLatent" : ""}`,
+      ...zoneSupplyOf(servedZones, terminalCfm, control?.airflowM3s),
+      controlZoneDetail: control ? `Coil dew point ${control.dewPointC} °C, supply ${control.supplyC} °C after reheat and fan` : `none: the supply air is held at ${roundN(satC, 1)} °C (SetpointManager:Scheduled); the terminals control each zone`,
+      sizing: control ? {
+        coolingCapacity: { source: "design_data", detail: `${control.coolingW} W gross rated DX` },
+        heatingCapacity: { source: "design_data", detail: `${control.heatPumpW} W heat pump, ${control.trimW} W trim` },
+        airflow: { source: "design_data", detail: `${control.airflowM3s} m³/s fixed` },
+      } : { coolingCapacity: central, heatingCapacity: central, airflow: central },
+      outdoorAir: control ? `100% outdoor air, ${control.airflowM3s} m³/s` : `Controller:OutdoorAir, minimum autosized from the zones' outdoor-air requirements; ${economizerControl ? `economizer (${economizerControl.from}), ${economizerControl.text}` : isDoas ? "100% outdoor air" : "no economizer"}${hasEnergyRecovery ? "; HeatExchanger:AirToAir:SensibleAndLatent" : ""}`,
     });
     airLoopSummaries.push({
       name: loopName,
@@ -3369,6 +3490,9 @@ export function compileHvacTopologyToEpJson(
   };
 
   for (const doas of doasUnits) if (!foldedErvIds.has(doas.part.id)) emitAirLoop(doas, true);
+  for (const id of controlIds) {
+    if (!controlledDoas.has(id)) throw new Error(`No exported dedicated outdoor air unit for DOAS control id "${id}".`);
+  }
   for (const ahu of ahuUnits) emitAirLoop(ahu, false);
 
   // A zone unit goes to the zones it serves (links, Zone.servedBy, its ducted diffusers); only a unit that

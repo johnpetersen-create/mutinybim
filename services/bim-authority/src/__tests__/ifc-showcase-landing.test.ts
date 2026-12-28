@@ -25,7 +25,7 @@ it("lands the actual mixed-discipline Showcase on an authority proposal and leav
   const planned = planIfcImport(source, { model: main, ...inputs });
   const result = await landImportOnBranch({
     createBranch: (args) => host.registry.create({ baseModelId: main.modelId, ...args }),
-    closeBranch: async (id) => void (await host.registry.close(id, actor.id)),
+    closeBranch: async (id) => void (await host.registry.close(id)),
     openBranch: async (id) => {
       const branch = await host.open(id);
       if (!branch) throw new Error("Unserved proposal " + id);

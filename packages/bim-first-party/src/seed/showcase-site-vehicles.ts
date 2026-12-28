@@ -2,6 +2,7 @@
 import { partDefinition, type Command, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { playBack } from "@permitzip/bim-pack-architecture";
 import { RECORDED_VEHICLES } from "./showcase-site-vehicles.recorded";
+import { motionComparisons } from "./showcase-motion";
 
 const sheetId = "sheet-g446-site-vehicles";
 const planId = "view-g446-site-vehicles-plan";
@@ -75,5 +76,6 @@ export function showcaseSiteVehiclesSheet(): readonly Command[] {
     },
     { type: "place_viewport", viewportId: "vp-g446-3d", sheetId, viewId: printedId, center: { x: 122, y: 118 }, scale: 90 },
     { type: "place_viewport", viewportId: "vp-g446-plan", sheetId, viewId: planId, center: { x: 276, y: 118 }, scale: 192 },
+    ...motionComparisons(sheetId),
   ];
 }
