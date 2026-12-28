@@ -34,6 +34,7 @@ export function branchCloseShowcaseCommands(): readonly Command[] {
         paragraph("SCRIPT BRANCH CLOSE  /  SYNTHETIC AND NOT ISSUED", true),
         paragraph(""),
         paragraph("CLOSE A FINISHED BRANCH WITHOUT DELETING IT", true),
+        paragraph("Find your open branches first under My branches in the branch menu, or choose Mine in the history graph."),
         paragraph(`1. Run the branch-close example (step "inspect"). It lists "${SHOWCASE_CLOSABLE_BRANCH}" as closable.`),
         paragraph('2. Run it with step "close", that branch as target and a reason. The preview names the branch and asks for approval.'),
         paragraph("3. Approve. The branch is closed: its history and elements stay, it is read-only, and nothing is deleted."),

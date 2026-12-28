@@ -11,11 +11,11 @@
  * act was signed afterwards, so a refused signature left records on the
  * design with no signed act; the recorder never learned who asked.
  */
-import type { ElementId } from "@permitzip/bim-kernel";
+import { LINT_SETTINGS_FIRM_ID, type ElementId } from "@permitzip/bim-kernel";
 import { lineageDeltaDigest, LineageError } from "@permitzip/bim-kernel/lineages";
 import { InMemoryLineageActs } from "../src";
 import type { LineageActRecorder, LineageCaller } from "../src/lineages";
-import { admit, avery, BASE, editTerminal, expectLineage, sam, startCopies } from "./support/w11-copies";
+import { admit, avery, BASE, editTerminal, expectLineage, sam, settle, startCopies } from "./support/w11-copies";
 
 /** Sam's shop copy with one edit, and Avery (who edits the design) named to review it. */
 async function shopWithAnEdit(acts?: LineageActRecorder) {
@@ -66,6 +66,31 @@ describe("cc1: a copy's acts are signed first, once, as the person who asked", (
     expect(callers).toHaveLength(1);
     expect(callers[0]).toMatchObject({ actorId: avery.id, connectionId: expect.stringMatching(/^conn-/) });
     expect(inner.recorded).toHaveLength(1);
+  });
+
+  it("requires a manager to accept back changes to the firm's rules", async () => {
+    const env = await startCopies();
+    const design = await admit(env, sam, BASE);
+    const { lineage } = expectLineage(await design.ask({ type: "lineage_create", name: "Check rules", role: "shop", owner: { party: "Acme Mechanical" } }), "lineage_saved");
+    if (!lineage.parent) throw new Error("missing parent");
+    env.members.set(BASE, sam.id, "manager");
+    const shop = await admit(env, sam, `${BASE}~${lineage.id}`);
+    shop.client.submit({ type: "save_catalog_entry", entry: { type: "lint_settings", name: "Firm", rules: {} } });
+    await settle();
+    expect(shop.outcomes[0]?.status).toBe("committed");
+    const head = shop.client.confirmedModel();
+    const recordIds = [LINT_SETTINGS_FIRM_ID];
+    const deltaDigest = lineageDeltaDigest(recordIds, lineage.parent.revision, id => head?.elements[id] ?? null);
+    env.copies.grant(BASE, lineage.id, avery.id, "review");
+    const back = { type: "lineage_accept_back", from: lineage.id, recordIds, deltaDigest };
+    const editor = await admit(env, avery, BASE);
+    const before = await env.host.main.store.head();
+    expect(expectLineage(await editor.ask(back), "request_refused").reason).toMatch(/Only a model manager/);
+    expect((await env.host.main.store.head()).revision).toBe(before.revision);
+    env.members.set(BASE, avery.id, "manager");
+    const manager = await admit(env, avery, BASE);
+    expectLineage(await manager.ask(back), "lineage_act_recorded");
+    expect((await env.host.main.store.head()).elements[LINT_SETTINGS_FIRM_ID]).toBeDefined();
   });
 
   it("the same act recorded again is the record already written", async () => {

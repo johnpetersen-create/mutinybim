@@ -453,6 +453,24 @@ describe('Large project history', () => {
 
   afterEach(() => localStorage.removeItem('mutiny.history.watch.' + MODEL_ID))
 
+  it('filters my open work before pagination, including proposals by my assistant', () => {
+    const host = createLocalEditorHost({ authorityUrl: 'ws://localhost/sync', userId: 'Author-0' })
+    const list = branches.map((b, i) => i >= 102 ? { ...b, createdBy: 'agent:Author-0:run' } : b)
+    render(<EditorHostProvider host={host}><BranchHistoryGraph {...props} branches={list} /></EditorHostProvider>)
+    click('Mine')
+    expect(lane(0)).toBeVisible()
+    expect(lane(102)).toHaveTextContent('In review')
+    expect(lane(101)).toBeNull()
+    expect(lane(103)).toBeNull()
+    expect(lane(104)).toBeNull()
+    search('102')
+    expect(lane(0)).toBeNull()
+    expect(lane(102)).toBeVisible()
+    search('')
+    click('Open')
+    expect(lane(101)).toBeVisible()
+  })
+
   it('compacts selected lanes, edges and anchors together and never lets old lanes displace commit labels', () => {
     const open = jest.fn()
     const compare = jest.fn()

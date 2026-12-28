@@ -21,7 +21,7 @@ The output directory must not already exist. Each model gets a copy of the exact
 
 ## Claim registry and positive controls (#96 and #100)
 
-The eleven pilot claims are registered in [claims.json](claims.json), with stable IDs, responsible product areas, intended code boundaries, and expected methods. Each listed assertion has a positive witness requirement. The registry rejects duplicate IDs, missing scope and boundaries, and an assertion with no witness definition. A named owner is the responsible area for review, not an assignment.
+The twelve pilot claims are registered in [claims.json](claims.json), with stable IDs, responsible product areas, intended code boundaries, and expected methods. Each listed assertion has a positive witness requirement. The registry rejects duplicate IDs, missing scope and boundaries, and an assertion with no witness definition. A named owner is the responsible area for review, not an assignment.
 
 The reporter checks the witness artifact bytes after checking their declared hashes. A bounded Alloy assertion needs a satisfying run from the same model, packet, and scope. A TLC witness needs the corresponding reached predicate and matching model and configuration, apart from the checked invariants. Test and fixture assertions need their named positive outcomes, such as a parsed replay, an executed TAP subtest, or a passing IDS case with at least one applicable occurrence. Passing mutation controls are not witnesses. The sharing model includes explicit nonempty witnesses for isolation of branch and linked references, and for identical visible results on two surfaces.
 
@@ -51,7 +51,7 @@ Supply any number of `mutinybim-verification/v1` JSON packets from actual runs. 
 }
 ```
 
-This example is illustrative, not evidence. Artifact paths are relative to the packet, with no parent traversal. Check IDs must be unique within an item across packets. A report that omits a registered assertion, provides a different kind of evidence, or omits a matching positive witness leaves that item **not checked**. A failed check is never hidden by a pass. Proof, bounded model checking, tests of the implementation, and validation of one fixture stay separate. `--require-all` checks that all registered assertions for the eleven items have appropriately labeled evidence and their listed positive witnesses. It does not check that every possible claim for any item has been verified.
+This example is illustrative, not evidence. Artifact paths are relative to the packet, with no parent traversal. Check IDs must be unique within an item across packets. A report that omits a registered assertion, provides a different kind of evidence, or omits a matching positive witness leaves that item **not checked**. A failed check is never hidden by a pass. Proof, bounded model checking, tests of the implementation, and validation of one fixture stay separate. `--require-all` checks that all registered assertions for the twelve items have appropriately labeled evidence and their listed positive witnesses. It does not check that every possible claim for any item has been verified.
 
 The reporter returns 1 for a reported failure, 2 for missing evidence when `--require-all` is used, and 3 for unusable input. It never gives a percentage or a formal-verification seal.
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { partGeometryForChecks } from "@permitzip/bim-editor/contracts/bim/part-geometry";
-import { branchAcceptsEdits, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict, type RecordNotDeleted } from "@permitzip/bim-kernel";
+import { branchAcceptsEdits, branchCreator, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict, type RecordNotDeleted } from "@permitzip/bim-kernel";
 import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
 import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
 import { NO_AREA } from "./area";
@@ -494,7 +494,7 @@ export function toSliceBranchInfo(ref: BranchRef, proposals: Proposals = []): Sl
 /** Only branches returned by the latest authorized list may carry derived findings.
  * A cached welcome still identifies the current copy when the list is unavailable.
  */
-export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals: Proposals = []) {
+export function sliceBranchContext(current: BranchRef | null, visible: readonly BranchRef[], proposals: Proposals = [], viewerId?: string) {
   const complete = "complete" in proposals && proposals.complete;
   const byBranch = new Map<string, BranchProposalInfo>();
   // The newest record comes first. Index once, including on large hosted branch lists.
@@ -503,7 +503,8 @@ export function sliceBranchContext(current: BranchRef | null, visible: readonly 
   }
   const branches = visible.map((b) => {
     const found = byBranch.get(b.branchId);
-    return toSliceBranchInfo(b, { waiting: found ? [found] : [], complete });
+    const info = toSliceBranchInfo(b, { waiting: found ? [found] : [], complete });
+    return viewerId ? { ...info, mine: branchCreator(b, viewerId).mine } : info;
   });
   const index = current ? visible.findIndex((b) => b.modelId === current.modelId) : -1;
   return { branches, branch: current ? branches[index] ?? toSliceBranchInfo(current) : null };

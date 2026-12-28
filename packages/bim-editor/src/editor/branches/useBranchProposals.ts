@@ -69,7 +69,13 @@ export function pullProposalsByBranch(pulls: readonly Pick<PullRequestView, 'bra
   return proposals
 }
 
-const NONE: ReadonlyMap<string, BranchProposal> = new Map()
+interface BranchReview {
+  readonly proposals: ReadonlyMap<string, BranchProposal>
+  /** Only names the host already shared with this viewer for this model. */
+  readonly names: ReadonlyMap<string, string>
+}
+
+const NONE: BranchReview = { proposals: new Map(), names: new Map() }
 
 /**
  * Which branches of the project have a pending merge proposal,
@@ -81,17 +87,20 @@ export function useBranchProposals(projectId: string | undefined, enabled: boole
   const data = useOptionalEditorHost()?.data
   const port = data?.pullRequests ?? data?.responsibilities
   const [nonce, setNonce] = useState(0)
-  const [answer, setAnswer] = useState<{ readonly projectId: string; readonly port: typeof port; readonly channel: typeof channel; readonly proposals: ReadonlyMap<string, BranchProposal> } | null>(null)
+  const [answer, setAnswer] = useState<{ readonly projectId: string; readonly port: typeof port; readonly channel: typeof channel; readonly review: BranchReview } | null>(null)
 
   useEffect(() => {
     if (!enabled || !projectId || !port) return
     const controller = new AbortController()
     const load = 'request' in port
-      ? port.request({ action: 'pullList' }).then(answer => pullProposalsByBranch(answer.pulls))
-      : fetchBranchProposalsFrom(port, projectId, controller.signal).then(pendingProposalsByBranch)
+      ? port.request({ action: 'pullList' }).then(({ pulls, candidates }) => ({
+          proposals: pullProposalsByBranch(pulls),
+          names: new Map(candidates.map(person => [person.id, person.name])),
+        }))
+      : fetchBranchProposalsFrom(port, projectId, controller.signal).then(rows => ({ proposals: pendingProposalsByBranch(rows), names: NONE.names }))
     load.then(
-      (proposals) => {
-        if (!controller.signal.aborted) setAnswer({ projectId, port, channel, proposals })
+      (review) => {
+        if (!controller.signal.aborted) setAnswer({ projectId, port, channel, review })
       },
       (err: unknown) => {
         if (controller.signal.aborted) return
@@ -104,5 +113,6 @@ export function useBranchProposals(projectId: string | undefined, enabled: boole
   }, [port, projectId, channel, enabled, nonce])
 
   const reload = useCallback(() => setNonce((n) => n + 1), [])
-  return { proposals: enabled && answer && answer.projectId === projectId && answer.port === port && answer.channel === channel ? answer.proposals : NONE, reload }
+  const review = enabled && answer && answer.projectId === projectId && answer.port === port && answer.channel === channel ? answer.review : NONE
+  return { ...review, reload }
 }

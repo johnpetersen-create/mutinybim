@@ -1,4 +1,4 @@
-import { optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { massingFitReadInput, readMassingFit, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -936,6 +936,84 @@ export interface CivilUtilityGroundProfile {
   readonly note: string;
 }
 
+/** One pipe bound to one CAD layer for `civil.reviewCadUtilityRevision`. */
+export interface CivilCadUtilityBinding {
+  /** A straight pipe run segment id. Each pipe once. */
+  readonly segment: string;
+  /** The CAD layer that holds exactly one 3D line for this pipe in each revision. Matched without case. Each layer once. */
+  readonly layer: string;
+  /** What the line's height marks: the pipe's invert, its centreline, or its outside crown. */
+  readonly z: "invert" | "centerline" | "crown";
+}
+
+/** What `civil.reviewCadUtilityRevision` compares: two linked CAD revisions, one grading surface, 1 to 16 pipes. */
+export interface CivilCadUtilityRevisionSpec {
+  /** The earlier linked DWG or DXF (`documents.linkCad` id). */
+  readonly before: string;
+  /** The later linked DWG or DXF. */
+  readonly after: string;
+  /** The grading surface's id (`gs-…`), for cover at the ends. */
+  readonly surface: string;
+  /** The drawings' unit, stated. Each drawing must be linked in it, and a file header that names another unit is refused. */
+  readonly unit: "mm" | "cm" | "m" | "in" | "ft";
+  readonly bindings: readonly CivilCadUtilityBinding[];
+}
+
+/** One revision's line for a pipe. Elevations are model elevations in mm; pairs are [pipe start, pipe end]. */
+export type CivilCadRevisionLine =
+  | { readonly state: "not_read"; readonly reason: "no_line" | "several_lines" | "flat_line" | "cannot_orient"; readonly lines: number; readonly message: string }
+  | {
+      readonly state: "read";
+      /** True when the line was drawn from the pipe's end towards its start. */
+      readonly reversed: boolean;
+      readonly endsMm: readonly [{ readonly x: number; readonly y: number }, { readonly x: number; readonly y: number }];
+      readonly invertsMm: readonly [number, number];
+      /** Rise over run from start to end. Negative falls towards the pipe's end. */
+      readonly slope: number;
+      /** Plan distance from each saved pipe end to the matched line end. */
+      readonly planShiftMm: readonly [number, number];
+      /** This line's invert minus the saved pipe's. */
+      readonly invertShiftMm: readonly [number, number];
+      /** Ground minus outside crown at each line end, or null where the surface has no face. */
+      readonly endCoverMm: readonly [number | null, number | null];
+    };
+
+export type CivilCadRevisionRow =
+  | {
+      readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"];
+      readonly state: "not_read";
+      readonly reason: "not_found" | "not_a_straight_pipe" | "no_level" | "outer_diameter_unknown" | "half_recorded_inverts" | "no_plan_length";
+      readonly message: string;
+    }
+  | {
+      readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"];
+      readonly state: "read";
+      readonly outerDiameterMm: number;
+      readonly saved: {
+        readonly invertBasis: "recorded_inverts" | "pipe_geometry";
+        readonly invertsMm: readonly [number, number];
+        readonly slope: number;
+        readonly endCoverMm: readonly [number | null, number | null];
+      };
+      readonly before: CivilCadRevisionLine;
+      readonly after: CivilCadRevisionLine;
+      /** After minus before, at the pipe's start and end, when both revisions were read. */
+      readonly revisionInvertShiftMm: readonly [number, number] | null;
+    };
+
+export interface CivilCadUtilityRevision {
+  readonly before: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly after: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly surfaceId: string;
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly rows: readonly CivilCadRevisionRow[];
+  /** A read: nothing is changed or connected. */
+  readonly note: string;
+}
+
+const CAD_REVISION_OPTIONS = knownOptionKeys<CivilCadUtilityRevisionSpec>({ before: true, after: true, surface: true, unit: true, bindings: true });
+const CAD_BINDING_OPTIONS = knownOptionKeys<CivilCadUtilityBinding>({ segment: true, layer: true, z: true });
+
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
   | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
@@ -1667,6 +1745,27 @@ export const civil = {
       segmentIds: [...spec.segments],
       spacingMm: lengthMm(spec.spacing, "Station spacing"),
       ...(spec.verticalUncertainty === undefined ? {} : { verticalUncertaintyMm: lengthMm(spec.verticalUncertainty, "Vertical uncertainty") }),
+    });
+  },
+
+  /**
+   * Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`). Each binding names
+   * one pipe, one layer that holds exactly one 3D line for it in each of two linked drawings, and what the line's height
+   * marks. For each pipe: the saved end inverts, each revision's end inverts matched to the pipe's ends, plan and invert
+   * shift at each end, signed slope, and cover at the two ends. A read: nothing is changed or connected. It refuses in words
+   * a layer with no line or several, a 2D line, a line it can't orient, and a unit that isn't stated or doesn't match.
+   */
+  reviewCadUtilityRevision(ctx: ScriptContext, spec: CivilCadUtilityRevisionSpec): CivilCadUtilityRevision {
+    const helper = "civil.reviewCadUtilityRevision";
+    assertKnownOptions(spec, CAD_REVISION_OPTIONS, helper);
+    if (!isReadonlyArray(spec.bindings)) throw new ScriptRunError(`${helper} needs bindings: one { segment, layer, z } per pipe.`);
+    for (const binding of spec.bindings) assertKnownOptions(binding, CAD_BINDING_OPTIONS, `${helper} binding`);
+    return ctx.read("civil.cad_utility_revision", {
+      beforeId: spec.before,
+      afterId: spec.after,
+      surfaceId: spec.surface,
+      ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+      bindings: spec.bindings.map((b) => ({ segmentId: b.segment, layer: b.layer, z: b.z })),
     });
   },
 

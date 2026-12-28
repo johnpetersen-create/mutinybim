@@ -97,7 +97,7 @@ export function BranchHeader({ channel, connected, canEdit, approvals, manager =
   const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected, projectId)
   const canRefresh = state.status !== 'unavailable' && connected
   const proposalsOn = state.status === 'ready' && !state.refreshError && connected
-  const { proposals, reload: reloadProposals } = useBranchProposals(projectId, proposalsOn, channel)
+  const { proposals, names, reload: reloadProposals } = useBranchProposals(projectId, proposalsOn, channel)
   // Another page or agent can start, propose, merge or close a branch: read both again when the person looks.
   const refresh = useCallback(() => {
     reload()
@@ -205,6 +205,7 @@ export function BranchHeader({ channel, connected, canEdit, approvals, manager =
         <div className="flex h-full max-w-[35%] shrink-0 items-center justify-between gap-1 border-r border-border px-2 max-sm:max-w-12 max-sm:px-0" style={railWidth === undefined ? undefined : { width: railWidth }}>
           {railWidth && projectName ? <span className="hidden max-w-[55%] shrink-0 truncate pl-2 text-[13px] font-semibold lg:block" title={projectName}>{projectName}</span> : null}
           <BranchPicker
+            creatorNames={names}
             current={current}
             currentActions={compact ? (
               <>

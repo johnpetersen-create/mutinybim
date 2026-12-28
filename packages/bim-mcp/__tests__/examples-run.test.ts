@@ -1060,6 +1060,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
   }, 120_000);
 
+  it("cad-utility-revision reads the sewer in both survey revisions and finds the downstream invert 40 mm lower", async () => {
+    const result = await run("cad-utility-revision");
+    const report = result.report?.find((r) => r.label === "Survey revision of the sewer")?.value as {
+      saved: { invertBasis: string }; before: { state: string; reversed: boolean }; after: { state: string; reversed: boolean; planShiftMm: number[] };
+      revisionInvertShiftMm: number[];
+    } | undefined;
+    if (!report) throw new Error("Expected the survey revision report");
+    expect(report.saved.invertBasis).toBe("pipe_geometry");
+    expect(report.before).toMatchObject({ state: "read", reversed: false });
+    expect(report.after).toMatchObject({ state: "read", reversed: true, planShiftMm: [0, 20] });
+    expect(report.revisionInvertShiftMm).toEqual([0, -40]);
+    // A read: the two linked drawings are the only underlays, and both are unchanged.
+    expect(ofKind(result.model, "drawing_underlay")).toHaveLength(2);
+  }, 120_000);
+
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

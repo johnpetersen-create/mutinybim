@@ -50,6 +50,7 @@ describe("b8-branch-access", () => {
     await settle();
     const made = expectAnswer(await editor.client.request({ type: "branch_create", name: "Option A" }), "branch_saved");
 
+    expect(made.branch.createdBy).toBe(avery.id);
     const listed = expectAnswer(await viewer.client.request({ type: "branch_list" }), "branches");
     expect(listed.branches.map((b) => b.name)).toEqual(["Option A"]);
     expect(expectAnswer(await viewer.client.request({ type: "branch_create", name: "Mine" }), "request_refused").reason).toBe(BRANCH_EDIT_REQUIRED);
@@ -61,6 +62,17 @@ describe("b8-branch-access", () => {
     const replies: string[] = [];
     await host.main.hub.handle({ id: "stranger", send: (d) => replies.push(d) }, JSON.stringify({ type: "branch_list", requestId: "r1" }));
     expect(replies.map((r) => JSON.parse(r).type)).toEqual(["denied"]);
+  });
+
+  it("keeps local creators distinct even when the demo admits both without sign-in", async () => {
+    const host = await startHost();
+    const a = attach(host.main.hub, avery, "a", { local: true, modelId: "site-1" });
+    const b = attach(host.main.hub, jordan, "b", { local: true, modelId: "site-1" });
+    await settle();
+    expectAnswer(await a.client.request({ type: "branch_create", name: "Layout A" }), "branch_saved");
+    expectAnswer(await b.client.request({ type: "branch_create", name: "Layout B" }), "branch_saved");
+    const list = expectAnswer(await b.client.request({ type: "branch_list" }), "branches");
+    expect(list.branches.map(branch => branch.createdBy).sort()).toEqual([avery.id, jordan.id]);
   });
 
   it("a branch that does not exist is not served", async () => {

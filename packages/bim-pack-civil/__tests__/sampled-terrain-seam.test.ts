@@ -100,6 +100,24 @@ it("a high-valence native wheel sample reports its budget separately from missin
   expect(answer.conflicts).toEqual(expect.arrayContaining([expect.objectContaining({kind:"sampled_support_budget",marginMm:null})]));
 });
 
+it("samples a small face beyond the drawing bounds without extending legacy elevations", () => {
+  const flat = terraces(false, 1100, 0);
+  const query = gradingSurfaceQuery({
+    ...flat,
+    points: [...flat.points,
+      { id: "left", easting: -0.5, northing: 4000, elevation: 0 },
+      { id: "right", easting: 0.5, northing: 4000, elevation: 0 },
+      { id: "tip", easting: 0, northing: 4000.75, elevation: 20 },
+    ],
+    faces: [...flat.faces, { a: 8, b: 9, c: 10 }],
+  });
+  // Halfway from the base to the tip, only the 0.375 mm² face supports the point.
+  expect(query?.sampledSupportAt(0, 4000.375)).toMatchObject({ status: "supported", elevationMm: 10 });
+  expect(query?.sampledSupportAt(0.5, 4000.375).status).toBe("off_surface");
+  expect(query?.sampledSupportAt(0, 4001).status).toBe("off_surface");
+  expect(query?.elevationAt(0, 4000.375)).toBeNull();
+});
+
 it("includes a sub-mm² incident face even when the drawing and legacy height omit it", () => {
   const flat = terraces(false, 1100, 0);
   // A 0.25 mm² triangle touches the first front wheel. Its area is below

@@ -240,3 +240,13 @@ describe("branches.list(ctx) proposal status through the core MCP tools", () => 
     expect(result.apply_with).toBeUndefined();
   }, 120_000);
 });
+
+it("marks my visible branches across assistant runs without exposing creator ids", () => {
+  const current = ref({ createdBy: "agent:avery:run" });
+  const viewer = "agent:avery:next";
+  const visible = [current, ref({ createdBy: "avery" }), ref({ createdBy: "agent:other:run" })];
+  const { branches } = sliceBranchContext(current, visible, [], viewer);
+  expect(branches.map(b => b.mine)).toEqual([true, true, false]);
+  expect(branches[0]).not.toHaveProperty("createdBy");
+  expect(sliceBranchContext(current, [], [], viewer).branch).not.toHaveProperty("mine");
+});

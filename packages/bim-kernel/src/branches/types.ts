@@ -6,6 +6,16 @@
  * and agent sessions work on it unchanged. Its record says what it came from.
  */
 
+import { parseAgentSubject } from "../authorship/author";
+
+/** For display and filtering only. Creation does not grant access or approval rights. */
+export function branchCreator(branch: BranchRef, viewerId?: string) {
+  const agent = parseAgentSubject(branch.createdBy);
+  const personId = agent?.personSubject ?? branch.createdBy;
+  const viewer = viewerId && (parseAgentSubject(viewerId)?.personSubject ?? viewerId);
+  return { personId, assistant: !!agent, mine: !!viewer && viewer !== "*" && viewer === personId };
+}
+
 export type BranchState = "open" | "merge_proposed" | "merged" | "closed";
 
 export const BRANCH_STATES: readonly BranchState[] = ["open", "merge_proposed", "merged", "closed"];

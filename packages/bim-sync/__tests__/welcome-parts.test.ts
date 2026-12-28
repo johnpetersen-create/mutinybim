@@ -77,6 +77,26 @@ test("a client that reads parts gets the same model, and hears how much of it is
   client.closed();
 });
 
+test("a filtered welcome small enough for one frame is sent whole", async () => {
+  const { hub } = await served(large);
+  const frames: string[] = [];
+  const conn = {
+    id: "filtered",
+    filterBeforeSplit: (raw: string) => {
+      const welcome = JSON.parse(raw) as { model: ModelState };
+      return JSON.stringify({ ...welcome, model: { ...welcome.model, elements: {} } });
+    },
+    send: (data: string) => { frames.push(data); client.receive(data); },
+  };
+  const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, sam,
+    {}, 0, { modelId: large.modelId });
+  hub.join(conn);
+  client.opened();
+  await flush();
+  expect(frames.some(frame => frame.startsWith('{"type":"welcome_part"'))).toBe(false);
+  expect(client.confirmedModel()?.elements).toEqual({});
+});
+
 test("an older client, and a small model, still get one whole message", async () => {
   const { hub } = await served(large);
   const frames: string[] = [];
