@@ -28,6 +28,7 @@ const NAMES: ReadonlyMap<string, string> = new Map<string, string>([
   ['IFCRAMPFLIGHT', 'Ramp flights'],
   ['IFCELEMENTASSEMBLY', 'Assemblies'],
   ['IFCBUILDINGELEMENTPROXY', 'Generic objects'],
+  ['IFCOPENINGELEMENT', 'Openings'],
   ['IFCSITE', 'Site'],
   ['IFCPIPESEGMENT', 'Pipes'],
   ['IFCPIPEFITTING', 'Pipe fittings'],

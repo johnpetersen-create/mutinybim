@@ -1,14 +1,14 @@
 'use client'
 
 import { ChevronDown, Eye } from 'lucide-react'
-import { hiddenReferenceCategories, isOverheadReferenceCategory, LINE_WEIGHTS, REFERENCE_DISPLAY_PRESETS, REFERENCE_PRESET_LABEL, MAX_REFERENCE_TRANSPARENCY_PCT, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplayPreset } from '@permitzip/bim-kernel'
+import { changedReferenceCategories, hiddenReferenceCategories, isOverheadReferenceCategory, LINE_WEIGHTS, linkedCategoryOf, REFERENCE_DISPLAY_PRESETS, REFERENCE_PRESET_LABEL, storedCategoryDisplay, MAX_REFERENCE_TRANSPARENCY_PCT, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplayPreset } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Slider } from '../../ui/slider'
-import { linkedCategoryLabel, linkedCategoryRows } from './linked-category-names'
+import { linkedCategoryLabel, linkedCategoryNoun, linkedCategoryRows } from './linked-category-names'
 import type { LinkedDisplay } from './use-linked-display'
 import { LinkedDisplayBeforeAfter, LinkedDisplayPreview } from './LinkedDisplayPreview'
 
@@ -192,7 +192,7 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
         const { stored, resolved, preset } = display.entry(r.id)
         const sliderId = `linked-transparency-${r.id}`
         // What the view stores: `resolved` also lists the classes each category covers.
-        const changed = Object.keys(stored?.categories ?? {})
+        const changed = changedReferenceCategories(stored, display.surface)
         return (
           <div key={r.id} className="flex flex-col gap-2" data-testid="linked-model-display-row" data-preset={preset}>
             <p className="text-xs font-medium">{r.label}</p>
@@ -268,8 +268,16 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                   <FieldGroup className="gap-1 pl-2">
                     {linkedCategoryRows(changed).map((c) => {
                       const id = `linked-cat-${r.id}-${c.category}`
-                      const category = stored?.categories?.[c.category]
-                      const choice = categoryChoice(category)
+                      // A class set on its own is an exception to its category, and reads as what really draws.
+                      const covering = linkedCategoryOf(c.category)
+                      const inherited = covering === c.category ? undefined : stored?.categories?.[covering]?.visible
+                      const category = storedCategoryDisplay(stored?.categories, c.category)
+                      // Shown inside a hidden category with no colour of its own: name the model's, so "Like the model" can still clear it.
+                      const choice = categoryChoice(inherited === false && category?.visible && category.halftone === undefined ? { halftone: resolved.halftone } : category)
+                      const keepShown = (next: CategoryChoice): ReferenceCategoryDisplay | null => {
+                        const style = categoryOverride(next)
+                        return inherited === false && (next === 'halftone' || next === 'ink') ? { ...style, visible: true } : style
+                      }
                       const overhead = display.surface === '3d' && isOverheadReferenceCategory(c.category)
                       const showOverhead = overhead && category?.visible === true
                       return (
@@ -282,8 +290,8 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                               <FieldLabel className="text-xs font-normal">
                                 <Checkbox
                                   checked={showOverhead}
-                                  disabled={!canEdit}
-                                  aria-label={`Print overhead ${c.label.toLowerCase()} of ${r.label}`}
+                                  disabled={!canEdit || inherited !== undefined}
+                                  aria-label={`Print overhead ${linkedCategoryNoun(c.category)} of ${r.label}`}
                                   onCheckedChange={(checked) => {
                                     const style = categoryOverride(choice)
                                     display.setCategory(r.id, r.label, c.category, checked === true ? { ...style, visible: true } : style)
@@ -298,8 +306,8 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                             disabled={!canEdit}
                             onValueChange={(value) => {
                               if (!isCategoryChoice(value) || value === choice) return
-                              const style = categoryOverride(value)
-                              display.setCategory(r.id, r.label, c.category, showOverhead && value !== 'hidden' ? { ...style, visible: true } : style)
+                              const style = keepShown(value)
+                              display.setCategory(r.id, r.label, c.category, showOverhead && inherited === undefined && value !== 'hidden' ? { ...style, visible: true } : style)
                             }}
                           >
                             <SelectTrigger id={id} size="sm" className="h-7 w-32 text-xs" aria-label={`${c.label} of ${r.label}`}>

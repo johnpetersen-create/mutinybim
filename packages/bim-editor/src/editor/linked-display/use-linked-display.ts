@@ -292,7 +292,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
 }
 
 export function linkedDisplayEntry(stored: ReferenceDisplay | undefined, surface: ReferenceSurface, discipline: LinkedModelDiscipline): LinkedDisplayEntry {
-  return { stored, resolved: resolveReferenceDisplay(stored, surface, discipline), preset: referenceDisplayPreset(stored ?? defaultReferenceDisplay(surface, discipline)) }
+  return { stored, resolved: resolveReferenceDisplay(stored, surface, discipline), preset: referenceDisplayPreset(stored ?? defaultReferenceDisplay(surface, discipline), surface) }
 }
 
 interface MakeArgs {
