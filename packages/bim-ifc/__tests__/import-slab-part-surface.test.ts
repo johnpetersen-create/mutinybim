@@ -391,6 +391,29 @@ describe("parts' shapes arriving after the checks have read the model", () => {
     expect(placed()).toEqual([]);
   });
 
+  it("lets a check already running finish on the shapes it started with, and reads the new ones when the next starts", () => {
+    const model = landed(file([{ outline: [[0, 0], [6000, 0], [6000, 2000], [2000, 2000], [2000, 6000], [0, 6000]], zb: 2800, th: 200 }]), [deck, unit("u", 1000, 5000, 3000, true)]);
+    const files = lastMeshFiles;
+    expect(files).not.toHaveLength(0);
+    meshFileBodies.clear();
+    const kept = new LintEngine();
+    withPackSet(packs, () => kept.build(model, []));
+    const opts = { config: readLintConfig({ ruleset: "issue" }), onlyRules: ["floating-equipment", "outside-building"] };
+    const named = (found: readonly Finding[]) => found.map((f) => `${f.rule} ${f.elementIds.join(",")}`).sort();
+    const reread = jest.spyOn(IndexState.prototype, "readNewShapes");
+    const steps = kept.checkSteps(opts);
+    let step = withPackSet(packs, () => steps.next());
+    expect(step.done).toBe(false);
+    // The file arrives between two steps of the check.
+    for (const [digest, bytes] of files) meshFileBodies.add(digest, bytes);
+    while (!step.done) step = withPackSet(packs, () => steps.next());
+    expect(reread).not.toHaveBeenCalled();
+    expect(named(step.value)).toEqual(["floating-equipment u", "outside-building u"]);
+    expect(named(withPackSet(packs, () => kept.check(opts)))).toEqual([]);
+    expect(reread).toHaveBeenCalledTimes(1);
+    reread.mockRestore();
+  });
+
   it("reads the parts again only when shapes arrive, never building the index again", () => {
     const model = landed(file([{ outline: [[0, 0], [6000, 0], [6000, 2000], [2000, 2000], [2000, 6000], [0, 6000]], zb: 2800, th: 200 }]), [deck, unit("u", 1000, 5000, 3000, true)]);
     expect(lastMeshFiles).toHaveLength(1);

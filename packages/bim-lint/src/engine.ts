@@ -121,28 +121,27 @@ export function findingOnLevel(f: Finding, model: ModelState, level: string): bo
   }) ?? false;
 }
 
+/** The parts' shapes as `model` reads them: a mesh file can be loaded for one model and not another. */
+const geometryOf = (model: ModelState): string => withDefaultModelStatePacks(model, partGeometryEpoch);
+
 export class LintEngine {
-  private held: IndexState | null = null;
+  private state: IndexState | null = null;
   /** The parts' shapes the index last read (`partGeometryEpoch`). */
   private heldGeometry: string | null = null;
   private current: ModelState | null = null;
 
   /**
-   * The index, with the parts whose shapes changed since it last read them (the geometry engine or a mesh file arrived)
-   * read again first (`readNewShapes`). An edit does that itself; this covers a check with no edit in between.
+   * Where a check starts: read again the parts whose shapes changed since the index last read them (the geometry engine
+   * or a mesh file arrived), as an edit does (`readNewShapes`). This covers a check with no edit in between. A check
+   * already running keeps what it has to its last step; whoever runs it checks again when shapes arrive.
    */
-  private get state(): IndexState | null {
-    const { held, current } = this;
-    if (held && current && this.heldGeometry !== partGeometryEpoch()) {
-      this.heldGeometry = partGeometryEpoch();
-      withDefaultModelStatePacks(current, () => held.readNewShapes());
-    }
-    return held;
-  }
-
-  private set state(next: IndexState | null) {
-    this.held = next;
-    this.heldGeometry = partGeometryEpoch();
+  private catchUp(): void {
+    const { state, current } = this;
+    if (!state || !current) return;
+    const epoch = geometryOf(current);
+    if (this.heldGeometry === epoch) return;
+    this.heldGeometry = epoch;
+    withDefaultModelStatePacks(current, () => state.readNewShapes());
   }
   /** The add-ons in force when it was indexed. */
   private packs: unknown = null;
@@ -218,14 +217,13 @@ export class LintEngine {
    * two. Parts it doesn't touch keep the bodies read there. The index and its findings are the same as without it.
    */
   *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = [], before?: { readonly engine: LintEngine; readonly changedIds: ReadonlySet<string> }): Steps<void> {
-    const geometry = partGeometryEpoch();
+    const geometry = geometryOf(model);
     const state = new IndexState(model.elements);
-    // What the other engine holds as it is: reading its `state` could build it again first.
-    const read = before?.engine.held ? { state: before.engine.held, changedIds: before.changedIds } : undefined;
+    const read = before?.engine.state ? { state: before.engine.state, changedIds: before.changedIds } : undefined;
     yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked, read)));
     this.current = model;
     this.state = state;
-    // Shapes that arrived while it was being built are read on the next use.
+    // Shapes that arrived while it was being built are read when the next check starts.
     this.heldGeometry = geometry;
     this.packs = packsOf(model);
     this.linkedModels = linked;
@@ -234,7 +232,9 @@ export class LintEngine {
   /** Read again the parts whose shape files loaded since. The model says nothing of it. */
   readNewShapes(): void {
     const { state, current } = this;
-    if (state && current) withDefaultModelStatePacks(current, () => state.readNewShapes());
+    if (!state || !current) return;
+    this.heldGeometry = geometryOf(current);
+    withDefaultModelStatePacks(current, () => state.readNewShapes());
   }
 
   /** Replace the linked models' read-only elements. */
@@ -269,7 +269,10 @@ export class LintEngine {
       return;
     }
     const state = this.state;
+    // Applying an edit reads the parts whose shapes changed too.
+    const geometry = geometryOf(model);
     withDefaultModelStatePacks(model, () => state.apply(model.elements, changedIds));
+    this.heldGeometry = geometry;
     this.current = model;
   }
 
@@ -394,6 +397,7 @@ export class LintEngine {
 
   /** `run` in small steps, for a caller that must let other work in between. Don't move the engine to another model before the last one. */
   *runSteps(scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
+    this.catchUp();
     const state = this.state;
     const model = this.current;
     if (!state || !model) throw new Error("The lint engine has not read a model yet");
@@ -611,6 +615,7 @@ export class LintEngine {
   *checkSteps(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Steps<Finding[]> {
     const model = this.current;
     if (!model) throw new Error("The lint engine has not read a model yet");
+    this.catchUp();
     return yield* inPacksOf(model, this.checkModel(model, opts));
   }
 

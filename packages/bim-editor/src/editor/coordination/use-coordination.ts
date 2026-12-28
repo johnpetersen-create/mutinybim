@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { onPartGeometryChange, partGeometryEpoch, type ModelState } from '@permitzip/bim-kernel'
+import { onPartGeometryChange, type ModelState } from '@permitzip/bim-kernel'
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, lintConfigSchema, type Finding, type LintConfig, type LinkedModelIndex } from '@permitzip/bim-lint'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
@@ -111,13 +111,13 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
   const localRetry = port ? 0 : reload
   // Parts' shapes arriving (the geometry engine, a mesh file) change what the checks read: run them again, once the
   // arrivals have gone quiet, so files loading one after another run one check of the final shapes, not one each.
-  // The engine rebuilds its index for it.
-  const [geometry, setGeometry] = useState(partGeometryEpoch)
+  // The engine reads the changed parts again when the check starts. Counted, not read: the shapes are per model.
+  const [geometry, setGeometry] = useState(0)
   useEffect(() => {
     let quiet: ReturnType<typeof setTimeout> | undefined
     const stop = onPartGeometryChange(() => {
       clearTimeout(quiet)
-      quiet = setTimeout(() => setGeometry(partGeometryEpoch()), GEOMETRY_QUIET_MS)
+      quiet = setTimeout(() => setGeometry((n) => n + 1), GEOMETRY_QUIET_MS)
     })
     return () => {
       stop()

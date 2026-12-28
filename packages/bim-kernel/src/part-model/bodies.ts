@@ -70,10 +70,9 @@ const fallbacks = new Set<ImportedBodySource>();
 export function addImportedBodyFallback(fallback: ImportedBodySource): () => void {
   fallbacks.add(fallback);
   // One that says what it holds is in the key by that: while it has nothing for a model, that model's drawings stay good.
-  if (!fallback.heldKey) {
-    epoch++;
-    partGeometryChanged();
-  }
+  if (!fallback.heldKey) epoch++;
+  // Either way the key may read differently now (a source that already holds a file for the open model), so say so.
+  partGeometryChanged();
   return () => { fallbacks.delete(fallback); epoch++; partGeometryChanged(); };
 }
 
