@@ -1,13 +1,14 @@
 'use client'
 
 import { ChevronDown, Eye } from 'lucide-react'
-import { isOverheadReferenceCategory, LINE_WEIGHTS, REFERENCE_DISPLAY_PRESETS, REFERENCE_PRESET_LABEL, MAX_REFERENCE_TRANSPARENCY_PCT, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplayPreset } from '@permitzip/bim-kernel'
+import { hiddenReferenceCategories, isOverheadReferenceCategory, LINE_WEIGHTS, REFERENCE_DISPLAY_PRESETS, REFERENCE_PRESET_LABEL, MAX_REFERENCE_TRANSPARENCY_PCT, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplayPreset } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Slider } from '../../ui/slider'
+import { linkedCategoryLabel, linkedCategoryRows } from './linked-category-names'
 import type { LinkedDisplay } from './use-linked-display'
 import { LinkedDisplayBeforeAfter, LinkedDisplayPreview } from './LinkedDisplayPreview'
 
@@ -77,6 +78,7 @@ export function LinkedModelDisplaySelect({ display, referenceId, label, disabled
         </SelectContent>
       </Select>
       <LinkedHiddenElementsNote display={display} referenceId={referenceId} label={label} disabledReason={disabledReason} />
+      <LinkedHiddenCategoriesNote display={display} referenceId={referenceId} label={label} disabledReason={disabledReason} />
     </Field>
   )
 }
@@ -119,18 +121,31 @@ export function LinkedHiddenElementsNote({ display, referenceId, label, disabled
   )
 }
 
-/** Common categories of an architect's model a person turns down or off. */
-export const LINKED_CATEGORY_CHOICES: readonly { readonly category: string; readonly label: string }[] = [
-  { category: 'IFCWALL', label: 'Walls' },
-  { category: 'IFCDOOR', label: 'Doors' },
-  { category: 'IFCWINDOW', label: 'Windows' },
-  { category: 'IFCSLAB', label: 'Floors' },
-  { category: 'IFCROOF', label: 'Roofs' },
-  { category: 'IFCPLATE', label: 'Plates' },
-  { category: 'IFCCOVERING', label: 'Ceilings and finishes' },
-  { category: 'IFCCOLUMN', label: 'Columns' },
-  { category: 'IFCFURNISHINGELEMENT', label: 'Furniture' },
-]
+/** The same for hidden categories (right-click › Hide category): the free 3D model has no row to put one back. */
+export function LinkedHiddenCategoriesNote({ display, referenceId, label, disabledReason = null }: SelectProps) {
+  const hidden = hiddenReferenceCategories(display.entry(referenceId).stored)
+  if (hidden.length === 0) return null
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground" data-testid="linked-hidden-categories-note">
+      <span className="min-w-0 break-words" title={`Hidden: ${hidden.map(linkedCategoryLabel).join(', ')}`}>
+        {hidden.length} {hidden.length === 1 ? 'category' : 'categories'} hidden
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 px-1.5 text-xs"
+        disabled={disabledReason !== null}
+        title={disabledReason ?? `Show every category of ${label} hidden in ${display.targetLabel}`}
+        aria-label={`Show hidden categories of ${label} in ${display.targetLabel}`}
+        onClick={() => display.showHiddenCategories(referenceId, label)}
+        data-testid="linked-hidden-categories-show-all"
+      >
+        <Eye data-icon="inline-start" className="size-3" />
+        Show all
+      </Button>
+    </div>
+  )
+}
 
 type CategoryChoice = 'follow' | 'halftone' | 'ink' | 'hidden'
 const CATEGORY_CHOICES: readonly CategoryChoice[] = ['follow', 'halftone', 'ink', 'hidden']
@@ -176,6 +191,8 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
       {references.map((r) => {
         const { stored, resolved, preset } = display.entry(r.id)
         const sliderId = `linked-transparency-${r.id}`
+        // What the view stores: `resolved` also lists the classes each category covers.
+        const changed = Object.keys(stored?.categories ?? {})
         return (
           <div key={r.id} className="flex flex-col gap-2" data-testid="linked-model-display-row" data-preset={preset}>
             <p className="text-xs font-medium">{r.label}</p>
@@ -244,12 +261,12 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                 <CollapsibleTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-7 w-fit px-1 text-xs">
                     <ChevronDown data-icon="inline-start" />
-                    By category{Object.keys(resolved.categories).length > 0 ? ` (${Object.keys(resolved.categories).length} changed)` : ''}
+                    By category{changed.length > 0 ? ` (${changed.length} changed)` : ''}
                   </Button>
                 </CollapsibleTrigger>
                 <CollapsibleContent>
                   <FieldGroup className="gap-1 pl-2">
-                    {LINKED_CATEGORY_CHOICES.map((c) => {
+                    {linkedCategoryRows(changed).map((c) => {
                       const id = `linked-cat-${r.id}-${c.category}`
                       const category = stored?.categories?.[c.category]
                       const choice = categoryChoice(category)

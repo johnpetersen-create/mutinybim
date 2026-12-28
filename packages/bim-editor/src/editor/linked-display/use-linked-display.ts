@@ -11,6 +11,7 @@ import {
   resolveCanvasDisplay,
   resolveReferenceDisplay,
   resolveViewProps,
+  withCategoriesShown,
   withCategoryDisplay,
   withHiddenLinkedElements,
   withReferenceDisplay,
@@ -28,6 +29,7 @@ import {
 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { referenceTone } from '@permitzip/bim-viewer-3d/startup'
+import { linkedCategoryNoun } from './linked-category-names'
 import { workingViewName } from '../views-sheets/use-crop-3d'
 import { newId, type SubmitCommand } from '../views-sheets/types'
 
@@ -57,6 +59,8 @@ export interface LinkedDisplay {
   readonly setTransparency: (referenceId: string, label: string, pct: number) => void
   readonly setVisible: (referenceId: string, label: string, visible: boolean) => void
   readonly setCategory: (referenceId: string, label: string, category: string, next: ReferenceCategoryDisplay | null) => DisplaySaveResult
+  /** Show every hidden category again; a halftone or colour choice on one stays. */
+  readonly showHiddenCategories: (referenceId: string, label: string) => DisplaySaveResult
   /** Drawings: the pen for the model's cut or beyond lines; null goes back to the drawing default. */
   readonly setPen: (referenceId: string, label: string, kind: 'cut' | 'beyond', pen: LineWeight | null) => void
   /** Hide (or show again) linked elements one by one, by IFC GlobalId; `'all'` with `hidden: false` shows every one. The rest of their category stays. */
@@ -310,7 +314,8 @@ export function makeLinkedDisplay({ targetLabel, surface, stored, discipline, sa
     setPreset: (id, label, preset) => save(id, withPens({ ...referencePresetDisplay(preset), ...(preset === 'hidden' ? { halftone: base(id).halftone } : {}) }, stored(id)), `show ${label} ${REFERENCE_PRESET_LABEL[preset].toLowerCase()}`),
     setTransparency: (id, label, pct) => save(id, { ...base(id), transparencyPct: Math.round(pct) }, `make ${label} ${Math.round(pct)}% see-through`),
     setVisible: (id, label, visible) => save(id, { ...base(id), visible }, `${visible ? 'show' : 'hide'} ${label}`),
-    setCategory: (id, label, category, next) => save(id, withCategoryDisplay(base(id), category, next), `change how ${label} draws its ${categoryNoun(category)}`),
+    setCategory: (id, label, category, next) => save(id, withCategoryDisplay(base(id), category, next), `change how ${label} draws its ${linkedCategoryNoun(category)}`),
+    showHiddenCategories: (id, label) => save(id, withCategoriesShown(base(id)), `show every hidden category of ${label} in ${targetLabel}`),
     setPen: (id, label, kind, pen) => {
       const key = kind === 'cut' ? 'cutPen' : 'beyondPen'
       const { [key]: _old, ...rest } = base(id)
@@ -322,9 +327,4 @@ export function makeLinkedDisplay({ targetLabel, surface, stored, discipline, sa
       return save(id, withHiddenLinkedElements(stored(id), globalIds, hidden, { surface, discipline: discipline(id) }), `${hidden ? 'hide' : 'show'} ${what} in ${targetLabel}`)
     },
   }
-}
-
-/** "IFCWALL" → "walls", for undo labels. */
-export function categoryNoun(category: string): string {
-  return `${category.replace(/^IFC/, '').toLowerCase()}s`
 }
