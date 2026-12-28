@@ -1165,7 +1165,10 @@ export class IndexState {
       const slot = this.slotOf.get(s.elementId);
       if (slot === undefined) return null;
       // Its own triangles where it has them, so a point over a hole or an inside corner has nothing under it.
-      const spans = this.lineAt(slot)?.(x, y);
+      const line = this.lineAt(slot);
+      // No clear answer from its triangles there: read as a body that couldn't be read, so nothing stands on it.
+      const spans = line ? line(x, y) : undefined;
+      if (spans === null) return null;
       if (spans) {
         const [first, last] = [spans[0], spans[spans.length - 1]];
         return first && last ? { ...s, bottom: first.lo, top: last.hi } : null;

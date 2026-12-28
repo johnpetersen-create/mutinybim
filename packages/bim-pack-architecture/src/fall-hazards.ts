@@ -193,34 +193,72 @@ function segmentBoxDistance(a: Vec2, b: Vec2, box: { readonly min: Vec2; readonl
 
 /** Ids of the solids that cover the whole of `hole` with their pieces clipped to the walking band; none when any of it is open. */
 function wholeCover(hole: readonly Vec2[], pieces: readonly { outline: Vec2[] }[], contributors: ReadonlySet<string>): string[] {
-  const coverage = pieces.length ? planAreaCoverage({ outline: [...hole] }, [], [...pieces]) : null;
+  const coverage = pieces.length ? planAreaCoverage({ outline: [...hole] }, [], pieces.map(({ outline }) => ({ outline }))) : null;
   return coverage && typeof coverage !== "string" && !coverage.regions.length ? [...contributors].sort() : [];
 }
 
-/** Points across an opening, per side, where a cover read along vertical lines is asked: about 2 cm apart in a 470 mm shaft. */
-const COVER_SAMPLES = 24;
+/** How far apart, at most, the points are where a cover read along vertical lines is asked, mm. */
+const COVER_STEP_MM = 100;
+/** How far inside an opening's edge the points along it are asked, mm. */
+const COVER_EDGE_INSET_MM = 5;
+/** The most points one opening is asked at; an opening that would need more, at that spacing, is not covered. */
+const COVER_MAX_POINTS = 10_000;
 
 /**
- * As `wholeCover`, where some solids are read along vertical lines (`exact`): the opening is sampled on a grid, and each
- * point inside it must have a piece over it or a solid with material in the walking band there.
+ * The points an opening is asked at: a grid at most `COVER_STEP_MM` apart, and points that far apart along each edge,
+ * just inside it. Null when that would be more than `COVER_MAX_POINTS`.
  */
-function sampledCover(hole: readonly Vec2[], z: number, pieces: readonly { outline: Vec2[] }[], exact: readonly { id: string; line: MeshLineReader }[], contributors: ReadonlySet<string>): string[] {
+function coverPoints(hole: readonly Vec2[]): Vec2[] | null {
   const b = bounds(hole);
-  const used = new Set<string>();
-  const ids = [...contributors];
-  for (let i = 0; i < COVER_SAMPLES; i++) {
-    for (let j = 0; j < COVER_SAMPLES; j++) {
-      const x = b.min.x + ((i + 0.5) * (b.max.x - b.min.x)) / COVER_SAMPLES, y = b.min.y + ((j + 0.5) * (b.max.y - b.min.y)) / COVER_SAMPLES;
-      if (!pointInPolygon(x, y, hole)) continue;
-      const piece = pieces.findIndex(({ outline }) => pointInPolygon(x, y, outline));
-      if (piece >= 0) {
-        ids.forEach((id) => used.add(id));
-        continue;
-      }
-      const by = exact.find(({ line }) => (line(x, y) ?? []).some((s) => s.hi > z - STAND_MM && s.lo < z + STAND_MM));
-      if (!by) return [];
-      used.add(by.id);
+  const w = b.max.x - b.min.x, d = b.max.y - b.min.y;
+  const nx = Math.max(1, Math.ceil(w / COVER_STEP_MM)), ny = Math.max(1, Math.ceil(d / COVER_STEP_MM));
+  let along = 0;
+  for (let i = 0; i < hole.length; i++) {
+    const p = hole[i], q = hole[(i + 1) % hole.length];
+    if (p && q) along += Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / COVER_STEP_MM)) + 1;
+  }
+  if (nx * ny + along > COVER_MAX_POINTS) return null;
+  const out: Vec2[] = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const x = b.min.x + ((i + 0.5) * w) / nx, y = b.min.y + ((j + 0.5) * d) / ny;
+    if (pointInPolygon(x, y, hole)) out.push({ x, y });
+  }
+  for (let i = 0; i < hole.length; i++) {
+    const p = hole[i], q = hole[(i + 1) % hole.length];
+    if (!p || !q) continue;
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len <= 2 * COVER_EDGE_INSET_MM) continue;
+    const n = Math.max(1, Math.ceil(len / COVER_STEP_MM));
+    const nxv = (-(q.y - p.y) / len) * COVER_EDGE_INSET_MM, nyv = ((q.x - p.x) / len) * COVER_EDGE_INSET_MM;
+    for (let k = 0; k <= n; k++) {
+      const t = Math.min(Math.max(k / n, COVER_EDGE_INSET_MM / len), 1 - COVER_EDGE_INSET_MM / len);
+      const x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t;
+      // Just inside the edge, whichever way the ring runs.
+      if (pointInPolygon(x + nxv, y + nyv, hole)) out.push({ x: x + nxv, y: y + nyv });
+      else if (pointInPolygon(x - nxv, y - nyv, hole)) out.push({ x: x - nxv, y: y - nyv });
     }
+  }
+  return out;
+}
+
+/**
+ * As `wholeCover`, where some solids are read along vertical lines (`exact`): the opening is asked at points (`coverPoints`),
+ * and each must have material in the walking band there, from any solid, by its piece clipped to the band or by its line.
+ * When in doubt, it is not covered: too many points to ask, or a line that gives no clear answer at one.
+ */
+function sampledCover(hole: readonly Vec2[], z: number, pieces: readonly { outline: Vec2[]; id: string }[], exact: readonly { id: string; line: MeshLineReader }[]): string[] {
+  const points = coverPoints(hole);
+  if (!points?.length) return [];
+  const used = new Set<string>();
+  for (const { x, y } of points) {
+    const piece = pieces.find(({ outline }) => pointInPolygon(x, y, outline));
+    if (piece) {
+      used.add(piece.id);
+      continue;
+    }
+    const by = exact.find(({ line }) => (line(x, y) ?? []).some((s) => s.hi > z - STAND_MM && s.lo < z + STAND_MM));
+    if (!by) return [];
+    used.add(by.id);
   }
   return [...used].sort();
 }
@@ -447,7 +485,7 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
       const unguardedMm = needed.filter((st) => st.state !== "ok").reduce((s, st) => s + 2 * st.halfMm, 0);
       // A beam or post through the centre is not a cover. Clip each convex piece
       // to the walking band and require the union to cover the entire opening.
-      const pieces: { outline: Vec2[] }[] = [];
+      const pieces: { outline: Vec2[]; id: string }[] = [];
       const contributors = new Set<string>();
       // A slab part kept as a mesh file is read from its own triangles: its hulls would cover a hole it has there too.
       const exact: { id: string; line: MeshLineReader }[] = [];
@@ -465,12 +503,12 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
             if (outline.length < 3) continue;
             const area = planAreaCoverage({ outline: hole }, [], [{ outline }]);
             if (typeof area === "string" || !area.coveredArea.value) continue;
-            pieces.push({ outline });
+            pieces.push({ outline, id: solid.id });
             contributors.add(solid.id);
           }
         }
       }
-      const coverIds = exact.length ? sampledCover(hole, z, pieces, exact, contributors) : wholeCover(hole, pieces, contributors);
+      const coverIds = exact.length ? sampledCover(hole, z, pieces, exact) : wholeCover(hole, pieces, contributors);
       const guarded = needed.length === 0 ? "not_needed" : ok.length === needed.length ? "all" : ok.length > 0 ? "partly" : "none";
       openings.push({
         tag: "",

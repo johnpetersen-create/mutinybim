@@ -123,8 +123,22 @@ function crossing(tri: readonly number[], o: number, x: number, y: number): numb
   return (w0 * az + w1 * bz + w2 * cz) / sum;
 }
 
-/** One reader per loaded file and placement: two parts of one file in one place share it. */
+/**
+ * Placements kept per loaded file: two parts of one file in one place share a reader, and a part dragged about leaves
+ * only its last few. The oldest goes first; the file going drops them all.
+ */
+export const PLACED_MESH_LINES_KEPT = 8;
 const placedReaders = new WeakMap<object, Map<string, MeshLineReader>>();
+
+/** How many placements of `def`'s loaded file have a reader kept (0 when none or not loaded). For tests. */
+export function placedMeshLinesKept(def: PartTypeDefinition, values: PartInstance["values"]): number {
+  try {
+    return placedReaders.get(partMesh(def, values, "medium"))?.size ?? 0;
+  } catch {
+    // not skipped: a file not loaded has none kept
+    return 0;
+  }
+}
 
 /**
  * A part whose whole shape is one loaded mesh file, read along vertical lines where it stands: its file's triangles put
@@ -144,7 +158,12 @@ export function placedMeshLine(def: PartTypeDefinition, part: Pick<PartInstance,
   let byPlace = placedReaders.get(mesh);
   if (!byPlace) placedReaders.set(mesh, (byPlace = new Map()));
   const known = byPlace.get(key);
-  if (known) return known;
+  if (known) {
+    // Used again: last to go.
+    byPlace.delete(key);
+    byPlace.set(key, known);
+    return known;
+  }
   const src = mesh.positions;
   const placed = new Float64Array(src.length);
   for (let i = 0; i + 2 < src.length; i += 3) {
@@ -155,6 +174,10 @@ export function placedMeshLine(def: PartTypeDefinition, part: Pick<PartInstance,
     placed[i + 2] = baseZ + mz;
   }
   const reader = meshLineReader(placed, mesh.indices);
+  if (byPlace.size >= PLACED_MESH_LINES_KEPT) {
+    const oldest = byPlace.keys().next();
+    if (!oldest.done) byPlace.delete(oldest.value);
+  }
   byPlace.set(key, reader);
   return reader;
 }

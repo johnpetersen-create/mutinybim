@@ -35,8 +35,8 @@ export interface CodeSolid {
   pieces(): readonly Convex[];
   /**
    * A slab part kept as a mesh file: where a vertical line runs through it, from the file's own triangles, so its holes
-   * and inside corners stay open (its convex pieces fill them). Built when first asked; null (file not loaded) or null
-   * at a point, and the pieces answer there instead.
+   * and inside corners stay open (its convex pieces fill them). Built when first asked; null when the file isn't loaded,
+   * and the pieces answer instead. No clear answer at a point is no material there.
    */
   line?(): MeshLineReader | null;
   /** Guard infill that lets air through (cable, picket or bar railing): open for ventilation, still a guard. */
@@ -322,8 +322,9 @@ export function lintScene(model: ModelState, obstaclesNear: (box: Aabb) => reado
 
 /** Where a vertical line at (x, y) passes through a solid, as intervals (a wall's opening splits its span). */
 export function solidSpans(solid: CodeSolid, x: number, y: number): { lo: number; hi: number }[] {
-  const exact = solid.line?.()?.(x, y);
-  if (exact) return exact.map(({ lo, hi }) => ({ lo, hi }));
+  const line = solid.line?.();
+  // A line that gives no clear answer there is read as no material, never as floor: it can't hide a drop.
+  if (line) return (line(x, y) ?? []).map(({ lo, hi }) => ({ lo, hi }));
   const out: { lo: number; hi: number }[] = [];
   for (const piece of solid.pieces()) {
     const s = verticalSpan(piece, x, y, 0.5);

@@ -12,12 +12,12 @@
  * deck's open edge passed as its guard.
  */
 import { MeshCache } from "@permitzip/bim-geometry";
-import { builtinPartType, executeCommand, landImport, meshFileBodies, partIsSlab, setPartMeshProvider, withModelInForce, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
+import { builtinPartType, executeCommand, landImport, meshFileBodies, partIsSlab, PLACED_MESH_LINES_KEPT, placedMeshLinesKept, setPartMeshProvider, withModelInForce, withUpgradePolicy, type BimElement, type Command, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { IndexState } from "../../bim-lint/src/index-state";
 import { partApproximation } from "../../bim-lint/src/shapes";
-import { convexHull2, elementShape, LintEngine, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
+import { convexHull2, elementShape, LintEngine, verticalSpan, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
 import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, fallHazards, GUARD_HEIGHT_RULE, SLAB_PART_NOT_WALKED, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
@@ -660,6 +660,69 @@ describe("a slab part's openings and inside corners are read from its own triang
       await engine(on);
       expect(check(at(), [], ["floating-equipment"])).toEqual([expect.stringMatching(/^floating-equipment warning .*\[over\]$/)]);
     }
+  });
+
+  it.each([20, 60])("a finish %d mm thick on a plate with the same opening: the opening is not covered by the plate", async (th) => {
+    // The plate's top is the finish's underside: under 50 mm below the walking surface, it is in the walking band.
+    await engine(true);
+    const hole = rect(3500, 2500, 4500, 3500);
+    const model = landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [hole], zb: 2760 - th, th: 240 }]), [{ ...finishOn(rect(100, 100, 7900, 5900), [hole]), size: { thicknessMm: th } } as Command, ground(8000, 6000)]);
+    expect(review(model).openings.find((o) => o.surfaceId === "fin")).toMatchObject({ hazard: true, covered: false, coverIds: [] });
+  });
+
+  it("an opening with the plate's material under only half of it is not covered", async () => {
+    await engine(true);
+    const model = landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(3500, 2500, 4000, 3500)], zb: 2740, th: 240 }]), [{ ...finishOn(rect(1500, 1500, 6500, 4500), [rect(3500, 2500, 4500, 3500)]), size: { thicknessMm: 20 } } as Command, ground(8000, 6000)]);
+    expect(review(model).openings.find((o) => o.surfaceId === "fin")).toMatchObject({ hazard: true, covered: false });
+  });
+
+  describe("the vehicle barrier check at a parking deck, as with the same plate native", () => {
+    const parking = (outline: readonly P[], holes: readonly (readonly P[])[] = [], over: Partial<Record<string, unknown>> = {}): Command => ({ type: "create_element", kind: "slab", elementId: "deck", levelId: "L2", size: { thicknessMm: 240 }, values: { mark: "PARKING DECK" }, placement: { kind: "area", outline: outline.map(([x, y]) => ({ x, y })), holes: holes.map((h) => h.map(([x, y]) => ({ x, y }))) }, ...over } as Command);
+    const native = (outline: readonly P[], holes: readonly (readonly P[])[]): Command => ({ type: "create_element", kind: "slab", elementId: "PLATE", levelId: "L2", size: { thicknessMm: 240 }, placement: { kind: "area", outline: outline.map(([x, y]) => ({ x, y })), holes: holes.map((h) => h.map(([x, y]) => ({ x, y }))) } });
+    /** What the barrier check says of the deck's edges, as a finding or, where it can't be sure, as unverified evidence. */
+    const barriers = (model: ModelState) => withPackSet(packs, () => {
+      const engine = new LintEngine();
+      engine.build(model, []);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [GARAGE_VEHICLE_BARRIER_RULE, BUILDING_CODE_UNVERIFIED_RULE] });
+    }).filter((f) => f.elementIds.includes("deck") && /vehicle barrier/.test(f.message)).map((f) => `${f.rule} ${f.message}`).sort();
+    const cases: readonly [string, readonly P[], readonly (readonly P[])[], readonly Command[]][] = [
+      ["past an 800 x 700 notch in the plate beside the deck", [[0, 0], [8000, 0], [8000, 2600], [7300, 2600], [7300, 3400], [8000, 3400], [8000, 6000], [0, 6000]], [], [parking(rect(8000, 0, 16_000, 6000))]],
+      ["at a 900 mm opening in a deck laid on the plate, over the same hole", rect(0, 0, 8000, 6000), [rect(3500, 2500, 4400, 3400)], [parking(rect(100, 100, 7900, 5900), [rect(3500, 2500, 4400, 3400)], { baseOffsetMm: 60, size: { thicknessMm: 60 } })]],
+    ];
+    it.each(cases)("%s", async (_, outline, holes, deck) => {
+      await engine(true);
+      const asNative = barriers(landed(file([]), [native(outline, holes), ground(16_000, 6000), ...deck]));
+      expect(asNative).not.toEqual([]);
+      const asPart = barriers(landed(file([{ outline, holes, zb: 2760, th: 240 }]), [ground(16_000, 6000), ...deck]));
+      expect(asPart).toEqual(asNative);
+    });
+  });
+
+  it("keeps a reader for only the last few places a plate stood, as it is dragged about", async () => {
+    await engine(true);
+    const model = landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(3500, 2500, 4500, 3500)], zb: 2700, th: 240 }]));
+    const [plate] = slabParts(model);
+    const type = model.elements[plate!.typeId] as PartTypeElement;
+    for (let i = 0; i < 40; i++) {
+      const moved = { ...plate!, position: { x: plate!.position.x + i * 10, y: plate!.position.y } };
+      const line = withModelInForce(model.modelId, () => elementShape({ ...model.elements, [plate!.id]: moved }, moved, () => 0)!.line!())!;
+      expect(line(4000 + i * 10, 3000)).toEqual([]);
+      expect(line(1000 + i * 10, 1000)).toHaveLength(1);
+    }
+    expect(withModelInForce(model.modelId, () => placedMeshLinesKept(type.definition, plate!.values))).toBe(PLACED_MESH_LINES_KEPT);
+  });
+
+  it("a slab part kept as a plain prism is exact already: a notch in its section stays open", () => {
+    // A channel lying along y, 4 m wide: a floor 200 thick between two upstands 300 high, its trough open between them.
+    const sec: P[] = [[0, 2700], [4000, 2700], [4000, 3200], [3500, 3200], [3500, 2900], [500, 2900], [500, 3200], [0, 3200]];
+    const model = landed(solidsFile([yPrism(sec, 0, 6000)]));
+    const [part] = slabParts(model);
+    const shape = withModelInForce(model.modelId, () => elementShape(model.elements, part!, () => 0))!;
+    expect(shape.line).toBeUndefined();
+    const pieces = withModelInForce(model.modelId, () => shape.pieces());
+    const tops = (x: number) => Math.max(...pieces.map((piece) => verticalSpan(piece, x, 3000, 0.5)?.hi ?? -Infinity));
+    expect(tops(2000)).toBeCloseTo(2900, 6);
+    expect(tops(250)).toBeCloseTo(3200, 6);
   });
 
   it("a plate whose mesh file is missing hides no drop: it is unread, and the opening stays a hazard", async () => {
