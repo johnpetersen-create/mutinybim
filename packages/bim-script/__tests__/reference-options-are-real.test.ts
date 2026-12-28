@@ -88,6 +88,16 @@ describe("reference-options-are-real", () => {
     expect(optionsOf(hits, "building.wall")).toContain("topLevel");
   });
 
+  it("offers cut and support on PartBuilder.extrude and omits both from PartBuilder.cut", () => {
+    const extrude = KIT_ENTRIES.find((e) => e.name === "PartBuilder.extrude");
+    const cut = KIT_ENTRIES.find((e) => e.name === "PartBuilder.cut");
+    expect(extrude ? kitOptions(extrude) : []).toEqual(expect.arrayContaining(["cut", "support"]));
+    const options = cut ? kitOptions(cut) : [];
+    expect(options).toEqual(expect.arrayContaining(["to", "material"]));
+    expect(options).not.toContain("cut");
+    expect(options).not.toContain("support");
+  });
+
   it("an interface that extends Omit<…> keeps its parent's fields but not the left-out one", () => {
     const entry = KIT_ENTRIES.find((e) => e.name === "electrical.runDaylightAnalysis");
     const options = entry ? kitOptions(entry) : [];

@@ -2,20 +2,12 @@ import { lengthLabelText, type LengthLabel } from "./length-label";
 import { layoutResolved, resolveNote } from "./annotation/text-note";
 import type { Command } from "./commands";
 import { lengthText, type UnitSystem } from "./display-units";
-import { elementSolid, type Piece } from "./drawing/solids";
-import { levelOf } from "./fields/providers/level-room";
-import { segmentSpansInOutline } from "./geometry";
 import { kindRowOf } from "./kinds/rows";
-import { viewFloorMm } from "./levels";
 import { resolveElementMaterial } from "./materials";
 import { displayResolver, organizationOf } from "./organization/model";
-import { phaseStandingOf } from "./organization/standing";
-import { slabTop } from "./placement/slab-top";
-import type { RunPoint } from "./routing/types";
-import { materialVisibleTransmittance, rayIntersectsAabb, spatialOcclusionOf } from "./spatial-occlusion";
-import { readonlyElementValues } from "./store";
-import type { DrawingItem } from "./documents";
-import type { BimElement, ModelState, Vec2 } from "./types";
+import { materialVisibleTransmittance, spatialOcclusionOf } from "./spatial-occlusion";
+import { bodyPlanBoxes, firstMeeting, lineBodyOf, NO_BODY_KINDS, planeZ, type LineBody } from "./through/body-line";
+import { asElementId, type BimElement, type ModelState, type Vec2 } from "./types";
 import { boxFromAabb, elementsAabb, type Aabb3, type Point3 } from "./view3d";
 import { derivedId } from "./derived-id";
 
@@ -126,205 +118,45 @@ export interface SightlineReport {
 
 // ── Occluders ────────────────────────────────────────────────────────────────
 
-/** z = c + ax * x + ay * y. */
-interface Plane {
-  readonly c: number;
-  readonly ax: number;
-  readonly ay: number;
-}
+type Occluder = LineBody;
 
-/** An upright prism (plan outline and holes; planar bottom and top). */
-interface Prism {
-  readonly outline: readonly Vec2[];
-  readonly holes: readonly (readonly Vec2[])[];
-  readonly bottom: Plane;
-  readonly top: Plane;
-}
+/** Never block a view: openings are holes or glazing, and a sight line outdoors is not asked about a ceiling. */
+const NEVER_OCCLUDE: ReadonlySet<string> = new Set([...NO_BODY_KINDS, "opening", "ceiling"]);
+/** Grazing contact closer than this is not a block (a sample on a face is never hidden by the face it touches). */
+const TOL_MM = 1;
 
-interface Occluder {
-  readonly id: string;
-  readonly prisms: readonly Prism[];
-  /** Triangles, nine numbers each (three corners). */
-  readonly tris: Float64Array;
+const isDeleted = (el: BimElement): boolean => "deleted" in el && el.deleted === true;
+const occluderHit = (occ: Occluder, a: Point3, b: Point3): number | null => firstMeeting(occ, a, b, TOL_MM);
+
+/** A body as the sightlines read it: upright prisms with flat or sloped ends, and triangles for the rest. World mm. */
+export interface SightBody {
+  readonly prisms: readonly {
+    readonly outline: readonly Vec2[];
+    readonly holes: readonly (readonly Vec2[])[];
+    /** The elevation of the prism's bottom and top at a plan point, mm above project zero. */
+    readonly bottomAt: (p: Vec2) => number;
+    readonly topAt: (p: Vec2) => number;
+  }[];
+  /** Nine numbers a triangle: three corners of x, y and z. */
+  readonly triangles: Float64Array;
   readonly min: Point3;
   readonly max: Point3;
 }
 
-interface PlanBox {
-  readonly id: string;
-  readonly minX: number;
-  readonly minY: number;
-  readonly maxX: number;
-  readonly maxY: number;
-}
-
-type Elements = ModelState["elements"];
-
-const OCCLUDER_CACHE = new WeakMap<Elements, Map<string, Occluder | null>>();
-const PLAN_CACHE = new WeakMap<Elements, readonly PlanBox[]>();
-/** Grazing contact closer than this is not a block (a sample on a face is never hidden by the face it touches). */
-const TOL_MM = 1;
-const EPS_T = 1e-6;
-/** Kinds that never block a view: openings are holes or glazing; the rest have no body. */
-const NEVER_OCCLUDE: ReadonlySet<string> = new Set(["opening", "load_point", "view", "view_template", "sheet", "viewport", "drawing_item", "level", "tag", "dimension", "grid"]);
-
-const plane = (c: number, ax = 0, ay = 0): Plane => ({ c, ax, ay });
-const zOn = (pl: Plane, x: number, y: number) => pl.c + pl.ax * x + pl.ay * y;
-
-function floorOf(model: ModelState, el: BimElement): number {
-  return levelOf(model.elements, el)?.elevationMm ?? viewFloorMm(model, el.partition?.level) ?? 0;
-}
-
-/** The plane through a ring of points (null when they don't span one, seen from above). */
-function planeThrough(ring: readonly RunPoint[]): Plane | null {
-  const a = ring[0];
-  if (!a || ring.length < 3) return null;
-  let best: { b: RunPoint; c: RunPoint; area: number } | null = null;
-  for (let i = 1; i + 1 < ring.length; i++) {
-    const b = ring[i] as RunPoint;
-    const c = ring[i + 1] as RunPoint;
-    const area = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
-    if (!best || area > best.area) best = { b, c, area };
-  }
-  if (!best || best.area < 1) return null;
-  const { b, c } = best;
-  const det = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-  const ax = ((b.z - a.z) * (c.y - a.y) - (b.y - a.y) * (c.z - a.z)) / det;
-  const ay = ((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) / det;
-  return plane(a.z - ax * a.x - ay * a.y, ax, ay);
-}
-
-/** A piece standing straight up (each top corner over its bottom corner) as a prism; null for any other loft. */
-function pieceAsPrism(piece: Piece): Prism | null {
-  const { r0, r1 } = piece;
-  if (r0.length < 3 || r0.length !== r1.length) return null;
-  for (let i = 0; i < r0.length; i++) {
-    const a = r0[i] as RunPoint;
-    const b = r1[i] as RunPoint;
-    if (Math.abs(a.x - b.x) > 0.5 || Math.abs(a.y - b.y) > 0.5) return null;
-  }
-  const p0 = planeThrough(r0);
-  const p1 = planeThrough(r1);
-  if (!p0 || !p1) return null;
-  const zr0 = r0.reduce((s, q) => s + q.z, 0);
-  const zr1 = r1.reduce((s, q) => s + q.z, 0);
-  return { outline: r0.map((q) => ({ x: q.x, y: q.y })), holes: [], bottom: zr0 <= zr1 ? p0 : p1, top: zr0 <= zr1 ? p1 : p0 };
-}
-
-/** Any loft as triangles: its sides and both (convex) ends. */
-function pieceTris(piece: Piece, out: number[]): void {
-  const { r0, r1 } = piece;
-  const n = Math.min(r0.length, r1.length);
-  const push = (a: RunPoint, b: RunPoint, c: RunPoint) => out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-  for (let i = 0; i < n; i++) {
-    const a = r0[i] as RunPoint;
-    const b = r0[(i + 1) % n] as RunPoint;
-    const c = r1[(i + 1) % n] as RunPoint;
-    const d = r1[i] as RunPoint;
-    push(a, b, c);
-    push(a, c, d);
-  }
-  for (let i = 1; i + 1 < n; i++) {
-    push(r0[0] as RunPoint, r0[i] as RunPoint, r0[i + 1] as RunPoint);
-    push(r1[0] as RunPoint, r1[i] as RunPoint, r1[i + 1] as RunPoint);
-  }
-}
-
-function boundsOf(prisms: readonly Prism[], tris: ArrayLike<number>): { min: Point3; max: Point3 } | null {
-  let minX = Infinity;
-  let minY = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let maxZ = -Infinity;
-  const take = (x: number, y: number, z: number) => {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (z < minZ) minZ = z;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-    if (z > maxZ) maxZ = z;
+/** The body an element blocks a view with, or null when it has none this module can read. */
+export function sightBodyOf(model: ModelState, id: string): SightBody | null {
+  const occ = lineBodyOf(model, id);
+  if (!occ) return null;
+  // The occluder is shared between reads. Slab loops can even point into the model.
+  const copyLoop = (loop: readonly Vec2[]) => loop.map(({ x, y }) => ({ x, y }));
+  return {
+    prisms: occ.prisms.map((pr) => ({
+      outline: copyLoop(pr.outline), holes: pr.holes.map(copyLoop),
+      bottomAt: (p) => planeZ(pr.bottom, p.x, p.y),
+      topAt: (p) => planeZ(pr.top, p.x, p.y),
+    })),
+    triangles: occ.tris.slice(), min: { ...occ.min }, max: { ...occ.max },
   };
-  for (const pr of prisms) for (const q of pr.outline) {
-    take(q.x, q.y, zOn(pr.bottom, q.x, q.y));
-    take(q.x, q.y, zOn(pr.top, q.x, q.y));
-  }
-  for (let i = 0; i + 2 < tris.length; i += 3) take(tris[i] as number, tris[i + 1] as number, tris[i + 2] as number);
-  return Number.isFinite(minX) ? { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } } : null;
-}
-
-/** A slab as the sections draw it: its outline and holes, its top plane (flat or sloped), its underside plumb below. */
-function slabOccluder(model: ModelState, el: Extract<BimElement, { kind: "slab" }>): Prism | null {
-  if (el.outline.length < 3) return null;
-  const t = slabTop(el);
-  const floor = floorOf(model, el);
-  const rise = t.tilt?.rise ?? { x: 0, y: 0 };
-  const top = plane(floor + t.topMm - rise.x * t.at.x - rise.y * t.at.y, rise.x, rise.y);
-  const holes = el.placement?.kind === "area" ? el.placement.holes ?? [] : [];
-  return { outline: el.outline, holes, bottom: plane(top.c - Math.max(1, el.thickness), top.ax, top.ay), top };
-}
-
-function buildOccluder(model: ModelState, el: BimElement): Occluder | null {
-  const prisms: Prism[] = [];
-  const tris: number[] = [];
-  if (el.kind === "slab") {
-    const pr = slabOccluder(model, el);
-    if (pr) prisms.push(pr);
-  } else {
-    // As the completed active phase draws it: no door that is not built yet to see through.
-    const solid = elementSolid(model, el, floorOf(model, el), "display", phaseStandingOf(model, { phaseFilterId: COMPLETE }));
-    if (!solid) return null;
-    for (const piece of solid.pieces) {
-      const pr = pieceAsPrism(piece);
-      if (pr) prisms.push(pr);
-      else pieceTris(piece, tris);
-    }
-    if (solid.mesh) {
-      const { positions, indices } = solid.mesh;
-      for (let i = 0; i + 2 < indices.length; i += 3) {
-        for (let k = 0; k < 3; k++) {
-          const v = (indices[i + k] as number) * 3;
-          tris.push(positions[v] as number, positions[v + 1] as number, positions[v + 2] as number);
-        }
-      }
-    }
-  }
-  const flat = Float64Array.from(tris);
-  const b = boundsOf(prisms, flat);
-  return b ? { id: el.id, prisms, tris: flat, min: b.min, max: b.max } : null;
-}
-
-function occluderOf(model: ModelState, id: string): Occluder | null {
-  let cache = OCCLUDER_CACHE.get(model.elements);
-  if (!cache) {
-    cache = new Map();
-    OCCLUDER_CACHE.set(model.elements, cache);
-  }
-  if (cache.has(id)) return cache.get(id) ?? null;
-  const el = model.elements[id];
-  const built = el && !isDeleted(el) ? buildOccluder(model, el) : null;
-  cache.set(id, built);
-  return built;
-}
-
-function isDeleted(el: BimElement): boolean {
-  return "deleted" in el && el.deleted === true;
-}
-
-/** Plan bounds of every element that may have a body, once per model revision. */
-function planBoxes(model: ModelState): readonly PlanBox[] {
-  const cached = PLAN_CACHE.get(model.elements);
-  if (cached) return cached;
-  const out: PlanBox[] = [];
-  for (const el of readonlyElementValues(model.elements)) {
-    if (NEVER_OCCLUDE.has(el.kind) || isDeleted(el)) continue;
-    // Insertion points and path endpoints cannot bound wide parts or curved
-    // routes. Keep just the extents here and build ray geometry on demand.
-    const box = el.kind === "slab" ? occluderOf(model, el.id) : elementsAabb(model, [el.id], { solidOnly: true });
-    if (box) out.push({ id: el.id, minX: box.min.x, minY: box.min.y, maxX: box.max.x, maxY: box.max.y });
-  }
-  PLAN_CACHE.set(model.elements, out);
-  return out;
 }
 
 /** True when light passes through the element: glazed walls (as the shared occlusion index reads them) and transmitting materials. */
@@ -337,98 +169,6 @@ function seeThroughIds(model: ModelState): ReadonlySet<string> {
 function transmits(model: ModelState, el: BimElement): boolean {
   if (el.kind === "slab" || el.kind === "wall") return false;
   return materialVisibleTransmittance(resolveElementMaterial(model, el)) > 0.01;
-}
-
-// ── Segment tests ────────────────────────────────────────────────────────────
-
-/** Where on [lo, hi] the line h0 + h1 t is above zero. */
-function positiveOn(h0: number, h1: number, lo: number, hi: number): [number, number] | null {
-  if (Math.abs(h1) < 1e-12) return h0 > 0 ? [lo, hi] : null;
-  const r = -h0 / h1;
-  const span: [number, number] = h1 > 0 ? [Math.max(lo, r), hi] : [lo, Math.min(hi, r)];
-  return span[1] - span[0] > 1e-9 ? span : null;
-}
-
-/** First parameter on (0, 1) where segment a→b is inside the prism (with the grazing tolerance), or null. */
-function prismHit(pr: Prism, a: Point3, b: Point3): number | null {
-  const a2 = { x: a.x, y: a.y };
-  const b2 = { x: b.x, y: b.y };
-  const len = Math.hypot(b.x - a.x, b.y - a.y);
-  let spans: Array<[number, number]>;
-  if (len < 1) {
-    const inside = segmentSpansInOutline(pr.outline, { x: a.x - 0.5, y: a.y }, { x: a.x + 0.5, y: a.y }, pr.holes).length > 0;
-    spans = inside ? [[0, 1]] : [];
-  } else {
-    spans = segmentSpansInOutline(pr.outline, a2, b2, pr.holes).map(([s0, s1]) => [s0 / len, s1 / len]);
-  }
-  const rz = b.z - a.z;
-  let best: number | null = null;
-  for (const [t0, t1] of spans) {
-    const lo = Math.max(t0, EPS_T);
-    const hi = Math.min(t1, 1 - EPS_T);
-    if (hi <= lo) continue;
-    // Above the bottom: z(t) - bottom(t) - tol > 0; below the top: top(t) - z(t) - tol > 0.
-    const bot0 = zOn(pr.bottom, a.x, a.y);
-    const bot1 = pr.bottom.ax * (b.x - a.x) + pr.bottom.ay * (b.y - a.y);
-    const top0 = zOn(pr.top, a.x, a.y);
-    const top1 = pr.top.ax * (b.x - a.x) + pr.top.ay * (b.y - a.y);
-    const above = positiveOn(a.z - bot0 - TOL_MM, rz - bot1, lo, hi);
-    if (!above) continue;
-    const below = positiveOn(top0 - a.z - TOL_MM, top1 - rz, above[0], above[1]);
-    if (!below) continue;
-    if (best === null || below[0] < best) best = below[0];
-  }
-  return best;
-}
-
-/** Segment a→b against one triangle (Möller–Trumbore): the parameter on (0, 1), or null. */
-function triHit(t: Float64Array, i: number, a: Point3, b: Point3): number | null {
-  const v0x = t[i] as number;
-  const v0y = t[i + 1] as number;
-  const v0z = t[i + 2] as number;
-  const e1x = (t[i + 3] as number) - v0x;
-  const e1y = (t[i + 4] as number) - v0y;
-  const e1z = (t[i + 5] as number) - v0z;
-  const e2x = (t[i + 6] as number) - v0x;
-  const e2y = (t[i + 7] as number) - v0y;
-  const e2z = (t[i + 8] as number) - v0z;
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-  const px = dy * e2z - dz * e2y;
-  const py = dz * e2x - dx * e2z;
-  const pz = dx * e2y - dy * e2x;
-  const det = e1x * px + e1y * py + e1z * pz;
-  if (Math.abs(det) < 1e-9) return null;
-  const inv = 1 / det;
-  const sx = a.x - v0x;
-  const sy = a.y - v0y;
-  const sz = a.z - v0z;
-  const u = (sx * px + sy * py + sz * pz) * inv;
-  if (u < 0 || u > 1) return null;
-  const qx = sy * e1z - sz * e1y;
-  const qy = sz * e1x - sx * e1z;
-  const qz = sx * e1y - sy * e1x;
-  const v = (dx * qx + dy * qy + dz * qz) * inv;
-  if (v < 0 || u + v > 1) return null;
-  const tt = (e2x * qx + e2y * qy + e2z * qz) * inv;
-  return tt > EPS_T && tt < 1 - EPS_T ? tt : null;
-}
-
-/** First parameter on (0, 1) where segment a→b meets the occluder, or null. */
-function occluderHit(occ: Occluder, a: Point3, b: Point3): number | null {
-  const m = TOL_MM;
-  if (!rayIntersectsAabb(occ.min.x - m, occ.max.x + m, occ.min.y - m, occ.max.y + m, occ.min.z - m, occ.max.z + m, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z)) return null;
-  let best: number | null = null;
-  for (const pr of occ.prisms) {
-    const t = prismHit(pr, a, b);
-    if (t !== null && (best === null || t < best)) best = t;
-  }
-  for (let i = 0; i + 8 < occ.tris.length; i += 9) {
-    const t = triHit(occ.tris, i, a, b);
-    if (t !== null && (best === null || t < best)) best = t;
-  }
-  return best;
 }
 
 // ── Sampling ─────────────────────────────────────────────────────────────────
@@ -574,7 +314,7 @@ function topAt(occ: Occluder | undefined, p: Point3): number | null {
       maxY = Math.max(maxY, q.y);
     }
     if (p.x < minX - near || p.x > maxX + near || p.y < minY - near || p.y > maxY + near) continue;
-    const z = zOn(pr.top, p.x, p.y);
+    const z = planeZ(pr.top, p.x, p.y);
     if (Math.abs(z - p.z) <= near && (best === null || Math.abs(z - p.z) < Math.abs(best - p.z))) best = z;
   }
   return best;
@@ -636,13 +376,13 @@ export function sightlineVisibility(model: ModelState, query: SightlineQuery): S
     maxX = Math.max(maxX, box.max.x);
     maxY = Math.max(maxY, box.max.y);
   }
-  const candidates = query.occluders ?? planBoxes(model).filter((b) => b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY).map((b) => b.id);
+  const candidates = query.occluders ?? bodyPlanBoxes(model).filter((b) => b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY).map((b) => b.id);
   const occluders: Occluder[] = [];
   for (const id of candidates) {
     if (skip.has(id) || clear.has(id)) continue;
     const el = model.elements[id];
     if (!el || isDeleted(el) || NEVER_OCCLUDE.has(el.kind) || !display(el).visible || transmits(model, el)) continue;
-    const occ = occluderOf(model, id);
+    const occ = lineBodyOf(model, id);
     if (!occ || occ.max.x < minX || occ.min.x > maxX || occ.max.y < minY || occ.min.y > maxY) continue;
     occluders.push(occ);
   }
@@ -761,6 +501,8 @@ export interface SightlineSectionSpec {
   /** Level whose plan shows the section mark. */
   readonly level?: string;
   readonly discipline?: string;
+  /** Limit the mark to these plan disciplines. Omit, pass [] or include "all" to leave it unrestricted. */
+  readonly showInDisciplines?: readonly string[];
 }
 
 /**
@@ -769,7 +511,9 @@ export interface SightlineSectionSpec {
  * ground and the eye, the line to the target's top, the line over the
  * grazing occluder's top carried to the target, the clearance dimension
  * between them at the target, and a note with the verdict. Section frame:
- * u along the cut from its start, v elevation above project zero.
+ * u along the cut from the end at the viewer's left (`seenCut`), v elevation
+ * above project zero. A target bulking to the right of the sightline is seen
+ * from the other side, so the eye stands at the right of the drawing.
  */
 export function sightlineSectionCommands(report: SightlineReport, target: SightlineTargetResult, spec: SightlineSectionSpec): Command[] {
   const c = target.critical;
@@ -801,9 +545,11 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   const rightReach = Math.max(0, ...across.map((a) => -a));
   const direction: 1 | -1 = leftReach >= rightReach ? 1 : -1;
   const depthMm = Math.max(leftReach, rightReach) + 2 * FT_MM;
-  const u = (s: number) => round1(back + s);
-  const totalU = back + reach + beyond;
-  const crop = { min: { x: 0, y: round1(ground - below) }, max: { x: round1(totalU), y: round1(top + over(scale)) } };
+  const cutLength = back + reach + cutBeyond;
+  /** Which way the sightline runs across the drawing: 1 left to right, -1 right to left. */
+  const run = direction;
+  const u = (s: number) => round1(run === 1 ? back + s : cutLength - back - s);
+  const crop = { min: { x: 0, y: round1(ground - below) }, max: { x: round1(back + reach + beyond), y: round1(top + over(scale)) } };
   const units = spec.units ?? "imperial";
   const id = spec.itemPrefix ?? spec.viewId;
   const owner = spec.viewId;
@@ -831,12 +577,12 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   const eyeU = u(0);
   const targetU = u(reach);
   // Ground and the eye: a stick from the ground to the eye, a small diamond at the eye.
-  line("ground", { x: u(-back / 2), y: ground }, { x: eyeU + back / 2, y: ground }, "medium", "solid");
+  line("ground", { x: u(-back / 2), y: ground }, { x: u(back / 2), y: ground }, "medium", "solid");
   line("eye-stick", { x: eyeU, y: ground }, { x: eyeU, y: eye.z }, "thin", "solid");
   const d = 0.75 * scale;
   items.push({ type: "add_drawing_item", itemId: derivedId(`${id}-eye`), ownerId: owner, shape: "polyline", closed: true, points: [{ x: eyeU, y: eye.z + d }, { x: eyeU + d, y: eye.z }, { x: eyeU, y: eye.z - d }, { x: eyeU - d, y: eye.z }], lineStyle: { weight: "medium", pattern: "solid" } });
   // On the side of the eye the sightline leaves free: under it when the line climbs, over it when it falls.
-  text("eye-label", { x: eyeU + 1.5 * scale, y: c.target.z >= eye.z ? eye.z - 3.5 * scale : eye.z + 2 * scale }, { kind: "length", mm: eye.z - ground, prefix: `${spec.label ? `${spec.label} ` : ""}EYE `, suffix: " ABOVE GRADE", units }, "left");
+  text("eye-label", { x: eyeU + run * 1.5 * scale, y: c.target.z >= eye.z ? eye.z - 3.5 * scale : eye.z + 2 * scale }, { kind: "length", mm: eye.z - ground, prefix: `${spec.label ? `${spec.label} ` : ""}EYE `, suffix: " ABOVE GRADE", units }, run === 1 ? "left" : "right");
   // The sightline to the target's near top.
   line("sightline", { x: eyeU, y: eye.z }, { x: targetU, y: c.target.z }, "medium", "dashed");
   if (c.grazing && c.lineAtTargetMm !== null && c.grazingDistanceMm !== null && c.clearanceMm !== null) {
@@ -846,7 +592,9 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
     line("grazing", { x: eyeU, y: eye.z }, { x: u(carried), y: round1(eye.z + slope * carried) }, "thin", "center");
     const screen = (c.occluderLabel ?? "screen").toUpperCase();
     // Ends just short of the screen, on the eye's side, and 45 mm of paper short of the target, clear of the dimension's words.
-    text("grazing-label", { x: Math.min(u(c.grazingDistanceMm) - scale, targetU - 45 * scale), y: c.grazing.z + 1.5 * scale }, { kind: "length", mm: c.grazing.z - ground, prefix: `TOP OF ${screen} `, suffix: " ABOVE GRADE", units }, "right");
+    const short = u(c.grazingDistanceMm) - run * scale;
+    const clear = targetU - run * 45 * scale;
+    text("grazing-label", { x: run === 1 ? Math.min(short, clear) : Math.max(short, clear), y: c.grazing.z + 1.5 * scale }, { kind: "length", mm: c.grazing.z - ground, prefix: `TOP OF ${screen} `, suffix: " ABOVE GRADE", units }, run === 1 ? "right" : "left");
     if (Math.abs(c.clearanceMm) >= 1) {
       items.push({
         type: "add_drawing_item",
@@ -854,7 +602,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
         ownerId: owner,
         shape: "dimension",
         points: [{ x: targetU, y: c.target.z }, { x: targetU, y: c.lineAtTargetMm }],
-        dim: { kind: "linear", direction: "vertical", offsetMm: 8, style: { units: "ft_in", roundTo: 1 / 16 }, prefix: c.clearanceMm >= 0 ? "SCREENED " : "EXPOSED " },
+        dim: { kind: "linear", direction: "vertical", offsetMm: run * 8, style: { units: "ft_in", roundTo: 1 / 16 }, prefix: c.clearanceMm >= 0 ? "SCREENED " : "EXPOSED " },
       });
     }
   }
@@ -878,7 +626,13 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
         phaseFilterId: COMPLETE,
         ...(spec.level ? { level: spec.level } : {}),
         ...(spec.discipline ? { discipline: spec.discipline } : {}),
-        section: { start: { x: round1(start.x), y: round1(start.y) }, end: { x: round1(end.x), y: round1(end.y) }, direction, depthMm: round1(depthMm) },
+        section: {
+          start: { x: round1(start.x), y: round1(start.y) },
+          end: { x: round1(end.x), y: round1(end.y) },
+          direction,
+          depthMm: round1(depthMm),
+          ...(spec.showInDisciplines !== undefined ? { showInDisciplines: spec.showInDisciplines.slice() } : {}),
+        },
       },
     },
     ...items,
@@ -890,7 +644,7 @@ const SECTION_TEXT_MM = 2.2;
 
 /** A plain note's box on paper, mm: its width, its height, and how far its top sits above the anchor's baseline. */
 function noteBoxMm(words: string, size: number): { width: number; height: number; lift: number } {
-  const resolved = resolveNote({ id: "measure", version: 0, authoredRev: {}, kind: "drawing_item", ownerId: "measure", shape: "text", points: [{ x: 0, y: 0 }], text: words, textSize: size } as unknown as DrawingItem);
+  const resolved = resolveNote({ id: asElementId("measure"), version: 0, authoredRev: {}, kind: "drawing_item", ownerId: asElementId("measure"), shape: "text", points: [{ x: 0, y: 0 }], text: words, textSize: size });
   if (!resolved) return { width: 0, height: 0, lift: 0 };
   const layout = layoutResolved(resolved);
   return { width: resolved.note.box.width, height: layout.height, lift: resolved.liftMm };

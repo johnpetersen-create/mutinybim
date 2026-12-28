@@ -57,7 +57,7 @@ export const SCHEDULE_CHART_SOURCE = defineChartSource({
     if (!def) return { refused: `${view.name} is a filled-in form, not a list of rows. Pick a list schedule.`, reads };
     let table;
     try {
-      table = scheduleRowsOf(model, def);
+      table = scheduleRowsOf(model, def, view.props);
     } catch (error) {
       if (!(error instanceof ScheduleDefinitionError)) throw error;
       return { refused: `${view.name}: ${error.problems[0]?.message ?? error.message}`, reads: { ...reads, whole: true } };
@@ -105,7 +105,7 @@ function typedColumn(id: string, label: string, unit: UnitCode | undefined, cell
     id,
     label,
     values: { type: "quantity", kind, values: Float64Array.from(cells, (c) => (typeof c === "number" ? (unit ? toSI(c, unit) : c) : Number.NaN)) },
-    ...(unit ? { unit } : {}),
+    ...(unit ? { unit, kindFromUnit: true } : {}),
   };
 }
 

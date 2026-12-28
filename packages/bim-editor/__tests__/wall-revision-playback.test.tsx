@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, asRevision, lengthText, planCommit, withUpgradePolicy
 import { BranchService, InMemoryBranchRegistry, InMemoryCommitStore, storeHistory, type BranchRequest, type BranchServerMessage } from '@permitzip/bim-sync'
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import { versionEntries } from '../src/contracts/building-model/branch-versions'
-import { WallRevisionPlayback } from '../src/editor/versions/WallRevisionPlayback'
+import { SavedRevisionPlayback } from '../src/editor/versions/SavedRevisionPlayback'
 
 const modelId = 'playback-sample'
 const wallId = 'wall-a'
@@ -48,7 +48,7 @@ async function fixture(keepHistory = true) {
 
 test.each(['light', 'dark'] as const)('plays saved wall facts in %s without moving head, even for a view-only reviewer', async (colorScheme) => {
   const { head, store, registry, props, request, select } = await fixture()
-  render(<MutinyThemeProvider colorScheme={colorScheme}><WallRevisionPlayback {...props} /></MutinyThemeProvider>)
+  render(<MutinyThemeProvider colorScheme={colorScheme}><SavedRevisionPlayback {...props} /></MutinyThemeProvider>)
   const region = screen.getByRole('region', { name: 'Saved wall playback' })
   const themed = region.closest<HTMLElement>('[data-mutiny-root]')
   expect(themed?.dataset.mutinyScheme).toBe(colorScheme)
@@ -76,7 +76,7 @@ test.each(['light', 'dark'] as const)('plays saved wall facts in %s without movi
 
 test('preserves the authority refusal when the saved snapshot cannot be read', async () => {
   const { props, select } = await fixture(false)
-  render(<WallRevisionPlayback {...props} />)
+  render(<SavedRevisionPlayback {...props} />)
   select('Wall added')
   await screen.findByText("The history back to version 2 is no longer kept, so it can't be compared.")
   expect(screen.queryByText(/wall was not present/)).toBeNull()
@@ -85,13 +85,13 @@ test('preserves the authority refusal when the saved snapshot cannot be read', a
 
 test('does not request unsupported history, old versions or a mismatched model', async () => {
   const { props, head, request, select } = await fixture()
-  const rendered = render(<WallRevisionPlayback {...props} historySupported={false} />)
+  const rendered = render(<SavedRevisionPlayback {...props} historySupported={false} />)
   expect(screen.getByRole('status')).toHaveTextContent("doesn't support revision history reads")
   expect(screen.queryByRole('combobox')).toBeNull()
-  rendered.rerender(<WallRevisionPlayback {...props} confirmedHead={() => ({ ...head, modelId: 'another-copy' })} />)
+  rendered.rerender(<SavedRevisionPlayback {...props} confirmedHead={() => ({ ...head, modelId: 'another-copy' })} />)
   select('Wall added')
   await screen.findByText('Connect to this exact model before reading its history.')
-  rendered.rerender(<WallRevisionPlayback {...props} confirmedHead={() => ({ ...head, revision: asRevision(123) })} />)
+  rendered.rerender(<SavedRevisionPlayback {...props} confirmedHead={() => ({ ...head, revision: asRevision(123) })} />)
   await screen.findByText('Playback reads the last 120 revisions. This saved version is older.')
   expect(request).not.toHaveBeenCalled()
 })
@@ -103,9 +103,9 @@ test('a replaced channel cannot paint late evidence, and a mismatched revision s
   let complete: ((answer: BranchServerMessage) => void) | undefined
   const first = jest.fn(() => new Promise<BranchServerMessage>((resolve) => { complete = resolve }))
   const second = jest.fn(async (): Promise<BranchServerMessage> => ({ type: 'state_at_result', requestId: 'new', revision: 3, elements: { [wallId]: wall } }))
-  const rendered = render(<WallRevisionPlayback {...props} channel={{ ...props.channel, request: first }} />)
+  const rendered = render(<SavedRevisionPlayback {...props} channel={{ ...props.channel, request: first }} />)
   select('Wall added')
-  rendered.rerender(<WallRevisionPlayback {...props} channel={{ ...props.channel, request: second }} />)
+  rendered.rerender(<SavedRevisionPlayback {...props} channel={{ ...props.channel, request: second }} />)
   await screen.findByText("The model server didn't return the requested wall and revision.")
   await act(async () => { complete?.({ type: 'state_at_result', requestId: 'old', revision: 2, elements: { [wallId]: wall } }) })
   expect(screen.queryByText('End in model coordinates')).toBeNull()

@@ -4,7 +4,7 @@ import { packFittingDefault, packFittingFamilies, packFittingFamily, packFitting
 import { activePackSet } from "../../packs/scope";
 import { isGravity } from "../pipe/design";
 import { pipeDefaultChoice, pipeSlotFor, type PipeFamilyInfo, type PipeSlotContext } from "../pipe/families";
-import { PIPE_JOINT_END_TYPE_PARAM } from "../pipe/specs";
+import { PIPE_JOINT_END_TYPE_PARAM, PIPE_JOINT_PARAM } from "../../registry/pipe-product-point";
 import { RUN_FACE_PORT, TAP_FITTING } from "../types";
 import type { FittingChoice, FittingSlot, FittingType, MepSystem, RunDomain, RunFitting, RunSize } from "../types";
 import { firstPartyFittingFamilyOwner } from "../../packs/first-party/manifests";
@@ -60,6 +60,8 @@ export type FittingLossKind =
   | "cap"
   /** Pipe: K = (L/D) x the pipe's turbulent friction factor, per path. */
   | "pipe_k"
+  /** Accept an explicit coefficient or table, with no built-in value. */
+  | "coefficient_required"
   | "not_calculated";
 
 export type { ChoiceParam } from "../../registry/fitting-parameter";
@@ -190,7 +192,12 @@ export function resolveParams(family: FittingFamily, given: Readonly<Record<stri
   }
   // A pipe joint no family option names (an add-on's product) is kept by end type id.
   const endType = given?.[PIPE_JOINT_END_TYPE_PARAM];
-  if (family.pipe && typeof endType === "string") out[PIPE_JOINT_END_TYPE_PARAM] = endType;
+  if (family.pipe && !family.pipe.continuousBend && typeof endType === "string") {
+    out[PIPE_JOINT_END_TYPE_PARAM] = endType;
+    // Do not invent a second joint from the family's default when the product
+    // stores its end by id. Keep a legacy value if the record already has one.
+    if (given?.[PIPE_JOINT_PARAM] === undefined) delete out[PIPE_JOINT_PARAM];
+  }
   return out;
 }
 
@@ -198,7 +205,7 @@ export function resolveParams(family: FittingFamily, given: Readonly<Record<stri
 export function paramIssue(family: FittingFamily, params: Readonly<Record<string, number | string>> | undefined): string | null {
   for (const [key, v] of Object.entries(params ?? {})) {
     // A pipe joint kept by end type id; `jointIssue` judges it against the pipe's product.
-    if (family.pipe && key === PIPE_JOINT_END_TYPE_PARAM && typeof v === "string") continue;
+    if (family.pipe && !family.pipe.continuousBend && key === PIPE_JOINT_END_TYPE_PARAM && typeof v === "string") continue;
     const p = family.params.find((q) => q.key === key);
     if (!p) return `${family.name} has no parameter ${key}`;
     const problem = fittingValueIssue(p, v);

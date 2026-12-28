@@ -2,6 +2,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision, type RunSegment } from "@permitzip/bim-kernel";
 import type { ScriptReads } from "@permitzip/bim-library";
+import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, equipment, mechanical, parts, plumbing, routes, runScript, sliceModel, units, type ScriptContext } from "@permitzip/bim-script";
 
@@ -112,6 +113,54 @@ describe("a script that reads part of a duct system", () => {
     await expect(run(model, { all: true }, (ctx) => void plumbing.sizeSystem(ctx, { system: "cw", plumbingEdition: "2021", apply: true }), true)).rejects.toThrow(
       "plumbing.sizeSystem can't size Cold Water: this script read only part of the model, so what the system carries isn't known. Run it again without a level or zone.",
     );
+  });
+
+  describe("setTerminalAirflow on one level", () => {
+    const change = (ctx: ScriptContext) => ctx.report("rows", mechanical.setTerminalAirflow(ctx, { terminals: [{ id: diffusers[0]!, cfm: 900 }] }).terminals);
+
+    test("the whole model reports the main's new flow", async () => {
+      const { after, reports } = await run(model, { all: true }, change);
+      expect(reports.rows).toMatchObject([{ cfm: 900, upstream: { cfm: 1700 } }]);
+      expect(duct(after).flow).toBe(1700);
+    });
+
+    test("is refused, not answered with the main's old flow", async () => {
+      await expect(run(model, { all: true }, change, true)).rejects.toThrow(
+        "mechanical.setTerminalAirflow can't report the airflow of Supply Air: this script read only part of the model, so what the system carries isn't known. Run it again without a level or zone.",
+      );
+    });
+
+    test("is refused the same way when the script names kinds, as many as it likes", async () => {
+      for (const kinds of [["part", "part_type"], ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", "service_catalog"]]) {
+        await expect(run(model, { levels: true, kinds }, change, true)).rejects.toThrow("Run it again without a level or zone.");
+      }
+    });
+
+    test("says to drop the level when the main itself is on another one", async () => {
+      const { [main]: _main, ...elements } = model.elements;
+      await expect(run({ ...model, elements }, { all: true }, change, true)).rejects.toThrow("Run it again without a level or zone.");
+    });
+
+    test("is refused for a Mechanical terminal, whose tree can reach another level", async () => {
+      const demo = createDemoModel("one-level");
+      const set = (ctx: ScriptContext) => ctx.report("rows", mechanical.setTerminalAirflow(ctx, { terminals: [{ id: "sd-1", cfm: 410 }] }).terminals);
+      expect((await run(demo, { all: true }, set)).reports.rows).toMatchObject([{ upstream: { cfm: 710 } }]);
+      await expect(run(demo, { all: true }, set, true)).rejects.toThrow("on the full model, without a level or zone,");
+    });
+
+    test("still works for a loose diffuser and for a duct this script draws", async () => {
+      const { reports } = await run(model, { all: true }, (ctx) => {
+        const place = (x: number, y: number, mark: string) => equipment.place(ctx, { level: "L1", type: "test.diffuser", at: at(x, y), height: ft(9), mark });
+        const loose = place(5, 120, "SD-8");
+        ctx.report("loose", mechanical.setTerminalAirflow(ctx, { terminals: [{ id: loose.id, cfm: 150 }] }).terminals);
+        const own = routes.along(ctx, { id: "own", level: "L1", domain: "duct", size: routes.rect(inch(12), inch(10)), system: { id: "sa-2", kind: "supply_air", name: "Supply Air 2" }, height: ft(12), points: [at(0, 80), at(40, 80)] });
+        const sd = place(20, 88, "SD-9");
+        mechanical.connectDiffusers(ctx, { from: [sd], into: own.segment(1) });
+        ctx.report("own", mechanical.setTerminalAirflow(ctx, { terminals: [{ id: sd.id, cfm: 300 }] }).terminals);
+      }, true);
+      expect(reports.loose).toMatchObject([{ cfm: 150, upstream: null }]);
+      expect(reports.own).toMatchObject([{ cfm: 300, upstream: { cfm: 300 } }]);
+    });
   });
 
   test("a duct the script draws on its own system is still sized from its own diffusers", async () => {

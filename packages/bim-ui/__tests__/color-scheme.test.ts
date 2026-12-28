@@ -90,6 +90,15 @@ describe("MutinyBIM contrast (WCAG 2.1 AA)", () => {
     }
   });
 
+  it("dark links (drawn in the selection color) pass AA on the page, the canvas and cards", () => {
+    const { colors } = mutinyDarkTheme;
+    for (const bg of [colors.surface, colors.canvas, colors.panel, colors.field]) {
+      expect(contrastRatio(colors.selection, bg) ?? 0).toBeGreaterThanOrEqual(4.5);
+    }
+    // The previous dark link color sat just under AA on a card.
+    expect(contrastRatio("#7F9300", colors.panel) ?? 0).toBeLessThan(4.5);
+  });
+
   it("dark keeps on-screen selection strokes visible on sheets, which stay white", () => {
     const ratio = contrastRatio(mutinyDarkTheme.colors.selection, "#FFFFFF");
     expect(ratio).not.toBeNull();

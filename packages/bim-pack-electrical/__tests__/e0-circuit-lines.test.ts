@@ -437,6 +437,17 @@ describe("lighting controls on a shared leg", () => {
     }
   });
 
+  it("joins equally distant lights in ID order", () => {
+    const m = lightingPlan();
+    const v = view(m);
+    const shown = shownParts(m);
+    shown.delete("z");
+    shown.delete("b");
+    // Both lights are the same distance from the one sensor left.
+    const [leg] = deriveCircuitGraphics(m, { ...v, props: { ...v.props, circuitGraphics: { style: "arcs" } } }, shown, SCALE);
+    expect(leg?.joins).toEqual([["a", "left"], ["a", "right"]]);
+  });
+
   it("keeps the chamfered control branches clear of the solid supply to the same six fixtures", () => {
     const m = lightingPlan(true);
     const v = view(m);

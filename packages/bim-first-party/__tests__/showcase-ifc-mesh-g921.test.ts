@@ -27,7 +27,7 @@ it("lands the three objects as parts whose shape is a mesh file, the planters sh
 });
 
 it("draws each from its loaded file: the planter's volume is a tapered box's", () => {
-  for (const id of IFC_MESH_PART_IDS) expect(meshFileBodies.has(meshFileBodyOf(typeOf(id).definition)!.contentHash)).toBe(true);
+  for (const id of IFC_MESH_PART_IDS) expect(meshFileBodies.has(model.modelId, meshFileBodyOf(typeOf(id).definition)!.contentHash)).toBe(true);
   expect(partMesh(typeOf(IFC_MESH_PART_IDS[0]).definition).triangleCount).toBe(12);
   const info = meshFileInfoOf(model.elements[meshFileBodyOf(typeOf(IFC_MESH_PART_IDS[0]).definition)!.fileId]);
   // A frustum: h/3 (A1 + A2 + √(A1·A2)).
@@ -39,7 +39,7 @@ it("draws the objects in plan and section from their files, and nothing of them 
   const views = ["view-g921-ifc-mesh-plan", "view-g921-ifc-mesh-section"];
   const drawn = views.map(lines);
   const digests = [...new Set(IFC_MESH_PART_IDS.map((id) => meshFileBodyOf(typeOf(id).definition)!.contentHash))];
-  const kept = digests.map((d) => [d, meshFileBodies.exactMesh(d)!] as const);
+  const kept = digests.map((d) => [d, meshFileBodies.exactMesh(null, d)!] as const);
   meshFileBodies.clear();
   try {
     const bare = views.map(lines);
@@ -47,7 +47,7 @@ it("draws the objects in plan and section from their files, and nothing of them 
     expect(drawn[0]! - bare[0]!).toBeGreaterThanOrEqual(24);
     expect(drawn[1]! - bare[1]!).toBeGreaterThan(0);
   } finally {
-    for (const [d, m] of kept) expect(meshFileBodies.add(d, encodeMeshFile(m.positions, m.indices))).toBeNull();
+    for (const [d, m] of kept) expect(meshFileBodies.share(d, encodeMeshFile(m.positions, m.indices))).toBeNull();
   }
   // Loaded again, they are drawn again: nothing kept the drawing from when they were missing.
   expect(views.map(lines)).toEqual(drawn);

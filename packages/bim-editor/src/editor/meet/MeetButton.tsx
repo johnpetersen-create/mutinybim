@@ -12,6 +12,7 @@ export function MeetButton({ meet, panelOpen, onTogglePanel }: { readonly meet: 
   if (!meet.available && !meet.room) return null
   if (meet.room) return <InMeeting room={meet.room} open={panelOpen} onToggle={onTogglePanel} />
   const on = meet.people > 0
+  if (!on && !meet.canStart) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -25,7 +26,7 @@ export function MeetButton({ meet, panelOpen, onTogglePanel }: { readonly meet: 
           {meet.joining ? 'Joining…' : on ? `Meeting · ${meet.people} · Join` : 'Meet'}
         </Button>
       </TooltipTrigger>
-      <TooltipContent>{on ? 'Walk the model with them and talk. Your microphone starts off.' : 'Walk this model together and talk. Anyone who can open the project can join.'}</TooltipContent>
+      <TooltipContent>{on ? 'Talk while you walk. Your microphone starts off.' : 'Walk this model together and talk. Anyone who can open the project can join.'}</TooltipContent>
     </Tooltip>
   )
 }

@@ -88,7 +88,9 @@ export default defineScript({
         inOven: { ...at(0, 2400), radius: mm(1300) },
         pass: { ...at(1000, -1000), radius: mm(1100) },
         byBell: at(1700, -200),
-        kitchen: { ...at(1000, 1400), size: at(7000, 2800) },
+        kitchen: { ...at(1000, 1400), size: at(7000, 2800),
+          // A loud kitchen: come close to be heard. In the dining room voices carry as they do anywhere.
+          hearing: { fullWithin: mm(1500), faintFrom: mm(8000) } },
         table1: at(-900, -5000), table2: at(3500, -4600),
         onTable2: { ...at(3500, -5500), radius: mm(1200) },
       },

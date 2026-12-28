@@ -15,6 +15,7 @@ import { isGravity } from "./pipe/design";
 import type { PortRef, RunFitting, RunPoint } from "./types";
 import { drainSystemKinds, serviceById } from "../services/registry";
 import { packConnectorLoad } from "../fields/pack-parameters";
+import { outfallOf } from "../networks/gravity-outfall";
 
 type Elements = Record<string, BimElement>;
 
@@ -226,7 +227,10 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
   const at = hostedPortsAt(elements, host, f.host, f.ports);
   // Inline accessories (valves, cleanouts) have no branch port: only their place on the pipe follows.
   if (f.ports.length === 0) return samePt(f.position, at.onAxis) ? null : { ...f, position: at.onAxis };
-  if (samePt(f.position, at.onAxis) && f.ports.every((p, i) => samePt(p.position, at.ports[i]!.position) && samePt(p.direction, at.ports[i]!.direction))) return null;
+  if (samePt(f.position, at.onAxis) && f.ports.every((p, i) => {
+    const now = at.ports[i];
+    return now !== undefined && samePt(p.position, now.position) && samePt(p.direction, now.direction);
+  })) return null;
   return { ...f, position: at.onAxis, ports: at.ports };
 }
 
@@ -296,6 +300,48 @@ export interface RunNeighbourOptions {
   readonly acrossSystems?: boolean;
 }
 
+/** Parts contribute one node per connector. Segments and fittings use their IDs directly. */
+export function runNodeElementId(node: RunGraphNode): string {
+  const hash = node.indexOf("#");
+  return hash < 0 ? node : node.slice(0, hash);
+}
+
+/**
+ * Fewest run graph edges between two elements, including the endpoint nodes.
+ * This returns one path. Callers that require an unbranched run must inspect
+ * its neighbours. It does not measure length or choose a system by proximity.
+ */
+export function shortestRunPath(elements: Readonly<Elements>, startId: string, endId: string, opts?: RunNeighbourOptions): readonly RunGraphNode[] | null {
+  const start = elements[startId];
+  if (!start || !elements[endId]) return null;
+  const queue = start.kind === "part" ? Object.keys(start.links ?? {}).map((c) => partNode(startId, c)) : [startId];
+  const from = new Map<RunGraphNode, RunGraphNode | null>(queue.map((n) => [n, null]));
+  for (let i = 0; i < queue.length; i++) {
+    const node = queue[i];
+    if (node === undefined) continue;
+    if (runNodeElementId(node) === endId) {
+      const path: RunGraphNode[] = [];
+      for (let at: RunGraphNode | null | undefined = node; at != null; at = from.get(at)) path.push(at);
+      return path.reverse();
+    }
+    for (const next of runNeighbours(elements, node, opts)) {
+      if (from.has(next)) continue;
+      from.set(next, node);
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+/** An absent link is an open end. A stored link with no destination is a broken graph. */
+function linkedElementId(el: BimElement, link: PortRef): ElementId {
+  if (typeof link?.elementId !== "string" || !link.elementId) {
+    const what = el.kind === "run_fitting" ? "Run fitting" : el.kind === "run_segment" ? "Run segment" : "Part";
+    throw new Error(`${what} ${el.id} has a connection that doesn't say what it joins.`);
+  }
+  return link.elementId;
+}
+
 /**
  * What a run graph node joins. A takeoff hosted on another system's run, or an
  * end joined to one (a service a `SERVICE_BRANCH_POINT` row lets leave that
@@ -311,8 +357,12 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
     const connector = node.slice(hash + 1);
     const link = part.links?.[connector];
     // Joined end to end (join_parts): the other part's connector, or the load point it serves.
-    const far = link ? elements[link.elementId] : undefined;
-    const out: Node[] = link ? [far?.kind === "part" ? partNode(far.id, link.port) : link.elementId] : [];
+    const out: Node[] = [];
+    if (link) {
+      const id = linkedElementId(part, link);
+      const far = elements[id];
+      out.push(far?.kind === "part" ? partNode(far.id, link.port) : id);
+    }
     for (const other of inlineThrough(elements, part, connector)) out.push(partNode(part.id, other));
     return out;
   }
@@ -329,10 +379,11 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
   const across = opts?.acrossSystems === true;
   const ownSystem = el.kind === "run_segment" || el.kind === "run_fitting" ? el.systemId : undefined;
   for (const [, link] of linksOf(el)) {
-    const other = elements[link.elementId];
+    const id = linkedElementId(el, link);
+    const other = elements[id];
     // Joined end to end to another system's run: the same boundary as a takeoff hosted on one.
     if (!across && ownSystem !== undefined && (other?.kind === "run_segment" || other?.kind === "run_fitting") && other.systemId !== ownSystem) continue;
-    out.push(other?.kind === "part" ? partNode(other.id, link.port) : link.elementId);
+    out.push(other?.kind === "part" ? partNode(other.id, link.port) : id);
   }
   if (el.kind === "run_segment") {
     for (const id of el.branches) {
@@ -584,8 +635,35 @@ function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], 
   return root;
 }
 
-/** Prefer the lowest open end in project coordinates, then the lowest segment end. Sorted nodes break ties within 0.5 mm. */
+/** The node of a record that `outfallOf` reads as a gravity outfall: lowest invert, then sort order; an unset invert comes last. */
+function registeredOutfallNode(elements: Readonly<Elements>, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
+  let best: { n: RunGraphNode; invert: number } | undefined;
+  const seen = new Map<string, number | null>();
+  for (const n of nodes) {
+    const hash = n.indexOf("#");
+    const id = hash < 0 ? n : n.slice(0, hash);
+    let invert = seen.get(id);
+    if (invert === undefined) {
+      const el = elements[id];
+      const o = el ? outfallOf(el, elements) : null;
+      invert = o ? o.invertMm ?? Number.POSITIVE_INFINITY : null;
+      seen.set(id, invert);
+    }
+    if (invert !== null && (!best || invert < best.invert || (invert === best.invert && n < best.n))) best = { n, invert };
+  }
+  return best?.n;
+}
+
+/**
+ * Where a gravity run drains to. Prefer a record a gravity outfall row reads (an
+ * add-on's outfall part or structure), lowest invert first, so finishing a run at
+ * its outfall never turns the count toward a high open end. Otherwise the lowest open end in
+ * project coordinates, then the lowest segment end. Ties go to the first node
+ * in sort order; segment ends tie within 0.5 mm.
+ */
 export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
+  const outfall = registeredOutfallNode(elements, nodes);
+  if (outfall !== undefined) return outfall;
   let best: { n: RunGraphNode; z: number; open: boolean } | undefined;
   for (const n of nodes) {
     const el = elements[n];

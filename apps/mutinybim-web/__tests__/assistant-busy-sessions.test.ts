@@ -18,6 +18,7 @@ import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
+import { ModelsBusy } from "../src/open-models";
 import { SessionWork } from "../src/session-work";
 import { localScripts, type HostedScripts } from "../src/script-sandbox";
 
@@ -307,3 +308,39 @@ test("a call the records ended before it ran no longer keeps its session", async
     for (const spy of [started, quiet, saved]) spy.mockRestore();
   }
 }, 60_000);
+
+test("an assistant holds its model only during a call, so one let go while the person is asked is saved to all the same", async () => {
+  await start(30_000);
+  const sam = await person();
+  const client = await connect(sam.access);
+  const { answer, id } = await waitingApply(sam, client);
+  const host = await app.models.host(sam.modelId);
+  // Asking the person reads the model once more, so it can take a moment.
+  await until("the model is let go while the person is asked", async () => {
+    const kept = app.models["open"].get(sam.modelId);
+    if (kept) await app.models["release"](sam.modelId, kept, "idle");
+    return app.models["open"].size === 0;
+  });
+  // As if nothing held it any more: it is read from its file again.
+  app.models["letGo"].clear();
+  expect((await post(`/approvals/${id}`, { decision: "approve" }, sam.cookie)).ok).toBe(true);
+  expect(await Promise.race([answer, later(20_000)])).toMatchObject({ status: "saved" });
+  expect(await sam.revision()).toBe(1);
+  expect(await app.models.host(sam.modelId)).not.toBe(host);
+}, 120_000);
+
+test("with no room to open a model, a page and an assistant hear why", async () => {
+  await start();
+  const sam = await person();
+  const client = await connect(sam.access);
+  const full = jest.spyOn(app.models, "copyAdmission").mockRejectedValue(new ModelsBusy());
+  const summary = jest.spyOn(app.models, "summaryOf").mockRejectedValue(new ModelsBusy());
+  const words = /as many large models open as it can hold/;
+  const answer = await fetch(`${base}/api/hosted/models/${sam.modelId}/summary`, { headers: { cookie: sam.cookie } });
+  expect(answer.status).toBe(503);
+  expect(await answer.text()).toMatch(words);
+  expect(JSON.stringify(await call(client, "bim_model_summary", { project_id: HOSTED_PROJECT_ID, model_id: sam.modelId }))).toMatch(words);
+  full.mockRestore();
+  summary.mockRestore();
+  expect(await sam.preview(client)).toMatchObject({ status: "previewed" });
+}, 120_000);

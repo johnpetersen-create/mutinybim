@@ -6,11 +6,74 @@ Data an imported IFC object kept when it became a native element: every property
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
 - [`ifc.keptValue`](#ifckeptvalue): One property or quantity an imported element kept from its IFC file, by set and name (`ifc.keptValue(ctx, id, "Pset_WallCommon", "FireRating")`), as `ifc.keptSets` reads it: `{ kind: "single", value, measure, unit? }`, a list's `values`, a range's `lower`/`upper`/`setPoint`, a choice's `values` and `enumeration`, a table's `defining`/`defined`, a group's `properties`, or a quantity's `value` and `unit`.
 - [`ifc.mesh`](#ifcmesh): The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws).
 - [`ifc.holes`](#ifcholes): The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`.
+- [`ifc.fittings`](#ifcfittings): The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm).
+- [`ifc.fittingInsulation`](#ifcfittinginsulation): How an IFC export writes each fitting's insulation: `shell` is `radius_elbow` (a smooth radius duct elbow's one continuous tube) or `conical_tap` (a conical tap on a flat face of a bare rectangular trunk, the cone and its collar offset square to their own surfaces between the tap's own trim planes); null when the file keeps the covering's thickness and material with no shape, and `reason` then says why in the words the export's warning for that fitting ends with ("the trunk wrap is exported without a cutout for this tap", "the layer would fold over the inside of this bend", …).
+- [`ifc.flex`](#ifcflex): A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open).
+- [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
+
+## ifc.importChoices
+
+What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now). With an id, that element's (choices empty when it came in as the file says); with none, every element the script reads that came in by a choice. The choosing is the app's import step (Propose changes: Pipe material choices, Pipe size review), never a script; until a product is chosen those pipes stay linked. Read-only.
+
+```ts
+importChoices(ctx: ScriptContext, elementId?: string): readonly IfcImportChoicesRead[]
+```
+
+Topics: ifc, import, imported, pipe material, unknown material, plastic, pipe size, nominal size, choice, review, provenance, revit
+
+Search phrases: which material was chosen for the plastic pipes, pipes the IFC file didn't give a material, what did the person choose at import, imported pipe size review, why did a pipe come in as PVC
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-pipe-choices --showcase
+ *
+ * Reads what the person chose at import where an IFC file was unclear about
+ * its pipes. Showcase sheet G-919 has pipes from a synthetic Revit export:
+ * two drains whose only material is "Plastic", which came in as the PVC DWV
+ * product the person chose, and a copper pipe drawn at its nominal size,
+ * which came in at the size the person reviewed. A third "Plastic" pipe that
+ * PVC DWV doesn't make stayed linked.
+ *
+ * `ifc.importChoices` with no id lists every run this script reads that came
+ * in by a choice; with an id, that one element's choices (none when it came in
+ * as the file says). The choosing itself happens in the app's import, never in
+ * a script. On a model without them it reports that none did. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment"] },
+  parameters: {},
+  run(ctx) {
+    const chosen = ifc.importChoices(ctx);
+    if (chosen.length === 0) {
+      ctx.report("Runs that came in by a choice", "None in this model. Run with --showcase for sheet G-919.");
+      return;
+    }
+    ctx.report("Runs that came in by a choice", chosen.map((row) => ({
+      run: row.elementId,
+      file: row.ifcGlobalId,
+      chosen: row.choices.map((c) => c.kind === "pipe_material"
+        ? `${c.product} for "${c.fileMaterial ?? "no material"}"`
+        : `${c.product} ${c.nominalMm} mm, drawn ${c.drawnMm} mm across, now ${c.outsideMm} mm`),
+    })));
+    const size = ctx.model.get(chosen[0]?.elementId ?? "");
+    ctx.report("First one's size in the model", size.kind === "run_segment" ? size.size : null);
+  },
+});
+```
+
+</details>
 
 ## ifc.keptSets
 
@@ -237,6 +300,240 @@ export default defineScript({
     ctx.report("Wall openings", wall.holes.map((h) => ({ kind: h.openingType, globalId: h.ifcGlobalId, from: h.from, to: h.to, bottom: h.bottom, top: h.top })));
     const slab = ifc.holes(ctx, SLAB);
     ctx.report("Slab holes", slab.holes.map((h) => ({ corners: h.corners?.length, areaM2: h.areaM2 })));
+  },
+});
+```
+
+</details>
+
+## ifc.fittings
+
+The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm). For a measured cap, `at` gives the closing face. The run end stays at the joint. A branch also gives `branch.s` along the run from its start, the `face` it leaves through (`left`, `right`, `top`, `bottom`, or `level` off a riser with `dir`) and `t` across that face from its centre line (0: on it). For a measured tap, `tapDepthMm` gives the distance from that face to the straight branch, otherwise null. An elbow, transition or cap on the start or end also gives `pitchInPerFt`: rise per foot of plan of its steepest non-plumb opening (a reducer laid along a draining run reports the run's fall; see ifc-pitched-reducer, G-938). Include `run_fitting` in `reads.kinds`. Read-only.
+
+```ts
+fittings(ctx: ScriptContext, runId: string): IfcRunFittingsRead
+```
+
+Topics: ifc, import, imported, fitting, IfcDuctFitting, IfcPipeFitting, end cap, cap, tap, takeoff, branch, tap offset, elbow, transition
+
+Search phrases: fittings on an imported duct, end cap from the IFC file, takeoff off the centre of a duct, where does the tap sit on the run, imported pipe fittings and their GlobalIds, pitched reducer into a manhole from IFC
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-fittings --showcase
+ *
+ * Lists the fittings an imported duct run came in with. Showcase sheet G-937
+ * has a supply duct from an IFC file that leaves its fittings' kind unsaid, as
+ * Revit's IFC2X3 export does: a 25 mm plate on its west end, a takeoff out of
+ * its side 60 mm above the centre line, and one up out of its top 150 mm off
+ * it. The plate comes in as an end cap; each takeoff as a tap set that far
+ * across the face it leaves through.
+ *
+ * `ifc.fittings` reads them: the cap on the run's start, then each branch with
+ * how far along the run it is, the face it leaves through and how far across
+ * that face. `routes.section` then reads which way an upright duct beside it is
+ * turned: 600 mm east-west, as the file draws it. On an empty model the duct isn't there, so the script reports
+ * that and stops. Makes no edits.
+ */
+import { defineScript, ifc, routes } from "@permitzip/bim-script";
+
+const TRUNK = "imp.showcase-ifc-fittings.3fItTiNgTrUnK0dQX3x8vU";
+const RISER = "imp.showcase-ifc-fittings.3fItTiNgUpRiGhT0dQX3x8";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(TRUNK)) {
+      ctx.report("No imported duct", "This model has no imported supply trunk from G-937. Run with --showcase.");
+      return;
+    }
+    const run = ifc.fittings(ctx, TRUNK);
+    ctx.report("Supply trunk fittings", run.fittings.map((f) => ({
+      kind: f.fittingType, on: f.on, globalId: f.ifcGlobalId,
+      ...(f.branch ? { along: f.branch.s, face: f.branch.face, across: f.branch.t, tapDepthMm: f.tapDepthMm } : { at: f.at }),
+    })));
+    if (ctx.model.find(RISER)) {
+      const { size, plumb, widthAxis } = routes.section(ctx, RISER);
+      ctx.report("Upright duct", { size, plumb, widthAxis });
+    }
+  },
+});
+```
+
+</details>
+
+## ifc.fittingInsulation
+
+How an IFC export writes each fitting's insulation: `shell` is `radius_elbow` (a smooth radius duct elbow's one continuous tube) or `conical_tap` (a conical tap on a flat face of a bare rectangular trunk, the cone and its collar offset square to their own surfaces between the tap's own trim planes); null when the file keeps the covering's thickness and material with no shape, and `reason` then says why in the words the export's warning for that fitting ends with ("the trunk wrap is exported without a cutout for this tap", "the layer would fold over the inside of this bend", …). Each read also gives `fittingType`, `family` and `insulation` (`kind`, `thicknessMm`). With a fitting id, that fitting (a bare one reads as an empty list); with none, every insulated fitting this script reads, by id. Include `run_fitting` and `run_segment` in `reads.kinds`. Read-only.
+
+```ts
+fittingInsulation(ctx: ScriptContext, fittingId?: string): readonly IfcFittingInsulationRead[]
+```
+
+Topics: ifc, export, insulation, duct wrap, liner, IfcCovering, covering, conical tap, tap, takeoff, elbow, fitting insulation, round trip, G-939
+
+Search phrases: why has this fitting's insulation no shape in the IFC file, insulation shell on a conical tap, fitting insulation missing from the IFC export, does the IFC export draw the duct wrap around a tap, IfcCovering insulation with no body
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-tap-insulation --showcase
+ *
+ * How an IFC export writes the insulation on duct fittings. Showcase sheet
+ * G-939 has two 24 x 16 supply trunks, each with an 8 in round takeoff out of
+ * its side through a conical tap, the takeoff wrapped in 1 1/2 in insulation.
+ * The north trunk is bare, so the file writes that tap's insulation as a
+ * closed shell around the cone and its collar. The south trunk has a 2 in wrap
+ * of its own, written as one tube with no cutout where the tap leaves it, so
+ * that tap's covering keeps its thickness with no shape, and the export says
+ * why on a line of its own.
+ *
+ * `ifc.fittingInsulation` reads the same answer the export writes: each
+ * tap's shell, or the reason it has none. With no id it lists every insulated
+ * fitting the script reads. On an empty model the trunks aren't there, so the
+ * script reports that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const BARE_TRUNK = "g939-bare-s1";
+const WRAPPED_TRUNK = "g939-wrapped-s1";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const bare = ctx.model.find(BARE_TRUNK), wrapped = ctx.model.find(WRAPPED_TRUNK);
+    if (bare?.kind !== "run_segment" || wrapped?.kind !== "run_segment") {
+      ctx.report("No G-939 trunks", "This model has no G-939 supply trunks. Run with --showcase.");
+      return;
+    }
+    for (const [name, trunk] of [["North takeoff, bare trunk", bare], ["South takeoff, wrapped trunk", wrapped]] as const) {
+      const tap = ifc.fittings(ctx, trunk.id).fittings.find((f) => f.fittingType === "tap");
+      if (!tap) continue;
+      const [read] = ifc.fittingInsulation(ctx, tap.elementId);
+      ctx.report(name, read ? { tap: read.elementId, family: read.family, insulation: read.insulation, shell: read.shell, reason: read.reason } : "no insulation");
+    }
+    const all = ifc.fittingInsulation(ctx);
+    ctx.report("Every insulated fitting", {
+      withShell: all.filter((f) => f.shell).length,
+      withoutShape: all.filter((f) => !f.shell).map((f) => `${f.elementId}: ${f.reason}`),
+    });
+  },
+});
+```
+
+</details>
+
+## ifc.flex
+
+A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open). An IFC export writes the points as the flex's `Axis` polyline beside its tube and marks it FLEXIBLESEGMENT; an import rebuilds an editable flex only when that axis stays inside the tube, starts and ends on the flex's two round connection points and both state one size, and otherwise leaves it linked with the reason. Null for a rigid run. Read-only.
+
+```ts
+flex(ctx: ScriptContext, runId: string): IfcFlexRead | null
+```
+
+Topics: ifc, import, export, imported, flex, flex duct, flexible duct, FLEXIBLESEGMENT, IfcDuctSegment, axis, centreline, curve, round trip, duct
+
+Search phrases: flex duct from the IFC file, did the flex duct come back as flex, imported flex duct path, points along a flex duct, flex duct round trip, IFC axis of a flexible duct
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-flex --showcase
+ *
+ * Reads a flex duct that came back from an IFC file. Showcase sheet M-720 has
+ * an 8" round supply duct from an IFC file with an 8" flex off its east end,
+ * dropping 500 mm into a diffuser neck. The export writes the flex as a tube
+ * marked FLEXIBLESEGMENT with its centreline beside it as an Axis polyline;
+ * the import rebuilds an editable flex from that axis, joined to the duct.
+ *
+ * `ifc.flex` reads it: the file's GlobalId, its size, its length along the
+ * curve, every point of its centreline and what each end joins. A rigid duct
+ * has no curve, so `ifc.flex` gives null for it. On a model without M-720 the
+ * flex isn't there, so the script reports that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const FLEX = "imp.showcase-ifc-flex.2fLeXdUcTaXiS0dQX3x8vUa";
+const DUCT = "imp.showcase-ifc-flex.2fLeXrIgIdDuCt0dQX3x8vU";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment"] },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(FLEX)) {
+      ctx.report("No imported flex", "This model has no imported flex duct from M-720. Run with --showcase.");
+      return;
+    }
+    const flex = ifc.flex(ctx, FLEX);
+    if (!flex) {
+      ctx.report("Flex", "The imported duct came back rigid: its flex axis wasn't read.");
+      return;
+    }
+    const [start] = flex.points;
+    const end = flex.points.at(-1);
+    ctx.report("Flex", {
+      globalId: flex.ifcGlobalId, diameterMm: flex.diameterMm, lengthMm: flex.lengthMm,
+      points: flex.points.length, start, end, joined: flex.joined,
+    });
+    ctx.report("Rigid duct", ifc.flex(ctx, DUCT) === null ? "A rigid run: no curve to read." : "Unexpectedly flex.");
+  },
+});
+```
+
+</details>
+
+## ifc.profileRun
+
+Read a native tray or busway straight after IFC import. Returns its system, file GlobalId (null if drawn here), width, height, open wall thickness (null for a closed envelope) and full axis in mm, with z relative to the level. Returns null for a different element kind or domain.
+
+```ts
+profileRun(ctx: ScriptContext, runId: string): IfcProfileRunRead | null
+```
+
+Topics: ifc, tray, busway, profile, cable tray, busbar, BUSBARSEGMENT, CABLETRAYSEGMENT, import
+
+Search phrases: imported cable tray profile, busway from IFC, tray and busway round trip, tray wall thickness, busbar segment dimensions
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run with npm run example -- ifc-profiles --showcase. Read the two imported paths on G-941. */
+import { defineScript, ifc, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    for (const [label, first, bend, last] of [
+      ["Tray", "2pRoFiLeTrAyStRaIgHtA41", "2pRoFiLeTrAyBeNd0dQX941", "2pRoFiLeTrAyStRaIgHtB41"],
+      ["Busway", "2pRoFiLeBuSwAyStRaIgHtA", "2pRoFiLeBuSwAyBeNd0d941", "2pRoFiLeBuSwAyStRaIgHtB"],
+    ] as const) {
+      const id = (key: string) => "imp.showcase-ifc-profiles." + key;
+      const run = ctx.model.find(id(first)) && ifc.profileRun(ctx, id(first));
+      if (!run) {
+        ctx.report(label, "No native profile found. Run on Showcase with G-941.");
+        continue;
+      }
+      const review = routes.reviewSelection(ctx, {
+        system: run.systemId, members: [run.runId, id(bend), id(last)],
+        expectedOpen: [{ elementId: run.runId, port: "start" }, { elementId: id(last), port: "end" }],
+      });
+      ctx.report(label, { ...run, standing: review.standing });
+    }
   },
 });
 ```

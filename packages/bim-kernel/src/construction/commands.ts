@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
-import { elementName, isClassifiedElement, isCoreElement } from "../elements/feature";
+import { elementName, isClassifiedElement, isCoreElement, peerReads } from "../elements/feature";
 import { TrackedReader } from "../model";
 import { organizationOf } from "../organization/model";
 import { GLOBAL_PARTITION } from "../partition";
@@ -14,6 +15,8 @@ import type { ConstructionStageBody, ConstructionStageElement } from "../qto/typ
 import { constructionStages, isConstructionStage, stageMembersOf } from "./members";
 import { nativeStageDateRebaseInput, nativeStageDateReviewDigest, reviewNativeStageDateRebase } from "./date-rebase";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { isPlannedDate } from "./stage-dates";
+import { INSTALL_BY_MAX_LENGTH, INSTALL_STATUSES, INSTALL_STATUS_FEATURE, nextInstallRecord, readInstallRecord, withInstallRecord } from "./install-status";
 
 /**
  * Construction stages (KERNEL-FOUNDATION §3.9): add, edit, reorder and delete
@@ -99,6 +102,24 @@ export const constructionCommandSchemas = [
   z.object({ type: z.literal("delete_construction_stage"), stageId: id }).strict(),
   /** `null` takes the elements out of any stage. */
   z.object({ type: z.literal("set_construction_stage"), elementIds: z.array(id).min(1).max(MAX_IDS), stageId: id.nullable() }).strict(),
+  /**
+   * What site recorded (#2291): elements installed or inspected on a day, or
+   * back to not started. A step already recorded with another day or name is
+   * refused unless `replace`; recording the inspection keeps the install.
+   */
+  z
+    .object({
+      type: z.literal("set_install_status"),
+      elementIds: z.array(id).min(1).max(MAX_IDS),
+      status: z.enum(INSTALL_STATUSES),
+      /** The day (YYYY-MM-DD). Required for installed and inspected; leave it out for not_started. */
+      on: z.string().trim().optional(),
+      /** Who recorded it (a person, crew or role). The change history also keeps the account that saved it. */
+      by: z.string().trim().min(1).max(INSTALL_BY_MAX_LENGTH).optional(),
+      /** Change a step already recorded with another day or name, or go back to not started. */
+      replace: z.boolean().optional(),
+    })
+    .strict(),
 ] as const;
 
 export const constructionCommandSchema = z.discriminatedUnion("type", [...constructionCommandSchemas]);
@@ -258,8 +279,44 @@ function labelOf(el: BimElement): string {
   return `${el.kind.replace(/_/g, " ")} ${el.id}`;
 }
 
+function setInstallStatus(e: Edit, command: Extract<ConstructionCommand, { type: "set_install_status" }>): ExecuteResult {
+  if (!peerReads(INSTALL_STATUS_FEATURE)) refuse("invalid_value", `Installed status ${OLDER_PEER}`);
+  if (command.status === "not_started" && (command.on !== undefined || command.by !== undefined)) refuse("invalid_value", "Not started has no day or recorder. Leave on and by out");
+  if (command.status !== "not_started" && (command.on === undefined || !isPlannedDate(command.on))) refuse("invalid_value", `${command.status === "installed" ? "Installed" : "Inspected"} needs the day it happened, written YYYY-MM-DD (for example 2026-11-14)`);
+  let changed = 0;
+  for (const raw of new Set(command.elementIds)) {
+    const key = asElementId(raw);
+    const el = e.reader.find(key);
+    if (!el) refuse("element_not_found", `There is no element ${raw}. Pick it again`, [key]);
+    if (!takesStage(el)) refuse("wrong_kind", `${labelOf(el)} isn't built, so it has no installed status`, [key]);
+    const held = readInstallRecord(el);
+    if ("problem" in held) {
+      // A record this version can't read is cleared only on purpose, never written over.
+      if (command.status !== "not_started" || command.replace !== true) refuse("invalid_value", `${labelOf(el)}: ${held.problem}. Clear it first with not_started and replace: true`, [key]);
+      e.working[key] = withInstallRecord(el, null);
+      e.touched.push(key);
+      e.authored.push({ elementId: key, field: "installStatus", value: "" });
+      changed++;
+      continue;
+    }
+    const next = nextInstallRecord(held.record, { status: command.status, ...(command.on !== undefined ? { on: command.on } : {}), ...(command.by !== undefined ? { by: command.by } : {}), ...(command.replace !== undefined ? { replace: command.replace } : {}) });
+    if ("refused" in next) refuse("invalid_value", `${labelOf(el)}: ${next.refused}`, [key]);
+    if (!next.changed) continue;
+    e.working[key] = withInstallRecord(el, next.record);
+    e.touched.push(key);
+    e.authored.push({ elementId: key, field: "installStatus", value: next.record === null ? "" : canonicalJson(next.record) });
+    changed++;
+  }
+  if (changed > 0) {
+    const words = command.status === "not_started" ? "back to not started" : `${command.status} on ${command.on ?? ""}`;
+    e.summary.push(`${changed} element${changed === 1 ? "" : "s"} recorded ${words}`);
+  }
+  return done(e);
+}
+
 export function executeConstructionCommand(model: ModelState, command: ConstructionCommand): ExecuteResult {
   return guard(() => {
+    if (command.type === "set_install_status") return setInstallStatus(begin(model), command);
     if (!constructionStagesWritable()) refuse("invalid_value", `Construction stages ${OLDER_PEER}`);
     const e = begin(model);
     switch (command.type) {

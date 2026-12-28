@@ -5,9 +5,9 @@
  * (#258, item 2). The export never read the segment's flex path: the showcase's flex ducts had boxes 74 to 127 mm
  * off, and each port faced along the straight line between the ends instead of following the curve into its connection.
  */
-import { flexPoints, flexRings, type BimElement, type RunSegment } from "@permitzip/bim-kernel";
+import { flexPoints, flexRings, ringPoint, type BimElement, type RunSegment } from "@permitzip/bim-kernel";
 import type { ReadEntity } from "../src";
-import { ref, refs } from "./a13a-ifc-support";
+import { ref, refs, text } from "./a13a-ifc-support";
 import { dist, dot, exportShowcase, type ShowcaseFile, type V3 } from "./showcase-ports-support";
 
 // RTU-1 uses flex at four diffusers and rigid returns. The three bath exhaust grilles are on M-401.
@@ -33,7 +33,7 @@ const levelZ = (seg: RunSegment): number => {
 function bodyOf(product: ReadEntity): { types: string[]; points: V3[] } {
   const frame = x.frameOf(ref(product, 5));
   const shape = x.get(ref(product, 6));
-  const items = refs(shape, 2).flatMap((rep) => refs(x.get(rep), 3)).map(x.get);
+  const items = refs(shape, 2).map(x.get).filter((rep) => text(rep, 1) === "Body").flatMap((rep) => refs(rep, 3)).map(x.get);
   const points = items.flatMap((item) => {
     if (item.type !== "IFCTRIANGULATEDFACESET") return [];
     const list = x.get(ref(item, 0)).args[0];
@@ -49,7 +49,7 @@ const box = (points: readonly V3[]) => ({
 
 describe("flex duct", () => {
   it("covers the four RTU-1 supply diffusers and three M-401 exhaust grilles", () => {
-    expect(flex.map((seg) => `${seg.systemId}/${seg.links.end?.elementId}`).sort()).toEqual([...flexTargets].sort());
+    expect(flex.filter((seg) => seg.links.end).map((seg) => `${seg.systemId}/${seg.links.end?.elementId}`).sort()).toEqual([...flexTargets].sort());
   });
 
   it("is written as the tube the 3D view draws along its curve: its box is the curve's box, a radius out", () => {
@@ -57,7 +57,11 @@ describe("flex duct", () => {
       const body = bodyOf(x.productOf(seg.id));
       expect({ id: seg.id, types: body.types }).toEqual({ id: seg.id, types: ["IFCTRIANGULATEDFACESET"] });
       const z = levelZ(seg);
-      const rings = flexRings(seg).flatMap((r) => [-1, 1].flatMap((s) => [[r.center.x + s * r.a.x, r.center.y + s * r.a.y, r.center.z + s * r.a.z + z], [r.center.x + s * r.b.x, r.center.y + s * r.b.y, r.center.z + s * r.b.z + z]] as V3[]));
+      // A rotated section can reach its extrema between the four local cardinal points.
+      const rings = flexRings(seg).flatMap((r) => Array.from({ length: 32 }, (_, i): V3 => {
+        const p = ringPoint(r, 2 * Math.PI * i / 32);
+        return [p.x, p.y, p.z + z];
+      }));
       const want = box(rings);
       const got = box(body.points);
       for (const i of [0, 1, 2]) {
@@ -82,6 +86,10 @@ describe("flex duct", () => {
         [ports[0], seg.start, seg.links.start],
         [ports[1], seg.end, seg.links.end],
       ] as const) {
+        if (!link && port && seg.id.startsWith("imp.showcase-ifc-flex.") && at === seg.end) {
+          expect(x.partnersOf(port)).toEqual([]);
+          continue;
+        }
         if (!port || !link) throw new Error(`${seg.id}: missing port or connection`);
         const mine = x.frameOf(ref(port, 5));
         expect(dist(mine.origin, [at.x, at.y, at.z + z])).toBeLessThan(0.01);
@@ -98,6 +106,6 @@ describe("flex duct", () => {
         pairs++;
       }
     }
-    expect(pairs).toBe(2 * flexTargets.length);
+    expect(pairs).toBe(2 * flexTargets.length + 1); // The imported M-720 run has one open end.
   });
 });

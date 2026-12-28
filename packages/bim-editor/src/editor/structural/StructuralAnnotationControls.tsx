@@ -1,7 +1,7 @@
 'use client'
 
-import { elementClass, elementsOfKind, type BimElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
-import { footingCandidates, footingFor, N_PER_KIP, STRUCTURAL_ANNOTATION_HINTS_KEY, structuralAnnotationOf, type TosReference } from '@permitzip/bim-pack-structural/annotation'
+import { elementClass, elementsOfKind, quantityValues, type BimElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
+import { beamCamberInches, deckOf, deckSpanCommand, enteredText, footingCandidates, footingFor, hasKeySide, isBareDeck, KEY_SIDE_KEY, N_PER_KIP, SLAB_TYPE_KEYS, slabAnnotationStyle, slabTypeMark, STRUCTURAL_ANNOTATION_HINTS_KEY, structuralAnnotationOf, type TosReference } from '@permitzip/bim-pack-structural/annotation'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { NativeSelect } from '@permitzip/bim-ui'
 import { Alert, AlertDescription } from '../../ui/alert'
@@ -11,6 +11,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Label } from '../../ui/label'
 import { Separator } from '../../ui/separator'
+import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import type { SubmitCommand } from '../views-sheets/types'
 
 /**
@@ -22,6 +23,15 @@ import type { SubmitCommand } from '../views-sheets/types'
 
 const AUTO = '__auto__'
 const MIXED = '__mixed__'
+
+const CLEAR_CAMBER: Record<string, null> = Object.fromEntries(Object.keys(quantityValues('struct.camber', 1, 'mm')).map((k) => [k, null]))
+
+/** Inches as typed: 3/4, 1 1/4, 0.75, 3/4". Null when it doesn't read as one. */
+export function readInches(typed: string): number | null {
+  const m = /^(?:(\d+(?:\.\d+)?)|(?:(\d+)[\s-]+)?(\d+)\/([1-9]\d*))\s*(?:"|in\.?)?$/.exec(typed.trim())
+  if (!m) return null
+  return m[1] !== undefined ? Number(m[1]) : Number(m[2] ?? 0) + Number(m[3]) / Number(m[4])
+}
 
 interface Props {
   readonly model: ModelState
@@ -64,7 +74,7 @@ export function tosReferencesOf(model: ModelState): readonly { readonly viewName
   return out
 }
 
-function ValueInput({ id, label, description, placeholder, value, disabled, onApply, onClear, inputMode }: { readonly id: string; readonly label: string; readonly description?: string; readonly placeholder: string; readonly value: string; readonly disabled: boolean; readonly onApply: (text: string) => void; readonly onClear: () => void; readonly inputMode?: 'decimal' | 'numeric' | 'text' }): ReactNode {
+function ValueInput({ id, label, description, placeholder, value, disabled, onApply, onClear, inputMode, clearable = true }: { readonly id: string; readonly label: string; readonly description?: string; readonly placeholder: string; readonly value: string; readonly disabled: boolean; readonly onApply: (text: string) => void; readonly onClear: () => void; readonly inputMode?: 'decimal' | 'numeric' | 'text'; readonly clearable?: boolean }): ReactNode {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   return (
@@ -72,10 +82,140 @@ function ValueInput({ id, label, description, placeholder, value, disabled, onAp
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex items-center gap-2">
         <Input id={id} value={draft} placeholder={placeholder} inputMode={inputMode ?? 'text'} disabled={disabled} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onApply(draft) }} onBlur={() => { if (draft !== value) onApply(draft) }} />
-        <Button type="button" size="sm" variant="ghost" disabled={disabled || (value === '' && draft === '')} onClick={() => { setDraft(''); onClear() }}>Clear</Button>
+        {clearable ? <Button type="button" size="sm" variant="ghost" disabled={disabled || (value === '' && draft === '')} onClick={() => { setDraft(''); onClear() }}>Clear</Button> : null}
       </div>
       {description ? <FieldDescription>{description}</FieldDescription> : null}
     </Field>
+  )
+}
+
+/** Which way a deck runs: its plan symbol's lines and the way it carries load are one stored direction. */
+function DeckDirection({ model, deck, canEdit, onSubmit }: { readonly model: ModelState; readonly deck: NonNullable<ReturnType<typeof deckOf>>; readonly canEdit: boolean; readonly onSubmit: SubmitCommand }): ReactNode {
+  const [problem, setProblem] = useState<string | null>(null)
+  const span = deck.placement.spanDirectionDeg
+  const turned = span === undefined ? null : ((span % 180) + 180) % 180
+  const turn = (deg: number, label: string) => {
+    const command = deckSpanCommand(deck, deg)
+    if (command) setProblem(onSubmit(command, label))
+  }
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Deck tag" data-testid="structural-deck-direction">
+      <Separator />
+      <Field>
+        <FieldLabel>Deck direction</FieldLabel>
+        <ToggleGroup type="single" variant="outline" size="sm" value={turned === 0 ? 'horizontal' : turned === 90 ? 'vertical' : ''} disabled={!canEdit} onValueChange={(v) => { if (v === 'horizontal') turn(0, 'Run the deck horizontally'); else if (v === 'vertical') turn(90, 'Run the deck vertically') }}>
+          <ToggleGroupItem value="horizontal">Horizontal</ToggleGroupItem>
+          <ToggleGroupItem value="vertical">Vertical</ToggleGroupItem>
+        </ToggleGroup>
+      </Field>
+      <ValueInput id="struct-deck-angle" label="Angle (degrees)" placeholder="Not set" value={turned === null ? '' : String(Math.round(turned * 100) / 100)} disabled={!canEdit} inputMode="decimal" clearable={false}
+        description="0 runs left to right on the plan, 90 runs up it. The deck's supports and loads follow this direction too."
+        onApply={(v) => {
+          const n = Number(v.trim())
+          if (v.trim() === '' || !Number.isFinite(n) || Math.abs(n) > 360) return setProblem('The angle is a number of degrees from -360 to 360.')
+          turn(n, 'Turn the deck')
+        }}
+        onClear={() => undefined} />
+      {DECK_FIELDS.map(({ key, label, placeholder }) => (
+        <ValueInput key={key} id={`struct-${key}`} label={label} placeholder={placeholder} value={enteredText(model.elements, deck, key)} disabled={!canEdit}
+          onApply={(v) => setProblem(onSubmit({ type: 'set_element_values', elementIds: [deck.id], values: { [key]: v.trim() === '' ? null : v.trim() } }, `Set the ${label.toLowerCase()}`))}
+          onClear={() => setProblem(onSubmit({ type: 'set_element_values', elementIds: [deck.id], values: { [key]: null } }, `Clear the ${label.toLowerCase()}`))} />
+      ))}
+      <FieldDescription>
+        {!isBareDeck(model.elements, deck)
+          ? 'These values stay on the deck. Only bare steel decks show the profile and gauge in a plan note.'
+          : deck.classId === 'struct.roof_deck'
+            ? 'A bare roof deck shows a blank line on the plan until you describe it.'
+            : 'Enter a profile, gauge, type or instruction to show the floor deck note on the plan.'}
+      </FieldDescription>
+      {problem ? <Alert variant="destructive" role="alert"><AlertDescription>{problem}</AlertDescription></Alert> : null}
+    </section>
+  )
+}
+
+/** Which way a column's or a foundation's leader goes. Automatic turns it clear of the keys around it. */
+function KeySideField({ model, elements, canEdit, onSubmit }: { readonly model: ModelState; readonly elements: readonly BimElement[]; readonly canEdit: boolean; readonly onSubmit: SubmitCommand }): ReactNode {
+  const [problem, setProblem] = useState<string | null>(null)
+  const sides = new Set(elements.map((el) => enteredText(model.elements, el, KEY_SIDE_KEY)))
+  const [first = ''] = sides
+  return (
+    <Field data-testid="structural-key-side">
+      <FieldLabel htmlFor="struct-key-side">Tag side</FieldLabel>
+      <NativeSelect id="struct-key-side" value={sides.size > 1 ? MIXED : first} disabled={!canEdit} onChange={(e) => {
+        if (e.target.value === MIXED) return
+        setProblem(onSubmit({ type: 'set_element_values', elementIds: elements.map((el) => el.id), values: { [KEY_SIDE_KEY]: e.target.value || null } }, 'Turn the tag'))
+      }}>
+        {sides.size > 1 ? <option value={MIXED}>Mixed</option> : null}
+        <option value="">Automatic, clear of other tags</option>
+        <option value="up_left">Up and left</option>
+        <option value="up_right">Up and right</option>
+        <option value="down_left">Down and left</option>
+        <option value="down_right">Down and right</option>
+      </NativeSelect>
+      {problem ? <Alert variant="destructive" role="alert"><AlertDescription>{problem}</AlertDescription></Alert> : null}
+    </Field>
+  )
+}
+
+const DECK_FIELDS = [
+  { key: 'struct.deck_profile', label: 'Deck profile', placeholder: '1.5B' },
+  { key: 'struct.deck_gauge', label: 'Deck gauge', placeholder: '22' },
+  { key: 'struct.deck_type', label: 'Deck type', placeholder: 'None' },
+  { key: 'struct.deck_reference', label: 'General notes sheet', placeholder: 'S0.02' },
+  { key: 'struct.deck_instructions', label: 'Added instruction', placeholder: 'None' },
+] as const
+
+const SLAB_CHOICES = [
+  { key: SLAB_TYPE_KEYS.rebarDirection, label: 'Bar direction', options: [['EW', 'Each way'], ['N-S', 'N-S'], ['E-W', 'E-W']] },
+  { key: SLAB_TYPE_KEYS.rebarLayer, label: 'Bar layer', options: [['top', 'Top'], ['bottom', 'Bottom'], ['both', 'Top and bottom']] },
+  { key: SLAB_TYPE_KEYS.onGrade, label: 'On grade', options: [['yes', 'Yes'], ['no', 'No']] },
+] as const
+
+/** What a slab's plan note prints and which of its forms it takes. Each control writes this slab; what it leaves alone comes from its type. */
+function SlabNote({ model, slab, canEdit, onSubmit }: { readonly model: ModelState; readonly slab: BimElement; readonly canEdit: boolean; readonly onSubmit: SubmitCommand }): ReactNode {
+  const [problem, setProblem] = useState<string | null>(null)
+  const set = (key: string, value: ParamValue | null, what: string) => setProblem(onSubmit({ type: 'set_element_values', elementIds: [slab.id], values: { [key]: value } }, `Set the slab's ${what}`))
+  const read = (key: string) => enteredText(model.elements, slab, key)
+  const spacing = Number(read(SLAB_TYPE_KEYS.rebarSpacingMm))
+  const word = (key: string, label: string, placeholder: string, description?: string) => (
+    <ValueInput id={key} label={label} placeholder={placeholder} value={read(key)} disabled={!canEdit} {...(description ? { description } : {})}
+      onApply={(v) => set(key, v.trim() === '' ? null : v.trim(), label.toLowerCase())} onClear={() => set(key, null, label.toLowerCase())} />
+  )
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Slab tag" data-testid="structural-slab-note">
+      <Separator />
+      <Field>
+        <FieldLabel>Slab tag</FieldLabel>
+        <ToggleGroup type="single" variant="outline" size="sm" value={slabAnnotationStyle(model.elements, slab)} disabled={!canEdit} onValueChange={(v) => { if (v) set(SLAB_TYPE_KEYS.annotation, v, 'tag') }}>
+          <ToggleGroupItem value="note">Full note</ToggleGroupItem>
+          <ToggleGroupItem value="short">Short note</ToggleGroupItem>
+          {slabTypeMark(model.elements, slab) ? <ToggleGroupItem value="mark">Type mark</ToggleGroupItem> : null}
+        </ToggleGroup>
+      </Field>
+      {word(SLAB_TYPE_KEYS.rebarSize, 'Bar size', '#5')}
+      <ValueInput id={SLAB_TYPE_KEYS.rebarSpacingMm} label="Bar spacing (inches)" placeholder="12" value={spacing > 0 ? String(Math.round((spacing / 25.4) * 1000) / 1000) : ''} disabled={!canEdit} inputMode="decimal"
+        description="The note shows a blank line until the bar size and spacing are both entered."
+        onApply={(v) => {
+          if (v.trim() === '') return set(SLAB_TYPE_KEYS.rebarSpacingMm, null, 'bar spacing')
+          const inches = readInches(v)
+          if (!inches) return setProblem('The bar spacing is inches, such as 12 or 10 1/2.')
+          set(SLAB_TYPE_KEYS.rebarSpacingMm, inches * 25.4, 'bar spacing')
+        }}
+        onClear={() => set(SLAB_TYPE_KEYS.rebarSpacingMm, null, 'bar spacing')} />
+      {SLAB_CHOICES.map(({ key, label, options }) => (
+        <Field key={key}>
+          <FieldLabel htmlFor={key}>{label}</FieldLabel>
+          <NativeSelect id={key} value={read(key)} disabled={!canEdit} onChange={(e) => set(key, e.target.value === '' ? null : e.target.value, label.toLowerCase())}>
+            <option value="">{key === SLAB_TYPE_KEYS.onGrade ? 'From the model' : 'Not set'}</option>
+            {options.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </NativeSelect>
+        </Field>
+      ))}
+      {word(SLAB_TYPE_KEYS.reference, 'General notes sheet', 'S0.00')}
+      {word(SLAB_TYPE_KEYS.notes, 'Own wording after the reinforcement', 'Standard wording', 'Takes the place of the standard subgrade and vapor retarder wording in the full note.')}
+      {word(SLAB_TYPE_KEYS.customNote, 'Added instruction', 'None')}
+      {problem ? <Alert variant="destructive" role="alert"><AlertDescription>{problem}</AlertDescription></Alert> : null}
+    </section>
   )
 }
 
@@ -83,7 +223,13 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
   const { beams, columns } = useMemo(() => annotatableMembers(model, selectedIds), [model, selectedIds])
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => setProblem(null), [selectedIds])
-  if (beams.length === 0 && columns.length === 0) return null
+  const deck = selectedIds.length === 1 && selectedIds[0] !== undefined ? deckOf(model.elements[selectedIds[0]]) : null
+  const slab = selectedIds.length === 1 && selectedIds[0] !== undefined ? model.elements[selectedIds[0]] : undefined
+  if (slab?.kind === 'slab' && !deck) return <SlabNote key={slab.id} model={model} slab={slab} canEdit={canEdit} onSubmit={onSubmit} />
+  if (deck) return <DeckDirection key={deck.id} model={model} deck={deck} canEdit={canEdit} onSubmit={onSubmit} />
+  const turning = selectedIds.flatMap((id) => { const el = model.elements[id]; return el && hasKeySide(el) ? [el] : [] })
+  const side = turning.length > 0 ? <KeySideField model={model} elements={turning} canEdit={canEdit} onSubmit={onSubmit} /> : null
+  if (beams.length === 0 && columns.length === 0) return side
 
   const write = (members: readonly BimElement[], values: Record<string, ParamValue | null>, label: string) => {
     const ids = members.map((m) => m.id)
@@ -137,6 +283,9 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
     return c.state === 'common' && typeof c.value === 'number' ? String(c.value) : ''
   })()
 
+  const cambers = beams.map((b) => beamCamberInches(model.elements, b))
+  const camberText = typeof cambers[0] === 'number' && cambers.every((c) => c === cambers[0]) ? String(Math.round(cambers[0] * 1000) / 1000) : ''
+
   const single = columns.length === 1 && beams.length === 0 ? columns[0] : undefined
   const choice = single ? footingFor(model, single) : null
   const candidates = single ? footingCandidates(model, single.id) : []
@@ -149,6 +298,7 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label="Structural annotation" data-testid="structural-annotation-controls">
       <Separator />
+      {side}
       <h3 className="text-sm font-medium">Structural annotation</h3>
       <p className="text-xs text-muted-foreground">What this member prints on a framing plan. Each value is yours: nothing here is calculated, and an empty box prints nothing.</p>
       <FieldGroup className="gap-3">
@@ -170,6 +320,15 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
                 write(beams, { 'struct.stud_count': n }, 'Set the stud count')
               }}
               onClear={() => write(beams, { 'struct.stud_count': null }, 'Clear the stud count')} />
+            <ValueInput id="struct-camber" label="Camber (inches)" placeholder="None" value={camberText} disabled={!canEdit} inputMode="decimal"
+              onApply={(v) => {
+                const t = v.trim()
+                if (t === '') return write(beams, CLEAR_CAMBER, 'Clear the camber')
+                const inches = readInches(t)
+                if (inches === null) return setProblem('The camber is inches, such as 3/4, 1 1/4 or 0.75. Leave it empty for none.')
+                write(beams, quantityValues('struct.camber', inches * 25.4, 'mm'), 'Set the camber')
+              }}
+              onClear={() => write(beams, CLEAR_CAMBER, 'Clear the camber')} />
             <Field>
               <FieldLabel htmlFor="struct-tos-reference">Top of steel is measured from</FieldLabel>
               <NativeSelect id="struct-tos-reference" value={refValue} disabled={!canEdit} onChange={(e) => write(beams, { 'struct.tos_reference': e.target.value === AUTO ? null : e.target.value }, 'Choose the TOS reference')}>
@@ -181,7 +340,7 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
             </Field>
           </>
         ) : null}
-        <ValueInput id="struct-grade-note" label="Special grade note" placeholder="None" value={text([...beams, ...columns], 'struct.grade_note')} disabled={!canEdit} description="Typed by you, for example 65 KSI. Not the engineering grade, and never filled in for you." {...typed([...beams, ...columns], 'struct.grade_note', 'the grade note')} />
+        <ValueInput id="struct-grade-note" label="Special grade note" placeholder="None" value={text([...beams, ...columns], 'struct.grade_note')} disabled={!canEdit} description="Typed by you, for example 65 KSI. It prints under a beam, or after a column's base plate. Not the engineering grade, and never filled in for you." {...typed([...beams, ...columns], 'struct.grade_note', 'the grade note')} />
         {single ? (
           <>
             <Field>
@@ -190,13 +349,13 @@ export function StructuralAnnotationControls({ model, selectedIds, canEdit, onSu
                 <option value={AUTO}>{choice?.kind === 'ok' && choice.how === 'geometry' ? `Directly under it: ${footingLabel(choice.footingId)}` : 'Directly under it'}</option>
                 {candidates.map((f) => <option key={f.id} value={f.id}>{footingLabel(f.id)}</option>)}
               </NativeSelect>
-              {choice?.kind === 'ambiguous' ? <Alert role="status"><AlertDescription>Two or more footings are under this column. Pick the one it stands on; until then its annotation shows ?.</AlertDescription></Alert> : null}
-              {choice?.kind === 'none' ? <FieldDescription>No footing is under this column, so none is printed.</FieldDescription> : null}
+              {choice?.kind === 'ambiguous' ? <Alert role="status"><AlertDescription>Two or more footings are under this column. Pick the one it stands on.</AlertDescription></Alert> : null}
+              {choice?.kind === 'none' ? <FieldDescription>No footing is under this column.</FieldDescription> : null}
               {choice?.kind === 'named_missing' ? <Alert variant="destructive" role="alert"><AlertDescription>The footing named here is no longer in the model. Pick another, or choose Directly under it.</AlertDescription></Alert> : null}
             </Field>
             <ValueInput id="struct-base-plate" label="Base plate mark" placeholder="None" value={text(columns, 'struct.base_plate')} disabled={!canEdit} {...typed(columns, 'struct.base_plate', 'the base plate mark')} />
             <ValueInput id="struct-base-plate-size" label="Base plate size" placeholder="None" value={text(columns, 'struct.base_plate_size')} disabled={!canEdit} {...typed(columns, 'struct.base_plate_size', 'the base plate size')} />
-            <ValueInput id="struct-base-note" label="Foundation note" placeholder="None" value={text(columns, 'struct.base_note')} disabled={!canEdit} {...typed(columns, 'struct.base_note', 'the foundation note')} />
+            <ValueInput id="struct-base-note" label="Comment after the base plate" placeholder="None" value={text(columns, 'struct.base_note')} disabled={!canEdit} {...typed(columns, 'struct.base_note', 'the foundation note')} />
           </>
         ) : null}
       </FieldGroup>

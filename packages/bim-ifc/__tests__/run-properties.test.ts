@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asElementId, builtinRegistryBuilder, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
+import { asElementId, builtinRegistryBuilder, pipeRow, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readStep } from "../src";
 import { syntheticModel, PROJECT_ID, TIME_STAMP } from "./c5i-model";
 import { ofType, ref, refs, text } from "./a13a-ifc-support";
@@ -68,27 +68,92 @@ it("exports material and nominal dimensions for a pipe with no mapped field or s
   expect(text(material, 0)).toBe("Copper tube, type L");
 });
 
-it.each(["property", "outside diameter"])("imports a foreign copper pipe using its %s", (source) => {
+function foreignCopperPipe(outsideMm: number, source: "property" | "outside diameter", label = "Copper - Type L", storedSpec?: string, storedMaterial?: string) {
   const t = IfcText.start("ft");
   const storey = "Level 1";
   t.storey(storey, 0);
-  const body = t.body([t.extrude(t.circle(22.225 / 2 / 304.8), 5, t.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
+  const body = t.body([t.extrude(t.circle(outsideMm / 2 / 304.8), 5, t.axis3([0, 0, 0], [1, 0, 0], [0, 1, 0]))]);
   const pipe = t.product(storey, "IFCPIPESEGMENT", "Cold-water run", [0, 0, 5], body, ".RIGIDSEGMENT.");
   t.assign(t.system("Domestic Cold Water", "DOMESTICCOLDWATER"), [pipe]);
-  const material = t.add("IFCMATERIAL", "'Copper - Type L',$,$");
+  const material = t.add("IFCMATERIAL", `'${label}',$,$`);
+  if (storedSpec || storedMaterial) t.pset("MutinyBIM_Run", [pipe], {
+    ...(storedSpec ? { spec: storedSpec } : {}),
+    ...(storedMaterial ? { material: storedMaterial } : {}),
+  });
   t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${pipe}),#${material}`);
   if (source === "property") {
-    // The property states a 1-inch nominal size, intentionally different from what the catalog infers from the sweep OD.
+    // The file uses feet. One inch nominal is 1/12 ft and Type L has a 1⅛-inch (28.575 mm) OD.
     const nominal = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(0.083333333333333333),$");
     const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_PipeSegmentTypeCommon',$,(#${nominal})`);
     t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${pipe}),#${set}`);
   }
   const input = t.text();
-  expect(input).not.toContain("MutinyBIM_Run");
-  const plan = importIfc(input, { model: hostModel(), referenceId: "ref", sourceKey: "external", sourceId: "external", label: "External pipe", disciplines: ["plumbing"] });
+  if (storedSpec || storedMaterial) expect(input).toContain("MutinyBIM_Run");
+  else expect(input).not.toContain("MutinyBIM_Run");
+  return importIfc(input, { model: hostModel(), referenceId: "ref", sourceKey: "external", sourceId: "external", label: "External pipe", disciplines: ["plumbing"] });
+}
+
+it.each(["property", "outside diameter"] as const)("imports a foreign copper pipe using its %s", (source) => {
+  const plan = foreignCopperPipe(source === "property" ? 28.575 : 22.225, source);
+  expect(plan.report.pipeSizeReview?.total ?? 0).toBe(0);
   const converted = plan.records.find((e) => e.kind === "run_segment");
   const expectedNominalMm = source === "property" ? 25.4 : 19.05;
   expect(converted?.size).toEqual({ shape: "pipe", material: "copper", spec: "type_l", nominalMm: expect.closeTo(expectedNominalMm, 8) });
+});
+
+it.each([
+  ["K", "type_k", 1.651],
+  ["L", "type_l", 1.143],
+  ["M", "type_m", 0.813],
+] as const)("preserves the Type %s wall at the same ¾-inch copper outside diameter", (type, spec, wallMm) => {
+  const plan = foreignCopperPipe(22.225, "outside diameter", `Copper - Type ${type}`);
+  const size = plan.records.find((e) => e.kind === "run_segment")?.size;
+  if (size?.shape !== "pipe") throw new Error("Missing editable pipe");
+  expect(size.spec).toBe(spec);
+  expect(pipeRow(size)).toMatchObject({ odMm: 22.225, wallMm });
+});
+
+it("keeps a named product even when a stored material is present without a spec", () => {
+  const plan = foreignCopperPipe(22.225, "outside diameter", "Copper - Type K", undefined, "copper");
+  const size = plan.records.find((e) => e.kind === "run_segment")?.size;
+  if (size?.shape !== "pipe") throw new Error("Missing editable pipe");
+  expect(pipeRow(size)).toMatchObject({ odMm: 22.225, wallMm: 1.651 });
+  expect(size.spec).toBe("type_k");
+});
+
+it("keeps the native default implicit when its material and readable product agree", () => {
+  const plan = foreignCopperPipe(22.225, "outside diameter", "Copper - Type L", undefined, "copper");
+  const size = plan.records.find((e) => e.kind === "run_segment")?.size;
+  if (size?.shape !== "pipe") throw new Error("Missing editable pipe");
+  expect(pipeRow(size)).toMatchObject({ odMm: 22.225, wallMm: 1.143 });
+  expect(size.spec).toBeUndefined();
+});
+
+it.each([
+  ["copper", "type_l"],
+  ["pvc", undefined],
+] as const)("keeps Type K linked when the stored product disagrees (%s, %s)", (material, spec) => {
+  const conflict = foreignCopperPipe(22.225, "outside diameter", "Copper - Type K", spec, material);
+  expect(conflict.records.some((e) => e.kind === "run_segment")).toBe(false);
+  expect(conflict.report.classes.flatMap((c) => c.linked)).toContainEqual({ reason: "its material labels disagree", count: 1 });
+});
+
+it("keeps conflicting and unrecognized copper spec labels linked", () => {
+  const conflict = foreignCopperPipe(22.225, "outside diameter", "Copper - Type K", "type_l");
+  expect(conflict.records.some((e) => e.kind === "run_segment")).toBe(false);
+  expect(conflict.report.classes.flatMap((c) => c.linked)).toContainEqual({ reason: "its material labels disagree", count: 1 });
+  const unknown = foreignCopperPipe(22.225, "outside diameter", "Copper + Type K");
+  expect(unknown.records.some((e) => e.kind === "run_segment")).toBe(false);
+});
+
+it("keeps a one-inch nominal property on a ¾-inch Type L body linked instead of widening or silently resizing it", () => {
+  // This same 22.225 mm sweep identifies ¾-inch tubing only when no nominal is stated.
+  const plan = foreignCopperPipe(22.225, "property");
+  expect(plan.records.some((e) => e.kind === "run_segment")).toBe(false);
+  expect(plan.report.classes.flatMap((c) => c.linked)).toContainEqual({
+    reason: "its stated nominal diameter doesn't match how wide the file draws it", count: 1,
+  });
+  expect(plan.report.pipeSizeReview?.total ?? 0).toBe(0);
 });
 
 it("imports a storm pipe with its registered pack material", () => {

@@ -54,6 +54,11 @@ const less = (a: Vec3Tuple, b: Vec3Tuple): Point => moved(a, b, -1);
 const dot = (a: Vec3Tuple, b: Vec3Tuple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const length = (v: Vec3Tuple) => Math.hypot(...v);
 const scaled = (v: Vec3Tuple, by: number): Point => [v[0] * by, v[1] * by, v[2] * by];
+/** One box round all of these. */
+const union = (pieces: readonly GripBox[], first: GripBox): GripBox => pieces.reduce<GripBox>((box, piece) => ({
+  min: [Math.min(box.min[0], piece.min[0]), Math.min(box.min[1], piece.min[1]), Math.min(box.min[2], piece.min[2])],
+  max: [Math.max(box.max[0], piece.max[0]), Math.max(box.max[1], piece.max[1]), Math.max(box.max[2], piece.max[2])],
+}), first);
 /** The axis on which something is most. */
 const most = (of: (axis: Axis) => number): Axis => AXES.reduce((best, axis) => (of(axis) > of(best) ? axis : best), 0);
 
@@ -169,10 +174,7 @@ export function gripFromShape({ pieces, travel, eye, facing: faced }: GripShape)
   if (!firstPiece) return null;
   const volume = (b: GripBox) => sizeOf(b, 0) * sizeOf(b, 1) * sizeOf(b, 2);
   const main = pieces.reduce((big, piece) => (volume(piece) > volume(big) ? piece : big), firstPiece);
-  const whole = pieces.reduce<GripBox>((box, piece) => ({
-    min: [Math.min(box.min[0], piece.min[0]), Math.min(box.min[1], piece.min[1]), Math.min(box.min[2], piece.min[2])],
-    max: [Math.max(box.max[0], piece.max[0]), Math.max(box.max[1], piece.max[1]), Math.max(box.max[2], piece.max[2])],
-  }), firstPiece);
+  const whole = union(pieces, firstPiece);
   const centre = middleOf(whole);
   const facing = faced ?? centre;
   const goes = (p: Vec3Tuple) => less(applyMat4(travel, [p[0], p[1], p[2]]), p);
@@ -302,4 +304,150 @@ export function gripAlong(grip: PartGrip, piece: GripBox, near: Vec3Tuple, at: V
     to = Math.min(to, Math.max(...ends) - 50);
   }
   return moved(at, way, from < to ? clamp(dot(less(near, at), way), from, to) : 0);
+}
+
+/** Something a person takes along, squared up to them: x to their right, y ahead of them and Z up, in millimetres. */
+export interface CarryShape {
+  readonly pieces: readonly GripBox[];
+  /** It takes both hands, so no handle for one will do. */
+  readonly both?: boolean;
+  /** It is long and goes along beside them. How far back from its front end each hand has it, the left and the right. */
+  readonly along?: readonly [left: number, right: number];
+}
+
+/** How it is held. */
+export interface CarryHold {
+  readonly left: PartGrip | null;
+  readonly right: PartGrip | null;
+  /** One hand has all of it, so it goes at that side of them and not in front. */
+  readonly beside: boolean;
+}
+
+/** A hand closes round something this far round, half of it, when neither side of it is wider than a fist reaches. */
+const ROUND = 110;
+const REACHED = 75;
+/** Something no bigger than this all round lies on one hand. */
+const ONE_HAND = 160;
+/** Under a handle, or inside a rail, this much room lets fingers through. */
+const FINGERS = 28;
+/** Something no lower than this has a side to lay a palm on. A lower one is taken from under. */
+const RIM = 60;
+/** Hands go under anything that stands out further to a side than this, no further apart than this either way. */
+const WIDE = 400;
+const APART = 300;
+const DOWN: Point = [0, 0, -1];
+
+const closes = (a: number, b: number) => a + b <= ROUND && Math.max(a, b) <= REACHED;
+
+/** The spot nearest `want` between two ends where the width of a hand is clear of what is in the way. Where none is, the one it wanted. */
+function clearSpot(want: number, from: number, to: number, inTheWay: readonly (readonly [from: number, to: number])[]): number {
+  const wanted = from < to ? clamp(want, from, to) : (from + to) / 2;
+  let before = -Infinity, best = Infinity, taken = -Infinity;
+  const offer = (low: number, high: number) => {
+    const spot = clamp(wanted, Math.max(low, from), Math.min(high, to));
+    if (spot >= low && spot <= high && spot >= from && spot <= to && Math.abs(spot - wanted) < Math.abs(best - wanted)) best = spot;
+  };
+  for (const [start, end] of [...inTheWay].sort((a, b) => a[0] - b[0])) {
+    if (start - HALF_HAND >= taken) offer(before, start - HALF_HAND);
+    taken = Math.max(taken, end + HALF_HAND);
+    before = taken;
+  }
+  offer(before, Infinity);
+  return best === Infinity ? wanted : best;
+}
+
+/** Fingers closed round a box that runs along an axis, from the side `out` looks to. */
+function round(box: GripBox, axis: Axis, out: Point, at: Point): PartGrip {
+  const face = most((a) => Math.abs(out[a]));
+  const width = others(axis).find((a) => a !== face) ?? axis;
+  return { kind: "bar", at, out, along: unit(axis, 1), thicknessMm: sizeOf(box, width), depthMm: sizeOf(box, face) };
+}
+
+/** Whether a grip is over the middle of something, at its top, so it hangs level from there. */
+export function hangsFrom({ min, max }: GripBox, at: Vec3Tuple): boolean {
+  const off = (axis: Axis) => Math.abs(at[axis] - (min[axis] + max[axis]) / 2) <= Math.max(30, 0.15 * (max[axis] - min[axis]));
+  return at[2] > max[2] - BAR && off(0) && off(1);
+}
+
+/** What one hand can close round and lift all of it by: a handle on top, or the whole of something slim. */
+function handleOf(pieces: readonly GripBox[], whole: GripBox): PartGrip | null {
+  const at = middleOf(whole);
+  for (const piece of pieces) {
+    const axis = piece.max[2] > whole.max[2] - 10 ? barAxis(piece) : null;
+    if (axis === null || axis === 2 || !hangsFrom(whole, middleOf(piece))) continue;
+    const across: Axis = axis === 0 ? 1 : 0;
+    const blocked = pieces.some((other) => other !== piece && other.max[2] > piece.min[2] - FINGERS && other.min[2] < piece.max[2]
+      && other.min[axis] < at[axis] + HALF_HAND && other.max[axis] > at[axis] - HALF_HAND && other.min[across] < piece.max[across] && other.max[across] > piece.min[across]);
+    if (blocked) continue;
+    const middle = middleOf(piece);
+    middle[axis] = clamp(at[axis], piece.min[axis], piece.max[axis]);
+    return round(piece, axis, [0, 0, 1], middle);
+  }
+  return null;
+}
+
+/** One hand on something long that goes along on its side: closed round its upper rail, or over its upper edge. */
+function onLong(pieces: readonly GripBox[], rail: GripBox, back: number): PartGrip {
+  const [wide, high] = [sizeOf(rail, 0), sizeOf(rail, 2)];
+  const inside = pieces.flatMap((piece): (readonly [number, number])[] => (piece !== rail && piece.max[2] > rail.min[2] - FINGERS && piece.min[0] < rail.max[0] && piece.max[0] > rail.min[0] ? [[piece.min[1], piece.max[1]]] : []));
+  const at = middleOf(rail);
+  at[1] = clearSpot(rail.max[1] - back, rail.min[1] + HALF_HAND, rail.max[1] - HALF_HAND, closes(wide, high) ? inside : []);
+  if (closes(wide, high)) return round(rail, 1, [0, 0, 1], at);
+  at[2] = rail.max[2];
+  return { kind: "hook", at, out: [-1, 0, 0], along: [0, 1, 0], free: [0, 0, 1], thicknessMm: Math.min(wide, 2 * MAX_RADIUS) };
+}
+
+/** One hand on its own side of something: round a handle there, flat on the side, or under it. */
+function onSide(pieces: readonly GripBox[], main: GripBox, whole: GripBox, side: 1 | -1): PartGrip {
+  // A tray's rim goes right across. A handle is fixed to one side.
+  const fixed = pieces.map((piece) => (piece === main || (piece.min[0] < main.min[0] && piece.max[0] > main.max[0]) ? null : piece));
+  const handle = pieces.length > 1 && gripOnFace({ leaf: main, fixed, axis: 0, side, free: null, away: false });
+  if (handle) return handle.grip;
+  const middle = middleOf(whole);
+  // What is too small for a palm sticks out past the side, and isn't it.
+  const broad = pieces.filter((piece) => sizeOf(piece, 1) >= RIM || sizeOf(piece, 2) >= RIM);
+  const sides = broad.length > 0 ? broad : pieces;
+  const reach = (piece: GripBox) => (side > 0 ? piece.max[0] : -piece.min[0]);
+  const far = sides.reduce((most, piece) => Math.max(most, reach(piece)), -Infinity);
+  const edge = sides.filter((piece) => reach(piece) > far - 2);
+  const face = union(edge, edge[0] ?? whole);
+  const out = far - side * middle[0];
+  if (out > WIDE || sizeOf(face, 2) < RIM) {
+    const at: Point = [middle[0] + side * Math.min(APART, Math.max(40, out - 40)), middle[1], face.min[2]];
+    const under = pieces.find((piece) => piece.min[2] < at[2] + 1 && piece.min[0] < at[0] && piece.max[0] > at[0] && piece.min[1] < at[1] && piece.max[1] > at[1]);
+    if (under && barAxis({ min: [at[0] - APART / 2, under.min[1], under.min[2]], max: [at[0] + APART / 2, under.max[1], under.max[2]] }) === 0 && sizeOf(under, 0) > APART) {
+      return round(under, 0, [0, -1, 0], [at[0], (under.min[1] + under.max[1]) / 2, (under.min[2] + under.max[2]) / 2]);
+    }
+    return { kind: "carry", at, out: DOWN, along: [0, 1, 0] };
+  }
+  const up = (face.min[2] + face.max[2]) / 2;
+  const past = pieces.flatMap((piece): (readonly [number, number])[] => (reach(piece) > far + 2 && piece.max[2] > up - HALF_HAND && piece.min[2] < up + HALF_HAND ? [[piece.min[1], piece.max[1]]] : []));
+  const ahead = edge.reduce((sum, piece) => sum + (piece.min[1] + piece.max[1]) / 2, 0) / edge.length;
+  return { kind: "carry", at: [side * far, clearSpot(ahead, face.min[1] + HALF_HAND, face.max[1] - HALF_HAND, past), up], out: unit(0, side), along: [0, 1, 0] };
+}
+
+/**
+ * How a person takes along something nobody has described: by a handle over
+ * its middle, round the upper rail of something long, flat on one hand when it
+ * is small, and otherwise with a hand at either side. Null with nothing to hold.
+ */
+export function gripsToCarry({ pieces, both = false, along }: CarryShape): CarryHold | null {
+  const [first] = pieces;
+  if (!first) return null;
+  const whole = union(pieces, first);
+  if (along) {
+    const length = (piece: GripBox) => sizeOf(piece, 1);
+    const longest = pieces.reduce((most, piece) => Math.max(most, length(piece)), 0);
+    const rail = pieces.reduce((best, piece) => (length(piece) > longest / 2 && (length(best) <= longest / 2 || piece.max[2] > best.max[2]) ? piece : best), first);
+    return { left: onLong(pieces, rail, along[0]), right: onLong(pieces, rail, along[1]), beside: true };
+  }
+  const middle = middleOf(whole);
+  if (AXES.every((axis) => sizeOf(whole, axis) <= ONE_HAND)) {
+    return { left: null, right: { kind: "carry", at: [middle[0], middle[1], whole.min[2]], out: DOWN, along: [0, 1, 0] }, beside: true };
+  }
+  const handle = both ? null : handleOf(pieces, whole);
+  if (handle) return { left: null, right: handle, beside: true };
+  const volume = (b: GripBox) => sizeOf(b, 0) * sizeOf(b, 1) * sizeOf(b, 2);
+  const main = pieces.reduce((big, piece) => (volume(piece) > volume(big) ? piece : big), first);
+  return { left: onSide(pieces, main, whole, -1), right: onSide(pieces, main, whole, 1), beside: false };
 }

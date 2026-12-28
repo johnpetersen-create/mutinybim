@@ -11,27 +11,29 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine } from "@permitzip/bim-lint";
 import { structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
+import { FEEDBACK_LOG_COLUMNS } from "../src/seed/showcase-finding-trace";
 import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
 import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SECTION_OUTLINE_IDS } from "../src/seed/showcase-section-outlines";
 import { HSS_TUBE_IDS } from "../src/seed/showcase-hss-tubes";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
-import { POST_ON_BEAM_CALC_BLOCK, POST_ON_BEAM_FOOTING_MARKS, POST_ON_BEAM_IDS, POST_ON_BEAM_SCHEDULE, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
+import { POST_ON_BEAM_CALC_BLOCK, POST_ON_BEAM_IDS, POST_ON_BEAM_SCHEDULE, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
 
 const model: ModelState = createShowcaseDemoModel("showcase-s508");
 const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.footing_unsupported", "struct.column_on_beam"] };
 const [, , , , onBeam] = POST_ON_BEAM_IDS.upperPosts;
 const [beam] = POST_ON_BEAM_IDS.beams;
 
-it("reports the one post on a beam and preserves the twelve unsupported columns on S-506, S-507, S-510, S-533 and A-203", () => {
+it("reports the one post on a beam and preserves the seventeen unsupported columns on S-506, S-507, S-510, S-533, A-203, G-962 and A-1120", () => {
   withModelStatePacks(model, () => {
     const engine = new LintEngine();
     engine.build(model, []);
     const findings = engine.check(options);
     expect(findings.filter((f) => f.rule === "struct.footing_unsupported").flatMap((f) => f.elementIds).sort()).toEqual([
       SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, HSS_TUBE_IDS.squareColumn, HSS_TUBE_IDS.rectColumn, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"], OWN_SECTION_IDS["OS-C1"], OWN_SECTION_IDS["OS-C2"],
-      ...SHELL_CROSSINGS_IDS.posts, ...STUD_SPACE_IDS.posts,
+      ...SHELL_CROSSINGS_IDS.posts, ...STUD_SPACE_IDS.posts, ...FEEDBACK_LOG_COLUMNS,
+      "a1120-column-b2", "a1120-column-b3", "a1120-column-b4",
     ].sort());
     expect(findings.filter((f) => f.rule === "struct.column_on_beam").map((f) => [f.rule, f.severity, f.message])).toEqual([
       ["struct.column_on_beam", "warning", "TP-9 stands on TB-1, but the load path does not yet carry its load into that beam"],
@@ -91,13 +93,13 @@ it("schedules each timber beam's own size and leaves its uncalculated forces bla
   }
 });
 
-it("draws and tags the frame on S-508 with no crowded label, and stays off S-101's footing schedule", () => {
+it("draws and tags the frame on S-508 with no crowded label", () => {
   const page = sceneToSvg(buildSheetSceneFor(model, POST_ON_BEAM_SHEET, { projectName: "Showcase" }));
   for (const text of ["TP-5", "TP-9", "TB-1", "SECTION ALONG TB-1 UNDER TP-9", "TB-1 WOOD BEAM CHECK, TP-9 AT MID-SPAN", "TIMBER BEAM SCHEDULE"]) expect(page).toContain(text);
   // With the beam schedule to its right the wood beam block is squeezed until its words break. Here each result prints whole.
   expect(page.match(/>WITHIN</g)).toHaveLength(6);
   expect(sheetProof(model, POST_ON_BEAM_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   const campus = sceneToSvg(buildSheetSceneFor(model, "sheet-s101", { projectName: "Showcase" }));
-  expect(campus).toContain("FOOTING AND PILE CAP SCHEDULE");
-  for (const mark of POST_ON_BEAM_FOOTING_MARKS) expect(campus).not.toContain(`>${mark}<`);
+  expect(campus).toContain("PAD FOOTING SCHEDULE");
+  // The foundation type schedule covers every footing the model draws, a study's too, so no mark is kept off it.
 });

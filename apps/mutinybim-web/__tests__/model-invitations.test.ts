@@ -346,11 +346,11 @@ describe("answering an invitation", () => {
     expect(await app?.db.sharedWith(beaId)).toEqual([]);
     expect(rows("SELECT state FROM model_invitations")).toEqual([{ state: "open" }]);
 
-    // Confirmed: the card and the link both offer it; accepting shares it once.
+    // Confirmed: My models and the link both offer it; accepting shares it once.
     confirmAddress(dataDir, "bea@example.test");
     const models = await (await get("/models", bea)).text();
-    expect(models).toContain("Join “East plant”?");
-    expect(models).toContain("Alex invited bea@example.test to edit this model.");
+    expect(models).toContain('aria-label="Accept the invitation to East plant"');
+    expect(models).toContain("Alex invited you to edit this.");
     expect(await (await get(`/invitations/${token}`, bea)).text()).toContain("Join “East plant”?");
     const accepted = await post(`/invitations/${invitationId}/accept`, {}, bea);
     expect(accepted.status).toBe(303);
@@ -553,7 +553,7 @@ describe("the operator command", () => {
     expect(ran.stdout).toContain("Confirmed bea@example.test. Invitations to this address can now be accepted.");
     const first = (await app?.db.userByEmail("bea@example.test"))?.email_confirmed_at;
     expect(first).toEqual(expect.any(String));
-    expect(await (await get("/models", bea)).text()).toContain("Join “East plant”?");
+    expect(await (await get("/models", bea)).text()).toContain('aria-label="Accept the invitation to East plant"');
     const [{ id: invitationId }] = rows("SELECT id FROM model_invitations") as [{ id: string }];
     expect((await post(`/invitations/${invitationId}/accept`, {}, bea)).status).toBe(303);
     expect((await app?.db.accessTo(await idOf("bea@example.test"), id))?.access).toBe("edit");

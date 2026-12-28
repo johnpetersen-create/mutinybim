@@ -1,4 +1,4 @@
-import { parseHexColor } from "./luminance";
+import { greyOfColor, parseHexColor } from "./luminance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { RunFitting } from "../routing/types";
@@ -7,8 +7,10 @@ import { hasElementTypeFields, isCoreElement } from "../elements/feature";
 import { elementTypeValue } from "../elements/types";
 import {
   DEFAULT_MATERIAL_UV_TRANSFORM,
+  GLAZING_CATEGORY,
   MATERIAL_BOTTOM_ID_KEY,
   MATERIAL_EXTERIOR_ID_KEY,
+  MATERIAL_GLAZING_ID_KEY,
   MATERIAL_ID_KEY,
   MATERIAL_INTERIOR_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
@@ -26,7 +28,7 @@ import {
   type MaterialUvTransform,
 } from "./contract";
 import { partOwnMaterial, type OwnsMaterials } from "./part-materials";
-import { projectLayerSetOf, projectMaterialOf } from "./project";
+import { projectLayerSetOf, projectMaterialOf, projectMaterials } from "./project";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -167,12 +169,7 @@ export function materialCutGrey(mat: MaterialDef | null | undefined, fallback = 
   if (!mat || mat.planCutFill === undefined) return fallback;
   if (typeof mat.planCutFill === "number") return Math.max(0, Math.min(1, mat.planCutFill));
   const rgb = parseHexColor(mat.planCutFill);
-  if (rgb === null) return fallback;
-  const r = (rgb >> 16) & 0xff;
-  const g = (rgb >> 8) & 0xff;
-  const b = rgb & 0xff;
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return Math.max(0, Math.min(1, lum));
+  return rgb === null ? fallback : greyOfColor(rgb);
 }
 
 /** Explicit material reference before catalogue lookup or inheritance, including legacy models. */
@@ -190,6 +187,14 @@ export function instanceMaterialId(el: BimElement): string | null {
 export function assignedMaterialId(elements: Elements, el: BimElement): string | null {
   const id = instanceMaterialId(el) ?? elementTypeValue(elements, el, MATERIAL_ID_KEY);
   return typeof id === "string" ? id : null;
+}
+
+/** The stated material for construction readers. A plain imported colour
+ * only controls appearance. Preserve unresolved IDs so a missing assignment
+ * cannot silently fall back to a guessed material or an inherited type. */
+export function constructionMaterialId(elements: Elements, el: BimElement): string | null {
+  const id = assignedMaterialId(elements, el);
+  return id && materialIn(elements, id)?.displayColorOnly ? null : id;
 }
 
 /** More fittings than this joined one straight to the next, with no run between them, is not a real joint: they keep their own look. */
@@ -279,8 +284,8 @@ export function resolveElementMaterial(
 ): MaterialDef | null {
   const direct = instanceMaterial(model, el, packSet);
   if (direct) return direct;
-  if (el.kind === "part") {
-    const pt = model.elements[el.typeId];
+  if (el.kind === "part" || el.kind === "part_type") {
+    const pt = el.kind === "part_type" ? el : model.elements[el.typeId];
     const ptRef = pt?.kind === "part_type" ? (pt.definition.typeValues[MATERIAL_ID_KEY] ?? pt.definition.typeValues.material_id) : undefined;
     if (typeof ptRef === "string") {
       const found = materialIn(model.elements, ptRef, packSet ?? activePackSet());
@@ -392,6 +397,25 @@ function resolveTypeKeyedMaterial(
   return null;
 }
 
+/** The material an element names for its glass: its own, else its type's. Null when neither names glass this model can find, so the glass keeps its usual look. */
+export function glazingMaterialOf(elements: Elements, el: BimElement, packSet: PackSet = activePackSet()): MaterialDef | null {
+  const found = resolveDirectKeyedMaterial(elements, el, MATERIAL_GLAZING_ID_KEY, packSet) ?? resolveTypeKeyedMaterial({ elements }, el, MATERIAL_GLAZING_ID_KEY, packSet);
+  return found?.category === GLAZING_CATEGORY ? found : null;
+}
+
+/** Why these values can't be saved, in words: the material they name for the glass isn't in the model, or isn't glass. Null when it is, or they name none. */
+export function glazingMaterialProblem(elements: Elements, values: Readonly<Record<string, unknown>> | undefined, packSet: PackSet = activePackSet()): string | null {
+  const ref = values?.[MATERIAL_GLAZING_ID_KEY];
+  if (ref === undefined || ref === null) return null;
+  const found = typeof ref === "string" ? materialIn(elements, ref, packSet) : null;
+  if (found?.category === GLAZING_CATEGORY) return null;
+  const glass = [...allMaterials(packSet), ...projectMaterials({ elements })].filter((m) => m.category === GLAZING_CATEGORY).map((m) => m.id);
+  const choose = glass.length > 0 ? `Choose one of category "${GLAZING_CATEGORY}": ${glass.slice(0, 6).join(", ")}` : `This model has none. Save one of category "${GLAZING_CATEGORY}" first`;
+  return found
+    ? `${found.name} (${found.id}) can't be the glass: ${found.category ? `its category is "${found.category}"` : "it has no category"}. ${choose}`
+    : `There is no material ${JSON.stringify(ref)} to use as the glass. ${choose}`;
+}
+
 function layerSetFaces(
   elements: Elements,
   setRef: unknown,
@@ -488,6 +512,54 @@ export function resolveElementFaceMaterials(
     top: top ?? primary,
     bottom: bottom ?? primary,
   };
+}
+
+/** Which assignment gave a face its material, in the order they win. `default`: what the kind shows with nothing assigned. */
+export type FaceMaterialSource = "instance_face" | "instance_layers" | "instance_material" | "type_face" | "type_layers" | "type_material" | "default";
+
+export interface TracedFaceMaterial {
+  readonly material: MaterialDef | null;
+  /** Null when no material was found. */
+  readonly source: FaceMaterialSource | null;
+  /** A material or layer set stated for this face that nothing registers. It would have won over `material`. */
+  readonly missingRef?: string;
+}
+
+/**
+ * A wall's two face materials as `resolveElementFaceMaterials` gives them, each with the assignment it came from.
+ * That function passes over a reference nothing registers, as drawing the wall needs; here it is named.
+ */
+export function traceWallFaceMaterials(
+  model: Pick<ModelState, "elements">,
+  el: BimElement,
+  packSet: PackSet = activePackSet(),
+): { readonly exterior: TracedFaceMaterial; readonly interior: TracedFaceMaterial } {
+  const { elements } = model;
+  const catalogue = materialLayerSetCatalogue(packSet);
+  const faces = resolveElementFaceMaterials(model, el, packSet, catalogue);
+  const own = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  const type = hasElementTypeFields(el) && el.typeId !== undefined ? elements[el.typeId] : undefined;
+  const typed = (key: string): unknown => (type ? (elementTypeValue(elements, el, key) ?? (isCoreElement(type) ? type.values?.[key] : undefined)) : undefined);
+  const trace = (material: MaterialDef | null, faceKey: string, layer: "first" | "last"): TracedFaceMaterial => {
+    const layerOf = (ref: unknown) => layerSetFaces(elements, ref, catalogue, packSet)?.[layer];
+    const keyed = (ref: unknown) => (typeof ref === "string" ? materialIn(elements, ref, packSet) : null);
+    const tiers: readonly (readonly [FaceMaterialSource, unknown, (ref: unknown) => MaterialDef | null | undefined])[] = [
+      ["instance_face", own?.[faceKey], keyed],
+      ["instance_layers", own?.[MATERIAL_LAYER_SET_KEY], layerOf],
+      ["instance_material", instanceMaterialId(el), () => instanceMaterial(model, el, packSet)],
+      ["type_face", typed(faceKey), keyed],
+      ["type_layers", typed(MATERIAL_LAYER_SET_KEY), layerOf],
+      ["type_material", typed(MATERIAL_ID_KEY), keyed],
+    ];
+    let missingRef: string | undefined;
+    for (const [source, ref, find] of tiers) {
+      if (typeof ref !== "string") continue;
+      if (find(ref)) return { material, source, ...(missingRef !== undefined ? { missingRef } : {}) };
+      missingRef ??= ref;
+    }
+    return { material, source: material ? "default" : null, ...(missingRef !== undefined ? { missingRef } : {}) };
+  };
+  return { exterior: trace(faces.exterior, MATERIAL_EXTERIOR_ID_KEY, "first"), interior: trace(faces.interior, MATERIAL_INTERIOR_ID_KEY, "last") };
 }
 
 function resolveNumericKey(

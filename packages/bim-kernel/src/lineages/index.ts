@@ -7,3 +7,4 @@ export * from "./acts";
 export * from "./capabilities";
 export * from "./checkpoint";
 export * from "./bundle";
+export * from "./record-words";

@@ -169,10 +169,10 @@ export function materialDefOfEntry(entry: Readonly<Record<string, unknown>>): Ma
 
 const MATERIAL_DEF_FIELDS: ReadonlySet<string> = new Set(Object.keys(projectMaterialEntrySchema.shape).filter((k) => k !== "type" && k !== "provenance"));
 
-function stripUnknown(raw: Readonly<Record<string, unknown>>): MaterialDef {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(raw)) if (MATERIAL_DEF_FIELDS.has(k) && v !== undefined) out[k] = v;
-  return out as unknown as MaterialDef;
+function stripUnknown<T extends object>(raw: T): T {
+  const out = { ...raw };
+  for (const [k, v] of Object.entries(raw)) if (!MATERIAL_DEF_FIELDS.has(k) || v === undefined) Reflect.deleteProperty(out, k);
+  return out;
 }
 
 /** A stored project layer set as a `MaterialLayerSet`; null when it has no id or no readable layer. */

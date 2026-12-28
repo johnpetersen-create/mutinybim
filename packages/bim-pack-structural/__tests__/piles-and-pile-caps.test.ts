@@ -9,6 +9,7 @@
  *
  * Fails on main: neither class, the length parameter nor either body existed.
  */
+import { foundationPlanKey } from "../src/plan-keys";
 import { DEFAULT_SETTINGS, measureElement, takeoffTotals, classSolidsOf, executeCommand, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { activeClassRegistry, buildClassIndex } from "@permitzip/bim-kernel/registry";
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
@@ -93,9 +94,10 @@ describe("piles and pile caps", () => {
     const ctx = planGraphicsContext(model, { levelId: "L1", scale: 48, discipline: "structure", detail: "medium", drawing: "view" });
     const cap = planGraphicsOf(el("pc-1"), ctx);
     expect(cap).toContainEqual(expect.objectContaining({ form: "polyline", closed: true, dash: "hidden" }));
-    expect(cap).toContainEqual(expect.objectContaining({ form: "tag_place" }));
-    for (const [id, x, y] of [["p-1", 609.6, -609.6], ["p-2", -609.6, 609.6]] as const) {
+    expect(foundationPlanKey(el("pc-1"), ctx)).toContainEqual(expect.objectContaining({ form: "tag_place" }));
+    for (const [id, x, y, mark] of [["p-1", 609.6, -609.6, "P1"], ["p-2", -609.6, 609.6, "P2"]] as const) {
       expect(planGraphicsOf(el(id), ctx)).toMatchObject([{ form: "arc", center: { x, y }, radiusMm: 203.2, sweepDeg: 360 }]);
+      expect(foundationPlanKey(el(id), ctx)).toContainEqual(expect.objectContaining({ form: "tag_place", text: mark }));
     }
   });
 
@@ -110,7 +112,9 @@ describe("piles and pile caps", () => {
   it("gives a pile cap with no stated thickness no body, thickness or volume: the 18 in. default is the pad's", () => {
     const cap = el("pc-1");
     if (cap.kind !== "component") throw new Error("Expected a footing");
-    const bare: BimElement = { ...cap, values: {} };
+    // No own value and no type: a drawn foundation names a type that states its thickness, so the bare one names none.
+    const { typeId: _typeId, ...untyped } = cap;
+    const bare: BimElement = { ...untyped, values: {} };
     const elements = { ...model.elements, "pc-1": bare };
     const thickness = STRUCTURAL_FIELD_PROVIDER.fields?.find((f) => f.path === "thickness" && f.classes.includes("struct.footing"));
     expect(classSolidsOf(bare, { elements, floorMm: 0 }, activeClassRegistry())).toBeNull();

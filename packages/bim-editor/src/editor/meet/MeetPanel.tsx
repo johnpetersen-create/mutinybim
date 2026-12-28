@@ -1,6 +1,6 @@
 'use client'
 
-import { Eye, EyeOff, Link2, LogOut, MessageSquare, Mic, MicOff, Send, UserX, Users, X } from 'lucide-react'
+import { Bot, Eye, EyeOff, Link2, LogOut, MessageSquare, Mic, MicOff, Send, UserX, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { WALK_LETTERS } from '@permitzip/bim-kernel/walk-keys'
@@ -10,50 +10,80 @@ import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
 import { Input } from '../../ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
+import { clientOnly } from '../../client-only'
 import { typingInField } from '../input/typing-in-field'
 import { useWalkControlsHidden } from '../walk-controls-hidden'
-import type { MeetRoom, RoomState } from './room'
-import type { Meet } from './use-meet'
+import type { AssistantTarget } from './Asks'
+import { shownName, type MeetRoom, type RoomState } from './room'
+import { InviteGuests } from './InviteGuests'
+import type { GuestInvite } from './use-guest-link'
+import type { AskFrom, Meet } from './use-meet'
+
+/** Loaded for whoever can ask their assistant, or hears that somebody did. A guest's page never loads it. */
+const Asks = clientOnly(() => import('./Asks'), { ssr: false })
 
 interface Props {
   readonly meet: Meet
   readonly room: MeetRoom
-  /** This project's address that joins on open. */
-  readonly link: () => string
+  /** This project's address that joins on open, for people who can open it. A guest can't. */
+  readonly link?: (() => string) | undefined
+  /** Set for whoever may let guests in. */
+  readonly invite?: GuestInvite | null | undefined
+  /** The model as this person's assistant names it. A guest has no assistant here. */
+  readonly assistant?: AssistantTarget | undefined
+  readonly open: boolean
+  readonly onOpen: () => void
   readonly onClose: () => void
 }
 
-/** People, voice and chat. Small, beside the walk, and gone with the other walk controls when H hides them. */
-export default function MeetPanel({ meet, room, link, onClose }: Props) {
+/**
+ * People, voice and chat. Small, beside the walk, and gone with the other walk controls when H hides them.
+ * It stays for the whole meeting: closed, it shows nothing, and the walk's meeting keys still work.
+ */
+export default function MeetPanel({ meet, room, link, invite, assistant, open, onOpen, onClose }: Props) {
   const state = useSyncExternalStore(room.subscribe, room.snapshot, () => null)
   const hidden = useWalkControlsHidden() && meet.walking
   const [chatOpen, setChatOpen] = useState(false)
   const [read, setRead] = useState(0)
   const chatInput = useRef<HTMLInputElement | null>(null)
+  const [asking, setAsking] = useState<AskFrom | null>(null)
+  // What someone was about to ask goes with the panel. They may stand elsewhere when they open it again.
+  if (!open && asking) setAsking(null)
 
   const openChat = useCallback(() => {
     // Typing needs the pointer back from the walk.
     if (document.pointerLockElement) document.exitPointerLock()
+    onOpen()
     setChatOpen(true)
     requestAnimationFrame(() => chatInput.current?.focus())
-  }, [])
+  }, [onOpen])
 
-  // The walk keeps M and Enter for this. Outside a walk they belong to the editor.
+  const { askFrom } = meet
+  const openAsk = useCallback(() => {
+    if (!askFrom) return
+    if (document.pointerLockElement) document.exitPointerLock()
+    // Now, while they look at what they mean. They may turn away as they type.
+    setAsking(askFrom())
+    onOpen()
+  }, [askFrom, onOpen])
+
+  // The walk keeps M, Enter and / for this. Outside a walk they belong to the editor.
   useEffect(() => {
     if (!meet.walking) return
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typingInField(e.target)) return
       if (e.code === `Key${WALK_LETTERS.microphone}`) void room.toggleMic()
       else if (e.code === 'Enter' && !hidden && !(e.target instanceof HTMLElement && e.target.closest('button, a[href]'))) openChat()
+      else if (e.key === '/' && !hidden && askFrom) openAsk()
       else return
       e.preventDefault()
       e.stopImmediatePropagation()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [meet.walking, room, hidden, openChat])
+  }, [meet.walking, room, hidden, openChat, openAsk, askFrom])
 
-  if (!state || hidden) return null
+  if (!state || hidden || !open) return null
   const last = state.chat.at(-1)?.id ?? 0
   const seen = chatOpen ? last : read
   const unread = state.chat.filter((line) => line.id > seen && line.from !== state.you).length
@@ -62,7 +92,7 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
 
   return (
     <section aria-label="Meeting" data-testid="meet-panel"
-      className="pointer-events-auto absolute left-3 top-16 z-30 flex max-h-[calc(100%-9rem)] w-64 flex-col gap-2 overflow-y-auto rounded-xl border bg-background/95 p-2.5 text-xs text-foreground shadow-md">
+      className="pointer-events-auto flex min-h-28 w-64 max-w-full flex-col gap-2 overflow-y-auto rounded-xl border bg-background/95 p-2.5 text-xs text-foreground shadow-md">
       <div className="flex items-center justify-between gap-2">
         <strong>Meeting · {state.people.length}</strong>
         <IconButton label="Hide this panel. You stay in the meeting" onClick={onClose}><X /></IconButton>
@@ -79,7 +109,7 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
                 {muted ? <MicOff /> : <Mic />}
               </span>
               <span className="min-w-0 flex-1 truncate">
-                {p.name}
+                {shownName(p)}
                 <span className="text-muted-foreground">{me ? ' (you)' : ''}{p.id === state.host ? ' · Host' : ''}</span>
               </span>
               {!me && (
@@ -89,7 +119,7 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
                 </IconButton>
               )}
               {!me && hosting && !p.muted && <IconButton label={`Mute ${p.name}`} onClick={() => room.act({ kind: 'mute', id: p.id })}><MicOff /></IconButton>}
-              {!me && hosting && <IconButton label={`Take ${p.name} out of the meeting`} onClick={() => room.act({ kind: 'remove', id: p.id })}><UserX /></IconButton>}
+              {!me && hosting && <IconButton label={`Take ${p.name} out of the meeting`} onClick={() => { if (room.act({ kind: 'remove', id: p.id }) && p.guest) guestRemoved(invite) }}><UserX /></IconButton>}
             </li>
           )
         })}
@@ -99,6 +129,7 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
       {state.notice && <p role="status" data-testid="meet-notice">{state.notice}</p>}
       {state.soundBlocked && <Button size="sm" className="h-7 text-xs" onClick={blurred(() => room.listen())}>Click to hear everyone</Button>}
       {state.failed.length > 0 && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={blurred(() => room.retry())}>Retry voice</Button>}
+      {state.direct && !state.noVoice && <p role="status" data-testid="meet-direct">Voice connects people directly, so they can see each other&apos;s internet address.</p>}
       {state.noVoice && <p role="status" data-testid="meet-no-voice">{state.noVoice}</p>}
       <div className="flex flex-wrap gap-1">
         <Button size="sm" variant={state.muted ? 'outline' : 'default'} className="h-7 flex-1 px-2 text-xs" disabled={state.noVoice !== null} aria-pressed={!state.muted} data-testid="meet-mic" onClick={blurred(() => void room.toggleMic())}>
@@ -111,12 +142,19 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
             setRead(last)
             setChatOpen(false)
           }}><MessageSquare /></IconButton>
-        <IconButton label="Copy a link that joins this meeting. It only works for people who can open the project" onClick={() => {
+        {link && <IconButton label="Copy a link that joins this meeting. It only works for people who can open the project" onClick={() => {
           navigator.clipboard.writeText(link()).then(() => toast('Link copied. It works for anyone who can open this project.'), () => toast.error("The link couldn't be copied."))
-        }}><Link2 /></IconButton>
+        }}><Link2 /></IconButton>}
         <IconButton label="Leave the meeting" onClick={() => room.leave()} testId="meet-leave"><LogOut /></IconButton>
       </div>
+      {assistant && askFrom && (
+        <Button size="sm" variant="outline" className="h-7 text-xs" aria-expanded={asking !== null} onClick={() => (asking ? setAsking(null) : openAsk())}>
+          <Bot data-icon="inline-start" />Ask your assistant{meet.walking && <kbd className="opacity-70">/</kbd>}
+        </Button>
+      )}
+      {assistant && (askFrom || state.asks.length > 0) && <Asks state={state} room={room} shown={meet.shown} assistant={assistant} mayAsk={askFrom !== null} asking={askFrom && asking} onAsked={() => setAsking(null)} />}
       {state.noVoice === null && <VoiceDistance fading={state.fading} choose={(on) => room.fadeVoices(on)} />}
+      {invite && <InviteGuests invite={invite} />}
       {hosting && others.length > 0 && (
         <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!meet.walking} title={meet.walking ? undefined : 'Walk first, so they have somewhere to come'} data-testid="meet-gather"
           onClick={blurred(() => room.act({ kind: 'gather' }))}>
@@ -131,6 +169,17 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
   )
 }
 
+/** The server closes the link to newcomers, or the same person would be back with one click. */
+function guestRemoved(invite: GuestInvite | null | undefined): void {
+  toast(`Removed. The link no longer lets anyone in. ${invite ? 'Copy a new one' : "The project's owner can copy a new one"} to invite more people.`)
+  invite?.refresh()
+}
+
+const nameOf = (state: RoomState, id: string) => {
+  const person = state.people.find((p) => p.id === id)
+  return person ? shownName(person) : 'Someone'
+}
+
 function VoiceDistance({ fading, choose }: { readonly fading: boolean; readonly choose: (fading: boolean) => void }) {
   const item = 'h-7 w-full px-2 text-xs'
   return (
@@ -143,8 +192,6 @@ function VoiceDistance({ fading, choose }: { readonly fading: boolean; readonly 
     </div>
   )
 }
-
-const nameOf = (state: RoomState, id: string) => state.people.find((p) => p.id === id)?.name ?? 'Someone'
 
 /** Space jumps while walking, so a clicked button must not keep the focus. */
 const blurred = (act: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {

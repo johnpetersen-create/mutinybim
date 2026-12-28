@@ -60,6 +60,7 @@ export const TAG_STYLE_KIND_LABEL: Record<TagStyleCategory, string> = {
   beam: 'Beams',
   column: 'Columns',
   footing: 'Footings',
+  slab: 'Slabs',
 }
 
 const SHAPE_LABEL: Record<(typeof TAG_STYLE_BOXES)[number], string> = {

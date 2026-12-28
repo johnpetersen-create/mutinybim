@@ -13,10 +13,15 @@ import { LintEngine, ProposalCheckReuse, mergeProposalChecks, mergeProposalCheck
 import { FT, IN, Model, RETURN, SUPPLY } from "./fixtures";
 
 const UNITS = 8;
-/** Each type has its own length, so no solid is another's. */
+/** Each type has its own length, so no solid is another's. The intersection is a shape only the solid engine can give. */
 const unitType = (n: number): PartTypeDefinition => {
   const unit = exampleRooftopUnit();
-  return { ...unit, typeName: `Unit ${n}`, typeValues: { ...unit.typeValues, length: (90 + n) * IN } };
+  const { model } = unit;
+  if (!model || "schema" in model) throw new Error("expected the sketch example");
+  return {
+    ...unit, typeName: `Unit ${n}`, typeValues: { ...unit.typeValues, length: (90 + n) * IN },
+    model: { ...model, features: [...model.features, { kind: "extrude", id: "trim", name: "Trim", operation: "intersect", sketch: "footprint", start: 0, end: 5000 }] },
+  };
 };
 
 /** Units of `UNITS` part types in a row, each with a duct through its casing. */

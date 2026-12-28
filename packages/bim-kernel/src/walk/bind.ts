@@ -1,8 +1,11 @@
 import { elementLevel } from "../surfaces/faces";
 import type { RunPoint } from "../routing/types";
 import type { BimElement } from "../types";
-import type { WalkArea } from "./areas";
+import { inArea, type WalkArea } from "./areas";
 import type { WalkGame, WalkPlace } from "./game";
+import type { WalkHearing } from "./hearing";
+import { DEFAULT_WALK_RADIUS_MM } from "./place";
+import { WalkSight } from "./sight";
 
 /** A game's own names, looked up in one model. */
 export interface BoundWalkGame {
@@ -12,6 +15,10 @@ export interface BoundWalkGame {
   /** The floor under each part, for whatever happens at it without saying where. */
   readonly under: ReadonlyMap<string, RunPoint>;
   readonly aisles: readonly (readonly RunPoint[])[];
+  /** What stands between people in this model. */
+  readonly sight: WalkSight;
+  /** The places that say how far sound carries in them, the smallest first. */
+  readonly hearing: readonly { readonly area: WalkArea; readonly hearing: WalkHearing }[];
   /** Names with nothing behind them, in words. */
   readonly missing: readonly string[];
 }
@@ -74,14 +81,30 @@ export function bindWalkGame(game: WalkGame, elements: Readonly<Record<string, B
     return { at: inFrame(frame, p), ...(sizeMm ? { sizeMm } : radiusMm !== undefined ? { radiusMm } : {}), turnDeg: frame.turnDeg + turnDeg, ...(p.turnDeg !== undefined ? { faces: true } : {}) };
   };
   const places = new Map<string, WalkArea>();
+  const heard: { readonly area: WalkArea; readonly hearing: WalkHearing }[] = [];
   for (const [name, place] of Object.entries(game.bindings.places ?? {})) {
     const found = place && area(place);
-    if (found) places.set(name, found);
-    else missing.push(`place "${name}"`);
+    if (found) {
+      places.set(name, found);
+      if (place?.hearing) heard.push({ area: found, hearing: place.hearing });
+    } else missing.push(`place "${name}"`);
   }
   const aisles = (game.bindings.aisles ?? []).flatMap((line) => {
     const frame = from(line);
     return frame ? [line.points.map((p) => inFrame(frame, p))] : [];
   });
-  return { parts, places, under: new Map([...frames].map(([name, { at }]) => [name, at])), aisles, missing };
+  return { parts, places, under: new Map([...frames].map(([name, { at }]) => [name, at])), aisles, hearing: heard.sort((a, b) => floorOf(a.area) - floorOf(b.area)), sight: new WalkSight(elements), missing };
+}
+
+function floorOf({ sizeMm, radiusMm = DEFAULT_WALK_RADIUS_MM }: WalkArea): number {
+  return sizeMm ? sizeMm.x * sizeMm.y : Math.PI * radiusMm * radiusMm;
+}
+
+/** Up to this far over a place's floor someone is still in the room: jumping, or up a ladder. */
+const ROOM_MM = 2500;
+
+/** How far sound carries to someone whose feet are here: as the smallest place they are in says, or else the game. */
+export function hearingAt(game: WalkGame, bound: Pick<BoundWalkGame, "hearing">, feet: RunPoint): WalkHearing | undefined {
+  const here = bound.hearing.find(({ area }) => inArea(area, feet.z > area.at.z && feet.z <= area.at.z + ROOM_MM ? { ...feet, z: area.at.z } : feet));
+  return here?.hearing ?? game.hearing;
 }

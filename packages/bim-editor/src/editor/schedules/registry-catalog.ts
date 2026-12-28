@@ -1,5 +1,5 @@
 import { SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_CLASSES, disciplineLabel, elementsOfKind, fieldProviderRegistry, scheduleFields, type ModelState, type Registry, type ScheduleCategory } from '@permitzip/bim-kernel'
-import { ScheduleDefinitionError, buildRowSet, scheduleV1ToV2, storedScheduleFields } from '@permitzip/bim-kernel/schedules'
+import { ScheduleDefinitionError, buildRowSet, scheduleAggregation, scheduleV1ToV2, storedScheduleFields } from '@permitzip/bim-kernel/schedules'
 import type { CatalogClass, CatalogField, CatalogRelationship, ScheduleCatalog } from '@permitzip/bim-schedules-ui'
 
 /**
@@ -39,7 +39,7 @@ function modelFields(model: ModelState, category: ScheduleCategory): CatalogFiel
           ...(c.quantityKind ? { kind: c.quantityKind } : {}),
           ...(c.unit ? { unit: c.unit } : {}),
           editable: c.writer !== null,
-          aggregation: c.valueType === 'quantity' ? 'sum' : 'none',
+          aggregation: scheduleAggregation(c.valueType, c.quantityKind),
         },
       ]
     })
@@ -71,7 +71,7 @@ export function registryCatalog(registry: Registry = fieldProviderRegistry(), mo
             ...(f.kind ? { kind: f.kind } : {}),
             ...(f.unit ? { unit: f.unit } : {}),
             editable: f.writer.kind !== 'none',
-            aggregation: f.aggregation ?? 'none',
+            aggregation: scheduleAggregation(f.valueType, f.kind, f.aggregation),
           })
         }
       }

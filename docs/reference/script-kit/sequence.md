@@ -6,9 +6,9 @@ A unit's sequence of operation: one record per step whose text reads the unit an
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`sequence.starter`](#sequencestarter): What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points.
+- [`sequence.starter`](#sequencestarter): What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. `optional` lists more the unit takes and runs without, such as an outdoor enthalpy limit (`ehh`) beside an economizer's dry bulb limit.
 - [`sequence.addStarter`](#sequenceaddstarter): Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads.
-- [`sequence.addStep`](#sequenceaddstep): Add one step in your own words. `{name.setpoint}`, `{name.tag}`, `{name.name}` and `{name.limits}` read the control point `refs` calls `name`; `{unit.supply_air}`, `{unit.outdoor_air}`, `{unit.stage_1_air}`, `{unit.heating_stages}`, `{unit.cooling_stages}`, `{unit.economizer_limit}` and `{unit.param.<parameter>}` read the unit.
+- [`sequence.addStep`](#sequenceaddstep): Add one step in your own words. `{name.setpoint}`, `{name.tag}`, `{name.name}` and `{name.limits}` read the control point `refs` calls `name`; `{unit.supply_air}`, `{unit.outdoor_air}`, `{unit.stage_1_air}`, `{unit.heating_stages}`, `{unit.cooling_stages}`, `{unit.economizer_limit}` (every outdoor limit free cooling stops at, from the unit and its sequence) and `{unit.param.<parameter>}` read the unit.
 - [`sequence.setStep`](#sequencesetstep): Change a step's title, text, order, group, sections or what a name in its text stands for (`refs`).
 - [`sequence.removeSteps`](#sequenceremovesteps): Delete steps.
 - [`sequence.review`](#sequencereview): The unit's steps as BA-102 and BA-103 print them, with `problems` (a point, device or section that is gone, or a value the model doesn't have).
@@ -16,7 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## sequence.starter
 
-What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. It adds nothing.
+What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. `optional` lists more the unit takes and runs without, such as an outdoor enthalpy limit (`ehh`) beside an economizer's dry bulb limit. It adds nothing.
 
 ```ts
 starter(ctx: ScriptContext, unit: ControlDevice): StarterSequencePlan
@@ -63,13 +63,13 @@ export default defineScript({
 
 ## sequence.addStarter
 
-Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.
+Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. A setting in the plan's `optional` list is added only when you give it: `ehh` is the outdoor enthalpy (Btu/lb) above which free cooling stops, read by the energy model and printed in the economizer step with the dry bulb limit. In a sequence that is already there, add a point with the purpose `economizer.high_limit_enthalpy` (`controls.addPoints`); the step prints it where its text has `{unit.economizer_limit}`. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.
 
 ```ts
 addStarter(ctx: ScriptContext, unit: ControlDevice, options?: StarterSequenceOptions): AddedSequence
 ```
 
-Topics: sequence of operation, sequence of operations, SOO, controls, BAS, mechanical, rooftop unit, add sequence, setpoints, BA-102, write a sequence
+Topics: sequence of operation, sequence of operations, SOO, controls, BAS, mechanical, rooftop unit, add sequence, setpoints, economizer high limit, enthalpy limit, ehh, BA-102, write a sequence
 
 <details><summary>Example script</summary>
 
@@ -108,7 +108,7 @@ export default defineScript({
 
 ## sequence.addStep
 
-Add one step in your own words. `{name.setpoint}`, `{name.tag}`, `{name.name}` and `{name.limits}` read the control point `refs` calls `name`; `{unit.supply_air}`, `{unit.outdoor_air}`, `{unit.stage_1_air}`, `{unit.heating_stages}`, `{unit.cooling_stages}`, `{unit.economizer_limit}` and `{unit.param.<parameter>}` read the unit. Use `refs` for every number, so the step follows the model. A value the model doesn't have prints MISSING.
+Add one step in your own words. `{name.setpoint}`, `{name.tag}`, `{name.name}` and `{name.limits}` read the control point `refs` calls `name`; `{unit.supply_air}`, `{unit.outdoor_air}`, `{unit.stage_1_air}`, `{unit.heating_stages}`, `{unit.cooling_stages}`, `{unit.economizer_limit}` (every outdoor limit free cooling stops at, from the unit and its sequence) and `{unit.param.<parameter>}` read the unit. Use `refs` for every number, so the step follows the model. A value the model doesn't have prints MISSING.
 
 ```ts
 addStep(ctx: ScriptContext, spec: SequenceStepSpec): string

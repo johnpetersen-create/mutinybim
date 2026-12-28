@@ -25,7 +25,7 @@ function capacityCells(c: UnitModeCapacity | null): [string, string] {
   if (!c) return ["", ""];
   if (c.kind === "missing") return [MISSING, `${c.reason.charAt(0).toUpperCase()}${c.reason.slice(1)}`];
   if (c.kind === "rating") return [mbh(c.total), `One rating (${c.from})`];
-  return [c.atRating ? mbh(c.atRating) : "", c.atRating ? c.source : `${c.source}. Its range stops short of 80/67/95 °F.`];
+  return [c.atRating ? mbh(c.atRating) : "", c.outside ? `${c.source}. ${c.outside.charAt(0).toUpperCase()}${c.outside.slice(1)}` : c.source];
 }
 
 const MODE_COLUMNS = [150, 58, 100, 62, 62, 338];
@@ -49,8 +49,8 @@ export function drawOperation(p: Drawing, model: UnitOperatingModel): void {
     model.controls.map((c) => [c.label, c.text ?? MISSING, sourceOf(c), c.source === "unit" ? c.from : c.source === "run" ? c.from : c.id]), settingPitch, Math.min(3.6, settingPitch * 0.3));
 
   const width = 770 - RIGHT_X;
-  p.heading(RIGHT_X, top, width, "03   MISSING OR DISAGREEING");
-  const notes = [...model.conflicts.map((c) => `${c.message}.`), ...model.gaps.map((g) => g.message)];
+  p.heading(RIGHT_X, top, width, "03   MISSING, DISAGREEING OR TO CHECK");
+  const notes = [...model.conflicts.map((c) => `${c.message}.`), ...model.gaps.map((g) => g.message), ...(model.cautions ?? []).map((c) => c.message)];
   let y = top + 18;
   if (notes.length === 0) p.paragraph(RIGHT_X, y, width, "Nothing. Every mode has its airflow and capacity, and every setting has a value.", 3.6, 6.2);
   for (const [i, note] of notes.entries()) {

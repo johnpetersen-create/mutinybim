@@ -11,10 +11,10 @@
  * Fails on round 10's code: neither point, nor `exportTo` / `planImportFrom`,
  * nor the IFC rows existed (IFC was the only reader and writer, written in).
  */
-import { payloadDigest } from "@permitzip/bim-kernel";
+import { asElementId, payloadDigest } from "@permitzip/bim-kernel";
 import { EXPORT_TARGET_POINT, IMPORT_SOURCE_POINT, ImportSourceError, ExportTargetError, detectImportSource, exportTargetDeterminismProblem, exportTo, planImportFrom } from "@permitzip/bim-kernel/formats";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, exportIfc, importIfc } from "../src";
+import { IFC_EXPORT_TARGET, IFC_IMPORT_SOURCE, danglingReferences, exportIfc, importIfc, readStep, rootedEntities } from "../src";
 import { PROJECT_ID, TIME_STAMP, syntheticModel } from "./c5i-model";
 import { architectureAndStructure, hostModel } from "./i9-fixtures";
 
@@ -42,8 +42,27 @@ describe("c11 IFC on the format points", () => {
   it("a scope IFC doesn't write, and a writer nobody registered, are refused in words", () => {
     const model = syntheticModel();
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(ExportTargetError);
-    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(/IFC writes model, not one elements/);
+    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(/Select one or more slab or run segment ids/);
     expect(() => exportTo("c11nope.points", { model, project, timeStamp: TIME_STAMP, scope: { kind: "model" } })).toThrow(/No writer for "c11nope.points"/);
+  });
+
+  it("keeps a selected duct without its connected equipment and refuses partial selections", () => {
+    const model = syntheticModel();
+    const base = { model, project, timeStamp: TIME_STAMP };
+    const selected = (...ids: string[]) => ({ ...base, scope: { kind: "elements" as const, ids: ids.map(asElementId) } });
+    const input = selected("duct-1");
+    const via = exportTo("ifc", input);
+    expect(exportTargetDeterminismProblem("ifc", input)).toBeNull();
+    expect(via.row.scope).toEqual(input.scope);
+    const file = readStep(new TextDecoder().decode(via.bytes));
+    expect(danglingReferences(file)).toEqual([]);
+    const ids = exportIfc(base).report.globalIds;
+    const roots = rootedEntities(file).map(e => e.globalId);
+    expect(roots).toContain(ids["duct-1"]);
+    expect(roots).not.toContain(ids["ahu-1"]);
+    for (const bad of ["unknown", "ahu-1", "lvl-1"]) {
+      expect(() => exportTo("ifc", selected("duct-1", bad))).toThrow(/Nothing was written/);
+    }
   });
 
   it("import through the point: the same plan as importIfc, landing in a proposal copy by default", () => {

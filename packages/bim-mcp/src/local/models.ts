@@ -133,7 +133,8 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
                     ({ export_note: `The edit was saved, but file export did not finish: ${error instanceof Error ? error.message : String(error)}` }),
                   ).then((fields) => {
                     completedEffects.set(idempotencyKey, fields);
-                    if (completedEffects.size > 32) completedEffects.delete(completedEffects.keys().next().value!);
+                    const [oldest] = completedEffects.keys();
+                    if (oldest !== undefined && completedEffects.size > 32) completedEffects.delete(oldest);
                     pendingEffects.delete(idempotencyKey);
                     return fields;
                   });

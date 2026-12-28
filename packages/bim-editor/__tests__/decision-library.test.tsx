@@ -11,7 +11,7 @@ const model: ModelState = {
   modelId: 'real', elements: {}, settings: DEFAULT_SETTINGS, connections: [], revision: 0 as ModelState['revision'],
 }
 const props = {
-  projectId: 'project', userId: 'engineer', model, lineageId: 'main', readerPartyId: 'party',
+  projectId: 'project', userId: 'engineer', authorName: 'Ana Reyes', model, lineageId: 'main', readerPartyId: 'party',
   canEdit: true, blockedReason: '', submit: jest.fn(), onShowInModel: jest.fn(), onOpenSheet: jest.fn(),
 }
 const library = () => {
@@ -48,6 +48,30 @@ test('saved templates and notes never follow a change in project, account or pri
   }
 })
 
+test('the all-notes view keeps templates saved in the view the Hub used to open in', () => {
+  const template = { ...BUILTIN_FIRM_DECISION_TEMPLATES[0], name: 'Saved earlier', firmPrivateNote: 'Firm only' }
+  localStorage.setItem('mutinybim.firm-decision-library.v2.' + JSON.stringify([false, props.userId, props.projectId, 'firm:mep-eor']), JSON.stringify([template]))
+  const submit = jest.fn(() => null)
+  render(<UnifiedStorybookBoard {...props} readerPartyId="*" submit={submit} />)
+  const drawer = library()
+  expect(drawer.getByText('Saved earlier')).toBeVisible()
+  fireEvent.click(drawer.getByText('Stamp into Project'))
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    privateNotes: [expect.objectContaining({ partyId: 'firm:mep-eor', text: 'Firm only' })],
+  }), expect.anything())
+})
+
+test('a stamped decision and its private note carry the name of the person who stamped it', () => {
+  const template = { ...BUILTIN_FIRM_DECISION_TEMPLATES[0], name: 'My custom template', firmPrivateNote: 'Confidential' }
+  localStorage.setItem('mutinybim.firm-decision-library.v2.' + JSON.stringify([false, props.userId, props.projectId, '*']), JSON.stringify([template]))
+  const submit = jest.fn(() => null)
+  render(<UnifiedStorybookBoard {...props} readerPartyId="*" submit={submit} />)
+  fireEvent.click(library().getByText('Stamp into Project'))
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    decidedBy: 'Ana Reyes', privateNotes: [expect.objectContaining({ partyId: 'internal', text: 'Confidential', updatedBy: 'Ana Reyes' })],
+  }), expect.anything())
+})
+
 test('the seal record needs a real file, issue number, title and signer and records the current branch', async () => {
   const submit = jest.fn()
   render(<UnifiedStorybookBoard {...props} lineageId="option-a" submit={submit} />)
@@ -77,4 +101,14 @@ test('an empty evidence file cannot produce a digest', () => {
   render(<DocumentFingerprint algorithm="SHA-256" label="Evidence">{f => f?.digest}</DocumentFingerprint>)
   fireEvent.change(screen.getByLabelText('Evidence'), { target: { files: [new File([], 'example.pdf')] } })
   expect(screen.getByText('Choose a nonempty file.')).toBeVisible()
+})
+
+test('stamping on a hosted copy that withholds private notes only sends public fields', () => {
+  const template = { ...BUILTIN_FIRM_DECISION_TEMPLATES[0], name: 'Public template', firmPrivateNote: 'Confidential' }
+  localStorage.setItem('mutinybim.firm-decision-library.v2.' + JSON.stringify([false, props.userId, props.projectId, null]), JSON.stringify([template]))
+  const submit = jest.fn(() => null)
+  render(<UnifiedStorybookBoard {...props} readerPartyId="*" privateNotesVisible={false} submit={submit} />)
+  fireEvent.click(library().getByText('Stamp into Project'))
+  expect(screen.queryByText(/Confidential/)).toBeNull()
+  expect(submit).toHaveBeenCalledWith(expect.not.objectContaining({ privateNotes: expect.anything() }), expect.anything())
 })

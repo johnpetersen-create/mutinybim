@@ -1,5 +1,6 @@
 import {
   ForkHistoryError,
+  addonsPinnedBy,
   MODEL_SETTINGS_DISCIPLINE,
   MODEL_SETTINGS_MERGE_ID,
   approvalEvaluator,
@@ -14,8 +15,10 @@ import {
   modelCoverageContext,
   settingsDeltaDigest,
   sheetMembership,
+  sinceLandings,
   suggestedScopeFor,
   planLanding,
+  recordsNotDeleted,
   threeWayMerge,
   threeWayMergeSettings,
   timedWork,
@@ -34,10 +37,12 @@ import {
   type ProjectLead,
   type Responsibility,
 } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import {
   netConnectionChanges,
 } from "@permitzip/bim-kernel/lineages";
 import { targetSinceFork, type HistoryReader, type MergeFork } from "../branches/history";
+import type { ReceivedByTarget, ReceivedReader } from "../branches/received";
 import { MERGE_WORDS, type LandedPart, type MergePreview, type PreviewPart, type WaitingPart } from "./messages";
 
 /**
@@ -52,7 +57,7 @@ import { MERGE_WORDS, type LandedPart, type MergePreview, type PreviewPart, type
  */
 
 export interface MergeSides {
-  readonly branch: Pick<BranchRef, "branchId" | "name" | "baseRevision" | "baseModelId" | "state">;
+  readonly branch: Pick<BranchRef, "branchId" | "modelId" | "name" | "baseRevision" | "baseModelId" | "state">;
   readonly mainHistory: HistoryReader;
   readonly branchHistory: HistoryReader;
   /** The branch head, for coverage (classes, systems) and its topology. */
@@ -63,6 +68,8 @@ export interface MergeSides {
    * line at its base revision, and the target's changes are read since `targetPin`.
    */
   readonly fork?: MergeFork;
+  /** Reads what the target already has of the branch's work through other branches. Absent: only the branch's own landings count. */
+  readonly received?: ReceivedReader;
 }
 
 export interface ApprovalSnapshot {
@@ -205,8 +212,13 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     sides.branchHistory.elementsAt(branchHead, onBranch),
     fork ? forkSettings(sides, base, mainHead) : resolveSettings(sides, base, mainHead, mainChanges, branchChanges),
   ]);
+  const pin = sides.fork?.targetPin ?? base;
+  const through = await sides.received?.({
+    source: { modelId: sides.branch.modelId, start: sides.branch, head: branchHead, from: base, base: (id) => atBase[id] ?? null, changes: branchChanges, now: (id) => atBranch[id] ?? null },
+    target: { sharedRevision: pin, after: pin, changes: mainChanges, now: (id) => atMain[id] ?? null },
+  });
   return timedWork("compare a branch with its parent", both.length, () =>
-    mergeOf(sides, snapshot, { base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, ...settings }));
+    mergeOf(sides, snapshot, { through, base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, ...settings }));
 }
 
 type Records = Record<string, BimElement | null>;
@@ -219,8 +231,9 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
   readonly onBranch: ElementId[]; readonly onMain: ReadonlySet<ElementId>; readonly both: readonly ElementId[];
   readonly atBase: Records; readonly atMain: Records; readonly atBranch: Records;
   readonly baseSettings: ModelSettings; readonly mainSettings: ModelSettings;
+  readonly through: ReceivedByTarget | undefined;
 }): ComputedMerge {
-  const { base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, baseSettings, mainSettings } = held;
+  const { through, base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, baseSettings, mainSettings } = held;
   const read = (rec: Records) => (id: ElementId) => rec[id] ?? null;
   // Unchanged ids have the same value in both heads. Use the held branch
   // kind index for those only, and Main's exact history for every touched id.
@@ -238,16 +251,21 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
       if (el && (el.kind === "view" || el.kind === "viewport" || el.kind === "drawing_item")) docs.push(el);
     }
   }
-  const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, {
-    branch: netConnectionChanges(branchChanges, base, branchHead), main: fork ? fork.connections : netConnectionChanges(mainChanges, base, mainHead),
-  }, docs);
+  // A part of this branch that already landed, itself or through another branch, moved where the two sides last agreed.
+  const since = sinceLandings({
+    branchModelId: sides.branch.modelId, baseRevision: base, base: read(atBase), baseSettings, targetChanges: mainChanges, branchChanges,
+    connections: { branch: netConnectionChanges(branchChanges, base, branchHead), main: fork ? fork.connections : netConnectionChanges(mainChanges, base, mainHead) },
+    ...(through ? { received: through.received } : {}),
+  });
+  // The model's own add-ons say what its catalog records are named by.
+  const merged = withModelStatePacks(sides.branchHead, () => threeWayMerge(since.base, read(atMain), read(atBranch), onBranch, onMain, since.connections, docs));
   const branchSettings = sides.branchHead.settings;
-  const settingsMerged = threeWayMergeSettings(baseSettings, mainSettings, branchSettings);
+  const settingsMerged = threeWayMergeSettings(since.settings, mainSettings, branchSettings);
   const allConflicts = settingsMerged.conflict ? [...merged.conflicts, settingsMerged.conflict] : merged.conflicts;
 
-  // Parts over what the branch brings (writes) and what it can't yet (conflicts): the branch's record, or the base's when it removed it.
+  // Parts over what the branch brings (writes) and what it can't yet (conflicts): the branch's record, or the one it removed.
   const conflictIds = merged.conflicts.map((c) => c.elementId);
-  const recordOf = (id: ElementId) => atBranch[id] ?? atBase[id] ?? atMain[id] ?? null;
+  const recordOf = (id: ElementId) => atBranch[id] ?? since.base(id) ?? atMain[id] ?? null;
   const subjects = [...merged.writes.map((w) => w.elementId), ...conflictIds].flatMap((id) => {
     const r = recordOf(id);
     return r ? [r] : [];
@@ -262,16 +280,11 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
       : null;
   const parts: readonly MergePart[] = settingsPart ? [...elementParts, settingsPart] : elementParts;
   const subjectById = new Map(subjects.map((el) => [el.id, el]));
-  const settingsDigest = settingsPart ? settingsDeltaDigest(base, branchSettings) : null;
-  const digests = new Map<MergePart, string>(
-    parts.map((p) => [
-      p,
-      p === settingsPart && settingsDigest !== null ? settingsDigest : partDeltaDigest(p, base, (id) => atBranch[id] ?? null),
-    ]),
-  );
-  const digestOf = (p: MergePart) =>
-    digests.get(p) ??
-    (p.discipline === MODEL_SETTINGS_DISCIPLINE ? settingsDeltaDigest(base, branchSettings) : partDeltaDigest(p, base, (id) => atBranch[id] ?? null));
+  const digestNow = (p: MergePart) => p.discipline === MODEL_SETTINGS_DISCIPLINE
+    ? settingsDeltaDigest(base, branchSettings, since.settingsLandedAt)
+    : partDeltaDigest(p, base, read(atBranch), since.landedAt);
+  const digests = new Map<MergePart, string>(parts.map((p) => [p, digestNow(p)]));
+  const digestOf = (p: MergePart) => digests.get(p) ?? digestNow(p);
   const evaluator = approvalEvaluator(parts, { ...snapshot, ruleFor: ruleReader(snapshot.rules), changedSince: () => new Set(), digestOf });
   const touched = lastTouched(branchChanges);
   const settingsLastChanged = branchChanges.reduce(
@@ -299,14 +312,21 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
   const removedOpeningHosts = new Set<string>();
   for (const part of elementParts) {
     for (const id of part.elementIds) {
-      const before = atBase[id];
+      const before = since.base(id);
       if (before?.kind !== "opening" || isLiveElement(atBranch[id] ?? undefined)) continue;
       const host = sides.branchHead.elements[before.hostId];
       if (isLiveElement(host)) removedOpeningHosts.add(before.hostId);
     }
   }
   const records = new Map<ElementId, BimElement | null>(merged.writes.map((w) => [w.elementId, w.record]));
-  const deps = mergeDependencies(records, { connectionsOf: topologyConnections(sides.branchHead), targetOf: read(atMain) });
+  const deps = withModelStatePacks(sides.branchHead, () => mergeDependencies(records, {
+    connectionsOf: topologyConnections(sides.branchHead), targetOf: read(atMain),
+    targetSettings: mainSettings,
+    addonsInSettings: settingsMerged.nextSettings ? addonsPinnedBy(mainSettings, settingsMerged.nextSettings) : [],
+    conflicted: new Map(conflictIds.map((id) => [id, atBranch[id] ?? null])),
+  }));
+  const notDeleted = recordsNotDeleted({ base: since.base, target: read(atMain), source: read(atBranch), changedOnSource: onBranch, settled: since.settled });
+  const left = new Set(notDeleted.map((r) => r.elementId));
   return {
     preview: {
       branchId: sides.branch.branchId,
@@ -317,7 +337,10 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
       parts: previewParts,
       ...(removedOpeningHosts.size ? { removedOpeningHostIds: [...removedOpeningHosts].sort() } : {}),
       conflicts: allConflicts,
-      alreadyOnMain: merged.alreadyOnMain.length + settingsMerged.alreadyOnMainKeys.length,
+      ...(notDeleted.length > 0 ? { notDeleted } : {}),
+      ...(through?.cutShort ? { checkCutShort: true } : {}),
+      // One listed as not deleted is not "already there": the two sides differ on it.
+      alreadyOnMain: merged.alreadyOnMain.filter((id) => !left.has(id)).length + settingsMerged.alreadyOnMainKeys.length,
       ...(settingsMerged.changedKeys.length > 0
         ? {
             settingsChange: {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ProvisionFact, ProvisionScope, ProvisionSubject, ProvisionValue, ProvisionVocabulary } from "@permitzip/bim-calc";
-import { ENERGY_CODE_PARAMS as P, HVAC_RATING_PARAMS as R, type EnergyCodeUnitData, type Sourced } from "@permitzip/bim-pack-thermal";
+import { ECONOMIZER_LIMITS, ENERGY_CODE_PARAMS as P, HVAC_RATING_PARAMS as R, type EnergyCodeUnitData, type Sourced } from "@permitzip/bim-pack-thermal";
 
 /**
  * What an energy code's formulas may read about a cooling unit and its
@@ -11,8 +11,8 @@ import { ENERGY_CODE_PARAMS as P, HVAC_RATING_PARAMS as R, type EnergyCodeUnitDa
  * that name.
  */
 
-type DataKey = Exclude<keyof EnergyCodeUnitData, "cooling" | "exceptions" | "issues">;
-type Shape = readonly [name: string, label: string, type: ProvisionFact["type"], unit?: string];
+type DataKey = Exclude<keyof EnergyCodeUnitData, "cooling" | "exceptions" | "issues" | "unsettled">;
+type Shape = readonly [name: string, label: string, type: ProvisionFact["type"], unit?: string, /** The control point in the unit's sequence of operation that can state it too. */ point?: string];
 const UNIT_FACTS: Readonly<Record<DataKey, Shape>> = {
   heatingType: [R.heatingType, "heating type", "text"],
   equipmentClass: [P.equipmentClass, "equipment class", "text"],
@@ -30,8 +30,8 @@ const UNIT_FACTS: Readonly<Record<DataKey, Shape>> = {
   zoning: [P.zoning, "zones served", "text"],
   economizer: [P.economizer, "economizer", "text"],
   highLimit: [P.economizerHighLimit, "high-limit control", "text"],
-  highLimitF: [P.economizerHighLimitF, "high-limit dry bulb", "quantity", "degF"],
-  highLimitBtuLb: [P.economizerHighLimitBtuLb, "high-limit enthalpy", "quantity", "Btu/lb"],
+  highLimitF: [P.economizerHighLimitF, "high-limit dry bulb", "quantity", "degF", ECONOMIZER_LIMITS[0]],
+  highLimitBtuLb: [P.economizerHighLimitBtuLb, "high-limit enthalpy", "quantity", "Btu/lb", ECONOMIZER_LIMITS[1]],
   relief: [P.economizerRelief, "relief", "text"],
   faultDetection: [P.economizerFaultDetection, "fault detection", "boolean"],
   modulatingOutdoorDamper: [P.modulatingOutdoorDamper, "modulating outdoor damper", "boolean"],
@@ -54,7 +54,10 @@ const UNIT_FACTS: Readonly<Record<DataKey, Shape>> = {
   supplementalHeatLockout: [P.supplementalHeatLockout, "supplementary heat lockout", "boolean"],
 };
 const DATA_KEYS = Object.keys(UNIT_FACTS) as readonly DataKey[];
-const unitFact = ([name, label, type, unit]: Shape): ProvisionFact => ({ name: `unit.${name}`, label, type, ...(unit ? { unit } : {}), ask: `the ${label} (${name})` });
+const unitFact = ([name, label, type, unit, point]: Shape): ProvisionFact => ({ name: `unit.${name}`, label, type, ...(unit ? { unit } : {}), ask: `the ${label} (${name}${point ? `, or ${point} in its sequence of operation` : ""})` });
+
+/** The facts that hold an economizer's high limits. */
+export const HIGH_LIMIT_FACTS = (["highLimitF", "highLimitBtuLb"] as const).map((key) => ({ key, path: `unit.${UNIT_FACTS[key][0]}`, label: UNIT_FACTS[key][1] }));
 
 const COOLING = `unit.${R.coolingCapacityBtuh}`;
 /** A gross table reading: the net rating is lower by the fan's heat, so it can settle "below" and never "at or above". */
@@ -110,10 +113,11 @@ export function energyCodeSubject({ data, spaces, extra }: EnergyCodeUnitInput):
   const values: Record<string, ProvisionValue | undefined> = Object.fromEntries(DATA_KEYS.map((k) => [`unit.${UNIT_FACTS[k][0]}`, data[k] as Sourced<string | number | boolean> | undefined]));
   for (const [name, v] of Object.entries(extra ?? {})) values[`unit.${name}`] ??= v;
   if (cooling.kind === "rated") values[COOLING] = values[COOLING_AT_MOST] = { value: cooling.btuh, from: cooling.from };
+  const missing = Object.fromEntries(DATA_KEYS.flatMap((k) => { const why = data.unsettled?.[k as keyof typeof data.unsettled]; return why ? [[`unit.${UNIT_FACTS[k][0]}`, why]] : []; }));
   if (cooling.kind === "gross_only") values[COOLING_AT_MOST] = { value: cooling.grossBtuh, from: `${cooling.from}, gross` };
   return {
     values,
-    ...(cooling.kind === "rated" ? {} : { missing: { [COOLING]: cooling.reason, [COOLING_AT_MOST]: cooling.reason } }),
+    missing: { ...missing, ...(cooling.kind === "rated" ? {} : { [COOLING]: cooling.reason, [COOLING_AT_MOST]: cooling.reason }) },
     related: { rooms: spaces?.map((s) => ({ label: s.name, values: { area: s.areaFt2, people_per_1000_ft2: s.peoplePer1000Ft2 } })) ?? null },
     claims: data.exceptions,
   };

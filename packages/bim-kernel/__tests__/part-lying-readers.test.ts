@@ -12,6 +12,7 @@ import {
   asElementId,
   asRevision,
   buildViewPickIndex,
+  exampleFoldingLeaves,
   localBounds,
   lyingConvexPieces,
   lyingMesh,
@@ -219,4 +220,42 @@ describe("readers of a part stood on its side", () => {
     const reach = { min: [AT.x - 5000, AT.y - 5000, -5000] as const, max: [AT.x + 5000, AT.y + 5000, 5000] as const };
     expect(travelObstacles(m, mover, { min: [...reach.min], max: [...reach.max] })).toEqual([{ id: "p" }]);
   });
+});
+
+it("keeps the pose, mount and position of repeated modeled parts separate during travel", () => {
+  const { model: base, part, type } = model(WEDGE);
+  const leaves = exampleFoldingLeaves();
+  if (!leaves.model) throw new Error("Expected folding leaves with a model");
+  const { sketches } = leaves.model;
+  let sketchReads = 0;
+  const folding: PartTypeElement = {
+    ...type, definition: { ...leaves, model: { ...leaves.model, get sketches() { sketchReads++; return sketches; } } },
+  };
+  const leaf = (id: string, fold: number, x = 0, mount?: PartInstance["mount"]): PartInstance => ({
+    ...part, id: asElementId(id), position: { x, y: 0 }, values: { fold_q: fold }, mount,
+  });
+  const mover = leaf("mover", 0);
+  const scan = (...parts: PartInstance[]) => {
+    const elements = { L1: base.elements.L1!, t: folding, ...Object.fromEntries(parts.map(p => [p.id, p])) };
+    return travelObstacles({ ...base, elements }, mover, { min: [1500, 10, 100], max: [1510, 20, 110] });
+  };
+  const flat = leaf("flat", 0), folded = leaf("folded", 1), remote = leaf("remote", 0, 5000);
+  const side = leaf("side", 0, 0, "on_side");
+  // Only the second leaf of a flat pair spans this box. Its bounds cannot prove contact.
+  expect(scan(flat, folded, remote, side)).toEqual([{ id: "flat" }]);
+  expect(scan(side, remote, folded, flat)).toEqual([{ id: "flat" }]);
+  const turned = { ...leaf("turned", 0), position: { x: 3000, y: 30 }, rotationDeg: 180 };
+  const raised = { ...leaf("raised", 0), offsetMm: 5000 };
+  expect(scan(remote, raised, turned)).toEqual([{ id: "turned" }]);
+  // After parameter discovery, four placements of the same pose cost one solve.
+  sketchReads = 0;
+  scan(flat);
+  const one = sketchReads;
+  expect(one).toBeGreaterThan(0);
+  sketchReads = 0;
+  expect(scan(flat, remote, side, raised)).toEqual([{ id: "flat" }]);
+  expect(sketchReads).toBe(one);
+  // Even out of reach a pose that cannot be solved stays unknown.
+  expect(scan(remote, leaf("bad", 1.5, 5000))).toEqual([{ id: "bad" }]);
+  expect(scan(leaf("flat", 1))).toEqual([]);
 });

@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { buildViewScene, commandSchema, measureElement, readSlabEdgeThickenings, SLABS_EDGE_THICKENING_FEATURE, type ModelState, type Primitive, type Slab } from "../src";
 import { readCoreElement } from "../src/elements/read";
+import { rebindEdgeThickenings } from "../src/placement/slab-edge-thickening";
 import { extractExportScene } from "../src/formats";
 import { viewSolid3d } from "../src/drawing/solids";
 import { slabEdgeBodies } from "../src/drawing/layer-bodies";
@@ -59,6 +60,12 @@ describe("slab edge thickenings: quantities", () => {
     expect(q["qto.volume"]! - q["qto.volume_edge_thickening"]!).toBeCloseTo(24 * 0.2, 9);
     expect(q["qto.area"]).toBe(24);
     expect(q).not.toHaveProperty("qto.edge_thickening_unbound");
+  });
+
+  it("keeps the same edge volume at survey coordinates", () => {
+    const m = slabLog(RECT.map(({ x, y }) => ({ x: x + 500_000_000, y: y + 4_300_000_000 })));
+    m.ok(thicken(0));
+    expect(measures(m)["qto.volume_edge_thickening"]).toBeCloseTo(6 * 0.3 * 0.4, 9);
   });
 
   it("measures a tapered edge by its trapezoid, exactly", () => {
@@ -277,6 +284,27 @@ describe("slab edge thickenings: edits, undo and the outline", () => {
     const read = readSlabEdgeThickenings(moved);
     expect(read.resolved).toHaveLength(1);
     expect(read.resolved[0]!.rebound).toBe("ordinal");
+  });
+});
+
+describe("slab edge thickenings: a damaged edge number", () => {
+  it.each([
+    { ordinal: 0.5, edgeCount: 1 },
+    { ordinal: 0, edgeCount: 1.5 },
+  ])("keeps a damaged run (edge $ordinal, count $edgeCount) undrawn and unchanged on read and move", ({ ordinal, edgeCount }) => {
+    const m = slabLog();
+    m.ok(thicken(0));
+    const slab = slabOf(m);
+    const [t] = slab.edgeThickenings ?? [];
+    if (!t) throw new Error("expected a thickening");
+    // Its end points match no corner, so only its place could find the edge. Fractional counts must not be rounded down to a different run.
+    const damaged = { ...t, run: { ...t.run, from: { x: -900, y: -900 }, to: { x: -800, y: -900 }, ordinal, edgeCount } };
+    const stored = { ...slab, edgeThickenings: [damaged] };
+    expect(readCoreElement(stored)).not.toBeNull();
+    const read = readSlabEdgeThickenings(stored);
+    expect(read.resolved).toEqual([]);
+    expect(read.dormant).toMatchObject([{ state: "unresolved" }]);
+    expect(rebindEdgeThickenings(RECT, RECT.map((p) => ({ x: p.x + 100, y: p.y })), [damaged])).toEqual([damaged]);
   });
 });
 

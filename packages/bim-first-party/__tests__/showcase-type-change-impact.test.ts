@@ -5,6 +5,7 @@
  * power would reach, read at seed time by the same kernel read a script runs
  * through parts.typeChangeImpact. Nothing is saved.
  */
+import { layoutNote } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { TYPE_CHANGE_IMPACT_NOTE, TYPE_CHANGE_IMPACT_TYPE, showcaseTypeChangeImpact, showcaseTypeChangeImpactNote } from "../src/seed/showcase-type-change-impact";
 
@@ -44,6 +45,12 @@ describe("Showcase E-102: what a shared type change reaches", () => {
     expect(text).toContain("would reach 7 of 7 placed pendants");
     expect(text).toContain("Level 2: F3-1, F3-2, F3-3, F3-4");
     expect(text).toContain("Input power 36 to 40 W, Power flow 36 to 40 VA");
+    expect(text).toContain('F3 mounts as \\"suspended\\"');
+    // It ends above the track light's note under it.
+    const below = model.elements["gallery-note"];
+    if (below?.kind !== "drawing_item" || !item.note) throw new Error("missing the E-102 notes");
+    const { height } = layoutNote(item.note.paragraphs, { width: item.note.box.width, height: null, size: item.textSize ?? 2.8 });
+    expect(item.points[0]!.y + height).toBeLessThanOrEqual(below.points[0]!.y);
     // Give F3-1 its own input power: the type change no longer reaches it.
     const part = model.elements["lt-201"];
     if (part?.kind !== "part") throw new Error("missing F3-1");

@@ -1,11 +1,12 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { asElementId, type Sheet } from '@permitzip/bim-kernel'
+import { asElementId, type Sheet, type TitleBlockRow } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { PrintDialog, SheetDialog } from '../src/editor/views-sheets/ViewsSheetsDialogs'
+import { createStarterGraphicTitleBlock } from '../src/editor/views-sheets/TitleBlockGraphicDialog'
 
 const isoOptions = [
   'ISO A0, 1189 × 841 mm',
@@ -80,4 +81,34 @@ it('shows the saved ISO selection and applies a different ISO format when editin
 it('shows the exact metric paper size in the single PDF dialog', () => {
   show(<PrintDialog sheet={sheet} savedRevision={4} pendingOnSheet={0} onCancel={jest.fn()} onPrint={async () => null} />, 'dark')
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/true scale, ISO A1, 841 × 594 mm/)
+})
+
+it("starts a new sheet with the title block most of the model's sheets use, and lists the others", async () => {
+  const save = jest.fn(() => null)
+  const strip: TitleBlockRow = { id: 'studio:strip', revision: 1, name: 'Sample Studio strip', definition: createStarterGraphicTitleBlock('right') }
+  const other: TitleBlockRow = { ...strip, id: 'studio:cover', name: 'Sample Studio cover' }
+  const inUse = [
+    { titleBlock: 'arch_d_mutinybim', titleBlockRow: strip, sheetNumbers: ['A-101', 'A-102', 'A-103'] },
+    { titleBlock: 'arch_d_mutinybim', titleBlockRow: other, sheetNumbers: ['G-001'] },
+  ] as const
+  show(<SheetDialog sheet={null} suggestedNumber="A-104" titleBlocksInUse={inUse} onCancel={jest.fn()} onSave={save} />, 'light')
+  const control = await openTitleBlocks()
+  expect(control).toHaveTextContent('Sample Studio strip')
+  expect(screen.getByRole('option', { name: 'Sample Studio strip (A-101 and 2 more)' })).toBeVisible()
+  expect(screen.getByRole('option', { name: 'Sample Studio cover (G-001)' })).toBeVisible()
+  pick('Sample Studio strip (A-101 and 2 more)')
+  fireEvent.click(screen.getByRole('button', { name: 'Create and open' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ titleBlockRow: strip })))
+})
+
+it('starts on the built-in size the set uses, and never changes the title block of an existing sheet', async () => {
+  const save = jest.fn(() => null)
+  const inUse = [{ titleBlock: 'iso_a3_mutinybim', sheetNumbers: ['A-101'] }] as const
+  const { unmount } = show(<SheetDialog sheet={null} suggestedNumber="A-102" titleBlocksInUse={inUse} onCancel={jest.fn()} onSave={save} />, 'light')
+  await waitFor(() => expect(screen.getByLabelText('Title block')).toHaveTextContent(isoOptions[3]))
+  fireEvent.click(screen.getByRole('button', { name: 'Create and open' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ titleBlock: 'iso_a3_mutinybim', titleBlockRow: null })))
+  unmount()
+  show(<SheetDialog sheet={sheet} suggestedNumber="A-202" titleBlocksInUse={inUse} onCancel={jest.fn()} onSave={save} />, 'light')
+  expect(screen.getByLabelText('Title block')).toHaveTextContent(isoOptions[1])
 })

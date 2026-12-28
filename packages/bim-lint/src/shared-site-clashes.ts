@@ -1,13 +1,21 @@
-import { elementsOfKind, modelToShared, sharedToModel, siteOf, type BimElement, type ModelState, type SiteFrame } from "@permitzip/bim-kernel";
+import { activeClassRegistry, classSolidsOf, elementsOfKind, modelToShared, sharedToModel, siteOf, tradeSizeEnvelope, type BimElement, type ModelState, type SiteFrame } from "@permitzip/bim-kernel";
 import { aabbOfPoints, measurePair, type Aabb, type Convex, type P3 } from "./geometry/convex";
-import { elementShape } from "./shapes";
+import { elementShape, partApproximation, placedFloor, roundRunSolid } from "./shapes";
 
-type Precision = "native_solids" | "bounds_only" | "unavailable";
+/**
+ * `native_solids`: its real outline. `approximate_solids`: measured, by solids that stand in for its real outline;
+ * `approximation` says how. `bounds_only`: the box round it. `unavailable`: no body here.
+ */
+type Precision = "native_solids" | "approximate_solids" | "bounds_only" | "unavailable";
 interface Coverage {
   readonly id: string;
   readonly version: number | null;
   readonly kind: string | null;
   readonly precision: Precision;
+  /** How the solids stand in for the real outline (`approximate_solids`). */
+  readonly approximation?: string;
+  /** This set is saved as parts: the parts that were measured for it. */
+  readonly savedParts?: readonly string[];
   readonly reason?: "not_in_snapshot" | "no_supported_body" | "unreadable_body" | "approximate_shape";
   readonly boundsMm?: Aabb;
 }
@@ -16,9 +24,12 @@ interface Body {
   readonly bounds: Aabb | null;
   readonly pieces: readonly Convex[];
 }
+type PartOf = Extract<BimElement, { kind: "part" }>;
 type Candidate = {
   readonly firstId: string;
   readonly secondId: string;
+  /** Measured with solids that stand in for a real outline, on one side or both: read the coverage. */
+  readonly approximate?: true;
   readonly section?: "both_bounds" | "first_bounds" | "second_bounds" | "neither_bounds";
 } & (
   | { readonly relation: "overlap"; readonly depthMm: number }
@@ -65,12 +76,56 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
     levelNames.set(level.name, levelNames.has(level.name) ? null : level.elevationMm);
   }
   const puncturedWalls = new Set(elementsOfKind(model.elements, "opening").map((el) => el.hostId));
-  // Use only known native clash solids. A wall with holes, round run, or a
-  // body whose height was guessed from a missing level must stay approximate.
-  const exact = (el: BimElement) => el.kind === "wall"
-    ? !el.bodyProfile && el.height > 0 && !puncturedWalls.has(el.id)
-    : el.kind === "run_segment" && el.domain === "duct" && el.size.shape === "rect" && !el.flex
-      && Math.abs(el.start.z - el.end.z) < 1e-6 && model.elements[el.levelId]?.kind === "level";
+  const named = (name: string) => levelNames.get(name) ?? null;
+  const classParts = (el: Extract<BimElement, { kind: "component" }>) =>
+    classSolidsOf(el, { elements: model.elements, floorMm: placedFloor(model.elements, el, named).floorMm }, activeClassRegistry(), "check");
+  /** The parts a set was saved as: each names the set in one of its values. One pass for every set asked about. */
+  let bySet: Map<string, PartOf[]> | undefined;
+  const savedAs = (id: string): readonly PartOf[] => {
+    if (!bySet) {
+      const asked = new Set(ids);
+      bySet = new Map();
+      for (const part of elementsOfKind(model.elements, "part")) for (const v of Object.values(part.values ?? {})) if (typeof v === "string" && asked.has(v)) bySet.set(v, [...(bySet.get(v) ?? []), part]);
+    }
+    return bySet.get(id) ?? [];
+  };
+  // A wall with holes, or a body whose height was guessed from a missing level, keeps its bounds only.
+  /** An element's solids and how they stand in for its real outline (null: they are its outline), or null when only its bounds are known. */
+  const solidsOf = (el: BimElement): { readonly pieces: readonly Convex[]; readonly approximation: string | null; readonly savedParts?: readonly string[] } | null => {
+    const shape = elementShape(model.elements, el, named);
+    const plain = (approximation: string | null) => (shape && shape.layer === undefined ? { pieces: shape.pieces(), approximation } : null);
+    const onLevel = "levelId" in el && typeof el.levelId === "string" && model.elements[el.levelId]?.kind === "level";
+    switch (el.kind) {
+      case "component": {
+        const parts = classParts(el);
+        if (parts === null) return null;
+        if (parts.length === 0) {
+          const saved = savedAs(el.id).map((p) => ({ id: p.id, read: solidsOf(p) }));
+          const pieces = saved.flatMap((s) => s.read?.pieces ?? []);
+          if (!pieces.length || saved.some((s) => !s.read)) return null;
+          return { pieces, approximation: saved.find((s) => s.read?.approximation)?.read?.approximation ?? null, savedParts: saved.map((s) => s.id).sort() };
+        }
+        if (!parts.every((p) => p.shape.form === "prism" || p.shape.form === "prisms")) return null;
+        return plain(parts.every((p) => p.resolvedSection) ? null : "a member whose own section isn't stated is measured as the block round it");
+      }
+      case "wall": return !el.bodyProfile && el.height > 0 && !puncturedWalls.has(el.id) ? plain(null) : null;
+      case "run_segment": {
+        if (!onLevel) return null;
+        if (el.flex) return plain("a flexible run is measured along the curve it is drawn on, and it can hang differently in the field");
+        const trade = "tradeSizeMm" in el.size && tradeSizeEnvelope(el.size)?.basis !== "standard" ? "its outside size is taken from its trade size, not from a product" : null;
+        const round = roundRunSolid(model.elements, el);
+        return round ? { pieces: [round], approximation: trade } : plain(trade ?? (el.size.shape === "oval" ? "an oval is measured with twelve flat sides" : null));
+      }
+      case "run_fitting": return onLevel ? plain("a fitting is measured as its bend in flat-sided pieces, or as a straight leg from each port to its centre") : null;
+      case "part": {
+        if (!onLevel) return null;
+        const read = plain(null), type = model.elements[el.typeId];
+        const how = (read ? partApproximation(read.pieces) : undefined) ?? (type?.kind === "part_type" && type.definition.geometry.some((g) => g.kind === "cylinder") ? "twelve-sided pieces where it is round" : undefined);
+        return read && { ...read, approximation: how ? `its body is measured as ${how}` : null };
+      }
+      default: return null;
+    }
+  };
 
   return [...ids].sort().map((id) => {
     const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
@@ -80,18 +135,20 @@ function bodies(model: ModelState, ids: readonly string[], transform: ReturnType
     });
     if (!el || ("deleted" in el && el.deleted)) return unavailable("not_in_snapshot");
     try {
-      const shape = elementShape(model.elements, el, (name) => levelNames.get(name) ?? null);
-      if (!shape) return unavailable("no_supported_body");
-      if (shape.layer === undefined && exact(el)) {
-        const pieces = shape.pieces().map((piece) => ({
+      const known = solidsOf(el);
+      if (known?.pieces.length) {
+        const pieces = known.pieces.map((piece) => ({
           points: piece.points.map(transform.point), edges: piece.edges.map(transform.dir), normals: piece.normals.map(transform.dir),
         }));
         const points = pieces.flatMap((piece) => piece.points);
         if (points.length && points.every(finite)) {
           const bounds = aabbOfPoints(points);
-          return { coverage: { ...payload, precision: "native_solids", boundsMm: bounds }, bounds, pieces };
+          const how = known.approximation === null ? { precision: "native_solids" as const } : { precision: "approximate_solids" as const, approximation: known.approximation };
+          return { coverage: { ...payload, ...how, ...(known.savedParts ? { savedParts: known.savedParts } : {}), boundsMm: bounds }, bounds, pieces };
         }
       }
+      const shape = elementShape(model.elements, el, named);
+      if (!shape) return unavailable("no_supported_body");
       const bounds = corners(shape.box).map(transform.point);
       if (bounds.every(finite)) {
         const box = aabbOfPoints(bounds);
@@ -133,16 +190,18 @@ export function compareSharedSiteClashes(
   }
   const firstBodies = bodies(first, firstIds, identity), secondBodies = bodies(second, secondIds, transform);
   const candidates: Candidate[] = [];
-  let exactPairs = 0, boundedPairs = 0, unavailablePairs = 0;
+  let exactPairs = 0, approximatePairs = 0, boundedPairs = 0, unavailablePairs = 0;
   for (const u of firstBodies) for (const v of secondBodies) {
     if (!u.bounds || !v.bounds) { unavailablePairs++; continue; }
     const approx = !u.pieces.length || !v.pieces.length;
+    const stoodIn = !approx && (u.coverage.precision === "approximate_solids" || v.coverage.precision === "approximate_solids");
     if (approx) boundedPairs++;
+    else if (stoodIn) approximatePairs++;
     else exactPairs++;
     const boundsGapMm = aabbGap(u.bounds, v.bounds);
     if (boundsGapMm > searchMm) continue;
-    const ids: Pick<Candidate, "firstId" | "secondId" | "section"> = {
-      firstId: u.coverage.id, secondId: v.coverage.id,
+    const ids: Pick<Candidate, "firstId" | "secondId" | "approximate" | "section"> = {
+      firstId: u.coverage.id, secondId: v.coverage.id, ...(stoodIn ? { approximate: true as const } : {}),
       ...(sectionZMm === undefined ? {} : { section: sectionOf(u.bounds, v.bounds, sectionZMm) }),
     };
     if (approx) {
@@ -161,6 +220,6 @@ export function compareSharedSiteClashes(
     ...(sectionZMm === undefined ? {} : { sectionZMm }),
     first: { modelId: first.modelId, revision: first.revision, coverage: firstBodies.map((body) => body.coverage) },
     second: { modelId: second.modelId, revision: second.revision, coverage: secondBodies.map((body) => body.coverage) },
-    pairs: { exact: exactPairs, boundsOnly: boundedPairs, unavailable: unavailablePairs }, candidates,
+    pairs: { exact: exactPairs, approximate: approximatePairs, boundsOnly: boundedPairs, unavailable: unavailablePairs }, candidates,
   };
 }

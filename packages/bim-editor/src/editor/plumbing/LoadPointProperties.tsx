@@ -14,6 +14,7 @@ import {
   loadPointSystemKind,
   primaryQuantity,
   runEndOf,
+  serviceLabel,
   type CatalogTrade,
   type Command,
   type LoadPointElement,
@@ -62,7 +63,11 @@ export function LoadPointProperties({ model, point, canEdit, onCommand }: { read
   const type = connectionTypeOfLoadPoint(model.elements, point)
   const findings = loadPointFindingsFor(model.elements, point)
   const adds = primaryQuantity(kind)
-  const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(FIELDS[trade].map((k) => [k, point.values[k] === undefined ? '' : String(point.values[k])])))
+  const defaults = FIELDS[trade]
+  const fields = adds && !defaults.includes(adds) ? [adds, ...defaults] : defaults
+  const service = kind ? serviceLabel(kind) : 'this system'
+
+  const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((k) => [k, point.values[k] === undefined ? '' : String(point.values[k])])))
   const [mark, setMark] = useState(point.mark ?? '')
   const [fixture, setFixture] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -82,7 +87,7 @@ export function LoadPointProperties({ model, point, canEdit, onCommand }: { read
     e.preventDefault()
     const values: Record<string, number> = {}
     const reset: QuantityKey[] = []
-    for (const k of FIELDS[trade]) {
+    for (const k of fields) {
       const raw = (draft[k] ?? '').trim()
       if (raw === '') {
         if (point.values[k] !== undefined) reset.push(k)
@@ -104,7 +109,7 @@ export function LoadPointProperties({ model, point, canEdit, onCommand }: { read
         </Alert>
       ))}
       <FieldDescription className="text-xs" data-testid="load-point-adds">
-        {adds ? `Adds ${formatQuantity(adds, loadPointLoad(model.elements, point))} to this pipe` : 'Adds nothing this pipe sizes on (vent)'}
+        {adds ? `Adds ${formatQuantity(adds, loadPointLoad(model.elements, point))} to ${service}` : `${service} isn't sized on a load`}
         {point.schematic ? ' · a lump to break out later' : ''}
       </FieldDescription>
       <Field>
@@ -125,7 +130,7 @@ export function LoadPointProperties({ model, point, canEdit, onCommand }: { read
       </Field>
       <form onSubmit={saveValues} className="flex flex-col gap-2" data-testid="load-point-values">
         <FieldGroup className="grid grid-cols-2 gap-2">
-          {FIELDS[trade].map((k) => (
+          {fields.map((k) => (
             <Field key={k}>
               <FieldLabel htmlFor={`lp-${k}-${point.id}`} className="text-xs">
                 {QUANTITIES[k].label} ({QUANTITIES[k].unit})
@@ -195,7 +200,7 @@ export function LoadPointProperties({ model, point, canEdit, onCommand }: { read
           {error}
         </FieldDescription>
       )}
-      <ConfirmAction title="Delete this load point?" description="The pipe stops carrying its loads. An attached fixture stays, with its connection type. Undo brings it back." confirmLabel="Delete" destructive onConfirm={() => send({ type: 'delete_load_points', loadPointIds: [point.id] })}>
+      <ConfirmAction title="Delete this load point?" description="The run stops carrying its loads. An attached fixture stays, with its connection type. Undo brings it back." confirmLabel="Delete" destructive onConfirm={() => send({ type: 'delete_load_points', loadPointIds: [point.id] })}>
         <Button variant="outline" size="sm" disabled={!canEdit} title={blocked ?? undefined}>
           <Trash2 data-icon="inline-start" />
           Delete load point

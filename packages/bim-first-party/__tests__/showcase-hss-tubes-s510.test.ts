@@ -4,10 +4,10 @@
  * Showcase S-510: square and rectangular steel tubes drawn hollow. The tube beam is a ring beside a solid bar, the
  * tube columns are cut in plan as rings (one turned 30 degrees), and each measures by its net area.
  */
-import { beamSectionMesh, buildSheetSceneFor, columnSectionHolePlan, columnSectionPlan, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, uprightSectionMesh, type ModelState } from "@permitzip/bim-kernel";
+import { beamSectionMesh, buildSheetSceneFor, columnSectionHolePlan, columnSectionPlan, evaluateScheduleV2, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, tagLeaderTarget, uprightSectionMesh, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
-import { HSS_TUBES_SCHEDULE_VIEW, HSS_TUBES_SHEET, HSS_TUBE_IDS, HSS_TUBE_TAKEOFF } from "../src/seed/showcase-hss-tubes";
+import { HSS_TUBES_SCHEDULE_VIEW, HSS_TUBES_SECTION_VIEW, HSS_TUBES_SHEET, HSS_TUBE_IDS, HSS_TUBE_TAGS, HSS_TUBE_TAKEOFF } from "../src/seed/showcase-hss-tubes";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -71,6 +71,24 @@ it("lists the four members in the takeoff and prints it on S-510", () => {
   expect(evaluateScheduleV2(rows, HSS_TUBE_TAKEOFF).elementIds.flat().sort()).toEqual(Object.values(ids).sort());
   const page = sceneToSvg(buildSheetSceneFor(model, HSS_TUBES_SHEET, { projectName: "Showcase" }));
   for (const text of ["HSS TUBE TAKEOFF", "HT-B1", "HT-B2", "HT-C1", "HT-C2", "GRAND TOTAL"]) expect(page).toContain(text);
+});
+
+it("ends each section tag's leader on its beam's cut, in the steel and not in the tube's hollow", () => {
+  const view = model.elements[HSS_TUBES_SECTION_VIEW];
+  if (view?.kind !== "view") throw new Error("no section");
+  // Seen from the west, the drawing runs from the north end of the cut.
+  for (const [tagId, middle] of [[HSS_TUBE_TAGS.tubeBeam, 8 * FT], [HSS_TUBE_TAGS.bar, 2 * FT]] as const) {
+    const item = model.elements[tagId];
+    if (item?.kind !== "drawing_item" || !item.tag) throw new Error("no tag");
+    const at = tagLeaderTarget(model, view, item.tag, item.points[0]);
+    if (!at) throw new Error("no leader");
+    const across = Math.abs(at.x - middle);
+    const down = 10 * FT - at.y;
+    expect(across).toBeLessThan(2 * IN);
+    expect(down).toBeGreaterThan(0);
+    expect(down).toBeLessThan(8 * IN);
+    if (tagId === HSS_TUBE_TAGS.tubeBeam) expect(across < 1.75 * IN && down > 0.25 * IN && down < 7.75 * IN).toBe(false);
+  }
 });
 
 it("keeps S-510's labels clear", () => {

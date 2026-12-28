@@ -47,5 +47,7 @@ export const partGripSchema = z.looseObject({
   free: direction.optional(),
   /** How thick what the fingers close round is, millimetres. */
   thicknessMm: dimSchema.optional(),
+  /** For a bar that isn't round: its measure from the face `out` looks from to its back. `thicknessMm` is then how wide that face is. */
+  depthMm: dimSchema.optional(),
 });
 export type PartGrip = z.infer<typeof partGripSchema>;

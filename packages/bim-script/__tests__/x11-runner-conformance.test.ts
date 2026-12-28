@@ -17,7 +17,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONFORMANCE_PROBES, runRunnerConformance, type ConformanceTargets, type RunnerLimits, type ScriptRunResult } from "../src";
-import { ProcessRunner } from "./support/process-runner";
+import { childHeapArgs, ProcessRunner } from "./support/process-runner";
 
 const ROOT = resolve(__dirname, "../../..");
 const RAISED_HEAP = "--max-old-space-size=8192";
@@ -63,6 +63,14 @@ describe("x11-runner-conformance", () => {
     expect(results.filter((r) => !r.ok)).toEqual([]);
     expect(results.map((r) => r.check)).toEqual(["limits", "fresh_process", "deterministic", "no_network", "no_files", "no_child_processes", "output_cap", "memory_cap", "time_cap"]);
   }, 60_000);
+
+  it("the child's heap limit stays within the runner's allowance on a Node with a larger semi-space", () => {
+    // Newer Node can default to a 32 MB semi-space (Node 26 did where this was found); putting one first stands in for it on any Node.
+    // On the old flags (old space only) a 64 MB child reported 160 MB here and every run was refused.
+    const out = execFileSync(process.execPath, ["--max-semi-space-size=32", ...childHeapArgs(LIMITS), "-e", 'process.stdout.write(String(require("node:v8").getHeapStatistics().heap_size_limit / 1048576))'], { encoding: "utf8", env: {} });
+    expect(Number(out)).toBeGreaterThanOrEqual(LIMITS.memoryMb);
+    expect(Number(out)).toBeLessThanOrEqual(LIMITS.memoryMb + 64);
+  });
 
   it("the memory cap holds when the host runs with a raised heap", () => {
     const out = execFileSync(process.execPath, [RAISED_HEAP, "--import", "tsx", "packages/bim-script/__tests__/support/raised-heap-host.ts"], {

@@ -162,6 +162,9 @@ describe("agent ergonomics on a large model (#1117)", () => {
         const preview = await call(env.client, "bim_run_script", { model_id: env.modelId, script: { reads: { levels: true, kinds: KINDS }, source: editRpz } });
         expect(preview.body.status).toBe("previewed");
 
+        // A missing client layout stays explicit without repeating the empty model summary.
+        expect(preview.body.client_review).toEqual({ coverage: "no_layout_record" });
+
         // Counts and every id, the first ten not-superseded by title, no notes; and how to read the detail.
         expect(preview.body.decision_impacts).toBeUndefined();
         expect(preview.body.governance_notices).toBeUndefined();

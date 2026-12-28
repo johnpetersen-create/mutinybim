@@ -66,14 +66,12 @@ export function showcaseSunkenBasin(): readonly Command[] {
   const o = WALL_IN / 2 / 12;
   const lining = (prefix: string, r: Box, bottomFt: number, topFt: number): Command[] => {
     const c = [[r.x0 - o, r.y0 - o], [r.x1 + o, r.y0 - o], [r.x1 + o, r.y1 + o], [r.x0 - o, r.y1 + o]] as const;
-    return (["s", "e", "n", "w"] as const).map((side, i) => {
+    return ([["s", 0, 1], ["e", 1, 2], ["n", 2, 3], ["w", 3, 0]] as const).map(([side, from, to]) => {
       const elementId = `${prefix}-wall-${side}`;
       ids.push(elementId);
-      const a = c[i]!;
-      const b = c[(i + 1) % 4]!;
       return {
         type: "create_element", elementId, kind: "wall", levelId: "L1",
-        placement: { kind: "line", start: at(a[0], a[1]), end: at(b[0], b[1]) },
+        placement: { kind: "line", start: at(...c[from]), end: at(...c[to]) },
         baseOffsetMm: -Math.round(bottomFt * FT),
         size: { heightMm: Math.round((bottomFt - topFt) * FT), thicknessMm: Math.round(WALL_IN * IN) },
         values: { "material.id": "architecture.concrete_slab" },

@@ -13,7 +13,7 @@
  *   BIM_BRANCH_DRILL_DB_URL=postgresql://postgres:postgres@127.0.0.1:<throwaway>/postgres \
  *   node --import tsx services/bim-authority/drills/branches-pin.ts
  */
-import { asRevision, type BimElement, type Changeset } from "@permitzip/bim-kernel";
+import { asRevision, DEFAULT_SETTINGS, type BimElement, type Changeset } from "@permitzip/bim-kernel";
 import { connect, loadHeadTimed, toJson } from "../src/pg-store";
 import { PgBranchRegistry, loadBranchHead, type BaseSource } from "../src/pg-branches";
 
@@ -30,26 +30,29 @@ function element(n: number, version: number): BimElement {
   return { id: `el-${String(n).padStart(6, "0")}`, kind: "tag", version, authoredRev: {}, text: `v${version}`, hostId: null, position: { x: n, y: 0 }, offset: { x: 0, y: 0 } } as unknown as BimElement;
 }
 
-function changeset(revision: number, n: number): Changeset {
+function changeset(revision: number, n: number, previous: BimElement): Changeset {
   return {
     revision: asRevision(revision),
     baseRevision: revision - 1,
     idempotencyKey: `drill-${revision}`,
     actor: { id: "drill", name: "Drill", kind: "human" },
-    command: { type: "set_tag_text", tagId: `el-${n}`, text: `v${revision}` },
+    command: { type: "set_tag_text", tagId: previous.id, text: `v${revision + 1}` },
     elements: [element(n, revision + 1)],
     readSet: {},
     authored: [],
     intents: [],
     rebased: false,
     committedAt: new Date(0).toISOString(),
-    before: { [element(n, 0).id]: element(n, revision) },
+    before: { [previous.id]: previous },
   };
 }
 
 async function commitMain(revision: number): Promise<void> {
   const n = revision % 5;
-  const cs = changeset(revision, n);
+  // Each tag is edited once every five revisions. Its previous state is not the previous global revision.
+  const [prior] = await sql<{ body: BimElement }[]>`select body from bim.elements where model_id = ${MODEL} and element_id = ${element(n, 1).id}`;
+  if (!prior) throw new Error("Missing tag before edit");
+  const cs = changeset(revision, n, prior.body);
   await sql`insert into bim.changesets (model_id, revision, idempotency_key, actor_id, actor_kind, body, committed_at)
             values (${MODEL}, ${revision}, ${cs.idempotencyKey}, 'drill', 'human', ${sql.json(toJson(cs))}, now() - interval '400 days')`;
   await sql`update bim.elements set body = ${sql.json(toJson(cs.elements[0]))}, version = ${revision + 1} where model_id = ${MODEL} and element_id = ${cs.elements[0]?.id ?? ""}`;
@@ -60,7 +63,7 @@ async function main(): Promise<void> {
   await sql`delete from bim.models where id = ${MODEL} or base_model_id = ${MODEL}`;
   const [project] = await sql<{ id: string }[]>`insert into public.projects (id, project_number, name) values (gen_random_uuid(), '9898', 'Branch drill') on conflict do nothing returning id`;
   const projectId = project?.id ?? (await sql<{ id: string }[]>`select id from public.projects where project_number = '9898'`)[0]?.id;
-  await sql`insert into bim.models (id, project_id, revision, lease_generation, settings) values (${MODEL}, ${projectId ?? null}, 0, 0, '{}'::jsonb)`;
+  await sql`insert into bim.models (id, project_id, revision, lease_generation, settings) values (${MODEL}, ${projectId ?? null}, 0, 0, ${sql.json(toJson(DEFAULT_SETTINGS))})`;
   await sql`insert into bim.elements (model_id, element_id, kind, version, body)
             select ${MODEL}, e->>'id', 'tag', 1, e from jsonb_array_elements(${sql.json(toJson(Array.from({ length: ELEMENTS }, (_, i) => element(i, 1))))}::jsonb) e`;
   for (let r = 1; r <= 2; r++) await commitMain(r);
@@ -94,6 +97,18 @@ async function main(): Promise<void> {
     if (JSON.stringify(opened.model.elements[id]) !== JSON.stringify(atTwo.elements[id])) throw new Error(`branch element ${id} is not revision 2's`);
   }
   if (opened.model.revision !== 2) throw new Error(`branch opened at ${opened.model.revision}`);
+  // A merge has landed on another branch. Only the reviewed fork, head and live lease can release this pin.
+  const [lease] = await sql<{ acquired: boolean; generation: string; expires_at: Date }[]>`
+    select acquired, generation::text as generation, expires_at from bim.acquire_model_lease(${branch.modelId}, 'pin-drill', 'local', 60000)`;
+  if (!lease?.acquired) throw new Error("did not acquire branch lease");
+  const term = { owner: "pin-drill", generation: Number(lease.generation), expiresAt: lease.expires_at };
+  const hasPin = async () => (await sql`select 1 from bim.history_pins where model_id = ${MODEL} and pinned_by = ${"branch:" + branch.modelId}`).length === 1;
+  if (await registry.closeSource({ ...branch, baseRevision: 1 }, 2, term)) throw new Error("closed a rebased source");
+  if (await registry.closeSource(branch, 1, term)) throw new Error("closed a source with a later edit");
+  if (await registry.closeSource(branch, 2, { ...term, generation: term.generation - 1 })) throw new Error("closed with a stale lease");
+  if (!(await hasPin()) || (await registry.get(branch.modelId))?.state !== "open") throw new Error("failed close changed the source or released its pin");
+  if ((await registry.closeSource(branch, 2, term))?.state !== "closed" || await hasPin()) throw new Error("matching close did not close and unpin");
+
   console.log(JSON.stringify({ drill: "b8-fork-is-a-pin", ok: true, elements: ELEMENTS, forkMs, openMs, purged: Number(purged?.deleted ?? 0), oldestKept: Number(kept?.min) }));
   await sql`delete from bim.models where id = ${branch.modelId} or id = ${MODEL}`;
   await sql.end();

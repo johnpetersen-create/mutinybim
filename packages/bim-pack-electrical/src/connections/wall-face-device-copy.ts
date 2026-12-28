@@ -83,7 +83,7 @@ export function planWallFaceDeviceCopy(model: ModelState, input: WallFaceDeviceC
   const panel = own(circuit.panelId);
   if (source?.kind !== "part" || link?.kind !== "service_link" || link.trade !== "electrical" || link.role !== "branch" ||
     link.adapter || link.design || link.provenance || link.realizedBy?.length || link.electrical?.lengthFt !== undefined ||
-    link.source.positions.length !== 1 || !link.members[0] ||
+    link.source.positions.length !== 1 || link.source.positions[0] === undefined || !link.members[0] ||
     panel?.kind !== "part" || panel.planned || scoped(panel) || panel.id !== link.source.elementId ||
     own(panel.typeId)?.kind !== "part_type" || !panel.feeds?.includes(link.id)) {
     return fail("invalid_value", "Select the exact single-member electrical branch and its existing panel. Routed, linked or incomplete circuits cannot be copied.", [asElementId(selection.sourcePartId)]);
@@ -110,7 +110,7 @@ export function planWallFaceDeviceCopy(model: ModelState, input: WallFaceDeviceC
   }
   const basis: WallFaceDeviceCopyBasis = Object.freeze({
     ...part.basis,
-    circuit: Object.freeze({ ...circuit, panelTypeId: panel.typeId, sourcePosition: link.source.positions[0]!, connector, port: link.source.port, startsUndescribed: true as const }),
+    circuit: Object.freeze({ ...circuit, panelTypeId: panel.typeId, sourcePosition: link.source.positions[0], connector, port: link.source.port, startsUndescribed: true as const }),
   });
   return { ok: true, basis, part, branch, reviewDigest: contentDigestOfSync(utf8Bytes(canonicalJson({ part: part.reviewDigest, circuit: basis.circuit, branch })), algorithm) };
 }

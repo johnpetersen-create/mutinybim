@@ -1,3 +1,4 @@
+import { canonicalJson } from "../canonical";
 import { isReadonlyArray } from "../is-readonly-array";
 import { z } from "zod";
 import type { SignatureEnvelope } from "../authorship/types";
@@ -6,11 +7,12 @@ import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { isCommercialWord } from "../questions/outcomes";
 import type { QuestionDocumentRef } from "../questions/types";
-import { elementsOfKind } from "../store";
+import { elementsOfKind, recordsOfKinds } from "../store";
 import type { BimElement, ElementId, ModelElementBase, ModelState } from "../types";
 import type { Reliance } from "../validity";
 import { CONTENT_DIGEST_RE, documentEvidenceOf, documentEvidenceSchema, type DocumentEvidenceAnchor } from "./document-evidence";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { isRecord, rebuilt, storedField, storedFields, type StoredFields } from "../stored-record";
 
 /**
  * Unified Record Bedrock (cross-trade, multi-firm, lineage-safe):
@@ -179,6 +181,13 @@ export const partyPrivateNoteSchema = z
   })
   .strict();
 
+/**
+ * The party for a note that belongs to everyone working on the project, not to
+ * one named firm. A stored `privateNote`, from before notes named a party, is
+ * this party's note.
+ */
+export const PROJECT_TEAM_PARTY = "internal";
+
 /** Shared note/link/evidence mixin supported across all coordination, governance, schedule, and deliverable records. */
 export interface RecordBedrockFields {
   /** Anonymized / project-visible rationale safe for permit sets, external snapshots, and shared branches. */
@@ -221,12 +230,21 @@ export function recordPayloadKeyOf(kind: string): string | null {
   }
 }
 
-function payloadOf(el: BimElement): RawRecord | null {
+function payloadOf(el: BimElement): StoredFields | null {
   const key = recordPayloadKeyOf(el.kind);
   if (key === null) return null;
-  if (key === "") return el as unknown as RawRecord;
-  const body = (el as unknown as RawRecord)[key];
-  return body && typeof body === "object" && !Array.isArray(body) ? (body as RawRecord) : null;
+  if (key === "") return storedFields(el);
+  const body = storedField(el, key);
+  return isRecord(body) ? body : null;
+}
+
+/** Compare the stored fields, including legacy notes and party attribution, without projecting the rest of either record. */
+export function privateRecordNotesDiffer(before: BimElement | undefined, after: BimElement | undefined): boolean {
+  const prior = before && payloadOf(before);
+  const next = after && payloadOf(after);
+  if (prior?.privateNote !== next?.privateNote) return true;
+  const a = prior?.privateNotes, b = next?.privateNotes;
+  return a !== b && canonicalJson(a ?? []) !== canonicalJson(b ?? []);
 }
 
 /** Reads `publicNote` uniformly from any supported record element. */
@@ -258,10 +276,19 @@ export function privateNotesFor(
   }
   if (typeof body.privateNote === "string" && body.privateNote.trim().length > 0 && (party === "*" || options?.includeLegacyUnowned)) {
     if (!out.some((n) => n.text === body.privateNote)) {
-      out.push({ partyId: party === "*" ? "internal" : party, text: body.privateNote.trim() });
+      out.push({ partyId: party === "*" ? PROJECT_TEAM_PARTY : party, text: body.privateNote.trim() });
     }
   }
   return out;
+}
+
+/** Every party with a private note stored in the model, the project team first, then by id. */
+export function privateNotePartiesOf(elements: Readonly<Record<string, BimElement>>): readonly string[] {
+  const parties = new Set<string>();
+  for (const el of recordsOfKinds(elements, KNOWN_RECORD_KINDS)) {
+    for (const note of privateNotesFor(payloadOf(el), "*")) parties.add(note.partyId);
+  }
+  return [...parties].sort((a, b) => Number(b === PROJECT_TEAM_PARTY) - Number(a === PROJECT_TEAM_PARTY) || a.localeCompare(b));
 }
 
 /**
@@ -292,8 +319,8 @@ export function filterPrivateNotesFor<T extends BimElement>(el: T, readerPartyId
   if (filteredScoped.length > 0) nextBody.privateNotes = filteredScoped;
   else delete nextBody.privateNotes;
 
-  if (key === "") return nextBody as unknown as T;
-  return { ...(el as unknown as RawRecord), [key]: nextBody } as unknown as T;
+  if (key === "") return rebuilt(el, nextBody);
+  return { ...el, [key]: nextBody };
 }
 
 /** Reads explicit `RecordLink[]` uniformly from any supported record element. */
@@ -341,8 +368,7 @@ export function evidenceOfRecord(el: BimElement): readonly DocumentEvidenceAncho
 /** Reads drawing/sheet references (`QuestionDocumentRef`) when present on a record. */
 export function drawingRefsOfRecord(el: BimElement): readonly QuestionDocumentRef[] {
   if (el.kind === "question") {
-    const anchor = (el as unknown as { readonly anchor?: { readonly documentRefs?: readonly QuestionDocumentRef[] } }).anchor;
-    return anchor?.documentRefs ?? [];
+    return el.anchor?.documentRefs ?? [];
   }
   const body = payloadOf(el);
   if (!body || !Array.isArray(body.drawingRefs)) return [];
@@ -414,7 +440,7 @@ export const issuedArtifactBodySchema = z
   .strict();
 
 export function isIssuedArtifactRecord(el: BimElement): el is IssuedArtifactElement {
-  return el.kind === ISSUED_ARTIFACT_KIND && typeof (el as unknown as RawRecord).artifact === "object" && (el as unknown as RawRecord).artifact !== null;
+  return el.kind === ISSUED_ARTIFACT_KIND && typeof el.artifact === "object" && el.artifact !== null;
 }
 
 export function issuedArtifactsIn(model: ModelState): readonly IssuedArtifactElement[] {

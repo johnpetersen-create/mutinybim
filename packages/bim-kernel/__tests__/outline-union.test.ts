@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { containsPoint, unionPolygons } from "../src/placement/outline-union";
+import { containsPoint, isBentOutlineCorners, unionPolygons } from "../src/placement/outline-union";
 import { signedPolygonArea, subtractPlanPrisms, type PlanPoint } from "../src/placement/area-pieces";
 
 const polygonArea = (p: readonly PlanPoint[]) => Math.abs(signedPolygonArea(p));
@@ -49,4 +49,16 @@ it("splits the extrusion only inside the vertical overlap with a rotated cutter"
   const slabs = subtractPlanPrisms(host, [cut, cut, { ...cut, fromMm: 1000, toMm: 5000 }]);
   const volume = slabs.reduce((v, sl) => v + polygonArea(sl.outline) * (sl.toMm - sl.fromMm), 0);
   expect(volume).toBe(600_000_000);
+});
+
+describe("isBentOutlineCorners", () => {
+  const ring = (third: readonly unknown[]): unknown => [[0, 0, ...third], [1000, 0], [1000, 1000]];
+  it.each([["no bulge", []], ["a quarter circle", [0.4142]], ["a half circle either way", [-1]]])("takes %s", (_, third) => { expect(isBentOutlineCorners(ring(third))).toBe(true); });
+  it.each([["more than a half circle", [1.01]], ["NaN", [NaN]], ["text", ["0.5"]], ["null", [null]], ["a fourth number", [0, 0]]])("refuses %s", (_, third) => { expect(isBentOutlineCorners(ring(third))).toBe(false); });
+  it("refuses a missing corner, too few and too many", () => {
+    const sparse: unknown[] = [[0, 0], [1000, 0], [1000, 1000]]; sparse.length = 4;
+    expect(isBentOutlineCorners(sparse)).toBe(false);
+    expect(isBentOutlineCorners([[0, 0], [1, 1]])).toBe(false);
+    expect(isBentOutlineCorners(Array.from({ length: 201 }, (_, i) => [i, i * i]))).toBe(false);
+  });
 });

@@ -7,9 +7,11 @@ import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, elementValues, isReadonlyArray, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
-import { hostDecidedApproval } from "./approvals";
+import { APPROVAL_ANSWER_MS, hostDecidedApproval } from "./approvals";
 import { starterModel } from "./cli";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, type LocalHostOptions } from "./local";
+import type { ScriptToolHost } from "./host";
+import { bringsHere, localFigures } from "./local/figures";
 import { LOCAL_PROJECT_ID, LOCAL_SCHEMAS } from "./schemas";
 import { createBimToolServer } from "./server";
 
@@ -63,7 +65,7 @@ const exportedFiles = z.array(z.object({
 
 export class ExampleRunError extends Error {
   constructor(stage: string, body: unknown) {
-    super(`${stage}: ${typeof body === "string" ? body : JSON.stringify(body).slice(0, 1500)}`);
+    super(`${stage}: ${typeof body === "string" ? body : (JSON.stringify(body) ?? "No details returned.").slice(0, 1500)}`);
     this.name = "ExampleRunError";
   }
 }
@@ -99,9 +101,18 @@ export async function callCore(client: Client, name: string, args: Body, timeout
   return body.safeParse(parsed).data ?? unreadable();
 }
 
-/** A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget. */
+/**
+ * A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget.
+ * That budget is for the work. When the person is asked over this connection, their time to answer comes on
+ * top of it: leaving first would close the question, or miss the save after a yes near the end. An approval
+ * on a page (`approval_url`) stays open without us, so it adds nothing.
+ */
 async function applyAndWait(client: Client, args: Body): Promise<Body> {
-  const deadline = performance.now() + CORE_TIMEOUT_MS;
+  const started = performance.now();
+  const workDeadline = started + CORE_TIMEOUT_MS;
+  let deadline = workDeadline;
+  let askingSince: number | undefined;
+  let waitedMs = 0;
   let id: string | undefined;
   const unconfirmed = (): Body => ({
     status: "pending", ...(id ? { apply_id: id } : {}),
@@ -116,7 +127,8 @@ async function applyAndWait(client: Client, args: Body): Promise<Body> {
     try {
       result = await callCore(client, "bim_apply_output", args, remaining);
     } catch (error) {
-      if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) return unconfirmed();
+      // The answer was late or its connection closed. Either way the save may have landed.
+      if (error instanceof McpError && (error.code === ErrorCode.RequestTimeout || error.code === ErrorCode.ConnectionClosed)) return unconfirmed();
       throw error;
     }
     if (result.status !== "pending" && result.status !== "saved") return result;
@@ -126,6 +138,17 @@ async function applyAndWait(client: Client, args: Body): Promise<Body> {
     if (result.status === "saved") return result;
     if (typeof result.apply_id !== "string" || !result.apply_id.trim()) return unconfirmed();
     id = result.apply_id;
+    // Keep polling during the question. Once it closes, credit only the observed
+    // wait, sharing one allowance across all approval intervals for this receipt.
+    const now = performance.now();
+    if (result.waiting_for === "approval" && result.approval_url === undefined) {
+      askingSince ??= now;
+      deadline = workDeadline + APPROVAL_ANSWER_MS;
+    } else if (askingSince !== undefined) {
+      waitedMs = Math.min(APPROVAL_ANSWER_MS, waitedMs + (now - askingSince));
+      askingSince = undefined;
+      deadline = workDeadline + waitedMs;
+    }
   }
 }
 
@@ -160,7 +183,12 @@ export async function runExample(source: string, options: { readonly repoRoot: s
     partSaveAs: { key: "local.example", name: "Local example", version: "1.0.0" },
   });
   const reported = run.preview?.status === "reported";
-  if (!run.ok && !reported) throw new ExampleRunError(run.stage, run.stage === "bim_check_output" ? run.checked.findings : run.stage === "bim_run_script" ? run.preview : run.applied);
+  if (!run.ok && !reported) {
+    // An unavailable model can refuse the check before it has any findings.
+    const { findings, message } = run.checked;
+    const checkError = Array.isArray(findings) && findings.length > 0 ? findings : message;
+    throw new ExampleRunError(run.stage, run.stage === "bim_check_output" ? checkError : run.stage === "bim_run_script" ? run.preview : run.applied);
+  }
   const model = run.model;
   const kinds: Record<string, number> = {};
   for (const el of elementValues(model.elements)) kinds[el.kind] = (kinds[el.kind] ?? 0) + 1;
@@ -217,7 +245,7 @@ interface ScriptOptions {
 export async function runConnectedScript(client: Client, model: { model_id: string; project_id?: string }, source: string, options: ScriptOptions): Promise<Omit<CoreToolRun, "model">> {
   const input = { ...model, script: { source } };
   const checked = await callCore(client, "bim_check_output", input);
-  if (checked.status === "refused" || (Array.isArray(checked.findings) && checked.findings.length)) {
+  if ((checked.status !== undefined && checked.status !== "ok") || !Array.isArray(checked.findings) || checked.findings.length > 0) {
     return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null };
   }
   const preview = await callCore(client, "bim_run_script", { ...input, values: options.values, ...(options.clashes !== undefined ? { clashes: options.clashes } : {}) });
@@ -259,19 +287,20 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
 export async function runScriptThroughCoreTools(
   start: ModelState,
   source: string,
-  options: ScriptOptions & { readonly repoRoot: string },
+  options: ScriptOptions & { readonly repoRoot: string } & Pick<ScriptToolHost, "landedCheckLimits">,
 ): Promise<CoreToolRun> {
   const modelId = start.modelId;
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
   installFirstPartyAddOns();
-  const models = startInMemoryModelServer();
+  const figures = await localFigures();
+  const models = startInMemoryModelServer({ bringFiles: bringsHere(figures) });
   const client = new Client({ name: "mutinybim-example", version: "1.0.0" });
   let host: ReturnType<typeof createLocalHost> | null = null;
   try {
     await models.seed(start);
-    host = createLocalHost({ server: models, repoRoot: options.repoRoot, ...(options.runner ? { runner: options.runner } : {}) });
+    host = createLocalHost({ server: models, repoRoot: options.repoRoot, figures, ...(options.runner ? { runner: options.runner } : {}) });
     // The local command—not an agent request—chooses whether to send apply.
-    const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}), ...(options.landedCheckLimits ? { landedCheckLimits: options.landedCheckLimits } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
     const run = await runConnectedScript(client, { model_id: modelId, project_id: LOCAL_PROJECT_ID }, source, options);

@@ -24,16 +24,21 @@ import { positionValuesMatch, type PartPosition } from "./clearance";
 export const PARTS_INTERACTIONS_FEATURE = "parts:interactions_1";
 /** A peer that advertises this also reads a value turned up and down, a wait, a clear distance and a named mover. */
 export const PARTS_INTERACTIONS_2_FEATURE = "parts:interactions_2";
+/** A peer that advertises this also works the other interactions of a part that one of them `moves`. */
+export const PARTS_INTERACTIONS_3_FEATURE = "parts:interactions_3";
 
 /**
  * What sets an interaction off. `use`: a person faces it within reach and
  * presses the use key. `stand`: a person's feet come down on it. `signal`:
- * another part's interaction with the same signal value. `climb`: a person
- * walking into it climbs it. `carry`: a person carries the part, and its
- * `grip` says how a hand holds it; two of them are for two hands. Open: a
- * reader keeps a trigger it doesn't know and never fires it.
+ * another part's interaction with the same signal value, or one of its own
+ * part's that `moves` it. `climb`: a person walking into it climbs it. `carry`: a person carries the part, and its
+ * `grip` says how a hand holds it; two of them are for two hands. `run`: it
+ * goes round its states, over and over, while the element runs. `follow`: it
+ * stands in its last state while the element runs and in its first while it
+ * doesn't. The model's links say what runs (effects/graph.ts). Open: a reader
+ * keeps a trigger it doesn't know and never fires it.
  */
-export const INTERACTION_TRIGGERS = ["use", "stand", "signal", "climb", "carry"] as const;
+export const INTERACTION_TRIGGERS = ["use", "stand", "signal", "climb", "carry", "run", "follow"] as const;
 export const CARRY_TRIGGER = "carry";
 export type InteractionTrigger = (typeof INTERACTION_TRIGGERS)[number] | (string & {});
 
@@ -94,8 +99,24 @@ export const partInteractionSchema = z.looseObject({
    * state (a button and the gate it opens). An empty value links nothing.
    */
   signal: z.string().regex(PARAM_NAME).optional(),
+  /**
+   * Other interactions of this same part that using this one moves, by id: a
+   * lever and the leaf it opens. They answer as they would a signal, but it
+   * stays inside the part, so a second one of the type is left alone.
+   */
+  moves: z.array(z.string().min(1).max(40)).min(1).max(MAX_INTERACTIONS).optional(),
   /** Where a hand takes hold of it. Absent: worked out from the shape of the body that moves, or of what is in reach on a `climb`. */
   grip: partGripSchema.optional(),
+  /** It moves only while the element has what it works from (a door with a motor). Absent: it moves by hand. */
+  needsSupply: z.boolean().optional(),
+  /**
+   * What this turns on and off in the model's own links. `position` is the
+   * numbered position it works, on something that has several; absent, the one
+   * it has. `off` names the state that is off, and every other state is on.
+   * Without `off`, where it starts is how the model has it (a source is on,
+   * a call for something to run is off) and anywhere else is the other way.
+   */
+  turns: z.looseObject({ position: z.number().int().min(0).max(10_000).optional(), off: name.optional() }).optional(),
   /** What moves its drawing, by id (`<pack>.<name>`). Absent: the part's own bodies and joints. A viewer without that mover leaves it still. */
   mover: z.string().refine(isRegistryIdShape, "a mover such as an add-on's <pack>.<name>").optional(),
   /** What that mover needs to know, in its own words. The mover checks it. */
@@ -114,6 +135,9 @@ interface InteractiveDefinition {
 export function interactionNeedsFeature2(i: PartInteraction): boolean {
   return i.level !== undefined || i.delaySeconds !== undefined || i.clearMm !== undefined || i.mover !== undefined || i.how !== undefined;
 }
+
+/** Whether a peer without `parts:interactions_3` would leave what this one moves still. */
+export const interactionNeedsFeature3 = (i: PartInteraction): boolean => i.moves !== undefined;
 
 const NONE: readonly PartInteraction[] = Object.freeze([]);
 const resolved = new WeakMap<InteractiveDefinition, readonly PartInteraction[]>();

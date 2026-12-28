@@ -1,9 +1,9 @@
+import { hiddenById } from "../categories/element";
 import { categoryLook } from "../categories/resolve";
 import { activeCategoryRegistry, draftingCategoryId, type CategoryRegistry } from "../categories/registry";
 import { annotationWindow, inAnnotationWindow, type AnnotationWindow } from "../drawing/annotation-window";
-import { elementInCrop } from "../drawing/element-in-crop";
-import { coveredInSection } from "../drawing/section-covered";
-import { visibleViewLevelElements } from "../drawing/view-visibility";
+import { elementsDrawnInView } from "../drawing/element-in-crop";
+import { coveredInSection, tagHostInside } from "../drawing/section-covered";
 import { resolveViewElement, type DrawingItem } from "../documents";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -11,7 +11,7 @@ import { documentIndex, viewContentItems } from "../commands/views";
 import { effectiveCrop } from "../crop";
 import { readonlyElementValues, isLiveElement, recordsOfKinds } from "../store";
 import { asRevision, DEFAULT_SETTINGS, type BimElement, type ElementId, type ModelState, type Sheet, type ViewElement } from "../types";
-import { tagPrintsField, type TagSpec } from "./annotations";
+import { tagHasLeader, tagLeaderTarget, tagPrintsField, type TagSpec } from "./annotations";
 import { categoryOf } from "./detailing";
 import type { RenderedBlock } from "../blocks/types";
 import type { KeynoteBadgeShape, SheetTableGraphics } from "../drawing/table-graphics";
@@ -48,6 +48,8 @@ export interface KeynotesTableSpec {
   /** The sheet whose placed views the list reads. */
   readonly sheetId: ElementId;
   readonly table: KeynoteTableSnapshot;
+  /** Default to all visible keys, including unresolved ones. A list can instead use its own visible or complete dictionary. */
+  readonly keyScope?: "visible" | "visible_defined" | "all_defined";
   /** Keynote callout badge shape drawn beside each description (default `"box"`). */
   readonly keyBadge?: KeynoteBadgeShape;
   /** Print group sub-header banners from `KeynoteRow.group` (default `true`). */
@@ -86,16 +88,19 @@ export function compareKeynoteKeys(a: string, b: string): number {
 
 /** Carrier visibility is per placed view, even when another view keeps a duplicate key on the sheet. */
 function visibleCarriers(model: ModelState, view: ViewElement, ids: ReadonlySet<string>): BimElement[] {
-  const candidates = visibleViewLevelElements(model, view, ids);
-  return candidates.length ? candidates.filter(elementInCrop(model, view)) : [];
+  return elementsDrawnInView(model, view, ids);
 }
 
-/** Only a dedicated keynote marker follows the list. Independent labels and
- * multi-field tags retain their own visibility, including missing-host warnings. */
+/** A dedicated keynote marker follows the list. Styled and multi-field labels are independent. */
+export function isDedicatedKeynoteTag(tag: TagSpec): boolean {
+  return !tag.styleId && tag.template === "fields" && tag.fields?.length === 1 && tag.fields[0] === KEYNOTE_FIELD;
+}
+
+/** Independent labels retain their own visibility, including missing-host warnings. */
 export function keynoteTagFilter(model: ModelState, view: ViewElement): (tag: TagSpec) => boolean {
   let visible: Set<string> | undefined;
   return tag => {
-    if (tag.styleId || tag.template !== "fields" || tag.fields?.length !== 1 || tag.fields[0] !== KEYNOTE_FIELD) return true;
+    if (!isDedicatedKeynoteTag(tag)) return true;
     if (!visible) visible = new Set(visibleCarriers(model, view, keynoteCarriers(model.elements)).map(el => el.id));
     return visible.has(tag.elementId);
   };
@@ -103,7 +108,7 @@ export function keynoteTagFilter(model: ModelState, view: ViewElement): (tag: Ta
 
 /**
  * Whether a view prints a tag placed in it: the one rule for the drawing, the plan report and the keynote list. The
- * tag's own category, the "Placed tags" switch, the annotation crop, and a keynote tag's element all have a say. A
+ * tag's own visibility and category, the "Placed tags" switch, the annotation crop, and a keynote tag's element all have a say. A
  * plan also leaves off some tags with what they are on (`planTagDrawn`).
  */
 export function placedTagFilter(model: ModelState, view: ViewElement, window: AnnotationWindow): (item: DrawingItem) => boolean {
@@ -111,6 +116,7 @@ export function placedTagFilter(model: ModelState, view: ViewElement, window: An
   const placedTagsShow = categoryLook(view, "explicit_tags").visible;
   const cropped = view.props?.cropView !== false && view.props?.annotationCrop === true;
   return (item) => {
+    if (hiddenById(view.props, item.id)) return false;
     const at = item.points[0];
     if (!at || (cropped && !inAnnotationWindow(window, at))) return false;
     if (!categoryLook(view, draftingCategoryId(categoryOf(item))).visible) return false;
@@ -122,11 +128,30 @@ export function placedTagFilter(model: ModelState, view: ViewElement, window: An
   };
 }
 
+/** The filter for a view drawn at `scale`, on its own crop. */
+function placedTagsAt(model: ModelState, view: ViewElement, scale: number): (item: DrawingItem) => boolean {
+  return placedTagFilter(model, view, annotationWindow(view, effectiveCrop(model, view, viewContentItems(model, view)), scale));
+}
+
+/** The tags a section or elevation prints without the leader they ask for, because it shows nothing of their element for one to end on. */
+export function tagsWithoutLeaderEnd(model: ModelState, stored: ViewElement): DrawingItem[] {
+  if (stored.viewType !== "section" && stored.viewType !== "elevation") return [];
+  const tags = (documentIndex(model).itemsByOwner.get(stored.id) ?? []).filter((item) => item.shape === "tag" && !item.deleted && item.tag && tagHasLeader(model, item.tag));
+  if (tags.length === 0) return [];
+  const view = resolveViewElement(model.elements, stored);
+  const prints = placedTagsAt(model, view, view.props?.scale ?? 48);
+  return tags.filter((item) => {
+    const el = item.tag && model.elements[item.tag.elementId];
+    if (!item.tag || !isLiveElement(el) || !prints(item)) return false;
+    return !(tagHostInside(model, view, el) ?? tagLeaderTarget(model, view, item.tag, item.points[0]));
+  });
+}
+
 /** The elements whose keynote a tag prints in a section or elevation drawn at `scale`. */
 function taggedWithKeynote(model: ModelState, view: ViewElement, scale: number): ReadonlySet<string> {
   const tags = (documentIndex(model).itemsByOwner.get(view.id) ?? []).filter((item) => item.shape === "tag" && item.tag && tagPrintsField(model, item.tag, KEYNOTE_FIELD));
   if (tags.length === 0) return new Set();
-  const prints = placedTagFilter(model, view, annotationWindow(view, effectiveCrop(model, view, viewContentItems(model, view)), scale));
+  const prints = placedTagsAt(model, view, scale);
   return new Set(tags.filter(prints).flatMap((item) => (item.tag ? [item.tag.elementId] : [])));
 }
 
@@ -165,7 +190,7 @@ function keysShownOn(model: Pick<ModelState, "elements"> & Partial<ModelState>, 
   const carriers = keynoteCarriers(model.elements);
   if (!carriers.size) return [];
   const state: ModelState = { modelId: "", revision: asRevision(0), connections: [], settings: DEFAULT_SETTINGS, ...model };
-  const maybeCovered: { readonly view: ViewElement; readonly els: readonly BimElement[] }[] = [];
+  const maybeCovered: { readonly view: ViewElement; readonly els: readonly BimElement[]; readonly scale: number }[] = [];
   const show = (el: BimElement) => {
     const key = keynoteOf(el);
     if (key) keys.add(key);
@@ -182,23 +207,31 @@ function keysShownOn(model: Pick<ModelState, "elements"> & Partial<ModelState>, 
     }
     const tagged = taggedWithKeynote(state, view, vp.scale);
     els.filter((el) => tagged.has(el.id)).forEach(show);
-    maybeCovered.push({ view, els });
+    maybeCovered.push({ view, els, scale: vp.scale });
   }
   const open = (el: BimElement) => !keys.has(keynoteOf(el) ?? "");
-  for (const { view, els } of maybeCovered) {
+  for (const { view, els, scale } of maybeCovered) {
     const rest = els.filter(open);
-    const covered = coveredInSection(state, view, rest);
+    const covered = coveredInSection(state, view, rest, scale);
     for (const el of rest) if (open(el) && !covered(el)) show(el);
   }
   return [...keys].sort(compareKeynoteKeys);
+}
+
+/** Filter only this list. Other lists and tags on the same sheet keep their own scope. */
+export function keynoteListRows(model: Pick<ModelState, "elements">, sheet: Sheet, spec: KeynotesTableSpec) {
+  const byKey = new Map(spec.table.keynotes.map(row => [row.key, row]));
+  if (spec.keyScope === "all_defined") return { keys: [...byKey.keys()], byKey };
+  const visible = sheetKeynoteKeys(model, sheet);
+  const keys = spec.keyScope === "visible_defined" ? visible.filter(key => byKey.has(key)) : visible;
+  return { keys, byKey };
 }
 
 /** The sheet's keynote list as a block's text: "KEY  words" per line, grouped as the table groups them; a key the table lacks says so. */
 export function renderKeynotesTable(model: Pick<ModelState, "elements">, spec: KeynotesTableSpec): RenderedBlock {
   const sheet = model.elements[spec.sheetId];
   if (sheet?.kind !== "sheet" || sheet.deleted) return { text: "This keynote list's sheet no longer exists", unresolved: ["sheet"], dependsOn: [] };
-  const keys = sheetKeynoteKeys(model, sheet);
-  const byKey = new Map(spec.table.keynotes.map((k) => [k.key, k] as const));
+  const { keys, byKey } = keynoteListRows(model, sheet, spec);
   const missing = keys.filter((k) => !byKey.has(k));
   const lines: string[] = [];
   let group: string | undefined;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pointInPolygon } from "../drawing/polygon-clip";
 import { textWidth } from "./text-layout";
 import { registerSchemaStep, schemaSteps, type SchemaStep } from "../schema-version/registry";
 import type { DrawingItem } from "../documents";
@@ -179,8 +180,7 @@ function rawPointBounds(points: readonly Vec2[]): RawPointBounds | null {
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
+  for (const p of points) {
     if (p.x < minX) minX = p.x;
     if (p.y < minY) minY = p.y;
     if (p.x > maxX) maxX = p.x;
@@ -191,11 +191,17 @@ function rawPointBounds(points: readonly Vec2[]): RawPointBounds | null {
   return computed;
 }
 
+/** The addressed highlight's painted width also determines its paper bounds. */
+function addressedWidthMm(widthMm: number): number {
+  return Math.min(36, Math.max(widthMm * 2.8, 6.5));
+}
+
 /** Paper-mm bounding box of a sheet markup item (expanded by stroke half-width). Cached per points array. */
 export function markupBounds(item: Pick<DrawingItem, "points" | "markup">): MarkupBounds | null {
   const raw = rawPointBounds(item.points);
   if (!raw) return null;
-  const pad = Math.max(1, (item.markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM) * (item.markup?.status === "addressed" ? 1.4 : 0.6));
+  const widthMm = item.markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM;
+  const pad = item.markup?.status === "addressed" ? addressedWidthMm(widthMm) / 2 : Math.max(1, widthMm * 0.6);
   return {
     min: { x: raw.minX - pad, y: raw.minY - pad },
     max: { x: raw.maxX + pad, y: raw.maxY + pad },
@@ -219,8 +225,7 @@ export function smoothStrokeSvgPath(points: readonly Vec2[], closed = false): st
     const cur = points[i];
     const next = points[i + 1];
     if (!cur || !next) continue;
-    const midX = (cur.x + next.x) / 2;
-    const midY = (cur.y + next.y) / 2;
+    const { x: midX, y: midY } = midpoint(cur, next);
     segs.push(`Q${cur.x.toFixed(2)} ${cur.y.toFixed(2)} ${midX.toFixed(2)} ${midY.toFixed(2)}`);
   }
   const last = points[points.length - 1];
@@ -342,7 +347,7 @@ export function markupLabel(item: Pick<DrawingItem, "points" | "markup">, paper:
   if (!bounds) return undefined;
   const box = markupLabelBox(text, paper);
   const { width, height } = box;
-  const first = item.points[0]!;
+  const first = item.points[0];
   const shelfSpot = calloutShelfSpot(item, box);
   let x = shelfSpot ? shelfSpot.x : bounds.max.x + MARKUP_LABEL_GAP_MM;
   let y = shelfSpot ? shelfSpot.y : bounds.min.y;
@@ -362,7 +367,7 @@ export function markupLabel(item: Pick<DrawingItem, "points" | "markup">, paper:
       y = above >= 2 ? above : bounds.max.y + MARKUP_LABEL_GAP_MM;
     }
   }
-  const edgeY = shelfSpot ? first.y : bounds.max.y;
+  const edgeY = shelfSpot && first ? first.y : bounds.max.y;
   return finishLabel(box, { x: fitOnPaper(x, paper.x - width), y: fitOnPaper(y < 2 ? edgeY + MARKUP_LABEL_GAP_MM : y, paper.y - height) });
 }
 
@@ -390,20 +395,70 @@ function isClosedMarkup(item: Pick<DrawingItem, "markup">): boolean {
 function strokesInReach(a: DrawingItem, b: DrawingItem): boolean {
   const radius = (s: DrawingItem) => (s.markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM) / 2;
   const reachSq = (MARKUP_LABEL_GROUP_GAP_MM + radius(a) + radius(b)) ** 2;
-  const count = (s: DrawingItem) => isClosedMarkup(s) ? s.points.length : Math.max(1, s.points.length - 1);
+  return pathsInReach(a.points, isClosedMarkup(a), b.points, isClosedMarkup(b), reachSq);
+}
+
+function pathsInReach(a: readonly Vec2[], closeA: boolean, b: readonly Vec2[], closeB: boolean, reachSq: number): boolean {
+  const count = (points: readonly Vec2[], closed: boolean) => closed ? points.length : Math.max(1, points.length - 1);
   const side = (p: Vec2, q: Vec2, v: Vec2) => (q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x);
-  for (let i = 0; i < count(a); i++) {
-    const p = a.points[i]!;
-    const q = a.points[(i + 1) % a.points.length]!;
-    for (let j = 0; j < count(b); j++) {
-      const r = b.points[j]!;
-      const s = b.points[(j + 1) % b.points.length]!;
+  for (let i = 0; i < count(a, closeA); i++) {
+    const p = a[i];
+    const q = a[(i + 1) % a.length];
+    if (!p || !q) throw new Error("A markup stroke has a point with no position.");
+    for (let j = 0; j < count(b, closeB); j++) {
+      const r = b[j];
+      const s = b[(j + 1) % b.length];
+      if (!r || !s) throw new Error("A markup stroke has a point with no position.");
       if (side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0) return true;
       if (pointToSegmentDistSq(p, r, s) <= reachSq || pointToSegmentDistSq(q, r, s) <= reachSq ||
           pointToSegmentDistSq(r, p, q) <= reachSq || pointToSegmentDistSq(s, p, q) <= reachSq) return true;
     }
   }
   return false;
+}
+
+function midpoint(a: Vec2, b: Vec2): Vec2 {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+/** Flatten the same quadratic bends as smoothStrokeSvgPath to the sheet writer's 0.01 mm precision. */
+function appendBend(path: Vec2[], a: Vec2, control: Vec2, b: Vec2, depth = 0): void {
+  if (depth >= 10 || pointToSegmentDistSq(control, a, b) <= 0.01 ** 2) {
+    path.push(b);
+    return;
+  }
+  const left = midpoint(a, control);
+  const right = midpoint(control, b);
+  const middle = midpoint(left, right);
+  appendBend(path, a, left, middle, depth + 1);
+  appendBend(path, middle, right, b, depth + 1);
+}
+
+/** Ink can start inside a crop, cross it, or just graze it with a round cap or highlight. */
+export function markupTouchesPolygon(item: Pick<DrawingItem, "points" | "markup">, polygon: readonly Vec2[]): boolean {
+  const { points, markup } = item;
+  const first = points[0];
+  const last = points.at(-1);
+  if (!first || !last) return false;
+  const width = markup?.widthMm ?? DEFAULT_MARKER_WIDTH_MM;
+  const radius = (markup?.status === "addressed" ? addressedWidthMm(width) : width) / 2;
+  if (pointInPolygon(first, polygon, radius) || pointInPolygon(last, polygon, radius)) return true;
+  let path = points;
+  if (points.length > 2 && markup?.smartShape !== "rect" && markup?.smartShape !== "line") {
+    const curve = [first];
+    let start = first;
+    for (let i = 1; i < points.length - 1; i++) {
+      const cur = points[i];
+      const next = points[i + 1];
+      if (!cur || !next) continue;
+      const end = midpoint(cur, next);
+      appendBend(curve, start, cur, end);
+      start = end;
+    }
+    curve.push(last);
+    path = curve;
+  }
+  return pathsInReach(path, isClosedMarkup(item), polygon, true, radius ** 2);
 }
 
 /**
@@ -450,34 +505,47 @@ export function layoutMarkupLabels(
     if (list) list.push(n);
     else byKey.set(n.key, [n]);
   }
-  const groups: Noted[][] = [];
+  /** The strokes of one hand-drawn mark: never empty. */
+  type Mark = [Noted, ...Noted[]];
+  const groups: Mark[] = [];
   for (const list of byKey.values()) {
     const parent = list.map((_, i) => i);
     const find = (i: number): number => {
-      while (parent[i] !== i) {
-        parent[i] = parent[parent[i]!]!;
-        i = parent[i]!;
+      for (;;) {
+        const up = parent[i];
+        if (up === undefined || up === i) return i;
+        const above = parent[up];
+        if (above === undefined) return up;
+        parent[i] = above;
+        i = above;
       }
-      return i;
     };
     for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a) continue;
       for (let j = i + 1; j < list.length; j++) {
-        if (find(i) !== find(j) && rectGap(list[i]!.rect, list[j]!.rect) <= MARKUP_LABEL_GROUP_GAP_MM &&
-            strokesInReach(list[i]!.item, list[j]!.item)) parent[find(j)] = find(i);
+        const b = list[j];
+        if (b && find(i) !== find(j) && rectGap(a.rect, b.rect) <= MARKUP_LABEL_GROUP_GAP_MM &&
+            strokesInReach(a.item, b.item)) parent[find(j)] = find(i);
       }
     }
-    const byRoot = new Map<number, Noted[]>();
-    for (let i = 0; i < list.length; i++) {
+    const byRoot = new Map<number, Mark>();
+    for (const [i, n] of list.entries()) {
       const root = find(i);
       const g = byRoot.get(root);
-      if (g) g.push(list[i]!);
-      else byRoot.set(root, [list[i]!]);
+      if (g) g.push(n);
+      else byRoot.set(root, [n]);
     }
     groups.push(...byRoot.values());
   }
   // Keep the order the marks were drawn in, so an earlier mark's label never moves when a later one is added.
   const order = new Map(noted.map((n, i) => [n.item.id as string, i]));
-  groups.sort((a, b) => order.get(a[0]!.item.id)! - order.get(b[0]!.item.id)!);
+  const drawnAt = ([first]: Mark): number => {
+    const at = order.get(first.item.id);
+    if (at === undefined) throw new Error(`Markup ${first.item.id} lost its place in the drawing order.`);
+    return at;
+  };
+  groups.sort((a, b) => drawnAt(a) - drawnAt(b));
 
   const covers = opts.base ? printedTextOverlap(opts.base) : undefined;
   const placed: Rect[] = [];
@@ -489,7 +557,7 @@ export function layoutMarkupLabels(
     return true;
   };
   for (const group of groups) {
-    const first = group[0]!;
+    const [first] = group;
     const text = first.key.slice(first.key.indexOf("\n") + 1);
     const box = markupLabelBox(text, paper);
     let x0 = Infinity;
@@ -510,8 +578,8 @@ export function layoutMarkupLabels(
     };
     const spots: Rect[] = [];
     const shelf = group.length === 1 && first.item.markup?.markupKind === "callout" ? first.item.points[0] : undefined;
-    if (shelf) {
-      const single = markupLabel(first.item, paper)!;
+    const single = shelf && markupLabel(first.item, paper);
+    if (shelf && single) {
       // The other side of the shelf keeps nearby callouts paired with their own notes.
       spots.push(at(single.at.x, single.at.y), at(single.at.x, shelf.y + MARKUP_LABEL_GAP_MM));
     }
@@ -526,12 +594,13 @@ export function layoutMarkupLabels(
       for (const y of ys) spots.push(at(x0 - e - w, y));
       for (const x of xs) spots.push(at(x, y0 - e - h));
     }
+    const [near] = spots;
+    if (!near) throw new Error("A markup's label has no spot to try.");
     // Keep at least a frame width between masks. Score the rounded positions that actually print.
     const fit = (r: Rect) => at(align(r.x0, paper.x - w), align(r.y0, paper.y - h));
     const bestFit = () => {
       // No clear slot in the local rings. Include both page edges, then minimise
       // the area hidden by this mask, keeping the earliest candidate on ties.
-      const near = spots[0]!;
       const options = [near, at(near.x0, 0), at(near.x0, paper.y), at(0, near.y0), at(paper.x, near.y0), ...spots.slice(1)];
       let best = fit(near);
       let least = Infinity;
@@ -553,11 +622,17 @@ export function layoutMarkupLabels(
     // along the four axes, keeping its original shelf and drawn arrow.
     const beyondTable = () => {
       if (!covers) return undefined;
-      const near = spots[0]!;
       const step = Math.max(MARKUP_LABEL_RING_STEP_MM, Math.max(paper.x, paper.y) / 160);
       for (let d = step; d <= Math.max(paper.x, paper.y); d += step) {
         const candidate = [at(near.x0 + d, near.y0), at(near.x0 - d, near.y0),
           at(near.x0, near.y0 + d), at(near.x0, near.y0 - d)].find(clear);
+        if (candidate) return candidate;
+      }
+      // A row and a column can block both axes while leaving open corners.
+      // Preserve existing placements by trying diagonals only after the axes fail.
+      for (let d = step; d <= Math.min(paper.x, paper.y); d += step) {
+        const candidate = [at(near.x0 + d, near.y0 + d), at(near.x0 - d, near.y0 + d),
+          at(near.x0 + d, near.y0 - d), at(near.x0 - d, near.y0 - d)].find(clear);
         if (candidate) return candidate;
       }
       return undefined;
@@ -576,12 +651,14 @@ export function layoutMarkupLabels(
     const label = covers?.(spot) ? { ...result, coversText: true as const } : result;
     const sources = group.filter(({ item }) => item.markup?.markupKind === "callout");
     if (!sources.length && distant) sources.push(first);
-    const leaders = sources.map(({ item }) => {
-      const from = item.points[0]!;
+    const leaders = sources.flatMap(({ item }) => {
+      const from = item.points[0];
+      if (!from) return [];
       const to = { x: Math.max(spot.x0, Math.min(from.x, spot.x1)), y: Math.max(spot.y0, Math.min(from.y, spot.y1)) };
-      return { markupId: item.id, from, to };
+      return [{ markupId: item.id, from, to }];
     });
-    if (shelf) labels.push({ ...label, leaders, leader: [shelf, leaders[0]!.to] });
+    const [lead] = leaders;
+    if (shelf && lead) labels.push({ ...label, leaders, leader: [shelf, lead.to] });
     else labels.push(leaders.length ? { ...label, leaders } : label);
   }
   return labels;
@@ -614,7 +691,7 @@ export function markupToPrimitives(
     out.push({
       kind: "stroke",
       points: item.points,
-      widthMm: Math.min(36, Math.max(spec.widthMm * 2.8, 6.5)),
+      widthMm: addressedWidthMm(spec.widthMm),
       color: spec.addressedColor ?? DEFAULT_ADDRESSED_HIGHLIGHT_COLOR,
       opacity: 0.48,
       closed,
@@ -697,15 +774,19 @@ function rdp(points: readonly Vec2[], tolSq: number): Vec2[] {
   keep[n - 1] = 1;
   // Explicit index-pair stack: [start0, end0, start1, end1, ...]
   const stack: number[] = [0, n - 1];
-  while (stack.length >= 2) {
-    const end = stack.pop()!;
-    const start = stack.pop()!;
-    const first = points[start]!;
-    const last = points[end]!;
+  for (;;) {
+    const end = stack.pop();
+    const start = stack.pop();
+    if (end === undefined || start === undefined) break;
+    const first = points[start];
+    const last = points[end];
+    if (!first || !last) throw new Error("A markup stroke has a point with no position.");
     let maxDistSq = -1;
     let splitIdx = -1;
     for (let i = start + 1; i < end; i++) {
-      const dSq = pointToSegmentDistSq(points[i]!, first, last);
+      const p = points[i];
+      if (!p) throw new Error("A markup stroke has a point with no position.");
+      const dSq = pointToSegmentDistSq(p, first, last);
       if (dSq > maxDistSq) {
         maxDistSq = dSq;
         splitIdx = i;
@@ -718,7 +799,10 @@ function rdp(points: readonly Vec2[], tolSq: number): Vec2[] {
   }
   const out: Vec2[] = [];
   for (let i = 0; i < n; i++) {
-    if (keep[i]) out.push(points[i]!);
+    if (!keep[i]) continue;
+    const p = points[i];
+    if (!p) throw new Error("A markup stroke has a point with no position.");
+    out.push(p);
   }
   return out;
 }
@@ -742,45 +826,73 @@ function vwReduce(points: readonly Vec2[], targetCount: number): Vec2[] {
   pos.fill(-1, 0, n);
   let heapSize = 0;
 
+  // Every index below stays inside the stroke and the heap; one outside them is a fault here, never in the stroke.
+  const outside = (): never => {
+    throw new Error("Simplifying a markup stroke read past its points.");
+  };
   const triArea2 = (i: number): number => {
-    const a = points[prev[i]!]!;
-    const b = points[i]!;
-    const c = points[next[i]!]!;
+    const before = prev[i];
+    const after = next[i];
+    if (before === undefined || after === undefined) return outside();
+    const a = points[before];
+    const b = points[i];
+    const c = points[after];
+    if (!a || !b || !c) return outside();
     return Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
   };
-  const swap = (i: number, j: number) => {
-    const pi = heap[i]!;
-    const pj = heap[j]!;
-    heap[i] = pj;
-    heap[j] = pi;
-    pos[pj] = i;
-    pos[pi] = j;
-  };
-  const siftUp = (idx: number) => {
-    let i = idx;
+  // Both sifts hold the moving point and shift the others past it, so each step reads one area instead of two.
+  const siftUp = (from: number) => {
+    const moving = heap[from];
+    const size = moving === undefined ? undefined : area[moving];
+    if (moving === undefined || size === undefined) return outside();
+    let i = from;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      if (area[heap[i]!]! >= area[heap[parent]!]!) break;
-      swap(i, parent);
+      const above = heap[parent];
+      const aboveSize = above === undefined ? undefined : area[above];
+      if (above === undefined || aboveSize === undefined) return outside();
+      if (size >= aboveSize) break;
+      heap[i] = above;
+      pos[above] = i;
       i = parent;
     }
+    heap[i] = moving;
+    pos[moving] = i;
   };
-  const siftDown = (idx: number) => {
-    let i = idx;
+  const siftDown = (from: number) => {
+    const moving = heap[from];
+    const size = moving === undefined ? undefined : area[moving];
+    if (moving === undefined || size === undefined) return outside();
+    let i = from;
     for (;;) {
-      const left = (i << 1) + 1;
-      if (left >= heapSize) break;
-      const right = left + 1;
-      const smallest = right < heapSize && area[heap[right]!]! < area[heap[left]!]! ? right : left;
-      if (area[heap[i]!]! <= area[heap[smallest]!]!) break;
-      swap(i, smallest);
-      i = smallest;
+      let child = (i << 1) + 1;
+      if (child >= heapSize) break;
+      let below = heap[child];
+      let belowSize = below === undefined ? undefined : area[below];
+      if (below === undefined || belowSize === undefined) return outside();
+      if (child + 1 < heapSize) {
+        const right = heap[child + 1];
+        const rightSize = right === undefined ? undefined : area[right];
+        if (right === undefined || rightSize === undefined) return outside();
+        if (rightSize < belowSize) {
+          child += 1;
+          below = right;
+          belowSize = rightSize;
+        }
+      }
+      if (size <= belowSize) break;
+      heap[i] = below;
+      pos[below] = i;
+      i = child;
     }
+    heap[i] = moving;
+    pos[moving] = i;
   };
   const updateKey = (ptIdx: number, newArea: number) => {
-    const oldArea = area[ptIdx]!;
+    const oldArea = area[ptIdx];
+    const h = pos[ptIdx];
+    if (oldArea === undefined || h === undefined) return outside();
     area[ptIdx] = newArea;
-    const h = pos[ptIdx]!;
     if (h < 0) return;
     if (newArea < oldArea) siftUp(h);
     else if (newArea > oldArea) siftDown(h);
@@ -802,8 +914,9 @@ function vwReduce(points: readonly Vec2[], targetCount: number): Vec2[] {
   let remaining = n;
   let maxDroppedArea = 0;
   while (remaining > targetCount && heapSize > 0) {
-    const idx = heap[0]!;
-    const last = heap[--heapSize]!;
+    const idx = heap[0];
+    const last = heap[--heapSize];
+    if (idx === undefined || last === undefined) return outside();
     if (heapSize > 0) {
       heap[0] = last;
       pos[last] = 0;
@@ -812,9 +925,11 @@ function vwReduce(points: readonly Vec2[], targetCount: number): Vec2[] {
     pos[idx] = -1;
     removed[idx] = 1;
     remaining--;
-    if (area[idx]! > maxDroppedArea) maxDroppedArea = area[idx]!;
-    const p = prev[idx]!;
-    const q = next[idx]!;
+    const dropped = area[idx];
+    const p = prev[idx];
+    const q = next[idx];
+    if (dropped === undefined || p === undefined || q === undefined) return outside();
+    if (dropped > maxDroppedArea) maxDroppedArea = dropped;
     if (p >= 0) next[p] = q;
     if (q >= 0) prev[q] = p;
     if (p > 0 && !removed[p]) {
@@ -829,7 +944,10 @@ function vwReduce(points: readonly Vec2[], targetCount: number): Vec2[] {
 
   const out: Vec2[] = [];
   for (let i = 0; i < n; i++) {
-    if (!removed[i]) out.push(points[i]!);
+    if (removed[i]) continue;
+    const p = points[i];
+    if (!p) throw new Error("A markup stroke has a point with no position.");
+    out.push(p);
   }
   return out;
 }
@@ -844,8 +962,7 @@ export function simplifyStroke(points: readonly Vec2[], toleranceMm = 0.55, maxP
   // Drop near-duplicate adjacent samples first using squared distance (no sqrt).
   const minStepSq = 0.25 * 0.25;
   const deduped: Vec2[] = [];
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
+  for (const p of points) {
     const prev = deduped[deduped.length - 1];
     if (!prev) {
       deduped.push(p);
@@ -855,9 +972,9 @@ export function simplifyStroke(points: readonly Vec2[], toleranceMm = 0.55, maxP
     const dy = p.y - prev.y;
     if (dx * dx + dy * dy >= minStepSq) deduped.push(p);
   }
-  const lastRaw = points[points.length - 1]!;
+  const lastRaw = points[points.length - 1];
   const lastDeduped = deduped[deduped.length - 1];
-  if (lastDeduped && (lastDeduped.x !== lastRaw.x || lastDeduped.y !== lastRaw.y)) {
+  if (lastRaw && lastDeduped && (lastDeduped.x !== lastRaw.x || lastDeduped.y !== lastRaw.y)) {
     const dx = lastRaw.x - lastDeduped.x;
     const dy = lastRaw.y - lastDeduped.y;
     if (dx * dx + dy * dy > 1e-6) deduped.push(lastRaw);
@@ -1067,7 +1184,8 @@ export function hitTestMarkups<T extends Pick<DrawingItem, "id" | "deleted" | "s
   exclude?: ReadonlySet<string>,
 ): T | null {
   for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!;
+    const item = items[i];
+    if (!item) throw new Error("The list of markups has an empty entry.");
     if (item.deleted || item.shape !== "markup") continue;
     if (exclude?.has(item.id)) continue;
     if (hitTestMarkup(item, at, extraReachMm)) return item;

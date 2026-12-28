@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./shape";
+export { isMeshOnlyBody, mergeImportMeshes, singlePrismMesh } from "./mesh";
 export * from "./rule-point";
 export * from "./rules";
 export * from "./links";
@@ -7,9 +8,11 @@ export * from "./values";
 export * from "./reverse-map";
 export * from "./plan";
 export * from "./apply";
+export { importSourceOf } from "./source-of";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 export { checkImportFields } from "./field-evidence";
 export { IFC_SET_KIND, hasKeptSets, hostedOpenings, keptProperty, keptSetKey, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, keptValueText, mergeKeptSets, sharedKeptSetIds, type IfcSetRecord } from "./kept-sets";
 export { simpleRing as simplePrismRing } from "./prism-evidence";
 export { SOLID_COMPONENTS, UNNAMED_MATERIAL, ifcLayerCategoryOf, layerFunctionOf } from "./material-layers";
 export { IMPORTED_MATERIAL_COLOR, type ImportMaterial, type ImportMaterialLook } from "./material-look";
+export { pipeMaterialOffers, pipeMaterialWording, pipeMaterialWordKey, type ChoosePipeMaterial, type PipeMaterialOffer } from "./pipe-material-choice";

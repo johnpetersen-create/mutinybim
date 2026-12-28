@@ -8,9 +8,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`markups.orphaned`](#markupsorphaned): Preflight orphaned review markups before printing a check set or after branch rebase.
 - [`markups.sheetsWithMarkups`](#markupssheetswithmarkups): Lists every sheet in the drawing set that carries review markups matching status (default "open"), with counts, paper bounds, and overlapped viewports.
-- [`markups.list`](#markupslist): Lists review markups on one sheet (by id or sheet number), including paper bounds and exact model coordinates (ft) for every viewport each stroke sits over.
-- [`markups.renderSheet`](#markupsrendersheet): Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or open markups (the crop takes in their notes).
-- [`markups.renderAllMarkedSheets`](#markupsrenderallmarkedsheets): Finds every sheet with open review markups and queues full-sheet + zoomed-crop PNG images in one call (up to 6 images), returning the sheet summary.
+- [`markups.list`](#markupslist): Lists review markups on one sheet (by id or sheet number), including paper bounds and up to 16 sampled model points (ft, rounded to 0.01 ft) per viewport the ink touches.
+- [`markups.renderSheet`](#markupsrendersheet): Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or a status.
+- [`markups.renderAllMarkedSheets`](#markupsrenderallmarkedsheets): Finds sheets with matching review markups (open by default) and queues full-sheet and close-up PNG images within the six-image limit.
 - [`markups.add`](#markupsadd): Adds a felt-tip marker or highlighter review markup stroke onto a sheet in paper coordinates (mm or units.*).
 - [`markups.callout`](#markupscallout): Adds a review callout leader pointing at a sheet paper coordinate with a short review note and optional executable revision spec.
 - [`markups.arrow`](#markupsarrow): Adds a directional review arrow with a geometric arrowhead between two paper coordinates on a sheet.
@@ -19,7 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`markups.comment`](#markupscomment): Adds a compact review comment pin at a paper coordinate carrying a review text note and optional executable revision.
 - [`markups.attachRevision`](#markupsattachrevision): Attaches an open-source executable script revision spec (summary, scriptSource/commands, targetElementIds) to an existing sheet markup for 1-click preview/apply.
 - [`markups.setRevisionStatus`](#markupssetrevisionstatus): Updates the lifecycle status ("proposed" | "accepted" | "dismissed") of an executable revision attached to a sheet markup, optionally marking it addressed.
-- [`markups.markAddressed`](#markupsmarkaddressed): Yellow-lines one or more sheet review markups as addressed (backcheck style) with an optional note of what was revised.
+- [`markups.markAddressed`](#markupsmarkaddressed): Highlights existing review marks for backcheck and keeps the original comments visible.
 - [`markups.resolve`](#markupsresolve): Marks one or more sheet review markups as resolved (hidden from active review views).
 - [`markups.setNote`](#markupssetnote): Writes the note on one or more sheet review markups (null removes it).
 - [`markups.reopen`](#markupsreopen): Reopens addressed or resolved sheet review markups back to open redline status.
@@ -54,7 +54,7 @@ export default defineScript({
 
 ## markups.sheetsWithMarkups
 
-Lists every sheet in the drawing set that carries review markups matching status (default "open"), with counts, paper bounds, and overlapped viewports.
+Lists every sheet in the drawing set that carries review markups matching status (default "open"), with counts, paper bounds, and overlapped viewports. Use reads: { all: true } to include all viewport matches, including uncropped plans and sections.
 
 ```ts
 sheetsWithMarkups(ctx: ScriptContext, opts?: { status?: MarkupStatus | "all" }): readonly MarkedSheetSummary[]
@@ -62,17 +62,17 @@ sheetsWithMarkups(ctx: ScriptContext, opts?: { status?: MarkupStatus | "all" }):
 
 Topics: markups, redlines, sheets with markups, review, marker
 
+Search phrases: marked sheets
+
 <details><summary>Example script</summary>
 
 ```ts
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { kinds: ["sheet", "viewport", "view"] },
   parameters: {},
   run(ctx) {
-    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
-    markups.add(ctx, sh, { points: [{ x: 120, y: 120 }, { x: 260, y: 120 }], color: "#dc2626" });
     ctx.report("Marked sheets", markups.sheetsWithMarkups(ctx));
   },
 });
@@ -82,13 +82,15 @@ export default defineScript({
 
 ## markups.list
 
-Lists review markups on one sheet (by id or sheet number), including paper bounds and exact model coordinates (ft) for every viewport each stroke sits over.
+Lists review markups on one sheet (by id or sheet number), including paper bounds and up to 16 sampled model points (ft, rounded to 0.01 ft) per viewport the ink touches. Bounds cover the whole stroke. Set includePaperPoints to true for paperPointsMm, all stored points in drawing order (up to 500 per stroke), even outside viewports. Use reads: { all: true } for frames that depend on model geometry, including uncropped plans and sections. Partial reads omit uncertain matches and retain the marks. Ordinary uncropped details need all drawing items. Read markupKind to distinguish comments from other marks. The optional revision and revisionStatus describe an attached change. The markup's own status tracks the review.
 
 ```ts
-list(ctx: ScriptContext, sheetRef: string, opts?: { status?: MarkupStatus | "all" }): readonly SheetMarkupSummary[]
+list(ctx: ScriptContext, sheetRef: string, opts?: { status?: MarkupStatus | "all"; includePaperPoints?: boolean }): readonly SheetMarkupSummary[]
 ```
 
 Topics: markups, redlines, list markups, model coordinates, review
+
+Search phrases: markup paper coordinates, markup stroke points, redline endpoints, markup kind, revision status, proposed revisions, revision summary
 
 <details><summary>Example script</summary>
 
@@ -96,12 +98,15 @@ Topics: markups, redlines, list markups, model coordinates, review
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { kinds: ["sheet", "drawing_item", "view", "viewport"] },
   parameters: {},
   run(ctx) {
-    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
-    markups.add(ctx, sh, { points: [{ x: 120, y: 120 }, { x: 240, y: 160 }] });
-    ctx.report("Markups on M-101", markups.list(ctx, "M-101"));
+    const [sheet] = markups.sheetsWithMarkups(ctx, { status: "all" });
+    const marks = sheet ? markups.list(ctx, sheet.sheetId, { includePaperPoints: true }) : [];
+    ctx.report("Review on the first marked sheet", marks.map(m => ({
+      id: m.id, kind: m.markupKind, status: m.status, note: m.note, startMm: m.paperPointsMm?.[0],
+      change: m.revision?.summary, changeStatus: m.revisionStatus,
+    })));
   },
 });
 ```
@@ -110,7 +115,7 @@ export default defineScript({
 
 ## markups.renderSheet
 
-Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or open markups (the crop takes in their notes).
+Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or a status. Focusing on resolved or all markups includes resolved notes in the crop and image unless includeResolvedMarkups is false.
 
 ```ts
 renderSheet(ctx: ScriptContext, sheetRef: string, opts?: RenderSheetMarkupOptions): ScriptRenderRequest
@@ -138,7 +143,7 @@ export default defineScript({
 
 ## markups.renderAllMarkedSheets
 
-Finds every sheet with open review markups and queues full-sheet + zoomed-crop PNG images in one call (up to 6 images), returning the sheet summary.
+Finds sheets with matching review markups (open by default) and queues full-sheet and close-up PNG images within the six-image limit. Set status to resolved or all to show resolved notes too.
 
 ```ts
 renderAllMarkedSheets(ctx: ScriptContext, opts?: RenderAllMarkedSheetsOptions): { readonly sheets: readonly MarkedSheetSummary[]; readonly queuedRenders: readonly ScriptRenderRequest[] }
@@ -152,13 +157,11 @@ Topics: markups, redlines, all marked sheets, grab markups, render images, revis
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { kinds: ["sheet", "viewport", "view"] },
   parameters: {},
   run(ctx) {
-    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
-    markups.add(ctx, sh, { points: [{ x: 140, y: 150 }, { x: 280, y: 150 }] });
-    const res = markups.renderAllMarkedSheets(ctx);
-    ctx.report("Marked sheets", res.sheets);
+    const { sheets } = markups.renderAllMarkedSheets(ctx);
+    ctx.report("Marked sheets", sheets);
   },
 });
 ```
@@ -386,13 +389,15 @@ export default defineScript({
 
 ## markups.markAddressed
 
-Yellow-lines one or more sheet review markups as addressed (backcheck style) with an optional note of what was revised.
+Highlights existing review marks for backcheck and keeps the original comments visible. Pass one ID or a list of IDs from markups.list. Record what changed with note. The highlight is yellow by default. Use addressedColor to choose another color. Older scripts can use highlightColor. If both are set, addressedColor wins.
 
 ```ts
-markAddressed(ctx: ScriptContext, markupIds: readonly string[], opts?: { note?: string; addressedBy?: string; highlightColor?: string }): void
+markAddressed(ctx: ScriptContext, markupIds: string | readonly string[], opts?: { note?: string; addressedColor?: string; highlightColor?: string }): void
 ```
 
 Topics: markups, yellow line, addressed, backcheck, redline
+
+Search phrases: highlight completed comments, highlight completed markups, mark comments addressed
 
 <details><summary>Example script</summary>
 
@@ -400,12 +405,14 @@ Topics: markups, yellow line, addressed, backcheck, redline
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { kinds: ["sheet", "drawing_item"] },
   parameters: {},
   run(ctx) {
-    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
-    const id = markups.add(ctx, sh, { points: [{ x: 140, y: 140 }, { x: 260, y: 140 }] });
-    markups.markAddressed(ctx, [id], { note: "Routed 14x10 supply duct along corridor" });
+    ctx.note({ publicNote: "Show how a checked grille clearance is highlighted for review on a sample sheet." });
+    const sh = documents.sheet(ctx, { number: "QC-902", name: "Review backcheck" });
+    const id = markups.comment(ctx, sh, { at: { x: 140, y: 140 }, text: "Check grille clearance." });
+    markups.markAddressed(ctx, id, { note: "Checked the grille clearance.", addressedColor: "#ffe066" });
+    ctx.report("Ready for backcheck", markups.list(ctx, sh, { status: "addressed" }));
   },
 });
 ```
@@ -417,7 +424,7 @@ export default defineScript({
 Marks one or more sheet review markups as resolved (hidden from active review views).
 
 ```ts
-resolve(ctx: ScriptContext, markupIds: readonly string[], opts?: { note?: string }): void
+resolve(ctx: ScriptContext, markupIds: string | readonly string[], opts?: { note?: string }): void
 ```
 
 Topics: markups, resolve, close markup, redline
@@ -475,7 +482,7 @@ export default defineScript({
 Reopens addressed or resolved sheet review markups back to open redline status.
 
 ```ts
-reopen(ctx: ScriptContext, markupIds: readonly string[]): void
+reopen(ctx: ScriptContext, markupIds: string | readonly string[]): void
 ```
 
 Topics: markups, reopen, redline

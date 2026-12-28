@@ -1,5 +1,6 @@
 'use client'
 
+import type { PageViewport } from 'pdfjs-dist'
 import { FileCheck2 } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
@@ -151,8 +152,8 @@ function releaseCanvas(canvas: HTMLCanvasElement | null): void {
 }
 
 interface PdfPageLike {
-  getViewport(params: { scale: number; offsetX?: number; offsetY?: number }): { readonly width: number; readonly height: number }
-  render(params: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: unknown; intent: 'print' }): {
+  getViewport(params: { scale: number; offsetX?: number; offsetY?: number }): PageViewport
+  render(params: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: PageViewport; intent: 'print' }): {
     readonly promise: Promise<void>
     cancel(): void
   }
@@ -293,13 +294,13 @@ export function PrintedPdfLayer({
             const promise = (async () => {
               // Load the viewer alongside the writer and fonts on a cold page.
               const [bytes, { PDF_WORKER_SRC }, { pdfjs }] = await Promise.all([
-                scenePdfBytes(scene, title, `preview-rev-${scene.revision}`, images),
+                scenePdfBytes(scene, title, undefined, images),
                 import('@permitzip/bim-editor/assets/pdf-worker'),
                 import('react-pdf'),
               ])
               if (destroyed) throw new Error('Cancelled')
               pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
-              const nextTask = pdfjs.getDocument({ data: bytes }) as unknown as PdfLoadingTaskLike
+              const nextTask: PdfLoadingTaskLike = pdfjs.getDocument({ data: bytes })
               loadingTask = nextTask
               if (destroyed) {
                 destroyPdfHandle(nextTask, null)

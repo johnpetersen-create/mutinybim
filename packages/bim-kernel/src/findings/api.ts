@@ -13,3 +13,4 @@ export * from "./sources/requirements";
 export * from "./sources/kernel-records";
 export * from "./sources/host-feeds";
 export { BUILTIN_FINDING_SOURCE_IDS } from "./sources/builtin";
+export * from "./trace";

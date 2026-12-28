@@ -988,8 +988,8 @@ export function elementEntries(record: Readonly<Elements>): Array<[string, BimEl
 }
 
 /** True when `el` is present and has not been soft-deleted (`deleted: true`). */
-export function isLiveElement(el: BimElement | undefined): el is BimElement {
-  return el !== undefined && !("deleted" in el && (el as { deleted?: boolean }).deleted === true);
+export function isLiveElement(el: BimElement | null | undefined): el is BimElement {
+  return el !== undefined && el !== null && !("deleted" in el && (el as { deleted?: boolean }).deleted === true);
 }
 
 /** A real plain-object copy, for code that must hold its own mutable record. */

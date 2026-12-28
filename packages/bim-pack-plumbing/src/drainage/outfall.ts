@@ -239,7 +239,9 @@ function terminalAtLink(
       // Pure 2-port inline transition (reducer / adapter / coupling): step through to check the far side.
       const neighbours = graph ? graph.get(currKey)?.neighbours : runNeighbours(elements, currKey);
       if (!neighbours || neighbours.length !== 2) return { kind: "interior" };
-      const nextKey = neighbours[0] === prevKey ? neighbours[1]! : neighbours[0]!;
+      const [first, second] = neighbours;
+      if (first === undefined || second === undefined) throw new Error(`Drain fitting ${currKey} has a connection that doesn't say what it joins.`);
+      const nextKey = first === prevKey ? second : first;
       prevKey = currKey;
       currKey = nextKey;
       continue;

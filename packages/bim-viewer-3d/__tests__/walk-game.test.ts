@@ -5,13 +5,15 @@
  * and the NPCs, markers and carried things are drawn from what comes back.
  */
 import * as THREE from "three";
-import { asElementId, DEFAULT_SETTINGS, elementsOfKind, exampleFoldingLeaves, executeCommand, setPartMeshProvider, withUpgradePolicy, type ModelState, type UseEvent, type WalkGame, type WalkPlace } from "@permitzip/bim-kernel";
+import { asElementId, avatarOf, builtinPartTypes, DEFAULT_SETTINGS, elementsOfKind, exampleFloorDrain, exampleFoldingLeaves, executeCommand, setPartMeshProvider, withUpgradePolicy, type Heard, type ModelState, type UseEvent, type ViewAtmosphere, type WalkGame, type WalkPlace } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { GameWalkController } from "../src/game-walk";
-import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, type Solid } from "../src/native-geometry";
+import { DEFAULT_ELEVATIONS, elementSolids, partBodySolids, partCarriedSolids, partTypeMeshes, type Solid } from "../src/native-geometry";
+import { Wardrobe } from "../src/walk-avatars";
 import { WalkGameRun, type WalkGameHost, type WalkGameView } from "../src/walk-game";
 import { WalkPlay, type WalkPlayHost } from "../src/walk-play";
+import { WalkSounds } from "../src/walk-sounds";
 
 beforeAll(async () => setPartMeshProvider(new MeshCache(await nodeManifoldEngine())));
 afterAll(() => setPartMeshProvider(null));
@@ -62,7 +64,7 @@ const game: WalkGame = {
 };
 
 type Spot = readonly [number, number, number];
-function walkIn(eye: Spot, lookAt: Spot, saved: WalkGame = game, together: Pick<WalkGameHost, "tell" | "others"> = {}) {
+function walkIn(eye: Spot, lookAt: Spot, saved: WalkGame = game, together: Pick<WalkGameHost, "tell" | "others" | "wardrobe"> = {}) {
   let model = kitchen();
   const scene = new THREE.Scene();
   const still = new THREE.Group();
@@ -89,9 +91,11 @@ function walkIn(eye: Spot, lookAt: Spot, saved: WalkGame = game, together: Pick<
   const walk = new GameWalkController();
   const views: (WalkGameView | null)[] = [];
   const worn: (string | null)[] = [];
+  const lights: (ViewAtmosphere | null)[] = [];
+  const steady: boolean[] = [];
   const run = new WalkGameRun({
-    scene, drawing: host, parts: play, hear: (tell) => { listeners.add(tell); return () => listeners.delete(tell); }, elements: () => model.elements, resetParts: () => play.restart(walk),
-    stand: (feet, yaw) => walk.standAt(feet, yaw), dress: (typeId) => worn.push(typeId), ...together,
+    scene, drawing: { ...host, solids: (part) => partCarriedSolids(part, DEFAULT_ELEVATIONS, model) }, parts: play, hear: (tell) => { listeners.add(tell); return () => listeners.delete(tell); }, elements: () => model.elements, resetParts: () => play.restart(walk),
+    stand: (feet, yaw) => walk.standAt(feet, yaw), pose: () => walk.pose(), dress: (typeId) => worn.push(typeId), light: (atmosphere) => lights.push(atmosphere), steady: (on) => steady.push(on), ...together,
   }, saved, (view) => views.push(view));
   const stand = (from: readonly [number, number, number], to: readonly [number, number, number]) => {
     camera.position.set(...from);
@@ -108,8 +112,24 @@ function walkIn(eye: Spot, lookAt: Spot, saved: WalkGame = game, together: Pick<
   };
   const shown = (id: string) => still.children.some((o) => o.visible && o.userData.elementId === id);
   const last = () => { const view = views[views.length - 1]; if (!view) throw new Error("nothing was reported"); return view; };
-  return { scene, still, listeners, play, walk, camera, run, stand, tick, shown, views, last, worn, redrawWith: (next: (m: ModelState) => ModelState) => { model = next(model); draw(); walk.invalidateColliders(); play.redraw(walk); run.redraw(); } };
+  return { scene, still, listeners, play, walk, camera, run, stand, tick, shown, views, last, worn, lights, steady, redrawWith: (next: (m: ModelState) => ModelState) => { model = next(model); draw(); walk.invalidateColliders(); play.redraw(walk); run.redraw(); } };
 }
+
+it("lets a person carry a thing with no moving parts", () => {
+  const { run, stand, tick, shown, redrawWith, last } = walkIn([7, 1.65, 1.2], [7, 1.65, 5]);
+  redrawWith((m) => {
+    const type = m.elements[asElementId("plate-type")];
+    return type?.kind === "part_type" ? { ...m, elements: { ...m.elements, [type.id]: { ...type, definition: { ...exampleFloorDrain(), typeName: "Plate" } } } } : m;
+  });
+  run.begin("server");
+  stand([6, 1.65, 1.2], [6, 0, 0]);
+  tick(0.1);
+  expect(run.facing()).toMatchObject({ partId: "plate", action: "Pick up" });
+  run.use();
+  tick(0.1);
+  expect([shown("plate"), last().status.carrying]).toEqual([false, { server: "Plate" }]);
+  expect(run.group.children.some((c) => c.visible && c.children.some((mesh) => mesh instanceof THREE.Mesh))).toBe(true);
+});
 
 it("runs itself with NPCs: the oven opens, the plate is carried, and the model gets everything back", () => {
   const { scene, still, run, tick, shown, views, last, walk } = walkIn([0, 1.65, 12], [0, 1.65, 0]);
@@ -209,6 +229,51 @@ it("takes over the server: looks at the plate to pick it up, keeps it through a 
   walk.stop();
 });
 
+it("holds a thing in each hand and one on the belt, and says why a fourth stays where it is", () => {
+  const things = ["plate", "cup", "meter", "chest"];
+  const carrying: WalkGame = {
+    ...game, carries: {},
+    bindings: { ...game.bindings, parts: { oven: "oven", ...Object.fromEntries(things.map((id) => [id, id])) } },
+    items: [{ part: "plate", name: "Plate", at: "counter", kg: 2 }, { part: "cup", name: "Cup", at: "counter", kg: 1 }, { part: "meter", name: "Meter", at: "counter", hands: 0 }, { part: "chest", name: "Chest", at: "counter", hands: 2, kg: 40 }],
+  };
+  const { run, stand, tick, last, redrawWith, camera, walk } = walkIn([7, 1.65, 1.8], [7, 1.2, 0], carrying);
+  redrawWith((m) => {
+    const plate = m.elements[asElementId("plate")];
+    return plate?.kind === "part" ? { ...m, elements: { ...m.elements, ...Object.fromEntries(things.slice(1).map((id) => [id, { ...plate, id: asElementId(id), mark: id }])) } } : m;
+  });
+  run.begin("server");
+  const look = () => { stand([7, 1.65, 1.2], [6.9, 1.2, 0]); tick(0.1); };
+  look();
+  for (const name of ["Meter", "Cup", "Plate"]) {
+    expect(run.facing()).toMatchObject({ action: "Pick up", name });
+    expect(run.use()).toMatchObject({ local: true });
+    look();
+  }
+  expect(last().status.carrying).toEqual({ server: "Meter, Cup, Plate" });
+  // It says why, and the key does nothing.
+  expect(run.facing()).toMatchObject({ partId: "chest", text: "Chest weighs 89 lb. You can carry 50 lb", idle: true });
+  expect(run.use()).toBeNull();
+  stand([7, 1.65, 1.2], [7, 1.65, 5]);
+  tick(0.1);
+  const held = run.holding(walk.pose());
+  if (!held) throw new Error("nothing held");
+  expect(held.map((hand) => hand !== null)).toEqual([true, true]);
+  expect(held[0]?.frame).not.toBe(held[1]?.frame);
+  // One on each side, and what is on the belt isn't seen.
+  const shownGroups = run.group.children.filter((c) => c.visible && c.children.some((mesh) => mesh instanceof THREE.Mesh));
+  expect(shownGroups).toEqual(expect.arrayContaining([held[0]?.frame, held[1]?.frame]));
+  const across = (frame: THREE.Object3D | undefined) => (frame ? new THREE.Box3().setFromObject(frame).getCenter(new THREE.Vector3()).x - camera.position.x : 0);
+  // Facing south, the right hand is to the west.
+  expect(across(held[1]?.frame)).toBeLessThan(0);
+  expect(across(held[0]?.frame)).toBeGreaterThan(0);
+  stand([7, 1.65, 1.2], [7, 0, 2]);
+  tick(0.1);
+  expect(run.facing()).toMatchObject({ action: "Set down", name: "Plate" });
+  run.use();
+  tick(0.1);
+  expect(last().status.carrying).toEqual({ server: "Meter, Cup" });
+});
+
 it("releases a deleted plate and takes hold of it again after undo without restarting the round", () => {
   const { run, stand, tick, last, redrawWith, walk, shown } = walkIn([7, 1.65, 1.8], [7, 1.2, 0]);
   run.begin("server");
@@ -260,6 +325,38 @@ const locked: WalkGame = {
   ],
 };
 
+it("shows what the design keeps shut like anything else, until someone tries it", () => {
+  const { locks: _none, rules: _rules, ...open } = locked;
+  const say = "The door needs 30 in. to open. There is 14 in. to the wall.";
+  const { play, run, tick, last, walk, camera } = walkIn([8, 1.65, 8], [8, 1.65, 0], { ...open, stops: [{ id: "door", part: "oven", interaction: "door", say }] });
+  run.begin("me");
+  tick(0.2);
+  expect(run.prompted(play.current())).toMatchObject({ partId: "oven", action: "Open" });
+  expect(play.use(walk, camera)).toBeNull();
+  tick(0.1);
+  expect(play.play.stateOf("oven", "door")).toBe("Shut");
+  expect(last().said.map(({ text }) => text)).toEqual([say]);
+  expect(last().status.stops).toMatchObject([{ id: "door", foundAtSeconds: expect.any(Number) }]);
+  run.dispose();
+  walk.stop();
+});
+
+it("leaves something light where it is when it can't be brought where it should go, and says why once they try", () => {
+  const say = "The hatch is 20 in. wide. The plate needs 22 in.";
+  const { run, stand, tick, shown, last, walk } = walkIn([7, 1.65, 1.2], [7, 1.65, 5], { ...game, objectives: [{ id: "serve", label: "Serve", role: "server", kind: "bring", at: "table", part: "plate" }, { id: "go", label: "Go", role: "server", kind: "reach", at: "table" }], stops: [{ id: "hatch", part: "plate", say, objectives: ["serve"] }] });
+  run.begin("server");
+  stand([7, 1.65, 1.2], [6.9, 1.2, 0]);
+  tick(0.2);
+  expect(run.facing()).toMatchObject({ partId: "plate", action: "Pick up" });
+  expect(last().said).toEqual([]);
+  expect(run.use()).toBeNull();
+  tick(0.1);
+  expect([shown("plate"), last().status.carrying, last().said.map(({ text }) => text)]).toEqual([true, {}, [say]]);
+  expect(last().status.stops).toMatchObject([{ id: "hatch", foundAtSeconds: expect.any(Number) }]);
+  run.dispose();
+  walk.stop();
+});
+
 it("keeps a locked part shut under the walker's hand, and lets a rule open it and move them", () => {
   const { play, run, tick, last, walk, camera, worn, listeners } = walkIn([8, 1.65, 8], [8, 1.65, 0], locked);
   run.begin("me");
@@ -292,7 +389,119 @@ it("keeps a locked part shut under the walker's hand, and lets a rule open it an
   walk.stop();
 });
 
-it("is one round for two people in one walk: the same NPCs, things and score, and someone goes on when the other leaves", () => {
+const spooky: WalkGame = {
+  version: 1, title: "Lights out",
+  bindings: { levels: { floor: "L1" }, places: { start: at(0, -8000), den: at(9000, -8000) } },
+  roles: [{ id: "me", name: "Me", start: "start" }, { id: "it", name: "It", start: "den", npc: true, away: true, does: [{ kind: "wait", seconds: 60 }] }],
+  rules: [
+    { id: "jump", when: [{ kind: "timer", seconds: 1 }], do: [{ kind: "move", role: "it", before: "me", aheadMm: 2000 }] },
+    { id: "gone", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "away", role: "it" }] },
+    { id: "dark", when: [{ kind: "begin" }], do: [{ kind: "look", atmosphere: { darkness: 0.9 } }] },
+  ],
+};
+
+it("puts someone right before the walker at once and takes them away again", () => {
+  const { run, tick, walk, camera } = walkIn([0, 1.65, 8], [0, 1.65, 0], spooky);
+  run.begin("me");
+  tick(0.5);
+  const it = () => run.group.getObjectByName("It (NPC)");
+  expect(it()?.visible).toBe(false);
+  tick(0.6);
+  const seen = it();
+  if (!seen) throw new Error("it isn't drawn");
+  expect(seen.visible).toBe(true);
+  // Two metres ahead of the eye, not on its way there from the den.
+  const ahead = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(2).add(camera.position);
+  expect(Math.hypot(seen.position.x - ahead.x, seen.position.z - ahead.z)).toBeLessThan(0.1);
+  tick(1);
+  expect(it()?.visible).toBe(false);
+  run.dispose();
+  walk.stop();
+});
+
+it("makes what its people wear from when it is there to play, so whoever jumps out is dressed", () => {
+  const [mascot] = builtinPartTypes().filter(({ definition }) => avatarOf(definition));
+  if (!mascot) throw new Error("no built-in avatar");
+  const material = new THREE.MeshStandardMaterial();
+  const wardrobe = new Wardrobe({ definition: () => null, types: () => [], meshes: (d) => partTypeMeshes(d, "m"), skins: () => [], material: () => material });
+  const { run, tick, walk } = walkIn([0, 1.65, 8], [0, 1.65, 0], { ...spooky, roles: spooky.roles.map((role) => (role.id === "it" ? { ...role, avatar: mascot.id } : role)) }, { wardrobe });
+  expect(wardrobe.busy).toBe(true);
+  // They are away when the game begins, and what they wear is made before anyone sees them.
+  run.begin("me");
+  tick(0.1);
+  wardrobe.step(() => true);
+  const it = () => run.group.getObjectByName("It (NPC)");
+  tick(0.5);
+  expect(it()?.visible).toBe(false);
+  for (let i = 0; i < 40 && !it()?.visible; i++) tick(0.02);
+  expect(it()?.visible).toBe(true);
+  expect(it()?.getObjectByName("Vest")).toBeUndefined();
+  // Nothing of them is on the floor before they jump out, nor once they are gone.
+  const patch = () => {
+    const [drawn] = wardrobe.shadows.group.children;
+    return drawn instanceof THREE.InstancedMesh ? drawn.geometry.getAttribute("strength").getX(0) : 0;
+  };
+  expect(patch()).toBeGreaterThan(0.9);
+  tick(1);
+  expect(it()?.visible).toBe(false);
+  expect(patch()).toBe(0);
+  // Kept between two plays, and let go with the game.
+  run.end();
+  const kept = wardrobe.figure(mascot.definition);
+  expect(kept).not.toBeNull();
+  kept?.dispose();
+  run.dispose();
+  expect(wardrobe.figure(mascot.definition)).toBeNull();
+  walk.stop();
+});
+
+it("lights the walk as the game asks, steadily in a gentle play, and gives it back", () => {
+  const { run, tick, lights, steady } = walkIn([0, 1.65, 8], [0, 1.65, 0], spooky);
+  run.gentle(true);
+  run.begin("me");
+  expect(steady).toEqual([true]);
+  tick(0.1);
+  expect(lights).toEqual([{ darkness: 0.9 }]);
+  run.end();
+  expect(lights).toEqual([{ darkness: 0.9 }, null]);
+  run.gentle(false);
+  run.begin("me");
+  tick(0.1);
+  expect(steady).toEqual([true, false]);
+  run.dispose();
+  expect(lights.at(-1)).toBeNull();
+});
+
+it("hears the game's sounds from where they are, and less far in a place that says so", () => {
+  const played = jest.spyOn(WalkSounds.prototype, "play").mockImplementation(() => undefined);
+  const bell = { id: "bell", when: [{ kind: "timer" as const, seconds: 1, every: true }], do: [{ kind: "sound" as const, sound: "bell", place: "east" }, { kind: "sound" as const, sound: "chime" }] };
+  const { run, tick, stand, walk } = walkIn([0, 1.65, 12], [0, 1.65, 0], {
+    ...game, rules: [bell], hearing: { faintFromMm: 60_000 },
+    bindings: { ...game.bindings, places: { ...game.bindings.places, east: at(12_000, -12_000), hall: { ...at(0, 0), sizeMm: { x: 6000, y: 6000 }, hearing: { fullWithinMm: 1000, faintFromMm: 8000 } } } },
+  });
+  const from = (sound: string) => played.mock.calls.filter(([name]) => name === sound).at(-1)?.[1]?.();
+  const feet = () => { const pose = walk.pose(); if (!pose) throw new Error("not walking"); return pose; };
+  expect(run.hearing(feet())).toBeUndefined();
+  run.begin(null);
+  tick(1.1);
+  // Looking north, the bell is 12 m to the right.
+  expect(from("bell")?.volume).toBeGreaterThan(0.5);
+  expect(from("bell")?.balance).toBeGreaterThan(0.6);
+  expect(played.mock.calls.find(([name]) => name === "chime")?.[1]).toBeNull();
+  expect(run.hearing(feet())).toEqual({ faintFromMm: 60_000 });
+  stand([0, 1.65, 0], [0, 1.65, -5]);
+  tick(1);
+  expect(run.hearing(feet())?.faintFromMm).toBe(8000);
+  expect(from("bell")?.volume).toBe(0);
+  run.end();
+  expect(run.hearing(feet())).toBeUndefined();
+  run.dispose();
+  walk.stop();
+  played.mockRestore();
+});
+
+/** Two people's pages in one walk, telling each other what the walk would. */
+function oneWalk(saved: WalkGame = game) {
   let now = 0;
   const clock = jest.spyOn(performance, "now").mockImplementation(() => now);
   const post: (() => void)[] = [];
@@ -302,7 +511,7 @@ it("is one round for two people in one walk: the same NPCs, things and score, an
   const other = (name: Name): Name => (name === "a" ? "b" : "a");
   const roots = new Map(names.map((name) => [name, new THREE.Object3D()]));
   const enter = (name: Name, eye: Spot, look: Spot) => {
-    const page = walkIn(eye, look, game, {
+    const page = walkIn(eye, look, saved, {
       tell: (said, runs) => post.push(() => pages.get(other(name))?.run.heard(name, said, runs)),
       others: () => [other(name)].flatMap((connection) => {
         const pose = pages.get(connection)?.walk.pose();
@@ -323,6 +532,11 @@ it("is one round for two people in one walk: the same NPCs, things and score, an
       for (const page of pages.values()) page.tick(0.02);
     }
   };
+  return { enter, tick, pages, over: () => { clock.mockRestore(); for (const page of pages.values()) page.walk.stop(); } };
+}
+
+it("is one round for two people in one walk: the same NPCs, things and score, and someone goes on when the other leaves", () => {
+  const { enter, tick, pages, over } = oneWalk();
   const a = enter("a", [0, 1.65, 12], [0, 1.65, 0]);
   tick(1);
   a.run.begin("chef");
@@ -358,8 +572,113 @@ it("is one round for two people in one walk: the same NPCs, things and score, an
   expect(b.run.use()).not.toBeNull();
   tick(0.2);
   expect(b.last().status).toMatchObject({ phase: "complete", score: 15 });
-  clock.mockRestore();
-  for (const page of [a, b]) page.walk.stop();
+  over();
+  a.walk.stop();
+});
+
+it("lets each person in a round hear it from where they stand, on their own page, whichever page plays it", () => {
+  const heard = new Map<WalkSounds, Heard | null>();
+  const played = jest.spyOn(WalkSounds.prototype, "play").mockImplementation(function (this: WalkSounds, _sound, hears) { heard.set(this, hears && hears()); });
+  const saved: WalkGame = {
+    ...game, hearing: { faintFromMm: 60_000 },
+    rules: [{ id: "bell", when: [{ kind: "timer", seconds: 1, every: true }], do: [{ kind: "sound", sound: "bell", place: "east" }] }],
+    bindings: { ...game.bindings, places: { ...game.bindings.places, east: at(12_000, -12_000), hall: { ...at(0, 0), sizeMm: { x: 6000, y: 6000 }, hearing: { fullWithinMm: 1000, faintFromMm: 8000 } } } },
+  };
+  const { enter, tick, pages, over } = oneWalk(saved);
+  const hearing = ({ run, walk }: ReturnType<typeof walkIn>) => { const pose = walk.pose(); return pose ? run.hearing(pose)?.faintFromMm : undefined; };
+  const volumes = () => [...heard.values()].map((how) => how?.volume);
+  // The one whose page plays it stands in the hall, where little is heard. The other is outside, with the bell 12 m to their right.
+  const a = enter("a", [0, 1.65, 0], [0, 1.65, -5]);
+  a.run.begin("chef");
+  a.stand([0, 1.65, 0], [0, 1.65, -5]);
+  const b = enter("b", [0, 1.65, 12], [0, 1.65, 0]);
+  tick(0.5);
+  b.stand([0, 1.65, 12], [0, 1.65, 0]);
+  tick(1.5);
+  expect([a.last(), b.last()]).toMatchObject([{ role: "chef", others: 1 }, { role: "server", others: 1 }]);
+  expect([hearing(a), hearing(b)]).toEqual([8000, 60_000]);
+  expect(heard.size).toBe(2);
+  expect(Math.min(...volumes().map(Number))).toBe(0);
+  expect(Math.max(...volumes().map(Number))).toBeGreaterThan(0.5);
+  expect([...heard.values()].find((how) => how?.volume)?.balance).toBeGreaterThan(0.6);
+  // They change places, so now it is the follower who hears little.
+  b.stand([0, 1.65, 0], [0, 1.65, -5]);
+  a.stand([0, 1.65, 12], [0, 1.65, 0]);
+  tick(1.2);
+  expect([hearing(a), hearing(b)]).toEqual([60_000, 8000]);
+  expect(volumes().filter((volume) => volume === 0)).toHaveLength(1);
+  // Someone sets the hall another way while they play, and then the one whose page played it leaves.
+  const hall = saved.bindings.places?.hall;
+  if (!hall) throw new Error("no hall");
+  const louder = { ...saved, bindings: { ...saved.bindings, places: { ...saved.bindings.places, hall: { ...hall, hearing: { faintFromMm: 90_000 } } } } };
+  for (const page of [a, b]) page.run.change(louder);
+  tick(0.5);
+  expect(hearing(b)).toBe(90_000);
+  pages.delete("a");
+  b.run.left("a");
+  tick(1);
+  expect(hearing(b)).toBe(90_000);
+  a.walk.stop();
+  over();
+  played.mockRestore();
+});
+
+/** The hall carries sound 8 m and everywhere else 60 m. The bell is 12 m from both spots, and further than either from the other. */
+const loudHall: WalkGame["bindings"] = {
+  ...game.bindings,
+  places: {
+    ...game.bindings.places, inside: at(0, 0), outside: at(0, -12_000), "bell-in": at(12_000, 0), "bell-out": at(12_000, -12_000),
+    hall: { ...at(0, 0), sizeMm: { x: 6000, y: 6000 }, hearing: { fullWithinMm: 1000, faintFromMm: 8000 } },
+  },
+};
+
+it.each([
+  ["out of the hall", "inside", "outside", "bell-out", true],
+  ["into the hall", "outside", "inside", "bell-in", false],
+])("hears a sound and words from a rule that moves them %s from where they end up, on either page", (_way, from, to, bell, hears) => {
+  const heard = new Map<WalkSounds, Heard | null>();
+  const played = jest.spyOn(WalkSounds.prototype, "play").mockImplementation(function (this: WalkSounds, sound, how) { if (sound === "bell") heard.set(this, how && how()); });
+  const { enter, tick, over } = oneWalk({
+    ...game, hearing: { faintFromMm: 60_000 }, bindings: loudHall,
+    rules: [
+      { id: "ready", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "move", role: "chef", place: from }, { kind: "move", role: "server", place: from }] },
+      { id: "go", when: [{ kind: "timer", seconds: 4 }], do: [{ kind: "move", role: "chef", place: to }, { kind: "move", role: "server", place: to }, { kind: "sound", sound: "bell", place: bell }, { kind: "say", text: "Mind the door", place: "server-start" }] },
+    ],
+  });
+  const a = enter("a", [0, 1.65, 9], [0, 1.65, 0]);
+  a.run.begin("chef");
+  const b = enter("b", [9, 1.65, 9], [9, 1.65, 0]);
+  tick(5);
+  expect([a.last(), b.last()]).toMatchObject([{ role: "chef", others: 1 }, { role: "server", others: 1 }]);
+  const volumes = [...heard.values()].map((how) => how?.volume ?? NaN);
+  expect(volumes).toHaveLength(2);
+  // The words are near enough to read from inside the hall, not from outside.
+  expect([a, b].map((page) => page.last().said.map(({ text }) => text))).toEqual(hears ? [[], []] : [["Mind the door"], ["Mind the door"]]);
+  for (const volume of volumes) if (hears) expect(volume).toBeGreaterThan(0.5); else expect(volume).toBe(0);
+  over();
+  played.mockRestore();
+});
+
+it.each([
+  ["complete", { rules: [{ id: "over", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "sound", sound: "bell", place: "bell-out" }, { kind: "end", won: true }] }] }],
+  ["lost", { rules: [{ id: "over", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "sound", sound: "bell", place: "bell-out" }, { kind: "end" }] }] }],
+  ["time_up", { timeLimitSeconds: 2 }],
+] satisfies readonly [string, Partial<WalkGame>][])("lets voices carry as usual on both pages once the round is over: %s", (phase, ends) => {
+  const played = jest.spyOn(WalkSounds.prototype, "play").mockImplementation(() => undefined);
+  const { enter, tick, over } = oneWalk({ ...game, hearing: { faintFromMm: 60_000 }, bindings: loudHall, ...ends });
+  const a = enter("a", [0, 1.65, 12], [0, 1.65, 0]);
+  a.run.begin("chef");
+  const b = enter("b", [9, 1.65, 9], [9, 1.65, 0]);
+  const hearing = () => [a, b].map(({ run, walk }) => { const pose = walk.pose(); return pose ? run.hearing(pose)?.faintFromMm : null; });
+  tick(1);
+  // The chef starts in the hall and the server outside it.
+  expect(hearing()).toEqual([8000, 60_000]);
+  tick(2);
+  // The panel with how it went is still up.
+  expect([a.last().status.phase, b.last().status.phase]).toEqual([phase, phase]);
+  expect(hearing()).toEqual([undefined, undefined]);
+  over();
+  played.mockRestore();
 });
 
 it("goes on when someone changes the game or the building: an NPC is added, a place moves, and the plate stays in hand", () => {

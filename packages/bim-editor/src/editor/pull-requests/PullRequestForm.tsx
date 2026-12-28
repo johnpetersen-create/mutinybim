@@ -11,6 +11,7 @@ import { branchParent, isOpenBranch } from '../branches/useBranches'
 import { MODEL_SETTINGS_DISCIPLINE } from '@permitzip/bim-kernel'
 import { useProposalComparison } from '../merge/useProposalComparison'
 import { MergeItems } from '../merge/MergeItems'
+import { NotDeletedNote } from '../merge/NotDeletedRecords'
 import type { DeskProps } from './PullRequestDesk'
 import { personChoices, type Pull, type Save } from './presentation'
 
@@ -105,6 +106,7 @@ export function PullRequestForm({ desk, result, pull, save, busy, cancel, presel
                     <p><strong>{preview.branchName}</strong> · Rev {preview.branchHead} → <strong>{parent.name}</strong> · Rev {preview.mainHead}</p>
                     {!preview.parts.length && <p>No changes to propose yet. You can still open a draft.</p>}
                     {!!preview.conflicts.length && <Alert>{preview.conflicts.length} conflicts need attention on the branch.</Alert>}
+                    <NotDeletedNote records={preview.notDeleted} cutShort={preview.checkCutShort} branchName={preview.branchName} targetName={parent.name} />
                     {preview.settingsChange && <p>Model settings · {preview.settingsChange.changedKeys.join(', ')}</p>}
                     {model && comparison && !!comparison.parts.length && (
                       sample ? <>

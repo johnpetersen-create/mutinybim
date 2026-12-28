@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Vec2 } from "../types";
 import type { Point3 } from "../view3d";
 
@@ -29,6 +30,35 @@ export interface Heard {
 /** People talking: full volume across a table, and still there from the far end of a building. */
 export const TALKING_RANGE: HearingRange = { fullWithinMm: 3000, faintFromMm: 30_000, faintest: 0.2 };
 
+/** A game's own sounds, such as a bell: they carry further than talk, and end. */
+export const GAME_SOUND_RANGE: HearingRange = { fullWithinMm: 5000, faintFromMm: 40_000, faintest: 0 };
+
+/**
+ * How far voices and sounds carry to someone in a game, or in one of its
+ * places. What it leaves out is as for people talking (`TALKING_RANGE`). It
+ * can't say how quiet they get: voices never go below that range's `faintest`.
+ */
+export interface WalkHearing {
+  /** This close, everyone is at full volume. */
+  readonly fullWithinMm?: number;
+  /** From here on, voices are at their quietest and a game's own sounds are gone. */
+  readonly faintFromMm?: number;
+}
+
+export const walkHearingSchema: z.ZodType<WalkHearing> = z.looseObject({
+  fullWithinMm: z.number().finite().min(500).max(100_000).optional(),
+  faintFromMm: z.number().finite().min(1000).max(500_000).optional(),
+}).refine((hearing) => { const { fullWithinMm, faintFromMm } = hearingRange(hearing); return faintFromMm > fullWithinMm; }, {
+  message: `faintFromMm must be greater than fullWithinMm: raise faintFromMm (${TALKING_RANGE.faintFromMm} when left out) or lower fullWithinMm (${TALKING_RANGE.fullWithinMm} when left out)`,
+});
+
+/** The distances a setting asks for, or `usual` without one. How quiet it gets is always `usual`'s. */
+export function hearingRange(hearing: WalkHearing | undefined, usual: HearingRange = TALKING_RANGE): HearingRange {
+  if (!hearing) return usual;
+  const { fullWithinMm = TALKING_RANGE.fullWithinMm, faintFromMm = TALKING_RANGE.faintFromMm } = hearing;
+  return { fullWithinMm, faintFromMm, faintest: usual.faintest };
+}
+
 /** Even far off to one side, the other ear hears some of it. */
 const WIDEST = 0.8;
 
@@ -56,4 +86,10 @@ function volumeAt(distance: number, near: number, { faintFromMm, faintest }: Hea
   if (distance >= faintFromMm) return faintest;
   const t = Math.log(distance / near) / Math.log(faintFromMm / near);
   return 1 - (1 - faintest) * t * t * (3 - 2 * t);
+}
+
+/** What each ear gets of it: the one on its side hears it at its volume, and the other less. */
+export function earsOf({ volume, balance }: Heard): { readonly left: number; readonly right: number } {
+  const other = volume * Math.tan(((1 - Math.abs(balance)) * Math.PI) / 4);
+  return balance < 0 ? { left: volume, right: other } : { left: other, right: volume };
 }

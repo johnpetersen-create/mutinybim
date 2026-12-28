@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { historyRouter } from '@permitzip/bim-editor/host/local'
-import { Reviews, type ActiveCopy } from '../client/Reviews'
+import { Reviews, type ActiveCopy, type ReviewComparisonSession } from '../client/Reviews'
 
 const main = '/m/sample'
 const review = { title: 'Lobby lighting', firm: 'Example Studio', summary: 'Verify <strong>clearance</strong> at the desk.', revision: 8 }
@@ -359,19 +359,33 @@ const token = { revision: 8, detailKey: 'selected', version: 'active' }
 function clickButton(name: string) {
   fireEvent.click(screen.getByRole('button', { name }))
 }
-async function openInvited(read: unknown = result({ alternative: null }), flags = { watch: true, alternatives: true }) {
+const comparison = { title: 'Native equipment option', summary: 'Inspect the actual room.', changes: [{ id: 'unit-b',
+  label: 'Standby unit B', rationale: 'Review service access.', after: { kind: 'part', typeId: 'catalog:type', levelId: 'L1',
+    position: { x: 1, y: 2 }, offsetMm: 0, rotationDeg: 0, mark: 'B', values: { serves: 'Room' } } }] }
+const noneSaved = result({ alternative: null })
+const live = { watch: true, alternatives: true }
+/** Answer the four requests that list the reviews and open one: the list, its watch, the sheet and any saved alternative. */
+function queueSheet(request: jest.Mock, { read = noneSaved, flags = live, comparison }: {
+  read?: unknown; flags?: typeof live; comparison?: unknown
+} = {}) {
   const { stream, response } = listStream()
-  const context = activeList.context
-  const card = { ...review, firm: 'Studio', detailKey: token.detailKey }
+  const { detailKey, revision, version } = token
+  const context = { ...activeList.context, version }
+  const card = { ...review, firm: 'Studio', detailKey, revision }
   const detail = {
-    detailKey: token.detailKey, revision: 8, sheet: { name: 'Entry plan', width: 1000, height: 600 },
-    markups: [{ shape: 'rect', x1: 400, x2: 100, y1: 60, y2: 160 }],
+    detailKey, revision, sheet: { name: 'Entry plan', width: 1000, height: 600 },
+    markups: [{ shape: 'rect', x1: 400, x2: 100, y1: 60, y2: 160 }], ...(comparison ? { comparison } : {}),
   }
-  const request = jest.fn()
+  request
     .mockResolvedValueOnce(result({ context, reviews: [card], watch: true }))
     .mockResolvedValueOnce(response)
     .mockResolvedValueOnce(result({ context, reviews: [card], detail, ...flags }))
     .mockResolvedValueOnce(read)
+  return stream
+}
+async function openInvited(read: unknown = noneSaved, flags = live) {
+  const request = jest.fn()
+  const stream = queueSheet(request, { read, flags })
   globalThis.fetch = request
   historyRouter.replace(main + '?branch=west')
   render(reviews())
@@ -574,6 +588,179 @@ test.each(['headers', 'body'])('a stalled submission with live access permits on
     await act(async () => stream.close())
     jest.useRealTimers()
   }
+})
+
+/** Open a sheet that includes model changes, which shows the model first, then go to the details to respond. */
+async function openCompared() {
+  const request = jest.fn()
+  const onComparison = jest.fn()
+  const session = () => onComparison.mock.calls.at(-1)![0] as ReviewComparisonSession | null
+  const client = (userId: string) => createElement(Reviews, { router: historyRouter, modelId: 'sample', modelName: 'Community Hall', userId, onOpen: () => {}, onComparison })
+  const respond = () => act(async () => session()!.details())
+  const enter = async (stream: ReadableStreamDefaultController<Uint8Array>) => {
+    fireEvent.click(await screen.findByRole('button', { name: /Open review for/ }))
+    await act(async () => stream.enqueue(Uint8Array.of(1)))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    request.mockResolvedValueOnce(noneSaved) // The sheet checks once as it opens and again when the details do.
+    await respond()
+  }
+  const compare = async () => {
+    await act(async () => clickButton('Compare in model'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(session()!.review).toMatchObject({ revision: 8, comparison })
+  }
+  let opened = 0
+  /** What the sheet has asked for since it first opened. */
+  const sent = () => request.mock.calls.filter(([url]) => String(url).includes('/alternative'))
+    .map(([, init]) => (JSON.parse(init.body) as { method: string }).method).slice(opened)
+  const stream = queueSheet(request, { comparison })
+  globalThis.fetch = request
+  historyRouter.replace(main + '?branch=west')
+  const { rerender } = render(client('reader'))
+  await act(async () => open())
+  await enter(stream)
+  opened = sent().length
+  return { request, stream, session, enter, respond, compare, sent, signIn: (userId: string) => rerender(client(userId)) }
+}
+const summary = () => screen.getByRole('textbox', { name: 'Alternative summary' })
+const sketch = () => screen.getByRole('button', { name: 'Sketch your alternative' })
+
+test('comparing in the model keeps the summary, marks, chosen shape and a half-placed point', async () => {
+  const { request, compare, respond, sent } = await openCompared()
+  sketchLine()
+  clickButton('Rectangle')
+  fireEvent.keyDown(sketch(), { key: 'ArrowDown', shiftKey: true })
+  fireEvent.keyDown(sketch(), { key: 'Enter' })
+  const before = request.mock.calls.length
+  await compare()
+  await respond()
+  expect(summary()).toHaveValue(proposal.summary)
+  expect(sketch().querySelector('line')).toHaveAttribute('x2', '510')
+  expect(screen.getByRole('button', { name: 'Rectangle' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText(/Choose the second point/)).toHaveTextContent('Cursor 51% across, 52% down.')
+  expect(request).toHaveBeenCalledTimes(before)
+  // The kept point is still the first corner of the rectangle.
+  fireEvent.keyDown(sketch(), { key: 'ArrowRight', shiftKey: true })
+  fireEvent.keyDown(sketch(), { key: 'ArrowDown', shiftKey: true })
+  fireEvent.keyDown(sketch(), { key: 'Enter' })
+  request.mockResolvedValueOnce(result(offer))
+  await act(async () => clickButton('Review alternative'))
+  expect(JSON.parse(request.mock.calls.at(-1)![1].body)).toEqual({ ...token, method: 'preview', proposal: {
+    ...proposal, markups: [...proposal.markups, { shape: 'rect', x1: 510, y1: 310, x2: 520, y2: 320 }],
+  } })
+  expect(sent()).toEqual(['preview'])
+})
+
+test('the Reviews button returns to the draft behind a comparison', async () => {
+  const { request, compare } = await openCompared()
+  sketchLine()
+  await compare()
+  const before = request.mock.calls.length
+  await act(async () => open())
+  expect(summary()).toHaveValue(proposal.summary)
+  expect(sketch().querySelector('line')).toHaveAttribute('x2', '510')
+  expect(request).toHaveBeenCalledTimes(before)
+  expect(request.mock.calls[1]![1].signal.aborted).toBe(false)
+})
+
+test.each(['before', 'during'])('an alternative reviewed %s a comparison still waits for Submit', async moment => {
+  const { request, compare, respond, sent } = await openCompared()
+  sketchLine()
+  let answer!: (value: unknown) => void
+  request.mockImplementationOnce(() => new Promise(done => { answer = done }))
+  clickButton('Review alternative')
+  if (moment === 'before') await act(async () => answer(result(offer)))
+  await compare()
+  if (moment === 'during') await act(async () => answer(result(offer)))
+  await respond()
+  expect(screen.getByText('Review your alternative')).toBeVisible()
+  expect(screen.getByText(proposal.summary)).toBeVisible()
+  expect(sent()).toEqual(['preview'])
+  request.mockResolvedValueOnce(result({ alternative: proposal }))
+  await act(async () => clickButton('Submit alternative'))
+  expect(JSON.parse(request.mock.calls.at(-1)![1].body)).toEqual({ ...token, method: 'submit', proposal, confirmation })
+  expect(screen.getByText('Submitted alternative')).toBeVisible()
+  await compare()
+  await respond()
+  expect(screen.getByText('Submitted alternative')).toBeVisible()
+  expect(sent()).toEqual(['preview', 'submit'])
+})
+
+test.each(['before', 'during'])('a reply lost %s a comparison still asks to check the submission, never to start again', async moment => {
+  const { request, compare, respond, sent } = await openCompared()
+  sketchLine()
+  let lose!: (error: Error) => void
+  request.mockResolvedValueOnce(result(offer)).mockImplementationOnce(() => new Promise((_, reject) => { lose = reject }))
+  await act(async () => clickButton('Review alternative'))
+  clickButton('Submit alternative')
+  if (moment === 'before') await act(async () => lose(new Error('reply lost')))
+  await compare()
+  if (moment === 'during') await act(async () => lose(new Error('reply lost')))
+  await respond()
+  expect(screen.getByRole('alert')).toHaveTextContent('Submission could not be confirmed.')
+  expect(screen.queryByRole('button', { name: /Propose an alternative|Submit alternative/ })).toBeNull()
+  expect(sent()).toEqual(['preview', 'submit'])
+  request.mockResolvedValueOnce(noneSaved)
+  await act(async () => clickButton('Check submission'))
+  expect(summary()).toHaveValue(proposal.summary)
+})
+
+test('a sheet with no draft checks again for a saved alternative after a comparison', async () => {
+  const { request, compare, respond, sent } = await openCompared()
+  expect(screen.getByRole('button', { name: 'Propose an alternative' })).toBeVisible()
+  await compare()
+  request.mockResolvedValueOnce(result({ alternative: proposal }))
+  await respond()
+  expect(sent()).toEqual(['read'])
+  expect(screen.getByText('Submitted alternative')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Propose an alternative' })).toBeNull()
+})
+
+test('a saved alternative that arrives after the sheet is opened again stays out of the new one', async () => {
+  let answer!: (saved: unknown) => void
+  const { request } = await openInvited(new Promise(resolve => { answer = resolve }))
+  const stream = queueSheet(request)
+  await act(async () => clickButton('Back to reviews'))
+  fireEvent.click(await screen.findByRole('button', { name: /Open review for/ }))
+  await act(async () => stream.enqueue(Uint8Array.of(1)))
+  expect(await screen.findByRole('button', { name: 'Propose an alternative' })).toBeVisible()
+  await act(async () => answer(result({ alternative: proposal })))
+  expect(screen.queryByText('Submitted alternative')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Propose an alternative' })).toBeVisible()
+})
+
+test.each([
+  'the comparison closes',
+  'the live access ends',
+  'the page is left',
+  'the person goes back to the list',
+  'another person signs in',
+])('a draft is gone once %s', async (how) => {
+  const { request, stream, session, enter, compare, sent, signIn } = await openCompared()
+  sketchLine()
+  clickButton('Rectangle')
+  fireEvent.keyDown(sketch(), { key: 'Enter' })
+  const next = queueSheet(request, { comparison })
+  if (how === 'the person goes back to the list') await act(async () => clickButton('Back to reviews'))
+  else {
+    await compare()
+    if (how === 'the live access ends') await act(async () => stream.close())
+    else if (how === 'the page is left') fireEvent(window, new Event('pagehide'))
+    else if (how === 'another person signs in') signIn('colleague')
+    else act(() => session()!.close())
+    expect(session()).toBeNull()
+    await act(async () => open())
+  }
+  expect(request.mock.calls[1]![1].signal.aborted).toBe(true)
+  await enter(next)
+  expect(screen.queryByText(proposal.summary)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sketch your alternative' })).toBeNull()
+  clickButton('Propose an alternative')
+  expect(summary()).toHaveValue('')
+  expect(sketch().querySelector('line')).toBeNull()
+  expect(screen.getByText(/Choose the first point/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Line' })).toHaveAttribute('aria-pressed', 'true')
+  expect(new Set(sent())).toEqual(new Set(['read']))
 })
 
 const recorded = {
@@ -781,9 +968,6 @@ test('idle withdrawal removes the private preview and stops further checks', asy
 test('published model comparison retains its live watch outside the dialog and clears on withdrawal', async () => {
   const context = { selected: 'here', choices: [{ key: 'here', name: 'Studio' }], version: 'current' }
   const card = { ...review, detailKey: 'selected' }
-  const comparison = { title: 'Native equipment option', summary: 'Inspect the actual room.', changes: [{ id: 'unit-b',
-    label: 'Standby unit B', rationale: 'Review service access.', after: { kind: 'part', typeId: 'catalog:type', levelId: 'L1',
-      position: { x: 1, y: 2 }, offsetMm: 0, rotationDeg: 0, mark: 'B', values: { serves: 'Room' } } }] }
   const detail = { detailKey: card.detailKey, revision: card.revision, sheet: { name: 'Plan', width: 100, height: 100 },
     markups: [{ shape: 'line', x1: 1, y1: 1, x2: 2, y2: 2 }], comparison }
   const live = listStream(), onComparison = jest.fn()

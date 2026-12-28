@@ -9,8 +9,8 @@
  * whole model is refused rather than answered from a partial slice.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { building, defineScript, equipment, parts, runScript, sightlines, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { buildViewScene, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { building, defineScript, documents, equipment, parts, runScript, sightlines, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
 import sightlineStudy from "../examples/sightline-study";
 
@@ -75,6 +75,30 @@ describe("sightlines kit", () => {
       expect(placed).toContain(v.id);
       expect(v).toMatchObject({ props: { phaseId: "phase-new", phaseFilterId: "pf-complete" } });
     }
+  });
+
+  it("limits the printed sightline mark to the requested plans independently of the section discipline", async () => {
+    const fixture = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = "Level 1";
+        const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+        const result = sightlines.visibility(ctx, { viewpoint: { name: "Walk", level, at: at(2045, 2070) }, targets: { marks: ["ST-EF-1"] } });
+        const spec = { level, discipline: "architecture", result };
+        const cut = sightlines.section(ctx, { ...spec, showInDisciplines: ["mechanical"] });
+        const sheet = documents.sheet(ctx, { number: "A-802", name: "Alley study" });
+        documents.place(ctx, sheet, cut, { x: units.mm(200), y: units.mm(140) });
+        for (const discipline of ["mechanical", "electrical"]) {
+          documents.planView(ctx, { id: discipline, level, name: discipline, discipline, crop: { from: at(2000, 1980), to: at(2070, 2080) } });
+        }
+      },
+    });
+    const output = await run(studied.model, fixture);
+    if (output.kind !== "edits") throw new Error("Expected a sheet and two plans");
+    const model = runCmds(studied.model, output.batches);
+    const printed = (id: string) => buildViewScene(model, id).scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+    expect(printed("mechanical")).toContain("A-802");
+    expect(printed("electrical")).not.toContain("A-802");
   });
 
   it("finds a wide screen even when its insertion point is well outside the sightline", async () => {

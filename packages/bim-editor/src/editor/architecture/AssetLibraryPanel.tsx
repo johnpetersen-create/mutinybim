@@ -17,7 +17,7 @@ import {
 import { withPackSet, type PackSet } from '@permitzip/bim-kernel/packs'
 import { getCachedVisualAssetThumbnail, renderVisualAssetThumbnail } from '@permitzip/bim-viewer-3d'
 import { Box, Download, Layers, Palette, Plus, Search, Sparkles, Star, Trees, Upload, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { GlbUploadSection, type GlbAssetSubmission } from './GlbUploadSection'
 import { MaterialAuthorDialog, type AuthoredMaterialSubmission } from './MaterialAuthorDialog'
 import { UnsavedLibraryAlert } from './UnsavedLibraryAlert'
@@ -37,12 +37,29 @@ import { cn } from '../../ui/cn'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../ui/empty'
 import { Input } from '../../ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Separator } from '../../ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 
 export type AssetLibraryTab = 'assets' | 'materials' | 'assemblies'
 
 export type AssetLibraryDiscipline = string
+
+/** The three things a visual asset can be narrowed by, beside its discipline. */
+type AssetKindFacet = 'category' | 'materialId' | 'componentType'
+type AssetKinds = Readonly<Record<AssetKindFacet, string>>
+const ANY = 'any'
+const ANY_KIND: AssetKinds = { category: ANY, materialId: ANY, componentType: ANY }
+const FACETS: readonly { readonly id: AssetKindFacet; readonly label: string; readonly any: string }[] = [
+  { id: 'category', label: 'Category', any: 'Any category' },
+  { id: 'materialId', label: 'Material', any: 'Any material' },
+  { id: 'componentType', label: 'Component', any: 'Any component' },
+]
+function facetValues(asset: VisualAssetDef, facet: AssetKindFacet): readonly string[] {
+  if (facet === 'materialId') return asset.materialIds ?? []
+  const value = asset[facet]
+  return value ? [value] : []
+}
 
 const MM_PER_FOOT = 304.8
 
@@ -78,7 +95,9 @@ export interface AssetLibraryPanelProps {
   /** Unit system used to lead dimension readouts (default `'metric'`). */
   readonly unitSystem?: 'metric' | 'imperial'
   /** Called when the user clicks "Attach to Selected" on a visual asset card. */
-  readonly onAttachVisualAsset?: (asset: VisualAssetDef) => void
+  readonly onAttachVisualAsset?: (asset: VisualAssetDef) => void | Promise<void>
+  /** Starts placing the part an asset pictures. Shown only on an asset that names its part type. */
+  readonly onPlaceVisualAsset?: (asset: VisualAssetDef) => void
   /** Called when the user clicks "Scatter on Site" on a vegetation or context visual asset card. */
   readonly onScatterAsset?: (asset: VisualAssetDef) => void
   /** Called when the user clicks "Apply to Selected" on a PBR material card. */
@@ -280,10 +299,35 @@ function AssetKindIcon({ kind }: { readonly kind: VisualAssetDef['catalogKind'] 
   return <Box className="size-6 opacity-80" />
 }
 
+/** True once the element has come near the screen. A mesh made on request is then made only for cards someone reaches. */
+function useReached(ref: RefObject<HTMLElement | null>): boolean {
+  const [reached, setReached] = useState(() => typeof IntersectionObserver === 'undefined')
+  useEffect(() => {
+    const el = ref.current
+    if (reached || !el) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setReached(true)
+    }, { rootMargin: '200px' })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [reached, ref])
+  return reached
+}
+
 function VisualAssetPreview({ asset }: { readonly asset: VisualAssetDef }): ReactNode {
+  const box = useRef<HTMLDivElement>(null)
+  const reached = useReached(box)
+  return (
+    <div ref={box} className="size-full">
+      {reached ? <VisualAssetPicture asset={asset} uri={asset.previewUri ?? asset.uri} /> : null}
+    </div>
+  )
+}
+
+function VisualAssetPicture({ asset, uri }: { readonly asset: VisualAssetDef; readonly uri: string }): ReactNode {
   const [renderedUri, setRenderedUri] = useState<string | null>(() => {
     if (asset.thumbnailUri) return asset.thumbnailUri
-    return asset.uri ? getCachedVisualAssetThumbnail(asset.uri) : null
+    return uri ? getCachedVisualAssetThumbnail(uri) : null
   })
 
   useEffect(() => {
@@ -291,17 +335,17 @@ function VisualAssetPreview({ asset }: { readonly asset: VisualAssetDef }): Reac
       setRenderedUri(asset.thumbnailUri)
       return
     }
-    if (!asset.uri) {
+    if (!uri) {
       setRenderedUri(null)
       return
     }
-    const cached = getCachedVisualAssetThumbnail(asset.uri)
+    const cached = getCachedVisualAssetThumbnail(uri)
     if (cached) {
       setRenderedUri(cached)
       return
     }
     let cancelled = false
-    void renderVisualAssetThumbnail(asset.uri).then((dataUrl) => {
+    void renderVisualAssetThumbnail(uri).then((dataUrl) => {
       if (!cancelled && dataUrl) {
         setRenderedUri(dataUrl)
       }
@@ -309,7 +353,7 @@ function VisualAssetPreview({ asset }: { readonly asset: VisualAssetDef }): Reac
     return () => {
       cancelled = true
     }
-  }, [asset.thumbnailUri, asset.uri])
+  }, [asset.thumbnailUri, uri])
 
   if (renderedUri) {
     return (
@@ -361,6 +405,7 @@ export function AssetLibraryPanel({
   disabledReason = null,
   unitSystem = 'metric',
   onAttachVisualAsset,
+  onPlaceVisualAsset,
   onScatterAsset,
   onApplyMaterial,
   onApplyLayerSet,
@@ -373,6 +418,7 @@ export function AssetLibraryPanel({
   const [searchQuery, setSearchQuery] = useState('')
   const [discipline, setDiscipline] = useState<AssetLibraryDiscipline>('all')
   const [featuredOnly, setFeaturedOnly] = useState(false)
+  const [kinds, setKinds] = useState<AssetKinds>(ANY_KIND)
   const [hostedAssets, setHostedAssets] = useState<readonly VisualAssetDef[]>([])
   const [hostedMaterials, setHostedMaterials] = useState<readonly MaterialDef[]>([])
   const [authorMaterialOpen, setAuthorMaterialOpen] = useState(false)
@@ -534,6 +580,20 @@ export function AssetLibraryPanel({
     ]
   }, [mergedAssets, mergedMaterials, mergedLayerSets])
 
+  // What can be picked is what the discipline holds, so no choice leads to an empty list by itself.
+  const facetOptions = useMemo(() => {
+    const within = mergedAssets.filter((asset) => discipline === 'all' || inferAssetDiscipline(asset) === discipline)
+    const name = (facet: AssetKindFacet, value: string) => facet === 'materialId'
+      ? mergedMaterials.find((m) => m.id === value)?.name ?? formatLabel(value.slice(value.indexOf('.') + 1))
+      : formatLabel(value)
+    return FACETS.map((facet) => ({
+      ...facet,
+      options: [...new Set(within.flatMap((asset) => facetValues(asset, facet.id)))]
+        .map((value) => ({ value, label: name(facet.id, value) }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    }))
+  }, [mergedAssets, mergedMaterials, discipline])
+
   const normalizedQuery = searchQuery.trim().toLowerCase()
 
   const filteredAssets = useMemo(() => {
@@ -543,6 +603,7 @@ export function AssetLibraryPanel({
         const assetDiscipline = inferAssetDiscipline(asset)
         if (assetDiscipline !== discipline) return false
       }
+      if (FACETS.some(({ id }) => kinds[id] !== ANY && !facetValues(asset, id).includes(kinds[id]))) return false
       if (normalizedQuery) {
         const haystack = [
           asset.id,
@@ -550,6 +611,7 @@ export function AssetLibraryPanel({
           asset.domain ?? '',
           asset.category ?? '',
           asset.catalogKind ?? '',
+          asset.componentType ?? '',
           asset.description ?? '',
           asset.author ?? '',
           asset.license ?? '',
@@ -561,7 +623,7 @@ export function AssetLibraryPanel({
       }
       return true
     })
-  }, [mergedAssets, featuredOnly, discipline, normalizedQuery])
+  }, [mergedAssets, featuredOnly, discipline, kinds, normalizedQuery])
 
   const filteredMaterials = useMemo(() => {
     const anyFeatured = mergedMaterials.some(
@@ -632,16 +694,18 @@ export function AssetLibraryPanel({
   const layerHostSelected = hasSelectedLayerHost ?? elementSelected
 
   const canAttachAsset = !disabledReason && Boolean(onAttachVisualAsset) && partSelected
+  const canPlaceAsset = !disabledReason && Boolean(onPlaceVisualAsset)
   const canScatterAsset = !disabledReason && Boolean(onScatterAsset)
   const canApplyMaterial = !disabledReason && Boolean(onApplyMaterial) && elementSelected
   const canApplyAssembly = !disabledReason && Boolean(onApplyLayerSet) && layerHostSelected
 
-  const hasActiveFilters = normalizedQuery.length > 0 || discipline !== 'all' || featuredOnly
+  const hasActiveFilters = normalizedQuery.length > 0 || discipline !== 'all' || featuredOnly || (currentTab === 'assets' && FACETS.some(({ id }) => kinds[id] !== ANY))
 
   const resetFilters = () => {
     setSearchQuery('')
     setDiscipline('all')
     setFeaturedOnly(false)
+    setKinds(ANY_KIND)
   }
 
   return (
@@ -712,7 +776,10 @@ export function AssetLibraryPanel({
                 variant={active ? 'default' : 'outline'}
                 aria-pressed={active}
                 data-testid={`asset-library-discipline-${opt.id}`}
-                onClick={() => setDiscipline(opt.id)}
+                onClick={() => {
+                  setDiscipline(opt.id)
+                  setKinds(ANY_KIND)
+                }}
               >
                 {opt.label}
               </Button>
@@ -796,6 +863,25 @@ export function AssetLibraryPanel({
               {showGlbUpload ? 'Hide Upload' : 'Upload .glb'}
             </Button>
           </div>
+          {facetOptions.some((facet) => facet.options.length > 1) ? (
+            <div role="group" aria-label="Narrow visual assets" data-testid="asset-library-facets" className="mb-2.5 grid shrink-0 grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {facetOptions.map((facet) => (
+                <Select key={facet.id} value={kinds[facet.id]} onValueChange={(value) => setKinds((prev) => ({ ...prev, [facet.id]: value }))} disabled={facet.options.length === 0}>
+                  <SelectTrigger size="sm" aria-label={facet.label} data-testid={`asset-library-facet-${facet.id}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value={ANY}>{facet.any}</SelectItem>
+                      {facet.options.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              ))}
+            </div>
+          ) : null}
           {showGlbUpload ? (
             <div className="mb-2.5 shrink-0">
               <GlbUploadSection
@@ -883,6 +969,11 @@ export function AssetLibraryPanel({
                                 {formatLabel(asset.category)}
                               </Badge>
                             ) : null}
+                            {asset.componentType ? (
+                              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                                {formatLabel(asset.componentType)}
+                              </Badge>
+                            ) : null}
                             {asset.catalogKind && asset.catalogKind !== 'item' ? (
                               <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
                                 {formatLabel(asset.catalogKind)}
@@ -905,6 +996,15 @@ export function AssetLibraryPanel({
                             >
                               {formatBoundsDimensions(asset.boundsMm, unitSystem)}
                             </div>
+                          ) : null}
+
+                          {asset.dimensionBasis ? (
+                            <p data-testid={`asset-basis-${asset.id}`} className="text-[11px] text-muted-foreground">
+                              {asset.dimensionBasis === 'illustrative' ? 'Generic illustration, not a product.' : 'Sizes checked against the product.'}
+                            </p>
+                          ) : null}
+                          {asset.origin ? (
+                            <p className="line-clamp-2 text-[11px] text-muted-foreground" title={asset.origin}>Origin: {asset.origin}</p>
                           ) : null}
 
                           {asset.tags && asset.tags.length > 0 ? (
@@ -935,14 +1035,29 @@ export function AssetLibraryPanel({
 
                       <CardFooter className="flex flex-col items-stretch gap-1.5 border-border bg-muted/40">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {asset.partTypeId && onPlaceVisualAsset ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="default"
+                              disabled={!canPlaceAsset}
+                              title={disabledReason ?? 'Place this part in the model'}
+                              data-testid={`asset-place-${asset.id}`}
+                              onClick={() => onPlaceVisualAsset(asset)}
+                              className="flex-1"
+                            >
+                              <Plus className="size-3" />
+                              Place
+                            </Button>
+                          ) : null}
                           <Button
                             type="button"
                             size="xs"
-                            variant="default"
+                            variant={asset.partTypeId && onPlaceVisualAsset ? 'outline' : 'default'}
                             disabled={!canAttachAsset}
                             title={attachHint ?? 'Attach visual asset to selected part'}
                             data-testid={`asset-attach-${asset.id}`}
-                            onClick={() => onAttachVisualAsset?.(asset)}
+                            onClick={() => void onAttachVisualAsset?.(asset)}
                             className="flex-1"
                           >
                             Attach to Selected

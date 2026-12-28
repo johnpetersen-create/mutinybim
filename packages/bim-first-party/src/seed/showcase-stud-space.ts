@@ -6,10 +6,12 @@ import { WALL_RECESS_PARAMS, type Command, type PartTypeDefinition } from "@perm
  * `checks.clashes` says of a post, a header, a pipe and a recessed box:
  *
  * - W-1 is the gypsum partition, whose layer set marks its 3 5/8 in. layer as
- *   stud space. All four fit in the studs. Clear.
+ *   stud space. All four fit in the studs. A drain arm (CD-4) comes in through
+ *   its south face and turns down in the studs. Clear.
  * - W-2 is the same partition with a pipe too near one face and a box that
  *   reaches the far board. Two errors (`clash-hard`), each naming the layer it
- *   stands into.
+ *   stands into. A riser (CD-5) at its east end comes out of the studs there.
+ *   A third, saying by how much.
  * - W-3 is concrete block with no layers stated. The pipe that fits in W-1
  *   meets it as a solid. Reported (`clash-hard`).
  * - W-4 is block with a sloped top, its boxes in the 3 in. pockets their type
@@ -40,7 +42,7 @@ export const STUD_SPACE_IDS = {
   roofs: ["a204-roof-4"],
   posts: ["a204-post-1"],
   headers: ["a204-header-1"],
-  pipes: ["a204-pipe-1-s1", "a204-pipe-2-s1", "a204-pipe-3-s1"],
+  pipes: ["a204-pipe-1-s1", "a204-pipe-2-s1", "a204-pipe-3-s1", "a204-pipe-4-s1", "a204-pipe-4-f1", "a204-pipe-4-s2", "a204-pipe-5-s1"],
   boxes: ["a204-box-1", "a204-box-2", "a204-box-3", "a204-box-4"],
 } as const;
 /** The clashes on the strip, as sorted element ids. */
@@ -49,6 +51,7 @@ export const STUD_SPACE_FINDINGS: readonly (readonly [rule: string, ids: readonl
   ["clash-hard", ["a204-box-4", "a204-wall-4"]],
   ["clash-hard", ["a204-pipe-2-s1", "a204-wall-2"]],
   ["clash-hard", ["a204-pipe-3-s1", "a204-wall-3"]],
+  ["clash-hard", ["a204-pipe-5-s1", "a204-wall-2"]],
 ];
 
 const at = (xFt: number, wall: number, yIn = 0) => ({ x: Math.round(X0 + xFt * FT), y: Math.round(Y0 - wall * PITCH_FT * FT + yIn * IN) });
@@ -87,6 +90,11 @@ export function showcaseStudSpace(): readonly Command[] {
     type: "route_run", idPrefix: `a204-pipe-${i + 1}`, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: IN, material: "copper" }, elevationMm: Math.round(3.5 * FT),
     system: { id: "sys-a204-cond", kind: "condensate", name: "A-204 condensate" }, points: [at(3, i, yIn), at(8, i, yIn)],
   });
+  /** A 1 in. pipe that turns or stands: points with their height over the floor, ft. */
+  const upright = (n: 4 | 5, points: readonly (readonly [at: ReturnType<typeof at>, zFt: number])[]): Command => ({
+    type: "route_run", idPrefix: `a204-pipe-${n}`, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: IN, material: "copper" }, elevationMm: Math.round((points[0]?.[1] ?? 0) * FT),
+    system: { id: "sys-a204-cond", kind: "condensate", name: "A-204 condensate" }, points: points.map(([p, zFt]) => ({ ...p, elevationMm: Math.round(zFt * FT) })),
+  });
   const box = (n: 0 | 1 | 2 | 3, i: 0 | 1 | 3, xFt: number, depthIn: number, inIn = 0): Command => ({
     type: "place_part", partId: ids.boxes[n], typeId: `showcase.recessed-box-${depthIn}${i === 3 ? "-pocket" : ""}`, partType: boxType(depthIn, i === 3), levelId: "L1",
     position: at(xFt, i), offsetMm: Math.round(3.5 * FT), mark: `BX-${n + 1}`,
@@ -111,6 +119,8 @@ export function showcaseStudSpace(): readonly Command[] {
     pipe(0, 0),
     pipe(1, 1.5),
     pipe(2, 0),
+    upright(4, [[at(11.3, 0, -14), 1.5], [at(11.3, 0), 1.5], [at(11.3, 0), 0.25]]),
+    upright(5, [[at(LENGTH_FT - 0.25 / 12, 1), 8], [at(LENGTH_FT - 0.25 / 12, 1), 1]]),
     box(0, 0, 10, 3),
     box(1, 1, 10, 4.5),
     box(2, 3, 4, POCKET_IN),
@@ -130,7 +140,7 @@ export function showcaseStudSpace(): readonly Command[] {
     ...([["W-4", 6, 6.5], ["BX-3", 4, 4.5]] as const).map(([text, x, y]): Command => ({
       type: "add_drawing_item", itemId: `tag-a204-elevation-${text.toLowerCase()}`, ownerId: elevationId, shape: "text", points: [{ x: (x + 1) * FT, y: y * FT }], text, textSize: 2.4,
     })),
-    ...([["BUP-1", 1.5, 0, 6], ["CD-1", 5.5, 0, 6.5], ["HDR-1", 7.5, 0, 6.5], ["CD-2", 5.5, 1, 6.5], ["CD-3", 5.5, 2, 7.5], ["W-1", 0.3, 0, -7], ["W-2", 0.3, 1, -7], ["W-3", 0.3, 2, -8.5], ["W-4", 0.3, 3, -8.5]] as const).map(([text, x, i, y]): Command => ({
+    ...([["BUP-1", 1.5, 0, 6], ["CD-1", 5.5, 0, 6.5], ["HDR-1", 7.5, 0, 6.5], ["CD-2", 5.5, 1, 6.5], ["CD-3", 5.5, 2, 7.5], ["CD-4", 11.45, 0, -10], ["CD-5", 11.6, 1, 6.5], ["W-1", 0.3, 0, -7], ["W-2", 0.3, 1, -7], ["W-3", 0.3, 2, -8.5], ["W-4", 0.3, 3, -8.5]] as const).map(([text, x, i, y]): Command => ({
       type: "add_drawing_item", itemId: `tag-a204-${text.toLowerCase()}`, ownerId: planId, shape: "text", points: [at(x, i, y)], text, textSize: 2.4,
     })),
     { type: "create_sheet", sheetId, number: "A-204", name: "INSIDE A WALL", discipline: "architecture", group: "Architectural", sortOrder: 204 },
@@ -140,12 +150,12 @@ export function showcaseStudSpace(): readonly Command[] {
       type: "create_text_note", itemId: "note-a204-studs", ownerId: sheetId, at: { x: 580, y: 75 }, width: 205, textSize: 3,
       paragraphs: [
         { runs: [{ text: "INSIDE A WALL", bold: true, size: 4.5 }] },
-        line("W-1   CLEAR   POST BUP-1, HEADER HDR-1 (THE LINE OVER CD-1, 7 FT UP), PIPE CD-1 AND RECESSED BOX BX-1 FIT IN THE 3 5/8 IN. STUD LAYER."),
-        line("W-2   ERROR   PIPE CD-2 IS TOO NEAR THE FACE. BOX BX-2 REACHES THE FAR BOARD. EACH FINDING SAYS HOW FAR, AND INTO WHICH LAYER."),
+        line("W-1   CLEAR   POST BUP-1, HEADER HDR-1 (THE LINE OVER CD-1, 7 FT UP), PIPE CD-1 AND RECESSED BOX BX-1 FIT IN THE 3 5/8 IN. STUD LAYER. DRAIN ARM CD-4 COMES IN THROUGH ONE FACE AND TURNS DOWN IN THE STUDS."),
+        line("W-2   ERROR   PIPE CD-2 IS TOO NEAR THE FACE. BOX BX-2 REACHES THE FAR BOARD. RISER CD-5 COMES OUT OF THE WALL'S END. EACH FINDING SAYS HOW FAR, AND INTO WHAT."),
         line("W-3   ERROR   BLOCK IS SOLID, SO PIPE CD-3 MEETS THE WALL."),
         line("W-4   BLOCK UNDER A SLOPED TOP. ITS BOXES STATE THEIR OWN 3 IN. DEEP POCKET. BX-3   CLEAR   ON THE FACE. BX-4   ERROR   SET 1/2 IN. IN, SO THE FINDING SAYS 1/2 IN. PAST ITS POCKET."),
         line("COORDINATION CHECK", true),
-        line("A wall has stud space where a layer of its layer set says so (studSpace). Anything that crosses the wall, and any wall that states no stud space, is checked as a solid."),
+        line("A wall has stud space where a layer of its layer set says so (studSpace). Anything that goes on out of the far face, and any wall that states no stud space, is checked as a solid."),
         line("Holes and notches in studs and plates aren't checked. The BIMScript example wall-stud-space finds a post and a pipe like these and fixes both."),
       ],
     },

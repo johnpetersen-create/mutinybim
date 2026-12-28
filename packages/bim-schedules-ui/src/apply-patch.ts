@@ -48,16 +48,25 @@ function pick(col: ColumnValues, order: readonly number[]): ColumnValues {
   const n = order.length;
   if (col.type === "quantity") {
     const v = new Float64Array(n);
-    for (let i = 0; i < n; i++) v[i] = order[i]! < 0 ? NaN : (col.values[order[i]!] ?? NaN);
+    for (let i = 0; i < n; i++) {
+      const from = order[i];
+      v[i] = from === undefined || from < 0 ? NaN : (col.values[from] ?? NaN);
+    }
     return { type: "quantity", kind: col.kind, values: v };
   }
   if (col.type === "boolean") {
     const v = new Int8Array(n);
-    for (let i = 0; i < n; i++) v[i] = order[i]! < 0 ? -1 : (col.values[order[i]!] ?? -1);
+    for (let i = 0; i < n; i++) {
+      const from = order[i];
+      v[i] = from === undefined || from < 0 ? -1 : (col.values[from] ?? -1);
+    }
     return { type: "boolean", values: v };
   }
-  const v: (string | null)[] = new Array(n);
-  for (let i = 0; i < n; i++) v[i] = order[i]! < 0 ? null : (col.values[order[i]!] ?? null);
+  const v = new Array<string | null>(n);
+  for (let i = 0; i < n; i++) {
+    const from = order[i];
+    v[i] = from === undefined || from < 0 ? null : (col.values[from] ?? null);
+  }
   return { type: "text", values: v };
 }
 

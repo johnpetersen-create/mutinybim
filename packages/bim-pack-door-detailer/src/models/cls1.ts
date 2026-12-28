@@ -51,8 +51,8 @@ export const CLS1_DESIGN_PROPERTIES = ["FireDoesNotUnlock"] as const;
 
 export const CLS1_SWITCHES = ["BothLevers", "RexUnlocks", "IgnoreLockdown", "RestartClearsLockdown"] as const;
 
-export function checkCls1Constants(c: Cls1Constants): void {
-  checkConstants("CLS-1", c as unknown as Cls1Constants & Readonly<Record<string, unknown>>, CLS1_SWITCHES);
+export function checkCls1Constants(c: object): asserts c is Cls1Constants {
+  checkConstants("CLS-1", c, CLS1_SWITCHES);
 }
 
 export function cls1Spec(c: Cls1Constants, options: ModelOptions = {}): Spec<Cls1State> {

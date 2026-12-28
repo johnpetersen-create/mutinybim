@@ -25,6 +25,8 @@ import { readPictureFile, type PictureFile } from "../picture-bytes";
 
 /** Peers that store and draw paintings on materials (`MaterialTextureMaps.paint`). */
 export const MATERIALS_PAINT_FEATURE = "materials:paint_1";
+/** Peers that also know the layers `normal` and `shine`, and `cutout`. */
+export const MATERIALS_PAINT_2_FEATURE = "materials:paint_2";
 
 /**
  * The most one painting holds. `coords` and `marks` bound what a record adds
@@ -185,17 +187,36 @@ export type Painting = z.infer<typeof paintingSchema>;
  * - `relief`: height, black low and white high, on a middle grey (`#808080`) surface.
  * - `roughness`: black polished, white matt.
  * - `glow`: light of its own, on black.
+ *
+ * Two hold what other programs export, instead of `relief` and `roughness`:
+ * - `normal`: which way the surface faces, `#8080ff` straight out, green up.
+ * - `shine`: green is roughness and blue is metal, each times the material's own.
  */
 export const materialPaintSchema = z
-  .strictObject({ color: paintingSchema.optional(), relief: paintingSchema.optional(), roughness: paintingSchema.optional(), glow: paintingSchema.optional() })
-  .refine((p) => Object.values(p).some(Boolean), "Give at least one painting: color, relief, roughness or glow");
+  .strictObject({ color: paintingSchema.optional(), relief: paintingSchema.optional(), roughness: paintingSchema.optional(), glow: paintingSchema.optional(), normal: paintingSchema.optional(), shine: paintingSchema.optional() })
+  .refine((p) => Object.values(p).some(Boolean), "Give at least one painting: color, relief, roughness, glow, normal or shine")
+  .refine((p) => !p.relief || !p.normal, "Give relief or normal, not both: each says how the surface is raised")
+  .refine((p) => !p.roughness || !p.shine, "Give roughness or shine, not both: shine has the roughness in its green");
 export type MaterialPaint = z.infer<typeof materialPaintSchema>;
-export const PAINT_LAYERS = ["color", "relief", "roughness", "glow"] as const;
+export const PAINT_LAYERS = ["color", "relief", "roughness", "glow", "normal", "shine"] as const;
 export type PaintLayer = (typeof PAINT_LAYERS)[number];
 
-/** `repeat`: at its real size, again and again. `once`: stretched to fit each side it is on. */
-export const PAINT_FITS = ["repeat", "once"] as const;
+/** Whether these textures hold something a peer with only `materials:paint_1` would lose. */
+export function texturesNeedPaint2(textures: { readonly paint?: MaterialPaint | undefined; readonly cutout?: number | undefined; readonly fit?: PaintFit | undefined } | undefined): boolean {
+  return textures?.fit === "wrap" || textures?.cutout !== undefined || textures?.paint?.normal !== undefined || textures?.paint?.shine !== undefined;
+}
+
+/**
+ * `repeat`: at its real size, again and again. `once`: stretched to fit each side it is on.
+ * `wrap`: as a surface from a file says where its picture goes, over again past the picture's edges.
+ */
+export const PAINT_FITS = ["repeat", "once", "wrap"] as const;
 export type PaintFit = (typeof PAINT_FITS)[number];
+
+/** Whether a paint is laid whole on what it covers, not by its real size. */
+export function laidWhole(fit: PaintFit | undefined): boolean {
+  return fit === "once" || fit === "wrap";
+}
 
 /** Every picture file a paint names. */
 export function paintPictures(paint: MaterialPaint): PictureRef[] {
@@ -217,13 +238,26 @@ export async function checkPicture(ref: PictureRef, bytes: Uint8Array): Promise<
   return (await matchesContentDigest(bytes, ref.contentHash)) ? file : { problem: "The file isn't the picture that was put here: its digest differs." };
 }
 
-/** The paint less its picture files, for a copy that leaves the project they are kept in. Undefined when nothing else was drawn. */
-export function paintWithoutPictures(paint: MaterialPaint): MaterialPaint | undefined {
+/** What a library names a picture it keeps a copy of: only by its digest, so the name says nothing about where it came from. */
+export const libraryPicture = (contentHash: string): PictureRef => ({ fileId: `library:${contentHash}`, contentHash });
+/** Whether a picture is a library's copy, read from the library and not from the project. */
+export const isLibraryPicture = (fileId: string): boolean => fileId.startsWith("library:");
+
+/** The digest a library keeps its copy of this picture under, the picture itself when it comes along as it is, or null when it stays behind. */
+export type PictureKept = (picture: PictureRef) => string | PictureRef | null;
+const NONE_KEPT: PictureKept = () => null;
+
+/** The paint less its picture files but those a library keeps, for a copy that leaves the project. Undefined when nothing is left on it. */
+export function paintWithoutPictures(paint: MaterialPaint, keptBy: PictureKept = NONE_KEPT): MaterialPaint | undefined {
   if (paintPictures(paint).length === 0) return paint;
+  const keep = <M extends PaintMark>(m: M): M[] => {
+    if (m.kind !== "picture") return [m];
+    const kept = keptBy(m.picture);
+    return kept === null ? [] : [{ ...m, picture: typeof kept === "string" ? libraryPicture(kept) : kept }];
+  };
   const kept = (marks: readonly PaintMark[]): PaintMark[] => marks.flatMap((m): PaintMark[] => {
-    if (m.kind === "picture") return [];
-    if (!("marks" in m)) return [m];
-    const inner = m.marks.filter((n) => n.kind !== "picture");
+    if (!("marks" in m)) return keep(m);
+    const inner = m.marks.flatMap((n) => keep(n));
     return inner.length > 0 ? [{ ...m, marks: inner }] : [];
   });
   const out: { -readonly [K in PaintLayer]?: Painting } = {};
@@ -237,15 +271,18 @@ export function paintWithoutPictures(paint: MaterialPaint): MaterialPaint | unde
 
 /**
  * A material's textures as a copy that leaves its project may have them: what
- * was drawn stays, picture files go. Gives back the same object when it names none.
+ * was drawn stays, and so do the pictures a library keeps; other picture files
+ * go. Gives back the same object when it names none.
  */
-export function texturesWithoutPictures<T extends { readonly paint?: MaterialPaint | undefined }>(textures: T): T {
+export function texturesWithoutPictures<T extends { readonly paint?: MaterialPaint | undefined }>(textures: T, keptBy?: PictureKept): T {
   if (!textures.paint) return textures;
-  const paint = paintWithoutPictures(textures.paint);
+  const paint = paintWithoutPictures(textures.paint, keptBy);
   if (paint === textures.paint) return textures;
   const out: Record<string, unknown> = { ...textures, paint };
   // How a paint is laid says nothing without one.
   if (!paint) for (const key of ["paint", "fit", "faces"]) delete out[key];
+  // Nor what is cut away, without the colors that say where.
+  if (!paint?.color) delete out.cutout;
   return out as T;
 }
 

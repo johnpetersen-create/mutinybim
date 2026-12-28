@@ -29,6 +29,12 @@ export function leftOf(p: PlanPt, a: PlanPt, b: PlanPt): number {
   return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 }
 
+/** In millimetres: no height above its longest side worth the name (1 nm or less). `det` is twice the signed area. */
+export function degenerateFace(a: PlanPt, b: PlanPt, c: PlanPt, det: number): boolean {
+  const longest = Math.max(Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - a.x, c.y - a.y), Math.hypot(c.x - b.x, c.y - b.y));
+  return Math.abs(det) <= longest * 1e-6;
+}
+
 export function makePlanTri(a: PlanPt, b: PlanPt, c: PlanPt): PlanTri {
   const signed = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
   const p = signed < 0 ? c : b;

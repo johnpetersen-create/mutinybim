@@ -42,6 +42,7 @@ import { MeshCache, type TriangleMesh } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { partMesh, setPartMeshProvider, type PartMeshProvider } from "../src";
 import { drawPartClearances } from "../src/drawing/runs";
+import { sweptBounds } from "../src/part-model/motion";
 import { apply, boxCorners } from "../src/part-model/resolve-2";
 import { posePreparedPartModel3, preparePartModel3, resolvePartModel3 } from "../src/part-model/resolve-3";
 import { resolveDim } from "../src/parts";
@@ -84,6 +85,18 @@ it("poses one prepared door independently at each joint value, including after a
     expect(state.bodies).toStrictEqual(direct.bodies);
     expect(state.joints).toStrictEqual(direct.joints);
   }
+});
+
+it("refuses to bound a sweep with a state or a body missing, never bounding less than it was given", () => {
+  const run = partSweep(leaves(), {}, { param: "fold_q", from: 0, to: 1, steps: 4 });
+  if ("refusedAt" in run) throw new Error(run.why);
+  expect(sweptBounds(run.states, 0)?.states).toBe(5);
+  const gap = [...run.states];
+  delete gap[2];
+  expect(() => sweptBounds(gap, 0)).toThrow("missing one of its states");
+  const bodiless = run.states.map((state) => ({ ...state, bodies: [...state.bodies] }));
+  delete bodiless[2]?.bodies[1];
+  expect(() => sweptBounds(bodiless, 0)).toThrow("missing one of the part's bodies");
 });
 
 it("rebuilds the solids and their swept bounds when the sweep changes leaf width", () => {

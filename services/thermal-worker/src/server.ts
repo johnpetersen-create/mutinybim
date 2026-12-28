@@ -6,10 +6,10 @@ import { resolve } from "node:path";
 import {
   DEFAULT_TIMEOUT_MS,
   detectEnergyPlusBinary,
+  readRunRequest,
   runEnergyPlusEpJson,
   type EnergyPlusRunnerOptions,
   type ExecFileFn,
-  type ThermalWorkerRunRequest,
   type ThermalWorkerRunResponse,
 } from "./runner";
 
@@ -58,10 +58,6 @@ function sendJson(res: ServerResponse, statusCode: number, body: unknown): void 
     "cache-control": "no-store",
   });
   res.end(payload);
-}
-
-function isPlainRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<string> {
@@ -288,17 +284,18 @@ export function createThermalWorkerServer(opts?: ThermalWorkerServerOptions): Se
           return;
         }
 
-        if (!isPlainRecord(parsed) || !isPlainRecord(parsed.epJson)) {
+        const read = readRunRequest(parsed);
+        if ("error" in read) {
           sendJson(res, 400, {
             ok: false,
             status: "failed",
             code: "invalid_request",
-            error: "Request JSON must include an `epJson` object.",
+            error: read.error,
           });
           return;
         }
 
-        const result = await runEnergyPlusEpJson(parsed as unknown as ThermalWorkerRunRequest, runnerOpts);
+        const result = await runEnergyPlusEpJson(read.request, runnerOpts);
         sendJson(res, httpStatusForRunResult(result), result);
         return;
       }

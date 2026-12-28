@@ -189,6 +189,84 @@ export interface ModelFileSheet {
 export interface ModelFileDetail {
   readonly sheets: readonly ModelFileSheet[];
   readonly madeWith: string | null;
+  /** Complete sheet numbers from a manifest that matches the exact stored main-model issue. */
+  readonly issueSheetNumbers?: readonly string[];
+}
+
+/** A later issued set that issued some of an earlier set's sheets again. */
+export interface IssuedAgain {
+  readonly file: Pick<ModelFile, "id" | "name" | "created_at" | "revision">;
+  /** The earlier set's sheet numbers this set issued next, in the earlier set's order. */
+  readonly sheets: readonly string[];
+}
+
+/** What later issued sets did to one issued set's sheets. The set itself, its row and its bytes never change. */
+export interface LaterIssues {
+  /** True when every sheet of the set was issued again later. */
+  readonly every: boolean;
+  /** The next issue of each sheet, grouped by the set it was in, oldest first. */
+  readonly later: readonly IssuedAgain[];
+}
+
+/**
+ * For each issued set, the sheets a later issued set of the same model issued
+ * again, by sheet number, read only from the sets' own records. Each sheet is
+ * credited to its next issue. Only verified, complete main-model issue lists
+ * count; nothing is inferred from file names, nearby revisions or print records.
+ */
+export function laterIssues(files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail>): Map<string, LaterIssues> {
+  const issued = files.flatMap((file) => {
+    const time = Date.parse(file.created_at);
+    const detail = details.get(file.id);
+    const numbers = detail?.issueSheetNumbers;
+    if (file.kind !== "issued_set" || !Number.isFinite(time) || !detail || !numbers?.length) return [];
+    // The notice describes the sheets displayed on the card. Do not mix conflicting records.
+    const displayed = new Set(detail.sheets.map((sheet) => sheet.number));
+    if (displayed.size !== detail.sheets.length || displayed.size !== numbers.length || new Set(numbers).size !== numbers.length || numbers.some((number) => !displayed.has(number))) return [];
+    return [{ file, time, numbers: displayed }];
+  }).sort((a, b) => a.time - b.time || a.file.id.localeCompare(b.file.id));
+  const result = new Map<string, LaterIssues>();
+  // Work backwards. Reading a whole instant before indexing it prevents
+  // simultaneous issues from hiding a genuinely later issue of the same sheet.
+  const byModel = new Map<string, Map<string, number>>();
+  for (let end = issued.length; end > 0;) {
+    let start = end - 1;
+    while (start > 0 && issued[start - 1]?.time === issued[start]?.time) start--;
+    for (let i = start; i < end; i++) {
+      const issue = issued[i];
+      if (!issue) continue;
+      const next = byModel.get(issue.file.model_id);
+      if (!next) continue;
+      const matches = new Map<number, string[]>();
+      let every = true;
+      for (const number of issue.numbers) {
+        const at = next.get(number);
+        if (at === undefined) {
+          every = false;
+          continue;
+        }
+        const group = matches.get(at);
+        if (group) group.push(number);
+        else matches.set(at, [number]);
+      }
+      const later: IssuedAgain[] = [];
+      for (const [at, sheets] of [...matches].sort(([a], [b]) => a - b)) {
+        const file = issued[at]?.file;
+        if (file) later.push({ file: { id: file.id, name: file.name, created_at: file.created_at, revision: file.revision }, sheets });
+      }
+      if (later.length > 0) result.set(issue.file.id, { every, later });
+    }
+    // Within an instant retain the first file in the same deterministic id order.
+    for (let i = end - 1; i >= start; i--) {
+      const issue = issued[i];
+      if (!issue) continue;
+      const next = byModel.get(issue.file.model_id) ?? new Map<string, number>();
+      for (const number of issue.numbers) next.set(number, i);
+      byModel.set(issue.file.model_id, next);
+    }
+    end = start;
+  }
+  return result;
 }
 
 export interface ModelFileGroup {
@@ -228,6 +306,8 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
   "application/pdf": "pdf",
   "application/json": "json",
   "image/png": "png",
+  "image/vnd.dwg": "dwg",
+  "image/vnd.dxf": "dxf",
   "model/gltf-binary": "glb",
   "model/obj": "obj",
   "model/stl": "stl",

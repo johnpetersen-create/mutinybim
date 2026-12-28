@@ -25,6 +25,7 @@ import {
   MESSAGE_CHANGED_IDS,
   compactSummary,
   createBimToolServer,
+  describeEditResult,
   editResultBody,
   stringifyToolJson,
   withRefusalShape,
@@ -48,6 +49,26 @@ describe("editResultBody: a large apply answers in a few KB with the true counts
   it("a saved change that couldn't be read back is never called nothing", () => {
     const body = editResultBody({ ...saved([]), changesUnread: true } as AgentEditResult, "demo");
     expect(body.message).toBe("Saved as Rev 2. What it changed couldn't be read back. Read the model before sending this again.");
+  });
+
+  it("reports confirmed settings and connection changes even when there are no changed element IDs", () => {
+    const edge = asConnectionId("edge-1");
+    const writes = { coverage: "whole-model", updatedIds: [], removedIds: [], addedConnectionIds: [], removedConnectionIds: [], modelSettingsChanged: false } as const;
+    for (const [confirmedWrites, message] of [
+      [{ ...writes, modelSettingsChanged: true }, "Model settings changed."],
+      [{ ...writes, addedConnectionIds: [edge] }, "Connections changed."],
+      [{ ...writes, removedConnectionIds: [edge] }, "Connections changed."],
+      [{ ...writes, modelSettingsChanged: true, removedConnectionIds: [edge] }, "Model settings and connections changed."],
+    ] as const) {
+      const result: AgentEditResult = { status: "saved", revision: 2, rebased: false, changedIds: [], confirmedWrites };
+      expect(editResultBody(result, "demo")).toMatchObject({ changedIds: [], confirmedWrites, message: `Saved as Rev 2. ${message}` });
+      expect(describeEditResult(result)).toBe(`Saved as Rev 2. ${message}`);
+    }
+  });
+
+  it("keeps a units-only summary without claiming that the save changed nothing", () => {
+    const result = saved([], ["Use metric length messages"]);
+    expect(editResultBody(result, "demo").message).toBe("Saved as Rev 2. No changed element IDs were reported. Use metric length messages.");
   });
 
   it("a small apply answers exactly as before", () => {
@@ -107,7 +128,7 @@ describe("editResultBody: a large apply answers in a few KB with the true counts
   it("does not invent a summary for an empty edit or leak the tail of one long line through the message", () => {
     for (const summary of [undefined, []]) {
       const answer = editResultBody(saved([], summary), "demo");
-      expect(answer.message).toBe("Saved as Rev 2. Changed: nothing.");
+      expect(answer.message).toBe("Saved as Rev 2. No changed element IDs were reported.");
       expect(answer).not.toHaveProperty("summaryLineCount");
     }
     const prefix = "x".repeat(MAX_SUMMARY_LINE_CHARS - 2);
@@ -233,6 +254,35 @@ describe("bim_run_script and bim_apply_output: 600 walls in one step answer in a
     await models.seed(starterModel("demo"));
   });
   afterAll(() => models.close());
+
+  it("saves a units-only script without reporting that nothing changed", async () => {
+    const initial = starterModel("units");
+    await models.seed({ ...initial, settings: { ...initial.settings, unitSystem: "imperial" } });
+    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "ask" });
+    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const client = new Client({ name: "unit-change", version: "1.0.0" }, { capabilities: { elicitation: {} } });
+    client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "accept", content: { approve: true } }));
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(b), client.connect(a)]);
+    try {
+      const source = [
+        'import { building, defineScript } from "@permitzip/bim-script";',
+        'export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {},',
+        '  run(ctx) { ctx.label("Switch to metric units"); building.setUnitSystem(ctx, "metric"); },',
+        '});',
+      ].join("\n");
+      const preview = JSON.parse(textOf(await client.callTool({ name: "bim_run_script", arguments: { model_id: "units", script: { source, reads: { levels: true } } } }))) as Body;
+      expect(preview).toMatchObject({ status: "previewed" });
+      expect((await models.head("units"))?.settings.unitSystem).toBe("imperial");
+      const apply = preview.apply_with as { tool: string; args: Body };
+      const result = JSON.parse(textOf(await client.callTool({ name: apply.tool, arguments: apply.args }))) as Body;
+      expect((await models.head("units"))?.settings.unitSystem).toBe("metric");
+      expect(result).toMatchObject({ status: "saved", changedIds: [] });
+      expect(result.message).not.toContain("Changed: nothing");
+    } finally {
+      await client.close();
+    }
+  }, 180_000);
 
   it("previews and applies 600 walls with short answers and true counts", async () => {
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "ask" });

@@ -173,11 +173,11 @@ export function frictionLossChart(
     for (let i = 0; i <= sampleCount; i++) {
       const gpm = (xMax * i) / sampleCount;
       const hf = hazenWilliamsPsiPer100Ft(gpm, cFactor, idIn);
+      const prev = pts.at(-1);
       if (hf <= yMax * 1.05) {
         pts.push({ gpm: Math.round(gpm * 100) / 100, psiPer100Ft: Math.round(hf * 1000) / 1000 });
-      } else if (pts.length > 0) {
+      } else if (prev) {
         // Interpolate exact crossing of yMax so curves reach the top frame cleanly
-        const prev = pts[pts.length - 1]!;
         const frac = (yMax - prev.psiPer100Ft) / Math.max(1e-6, hf - prev.psiPer100Ft);
         pts.push({
           gpm: Math.round((prev.gpm + (gpm - prev.gpm) * frac) * 100) / 100,

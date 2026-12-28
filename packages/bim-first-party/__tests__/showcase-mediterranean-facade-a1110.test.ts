@@ -11,7 +11,7 @@
  */
 import { asElementId, buildSheetSceneFor, buildViewPickIndex, buildViewScene, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, pickAt, sheetProof, storedViewportOverhangs, visibleViewLevelElements, type ViewElement } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
-import { SWEEP_KIND_ROW, SWEEP_SECTION_MAX_LENGTH, asRailing, asSweep, encodeRailingPath, encodeSweepPoints, railingClassParts, railingSpec, sweepLengthMm, sweepSectionSize } from "@permitzip/bim-pack-architecture";
+import { SWEEP_KIND_ROW, SWEEP_SECTION_MAX_LENGTH, asRailing, asSweep, encodeRailingPath, encodeSweepPoints, railingClassParts, railingSpec, sweepLengthMm, sweepSectionSize, sweepWallBindingOf, sweepWallFrame, sweepPath } from "@permitzip/bim-pack-architecture";
 import { SWEEP_SECTION_MAX_CORNERS } from "@permitzip/bim-kernel";
 import { exportDwg, exportDxf } from "@permitzip/bim-cad";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -20,6 +20,24 @@ import { MEDITERRANEAN_GROUP, MEDITERRANEAN_IDS, MEDITERRANEAN_SHEET, MEDITERRAN
 
 const FT = 304.8;
 const model = createShowcaseDemoModel();
+
+it("records the sill course's wall and matches its face in the Showcase", () => {
+  const element = model.elements[MEDITERRANEAN_IDS.sillCourse];
+  const sweep = element && asSweep(element);
+  const binding = element && sweepWallBindingOf(element);
+  if (!sweep || !binding) throw new Error("Missing wall-bound sill course");
+  const frame = sweepWallFrame(model.elements, binding);
+  if (frame.status !== "ready") throw new Error(frame.reason);
+  expect(sweep.levelId).toBe(frame.levelId);
+  expect(sweep.baseOffsetMm).toBeCloseTo(frame.baseMm, 1);
+  const path = sweepPath(sweep);
+  expect(path).toHaveLength(2);
+  for (const [index, p] of path.entries()) {
+    const expected = frame.points[index];
+    if (!expected) throw new Error("Missing wall face endpoint");
+    expect(Math.hypot(p.x - expected.x, p.y - expected.y)).toBeLessThanOrEqual(1);
+  }
+});
 
 it("draws A-1110 in its own group, hidden elsewhere, with every viewport on the page", () => {
   expect(model.elements[MEDITERRANEAN_SHEET]).toMatchObject({ kind: "sheet", number: "A-1110" });
@@ -133,8 +151,9 @@ it("gives each sweep a closed 3D body that projects out of the faces, with conve
     // The cornice reaches 10 in. past the south face (y = -4 in.) and hangs 12 in. below its 10 ft top.
     const cornice = elementSolid(model.elements[MEDITERRANEAN_IDS.cornice]!, { elements: model.elements, floorMm: 0 });
     if (cornice?.form !== "mesh") throw new Error("no cornice body");
-    const ys = cornice.positionsMm.filter((_, i) => i % 3 === 1);
-    const zs = cornice.positionsMm.filter((_, i) => i % 3 === 2);
+    const positions = Array.from(cornice.positionsMm);
+    const ys = positions.filter((_, i) => i % 3 === 1);
+    const zs = positions.filter((_, i) => i % 3 === 2);
     const southFace = -440_000 - (4 * 25.4);
     expect(Math.min(...ys)).toBeCloseTo(southFace - 10 * 25.4, 0);
     expect(Math.max(...zs)).toBeCloseTo(120 * 25.4, 0);
@@ -148,9 +167,18 @@ it("schedules each sweep's length and section, in both unit systems", () => {
   const result = evaluateScheduleV2(buildRowSet(model, MEDITERRANEAN_TRIM_SCHEDULE, ctx), MEDITERRANEAN_TRIM_SCHEDULE);
   expect(result.elementIds.flat().sort()).toEqual([MEDITERRANEAN_IDS.basin, MEDITERRANEAN_IDS.basinBead, MEDITERRANEAN_IDS.cornice, MEDITERRANEAN_IDS.ridgeCap, MEDITERRANEAN_IDS.sillCourse].sort());
   for (const m of [model, showcaseInUnits(model, "metric")]) {
-    expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
+    expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, viewport_overlap: 0, viewport_overhang: 0 });
     const page = sceneToSvg(buildSheetSceneFor(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     for (const text of ["A-1110 FACADE TRIM", "CR-1", "SC-1", "RC-1", "BF-1", "BF-2"]) expect(page).toContain(text);
     for (const length of m === model ? ["82'-8", "24'-8", "27'-0", "9'-5"] : ["25 197 mm", "8 230 mm", "2 870 mm"]) expect(page).toContain(length);
   }
+});
+
+it("cuts and fills the cornice in the north eave section, across from where its loop starts and ends", () => {
+  const fills = (elements: typeof model.elements) => buildViewScene({ ...model, elements }, MEDITERRANEAN_VIEWS.eave).scene.primitives.filter((p) => p.kind === "fill").length;
+  const without = (id: string) => Object.fromEntries(Object.entries(model.elements).filter(([key]) => key !== id));
+  const all = fills(model.elements);
+  // The controls: the wall and the roof are cut in the same view.
+  for (const id of ["a1110-wall-3", MEDITERRANEAN_IDS.roof, MEDITERRANEAN_IDS.cornice]) expect(all).toBeGreaterThan(fills(without(id)));
+  expect(storedViewportOverhangs(model, ["vp-a1110-eave"])).toEqual([]);
 });

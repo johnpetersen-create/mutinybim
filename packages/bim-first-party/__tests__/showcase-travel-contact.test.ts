@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asElementId, isPartModel3, partTravelContact, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type TypicalCopy } from "@permitzip/bim-kernel";
+import { asElementId, isPartModel3, meshFileBodies, partTravelContact, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type TypicalCopy } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 
 const model = createShowcaseDemoModel();
@@ -144,4 +144,10 @@ it("treats a pack's physical kind in the swing as an obstacle, read by its field
   } as unknown as BimElement;
   const changed = { ...model, elements: { ...model.elements, [inSwing.id]: inSwing } };
   expect(partTravelContact(changed, door, sweep, hit.clearValue).kind).not.toBe("clear");
+});
+
+it("certifies the leaf where no part's file is loaded, by the size each record gives", () => {
+  const loaded = partTravelContact(model, door, sweep, 1);
+  meshFileBodies.clear();
+  expect(partTravelContact(model, door, sweep, 1)).toEqual(loaded);
 });

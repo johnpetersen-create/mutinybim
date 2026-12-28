@@ -83,6 +83,42 @@ export function pipeRow(size: PipeSize): PipeProductSize | null {
   return spec?.sizes.find((r) => Math.abs(r.nominalIn * IN - size.nominalMm) < 1) ?? null;
 }
 
+/** A comparison only. No policy, selection or model changes are recorded by this query. */
+export interface PipeBodyReview {
+  readonly status: "matches" | "review_required" | "incompatible";
+  readonly product: string;
+  readonly nominalMm: number;
+  readonly drawnMm: number;
+  readonly outsideMm: number;
+  /** Additional radial space required at an unchanged centreline, never negative. */
+  readonly clearanceLossMm: number;
+}
+
+/** Existing outside-diameter match tolerance, shared by labelled and bare geometry. */
+export const PIPE_BODY_MATCH_MM = 1;
+
+/** Compare a claimed nominal designation with measured geometry. Never substitute a
+ * fallback material or an unlisted size as evidence for changing a physical body. */
+export function reviewPipeBody(size: RunSize, drawnMm: number): PipeBodyReview | null {
+  if (size.shape !== "pipe" || !Number.isFinite(drawnMm) || drawnMm <= 0) return null;
+  const { nominalMm } = size;
+  if (!Number.isFinite(nominalMm) || nominalMm <= 0) return null;
+  const product = pipeSpec(size.materialId ?? size.material, size.spec);
+  if (!product) return null;
+  // A designation must match to 0.01 mm after inch conversion and resolve to the
+  // same row the model will draw. A nearby nominal is insufficient here.
+  const row = pipeRow(size);
+  if (!row || Math.abs(row.nominalIn * IN - nominalMm) >= 0.01 || !Number.isFinite(row.odMm) || row.odMm <= 0) return null;
+  const outsideMm = row.odMm;
+  const tolerance = product.nominalBodyReviewToleranceMm;
+  const reviewable = tolerance !== undefined && Number.isFinite(tolerance) && tolerance >= 0 &&
+    outsideMm > drawnMm && Math.abs(drawnMm - row.nominalIn * IN) <= tolerance + 1e-9;
+  return {
+    status: Math.abs(outsideMm - drawnMm) < PIPE_BODY_MATCH_MM ? "matches" : reviewable ? "review_required" : "incompatible",
+    product: product.name, nominalMm, drawnMm, outsideMm, clearanceLossMm: Math.max(0, (outsideMm - drawnMm) / 2),
+  };
+}
+
 /** OD and ID of a pipe size: the product's row, else the nominal size for both (an unlisted size). */
 export function pipeDims(size: PipeSize): { odMm: number; idMm: number; listed: boolean } {
   const row = pipeRow(size);

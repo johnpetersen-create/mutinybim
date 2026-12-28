@@ -1,4 +1,4 @@
-import { isWalkSoundAddress, WALK_SOUNDS } from "@permitzip/bim-kernel";
+import { earsOf, isWalkSoundAddress, WALK_SOUNDS, type Heard } from "@permitzip/bim-kernel";
 
 /** A note: when it starts, how long it rings, its pitch, and what it bends to. */
 interface Note {
@@ -19,14 +19,25 @@ const NOTES: Readonly<Record<(typeof WALK_SOUNDS)[number], readonly Note[]>> = {
   buzzer: [note(0, 0.5, 120, "sawtooth", 0.2)],
   alarm: [0, 0.5, 1, 1.5].map((at) => note(at, 0.45, 620, "square", 0.12, 940)),
   cheer: [523.3, 659.3, 784, 1046.5].map((hz, i) => note(i * 0.11, 0.6, hz, "triangle", 0.25)),
+  creak: [note(0, 0.35, 95, "sawtooth", 0.09, 150), note(0.3, 0.5, 150, "sawtooth", 0.09, 80)],
+  thud: [note(0, 0.28, 110, "sine", 0.5, 38), note(0, 0.05, 240, "triangle", 0.2)],
+  whoosh: [note(0, 0.4, 180, "triangle", 0.3, 1100), note(0.1, 0.45, 260, "sine", 0.25, 1500)],
+  heartbeat: [0, 0.9, 1.8].flatMap((at) => [note(at, 0.12, 62, "sine", 0.55, 48), note(at + 0.22, 0.14, 54, "sine", 0.45, 42)]),
+  music_box: [1318.5, 1568, 2093, 1568, 1760, 1396.9, 1174.7, 1318.5].map((hz, i) => note(i * 0.28, 0.6, hz, "sine", 0.16)),
 };
 
+/** How much of a sound's level a gentle play keeps, and how slowly it comes in. */
+const GENTLE_LEVEL = 0.35;
+const GENTLE_IN_SECONDS = 0.12;
 /** Past this many at once a new sound isn't started. */
 const MAX_AT_ONCE = 8;
 /** A game's own sounds held at a time, and how big one may be. */
 const MAX_FETCHED = 16;
 const MAX_BYTES = 5_000_000;
 const MAX_SECONDS = 30;
+/** How quickly each ear follows the walker, and a change too small to hear. */
+const FOLLOW_SECONDS = 0.03;
+const SAME = 0.002;
 
 /**
  * The sounds of one play. The built-in ones are made here; one at an address
@@ -39,15 +50,21 @@ export class WalkSounds {
   private readonly fetched = new Map<string, Promise<AudioBuffer | null>>();
   private readonly stop = new AbortController();
   private playing = 0;
+  /** What is playing at a place, by the node its sound goes into, until it ends. */
+  private readonly places = new Map<AudioNode, { readonly ears: readonly GainNode[]; readonly hears: () => Heard; told: Heard; until: number }>();
 
-  /** `level` is 0 to 1: how loud it is from where the walker stands. */
-  play(sound: string, level: number): void {
-    if (level <= 0.01 || this.playing >= MAX_AT_ONCE || typeof AudioContext === "undefined" || this.stop.signal.aborted) return;
+  /** `gentle`: quieter, and nothing starts all at once. */
+  constructor(private readonly gentle = false) {}
+
+  /** `hears` says how it reaches the walker from its place now. Null: it has none, and plays as it is. */
+  play(sound: string, hears: (() => Heard) | null): void {
+    if ((hears && hears().volume <= 0.01) || this.playing >= MAX_AT_ONCE || typeof AudioContext === "undefined" || this.stop.signal.aborted) return;
     const context = (this.context ??= new AudioContext());
     // A page may keep sound off until someone clicks; starting a game is a click.
     void context.resume().catch(() => {});
     if (Object.hasOwn(NOTES, sound)) {
-      for (const n of NOTES[sound as keyof typeof NOTES]) this.ring(context, n, level);
+      const out = hears ? this.placed(context, hears) : context.destination;
+      for (const n of NOTES[sound as keyof typeof NOTES]) this.ring(context, n, out);
       return;
     }
     if (!isWalkSoundAddress(sound)) return;
@@ -55,36 +72,76 @@ export class WalkSounds {
       if (!buffer || this.stop.signal.aborted || this.playing >= MAX_AT_ONCE) return;
       const source = context.createBufferSource();
       source.buffer = buffer;
-      this.start(context, source, context.currentTime, Math.min(buffer.duration, MAX_SECONDS), level * 0.6);
+      this.start(context, source, context.currentTime, Math.min(buffer.duration, MAX_SECONDS), 0.6, hears ? this.placed(context, hears) : context.destination);
     });
+  }
+
+  /** The walker moved or turned: what still plays at a place is heard from where they are now. */
+  follow(): void {
+    const now = this.context?.currentTime ?? 0;
+    for (const [out, place] of this.places) {
+      if (now > place.until) {
+        this.places.delete(out);
+        continue;
+      }
+      const heard = place.hears();
+      if (Math.abs(heard.volume - place.told.volume) < SAME && Math.abs(heard.balance - place.told.balance) < SAME) continue;
+      place.told = heard;
+      const { left, right } = earsOf(heard);
+      [left, right].forEach((level, side) => place.ears[side]?.gain.setTargetAtTime(level, now, FOLLOW_SECONDS));
+    }
   }
 
   dispose(): void {
     this.stop.abort();
     this.fetched.clear();
+    this.places.clear();
     void this.context?.close().catch(() => {});
     this.context = null;
   }
 
-  private ring(context: AudioContext, n: Note, level: number): void {
+  private ring(context: AudioContext, n: Note, out: AudioNode): void {
     const from = context.currentTime + n.at;
     const source = context.createOscillator();
     source.type = n.wave;
     source.frequency.setValueAtTime(n.hz, from);
     if (n.to !== undefined) source.frequency.linearRampToValueAtTime(n.to, from + n.for);
-    this.start(context, source, from, n.for, n.level * level);
+    this.start(context, source, from, n.for, n.level, out);
   }
 
-  private start(context: AudioContext, source: AudioScheduledSourceNode, from: number, seconds: number, level: number): void {
+  private start(context: AudioContext, source: AudioScheduledSourceNode, from: number, seconds: number, level: number, out: AudioNode): void {
     const gain = context.createGain();
-    gain.gain.setValueAtTime(level, from);
-    gain.gain.setValueAtTime(level, from + seconds * 0.7);
+    const loud = this.gentle ? level * GENTLE_LEVEL : level;
+    gain.gain.setValueAtTime(this.gentle ? 0 : loud, from);
+    if (this.gentle) gain.gain.linearRampToValueAtTime(loud, from + Math.min(GENTLE_IN_SECONDS, seconds * 0.5));
+    gain.gain.setValueAtTime(loud, from + seconds * 0.7);
     gain.gain.linearRampToValueAtTime(0, from + seconds);
-    source.connect(gain).connect(context.destination);
+    source.connect(gain).connect(out);
+    const place = this.places.get(out);
+    if (place) place.until = Math.max(place.until, from + seconds);
     this.playing++;
     source.onended = () => { this.playing--; };
     source.start(from);
     source.stop(from + seconds);
+  }
+
+  /** Sound sent here comes from its place: made one channel, then as loud in each ear as it is heard there. */
+  private placed(context: AudioContext, hears: () => Heard): AudioNode {
+    const told = hears();
+    const { left, right } = earsOf(told);
+    const all = context.createGain();
+    all.channelCount = 1;
+    all.channelCountMode = "explicit";
+    const both = context.createChannelMerger(2);
+    const ears = [left, right].map((level, side) => {
+      const ear = context.createGain();
+      ear.gain.value = level;
+      all.connect(ear).connect(both, 0, side);
+      return ear;
+    });
+    both.connect(context.destination);
+    this.places.set(all, { ears, hears, told, until: 0 });
+    return all;
   }
 
   private fetch(context: AudioContext, address: string): Promise<AudioBuffer | null> {

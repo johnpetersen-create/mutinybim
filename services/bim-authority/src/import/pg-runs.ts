@@ -1,5 +1,4 @@
 import { toJson } from "../pg-json";
-import type { IfcImportReport } from "@permitzip/bim-kernel";
 import type { QuerySql } from "../pg-store";
 import type { ImportRunRow, ImportRunStatus, ImportRunStore } from "./runs";
 
@@ -15,7 +14,7 @@ interface Row {
   status: ImportRunStatus;
   total: number;
   landed: number;
-  report: IfcImportReport | null;
+  report: ImportRunRow["report"];
   error: string | null;
 }
 
@@ -39,8 +38,6 @@ function toRun(r: Row): ImportRunRow {
 
 /** `bim.import_runs` (db/migrations/20261101050500_bim_import_runs.sql). */
 export class PgImportRuns implements ImportRunStore {
-  private readonly owners = new Map<string, { readonly at: number; readonly owns: boolean }>();
-
   constructor(private readonly sql: QuerySql) {}
 
   async create(row: Omit<ImportRunRow, "branchModelId" | "total" | "landed" | "report" | "error">): Promise<void> {
@@ -51,7 +48,7 @@ export class PgImportRuns implements ImportRunStore {
 
   async update(id: string, patch: Partial<Pick<ImportRunRow, "branchModelId" | "status" | "total" | "landed" | "report" | "error">>): Promise<void> {
     const finished = patch.status === "done" || patch.status === "failed" || patch.status === "cancelled";
-    await this.sql`
+    const rows = await this.sql`
       update bim.import_runs set
         branch_model_id = coalesce(${patch.branchModelId ?? null}, branch_model_id),
         status = coalesce(${patch.status ?? null}, status),
@@ -61,8 +58,8 @@ export class PgImportRuns implements ImportRunStore {
         error = coalesce(${patch.error ? patch.error.slice(0, 500) : null}, error),
         updated_at = now(),
         finished_at = case when ${finished} then now() else finished_at end
-      where id = ${id}`;
-    if (patch.branchModelId) this.owners.delete(patch.branchModelId);
+      where id = ${id} returning id`;
+    if (rows.length !== 1) throw new Error("Import run missing");
   }
 
   async get(id: string): Promise<ImportRunRow | null> {
@@ -73,14 +70,9 @@ export class PgImportRuns implements ImportRunStore {
   }
 
   async ownsProposal(branchModelId: string, userId: string): Promise<boolean> {
-    const key = `${branchModelId}\u0000${userId}`;
-    const cached = this.owners.get(key);
-    if (cached && Date.now() - cached.at < 10_000) return cached.owns;
     const rows = await this.sql`
       select 1 from bim.import_runs where branch_model_id = ${branchModelId} and created_by = ${userId} and status = 'done' limit 1`;
-    const owns = rows.length > 0;
-    this.owners.set(key, { at: Date.now(), owns });
-    return owns;
+    return rows.length > 0;
   }
 }
 

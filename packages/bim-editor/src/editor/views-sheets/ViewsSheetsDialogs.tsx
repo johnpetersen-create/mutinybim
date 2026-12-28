@@ -2,7 +2,7 @@
 
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useEffect, useState } from 'react'
-import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type ViewElement } from '@permitzip/bim-kernel'
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type TitleBlockUse, type ViewElement } from '@permitzip/bim-kernel'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -266,9 +266,15 @@ export function NewViewDialog({
   )
 }
 
+const NO_TITLE_BLOCKS: readonly TitleBlockUse[] = []
+
+/** Where a title block is used already ("M-101", "M-101 and 3 more"): two copies often share one name. */
+const usedOn = ([first, ...more]: readonly string[]) => `${first}${more.length > 0 ? ` and ${more.length} more` : ''}`
+
 export function SheetDialog({
   sheet,
   suggestedNumber,
+  titleBlocksInUse = NO_TITLE_BLOCKS,
   projectValues = {},
   onProjectInfo,
   onCancel,
@@ -277,6 +283,8 @@ export function SheetDialog({
   /** Absent: a new sheet. */
   sheet: Sheet | null
   suggestedNumber: string
+  /** What the model's sheets print with, most used first: a new sheet starts with the first, unless the firm set a default. */
+  titleBlocksInUse?: readonly TitleBlockUse[]
   /** The project's facts (Sheets › Project info), stored form: a blank field prints these. */
   projectValues?: Readonly<Record<string, string>>
   /** Open Project info, where the facts every sheet prints are filled in once. */
@@ -295,20 +303,26 @@ export function SheetDialog({
   })
   const [group, setGroup] = useState(sheet?.props?.group ?? '')
   const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
-  const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet?.props?.titleBlock ?? 'arch_d_mutinybim')
+  const mostUsed = titleBlocksInUse[0]
+  const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet ? (sheet.props?.titleBlock ?? 'arch_d_mutinybim') : (mostUsed?.titleBlock ?? 'arch_d_mutinybim'))
   const library = useLibraryTitleBlocks()
   const [showGuides, setShowGuides] = useState(sheet?.props?.showAlignmentGuides ?? false)
   const keptRow = sheet?.props?.titleBlockRow ?? null
   // Absent: not picked yet — a new sheet starts on the firm default once the library answers.
   const [picked, setPicked] = useState<string | null>(sheet ? (keptRow ? `${LIBRARY}${keptRow.id}` : `${BUILT_IN}${sheet.props?.titleBlock ?? 'arch_d_mutinybim'}`) : null)
   const firmDefault = library.choices.find((c) => c.isDefault)
-  const choice = picked ?? (firmDefault ? `${LIBRARY}${firmDefault.id}` : library.loading ? null : `${BUILT_IN}arch_d_mutinybim`)
+  const setDefault = mostUsed?.titleBlockRow ? `${LIBRARY}${mostUsed.titleBlockRow.id}` : `${BUILT_IN}${mostUsed?.titleBlock ?? 'arch_d_mutinybim'}`
+  const choice = picked ?? (firmDefault ? `${LIBRARY}${firmDefault.id}` : library.loading ? null : setDefault)
   const libraryChoice = choice?.startsWith(LIBRARY) ? library.choices.find((c) => `${LIBRARY}${c.id}` === choice) : undefined
+  // Title blocks other sheets carry that neither the library nor this sheet already lists.
+  const setRows = titleBlocksInUse.flatMap(({ titleBlockRow, sheetNumbers }) =>
+    titleBlockRow && titleBlockRow.id !== keptRow?.id && !library.choices.some((c) => c.id === titleBlockRow.id) ? [{ row: titleBlockRow, sheetNumbers }] : [])
   // The sheet's own copy stays as it was unless another title block is picked.
   const [graphic, setGraphic] = useState<TitleBlockRow | null>(null)
   const [editing, setEditing] = useState<Pick<TitleBlockRow, 'name' | 'definition'> | null>(null)
   const row = choice === SHEET_GRAPHIC ? graphic
-    : choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow : (libraryChoice?.row ?? null)) : null
+    : choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow
+      : (libraryChoice?.row ?? setRows.find((r) => `${LIBRARY}${r.row.id}` === choice)?.row ?? null)) : null
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...(sheet?.props?.fields ?? {}) }))
   const { error, busy, run } = useSave(onCancel)
   const onNumber = (value: string) => {
@@ -432,6 +446,16 @@ export function SheetDialog({
                     <SelectGroup>
                       <SelectLabel>On this sheet</SelectLabel>
                       <SelectItem value={`${LIBRARY}${keptRow.id}`}>{keptRow.name}</SelectItem>
+                    </SelectGroup>
+                  )}
+                  {setRows.length > 0 && (
+                    <SelectGroup>
+                      <SelectLabel>In this model</SelectLabel>
+                      {setRows.map(({ row: used, sheetNumbers }) => (
+                        <SelectItem key={used.id} value={`${LIBRARY}${used.id}`}>
+                          {used.name} ({usedOn(sheetNumbers)})
+                        </SelectItem>
+                      ))}
                     </SelectGroup>
                   )}
                   <SelectGroup>

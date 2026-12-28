@@ -81,17 +81,11 @@ describe("script-sent-once", () => {
     };
   }
 
-  async function expectEveryExampleReachable(c: Awaited<ReturnType<typeof connect>>, index: Body) {
+  async function readExamplePages(c: Awaited<ReturnType<typeof connect>>, firstPage?: string) {
     const names = KIT_EXAMPLES.map(({ name }) => name);
-    expect(index.examples).toMatchObject({
-      count: names.length, list: expect.stringContaining('examples:"list"'),
-      open: expect.stringContaining('example:"<name>"'), find: expect.stringContaining("search"),
-    });
-    const rows = (index.examples as { featured: string[] }).featured;
-    expect(rows.map(row => row.split(": ", 1)[0])).toEqual(FEATURED_EXAMPLES);
     const seen: string[] = [];
     for (;;) {
-      const text = await c.callRaw("bim_script_reference", { examples: "list", offset: seen.length });
+      const text = !seen.length && firstPage !== undefined ? firstPage : await c.callRaw("bim_script_reference", { examples: "list", offset: seen.length });
       expect(text.length).toBeLessThan(7000);
       const page = JSON.parse(text);
       expect(page.count).toBe(names.length);
@@ -102,6 +96,18 @@ describe("script-sent-once", () => {
       expect(seen.length).toBeLessThan(names.length);
     }
     expect(seen).toEqual(names);
+    return seen;
+  }
+
+  async function expectEveryExampleReachable(c: Awaited<ReturnType<typeof connect>>, index: Body) {
+    const names = KIT_EXAMPLES.map(({ name }) => name);
+    expect(index.examples).toMatchObject({
+      count: names.length, list: expect.stringContaining('examples:"list"'),
+      open: expect.stringContaining('example:"<name>"'), find: expect.stringContaining("search"),
+    });
+    const rows = (index.examples as { featured: string[] }).featured;
+    expect(rows.map(row => row.split(": ", 1)[0])).toEqual(FEATURED_EXAMPLES);
+    await readExamplePages(c);
     for (const { name, source, title } of KIT_EXAMPLES) {
       expect(await c.call("bim_script_reference", { example: name })).toMatchObject({ example: name, source, title });
     }
@@ -665,9 +671,12 @@ describe("script-sent-once", () => {
     expect(missingTopic).toMatchObject({ found: false, topic: "no such thing at all", message: expect.stringContaining("No function or recipe named") });
     expect(missingTopic.isError).toBeUndefined();
 
-    const missingExample = await c.call("bim_script_reference", { example: "no-such-example" });
-    expect(missingExample).toMatchObject({ found: false, example: "no-such-example", examples: expect.arrayContaining(["rooftop-unit"]) });
+    // A missing-name hint leaves less room on page one than a plain list.
+    const missingText = await c.callRaw("bim_script_reference", { example: "no-such-example" });
+    const missingExample = JSON.parse(missingText);
+    expect(missingExample).toMatchObject({ found: false, example: "no-such-example" });
     expect(missingExample.isError).toBeUndefined();
+    expect(await readExamplePages(c, missingText)).toContain("rooftop-unit");
 
     const missingLibrary = await c.call("bim_script_reference", { library: "read", key: "missing.script" });
     expect(missingLibrary).toMatchObject({ found: false, key: "missing.script", message: expect.stringContaining("No script missing.script") });

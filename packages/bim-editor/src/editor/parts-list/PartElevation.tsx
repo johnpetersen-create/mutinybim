@@ -44,7 +44,8 @@ function translate(point: [Dim, Dim, Dim], delta: Position): [Dim, Dim, Dim] {
 
 function movePort(def: Definition, index: number, delta: Position): Patch {
   const connectors = def.connectors.slice()
-  const c = connectors[index]!
+  const c = connectors[index]
+  if (!c) throw new Error('This connection is no longer in the part.')
   connectors[index] = { ...c, position: translate(c.position, delta) }
   return { connectors }
 }
@@ -53,7 +54,8 @@ function change(def: Definition, gesture: Gesture, delta: Position): Patch {
   const { target, handle, view } = gesture
   const { index } = target
   if (target.kind === 'port') return movePort(def, index, delta)
-  const g = def.geometry[index]!
+  const g = def.geometry[index]
+  if (!g) throw new Error('This solid is no longer in the part.')
   if (handle) {
     const [u, v, depth] = axes[view]
     const [horizontal, vertical] = handle
@@ -292,8 +294,10 @@ export function PartElevation({ def, view, selection, onSelect, update, onAdd, o
   const dots = portTargets(scene.ports.map(p => ({ x: x(p.position[u]), y: y(p.position[v]) })), width, height)
   const markers = picture.ports.map((p,i) => {
     const tx = x(p.position[u]), ty = y(p.position[v])
-    const dx = dots[i]!.x - x(scene.ports[i]!.position[u])
-    const dy = dots[i]!.y - y(scene.ports[i]!.position[v])
+    const dot = dots[i], home = scene.ports[i]
+    if (!dot || !home) throw new Error('A connection was added while another was moving.')
+    const dx = dot.x - x(home.position[u])
+    const dy = dot.y - y(home.position[v])
     return { tx, ty, x: tx + dx, y: ty + dy, leader: !!(dx || dy) }
   })
   const pointed = hotPort != null && !active ? hotPort : selection?.kind === 'port' ? selection.index : null
@@ -359,10 +363,9 @@ export function PartElevation({ def, view, selection, onSelect, update, onAdd, o
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHover(null) }}
       onDrop={e => {
         setHover(null)
-        const match = /^part:(box|cylinder|duct|pipe|electrical)$/.exec(e.dataTransfer.getData('text/plain'))
-        if (!match) return
+        const item = /^part:(box|cylinder|duct|pipe|electrical)$/.exec(e.dataTransfer.getData('text/plain'))?.[1]
+        if (!item) return
         e.preventDefault()
-        const item = match[1]!
         onAdd(item, location(e).delta)
       }}>
       <defs>
@@ -424,7 +427,9 @@ export function PartElevation({ def, view, selection, onSelect, update, onAdd, o
       {markers.map(({ tx, ty, x: px, y: py, leader }, i) => leader &&
         <path key={i} d={`M${tx} ${ty}L${px} ${py}`} stroke={line} strokeWidth={1.5} pointerEvents="none" />)}
       {picture.ports.map((port, index) => {
-        const { x: px, y: py } = markers[index]!
+        const marker = markers[index]
+        if (!marker) return null
+        const { x: px, y: py } = marker
         const current = selectedPort === port
         const focused = index === pointed
         return <g key={port.id} data-testid={'port-' + index} className="cursor-grab outline-none focus-visible:[&_circle]:stroke-(--mutiny-selection) active:cursor-grabbing"

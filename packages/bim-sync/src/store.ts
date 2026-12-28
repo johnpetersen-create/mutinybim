@@ -82,6 +82,8 @@ export interface StoreHeadSnapshot {
   readonly model: ModelState;
   /** Stable for the life of a model, including across commits. A store recreation supplies a new epoch. */
   readonly epoch?: string;
+  /** Unpredictable copy incarnation, rotated on replacement and reopening. Not an authorization credential. */
+  readonly copyGeneration?: string;
 }
 
 export interface CommitStore {
@@ -91,6 +93,8 @@ export interface CommitStore {
   head(): Promise<ModelState>;
   /** Stores that can recreate a model read its epoch and state from the same snapshot. */
   headSnapshot?(): Promise<StoreHeadSnapshot>;
+  /** The generation of this actual decision head, or undefined when the store cannot vouch for it. */
+  copyGenerationFor?(head: ModelState): string | undefined;
   changesSince(revision: number): Promise<readonly Changeset[]>;
   transact(
     generation: number,
@@ -112,6 +116,7 @@ export interface CommitStore {
  */
 export class InMemoryCommitStore implements CommitStore {
   protected generation = 0;
+  protected copyGeneration = globalThis.crypto.randomUUID();
   protected model: ModelState;
   protected readonly log: Changeset[];
   protected readonly outcomes = new Map<string, CommitOutcome>();
@@ -126,11 +131,25 @@ export class InMemoryCommitStore implements CommitStore {
   }
 
   async acquireLease(): Promise<number> {
-    return this.withPersistence(() => ++this.generation);
+    return this.withPersistence(() => {
+      this.copyGeneration = globalThis.crypto.randomUUID();
+      return ++this.generation;
+    });
   }
 
   async head(): Promise<ModelState> {
     return this.model;
+  }
+
+  async headSnapshot(): Promise<StoreHeadSnapshot> {
+    // Read both before yielding. A save can replace the head even within one generation.
+    const model = this.model;
+    const copyGeneration = this.copyGenerationFor(model);
+    return { model, ...(copyGeneration ? { copyGeneration } : {}) };
+  }
+
+  copyGenerationFor(head: ModelState): string | undefined {
+    return head === this.model ? this.copyGeneration : undefined;
   }
 
   async changesSince(revision: number): Promise<readonly Changeset[]> {
@@ -147,6 +166,7 @@ export class InMemoryCommitStore implements CommitStore {
     await this.withPersistence(async () => {
       if (this.persistHead) await this.persistHead(model);
       this.model = model;
+      this.copyGeneration = globalThis.crypto.randomUUID();
       this.log.splice(0, this.log.length, ...ownHistory);
       this.outcomes.clear();
       for (const cs of this.log) {

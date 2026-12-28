@@ -8,7 +8,7 @@ export const WALK_LETTERS = {
   back: "S",
   left: "A",
   right: "D",
-  /** Uses what is in reach, and rises in a walk of the 3D camera. */
+  /** Uses what is in reach, and rises in flight and in a walk of the 3D camera. */
   up: "E",
   down: "Q",
   crouch: "C",
@@ -36,3 +36,16 @@ const TAKEN: ReadonlySet<string> = new Set(Object.values(WALK_LETTERS));
 
 /** Pairs of letters a walk leaves free, one above the other or side by side, in the order they are given out. */
 export const FREE_WALK_PAIRS = PAIRS.filter((pair): pair is FreeWalkPair => !pair.some((letter) => TAKEN.has(letter)));
+
+/**
+ * Switches the light a person carries, where the view lets them have one. A
+ * number, by its place on the keyboard: every pair of letters a walk leaves
+ * free is one a driven part can use.
+ */
+export const WALK_LIGHT_KEY = { code: "Digit1", label: "1" } as const;
+
+/** Changes between seeing from their own eyes and from behind themselves. */
+export const WALK_VIEW_KEY = { code: "Digit2", label: "2" } as const;
+
+/** Held, it opens a round window in whatever is in front of the walker and shows what the model has inside it. Let go, it closes. */
+export const WALK_INSIDE_KEY = { code: "Digit3", label: "3" } as const;

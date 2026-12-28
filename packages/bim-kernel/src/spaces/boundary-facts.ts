@@ -12,6 +12,7 @@ import { parseEdgeBoundaryOverrides, resolveEdgeBoundaryOverride, resolveWallEdg
 import { containsPoint } from "./space-geometry";
 import { spaceAt } from "./space-index";
 import type { Space } from "./types";
+import { storedField } from "../stored-record";
 
 /**
  * Space boundary facts (contract 1.11.0). Each bounded space publishes its
@@ -81,7 +82,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 const PROBES_MM = [60, 160, 320, 640] as const;
 
 function numberField(el: BimElement | undefined, key: string): number | null {
-  const v = el ? (el as unknown as Readonly<Record<string, unknown>>)[key] : undefined;
+  const v = el ? storedField(el, key) : undefined;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
@@ -249,12 +250,16 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
   });
 }
 
-/** Every record the facts read: the bounding elements and what they host. A change to any re-reads them. */
+/** Every record the facts read: the bounding elements, their types and what they host. A change to any re-reads them. */
 export function boundaryFactReads(elements: Elements, space: Space): string[] {
   if (space.bounds.kind !== "bounded") return [];
   const ids = new Set<string>();
   for (const ref of space.bounds.boundary) {
     ids.add(ref.elementId);
+    // A rating can be inherited from the bounding element's type.
+    const el = elements[ref.elementId];
+    const typeId = el && typeIdOf(el);
+    if (typeId) ids.add(typeId);
     for (const v of hostVoidsOf(elements, ref.elementId)) ids.add(v.elementId);
   }
   return [...ids];

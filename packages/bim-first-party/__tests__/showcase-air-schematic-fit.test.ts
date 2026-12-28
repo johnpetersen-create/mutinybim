@@ -8,7 +8,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, documentIndex, evaluateDiagram, frameForViewport, layoutNote, paperTextWidth, sceneToSvg, sheetProof, sheetViewportOverhangs, sheetViewportOverlaps, unitSystemOf, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, documentIndex, viewPlacement, evaluateDiagram, frameForViewport, layoutNote, paperTextWidth, sceneToSvg, sheetProof, sheetViewportOverhangs, sheetViewportOverlaps, unitSystemOf, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
 import {
   AIR_SCHEMATIC_FIT_DAMPER_UPSTREAM_MM,
   AIR_SCHEMATIC_FIT_DIFFUSERS,
@@ -70,7 +70,7 @@ describe("Showcase M-217: an air schematic fitted to its sheet", () => {
   it("the schematic fits the width asked, and its printed frame is that plus the margin", () => {
     const ev = evaluate(AIR_SCHEMATIC_FIT_VIEW);
     expect(ev.extent.max.x - ev.extent.min.x).toBeLessThanOrEqual(AIR_SCHEMATIC_FIT_WIDTH_MM);
-    const vp = documentIndex(m).viewportByView.get(view(AIR_SCHEMATIC_FIT_VIEW).id);
+    const vp = viewPlacement(documentIndex(m), view(AIR_SCHEMATIC_FIT_VIEW).id);
     if (!vp) throw new Error("the fitted schematic is not placed");
     const frame = frameForViewport(m, vp, view(AIR_SCHEMATIC_FIT_VIEW));
     expect(frame.size.x).toBeLessThanOrEqual(AIR_SCHEMATIC_FIT_WIDTH_MM + 16);
@@ -146,7 +146,7 @@ describe("Showcase M-217: an air schematic fitted to its sheet", () => {
     const tags = (documentIndex(m).itemsByOwner.get(AIR_SCHEMATIC_FIT_PLAN) ?? []).filter((i) => i.tag && !i.deleted);
     expect(tags.map((i) => i.tag!.elementId).sort()).toEqual([...AIR_SCHEMATIC_FIT_TAGGED].sort());
     // The plan as M-217 prints it: every word inside its viewport, by the sheet font's widths.
-    const vp = documentIndex(m).viewportByView.get(AIR_SCHEMATIC_FIT_PLAN);
+    const vp = viewPlacement(documentIndex(m), AIR_SCHEMATIC_FIT_PLAN);
     if (!vp) throw new Error("the plan is not placed");
     const frame = frameForViewport(m, vp, view(AIR_SCHEMATIC_FIT_PLAN));
     const inside = (q: { x: number; y: number }) => Math.abs(q.x - frame.center.x) < frame.size.x / 2 && Math.abs(q.y - frame.center.y) < frame.size.y / 2;

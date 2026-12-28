@@ -113,3 +113,20 @@ test('metadata updates and tag drag reorder never edit the original or allow vie
   const viewer = render(<InstanceTools definition={original} canEdit={false} change={jest.fn((_d: PartTypeDefinition) => {})} />)
   expect(viewer.container.querySelector('fieldset')).toBeDisabled()
 })
+
+test.each([['Suspended', 'suspended'], ['Above the ceiling', 'ceiling_space']])('picks %s as the mounting', (label, mode) => {
+  const next = setup(exampleRooftopUnit())
+  pickOption('Mounting', label)
+  expect(next().hosting).toBe(mode)
+  expect(screen.getByLabelText('Mounting')).toHaveTextContent(label)
+})
+
+test('a mounting from a newer version is shown as saved, and stays until someone picks another', () => {
+  const next = setup(JSON.parse(JSON.stringify({ ...exampleRooftopUnit(), hosting: 'on_a_track' })))
+  expect(screen.getByLabelText('Mounting')).toHaveTextContent('on_a_track (from a newer version)')
+  set('Description', 'Hung from the deck')
+  fireEvent.blur(screen.getByLabelText('Description'))
+  expect(next()).toMatchObject({ hosting: 'on_a_track', description: 'Hung from the deck' })
+  pickOption('Mounting', 'Ceiling')
+  expect(next().hosting).toBe('ceiling')
+})

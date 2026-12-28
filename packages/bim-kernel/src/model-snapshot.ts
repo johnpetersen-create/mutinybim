@@ -3,8 +3,8 @@ import { asRevision, readModelSettings, type ModelState } from "./types";
 
 const record = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
 
-// Only check the envelope. Keep the original records, including fields from newer peers.
-const modelSnapshot: z.ZodType<ModelState> = z.looseObject({
+/** A whole model from outside: only its envelope is checked. The records stay as they are, including fields from newer peers. */
+export const modelEnvelopeSchema: z.ZodType<ModelState> = z.looseObject({
   modelId: z.string(),
   revision: z.number().int().nonnegative().transform(asRevision),
   elements: z.custom<ModelState["elements"]>(record),
@@ -27,7 +27,7 @@ export function readModelSnapshot(text: string, source: string): ModelState {
   } catch (cause) {
     throw new Error(`Cannot read ${source}. The snapshot is not valid JSON.`, { cause });
   }
-  const result = modelSnapshot.safeParse(value);
+  const result = modelEnvelopeSchema.safeParse(value);
   if (!result.success) {
     const field = result.error.issues[0]?.path[0] ?? "model data";
     throw new Error(`Cannot read ${source}. Check the snapshot's ${String(field)}.`);

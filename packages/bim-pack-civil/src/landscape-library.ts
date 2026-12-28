@@ -73,9 +73,10 @@ const term = (coef: number, name: string) => `${coef < 0 ? "- " : "+ "}${Math.ab
 function dim(a: Affine | number): Dim {
   if (typeof a === "number") return round(a);
   const used = Object.entries(a.k).filter(([, v]) => Math.abs(v) > 1e-9);
-  if (used.length === 0) return round(a.c);
-  if (used.length === 1) {
-    const [param, scale] = used[0]!;
+  const [only, another] = used;
+  if (!only) return round(a.c);
+  if (!another) {
+    const [param, scale] = only;
     return { param, scale: round(scale), add: round(a.c) };
   }
   const text = [...used.map(([p, v]) => term(v, p)), `${a.c < 0 ? "- " : "+ "}${Math.abs(round(a.c))}`].join(" ").replace(/^\+ /, "");
@@ -239,6 +240,8 @@ function palm(s: PalmSpec): BuiltinPartTypeRow {
       geometry.push(...frond(s.frondMaterial, crown, L, t.turn + (360 * i) / t.count, t.e1, t.e2, t.f, t.w1, t.w2, t.half));
     }
   }
+  const [firstTier] = s.tiers;
+  if (!firstTier) throw new Error(`The palm "${s.typeName}" needs at least one tier of fronds.`);
   const widest = Math.max(...s.tiers.map((t) => reach(t.e1, t.e2, t.f)));
   const n = Math.max(...s.tiers.map((t) => t.count));
   const definitionRow = definition({
@@ -254,7 +257,7 @@ function palm(s: PalmSpec): BuiltinPartTypeRow {
     ],
     geometry,
     symbol: [
-      { kind: "polyline", points: star(L, n, widest, widest * 0.42, s.tiers[0]!.turn), closed: true },
+      { kind: "polyline", points: star(L, n, widest, widest * 0.42, firstTier.turn), closed: true },
       { kind: "circle", center: [0, 0], radius: dim(p("trunk_diameter", 0.5)) },
       { kind: "line", from: [dim(times(L, -widest * 0.25)), 0], to: [dim(times(L, widest * 0.25)), 0], pen: "thin" },
       { kind: "line", from: [0, dim(times(L, -widest * 0.25))], to: [0, dim(times(L, widest * 0.25))], pen: "thin" },

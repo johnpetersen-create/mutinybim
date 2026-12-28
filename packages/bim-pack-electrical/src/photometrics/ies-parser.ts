@@ -87,12 +87,18 @@ function detectStandard(header: string): IesStandard {
   return "UNKNOWN";
 }
 
+/** A read past the end of a table is NaN, never a made-up angle or candela. */
+function numberAt(values: readonly number[], index: number): number {
+  const value = values[index];
+  return value === undefined ? NaN : value;
+}
+
 /** Determine standard Type C horizontal symmetry from the horizontal angle grid. */
 export function detectSymmetry(horizontalAngles: readonly number[], photometricType: IesPhotometricType = 1): IesSymmetry {
   if (horizontalAngles.length <= 1) return "axial";
   if (photometricType !== 1) return "asymmetric";
-  const first = horizontalAngles[0]!;
-  const last = horizontalAngles[horizontalAngles.length - 1]!;
+  const first = numberAt(horizontalAngles, 0);
+  const last = numberAt(horizontalAngles, horizontalAngles.length - 1);
   if (Math.abs(first) < 1e-6 && Math.abs(last - 90) < 1e-6) return "quadrant";
   if (Math.abs(first) < 1e-6 && last < 90) return "quadrant";
   if (Math.abs(first) < 1e-6 && Math.abs(last - 180) < 1e-6) return "bilateral_0_180";
@@ -125,10 +131,25 @@ function bracketLo(arr: readonly number[], x: number): number {
   let hi = arr.length - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
-    if (arr[mid]! <= x) lo = mid;
+    if (numberAt(arr, mid) <= x) lo = mid;
     else hi = mid;
   }
   return lo;
+}
+
+/** How far `x` sits between `arr[lo]` and the next angle, in [0, 1]; 0 when the two angles are the same. */
+function fractionAbove(arr: readonly number[], lo: number, x: number): number {
+  const start = numberAt(arr, lo);
+  const span = numberAt(arr, lo + 1) - start;
+  return span > 1e-12 ? (x - start) / span : 0;
+}
+
+/** Raw candela on one horizontal plane, interpolated between two vertical angles. */
+function candelaOnPlane(web: IesPhotometricWeb, h: number, v0: number, v1: number, tV: number): number {
+  const row = web.candela[h];
+  if (row === undefined) throw new RangeError(`This photometric data is missing candela row ${h + 1} of ${web.horizontalAngles.length}.`);
+  const start = numberAt(row, v0);
+  return start + (numberAt(row, v1) - start) * tV;
 }
 
 /**
@@ -146,8 +167,8 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
   if (vLen === 0 || hLen === 0) return 0;
 
   let vAngle: number;
-  const vMin = vAngles[0]!;
-  const vMax = vAngles[vLen - 1]!;
+  const vMin = numberAt(vAngles, 0);
+  const vMax = numberAt(vAngles, vLen - 1);
   if (web.photometricType === 1) {
     if (thetaDeg > vMax + 1e-6) return 0;
     if (thetaDeg < vMin - 1e-6 && vMin > 1e-6) return 0;
@@ -171,8 +192,7 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
     } else {
       v0 = bracketLo(vAngles, vAngle);
       v1 = v0 + 1;
-      const spanV = vAngles[v1]! - vAngles[v0]!;
-      tV = spanV > 1e-12 ? (vAngle - vAngles[v0]!) / spanV : 0;
+      tV = fractionAbove(vAngles, v0, vAngle);
     }
   }
 
@@ -181,8 +201,8 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
   let tH = 0;
   if (hLen > 1 && web.symmetry !== "axial") {
     if (web.photometricType !== 1) {
-      const first = hAngles[0]!;
-      const last = hAngles[hLen - 1]!;
+      const first = numberAt(hAngles, 0);
+      const last = numberAt(hAngles, hLen - 1);
       const hVal = first >= 0 ? Math.abs(phiDeg) : phiDeg;
       if (hVal <= first) {
         h0 = 0;
@@ -193,8 +213,7 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
       } else {
         h0 = bracketLo(hAngles, hVal);
         h1 = h0 + 1;
-        const spanH = hAngles[h1]! - hAngles[h0]!;
-        tH = spanH > 1e-12 ? (hVal - hAngles[h0]!) / spanH : 0;
+        tH = fractionAbove(hAngles, h0, hVal);
       }
     } else {
       let phi = ((phiDeg % 360) + 360) % 360;
@@ -207,8 +226,8 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
         if (phi < 90) phi = 180 - phi;
         else if (phi > 270) phi = 540 - phi;
       }
-      const first = hAngles[0]!;
-      const last = hAngles[hLen - 1]!;
+      const first = numberAt(hAngles, 0);
+      const last = numberAt(hAngles, hLen - 1);
       if (web.symmetry === "asymmetric" && phi > last && last < 360) {
         const wrapSpan = 360 + first - last;
         h0 = hLen - 1;
@@ -223,20 +242,17 @@ export function sampleCandela(web: IesPhotometricWeb, thetaDeg: number, phiDeg: 
       } else {
         h0 = bracketLo(hAngles, phi);
         h1 = h0 + 1;
-        const spanH = hAngles[h1]! - hAngles[h0]!;
-        tH = spanH > 1e-12 ? (phi - hAngles[h0]!) / spanH : 0;
+        tH = fractionAbove(hAngles, h0, phi);
       }
     }
   }
 
-  const row0 = web.candela[h0]!;
-  const c0 = row0[v0]! + (row0[v1]! - row0[v0]!) * tV;
+  const c0 = candelaOnPlane(web, h0, v0, v1, tV);
   if (h0 === h1 || tH === 0) {
     const val = c0 * web.candelaScale;
     return val > 0 ? val : 0;
   }
-  const row1 = web.candela[h1]!;
-  const c1 = row1[v0]! + (row1[v1]! - row1[v0]!) * tV;
+  const c1 = candelaOnPlane(web, h1, v0, v1, tV);
   const val = (c0 + (c1 - c0) * tH) * web.candelaScale;
   return val > 0 ? val : 0;
 }
@@ -283,14 +299,12 @@ export function sampleTiltFactor(web: IesPhotometricWeb, tiltDeg: number): numbe
   if (!web.tilt || web.tilt.angles.length === 0) return 1;
   const angles = web.tilt.angles;
   const x = Math.abs(tiltDeg);
-  if (angles.length <= 1 || x <= angles[0]!) return web.tilt.factors[0] ?? 1;
-  if (x >= angles[angles.length - 1]!) return web.tilt.factors[angles.length - 1] ?? 1;
+  if (angles.length <= 1 || x <= numberAt(angles, 0)) return web.tilt.factors[0] ?? 1;
+  if (x >= numberAt(angles, angles.length - 1)) return web.tilt.factors[angles.length - 1] ?? 1;
   const i0 = bracketLo(angles, x);
-  const i1 = i0 + 1;
-  const span = angles[i1]! - angles[i0]!;
-  const t = span > 1e-12 ? (x - angles[i0]!) / span : 0;
+  const t = fractionAbove(angles, i0, x);
   const f0 = web.tilt.factors[i0] ?? 1;
-  const f1 = web.tilt.factors[i1] ?? f0;
+  const f1 = web.tilt.factors[i0 + 1] ?? f0;
   return f0 + (f1 - f0) * t;
 }
 
@@ -335,22 +349,16 @@ export function parseIesFile(rawText: string): IesPhotometricWeb {
   const lines = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 
   // Locate first non-empty line (standard header) and TILT= line
-  let firstLineIdx = 0;
-  while (firstLineIdx < lines.length && lines[firstLineIdx]!.trim().length === 0) firstLineIdx++;
-  if (firstLineIdx >= lines.length) throw new Error("IES file contains no lines");
+  const firstLineIdx = lines.findIndex((line) => line.trim().length > 0);
+  const headerLine = lines[firstLineIdx]?.trim();
+  if (headerLine === undefined) throw new Error("IES file contains no lines");
 
-  let tiltIdx = -1;
-  for (let i = firstLineIdx; i < lines.length; i++) {
-    if (/^\s*TILT\s*=/i.test(lines[i]!)) {
-      tiltIdx = i;
-      break;
-    }
-  }
-  if (tiltIdx === -1) {
+  const tiltIdx = lines.findIndex((line) => /^\s*TILT\s*=/i.test(line));
+  const tiltLine = lines[tiltIdx];
+  if (tiltLine === undefined) {
     throw new Error("Missing required TILT= directive in IES LM-63 file");
   }
 
-  const headerLine = lines[firstLineIdx]!.trim();
   const hasExplicitHeader = !headerLine.startsWith("[") && !/^TILT\s*=/i.test(headerLine);
   const header = hasExplicitHeader ? headerLine : "";
   const standard = detectStandard(header);
@@ -359,13 +367,11 @@ export function parseIesFile(rawText: string): IesPhotometricWeb {
   const keywords: Record<string, string> = {};
   let lastKeyword: string | null = null;
   const kwStart = hasExplicitHeader ? firstLineIdx + 1 : firstLineIdx;
-  for (let i = kwStart; i < tiltIdx; i++) {
-    const trimmed = lines[i]!.trim();
-    if (!trimmed) continue;
-    const match = /^\[([A-Za-z0-9_.\-/ ]+)\]\s*(.*)$/.exec(trimmed);
-    if (match) {
-      const key = match[1]!.trim().toUpperCase();
-      const val = match[2]!.trim();
+  for (const line of lines.slice(kwStart, tiltIdx)) {
+    const [, rawKey, rawVal] = /^\[([A-Za-z0-9_.\-/ ]+)\]\s*(.*)$/.exec(line.trim()) ?? [];
+    if (rawKey !== undefined && rawVal !== undefined) {
+      const key = rawKey.trim().toUpperCase();
+      const val = rawVal.trim();
       if (key === "MORE" && lastKeyword) {
         keywords[lastKeyword] = keywords[lastKeyword] ? `${keywords[lastKeyword]} ${val}` : val;
       } else {
@@ -376,8 +382,10 @@ export function parseIesFile(rawText: string): IesPhotometricWeb {
   }
 
   // Parse TILT= directive
-  const tiltMatch = /^\s*TILT\s*=\s*(.+)$/i.exec(lines[tiltIdx]!)!;
-  const tiltArg = tiltMatch[1]!.trim();
+  const tiltArg = /^\s*TILT\s*=\s*(.+)$/i.exec(tiltLine)?.[1]?.trim();
+  if (tiltArg === undefined) {
+    throw new Error("The TILT= line in this IES file is blank. Set it to NONE, INCLUDE or the name of a tilt file.");
+  }
   const tiltArgUpper = tiltArg.toUpperCase();
   let tiltMode: "NONE" | "INCLUDE" | "FILE";
   let tiltFile: string | undefined;
@@ -395,8 +403,10 @@ export function parseIesFile(rawText: string): IesPhotometricWeb {
   const nums = tokenizeNumbers(lines.slice(dataStartIdx));
   let cursor = 0;
   const take = (label: string): number => {
-    if (cursor >= nums.length) throw new Error(`Unexpected end of IES numeric table reading ${label}`);
-    return nums[cursor++]!;
+    const value = nums[cursor];
+    if (value === undefined) throw new Error(`Unexpected end of IES numeric table reading ${label}`);
+    cursor++;
+    return value;
   };
 
   let tilt: IesTiltData | undefined;
@@ -446,8 +456,9 @@ export function parseIesFile(rawText: string): IesPhotometricWeb {
   const verticalAngles: number[] = [];
   for (let i = 0; i < numVerticalAngles; i++) {
     const a = take(`vertical angle[${i}]`);
-    if (i > 0 && a < verticalAngles[i - 1]!) {
-      throw new Error(`Vertical angles must be non-decreasing (${verticalAngles[i - 1]} followed by ${a})`);
+    const before = verticalAngles[i - 1];
+    if (before !== undefined && a < before) {
+      throw new Error(`Vertical angles must be non-decreasing (${before} followed by ${a})`);
     }
     verticalAngles.push(a);
   }
@@ -455,8 +466,9 @@ export function parseIesFile(rawText: string): IesPhotometricWeb {
   const horizontalAngles: number[] = [];
   for (let i = 0; i < numHorizontalAngles; i++) {
     const a = take(`horizontal angle[${i}]`);
-    if (i > 0 && a < horizontalAngles[i - 1]!) {
-      throw new Error(`Horizontal angles must be non-decreasing (${horizontalAngles[i - 1]} followed by ${a})`);
+    const before = horizontalAngles[i - 1];
+    if (before !== undefined && a < before) {
+      throw new Error(`Horizontal angles must be non-decreasing (${before} followed by ${a})`);
     }
     horizontalAngles.push(a);
   }

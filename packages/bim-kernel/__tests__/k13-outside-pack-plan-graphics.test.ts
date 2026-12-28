@@ -63,7 +63,9 @@ const CONVEYOR: ElementKindItem = {
   },
 };
 
-const CONVEYING = definePack({ id: "k13cv", name: "K13 conveying", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(ELEMENT_KIND_POINT, [CONVEYOR])]);
+function conveying(row: ElementKindItem) {
+  return definePack({ id: "k13cv", name: "K13 conveying", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(ELEMENT_KIND_POINT, [row])]);
+}
 
 function run(model: ModelState, command: Record<string, unknown> & { type: string }): ModelState {
   const r = executeCommand(model, commandSchema.parse(command));
@@ -90,7 +92,7 @@ function view(m: ModelState): ViewElement {
 
 describe("k13 outside add-on draws and picks its kind through rows", () => {
   const m = model();
-  const set = PackSet.create([CONVEYING]);
+  const set = PackSet.create([conveying(CONVEYOR)]);
 
   it("a floor plan draws the belt's edges and its mark, and a click on the belt picks it", () => {
     const scene = withPackSet(set, () => buildViewScene(m, "plan").scene);
@@ -103,6 +105,20 @@ describe("k13 outside add-on draws and picks its kind through rows", () => {
     const index = withPackSet(set, () => buildViewPickIndex(m, view(m)));
     expect(withPackSet(set, () => pickAt(index, { x: 5000, y: Y + BELT_HALF_MM - 50 }, 10))).toContain("CV-1");
     expect(withPackSet(set, () => pickAt(index, { x: 5000, y: Y + BELT_HALF_MM + 400 }, 10))).not.toContain("CV-1");
+  });
+
+  it("keeps differently coloured plan graphics continuous where they cross", () => {
+    const marked = conveying({
+      ...CONVEYOR,
+      planGraphics: () => [
+        { form: "line", a: A, b: B, pen: "medium", colour: "#2266ee" },
+        { form: "polyline", points: [{ x: 5000, y: Y - 800 }, { x: 5000, y: Y + 800 }], closed: false, pen: "medium", colour: "#1d4ed8" },
+      ],
+    });
+    const scene = withPackSet(PackSet.create([marked]), () => buildViewScene(m, "plan").scene);
+    for (const colour of ["#2266ee", "#1d4ed8"]) {
+      expect(scene.primitives.filter((p) => p.kind === "line" && p.color === colour)).toHaveLength(1);
+    }
   });
 
   it("the one-sheet printout labels it from the same row", () => {

@@ -47,22 +47,39 @@ function fail(message: string): never {
   throw new Error(`canonical graph: ${message}`);
 }
 
+/** What a list or map must hold at that place, or the reason it can't be written down. */
+function found<T>(value: T | undefined, what: string): T {
+  return value === undefined ? fail(what) : value;
+}
+
 /** The core: states by id, labelled transitions by id, and the initial state's id. */
 export function canonicalize(records: ReadonlyMap<string, State>, transitions: readonly (readonly [string, string, string])[], initial: readonly string[]): Canonicalized {
-  if (initial.length !== 1) fail(`expected exactly one initial state, found ${initial.length}`);
+  const [initialId] = initial;
+  if (initialId === undefined || initial.length !== 1) fail(`expected exactly one initial state, found ${initial.length}`);
   const first = records.values().next();
   if (first.done) fail("no states");
   const variables = Object.keys(first.value).sort(byCodeUnits);
   const want = JSON.stringify(variables);
   const nodes = [...records].map(([id, s]) => {
     if (JSON.stringify(Object.keys(s).sort(byCodeUnits)) !== want) fail(`state ${id} has other variables`);
-    const tuple = variables.map((v) => s[v]!);
+    const tuple = variables.map((v) => found(s[v], `state ${id} has no value for ${v}`));
     return { id, tuple, text: JSON.stringify(tuple) };
   });
   nodes.sort((a, b) => byCodeUnits(a.text, b.text));
-  for (let k = 1; k < nodes.length; k++) if (nodes[k]!.text === nodes[k - 1]!.text) fail("two ids name the same state");
+  let before: string | undefined;
+  for (const { text } of nodes) {
+    if (text === before) fail("two ids name the same state");
+    before = text;
+  }
   const order = new Map(nodes.map((n, i) => [n.id, i]));
-  const columns = variables.map((_, i) => [...new Set(nodes.map((n) => JSON.stringify(n.tuple[i])))].sort(byCodeUnits).map((t) => JSON.parse(t) as Value));
+  const columns = variables.map((_, i) => {
+    const byText = new Map<string, Value>();
+    for (const { tuple } of nodes) {
+      const value = tuple[i];
+      if (value !== undefined) byText.set(JSON.stringify(value), value);
+    }
+    return [...byText].sort(([a], [b]) => byCodeUnits(a, b)).map(([, value]) => value);
+  });
   const dictionaries = columns.map((col) => new Map(col.map((v, i) => [JSON.stringify(v), i])));
   const actions = [...new Set(transitions.map((t) => t[1]))].sort(byCodeUnits);
   const actionIndex = new Map(actions.map((a, i) => [a, i]));
@@ -72,7 +89,8 @@ export function canonicalize(records: ReadonlyMap<string, State>, transitions: r
     const a = order.get(from);
     const b = order.get(to);
     if (a === undefined || b === undefined) fail(`transition ${from} -> ${to} names an unknown state`);
-    const edge: [number, number, number] = [a, actionIndex.get(label)!, b];
+    const action = found(actionIndex.get(label), `transition ${from} -> ${to} names an unknown action`);
+    const edge: [number, number, number] = [a, action, b];
     const key = edge.join(",");
     const n = times.get(key);
     times.set(key, (n ?? 0) + 1);
@@ -80,10 +98,10 @@ export function canonicalize(records: ReadonlyMap<string, State>, transitions: r
   }
   edges.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
   const repeated = edges.flatMap((e, i): [number, number][] => {
-    const n = times.get(e.join(","))!;
+    const n = found(times.get(e.join(",")), `edge ${e.join(",")} was never counted`);
     return n > 1 ? [[i, n]] : [];
   });
-  const init = order.get(initial[0]!);
+  const init = order.get(initialId);
   if (init === undefined) fail("the initial state is not a state");
   return {
     graph: {
@@ -92,7 +110,7 @@ export function canonicalize(records: ReadonlyMap<string, State>, transitions: r
       columns,
       actions,
       initial: init,
-      states: nodes.map((n) => n.tuple.map((v, i) => dictionaries[i]!.get(JSON.stringify(v))!)),
+      states: nodes.map((n) => n.tuple.map((v, i) => found(dictionaries[i]?.get(JSON.stringify(v)), `state ${n.id} has a value outside its column`))),
       edges,
     },
     occurrences: transitions.length,
@@ -104,7 +122,7 @@ export function canonicalize(records: ReadonlyMap<string, State>, transitions: r
 export function canonicalFromExploration(x: Exploration<State>): Canonicalized {
   if (!x.complete) fail("the exploration stopped before the graph was complete");
   const records = new Map(x.states.map((s, i) => [String(i), s] as const));
-  const transitions = x.transitions.map(([a, act, b]) => [String(a), x.actionNames[act]!, String(b)] as const);
+  const transitions = x.transitions.map(([a, act, b]) => [String(a), found(x.actionNames[act], `transition ${a} -> ${b} names an unknown action`), String(b)] as const);
   return canonicalize(records, transitions, x.initial.map(String));
 }
 
@@ -113,12 +131,18 @@ const NODE = new RegExp(`^(-?\\d+) \\[label=${QUOTED}(?:,tooltip=${QUOTED})?(,st
 const EDGE = new RegExp(`^(-?\\d+) -> (-?\\d+) \\[label=${QUOTED},color="black",fontcolor="black"\\];$`);
 const FIELD = /^\/\\ (\w+) = (.+)$/;
 
+/** TLC's quoted text, unescaped. */
+function quotedText(quoted: string): string {
+  const text: unknown = JSON.parse(quoted);
+  return typeof text === "string" ? text : fail(`expected quoted text, found ${quoted.slice(0, 40)}`);
+}
+
 /** A TLC state value as text: booleans, whole numbers and strings (all STR-1 uses). Anything else is refused. */
 export function parseTlcValue(text: string): Value {
   if (text === "TRUE") return true;
   if (text === "FALSE") return false;
   if (/^-?\d+$/.test(text)) return Number(text);
-  if (/^"(?:\\.|[^"\\])*"$/.test(text)) return JSON.parse(text) as string;
+  if (/^"(?:\\.|[^"\\])*"$/.test(text)) return quotedText(text);
   return fail(`unsupported TLC value ${text.slice(0, 40)}`);
 }
 
@@ -128,8 +152,10 @@ export function parseTlcState(label: string): State {
   for (const line of label.split("\n")) {
     const m = FIELD.exec(line);
     if (!m) fail(`unparsed TLC field ${line.slice(0, 40)}`);
-    if (Object.hasOwn(s, m[1]!)) fail(`variable ${m[1]} twice in one state`);
-    s[m[1]!] = parseTlcValue(m[2]!);
+    const [, name, value] = m;
+    if (name === undefined || value === undefined) fail(`unparsed TLC field ${line.slice(0, 40)}`);
+    if (Object.hasOwn(s, name)) fail(`variable ${name} twice in one state`);
+    s[name] = parseTlcValue(value);
   }
   return s;
 }
@@ -140,18 +166,18 @@ export function canonicalFromDot(dot: string): Canonicalized {
   const transitions: [string, string, string][] = [];
   const initial: string[] = [];
   for (const line of dot.split("\n")) {
-    let m = EDGE.exec(line);
-    if (m) {
-      transitions.push([m[1]!, JSON.parse(m[3]!) as string, m[2]!]);
+    const [, from, to, action] = EDGE.exec(line) ?? [];
+    if (from !== undefined && to !== undefined && action !== undefined) {
+      transitions.push([from, quotedText(action), to]);
       continue;
     }
-    m = NODE.exec(line);
-    if (m) {
-      const label = JSON.parse(m[2]!) as string;
-      if (m[3] !== undefined && JSON.parse(m[3]) !== label) fail("a TLC tooltip differs from its state label");
-      if (records.has(m[1]!)) fail(`TLC id ${m[1]} twice`);
-      records.set(m[1]!, parseTlcState(label));
-      if (m[4]) initial.push(m[1]!);
+    const [, id, quoted, tooltip, filled] = NODE.exec(line) ?? [];
+    if (id !== undefined && quoted !== undefined) {
+      const label = quotedText(quoted);
+      if (tooltip !== undefined && JSON.parse(tooltip) !== label) fail("a TLC tooltip differs from its state label");
+      if (records.has(id)) fail(`TLC id ${id} twice`);
+      records.set(id, parseTlcState(label));
+      if (filled) initial.push(id);
       continue;
     }
     if (line.includes("label=")) fail(`unparsed TLC record ${line.slice(0, 60)}`);
@@ -167,5 +193,8 @@ export function serializeGraph(g: CanonicalGraph): string {
 export function decodeState(g: CanonicalGraph, i: number): State {
   const coded = g.states[i];
   if (!coded) fail(`no state ${i}`);
-  return Object.fromEntries(g.variables.map((v, k) => [v, g.columns[k]![coded[k]!]!]));
+  return Object.fromEntries(g.variables.map((v, k) => {
+    const at = coded[k];
+    return [v, found(at === undefined ? undefined : g.columns[k]?.[at], `state ${i} has no value for ${v}`)];
+  }));
 }

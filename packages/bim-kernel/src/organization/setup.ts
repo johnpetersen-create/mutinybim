@@ -6,7 +6,7 @@ import { DISCIPLINE_POINT, type DisciplineDef } from "../disciplines/types";
 import { organizationOf } from "./model";
 import { registerRevisionCarry } from "../revision-carry";
 import { elementsOfKind } from "../store";
-import type { BimElement } from "../types";
+import type { BimElement, ModelSettings } from "../types";
 
 /**
  * Model setup that travels in changesets (round 8): which add-ons a model
@@ -30,6 +30,30 @@ export function addonSetupId(packId: string): string {
 /** The record id of a firm discipline pinned to a model. */
 export function disciplineSetupId(disciplineId: string): string {
   return `setup-discipline:${disciplineId}`;
+}
+
+/** Whether a stored record turns something on for its model: an add-on that is on, or a pinned discipline. */
+export function turnsOnSetup(el: BimElement | null | undefined): boolean {
+  if (el?.kind !== "organization" || el.deleted) return false;
+  return el.entry.type === "addon" ? el.entry.on : el.entry.type === "discipline";
+}
+
+/**
+ * The setup records that would bring what a record needs of its model: the
+ * discipline it is filed under, and the add-on its kind or discipline comes
+ * from (the part of the name before its dot). Ids to look up; most models
+ * hold none of them.
+ */
+export function setupIdsNeeded(el: BimElement): readonly string[] {
+  const discipline = el.partition?.discipline;
+  const addons = [el.kind, discipline ?? ""].flatMap((name) => (name.indexOf(".") > 0 ? [addonSetupId(name.slice(0, name.indexOf(".")))] : []));
+  return [...new Set([...(discipline ? [disciplineSetupId(discipline)] : []), ...addons])];
+}
+
+/** The add-ons `next` settings pin and `before` don't, as the ids their switches would have (`addonSetupId`). */
+export function addonsPinnedBy(before: Pick<ModelSettings, "packs">, next: Pick<ModelSettings, "packs">): string[] {
+  const had = new Set((before.packs ?? []).map((p) => p.id));
+  return (next.packs ?? []).flatMap((p) => (had.has(p.id) ? [] : [addonSetupId(p.id)]));
 }
 
 /** Whether a record id is a model setup record (a host rebinds the model after a commit touching one). */
@@ -138,7 +162,7 @@ export interface AddonSwitch {
  */
 function switchedPin(s: AddonSwitch, settingsPin: PackPin | undefined): PackPin {
   if (s.digest !== undefined) return { id: s.packId, version: s.version, digest: s.digest, ...(s.tier !== undefined ? { tier: s.tier } : {}) };
-  if (settingsPin && settingsPin.version === s.version && settingsPin.digest !== undefined) return { id: s.packId, version: s.version, digest: settingsPin.digest, ...(settingsPin.tier !== undefined ? { tier: settingsPin.tier } : {}) };
+  if (settingsPin && settingsPin.version === s.version) return settingsPin;
   return { id: s.packId, version: s.version };
 }
 

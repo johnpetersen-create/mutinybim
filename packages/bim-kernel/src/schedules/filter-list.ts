@@ -39,12 +39,14 @@ export function compileScheduleFilter(
   filter: ScheduleFilter,
   text: (cell: CellValue) => string,
   toStored: ((value: number) => number) | null,
+  elementReference = false,
 ): CellPredicate {
   if (filter.op === "present") return (cell) => cell !== null && cell !== "";
   if (filter.op === "absent") return (cell) => cell === null || cell === "";
+  const key = (value: string) => elementReference ? value : value.toLowerCase();
   if (isListFilter(filter)) {
     const include = filter.op === "in";
-    const texts = new Set(filter.value.map((v) => v.trim().toLowerCase()));
+    const texts = new Set(filter.value.map((v) => key(v.trim())));
     const numbers: number[] = [];
     const words = new Set<string>();
     for (const choice of texts) {
@@ -54,14 +56,14 @@ export function compileScheduleFilter(
     }
     return (cell) => {
       if (cell === null || cell === "") return !include;
-      if (typeof cell !== "number" || !toStored) return texts.has(text(cell).toLowerCase()) === include;
+      if (typeof cell !== "number" || !toStored) return texts.has(key(text(cell))) === include;
       for (const target of numbers) if (sameNumber(cell, target)) return include;
       return (words.size > 0 && words.has(text(cell).toLowerCase())) === include;
     };
   }
   const { op } = filter;
   const want = (filter.value ?? "").trim();
-  const word = want.toLowerCase();
+  const word = key(want);
   const n = Number(want);
   const target = toStored && Number.isFinite(n) && op !== "contains" ? toStored(n) : null;
   return (cell) => {
@@ -70,7 +72,7 @@ export function compileScheduleFilter(
       if (op === "less_than") return cell < target;
       return sameNumber(cell, target) === (op === "equals");
     }
-    const shown = text(cell).toLowerCase();
+    const shown = key(text(cell));
     switch (op) {
       case "equals": return shown === word;
       case "not_equals": return shown !== word;

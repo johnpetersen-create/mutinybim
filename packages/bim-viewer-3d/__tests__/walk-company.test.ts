@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import * as THREE from "three";
+import { TALKING_RANGE } from "@permitzip/bim-kernel";
 import { GameWalkController } from "../src/game-walk";
 import { WalkCompany } from "../src/walk-company";
 import { WalkTogether } from "../src/walk-together";
@@ -163,18 +164,20 @@ it("hears another walker from where they stand, on any storey, and has no place 
   const { walk, together, run, at } = setup([floor()]);
   open.push(walk);
   run(0.1);
-  expect(together.hear("blake", walk.pose())).toBeNull();
+  expect(together.hear("blake", walk.pose(), TALKING_RANGE)).toBeNull();
   // Looking north, scene -z. East is to the right.
   at({ x: 10, z: 0 });
-  const east = together.hear("blake", walk.pose());
+  const east = together.hear("blake", walk.pose(), TALKING_RANGE);
   expect(east?.balance).toBeGreaterThan(0.6);
   walk.face(0, 10);
-  expect(together.hear("blake", walk.pose())?.balance).toBeCloseTo(-(east?.balance ?? 0));
+  expect(together.hear("blake", walk.pose(), TALKING_RANGE)?.balance).toBeCloseTo(-(east?.balance ?? 0));
   walk.face(10, 0);
-  expect(together.hear("blake", walk.pose())?.balance).toBeCloseTo(0);
+  expect(together.hear("blake", walk.pose(), TALKING_RANGE)?.balance).toBeCloseTo(0);
   at({ x: 0, z: 0, y: 10 });
-  const above = together.hear("blake", walk.pose());
+  const above = together.hear("blake", walk.pose(), TALKING_RANGE);
   expect(above?.volume).toBeCloseTo(east?.volume ?? 0);
   expect(above?.balance).toBeCloseTo(0);
-  expect(together.hear("blake", null)).toBeNull();
+  // Somewhere sound carries less far.
+  expect(together.hear("blake", walk.pose(), { ...TALKING_RANGE, faintFromMm: 5000 })?.volume).toBe(TALKING_RANGE.faintest);
+  expect(together.hear("blake", null, TALKING_RANGE)).toBeNull();
 });

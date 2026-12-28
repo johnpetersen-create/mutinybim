@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, executeCommand, setOrder, sheetsByNumber, compareSheetNumbers, compareSheetReportOrder, documentIndex, withUpgradePolicy, type Command, type ModelState, asRevision } from "../src";
+import { DEFAULT_SETTINGS, executeCommand, setOrder, sheetsByNumber, compareSheetNumbers, compareSheetReportOrder, compareViews, documentIndex, withUpgradePolicy, type Command, type ModelState, asRevision } from "../src";
 
 const numbers = (sheets: readonly { readonly number: string }[]): string[] => sheets.map((s) => s.number);
 const sorted = (list: string[]): string[] => numbers(sheetsByNumber(list.map((number, i) => ({ number, id: `s${i}` }))));
@@ -54,6 +54,15 @@ describe("natural sheet-number order", () => {
     expect(out[0]).toBe(input[1]);
   });
 
+  test("a page_order field decides the page, and a sheet without one follows by number", () => {
+    const sheet = (number: string, page?: string, sortOrder?: number) =>
+      ({ number, id: number, props: { ...(page === undefined ? {} : { fields: { page_order: page } }), ...(sortOrder === undefined ? {} : { sortOrder }) } });
+    const list = [sheet("A-101", "3"), sheet("M-2"), sheet("G-001", "1"), sheet("C-201", "10"), sheet("A-1", "two"), sheet("S-201", "9")];
+    expect(numbers(setOrder(list))).toEqual(["G-001", "A-101", "S-201", "C-201", "A-1", "M-2"]);
+    expect(numbers(setOrder([...list].reverse()))).toEqual(numbers(setOrder(list)));
+    expect(numbers(setOrder([sheet("M-1", undefined, 1), sheet("A-1", undefined, 2)]))).toEqual(["A-1", "M-1"]);
+  });
+
   test("setOrder (print and issue) and the browser share one answer", () => {
     const list = ["S-201", "A-001", "S-001", "S-101A", "S-101"].map((number, i) => ({ number, id: `s${i}` }));
     expect(numbers(setOrder(list))).toEqual(numbers(sheetsByNumber(list)));
@@ -86,5 +95,16 @@ describe("natural sheet-number order", () => {
     expect(order()).toEqual(["S-001", "S-100", "S-201", "S-300"]);
     m = run(m, { type: "delete_sheet", sheetId: "b" });
     expect(order()).toEqual(["S-001", "S-100", "S-300"]);
+  });
+});
+
+describe("the order views are listed in", () => {
+  test("a stored order first, then the level, then the name with its digits as numbers", () => {
+    const make = (viewId: string, name: string, props: Record<string, unknown> = {}): Command =>
+      ({ type: "create_view", viewId, name, viewType: "floor_plan", crop: { min: { x: 0, y: 0 }, max: { x: 9000, y: 9000 } }, props } as Command);
+    let model = run(run(empty, { type: "create_level", levelId: "l-1", name: "Level 1", elevationMm: 0 }), { type: "create_level", levelId: "l-2", name: "Level 2", elevationMm: 3000 });
+    for (const made of [make("a", "Plan 10", { level: "Level 2" }), make("b", "Plan 9", { level: "Level 2" }), make("c", "Zoning", { level: "Level 1" }), make("d", "Zebra", { level: "Level 2", sortOrder: 2 }), make("e", "Apron", { level: "Level 2", sortOrder: 3 })]) model = run(model, made);
+    const listed = [...documentIndex(model).views].sort(compareViews(model));
+    expect(listed.map((v) => v.name)).toEqual(["Zebra", "Apron", "Zoning", "Plan 9", "Plan 10"]);
   });
 });

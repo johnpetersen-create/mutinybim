@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  organizationOf, phaseCoversOverlap, phaseStatusAt,
+  elementIsEmbedded, organizationOf, phaseCoversOverlap, phaseStatusAt,
   areaConvexPieces, asCeiling, ceilingHeightAtPoint, clipPolygonToConvex, elementMarkText, isAnalyticalStandIn, isOpenToStructure,
   lengthText, slabCutKinds, storedCeilingThicknessMm, surfaceFaceKinds, surfaceFaceRow, unitSystemOf,
   type BimElement, type Vec2, type Wall,
@@ -8,7 +8,7 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { aabbOfPoints, aabbOverlap, loftConvex, p3, penetration, pointsInBand, type Aabb, type Convex, type P3 } from "../../geometry/convex";
 import type { BodyRecord, Surface } from "../../index-state";
-import { convexHull2, partApproximation, roofRegions, wallHeightsAt } from "../../shapes";
+import { convexHull2, measuredFinding, measuredOnOutline, roofRegions, wallHeightsAt } from "../../shapes";
 import { clip, feet } from "../format";
 import type { LintElementKind, RuleContext, RuleDef } from "../registry";
 import type { solidInWallOpening } from "./coordination";
@@ -31,10 +31,13 @@ import { isSiteSlabName, standsOn } from "./footprint";
  *   only a piece that leaves both faces, one of them by `RUN_PAST_MM`, runs
  *   through;
  * - framing seated up to `SEAT_MM` into a wall's top (a birdsmouth);
- * - anything through an opening made for it, and phases that never meet.
+ * - anything through an opening made for it, and phases that never meet;
+ * - a part of a class set inside other bodies (`ObjectClass.embedded`), as the bars drawn natively aren't.
  */
 
 export const CEILING_THROUGH_ROOF = "ceiling-through-roof";
+/** What `clash-hard` says of a part measured on its outline box, under an id of its own. */
+export const CLASH_OUTLINE = "clash-outline";
 
 const MM_PER_IN = 25.4;
 /** Rounding between faces that are drawn flush. */
@@ -225,6 +228,7 @@ export const ceilingThroughRoofRule: RuleDef = {
   title: "A ceiling comes out through a roof, or lies above it",
   version: 2,
   pack: "coordination",
+  constructability: "through the shell",
   hardClash: true,
   severity: "error",
   scope: "element",
@@ -264,17 +268,40 @@ function roofSolids(ctx: RuleContext, roof: BimElement): readonly RoofSolid[] {
   }));
 }
 
+/**
+ * A part must go below the underside where the part actually lies. This rules
+ * out a flashing within the roof and a leg outside the eave. Count openings:
+ * a collar may meet the roof beside its throat. When the part as a whole
+ * doesn't span the roof, a single solid can still cross both faces of a facet.
+ * A hanger stopping within the thickness doesn't cross the top.
+ */
+export function crossesRoofFace(ctx: RuleContext, solids: readonly Convex[], roof: BimElement, spans: boolean): boolean {
+  const faces = ctx.once(`clash-hard.part-roof.${roof.id}`, () => {
+    const material = roofRegions(ctx.model.elements, roof);
+    if (!material?.length) return null;
+    const tol = toleranceMm(ctx) + CONTACT_MM;
+    return [...material, ...(roofRegions(ctx.model.elements, roof, "openings") ?? [])]
+      .map(({ underside, top }) => ({
+        under: loftConvex(raised(underside, -BEYOND_MM), raised(underside, -tol)),
+        over: loftConvex(raised(top, -tol), raised(top, BEYOND_MM)),
+      }));
+  });
+  if (!faces) return true;
+  return solids.some((solid) => faces.some(({ under, over }) =>
+    penetration(solid, under) > 0 && (spans || penetration(solid, over) > 0)));
+}
+
 interface Piece {
   readonly solid: Convex;
   readonly box: Aabb;
 }
 
 function emitFraming(ctx: RuleContext, el: BimElement, body: BodyRecord, otherId: string, at: P3, message: string, hint: string): void {
-  const basis = partApproximation(body.pieces());
+  const found = measuredFinding("error", message, [body.pieces()]);
   ctx.emit({
-    rule: "clash-hard", severity: "error", elementIds: [el.id, otherId],
+    rule: measuredOnOutline(body.pieces()) ? CLASH_OUTLINE : "clash-hard", severity: found.severity, elementIds: [el.id, otherId],
     at: { level: ctx.levelNameOf(el), x_ft: feet(at.x), y_ft: feet(at.y), z_ft: feet(at.z) },
-    message: clip(basis ? `Approximate (${basis}): ${message}` : message),
+    message: clip(found.message),
     fix: { tool: "bim_move_elements", hint: clip(hint, 120) },
   });
 }
@@ -435,21 +462,23 @@ function framingThroughWall(ctx: RuleContext, el: BimElement, body: BodyRecord, 
 }
 
 /**
- * `clash-hard` for a beam or a part in the structure role. It starts no clash
+ * `clash-hard` (or `clash-outline`) for a beam or a part in the structure role. It starts no clash
  * with services, other framing or partitions: only with the shell. A beam is
  * checked against roofs only: `struct.member_clash` reads it against walls
  * and slabs. `inOpening` is the clash rules' own test for a part in a wall
  * opening.
  */
-export function framingThroughShell(ctx: RuleContext, el: BimElement, inOpening: typeof solidInWallOpening): void {
+export function framingThroughShell(ctx: RuleContext, el: BimElement, inOpening: typeof solidInWallOpening, rule: "clash-hard" | typeof CLASH_OUTLINE): void {
   if ((el.kind !== "part" && el.kind !== "beam") || (ctx.pairsFrom !== null && !ctx.pairsFrom.has(el.id)) || isAnalyticalStandIn(el)) return;
   const body = ctx.body(el.id);
-  if (body?.kind !== "structure") return;
+  // What is set inside other bodies (a dowel, an embedded plate) is meant to stand out of them.
+  if (body?.kind !== "structure" || elementIsEmbedded(ctx.model.elements, el)) return;
   let pieces: Piece[] | null = null;
   for (const other of ctx.obstaclesNear(body.box)) {
     const met = other.elementId ? ctx.model.elements[other.elementId] : undefined;
     if (!met || (other.kind !== "roof" && (met.kind !== "wall" || el.kind === "beam")) || isAnalyticalStandIn(met) || !ctx.coexists(el.id, met.id)) continue;
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
+    if (measuredOnOutline(body.pieces()) !== (rule === CLASH_OUTLINE)) return;
     pieces ??= body.pieces().map((solid) => ({ solid, box: aabbOfPoints(solid.points) }));
     if (met.kind === "wall") framingThroughWall(ctx, el, body, pieces, met, other, inOpening);
     else framingThroughRoof(ctx, el, body, pieces, met);

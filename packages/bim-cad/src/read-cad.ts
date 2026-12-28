@@ -11,6 +11,8 @@ import {
   DxfReaderConfiguration,
   Ellipse,
   Face3D,
+  Hatch,
+  HatchBoundaryPathPolyline,
   Insert,
   Leader,
   Line,
@@ -18,6 +20,7 @@ import {
   MText,
   MultiLeader,
   Ole2Frame,
+  PlotPaperUnits,
   Polyline2D,
   Polyline3D,
   ProxyEntity,
@@ -29,6 +32,7 @@ import {
   UnitsType,
   Vertex2D,
   Vertex3D,
+  Viewport,
   type CadDocument,
   type Entity,
   type XYZ,
@@ -43,7 +47,9 @@ import {
   type UnderlayVectorSegment,
   type UnderlayVectorSegment3d,
   type UnderlayVectorText,
+  textWidth,
 } from "@permitzip/bim-kernel";
+import { CAD_LINE_PITCH, CAP_PER_EM } from "./cad-text";
 
 export interface ReadCadOptions {
   /** Override format auto-detection (`"dwg"` or `"dxf"`). */
@@ -86,6 +92,20 @@ interface Transform3 {
   readonly rotRad: number;
 }
 
+/** The longest label an underlay keeps. */
+const UNDERLAY_TEXT_LENGTH = 200;
+/** Words in pieces no longer than a label, never cut inside a character that takes two places, such as an emoji. */
+function labelPieces(words: string): string[] {
+  const pieces: string[] = [];
+  let rest = words;
+  while (rest.length > UNDERLAY_TEXT_LENGTH) {
+    const cut = /[\ud800-\udbff]/.test(rest.charAt(UNDERLAY_TEXT_LENGTH - 1)) ? UNDERLAY_TEXT_LENGTH - 1 : UNDERLAY_TEXT_LENGTH;
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  return [...pieces, rest];
+}
+
 const IDENTITY_TRANSFORM: Transform3 = { tx: 0, ty: 0, tz: 0, sx: 1, sy: 1, sz: 1, rotRad: 0 };
 
 function applyTransform(p: { readonly x: number; readonly y: number; readonly z: number }, t: Transform3): { x: number; y: number; z: number } {
@@ -117,7 +137,7 @@ function composeTransform(parent: Transform3, child: Transform3): Transform3 {
 function detectFormat(bytes: Uint8Array, opts: ReadCadOptions): "dwg" | "dxf" {
   if (opts.format) return opts.format;
   if (bytes.byteLength >= 6) {
-    const head = String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!, bytes[4]!, bytes[5]!);
+    const head = String.fromCharCode(...bytes.subarray(0, 6));
     if (/^(AC10|MC0\.|AC1\.|AC2\.)/.test(head)) return "dwg";
   }
   if (opts.fileName && /\.dwg$/i.test(opts.fileName)) return "dwg";
@@ -162,17 +182,73 @@ function colorToHex(color: Color | undefined | null): string | undefined {
   return undefined;
 }
 
-function cleanMText(raw: string): string {
+const SYMBOLS: Readonly<Record<string, string>> = { c: "Ø", d: "°", p: "±" };
+const fromHex = (hex: string) => String.fromCharCode(parseInt(hex, 16));
+
+/** A single line of CAD text as it reads: `%%c` and its like are symbols, and `\U+XXXX` is a character. */
+function cleanText(raw: string): string {
   return raw
-    .replace(/\\P/gi, " ")
-    .replace(/\\~/g, " ")
-    .replace(/\\[A-Za-z][^;]*;/g, "")
-    .replace(/[{}]/g, "")
-    .replace(/%%c/gi, "Ø")
-    .replace(/%%d/gi, "°")
-    .replace(/%%p/gi, "±")
+    .replace(/\\U\+([0-9A-F]{4})/gi, (_, hex: string) => fromHex(hex))
+    .replace(/%%([cdp])/gi, (_, code: string) => SYMBOLS[code.toLowerCase()] ?? "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * What a paragraph's text can hold besides its own characters, in the order they are looked for: a typed `\`, `{` or `}`,
+ * a break or fixed space, underline and its like (which end with no semicolon), a character by its number, any other code,
+ * a group's braces, and a symbol.
+ */
+const PARAGRAPH_CODE = /\\([\\{}])|\\([PNX~])|\\[LlOoKk]|\\U\+([0-9A-Fa-f]{4})|\\[A-Za-z][^;]*;|[{}]|%%([CDPcdp])/g;
+
+/** A stack can change a measurement. A literal backslash is written twice. */
+const STACKED_TEXT = /(?:^|[^\\])(?:\\\\)*\\S[^;]*;/;
+
+/** The end of a paragraph, and not a typed `\\` before a `P`. */
+const PARAGRAPH_END = /(?<=(?<!\\)(?:\\\\)*)\\P/;
+
+/** A paragraph's words in one pass, so a typed character is never read again as part of a code. */
+function cleanMText(raw: string): string {
+  return raw.replace(PARAGRAPH_CODE, (_, typed?: string, space?: string, hex?: string, symbol?: string) => {
+    if (typed) return typed;
+    if (space) return " ";
+    if (hex) return fromHex(hex);
+    return symbol ? SYMBOLS[symbol.toLowerCase()] ?? "" : "";
+  }).replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Where one line of a paragraph starts, on its baseline, and the way it runs. The insertion point is a corner, edge or
+ * middle of the box all its `lines` fill, and `line` counts down from the first.
+ */
+function lineStart(text: MText, words: string, line = 0, lines = 1): { readonly at: { x: number; y: number; z: number }; readonly angle: number } {
+  const at = xyzOf(text.insertPoint);
+  const run = xyzOf(text.alignmentPoint);
+  const angle = Math.hypot(run.x, run.y) > 1e-9 ? Math.atan2(run.y, run.x) : Number(text.rotation ?? 0);
+  const height = Number(text.height ?? 0);
+  const pitch = height * CAD_LINE_PITCH * (Number(text.lineSpacing ?? 1) || 1);
+  // Words longer than the box wrap inside it.
+  const width = Math.min(Number(text.rectangleWidth ?? 0) || Infinity, textWidth("regular", words, height / CAP_PER_EM));
+  const corner = (Number(text.attachmentPoint) || 1) - 1;
+  const back = width * ((corner % 3) / 2);
+  // How much of the box is above the insertion point: none, half or all of it.
+  const above = [0, 0.5, 1][Math.floor(corner / 3)] ?? 0;
+  const down = height * (1 - above) + pitch * (line - (lines - 1) * above);
+  return { at: { x: at.x - Math.cos(angle) * back + Math.sin(angle) * down, y: at.y - Math.sin(angle) * back - Math.cos(angle) * down, z: at.z }, angle };
+}
+
+/** A paragraph's words on the lines it wraps to, none longer than a label holds. */
+function linesOf(text: MText, height: number): string[] {
+  const width = Number(text.rectangleWidth ?? 0) || Infinity;
+  return (text.value ?? "").split(PARAGRAPH_END).flatMap((paragraph) => {
+    const lines: string[] = [];
+    for (const word of cleanMText(paragraph).split(" ").flatMap(labelPieces)) {
+      const longer = `${lines.at(-1) ?? ""} ${word}`.trim();
+      if (lines.length > 0 && longer.length <= UNDERLAY_TEXT_LENGTH && textWidth("regular", longer, height / CAP_PER_EM) <= width) lines[lines.length - 1] = longer;
+      else lines.push(word);
+    }
+    return lines;
+  });
 }
 
 function roundCoord(n: number): number {
@@ -291,6 +367,8 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
   let has3d = false;
   let truncatedSegments = false;
   let truncatedTexts = false;
+  let skippedFillPaths = 0;
+  let skippedStackedLabels = 0;
 
   let minX = Infinity;
   let minY = Infinity;
@@ -328,16 +406,17 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
     }
   };
 
-  const addText = (posRaw: { x: number; y: number; z: number }, rawText: string, height: number, rotRad: number, layerIdx: number, xform: Transform3) => {
+  const addText = (posRaw: { x: number; y: number; z: number }, words: string, height: number, rotRad: number, layerIdx: number, xform: Transform3) => {
     if (texts.length >= maxTexts) {
       truncatedTexts = true;
       return;
     }
-    const cleaned = cleanMText(rawText).slice(0, 200);
+    const [cleaned] = labelPieces(words);
     if (!cleaned) return;
     const pos = applyTransform(posRaw, xform);
     if (!Number.isFinite(pos.x + pos.y + pos.z)) return;
-    const scaledH = Math.max(0.1, Math.abs(height) * Math.max(Math.abs(xform.sx), Math.abs(xform.sy)));
+    // In meters, a note's height is a few hundredths.
+    const scaledH = Math.abs(height) * Math.max(Math.abs(xform.sx), Math.abs(xform.sy)) || 0.1;
     track(pos.x, pos.y, pos.z);
     const deg = (((rotRad + xform.rotRad) * 180) / Math.PI) % 360;
     texts.push({
@@ -345,7 +424,7 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
       y: roundCoord(pos.y),
       ...(Math.abs(pos.z) > 1e-3 ? { z: roundCoord(pos.z) } : {}),
       text: cleaned,
-      height: roundCoord(scaledH),
+      height: Math.max(0.001, roundCoord(scaledH)),
       ...(Math.abs(deg) > 0.1 ? { rotationDeg: Math.round(deg * 10) / 10 } : {}),
       layerIndex: layerIdx,
     });
@@ -355,6 +434,14 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
     if (ent.isInvisible) return;
     const typeName = ent.objectName || ent.constructor?.name || "ENTITY";
     entityCounts.set(typeName, (entityCounts.get(typeName) ?? 0) + 1);
+    // A dimension comes with its picture as a block. Older files may leave it out.
+    if (ent instanceof Dimension && ent.block && depth < 8) {
+      const before = segments2d.length + segments3d.length + texts.length;
+      const layer = ent.layer?.name && ent.layer.name !== "0" ? ensureLayer(ent.layer.name, colorToHex(ent.layer.color)) : parentLayerIdx;
+      for (const child of ent.block.entities) visitEntity(child, xform, layer, depth + 1);
+      noteCoverage(ent, "dimension", segments2d.length + segments3d.length + texts.length > before ? "block-graphics-only" : "not-read");
+      return;
+    }
     const unreadKind = ent instanceof Dimension ? "dimension"
       : ent instanceof Leader || ent instanceof MultiLeader ? "leader"
       : ent instanceof Ole2Frame || typeName === "OLEFRAME" ? "embedded-object"
@@ -381,16 +468,19 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
       const closed = Boolean(ent.isClosed);
       const limit = closed ? count : count - 1;
       for (let i = 0; i < limit; i++) {
-        const v1 = verts[i]!;
-        const v2 = verts[(i + 1) % count]!;
-        const p1 = { x: Number(v1.location?.x ?? 0), y: Number(v1.location?.y ?? 0) };
-        const p2 = { x: Number(v2.location?.x ?? 0), y: Number(v2.location?.y ?? 0) };
+        const v1 = verts[i];
+        const v2 = verts[(i + 1) % count];
+        const p1 = v1?.location;
+        const p2 = v2?.location;
+        if (!v1 || !p1 || !p2 || !Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) {
+          throw new Error("A polyline in this CAD file has a missing corner. Save the drawing again and retry.");
+        }
         const bulge = Number(v1.bulge ?? 0);
         const pts = Math.abs(bulge) > 1e-4 ? bulgeArcPoints(p1, p2, bulge) : [p1, p2];
-        for (let k = 0; k + 1 < pts.length; k++) {
-          const a = pts[k]!;
-          const b = pts[k + 1]!;
-          addSeg({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, layerIdx, xform);
+        let a: (typeof pts)[number] | undefined;
+        for (const b of pts) {
+          if (a) addSeg({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, layerIdx, xform);
+          a = b;
         }
       }
       return;
@@ -489,25 +579,56 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
     }
 
     if (ent instanceof Face3D || ent instanceof Solid) {
-      const c1 = xyzOf(ent.firstCorner);
-      const c2 = xyzOf(ent.secondCorner);
-      const c3 = xyzOf(ent.thirdCorner);
-      const c4 = xyzOf(ent.fourthCorner);
-      addSeg(c1, c2, layerIdx, xform);
-      addSeg(c2, c3, layerIdx, xform);
-      const same34 = Math.hypot(c4.x - c3.x, c4.y - c3.y, c4.z - c3.z) < 1e-6;
-      if (same34) {
-        addSeg(c3, c1, layerIdx, xform);
-      } else {
-        addSeg(c3, c4, layerIdx, xform);
-        addSeg(c4, c1, layerIdx, xform);
+      const corners = [ent.firstCorner, ent.secondCorner, ent.thirdCorner, ent.fourthCorner].map(xyzOf);
+      const hidden = ent instanceof Face3D ? Number(ent.flags ?? 0) : 0;
+      corners.forEach((corner, i) => {
+        // A triangle's last two corners are one point, and that edge has no length to draw.
+        if ((hidden & (1 << i)) === 0) addSeg(corner, corners[(i + 1) % 4] ?? corner, layerIdx, xform);
+      });
+      return;
+    }
+
+    if (ent instanceof Hatch && ent.isSolid) {
+      const z = Number(ent.elevation ?? 0);
+      // The writer emits closed polygons. Never replace an unsupported curve with a straight chord.
+      for (const path of ent.paths) {
+        const [loop] = path.edges;
+        if (path.edges.length !== 1 || !(loop instanceof HatchBoundaryPathPolyline) || !loop.isClosed || loop.vertices.some(p => p.z !== 0)) {
+          skippedFillPaths++;
+          continue;
+        }
+        const points = loop.vertices;
+        let previous = points.at(-1);
+        for (const point of points) {
+          if (previous) addSeg({ x: previous.x, y: previous.y, z }, { x: point.x, y: point.y, z }, layerIdx, xform);
+          previous = point;
+        }
       }
       return;
     }
 
-    if (ent instanceof TextEntity || ent instanceof MText) {
+    if (ent instanceof MText) {
+      // Stripping a stacked fraction as formatting would turn 5 1/2 inches into 5.
+      if (STACKED_TEXT.test(ent.value ?? "")) {
+        skippedStackedLabels++;
+        noteCoverage(ent, "label", "not-read");
+        return;
+      }
       const before = texts.length;
-      addText(xyzOf(ent.insertPoint), ent.value ?? "", Number(ent.height ?? 100), Number(ent.rotation ?? 0), layerIdx, xform);
+      const height = Number(ent.height ?? 100);
+      const add = (words: string, start: ReturnType<typeof lineStart>) => addText(start.at, words, height, start.angle, layerIdx, xform);
+      const words = cleanMText(ent.value ?? "");
+      // One label where it fits, because a schedule is read as one text per cell. A longer note has one for each line.
+      const [first = ""] = (ent.value ?? "").split(PARAGRAPH_END);
+      if (words.length <= UNDERLAY_TEXT_LENGTH) add(words, lineStart(ent, cleanMText(first)));
+      else linesOf(ent, height).forEach((line, i, all) => add(line, lineStart(ent, line, i, all.length)));
+      noteCoverage(ent, "label", texts.length > before ? "label-only" : "not-read");
+      return;
+    }
+
+    if (ent instanceof TextEntity) {
+      const before = texts.length;
+      addText(xyzOf(ent.insertPoint), cleanText(ent.value ?? ""), Number(ent.height ?? 100), Number(ent.rotation ?? 0), layerIdx, xform);
       noteCoverage(ent, "label", texts.length > before ? "label-only" : "not-read");
       return;
     }
@@ -554,13 +675,17 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
     }
   };
 
-  for (const ent of doc.entities ?? []) {
-    visitEntity(ent, IDENTITY_TRANSFORM, 0, 0);
-  }
+  // A sheet of notes or schedules has nothing in model space. What it shows is on its layout, at printed size.
+  const inModel = [...(doc.entities ?? [])];
+  const onPaper = inModel.length > 0 ? [] : [...(doc.paperSpace?.entities ?? [])].filter((ent) => !(ent instanceof Viewport));
+  if (onPaper.length > 0) warnings.push("This file has nothing in model space, so its sheet was read instead, at its printed size.");
+  for (const ent of [...inModel, ...onPaper]) visitEntity(ent, IDENTITY_TRANSFORM, 0, 0);
 
   if (truncatedSegments) {
     warnings.push(`CAD file exceeded ${maxSegments.toLocaleString("en-US")} vector segments; remaining segments were truncated.`);
   }
+  if (skippedFillPaths) warnings.push(`Skipped ${skippedFillPaths} solid fill ${skippedFillPaths === 1 ? "outline" : "outlines"}. Only closed polygons are supported. Check the source drawing.`);
+  if (skippedStackedLabels) warnings.push(`Skipped ${skippedStackedLabels} ${skippedStackedLabels === 1 ? "label" : "labels"} with stacked text. Check fractions and tolerances in the source drawing.`);
   if (truncatedTexts) {
     warnings.push(`CAD file exceeded ${maxTexts.toLocaleString("en-US")} text annotations; remaining texts were truncated.`);
   }
@@ -573,12 +698,14 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
     if (row.kind === "label") continue;
     const count = `${row.occurrences} ${annotationNames[row.kind]}${row.occurrences === 1 ? "" : "s"}`;
     const example = row.sampleHandle ? ` (for example drawing handle ${row.sampleHandle})` : "";
-    warnings.push(row.status === "block-graphics-only"
+    if (row.kind === "dimension" && row.status === "block-graphics-only") warnings.push(`CAD showed ${count} as lines and text${example}. They don't measure anything here.`);
+    else warnings.push(row.status === "block-graphics-only"
       ? `CAD showed block graphics for ${count}${example}, but did not read the table cells. Check their values in the source drawing.`
       : `CAD did not read ${count}${example}. Check the source drawing before relying on its annotations.`);
   }
 
-  const cadUnit = unitsTypeToCadUnit(doc.header?.insUnits);
+  const paperUnit = doc.paperSpace?.layout?.paperUnits === PlotPaperUnits.Millimeters ? "mm" : "in";
+  const cadUnit = onPaper.length > 0 ? paperUnit : unitsTypeToCadUnit(doc.header?.insUnits);
   const sourceVersion = versionLabel(doc.header?.version);
   const bounds = Number.isFinite(minX)
     ? {

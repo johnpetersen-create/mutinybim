@@ -1,5 +1,5 @@
 import { necEdition, type NecEdition } from '@permitzip/bim-calc'
-import { loadFromText, numberIn, suggestLoadClass, type LoadClass } from '@permitzip/bim-pack-electrical'
+import { loadCellText, loadFromText, numberIn, readLoadCurrent, suggestLoadClass, type LoadClass } from '@permitzip/bim-pack-electrical'
 import type { EquipmentRequirementBaseline, ParamDef, ParamValue } from '@permitzip/bim-kernel'
 
 /**
@@ -348,6 +348,19 @@ export function parseCurrentAmps(raw: string, label: string): { readonly value: 
   return { value: round2(n) }
 }
 
+/**
+ * An FLA or MCA, from which a load is worked out: read as a load under Amps is,
+ * and asked about when it is two currents to two readers ("2,250" is 2250 or 2.25).
+ */
+export function parseLoadAmps(raw: string, label: 'FLA' | 'MCA'): { readonly value: number | null; readonly problem?: string } {
+  if (!raw.trim() || NO_TOKEN.test(raw.trim())) return { value: null }
+  const { value, problem } = readLoadCurrent(raw, label)
+  if (problem) return { value: null, problem }
+  // Keep an explicit 0 distinct from an absent FLA. Round only the final VA,
+  // as the electrical list does, so the preview and the saved load agree.
+  return { value }
+}
+
 export function parseGasMbh(raw: string, headerUnit?: HeaderRule['headerUnit']): { readonly value: number | null; readonly problem?: string } {
   const t = raw.trim()
   if (!t || NO_TOKEN.test(t)) return { value: null }
@@ -407,29 +420,6 @@ function hasTextValue(s: string | undefined): boolean {
 }
 
 const DEFAULT_NEC = necEdition('2023')
-
-/** Formats a load cell using the header's unit when the cell itself is a bare number. */
-function withLoadHeaderUnit(raw: string, headerUnit?: HeaderRule['headerUnit']): string {
-  const t = raw.trim()
-  if (!t || !headerUnit) return t
-  if (/[a-zA-Z]/.test(t)) return t
-  switch (headerUnit) {
-    case 'kw':
-      return `${t} kW`
-    case 'kva':
-      return `${t} kVA`
-    case 'va':
-      return `${t} VA`
-    case 'w':
-      return `${t} W`
-    case 'hp':
-      return `${t} hp`
-    case 'a':
-      return `${t} A`
-    default:
-      return t
-  }
-}
 
 export function emptyMultiDisciplineRow(key: string, buildingType?: BuildingType): MultiDisciplineEquipmentRow {
   return {
@@ -496,23 +486,23 @@ export function normalizeMultiDisciplineRow(
   }
   const phases: 1 | 3 | null = pRaw === 1 || pRaw === 3 ? pRaw : null
 
-  const flaRes = parseCurrentAmps(row.fla, 'FLA')
+  const flaRes = parseLoadAmps(row.fla, 'FLA')
   if (flaRes.problem) problems.push(flaRes.problem)
-  const mcaRes = parseCurrentAmps(row.mca, 'MCA')
+  const mcaRes = parseLoadAmps(row.mca, 'MCA')
   if (mcaRes.problem) problems.push(mcaRes.problem)
   const mocpRes = parseCurrentAmps(row.mocp, 'MOCP')
   if (mocpRes.problem) problems.push(mocpRes.problem)
 
-  // Compute load VA from explicit load text, or fall back to FLA/MCA with voltage & phase.
+  // Compute load VA from explicit load text, or fall back to FLA/MCA with voltage & phase. An FLA that couldn't be read is not replaced by the MCA.
   const loadText = row.load.trim()
     ? row.load.trim()
     : flaRes.value !== null && voltageV !== null
       ? `${flaRes.value} A`
-      : mcaRes.value !== null && voltageV !== null
+      : !flaRes.problem && mcaRes.value !== null && voltageV !== null
         ? `${mcaRes.value} A`
         : ''
   const loadRead =
-    nec === null && /\bhp\b/i.test(loadText)
+    nec === null && /hp\b|horsepower/i.test(loadText)
       ? { va: null, vaBasis: '', problem: 'Horsepower needs the NEC edition to read its table current, or give FLA/kW.' }
       : loadFromText(nec ?? DEFAULT_NEC, loadText, voltageV, phases)
   if (loadRead.problem) problems.push(loadRead.problem)
@@ -749,6 +739,7 @@ export function parseEquipmentRequirements(
     }
   })
 
+  const loadColumn = headerUnits.load === 'a' ? 'amps' : (['kva', 'va', 'kw', 'w', 'hp'] as const).find((u) => u === headerUnits.load)
   const rows: MultiDisciplineEquipmentRow[] = []
   const normalized: NormalizedEquipmentValues[] = []
   const baselines: EquipmentRequirementBaseline[] = []
@@ -757,7 +748,7 @@ export function parseEquipmentRequirements(
     const cells = split(lines[i] ?? '')
     if (cells.every((c) => c === '')) continue
     const { extras: _ignoredExtras, ...baseFields } = emptyMultiDisciplineRow(`line-${i + 1}`, buildingType)
-    const mutable: Record<string, string | undefined> = { ...baseFields }
+    const mutable: { -readonly [K in keyof typeof baseFields]: (typeof baseFields)[K] } = { ...baseFields }
     const extras: Record<string, string> = {}
 
     headers.forEach((heading, idx) => {
@@ -765,7 +756,7 @@ export function parseEquipmentRequirements(
       if (!val) return
       const field = mappedFields[idx]
       if (field) {
-        mutable[field] = field === 'load' ? withLoadHeaderUnit(val, headerUnits.load) : val
+        mutable[field] = field === 'load' && loadColumn ? loadCellText(val, loadColumn) : val
       } else if (heading.trim()) {
         extras[heading.trim()] = val
       }
@@ -776,7 +767,7 @@ export function parseEquipmentRequirements(
     if (/^(total|subtotal|notes?):?$/i.test((mutable.mark || mutable.description || '').trim())) continue
 
     const row: MultiDisciplineEquipmentRow = {
-      ...(mutable as unknown as MultiDisciplineEquipmentRow),
+      ...mutable,
       key: `line-${i + 1}`,
       buildingType,
       ...(Object.keys(extras).length > 0 ? { extras } : {}),

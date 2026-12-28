@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PartInstance } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
-import { unitOperatingModel, type UnitControlId } from "@permitzip/bim-pack-thermal";
+import { ECONOMIZER_LIMITS, unitOperatingModel, type UnitControlId } from "@permitzip/bim-pack-thermal";
 import { CONTROL_POINT_KIND } from "../controls/points";
 import { airBalanceOf } from "./balance";
 import { sequenceProgramOf } from "./program";
@@ -55,9 +55,9 @@ const unitRule = (id: string, title: string, check: (ctx: RuleContext, el: PartI
 });
 
 /** The operating model says where the unit's data and its sequence disagree. The energy export warns with the same words. */
-const conflictRule = (id: string, title: string, control: UnitControlId, hint: string): RuleDef =>
+const conflictRule = (id: string, title: string, controls: readonly UnitControlId[], hint: string): RuleDef =>
   unitRule(id, title, (ctx, el, emit) => {
-    for (const c of unitOperatingModel(ctx.model.elements, el.id)?.conflicts ?? []) if (c.id === control) emit(c.recordIds, c.message, hint);
+    for (const c of unitOperatingModel(ctx.model.elements, el.id)?.conflicts ?? []) if (controls.includes(c.id as UnitControlId)) emit(c.recordIds, c.message, hint);
   });
 
 export const sequenceRules: readonly RuleDef[] = [
@@ -68,8 +68,8 @@ export const sequenceRules: readonly RuleDef[] = [
       if (a.unresolved.length > 0 || a.trigger === MISSING) emit([a.pointId], `${el.mark || el.id} alarm on ${a.tag} prints "${a.trigger}"`, "give the point alarmLimits, or its delay a setpoint, with controls.setPoint");
     }
   }),
-  conflictRule("sequence-energy-humidity", "Dehumidification setpoint that differs from the unit's EnergyPlus run", "space.humidity_setpoint", "make the point's setpoint and the unit's dehumidification_setpoint_rh_pct the same"),
-  conflictRule("sequence-energy-economizer", "Economizer limit that differs from the unit's EnergyPlus run", "economizer.high_limit", "set economizer_high_limit_f on the unit's outdoor air damper section to the sequence's value, or write {unit.economizer_limit} in the step"),
+  conflictRule("sequence-energy-humidity", "Dehumidification setpoint that differs from the unit's EnergyPlus run", ["space.humidity_setpoint"], "make the point's setpoint and the unit's dehumidification_setpoint_rh_pct the same"),
+  conflictRule("sequence-energy-economizer", "Economizer limit that differs from the unit's EnergyPlus run", ECONOMIZER_LIMITS, "set economizer_high_limit_f or economizer_high_limit_btu_lb on the unit's outdoor air damper section to the sequence's value, or write {unit.economizer_limit} in the step"),
   {
     id: "sequence-exhaust-over-outdoor", version: 1, pack: "systems", severity: "warning", scope: "element", kinds: ["part"], reads: READS, partialModelReadIssue,
     title: "Exhaust above outdoor air in a unit's design balance",

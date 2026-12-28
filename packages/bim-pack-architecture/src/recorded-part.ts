@@ -37,12 +37,12 @@ export interface RecordedPart extends Pick<PartTypeDefinition, "familyName" | "t
 }
 
 /** The part model a recording stands for: every outline one closed polyline or circle, fixed where it was drawn. */
-export function playBack({ solids, fine = [], near = [], bodies, joints, closures = [], planSymbols = [] }: RecordedPart): Pick<PartModel3, "referencePlanes" | "sketches" | "profiles" | "features" | "bodies" | "joints" | "closures" | "symbols" | "planDisplay"> {
+export function playBack({ solids, fine = [], near = [], bodies, joints, closures = [], planSymbols = [], behaviors = [] }: RecordedPart): Pick<PartModel3, "referencePlanes" | "sketches" | "profiles" | "features" | "bodies" | "joints" | "closures" | "symbols" | "planDisplay"> {
   const planes = new Map<string, PartModel3["referencePlanes"][number]>();
   const sketches: PartModel3["sketches"] = [];
   const profiles: PartModel3["profiles"] = [];
   const feature = (n: number) => `s${n + 1}`;
-  const outline = ([plane, text]: RecordedOutline, turned = false): string => {
+  const outline = ([plane, text]: RecordedOutline, turned = false, sides = false): string => {
     const [, axis, offset] = /^([xyz])(-?[\d.]+)$/.exec(plane) ?? [];
     const planeId = axis && offset ? `at_${axis}${offset.replace("-", "m").replace(".", "_")}` : plane;
     if ((axis === "x" || axis === "y" || axis === "z") && !planes.has(planeId)) planes.set(planeId, { id: planeId, name: `Plane ${planes.size + 1}`, axis, offset: Number(offset) });
@@ -55,14 +55,18 @@ export function playBack({ solids, fine = [], near = [], bodies, joints, closure
     sketches.push({
       id, name: `Outline ${sketches.length + 1}`, plane: planeId, points,
       entities: [
-        radius === undefined ? { kind: "polyline", id: `${id}e`, points: points.map((p) => p.id), closed: true } : { kind: "circle", id: `${id}e`, center: `${id}p1`, radius: Number(radius) },
+        ...(sides ? points.map((p, i) => ({ kind: "line" as const, id: `${id}e${i + 1}`, a: p.id, b: points[(i + 1) % points.length]?.id ?? p.id })) : []),
+        ...(sides ? [] : [radius === undefined ? { kind: "polyline" as const, id: `${id}e`, points: points.map((p) => p.id), closed: true } : { kind: "circle" as const, id: `${id}e`, center: `${id}p1`, radius: Number(radius) }]),
         ...(turned ? [{ kind: "line" as const, id: `${id}axis`, a: `${id}p1`, b: `${id}p${points.length}`, construction: true }] : []),
       ],
       constraints: points.map((p) => ({ kind: "fix", point: p.id, u: p.u, v: p.v })),
     });
-    profiles.push({ id: `${id}o`, name: `Outline ${sketches.length}`, sketch: id, outer: { edges: [`${id}e`] } });
+    profiles.push({ id: `${id}o`, name: `Outline ${sketches.length}`, sketch: id, outer: { edges: sides ? points.map((_, i) => `${id}e${i + 1}`) : [`${id}e`] } });
     return `${id}o`;
   };
+  // Forks, and what they lift, keep every side as a line of its own, as the script drew them: the exact check of a walk reads those (move-held-part.ts in bim-moves).
+  const forks = behaviors.flatMap((b) => (b.kind === "drive" && typeof b.forks === "object" && b.forks !== null && "body" in b.forks ? [b.forks.body] : []));
+  const exact = new Set(behaviors.some((b) => b.kind === "load") ? solids.keys() : bodies.flatMap((b) => (forks.includes(b.id) ? b.solids : [])));
   const shownAt = new Map<number, DetailLevel[]>();
   for (const n of near) shownAt.set(n, ["medium", "fine"]);
   for (const n of fine) shownAt.set(n, ["fine"]);
@@ -88,7 +92,7 @@ export function playBack({ solids, fine = [], near = [], bodies, joints, closure
     }
     if (solid[0] === "extrude") {
       const [, material, start, end, on] = solid;
-      return { ...base, kind: "extrude", operation: "join", material, start, end, profile: outline(on) };
+      return { ...base, kind: "extrude", operation: "join", material, start, end, profile: outline(on, false, exact.has(n) && !on[1].includes(" r")) };
     }
     const [, material, on] = solid;
     const profile = outline(on, true);

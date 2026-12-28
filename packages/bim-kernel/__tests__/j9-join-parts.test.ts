@@ -178,6 +178,19 @@ function servedByRun(): ModelState {
 }
 
 describe("j9 load points first", () => {
+  it("follows a connection type edit through a direct part join", () => {
+    const save = (wsfu: number) => ({
+      type: "save_connection_type", entry: { designator: "JOIN", trade: "plumbing", description: "Joined fixture", quantities: { wsfu_cold: wsfu, wsfu_total: wsfu } },
+    } as const);
+    const catalog = commit(withSource(), save(1)).model;
+    const free = put(catalog, loadPoint("LP", { anchor: { kind: "none" }, connectionType: "JOIN", values: {} }));
+    const joined = commit(free, { type: "join_parts", a: { elementId: "U", port: "out" }, b: { elementId: "LP", port: "load" } }).model;
+    expect(loadPointLoad(joined.elements, joined.elements.LP as LoadPointElement)).toBe(1);
+    const next = commit(joined, save(4)).model;
+    expect(loadPointLoad(next.elements, next.elements.LP as LoadPointElement)).toBe(4);
+    expect(validateModel(next)).toEqual([]);
+  });
+
   it("an unrouted load point is not connected yet: no connector finding, no validation issue", () => {
     const m = put(withSource(), loadPoint("LP", { anchor: { kind: "point", levelId: asElementId("lvl-1"), position: { x: 150, y: 0 } } }));
     expect(modelIntegrityIssues(m.elements)).toEqual([]);

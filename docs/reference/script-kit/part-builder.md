@@ -9,7 +9,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`PartBuilder.mechanism`](#partbuildermechanism): Groups named solid features into rigid bodies and gives them fixed, revolute or prismatic joints.
 - [`PartBuilder.datumFrame`](#partbuilderdatumframe): Adds a unique part-owned point and upright yaw in local axes.
 - [`PartBuilder.position`](#partbuilderposition): Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range.
-- [`PartBuilder.interaction`](#partbuilderinteraction): Says what a person can do with the part while walking through the model in 3D: open a door, throw a breaker, press a button, bounce on a trampoline. trigger is use (face it within 2.5 m and press E), stand (feet come down on it), signal (another part's interaction with the same link value), climb (walk into it to climb it: a net, a climbing wall, a pole; ladders with rungs need nothing) or carry (they carry the part in a game: its grip says how a hand holds it, one for one hand and two for both; without it the hands go by its shape). states name 2 to 12 sets of instance parameter values that move the part's joints, so call mechanism first; each use goes to the next one. body limits it to one body, seconds is how long the move takes, returnAfterSeconds sends it back by itself, and bounce throws a person standing on it that high. signal names a text parameter: parts that share its value work together. level turns a value up and down in place of states, delaySeconds waits before it moves, clear keeps it from going back while a person is that close, and mover hands its drawing to an add-on.
+- [`PartBuilder.interaction`](#partbuilderinteraction): Says what a person can do with the part while walking through the model in 3D: open a door, throw a breaker, press a button, bounce on a trampoline. trigger is use (face it within 2.5 m and press E), stand (feet come down on it), signal (another part's interaction with the same link value, or one of its own part's that moves it), climb (walk into it to climb it: a net, a climbing wall, a pole; ladders with rungs need nothing) or carry (they carry the part in a game: its grip says how a hand holds it, one for one hand and two for both; without it the hands go by its shape: one closes round a handle over its middle, both take the upper rail of something that leans, and anything else is held by its sides).. states name 2 to 12 sets of instance parameter values that move the part's joints, so call mechanism first; each use goes to the next one. body limits it to one body, seconds is how long the move takes, returnAfterSeconds sends it back by itself, and bounce throws a person standing on it that high. signal names a text parameter: parts that share its value work together. moves names other interactions of the same part, by id, that it also moves, such as a lever and the leaf it opens; a second part of the type is left alone. level turns a value up and down in place of states, delaySeconds waits before it moves, clear keeps it from going back while a person is that close, and mover hands its drawing to an add-on.
+- [`PartBuilder.leans`](#partbuilderleans): Lets people stand the part against a wall or an edge and climb it, once they carry it there as an item of a game (`games.save`).
+- [`PartBuilder.load`](#partbuilderload): Lets a forklift pick the part up while people walk the model in 3D.
 - [`PartBuilder.drive`](#partbuilderdrive): Lets a person get on the part and drive it while walking through the model in 3D: a forklift, a scissor lift, a cart, a digger.
 - [`PartBuilder.rides`](#partbuilderrides): Says how the part goes along when what it is put on moves in a walk, such as hardware kept as a part of its own on a door.
 - [`PartBuilder.still`](#partbuilderstill): Nobody can use the part while walking, even though it has parked positions.
@@ -30,18 +32,21 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`PartBuilder.revolve`](#partbuilderrevolve): Turn a profile about a line drawn in the same view (default 360 degrees): bells, domes, nozzles, round tanks with heads.
 - [`PartBuilder.sweep`](#partbuildersweep): Carry a profile along straights and bends drawn in a view: elbows, offsets, coil returns, handrails.
 - [`PartBuilder.loft`](#partbuilderloft): A solid through two or more sections, each a profile on its own plane: square-to-round transitions, hoods, cones, wye legs.
+- [`PartBuilder.skin`](#partbuilderskin): A smooth closed or open surface that follows several of the part's bodies at once and bends between them: a character, clothes, a hose, a cable carrier, a boot over a joint.
+- [`PartBuilder.skinFile`](#partbuilderskinfile): Dresses a part whose joints you make yourself in a surface from parts.skinFiles (for a figure that has movements of its own, PartBuilder.skinFigure does it all): bodies says which of the part's bodies each of the file's bones goes with, by the bone's name.
+- [`PartBuilder.skinFigure`](#partbuilderskinfigure): A whole character from a file that has its own movements (parts.skinFiles, file.moves): makes the bodies, joints and angles its bones need, dresses them in its surface and materials, and says which movement it does when: motions: { still: "Idle", walk: "Walk", crouch, air, climb, sit, use }.
 - [`PartBuilder.pattern`](#partbuilderpattern): Repeat earlier bodies (by id, or "last") in a line or around an axis: coil fins, louvre blades, bolt circles, breaker rows.
 - [`PartBuilder.mirror`](#partbuildermirror): A mirrored copy of earlier bodies across the plane square to an axis (at along it; default the centre).
 - [`PartBuilder.importBody`](#partbuilderimportbody): A body from a vendor's glTF or OBJ library file, pinned by its content hash (read sanitized and size-capped by the host); at places its origin, turn turns it about z.
 - [`PartBuilder.symbol`](#partbuildersymbol): Plan symbol drawn instead of the solid at chosen detail levels: shapes, lines, texts, optional paper-space scaling (`units: "paper"`), minimum plotted paper floor (`minPaperMm` on model-size symbols so true-scale equipment stays legible when zoomed out), opaque white mask (`mask: true`), solid black fill (`filled: true`), and pen weight.
 - [`PartBuilder.symbolRef`](#partbuildersymbolref): Attach a registered plan symbol from SYMBOL_POINT (e.g. electrical.plan_duplex, electrical.plan_gfci, electrical.plan_switch, electrical.plan_occ_sensor, electrical.plan_downlight_em) at chosen detail levels.
-- [`PartBuilder.clearance`](#partbuilderclearance): Keep space clear at one face.
+- [`PartBuilder.clearance`](#partbuilderclearance): Keep space clear at one face of the part as drawn.
 - [`PartBuilder.connectorAt`](#partbuilderconnectorat): Place a connector at a local point (x forward, y left, z up).
 - [`PartBuilder.instanceParam`](#partbuilderinstanceparam): Declare a value per placement.
 - [`PartBuilder.terminalParams`](#partbuilderterminalparams): Give a drawn air terminal (a grille, register, diffuser, wall cap) the instance parameters the built-in terminals have: `airflow` (CFM, default from `{ airflow }`, 0 to 20,000) and `room` (text).
 - [`PartBuilder.hvacRatings`](#partbuilderhvacratings): Put an HVAC unit's product data on its type, for the energy export: `heating` (`heat_pump`, `electric_resistance`, `gas`, `hot_water` or `none`; required), and any of `coolingBtuh`, `heatingBtuh` (net, AHRI), `supplementalHeatKw`, `airflowCfm`, `outdoorAirCfm`, `heatingOutdoorAirCfm` (when heating has an outdoor airflow of its own), `seer2`, `eer2`, `hspf2`, `eer`, `cop47`, `afue`, `economizer`, `economizerHighLimitF`, `economizerHighLimitBtuLb`.
 - [`PartBuilder.coolingCapacityTables`](#partbuildercoolingcapacitytables): Put a packaged unit's published cooling capacity on its type: `{ basis: "gross" | "net", source, stages }`, one stage per compressor stage, lowest first, each `{ airflowCfm, rows, indoorFanW?, extrapolateMissing?, subcooling?, hotGasReheat? }`.
-- [`PartBuilder.coolingTableReport`](#partbuildercoolingtablereport): What in the unit's published cooling tables isn't the maker's own, after `coolingCapacityTables`. `tables` counts each table's cells: `published`, `impossible` (wet bulb above dry bulb), `corrected` (the maker's dry bulb correction), and lists every `extrapolated` estimate. `notes` says it in words and names two airflows with the same capacity in every row.
+- [`PartBuilder.coolingTableReport`](#partbuildercoolingtablereport): What in the unit's published cooling tables isn't the maker's own, after `coolingCapacityTables`. `tables` counts each table's cells: `published`, `impossible` (wet bulb above dry bulb), `corrected` (the maker's dry bulb correction), and lists every `extrapolated` estimate. `notes` says it in words names two airflows with the same capacity in every row, and says when a stage runs outside its table's airflows.
 - [`PartBuilder.energyCodeData`](#partbuilderenergycodedata): Puts a unit's options, fans, dampers and controls on its type for `mechanical.energyCodeCheck` and the check rule `energy-code-option-missing`: equipment class, IEER, COP at 17 °F, zones served, economizer with its high limit, relief and fault detection, demand control ventilation, energy recovery ratio, damper type and leakage, fan motor and brake horsepower, fan volume control and low speed, automatic start, setback, strip heat lockout, and `exceptions` claimed, as the project's code lists them.
 - [`PartBuilder.ventilationControl`](#partbuilderventilationcontrol): Puts how a unit sets its outdoor airflow on its type, from its controls submittal: `fixed`, `occupancy_schedule`, `return_co2`, `room_co2`, or EnergyPlus's indoor air quality procedure (`iaq_co2`, `iaq_contaminant`).
 - [`PartBuilder.airPressureDrop`](#partbuilderairpressuredrop): Put a part's air pressure drop on its type, for the duct pressure report: `{ inWc, atCfm? }` (inches of water at the airflow it is rated at; leave `atCfm` out when the drop is already at the design airflow) or `{ lossCoefficient }` (C on the velocity pressure at the part's fan-side duct connector).
@@ -55,6 +60,7 @@ Exact `endType` IDs declared by the active first-party add-ons (read from `conne
 | Domain | `endType` ID | Label | Joins via |
 | --- | --- | --- | --- |
 | `pipe` | `plumbing_gas.threaded` | Threaded (NPT) | — |
+| `pipe` | `plumbing_gas.grooved` | Grooved coupling | — |
 | `pipe` | `plumbing_gas.bspp` | BSP parallel thread (G) | — |
 | `pipe` | `plumbing_gas.flanged` | Flanged | — |
 | `pipe` | `plumbing_gas.compression` | Compression | — |
@@ -193,13 +199,13 @@ export default defineScript({
 
 ## PartBuilder.interaction
 
-Says what a person can do with the part while walking through the model in 3D: open a door, throw a breaker, press a button, bounce on a trampoline. trigger is use (face it within 2.5 m and press E), stand (feet come down on it), signal (another part's interaction with the same link value), climb (walk into it to climb it: a net, a climbing wall, a pole; ladders with rungs need nothing) or carry (they carry the part in a game: its grip says how a hand holds it, one for one hand and two for both; without it the hands go by its shape). states name 2 to 12 sets of instance parameter values that move the part's joints, so call mechanism first; each use goes to the next one. body limits it to one body, seconds is how long the move takes, returnAfterSeconds sends it back by itself, and bounce throws a person standing on it that high. signal names a text parameter: parts that share its value work together. level turns a value up and down in place of states, delaySeconds waits before it moves, clear keeps it from going back while a person is that close, and mover hands its drawing to an add-on. Bodies stop short of anyone in their way by themselves and go on once they step aside: whoever has a hand on what moves is not in its way, and whoever stands on it goes up with it. To change a door or a placed part, use use.set. The walker's hand takes hold of the body that moves in a way that suits its shape; grip says where and how when that guess is wrong (kind lever, bar, push, knob, press, flick, hook or carry, the point at, the direction out toward the person, and optionally along, free and thickness), and parts.grip shows which one it will use. Climbing hands find what they can reach: they close round a rung or a strand, go over a block, or lie flat on a wall. A climb's own grip replaces that, and they hold it anywhere along its along: a pole, a rail. Play never edits the model, and leaving the walk puts every part back. A part with two or more parked positions that set values can be used between them without this. See playable-parts.
+Says what a person can do with the part while walking through the model in 3D: open a door, throw a breaker, press a button, bounce on a trampoline. trigger is use (face it within 2.5 m and press E), stand (feet come down on it), signal (another part's interaction with the same link value, or one of its own part's that moves it), climb (walk into it to climb it: a net, a climbing wall, a pole; ladders with rungs need nothing) or carry (they carry the part in a game: its grip says how a hand holds it, one for one hand and two for both; without it the hands go by its shape: one closes round a handle over its middle, both take the upper rail of something that leans, and anything else is held by its sides).. states name 2 to 12 sets of instance parameter values that move the part's joints, so call mechanism first; each use goes to the next one. body limits it to one body, seconds is how long the move takes, returnAfterSeconds sends it back by itself, and bounce throws a person standing on it that high. signal names a text parameter: parts that share its value work together. moves names other interactions of the same part, by id, that it also moves, such as a lever and the leaf it opens; a second part of the type is left alone. level turns a value up and down in place of states, delaySeconds waits before it moves, clear keeps it from going back while a person is that close, and mover hands its drawing to an add-on. Bodies stop short of anyone in their way by themselves and go on once they step aside: whoever has a hand on what moves is not in its way, and whoever stands on it goes up with it. To change a door or a placed part, use use.set. The walker's hand takes hold of the body that moves in a way that suits its shape; grip says where and how when that guess is wrong (kind lever, bar, push, knob, press, flick, hook or carry, the point at, the direction out toward the person, and optionally along, free, thickness, and depth for a bar that isn't round: how far it goes back from the face out looks from, so the fingers close on its flats), and parts.grip shows which one it will use. Climbing hands find what they can reach: they close round a rung or a strand, go over a block, or lie flat on a wall. A climb's own grip replaces that, and they hold it anywhere along its along: a pole, a rail. In a model with circuits, needsSupply keeps a motor still while its circuit is off, and turns makes a drawn breaker or switch work the circuit or switch leg the model gives it. Trigger run goes round the states while the part runs, such as a fan's blades from 0 to 360, and follow stands in the last state while it runs (see use.follow and wired-room). Play never edits the model, and leaving the walk puts every part back. A part with two or more parked positions that set values can be used between them without this. See playable-parts.
 
 ```ts
 interaction(spec: PartInteractionSpec): PartBuilder
 ```
 
-Topics: interactive parts, interaction, game, play, walk, use key, open a door, switch, breaker, button, trampoline, bounce, signal, gate, elevator, climb, ladder, hand, grip, handle, lever, knob
+Topics: interactive parts, interaction, game, play, walk, use key, open a door, switch, breaker, button, trampoline, bounce, signal, moves, gate, elevator, climb, ladder, power door, motor, fan, needsSupply, turns, follow, hand, grip, handle, lever, knob
 
 <details><summary>Example script</summary>
 
@@ -231,15 +237,75 @@ export default defineScript({
 
 </details>
 
+## PartBuilder.leans
+
+Lets people stand the part against a wall or an edge and climb it, once they carry it there as an item of a game (`games.save`). Draw it standing straight up on its base, as long as length says, to be climbed facing its +y; a ladder needs no rungs drawn to be climbed. In a walk someone who carries it looks up at the wall and presses E: it leans at tiltDeg from the floor (75.5, a quarter as far out as up), and says if it is too short or if something is where its foot goes. past is how far its top should come past an edge (0.9 m). `games.lean` answers the same without a walk. It never edits the model.
+
+```ts
+leans(spec: { length: Length; tiltDeg?: number; past?: Length }): PartBuilder
+```
+
+Topics: ladder, lean, climb, carry, stand up, roof access, walk, interactive parts, game
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+const b = parts.part("Extension ladder", { type: "20 ft", category: "generic" });
+    for (const [i, x] of [-210, 210].entries()) b.box({ length: units.mm(30), width: units.mm(75), height: units.ft(20) }, { x: units.mm(x), id: "rail_" + i });
+    b.leans({ length: units.ft(20) });
+    b.load({ massKg: 18 });
+    ctx.parts.define("example.ladder", b.build());
+  },
+});
+```
+
+</details>
+
+## PartBuilder.load
+
+Lets a forklift pick the part up while people walk the model in 3D. The truck names the body that lifts in PartBuilder.drive's forks. There is no button: its driver puts the forks at least two thirds of the way under the load, square to it to within 5 degrees, level to within 1 and within 150 mm of its middle, and raises them. It rides on them, counts as part of the truck in the exact check of what the truck meets, and stands where the forks lower it until the walk ends, as an obstacle like any other. massKg is what it weighs, and a truck whose forks say a smaller capacityKg leaves it. Give it straight sides and room under it for the forks: a shape the check can't read exactly is never lifted, and neither is one with something on top. Nothing is said of whether a truck would tip. checks.move reads placed parts where they stand, so give a carried load as one more piece of a vehicle.
+
+```ts
+load(spec?: { massKg?: number }): PartBuilder
+```
+
+Topics: load, pallet, crate, forks, forklift, carry, lift, pick up, set down, stack, drive, walk, interactive parts, game, warehouse, weight, capacity
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+const b = parts.part("Crate", { type: "1200 x 1000", category: "generic" });
+    for (const [i, x] of [-500, 500].entries()) b.box({ length: units.mm(100), width: units.mm(1000), height: units.mm(110) }, { x: units.mm(x), id: "runner_" + i });
+    b.box({ length: units.mm(1200), width: units.mm(1000), height: units.mm(790) }, { base: units.mm(110), id: "goods" });
+    b.load({ massKg: 400 });
+    ctx.parts.define("example.crate", b.build());
+  },
+});
+```
+
+</details>
+
 ## PartBuilder.drive
 
-Lets a person get on the part and drive it while walking through the model in 3D: a forklift, a scissor lift, a cart, a digger. E gets on and off, W A S D drives it, Space brakes, and it stops at walls, columns, racking and edges. seat is the top of the seat, and its body names the moving body it is on, so the driver goes up with a platform and round with a cab. standing: true for someone who drives on their feet, with seat where the feet are: up high they get off onto a floor beside them at that height, or stay on the platform. topSpeed and acceleration are distances per second, turnDegPerSec is full lock, turnsInPlace is for tracks, and reverses: false goes only forward. controls move up to 8 instance parameters with keys (R and F, then T and G, or your own), each between that parameter's min and max: forks, a mast, a boom. rolled and steered name a length and an angle that the drive itself sets as it goes, for wheels that turn and steer: rolled goes round between its min and max, a whole number of turns apart, and steered runs from its min at full right to its max at full left. grips says what each of the driver's hands closes round until they get off, such as the two sides of a wheel ({ left, right }, each as an interaction's grip, in fixed sizes; its body names what that hand is on, so hands turn with a wheel whose joint follows steered). Call mechanism first, and give each control's parameter a min and a max. Each body meets the building as a box around it, so forks need a body apart from the carriage behind them. One person at a time drives it, and everyone else in the walk sees it move with them in the seat. Driving never edits the model, and leaving the walk puts the part back. See drivable-forklift.
+Lets a person get on the part and drive it while walking through the model in 3D: a forklift, a scissor lift, a cart, a digger. E gets on and off, W A S D drives it, Space brakes, and it stops at walls, columns, racking and edges. seat is the top of the seat, and its body names the moving body it is on, so the driver goes up with a platform and round with a cab. standing: true for someone who drives on their feet, with seat where the feet are: up high they get off onto a floor beside them at that height, or stay on the platform. onFoot: true for someone who walks with it, as with a pallet jack or a mower: their feet are on the floor at the seat's x and y (z is 0), and it goes only where their body fits too. topSpeed and acceleration are distances per second, turnDegPerSec is full lock, turnsInPlace is for tracks, and reverses: false goes only forward. For stationary cab controls, set topSpeed and acceleration to units.mm(0), turnDegPerSec to 0 and give at least one control. Only the joints move. A stationary base has no wheel followers. The controls move up to 8 instance parameters with keys (R and F, then T and G, or your own), each between that parameter's min and max: forks, a mast, a boom. A control's stroke is what goes round as it is raised, such as a handle that is pumped: param goes from its min to its max, where it looks the same, for each per the control rises, and rests at its min. Lowering leaves it still. rolled and steered name a length and an angle that the drive itself sets as it goes, for wheels that turn and steer: rolled goes round between its min and max, a whole number of turns apart, and steered runs from its min at full right to its max at full left. grips says what each of the driver's hands closes round until they get off, such as the two sides of a wheel ({ left, right }, each as an interaction's grip, in fixed sizes; its body names what that hand is on, so hands turn with a wheel whose joint follows steered). Call mechanism first, and give each control's parameter a min and a max. Each body meets the building as a box around it, so forks need a body apart from the carriage behind them. One person at a time drives it, and everyone else in the walk sees it move with them in the seat. Driving never edits the model, and leaving the walk puts the part back. See drivable-forklift.
 
 ```ts
 drive(spec: PartDriveSpec): PartBuilder
 ```
 
-Topics: drive, drivable, vehicle, forklift, truck, scissor lift, excavator, crane, cart, forks, boom, platform, seat, standing, wheels, wheels turn, steering, tires, game, racing, play, walk, interactive parts, controls, keys, WASD
+Topics: drive, stationary controls, fixed base, gantry crane, cab controls, drivable, vehicle, forklift, truck, scissor lift, excavator, crane, cart, forks, boom, platform, seat, standing, wheels, wheels turn, steering, tires, game, racing, play, walk, interactive parts, controls, keys, WASD, pallet jack, hand truck, push, pull, tow, walk behind, on foot, pump, stroke, crank
 
 <details><summary>Example script</summary>
 
@@ -259,7 +325,7 @@ const b = parts.part("Lift table", { type: "1500 raised", category: "generic" })
       joints: [{ kind: "prismatic", id: "lift", name: "Lift", parent: "ground", child: "deck", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { param: "raise" } }],
       closures: [],
     });
-    b.drive({ name: "Lift table", seat: { y: units.mm(-500), z: units.mm(730), body: "deck" }, standing: true, topSpeed: units.mm(1500), acceleration: units.mm(1200), turnDegPerSec: 60, turnsInPlace: true, controls: [{ name: "Deck", param: "raise", perSecond: units.mm(300) }] });
+    b.drive({ name: "Lift table", seat: { y: units.mm(-500), z: units.mm(730), body: "deck" }, standing: true, topSpeed: units.mm(0), acceleration: units.mm(0), turnDegPerSec: 0, controls: [{ name: "Deck", param: "raise", perSecond: units.mm(300) }] });
     ctx.parts.define("example.lift-table", b.build());
   },
 });
@@ -390,13 +456,13 @@ export default defineScript({
 
 ## PartBuilder.avatar
 
-Makes the part an avatar: anything a person can wear while walking through the model with others, such as a worker, a robot, an animal, a dragon or a mascot. Save the type in the model (save_part_types; nothing needs placing) and it is listed under Avatar during a walk, beside the built-in site worker, robot and dragon. The part faces +x and stands on its base at its origin, 12 m across at most. motions says how it moves: when is still (always, under the others), walk, crouch, air (a jump or a flight) or use (over them all while the wearer reaches for a door, a switch or another part, so name only the arm), and poses name values of the instance parameters that turn its joints, so call mechanism first. Several poses are gone through smoothly and round again, once every seconds by the clock or every stride of ground covered. look names an angle that follows the wearer's gaze, up positive. hands colours the hands the wearer sees in front of them. A turn about y by a positive angle swings a hanging limb back, so a forward hip is the formula -hip. Without motions it glides. eyeHeight is where the wearer sees from (1650 mm; 2 m at most is used). Plain colours such as material: "#ffd21f" need no material in the model. Other people's screens draw it from the model's own part type, and the default person where they lack it. See avatars.
+Makes the part an avatar: anything a person can wear while walking through the model with others, such as a worker, a robot, an animal, a dragon or a mascot. Save the type in the model (save_part_types; nothing needs placing) and it is listed under Avatar during a walk, beside the built-in site worker, robot and dragon. The part faces +x and stands on its base at its origin, 12 m across at most. motions says how it moves: when is still (always, under the others), walk, crouch, air (a jump or a flight), climb, sit (driving something with a seat) or use (over them all while the wearer reaches for a door, a switch or another part, so name only the arm), and poses name values of the instance parameters that turn its joints, so call mechanism first. Several poses are gone through smoothly and round again, once every seconds by the clock or every stride of ground covered (of height gained, for climb). look names an angle that follows the wearer's gaze, up positive, and turn one that follows it to the left, so the head turns first and the body after it. A walk's plants hold points of a body where they land (a heel, the ball of a foot) by altering the angles in with, so feet don't slide. layers add small movements over everything else: a breath without rest, a blink with rest: [2, 6] seconds between. holds name the hand on each side: its palm, the back of the hand and the angles of its arm, so the hands go to the grips of what the wearer drives. hands says what the hands in front of its wearer are like: the hand's colour, the sleeve's, and finish: gloves, or "skin" for a bare hand with nails and creases (and a bare arm where no sleeve is named). A turn about y by a positive angle swings a hanging limb back, so a forward hip is the formula -hip. Without motions it glides. eyeHeight is where the wearer sees from (1650 mm; 2 m at most is used). Plain colours such as material: "#ffd21f" need no material in the model. Other people's screens draw it from the model's own part type, and the default person where they lack it. See avatars.
 
 ```ts
 avatar(spec?: PartAvatarSpec): PartBuilder
 ```
 
-Topics: avatar, character, person, costume, wear, walk together, multiplayer, game, robot, dragon, animal, mascot, gait, animation, pose, plain colour
+Topics: avatar, character, person, costume, wear, walk together, multiplayer, game, robot, dragon, animal, mascot, gait, animation, pose, plain colour, side, left hand, right hand, first person, skin, glove, sleeve
 
 <details><summary>Example script</summary>
 
@@ -563,7 +629,7 @@ export default defineScript({
 
 ## PartBuilder.box
 
-A box standing on the base. The first body is the part's envelope: connectors go on its faces.
+A box standing on the base. The first body is the part's envelope: connectors go on its faces. `support: true` marks a solid that only holds the part up, so clearance zones don't measure from it (PartBuilder.clearance).
 
 ```ts
 box(size: { length: Length; width: Length; height: Length }, at?: { x?: Length; y?: Length; base?: Length } & BodyOptions): PartBuilder
@@ -800,7 +866,7 @@ export default defineScript({
 Remove material with a profile pushed out of its view: openings, recesses, holes through a casing.
 
 ```ts
-cut(profile: Profile, spec: { on?: View; at?: Length; from?: Length; to: Length } & BodyOptions): PartBuilder
+cut(profile: Profile, spec: { on?: View; at?: Length; from?: Length; to: Length } & Omit<BodyOptions, "cut" | "support">): PartBuilder
 ```
 
 Topics: cut, opening, hole, recess, subtract, boolean
@@ -908,12 +974,160 @@ export default defineScript({
 
 </details>
 
+## PartBuilder.skin
+
+A smooth closed or open surface that follows several of the part's bodies at once and bends between them: a character, clothes, a hose, a cable carrier, a boot over a joint. Each patch is rings of points in the part's own frame, joined ring to ring; each ring is a list of points or a circle (at, radius, across, facing). The surface passes through every point. Points of two patches in the same place join them, so branches and legs grow from one trunk; holes leaves faces out for another patch to start from. follow says which bodies a skin, a ring or each point moves with, as shares; without it, points follow the nearest bodies. materials paints ranges of rings and points. An end with nothing joined gets a flat lid; close the last ring to radius 0 for a round one. smooth is 0 (flat faces) to 3; sharp: true on a ring keeps a crisp edge. Everyone who wears or places the part shares its shape, and posing costs its bodies, not its points. Limits: 24,000 points and 200,000 when smoothed, 256 round a ring, four bodies a point.
+
+```ts
+skin(spec: { patches: readonly { rings: readonly ({ points: readonly (readonly [Length, Length, Length])[]; follow?: string | Record<string, number | readonly number[]>; sharp?: boolean } | { at: readonly [Length, Length, Length]; radius: Length; across?: Length; facing?: readonly [x: number, y: number, z: number]; toward?: readonly [x: number, y: number, z: number]; follow?: string | Record<string, number | readonly number[]>; sharp?: boolean })[]; around?: number; sheet?: boolean; ends?: "open" | "closed" | "first" | "last" | "joined"; holes?: readonly { rings?: readonly [from: number, to: number]; points?: readonly [from: number, to: number] }[]; material?: string; materials?: readonly { material: string; rings?: readonly [from: number, to: number]; points?: readonly [from: number, to: number] }[] }[]; follow?: readonly string[]; regions?: readonly { body: string; at: readonly [Length, Length, Length]; radius: Length | readonly [Length, Length, Length]; strength?: number }[]; smooth?: number; bothSides?: boolean; material?: string; show?: readonly DetailLevel[]; id?: string }): PartBuilder
+```
+
+Topics: skin, skinning, smooth surface, organic, character, avatar, npc, person, animal, face, hand, clothes, cloth, costume, hose, cable, bellows, flexible, bend, deform, joints, subdivision, weights, rig, wrinkles, folds
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Lift arm", { type: "1.2 m", category: "mechanical_equipment" });
+    b.instanceParam("lift", { label: "Lift", kind: "angle", default: 0, min: 0, max: 60 });
+    b.extrude(parts.rect(units.mm(120), units.mm(120)), { from: units.mm(0), to: units.mm(800), id: "post" });
+    b.box({ length: units.mm(1200), width: units.mm(80), height: units.mm(80) }, { x: units.mm(600), base: units.mm(800), id: "beam" });
+    b.mechanism({ bodies: [{ id: "arm", name: "Arm", features: ["beam"] }], joints: [{ kind: "revolute", id: "pivot", name: "Pivot", parent: "ground", child: "arm", axis: { at: { x: 0, y: 0, z: 800 }, along: "y" }, value: { formula: "-lift" } }], closures: [] });
+    b.skin({ id: "hose", material: "#1c1c1e", patches: [{ rings: [
+      { at: [units.mm(-80), units.mm(80), units.mm(300)], radius: units.mm(14), follow: "ground" },
+      { at: [units.mm(-110), units.mm(80), units.mm(650)], radius: units.mm(14) },
+      { at: [units.mm(0), units.mm(80), units.mm(960)], radius: units.mm(14), facing: [1, 0, 0] },
+      { at: [units.mm(500), units.mm(80), units.mm(860)], radius: units.mm(14), facing: [1, 0, 0], follow: "arm" },
+    ] }] });
+    ctx.parts.define("acme.lift-arm", b.build());
+  },
+});
+```
+
+</details>
+
+## PartBuilder.skinFile
+
+Dresses a part whose joints you make yourself in a surface from parts.skinFiles (for a figure that has movements of its own, PartBuilder.skinFigure does it all): bodies says which of the part's bodies each of the file's bones goes with, by the bone's name. A bone left out goes with the nearest one it hangs from that is named, so a hand's fingers can go with the hand. Give each body a joint where its bone turns (file.bones), then it moves like any part: positions, interactions, PartBuilder.avatar to be worn, a walking character. The file's materials with their pictures (colors, fine bumps, what shines) become materials of the part's own (part.<name>) that parts.paint can change; Hair and lashes with a see-through picture are cut to its outline. materials swaps one by name for another. A part holds as many painted pixels as four 2048 px pictures; past that the largest are halved until they fit, colors last. Everyone who places or wears it shares the one file, and further off it is drawn with fewer points.
+
+```ts
+skinFile(file: SkinFileRead, spec: { bodies: Record<string, string>; materials?: Record<string, string>; bothSides?: boolean; show?: readonly DetailLevel[]; id?: string }): PartBuilder
+```
+
+Topics: glb, gltf, rigged, bones, bodies, joints, character, avatar, npc, skin, weights, import, costume
+
+Search phrases: wear a character from a file, map bones to bodies, make an imported character move
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["mesh_file"] },
+  parameters: {},
+  run(ctx) {
+    const [file] = parts.skinFiles(ctx);
+    const elbow = file?.bones.find((bone) => bone.parent !== null);
+    if (!file || !elbow) {
+      ctx.report("No character", "Bring one in first.");
+      return;
+    }
+    const [x, y, z] = elbow.at;
+    const b = parts.part("Arm", { type: "From a file", category: "generic" });
+    b.instanceParam("bend", { label: "Bend", kind: "angle", default: 0, min: 0, max: 90 });
+    b.mechanism({ bodies: [{ id: "arm", name: "Arm", features: [] }], joints: [{ kind: "revolute", id: "elbow", name: "Elbow", parent: "ground", child: "arm", axis: { at: { x, y, z }, along: "y" }, value: { param: "bend" } }], closures: [] });
+    b.skinFile(file, { bodies: { [file.bones[0]?.name ?? ""]: "ground", [elbow.name]: "arm" } });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "acme.arm", definition: b.build() }] });
+  },
+});
+```
+
+</details>
+
+## PartBuilder.skinFigure
+
+A whole character from a file that has its own movements (parts.skinFiles, file.moves): makes the bodies, joints and angles its bones need, dresses them in its surface and materials, and says which movement it does when: motions: { still: "Idle", walk: "Walk", crouch, air, climb, sit, use }. The body and feet keep the file's own steps; the walk goes by the ground covered, as the file has it unless stride says. head names the bone that then follows where its wearer looks. A part holds so many joints, so the turns that carry the most of it are kept (up to 70 joints) and small ones, often fingers, go with the bone they hang from, as the file stands them (bring it in with stand=Idle, so they rest as a hand does). bones names some to keep whatever they do, for things of your own to hang from. Each angle is a parameter named for its bone (upper_arm_l_by_y), so interactions, positions and layers can use it. It takes the part's one mechanism and its avatar.
+
+```ts
+skinFigure(file: SkinFileRead, spec?: { motions?: Partial<Record<"still" | "walk" | "crouch" | "air" | "climb" | "sit" | "use", string>>; stride?: Length; head?: string; bones?: readonly string[]; eyeHeight?: Length; hands?: { hand: string; sleeve?: string; finish?: "skin" | "glove" }; holds?: PartAvatarSpec["holds"]; layers?: PartAvatarSpec["layers"]; materials?: Record<string, string>; bothSides?: boolean; show?: readonly DetailLevel[]; id?: string }): PartBuilder
+```
+
+Topics: glb, gltf, rigged, animation, movement, walk, idle, character, avatar, npc, person, import, blender
+
+Search phrases: use a character's own animation, walk cycle from a glb, animated character, import an animation, make a realistic person walk, mocap walk
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A character drawn in another program, made to move here: the Showcase's
+ * newt, a rigged file with 20 bones, pictures of its hide and two movements
+ * of its own. The script says which movement is which, and anyone can wear it
+ * or stand it in a model.
+ *
+ * Run it: `npm run example -- rigged-character --showcase`. For a character
+ * of your own, first bring its .glb in on the computer that runs the model:
+ *
+ *   curl --data-binary @fox.glb "http://localhost:3000/api/local/skin-files?title=Fox&author=You&license=CC0-1.0&stand=Idle"
+ *
+ * `stand` is the movement it stands in when nothing moves it; without it, it
+ * stands as it was drawn, often with its arms held out. It answers with the
+ * file's bones, materials and movements. For a file with
+ * no movements, or a machine whose joints you want to name yourself, make the
+ * bodies with `mechanism` and dress them with `PartBuilder.skinFile`.
+ */
+import { defineScript, parts, units, type SkinFileRead } from "@permitzip/bim-script";
+
+const mm = units.mm;
+
+function character(file: SkinFileRead) {
+  return parts.part("Newt", { type: "River", category: "generic", description: `${file.source.title}, by ${file.source.author} (${file.source.license}).` })
+    .skinFigure(file, {
+      id: "hide",
+      // The names are in `file.moves`.
+      motions: { still: "Rest", walk: "Walk" },
+      head: "Head",
+      eyeHeight: mm(620),
+      // Its wearer sees bare hands and arms in its own green. A `sleeve` would cover the arms.
+      hands: { hand: "#35543f", finish: "skin" },
+    })
+    .build();
+}
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Made a newt that walks from a rigged file already in the model." },
+  reads: { kinds: ["mesh_file"] },
+  parameters: {},
+  run(ctx) {
+    const files = parts.skinFiles(ctx);
+    ctx.report("Characters in files", files.map((f) => ({ title: f.source.title, by: f.source.author, license: f.source.license, bones: f.bones.length, materials: f.materials.map((m) => m.name), moves: f.moves.map((m) => m.name) })));
+    const file = files.find((f) => f.source.title === "River newt");
+    if (!file) {
+      ctx.report("No newt", "This model has no file called River newt. Run with --showcase, or bring in a character of your own.");
+      return;
+    }
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.avatar-newt", definition: character(file) }] });
+    ctx.label("Make a newt from its file: press W in 3D and choose it under Avatar");
+  },
+});
+```
+
+</details>
+
 ## PartBuilder.pattern
 
 Repeat earlier bodies (by id, or "last") in a line or around an axis: coil fins, louvre blades, bolt circles, breaker rows.
 
 ```ts
-pattern(ids: string[] | "last", spec: { along: "x" | "y" | "z"; count: number; spacing: Length } | { around: "x" | "y" | "z"; count: number; angle?: number; center?: [Length, Length, Length] }, opts?: { id?: string }): PartBuilder
+pattern(ids: readonly string[] | "last", spec: { along: "x" | "y" | "z"; count: number; spacing: Length } | { around: "x" | "y" | "z"; count: number; angle?: number; center?: [Length, Length, Length] }, opts?: { id?: string }): PartBuilder
 ```
 
 Topics: pattern, repeat, array, louvre, fins, bolt circle
@@ -943,7 +1157,7 @@ export default defineScript({
 A mirrored copy of earlier bodies across the plane square to an axis (at along it; default the centre).
 
 ```ts
-mirror(ids: string[] | "last", spec: { across: "x" | "y" | "z"; at?: Length }, opts?: { id?: string }): PartBuilder
+mirror(ids: readonly string[] | "last", spec: { across: "x" | "y" | "z"; at?: Length }, opts?: { id?: string }): PartBuilder
 ```
 
 Topics: mirror, symmetric, copy, opposite side
@@ -1058,13 +1272,13 @@ export default defineScript({
 
 ## PartBuilder.clearance
 
-Keep space clear at one face. Width and height normally follow the face. A signed offset slides the zone. On a top face, fromFloor starts at the floor. Add depthFromFace to measure depth above the part top. Limit upward zones at structure or a suspended ceiling, record a citation and choose whether to exclude all solids or only foreign systems. Purposes include service_access, combustible, economizer_access, working_space, keep_out, dedicated_space and mechanical.airflow (airflow with the mechanical add-on).
+Keep space clear at one face of the part as drawn. The zone starts at the part's body. When a part models its own hanger wires, rods or brackets, give those solids `support: true` (any body option): zones then start at the housing, not at the structure the wires reach, and sections draw them there. Supports still draw and clash. See hung-panel-clearance. Placed with mount turned_over or on_side, the part takes its zones with it: a top zone is then below or beside it (example turned-part-clearance). A top zone that excludes only foreign_systems (electrical dedicated space) stays over the part as it stands. Width and height normally follow the face. A signed offset slides the zone. On a top face, fromFloor starts at the floor. Add depthFromFace to measure depth above the part top. Limit upward zones at structure or a suspended ceiling, record a citation and choose whether to exclude all solids or only foreign systems. Purposes include service_access, combustible, economizer_access, working_space, keep_out, dedicated_space and mechanical.airflow (airflow with the mechanical add-on). Give outdoor air intakes and condenser air in and out their own zones: equipment-air-clearance-missing reports a unit without them.
 
 ```ts
 clearance(zone: { id: string; name: string; purpose: string; face: Face; depth: Length; width?: Length; height?: Length; offset?: Length; fromFloor?: boolean; depthFromFace?: boolean; excludes?: "solid" | "foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string; basis?: { code: "nec_110_26"; edition: "2020" | "2023"; voltageToGround: number; condition: 1 | 2 | 3; depthMultiplier?: number } }): PartBuilder
 ```
 
-Topics: clearance, service access, working space, keep clear, airflow
+Topics: clearance, service access, working space, keep clear, airflow, support, hanger wire, hanger rod, hung panel, suspended, false clearance finding, turned_over, on_side
 
 <details><summary>Example script</summary>
 
@@ -1078,6 +1292,10 @@ export default defineScript({
     const b = parts.part("Box", { type: "24", category: "generic" });
     b.box({ length: v.width, width: units.in(12), height: units.in(12) });
     b.clearance({ id: "service", name: "Service", purpose: "service_access", face: "front", depth: units.in(36), width: v.width, offset: units.in(-2) });
+    // Hung on two wires up to the framing: the space over it starts at the box, not at the wire tops.
+    b.instanceParam("wire", { label: "Wire height", kind: "length", default: units.ft(4) });
+    for (const x of [-8, 8]) b.cylinder({ diameter: units.in(0.25), length: { param: "wire" } }, { x: units.in(x), base: units.in(12), support: true });
+    b.clearance({ id: "wiring", name: "Wiring space", purpose: "service_access", face: "top", depth: units.in(6) });
     ctx.parts.define("acme.box.24", b.build());
   },
 });
@@ -1087,13 +1305,13 @@ export default defineScript({
 
 ## PartBuilder.connectorAt
 
-Place a connector at a local point (x forward, y left, z up). Set `facing` to a named face or a nonzero outward XYZ vector for an angled or curved surface. For rectangular ports, `widthAxis` sets roll and must be perpendicular to the facing. Vectors are normalized. Use `voltage`, `poles`, `loadClass`, `continuous`, and `motorHp` for power, `intake` for outdoor air and `values` for connector parameters. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). Use `voltage: [208, 230]` for a dual-rated unit. A 120/208 V or 120/240 V supply selects the operating voltage for current calculations. The schedule keeps the full 208/230 V nameplate. See `dual-rated-voltage`.
+Place a connector at a local point (x forward, y left, z up). Set `facing` to a named face or a nonzero outward XYZ vector for an angled or curved surface. For rectangular ports, `widthAxis` sets roll and must be perpendicular to the facing. Vectors are normalized. Use `voltage`, `poles`, `loadClass`, `continuous`, and `motorHp` for power, `intake` for outdoor air and `values` for connector parameters. Accepts explicit network `role` (`"source" | "load" | "passthrough"`), optional `openAsDesigned: true` for ports intentionally open to atmosphere/space, and an exact add-on `endType` ID for duct and pipe connectors (see `bim_script_reference({ topic: "Connector end types" })`). Use `voltage: [208, 230]` for a dual-rated unit. A 120/208 V or 120/240 V supply selects the operating voltage for current calculations. The schedule keeps the full 208/230 V nameplate. See `dual-rated-voltage`. A coordinate in `at` can name an instance parameter (`{ param: "outlet_offset" }`, declared with `instanceParam(..., { kind: "number", unit: "mm" })`), so each placed copy of one type puts the connector where its own value says.
 
 ```ts
 connectorAt(c: ConnectorAtSpec): PartBuilder
 ```
 
-Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position, angled connector, outward vector, connector direction, curved surface, widthAxis, width axis, connector roll, radial connector, motor horsepower, voltage, dual-rated, 208/230
+Topics: connector, connector role, role, source, load, passthrough, openAsDesigned, open_as_designed, endType, end type, pipe connector, duct connector, condensate, drain connection, refrigerant, flare, brazed, exact position, angled connector, outward vector, connector direction, curved surface, widthAxis, width axis, connector roll, radial connector, motor horsepower, voltage, dual-rated, 208/230, connector position, instance parameter, varies per instance, per placed copy, move connector
 
 <details><summary>Example script</summary>
 
@@ -1362,6 +1580,11 @@ Topics: hvac ratings, product data, heating type, heat pump, electric resistance
  * with no stated heating is left out and reported (`unmapped: heating type
  * unknown`), never guessed.
  *
+ * AHU-1 stands in a drain pan marked "AHU-1 PAN". A part is a unit by its
+ * sections, air connectors and ratings. The pan has none, so sharing the
+ * unit's mark doesn't make it a second air handler: it is a row of kind
+ * `other`, with why.
+ *
  * AHU-1's control zone is Bedroom: a room temperature sensor there is linked to
  * the unit with `controls.link`. Living is larger and has a thermostat, but
  * that one runs a radiant panel. With nothing linked, a lone unlinked
@@ -1420,18 +1643,22 @@ export default defineScript({
     const vpak = parts.part("Vertical packaged heat pump", { type: "VPAK 1.5 ton", category: "mechanical_equipment" });
     vpak.box({ length: inch(24), width: inch(24), height: inch(60) });
     vpak.hvacRatings({ heating: "heat_pump", coolingBtuh: 18_000, heatingBtuh: 16_400, supplementalHeatKw: 5, airflowCfm: 600, eer: 11, cop47: 3.3 });
+    const pan = parts.part("Air handler drain pan", { type: "26 x 24 x 2 in.", category: "mechanical_equipment" });
+    pan.box({ length: inch(26), width: inch(24), height: inch(2) });
     ctx.edit({
       type: "save_part_types",
-      label: "Ducted split, PTAC and VPAK",
+      label: "Ducted split, its drain pan, PTAC and VPAK",
       types: [
         { typeId: "example.ducted-split-hp-2t", definition: ahu.build() },
+        { typeId: "example.ahu-drain-pan", definition: pan.build() },
         { typeId: "example.ptac-12k-elec", definition: ptac.build() },
         { typeId: "example.vpak-hp-1-5t", definition: vpak.build() },
       ],
     });
 
     // AHU-1 hangs in a closet on the bedroom side; PTAC-1 sits under the studio window; VPAK-1 stands in the office closet.
-    const ahu1 = equipment.place(ctx, { level, type: "example.ducted-split-hp-2t", at: at(24, 2), mark: "AHU-1" });
+    const ahu1 = equipment.place(ctx, { level, type: "example.ducted-split-hp-2t", at: at(24, 2), height: inch(2), mark: "AHU-1" });
+    const pan1 = equipment.place(ctx, { level, type: "example.ahu-drain-pan", at: at(24, 2), mark: "AHU-1 PAN" });
     const ptac1 = equipment.place(ctx, { level, type: "example.ptac-12k-elec", at: at(36, 1), mark: "PTAC-1" });
     const vpak1 = equipment.place(ctx, { level, type: "example.vpak-hp-1-5t", at: at(44, 3), mark: "VPAK-1" });
 
@@ -1461,7 +1688,7 @@ export default defineScript({
 
     // 4. Compile and check the object graph: this apartment's three units (a model can hold others).
     const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto" });
-    const mine = [ahu1.id, ptac1.id, vpak1.id];
+    const mine: string[] = [ahu1.id, pan1.id, ptac1.id, vpak1.id];
     const rows = (compiled.summary.hvacTopology?.equipment ?? []).filter((u) => mine.includes(u.equipmentId));
     const zoneOf = (space: string) => compiled.summary.zoneNames.find((z) => z.endsWith(`_${space}`)) ?? space;
     const byMark = new Map(rows.map((u) => [u.equipmentMark, u]));
@@ -1477,11 +1704,13 @@ export default defineScript({
     check(ahuRow?.controlZone === zoneOf(bedroom), "the bedroom's sensor runs AHU-1");
     check(byMark.get("PTAC-1")?.systemObject === "ZoneHVAC:PackagedTerminalAirConditioner" && byMark.get("PTAC-1")?.zoneNames.join() === zoneOf(studio), "PTAC-1 is a PTAC in 103");
     check(byMark.get("VPAK-1")?.systemObject === "ZoneHVAC:PackagedTerminalHeatPump" && byMark.get("VPAK-1")?.zoneNames.join() === zoneOf(office), "VPAK-1 is a PTHP in 104");
-    check(!rows.some((u) => u.unmapped), "every unit is in the simulation");
+    check(byMark.get("AHU-1 PAN")?.kind === "other" && Boolean(byMark.get("AHU-1 PAN")?.unmapped), "the drain pan is no unit, and its row says why");
+    const unitRows = rows.filter((u) => u.kind !== "other");
+    check(!unitRows.some((u) => u.unmapped), "every unit is in the simulation");
 
     ctx.report(
       "HVAC units in the energy model",
-      rows.map((u) => ({
+      unitRows.map((u) => ({
         unit: u.equipmentMark,
         object: u.systemObject,
         zones: u.zoneNames,
@@ -1504,7 +1733,7 @@ export default defineScript({
 
 ## PartBuilder.coolingCapacityTables
 
-Put a packaged unit's published cooling capacity on its type: `{ basis: "gross" | "net", source, stages }`, one stage per compressor stage, lowest first, each `{ airflowCfm, rows, indoorFanW?, extrapolateMissing?, subcooling?, hotGasReheat? }`. A row is `{ airflowCfm, ewbF, edbF, odbF, totalBtuh, sensibleBtuh, compressorKw? }` (entering wet bulb, entering dry bulb, outdoor temperature). Leave out what the maker leaves blank: a wet bulb above the dry bulb can't happen and is never asked for. Any other missing combination is refused, unless that table says `extrapolateMissing: true`: it is then worked out from the published cells and stays marked as an estimate. A net table needs `indoorFanW`, the fan heat it has deducted. `subcooling` and `hotGasReheat` are `{ rows }` published for the unit's reheat coil, evaporator and reheat together; their sensible may be zero or negative. A table printed at one entering dry bulb takes `dryBulbCorrection: { tableDryBulbF, bypassFactors: { [cfm]: factor } }`, and other dry bulbs follow the maker's correction (1.08 × cfm × (1 − bypass factor) × °F). `coolingTableReport()` says what isn't the maker's own. Each placed unit with a reheat table then takes a `dehumidification_setpoint_rh_pct` value (room humidity that calls for them; no default). `mechanical.selectUnit` reads the tables; `thermal.compileEpJson` runs the coil from them as `Coil:Cooling:DX` and gives the fit's error against every published row in `summary.hvacTopology.equipment[].coolingTable`, with `limits`: what the simulation leaves out. Type in the submitted unit's own numbers.
+Put a packaged unit's published cooling capacity on its type: `{ basis: "gross" | "net", source, stages }`, one stage per compressor stage, lowest first, each `{ airflowCfm, rows, indoorFanW?, extrapolateMissing?, subcooling?, hotGasReheat? }`. A row is `{ airflowCfm, ewbF, edbF, odbF, totalBtuh, sensibleBtuh, compressorKw? }` (entering wet bulb, entering dry bulb, outdoor temperature). Leave out what the maker leaves blank: a wet bulb above the dry bulb can't happen and is never asked for. Any other missing combination is refused, unless that table says `extrapolateMissing: true`: it is then worked out from the published cells and stays marked as an estimate. A net table needs `indoorFanW`, the fan heat it has deducted. `subcooling` and `hotGasReheat` are `{ rows }` published for the unit's reheat coil, evaporator and reheat together; their sensible may be zero or negative. A table printed at one entering dry bulb takes `dryBulbCorrection: { tableDryBulbF, bypassFactors: { [cfm]: factor } }`, and other dry bulbs follow the maker's correction (1.08 × cfm × (1 − bypass factor) × °F). A stage airflow up to 3% outside its table (the federal rating test's airflow tolerance) is held at the nearest printed airflow and marked, with how much capacity changes there. Farther out, the unit is refused. `coolingTableReport()` says what isn't the maker's own. Each placed unit with a reheat table then takes a `dehumidification_setpoint_rh_pct` value (room humidity that calls for them; no default). `mechanical.selectUnit` reads the tables; `thermal.compileEpJson` runs the coil from them as `Coil:Cooling:DX` and gives the fit's error against every published row in `summary.hvacTopology.equipment[].coolingTable`, with `limits`: what the simulation leaves out. Type in the submitted unit's own numbers.
 
 ```ts
 coolingCapacityTables(spec: CoolingCapacityTableSpec): PartBuilder
@@ -1611,10 +1840,10 @@ export default defineScript({
   reads: { all: true, calc: ["mech.thermal_design_day_loads", "mech.unit_selection"] },
   parameters: {
     design_rh: { type: "number", label: "Room design humidity, %", default: 50 },
-    accepted_rh: { type: "number", label: "Highest accepted room humidity, %", default: 60 },
+    rh_limit: { type: "number", label: "Room humidity limit, %", default: 60 },
     reheat_setpoint: { type: "number", label: "Humidity that calls for reheat, %", default: 55 },
   },
-  run(ctx, { design_rh, accepted_rh, reheat_setpoint }) {
+  run(ctx, { design_rh, rh_limit, reheat_setpoint }) {
     // A model with no weather yet gets a synthetic site; one with its own keeps it.
     if (thermal.compileEpJson(ctx).summary.defaultDesignDays) {
       building.setSiteLocation(ctx, {
@@ -1667,7 +1896,7 @@ export default defineScript({
     // 4. The selection, at the site's design conditions. It passes only when the published tables cover the coil's real entering air.
     const selection = mechanical.selectUnit(ctx, {
       unit: unit.id,
-      room: { dryBulb: degF(75), relativeHumidityPct: design_rh, maxRelativeHumidityPct: accepted_rh, humiditySetpointPct: reheat_setpoint },
+      room: { dryBulb: degF(75), relativeHumidityPct: design_rh, maxRelativeHumidityPct: rh_limit, maxRelativeHumiditySource: "example value", humiditySetpointPct: reheat_setpoint },
       outdoorAir: 250,
       roomLoad: { sensible, latent },
       fan: { watts: 900, position: "blow_through", stageWatts: [{ stage: 1, watts: 350 }] },
@@ -1703,7 +1932,7 @@ export default defineScript({
 
 ## PartBuilder.coolingTableReport
 
-What in the unit's published cooling tables isn't the maker's own, after `coolingCapacityTables`. `tables` counts each table's cells: `published`, `impossible` (wet bulb above dry bulb), `corrected` (the maker's dry bulb correction), and lists every `extrapolated` estimate. `notes` says it in words and names two airflows with the same capacity in every row. Report it: `ctx.report("Capacity tables", unit.coolingTableReport().notes)`. `thermal.compileEpJson` warns with the same sentences.
+What in the unit's published cooling tables isn't the maker's own, after `coolingCapacityTables`. `tables` counts each table's cells: `published`, `impossible` (wet bulb above dry bulb), `corrected` (the maker's dry bulb correction), and lists every `extrapolated` estimate. `notes` says it in words names two airflows with the same capacity in every row, and says when a stage runs outside its table's airflows. Report it: `ctx.report("Capacity tables", unit.coolingTableReport().notes)`. `thermal.compileEpJson` warns with the same sentences.
 
 ```ts
 coolingTableReport(): CoolingTableReport
@@ -1730,6 +1959,11 @@ Topics: blank cell, missing cell, extrapolated, estimate, bypass factor, dry bul
  *   right. It is left out, and `extrapolateMissing` works it out from the rows
  *   beside it. It stays marked as an estimate wherever it is read.
  *
+ * Stage 1 runs at 1,080 cfm, 1.8% under the lowest airflow printed for it. A
+ * table is held at its nearest printed airflow up to 3% outside, never carried
+ * past it, and the result is marked as not verified. Farther out, the unit is
+ * refused until its airflow is corrected or the maker's rows are added.
+ *
  * `coolingTableReport()` says what in the tables isn't the maker's own. So do
  * `mechanical.selectUnit`, the load calculation report, the warnings of
  * `thermal.compileEpJson`, and sheet M-615, which marks the cells.
@@ -1752,11 +1986,11 @@ const at = (x: number, y: number) => ({ x: ft(2600 + x), y: ft(1500 + y) });
 
 const WET_BULB = [62, 67, 72, 77];
 const OUTDOOR = [85, 95, 105];
-/** Two compressor stages. The bypass factor is the share of the air that passes the coil untouched. */
-interface Stage { readonly airflowCfm: number; readonly btuh: number; readonly bypassFactors: Readonly<Record<number, number>> }
+/** Two compressor stages: the middle airflow of each table, and the one the unit runs at. The bypass factor is the share of the air that passes the coil untouched. */
+interface Stage { readonly airflowCfm: number; readonly runsAtCfm: number; readonly btuh: number; readonly bypassFactors: Readonly<Record<number, number>> }
 const STAGES: readonly Stage[] = [
-  { airflowCfm: 1300, btuh: 38_000, bypassFactors: { 1100: 0.05, 1300: 0.06, 1500: 0.08 } },
-  { airflowCfm: 1900, btuh: 60_000, bypassFactors: { 1600: 0.06, 1900: 0.08, 2200: 0.11 } },
+  { airflowCfm: 1300, runsAtCfm: 1080, btuh: 38_000, bypassFactors: { 1100: 0.05, 1300: 0.06, 1500: 0.08 } },
+  { airflowCfm: 1900, runsAtCfm: 1900, btuh: 60_000, bypassFactors: { 1600: 0.06, 1900: 0.08, 2200: 0.11 } },
 ];
 
 /** Made-up rows at the dry bulbs a table is printed at, in hundreds of Btu/h. `share` of the cooling comes back from the reheat coil as heat. */
@@ -1781,7 +2015,7 @@ function rooftopUnit() {
     basis: "gross",
     source: "Made-up catalog table CAT-EXAMPLE, not a manufacturer's data",
     stages: STAGES.map((stage) => ({
-      airflowCfm: stage.airflowCfm,
+      airflowCfm: stage.runsAtCfm,
       rows: printed(stage, [75, 80, 85]),
       subcooling: { rows: printed(stage, [80], 0.25), dryBulbCorrection: { tableDryBulbF: 80, bypassFactors: stage.bypassFactors } },
       hotGasReheat: {
@@ -1869,7 +2103,7 @@ export default defineScript({
 
 ## PartBuilder.energyCodeData
 
-Puts a unit's options, fans, dampers and controls on its type for `mechanical.energyCodeCheck` and the check rule `energy-code-option-missing`: equipment class, IEER, COP at 17 °F, zones served, economizer with its high limit, relief and fault detection, demand control ventilation, energy recovery ratio, damper type and leakage, fan motor and brake horsepower, fan volume control and low speed, automatic start, setback, strip heat lockout, and `exceptions` claimed, as the project's code lists them. Capacity, airflows, heating type, SEER2, EER, HSPF2 and COP47 come from `hvacRatings`. The economizer and its high limits can be in both, with the same answer. A high limit on the outdoor air damper section wins over the unit's own. Give only what the submittal states: a value left out is reported as not stated. Fan horsepower is the total of every fan in the system. `energyRecoveryRatioPct: 0` or `exhaustAirCfm: 0` says the unit has none.
+Puts a unit's options, fans, dampers and controls on its type for `mechanical.energyCodeCheck` and the check rule `energy-code-option-missing`: equipment class, IEER, COP at 17 °F, zones served, economizer with its high limit, relief and fault detection, demand control ventilation, energy recovery ratio, damper type and leakage, fan motor and brake horsepower, fan volume control and low speed, automatic start, setback, strip heat lockout, and `exceptions` claimed, as the project's code lists them. Capacity, airflows, heating type, SEER2, EER, HSPF2 and COP47 come from `hvacRatings`. The economizer and its high limits can be in both, with the same answer. A high limit on the outdoor air damper section wins over the unit's own. A limit can be set in the unit's sequence of operation instead; the check reads both and doesn't settle one they disagree on. Give only what the submittal states: a value left out is reported as not stated. Fan horsepower is the total of every fan in the system. `energyRecoveryRatioPct: 0` or `exhaustAirCfm: 0` says the unit has none.
 
 ```ts
 energyCodeData(data: EnergyCodeData): PartBuilder
@@ -1895,7 +2129,12 @@ Topics: energy code, product data, submittal, economizer, high limit, relief, de
  *    record, and there is no default edition. See energy-code-local-amendment
  *    for another edition or a place's amendments. Each answer is required, not required or unknown, with the section, the input
  *    and whether the product provides it. A missing input is never a pass.
- * 3. The report's tables go on a sheet: provisions by unit, the open items,
+ * 3. An economizer's high limit can be set in the unit's sequence of operation
+ *    instead of on its type. RTU-E3 states its dry bulb limit, and the enthalpy
+ *    limit is a control point, as `sequence.addStarter` writes it. The check
+ *    reads both. If the two places gave one limit different values, the answer
+ *    would be unknown, with both values in the reason.
+ * 4. The report's tables go on a sheet: provisions by unit, the open items,
  *    and the values to type into COMcheck by hand.
  *
  * The 5 ton unit passes 54,000 Btu/h, so it needs an economizer, relief air
@@ -1908,7 +2147,7 @@ Topics: energy code, product data, submittal, economizer, high limit, relief, de
  *
  * Run it: `npm run example -- hvac-energy-code-check`.
  */
-import { building, defineScript, documents, equipment, mechanical, parts, units, type EnergyCodeData, type HvacRatings } from "@permitzip/bim-script";
+import { building, controls, defineScript, documents, equipment, mechanical, parts, units, type EnergyCodeData, type HvacRatings } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const inch = units.in;
@@ -1925,7 +2164,7 @@ const SIZES: readonly Size[] = [
     mark: "RTU-E3", type: "7.5 ton, all options (synthetic)",
     ratings: { heating: "gas", coolingBtuh: 88_000, heatingBtuh: 120_000, airflowCfm: 3_000, outdoorAirCfm: 290, eer: 11.2, afue: 81 },
     code: {
-      ...COMMON, ieer: 15, economizer: "air", economizerHighLimit: "fixed_dry_bulb", economizerHighLimitF: 65, economizerRelief: "barometric", economizerFaultDetection: true, modulatingOutdoorDamper: true, demandControlVentilation: true,
+      ...COMMON, ieer: 15, economizer: "air", economizerHighLimit: "fixed_enthalpy_fixed_dry_bulb", economizerHighLimitF: 75, economizerRelief: "barometric", economizerFaultDetection: true, modulatingOutdoorDamper: true, demandControlVentilation: true,
       exhaustAirCfm: 2_700, exhaustDamperMotorized: false, exhaustDamperLeakage: 20, fanMotorHp: 3, fanVolumeControl: "single_zone_variable", fanLowSpeedPct: 60, fanLowPowerPct: 30,
     },
   },
@@ -1939,8 +2178,9 @@ export default defineScript({
   parameters: {
     climate_zone: { type: "text", label: "Climate zone", default: "4A" },
     stories: { type: "number", label: "Stories above grade", default: 1 },
+    enthalpy_limit: { type: "number", label: "Outdoor enthalpy RTU-E3's free cooling stops above, Btu/lb", default: 28 },
   },
-  run(ctx, { climate_zone, stories }) {
+  run(ctx, { climate_zone, stories, enthalpy_limit }) {
     const level = building.level(ctx, { name: "Energy code roof", elevation: ft(14) });
     const marks = SIZES.map((size, i) => {
       const rtu = parts.part("Packaged rooftop unit", { type: size.type, category: "mechanical_equipment" });
@@ -1953,7 +2193,8 @@ export default defineScript({
       }
       const typeId = `example.energy-code-${size.mark.toLowerCase()}`;
       ctx.edit({ type: "save_part_types", label: `${size.mark} type`, types: [{ typeId, definition: rtu.build() }] });
-      equipment.place(ctx, { level, type: typeId, at: at(i * 14, 0), mark: size.mark });
+      const unit = equipment.place(ctx, { level, type: typeId, at: at(i * 14, 0), mark: size.mark });
+      if (size.code?.economizer === "air") controls.addPoints(ctx, { device: unit, points: [{ purpose: "economizer.high_limit_enthalpy", name: "Economizer high limit, outdoor enthalpy", tag: "ECON-HH", type: "AV", units: "Btu/lb", setpoint: String(enthalpy_limit) }] });
       return size.mark;
     });
 
@@ -1961,17 +2202,29 @@ export default defineScript({
     if (!report.ok || !report.tables) throw new Error(report.issues.map((i) => i.message).join(" "));
     ctx.report("Climate zone", report.climateZoneNote);
     ctx.report("Economizer by unit", report.units.map((u) => { const c = u.checks.find((x) => x.id === "economizer"); return { unit: u.label, requirement: c?.requirement, provided: c?.provided, section: c?.section, reason: c?.reason }; }));
+    ctx.report("Economizer high limits", report.units.flatMap((u) => u.checks.filter((c) => c.id === "economizer_high_limit" && c.requirement === "required").map((c) => ({ unit: u.label, provided: c.provided, input: c.input, reason: c.reason }))));
     ctx.report("Open items", report.openItems.map((o) => `${o.unit}: ${o.provision}, ${o.requirement}`));
     ctx.report("Over all units", report.overall.map((o) => `${o.label}: ${o.provided}. ${o.reason}`));
     ctx.report("Not checked", report.notChecked);
 
     // The three tables, one under the other. View names are unique in a model, so a second check needs names of its own.
     const sheet = documents.sheet(ctx, { number: "M-EC1", name: "HVAC ENERGY CODE CHECK" });
+    // Tables are as tall as their text wraps to, so one that would run off the bottom starts a new column.
+    const paper = documents.inspectSheet(ctx, sheet).paperMm;
+    const bottom = paper.y - 60;
+    let left = 40;
     let top = 30;
+    let widest = 0;
     for (const table of [report.tables.requirements, report.tables.openItems, report.tables.comcheck]) {
       const view = documents.staticTable(ctx, { ...table, name: `${table.name}, RTU-E units` });
       const size = documents.printedSize(ctx, view);
-      documents.place(ctx, sheet, view, { x: mm(40 + size.widthMm / 2), y: mm(top + size.heightMm / 2) });
+      if (top > 30 && top + size.heightMm > bottom) {
+        left += widest + 18;
+        top = 30;
+        widest = 0;
+      }
+      documents.place(ctx, sheet, view, { x: mm(left + size.widthMm / 2), y: mm(top + size.heightMm / 2) });
+      widest = Math.max(widest, size.widthMm);
       top += size.heightMm + 18;
     }
     const open = report.openItems.filter((o) => o.requirement === "required").length;

@@ -14,7 +14,7 @@ export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["component", "element_type"] },
   parameters: {},
-  notes: { publicNote: "Demonstrate type-based foundation schedules on synthetic footings: F5.0 and its alternate F5.0A, one continuous footing and one pier." },
+  notes: { publicNote: "Demonstrate type-based foundation schedules on synthetic footings: F5.0 and its alternate F5.0A, one continuous footing, one pile cap, one pier and a pad that takes its type by itself." },
   run(ctx) {
     const level = building.level(ctx, { id: "EXAMPLE-FND-L1", name: "Foundation types example", elevation: units.ft(0) });
     // F5.0 and its alternate F5.0A share a plan size and differ in thickness and bottom bars: two types, so two rows.
@@ -31,9 +31,12 @@ export default defineScript({
     footing("EXAMPLE-FND-C", 24, 0, 60, 60, f5a.id);
     footing("EXAMPLE-FND-S", 0, 14, 240, 36, cf.id, "struct.footing");
     ctx.edit({ type: "create_element", elementId: "EXAMPLE-FND-PIER", kind: "component", category: "pedestal", classId: "struct.pedestal", levelId: level, typeId: p1.id, placement: { kind: "point", position: at(36, 0) }, size: { widthMm: mm(24), depthMm: mm(24) } });
-    // One tag style for every foundation element: the type's mark, or the mark typed on an element with no type.
-    ctx.edit({ type: "create_tag_style", styleId: "EXAMPLE-FND-TAG", name: "Foundation type mark", box: "none", lines: ["{fnd.tag_mark}"] });
-    ctx.report("Foundation types", { note: "Footings A and B print F5.0 and C prints F5.0A. Renaming the type F5.0 renames both tags. The Pad Footing Schedule has two rows for three footings." });
-    ctx.label("Define foundation types, place footings that name them and add the mark tag style");
+    const pc = building.foundationType(ctx, { id: "EXAMPLE-FND-PC", family: "pile_cap", width: units.ft(6), depth: units.ft(6), thickness: units.in(36), bottomReinf: '#8 @ 12" OC EW' });
+    footing("EXAMPLE-FND-CAP", 36, 14, 72, 72, pc.id, "struct.pile_cap");
+    // Drawn with no type: it takes a type of its own size (F4.0) in the same edit, so it is never left out of the schedule.
+    ctx.edit({ type: "create_element", elementId: "EXAMPLE-FND-D", kind: "component", category: "footing", classId: "struct.footing_pad", levelId: level, placement: { kind: "point", position: at(48, 0) }, size: { widthMm: mm(48), depthMm: mm(48) }, values: { "struct.footing_thickness_mm": mm(16) } });
+    // No tag to place: a structural plan prints each one's mark over its top elevation by itself.
+    ctx.report("Foundation types", { note: "Footings A and B print F5.0 and C prints F5.0A. Renaming the type F5.0 renames both tags. The Pad Footing Schedule has three rows for four pads: footing D was drawn with no type and took F4.0." });
+    ctx.label("Define foundation types, and place footings that name them");
   },
 });

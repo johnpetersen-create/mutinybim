@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { serverProtocol } from "@permitzip/bim-sync";
 import { building, checks, defineScript, routes, runScript, sliceModel, units, type ClashReport } from "../src";
 
@@ -80,4 +80,54 @@ it("reviews pad and floor overlap with linked slab bounds, excluding flush beari
   const findings = report("true").findings ?? [];
   expect(findings.map(f => [f.elementIds[0], f.linked?.[0]?.globalId]).sort()).toEqual([["floor", "deck"], ["overlap", "deck"]]);
   for (const f of findings) expect(f.message).toMatch(/linked bounds/);
+});
+
+it("compares the merged target against the same linked deck without changing the working model", async () => {
+  installFirstPartyAddOns();
+  const model: ModelState = { modelId: "comparison", revision: asRevision(0), connections: [], settings: DEFAULT_SETTINGS, elements: {} };
+  const script = defineScript({
+    kind: "layout", reads: { all: true, linked: true }, parameters: {},
+    run(ctx) {
+      const { mm } = units;
+      const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: mm(0) });
+      for (const [id, x] of [["keep", 1500], ["remove", 3500]] as const) {
+        building.footing(ctx, { id, level, at: { x: mm(x), y: mm(1500) }, width: mm(1000), thickness: mm(400), baseOffset: mm(-150) });
+      }
+      const remove = ctx.model.get("remove");
+      const report = checks.mergeBranches(ctx, {
+        base: { remove }, theirs: { incoming: { ...remove, id: asElementId("incoming") } },
+        changedOnTheirs: ["remove", "incoming"], changedOnOurs: [], compareClashes: true,
+      });
+      const delta = report.clashComparison;
+      expect(delta?.linkedModelIds).toEqual(["shell"]);
+      expect(delta?.linked?.inherited.map(f => f.elementIds)).toEqual([["keep"]]);
+      expect(delta?.linked?.introduced.map(f => f.elementIds)).toEqual([["incoming"]]);
+      expect(delta?.linked?.resolved.map(f => f.elementIds)).toEqual([["remove"]]);
+      expect(delta?.native.introduced).toEqual([]);
+      const focused = checks.mergeBranches(ctx, {
+        base: { remove }, theirs: { incoming: { ...remove, id: asElementId("incoming") } },
+        changedOnTheirs: ["remove", "incoming"], changedOnOurs: [], compareClashes: "writes",
+      }).clashComparison?.linked;
+      expect(focused?.inherited).toEqual([]);
+      expect(focused?.introduced).toEqual(delta?.linked?.introduced);
+      expect(focused?.resolved).toEqual(delta?.linked?.resolved);
+      expect(checks.clashes(ctx, { types: ["hard"], scope: "all" }).map(f => f.elementIds[0]).sort()).toEqual(["keep", "remove"]);
+    },
+  });
+  const slice = sliceModel(model, script.manifest.reads, [], serverProtocol().features, {}, {
+    linkedSources: [{ modelId: "shell", label: "Shell", discipline: "architecture", elements: [
+      { globalId: "deck", name: "Deck", ifcClass: "IfcSlab", kind: "slab", box: [0, 0, -300, 11000, 3000, 0] },
+    ] }],
+  });
+  const partial = defineScript({
+    kind: "layout", reads: { all: true, linked: true }, parameters: {},
+    run(ctx) {
+      const report = checks.mergeBranches(ctx, { base: {}, theirs: {}, changedOnTheirs: [], changedOnOurs: [], compareClashes: true });
+      expect(report.clashComparison?.native.introduced).toEqual([]);
+      expect(report.clashComparison?.linked).toBeNull();
+      ctx.report("Merge status", report.clean);
+    },
+  });
+  await runScript(partial, { slice: { ...slice, linkedIncomplete: true, linkedUnread: ["Mechanical"] }, values: {}, scriptHash: "shell-unread" });
+  await runScript(script, { slice, values: {}, scriptHash: "merge-deck-check" });
 });

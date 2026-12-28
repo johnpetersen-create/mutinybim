@@ -13,8 +13,8 @@ export function shifted(d: Dim, by: number): Dim {
   if (typeof d === 'number') return round(d + by)
   if ('param' in d) return { ...d, add: round((d.add ?? 0) + by) }
   const prior = /^\((.*)\) ([+-]) (\d+(?:\.\d+)?)$/.exec(d.formula)
-  const delta = round(by + (prior ? Number(prior[2]! + prior[3]!) : 0))
-  const source = prior?.[1] ?? d.formula
+  const [, source = d.formula, sign = '+', amount = '0'] = prior ?? []
+  const delta = round(by + Number(sign + amount))
   return { formula: '(' + source + ')' + (delta ? (delta > 0 ? ' + ' : ' - ') + Math.abs(delta) : '') }
 }
 
@@ -33,7 +33,8 @@ export function resizeCatalog(def: Definition, index: number, axis: Axis, side: 
   const original = def.geometry[index]
   // A solid pushed along its own direction (a rail brought in from a file) has no face square to an axis to pull.
   if (!original || original.kind === 'oriented_extrusion' || !Number.isFinite(growthMm) || growthMm === 0) return {}
-  const solid = resolveGeometry({ ...def, geometry: [original] })[0]!
+  const [solid] = resolveGeometry({ ...def, geometry: [original] })
+  if (!solid) return {}
   const { min, max } = localBounds([solid])
   const extent = max[axis] - min[axis]
   if (extent <= 0) return {}
@@ -57,7 +58,9 @@ export function resizeCatalog(def: Definition, index: number, axis: Axis, side: 
         ...original,
         profile: original.profile.map((vertex, i) => {
           const point: [Dim, Dim] = [...vertex]
-          point[axis] = shifted(vertex[axis], growth * (solid.profile[i]![field] - anchor) / extent)
+          const corner = solid.profile[i]
+          if (!corner) throw new Error('This outline has a corner without a position.')
+          point[axis] = shifted(vertex[axis], growth * (corner[field] - anchor) / extent)
           return point
         }),
       }

@@ -16,6 +16,7 @@
     ".": "./src/index.ts",
     "./note-locks": "./src/note-locks.ts",
     "./meetings": "./src/meetings/protocol.ts",
+    "./guest-client": "./src/guests/client.ts",
     "./branch-limits": "./src/branches/limits.ts",
     "./lineages": "./src/lineages/index.ts",
     "./import-land": "./src/branches/import-land.ts"

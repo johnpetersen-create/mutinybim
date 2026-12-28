@@ -77,7 +77,29 @@ it("a detail has no height to read, so the label says so and doesn't print the g
   expect(read("detail", spot())).toEqual({ values: [], prints: "EL. ?" });
 });
 
-it.each(["floor_plan", "ceiling_plan"])("a %s still reads the ground under the point", (viewId) => {
-  expect(read(viewId, spot()).values).toEqual([-2 * FT]);
-  expect(read(viewId, spot()).prints).toBe(`EL. -2'-0"`);
+it("a floor plan at grade still reads the ground under the point", () => {
+  expect(read("floor_plan", spot()).values).toEqual([-2 * FT]);
+  expect(read("floor_plan", spot()).prints).toBe(`EL. -2'-0"`);
+});
+
+it("a ceiling plan reads the ceiling over the point, and says so where there is none", () => {
+  const over = { ...spot(), points: [{ x: 2000, y: 5000 }, { x: 2500, y: 5500 }] } as unknown as DrawingItem;
+  expect(read("ceiling_plan", over)).toEqual({ values: [2743.2], prints: `EL. +9'-0"` });
+  expect(read("ceiling_plan", spot())).toEqual({ values: [], prints: "EL. ?" });
+});
+
+it.each(["floor_plan", "ceiling_plan", "detail"])("a %s reads a ceiling at exactly 9'-0\" at its own height, not the ground's", (viewId) => {
+  expect(read(viewId, spot([{ elementId: "nine", anchor: "center" }]))).toEqual({ values: [2743.2], prints: `EL. +9'-0"` });
+});
+
+it("a new spot elevation can still be tied to the ground, and reads its height", () => {
+  const ground = Object.values(model.elements).find((el) => "name" in el && el.name === "Finished Grade");
+  if (!ground) throw new Error("no ground");
+  const done = withPackSet(SET, () => withUpgradePolicy(() => true, () => executeCommand(model, {
+    type: "add_drawing_item", itemId: "s", ownerId: "floor_plan", shape: "dimension", points: [{ x: 6000, y: 6000 }, { x: 6500, y: 6500 }],
+    dim: { kind: "spot_elevation", offsetMm: 0, refs: [{ elementId: ground.id, anchor: "center" }, null] },
+  } as Command)));
+  if (!done.ok) throw new Error(done.error.message);
+  const values = withPackSet(SET, () => dimensionValues(done.model, done.model.elements[asElementId("floor_plan")] as ViewElement, done.model.elements[asElementId("s")] as DrawingItem));
+  expect(values).toEqual([expect.closeTo(-2 * FT, 3)]);
 });

@@ -1,0 +1,28 @@
+{
+  "name": "@permitzip/bim-authorship",
+  "version": "0.2.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-authorship"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "MutinyBIM authorship and provenance: canonical JSON bytes, algorithm-agile content digests (sha256, sha384, sha512), author references, signature envelopes, identity-provider verification, licence claims, signing-key logs and key-log checkpoints. Synchronous where it can be; one dependency (@noble/hashes). Must not import kernel or host app code.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE"
+  ],
+  "scripts": {
+    "type-check": "tsc -p ../tsconfig.bim.json"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.5.1"
+  }
+}

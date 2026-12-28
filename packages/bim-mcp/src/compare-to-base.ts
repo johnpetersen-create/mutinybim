@@ -1,0 +1,30 @@
+import { MAIN_LINE_ID, parseBranchModelId, type CompareToBaseReview } from "@permitzip/bim-kernel";
+import type { ScriptReads } from "@permitzip/bim-library";
+import { readCompareToBase } from "@permitzip/bim-sync";
+import { baseModelOf, inTime, openLine, SCRIPT_BRANCH_WAIT_MS } from "./branch-reader";
+import type { ModelAccess } from "./host";
+
+/**
+ * `reads.compareToBase` (#2353): open the base's line and each option's branch
+ * as the caller, one at a time within one time budget, and compare. A line the
+ * caller can't read, or one that doesn't answer in time, reads as unavailable.
+ * Connection errors and the host's own words never reach the script.
+ */
+export async function readCompareToBaseForScript(host: Pick<ModelAccess, "withModel">, extra: unknown, projectId: string, current: string,
+  declared: NonNullable<ScriptReads["compareToBase"]>, waitMs = SCRIPT_BRANCH_WAIT_MS): Promise<CompareToBaseReview> {
+  const endsAt = Date.now() + waitMs;
+  return await readCompareToBase(async (modelId, work) => {
+    if (Date.now() >= endsAt) return null;
+    const id = parseBranchModelId(modelId)?.branchId ?? MAIN_LINE_ID;
+    const opening = openLine(host, extra, { project_id: projectId }, { id, modelId }, async (session) => {
+      if (Date.now() >= endsAt) return null;
+      // Release each session on timeout even if a deeper read never replies.
+      return (await inTime(work({
+        confirmedModel: () => { session.requireOpen(); return session.model(); },
+        request: (message) => session.request(message),
+        lineageRequest: (message) => session.lineageRequest(message),
+      }), endsAt)) ?? null;
+    });
+    return (await inTime(opening, endsAt)) ?? null;
+  }, { ...declared, modelId: baseModelOf(current) });
+}

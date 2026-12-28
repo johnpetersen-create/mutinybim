@@ -275,8 +275,8 @@ test("right after the first sign-in: one extra Allow, then the host's projects u
   expect(models).toContain("Example projects");
   expect(models).toContain("Access and sharing are managed in Example.");
   expect(models).toContain("9901 Sample Warehouse");
-  expect(models).toContain("Can edit");
-  expect(models).toContain("View only");
+  // Only the project they can't edit says so.
+  expect(models.match(/View only/g)).toHaveLength(1);
   expect(models).toContain(`href="${host.url}/models/${PROJECT}"`);
   expect(models).toContain('target="_blank"');
   // An open address on another site is never shown as a link.

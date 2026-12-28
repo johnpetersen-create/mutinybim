@@ -56,7 +56,7 @@ function dinner(): WalkGame {
       places: {
         "chef-start": spot(1000, 500), "server-start": spot(-1000, -3000), prep: spot(2200, 1500), cook: spot(0, 1300),
         "in-oven": spot(0, 2400, { radiusMm: 1300 }), pass: spot(1000, -1000, { radiusMm: 1100 }), "by-bell": spot(1700, -200),
-        kitchen: spot(1000, 1400, { sizeMm: { x: 7000, y: 2800 } }), "table-1": spot(-900, -5000), "table-2": spot(3500, -4600), "on-table-2": spot(3500, -5500, { radiusMm: 1200 }),
+        kitchen: spot(1000, 1400, { sizeMm: { x: 7000, y: 2800 }, hearing: { fullWithinMm: 1500, faintFromMm: 8000 } }), "table-1": spot(-900, -5000), "table-2": spot(3500, -4600), "on-table-2": spot(3500, -5500, { radiusMm: 1200 }),
       },
       // Everyone goes around the pass, not through it.
       aisles: [
@@ -142,10 +142,11 @@ export function showcaseWalkGameSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g443-walk-game", ownerId: sheetId, at: { x: 22, y: 20 }, width: 330, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC DINNER SERVICE", bold: true }] },
-        { runs: [{ text: "Open the 3D view, start a walk and pick a role. The chef roasts a turkey and rings the bell. The server sets table 2 and serves it. An NPC plays whichever role nobody takes, and a host makes the rounds. The wine cabinet and the back door open only while you carry the key. The summary shows how far each one walked and how long they waited. Playing never edits the model. Script your own with games.save: rules say what happens when. Time a layout with games.simulate, or play the game in another project with games.reuse." }] },
+        { runs: [{ text: "Open the 3D view, start a walk and pick a role. The chef roasts a turkey and rings the bell. The server sets table 2 and serves it. An NPC plays whichever role nobody takes, and a host makes the rounds. The wine cabinet and the back door open only while you carry the key. The kitchen is loud: in a meeting where voices fade with distance, come close to be heard there. The summary shows how far each one walked and how long they waited. Playing never edits the model. Script your own with games.save: rules say what happens when. Time a layout with games.simulate, or play the game in another project with games.reuse." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g443-walk", sheetId, viewId: walkId, center: { x: 115, y: 145 }, scale: 72 },
-    { type: "place_viewport", viewportId: "vp-g443-plan", sheetId, viewId: planId, center: { x: 272, y: 148 }, scale: 96 },
+    // Keep north below the long heading and clear of the title block on the right.
+    { type: "place_viewport", viewportId: "vp-g443-plan", sheetId, viewId: planId, center: { x: 272, y: 148 }, northArrowOffsetMm: { x: -32, y: 10 }, scale: 96 },
   ];
 }

@@ -21,8 +21,8 @@ const finite = (v: unknown): number | null => (typeof v === "number" && Number.i
 const textOrNull = (v: string | null | undefined): string | null => (v === undefined || v === null || v.trim() === "" ? null : v);
 const dist = (a: Vec2, b: Vec2): number => Math.hypot(b.x - a.x, b.y - a.y);
 
-/** Plan area less its holes, the same figure as the slab's qto.area. */
-function slabNetAreaM2(el: Extract<BimElement, { kind: "slab" }>): number | null {
+/** Both slabs and ceilings use the net plan area from qto.area. A slope's surface is qto.area_surface. */
+function netPlanAreaM2(el: Extract<BimElement, { kind: "slab" | "ceiling" }>): number | null {
   const plan = measuredPlanRings(el);
   return plan ? plan.netAreaMm2 / MM2_PER_M2 : null;
 }
@@ -110,7 +110,10 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     mmLength("width", "Width", ["arch.door", "arch.window", "arch.cased_opening"], (el) => (el.kind === "opening" ? el.width : null)),
     mmLength("height", "Height", ["arch.door", "arch.window", "arch.cased_opening"], (el) => (el.kind === "opening" ? el.height : null)),
     mmLength("thickness", "Thickness", ["arch.slab"], (el) => (el.kind === "slab" ? el.thickness : null)),
-    { path: "area", label: "Area", classes: ["arch.slab"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the slab's outline."), group: "Dimensions", read: (el) => (el.kind === "slab" ? slabNetAreaM2(el) : null) },
+    { path: "area", label: "Area", classes: ["arch.slab"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the slab's outline."), group: "Dimensions", read: (el) => (el.kind === "slab" ? netPlanAreaM2(el) : null) },
+    { path: "area", label: "Area", classes: ["arch.ceiling"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the ceiling's outline or holes."), group: "Dimensions", read: (el) => (el.kind === "ceiling" ? netPlanAreaM2(el) : null) },
+    // Height above the level at the ceiling's reference point, including on a slope.
+    mmLength("height", "Height", ["arch.ceiling"], (el) => (el.kind === "ceiling" ? el.heightMm : null), locked("Edit the ceiling's height above its level.")),
     { path: "number", label: "Room number", classes: ["arch.room"], valueType: "text", writer: locked("Rename the room in the model."), group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.number) : null) },
     { path: "name", label: "Room name", classes: ["arch.room"], valueType: "text", writer: locked("Rename the room in the model."), group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.name) : null) },
     { path: "area", label: "Area", classes: ["arch.room"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the room's outline."), group: "Dimensions", read: (el) => (el.kind === "room" ? finite(el.areaSqM) : null) },

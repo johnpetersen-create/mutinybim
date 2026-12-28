@@ -4,6 +4,8 @@
  *   node --import tsx apps/mutinybim-web/src/server.ts      # http://127.0.0.1:3100
  */
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
+import { OfferedFigures } from "@permitzip/bim-script/offered-figures";
+import { offeredLists, openFigureStore } from "./offered-figures";
 import { createLocalWebStorage } from "./web-storage";
 import { createApp } from "./app";
 import { startWebApp } from "./host-adapter";
@@ -50,13 +52,17 @@ async function hostedStorage() {
   return { uploads, library, catalog: postgresLibrary(db) };
 }
 const hosted = await hostedStorage();
+// Says in the log when the database isn't ready for imported shapes. The app starts either way.
+void hosted?.uploads.contentReady().catch((err: unknown) => console.error("[mutinybim-web] couldn't check whether imported shapes can be stored", err));
 let cleanup: Promise<void> | undefined;
 const timer = hosted && setInterval(() => {
   cleanup ??= hosted.uploads.reap().then(() => hosted.ifc?.reap()).catch(() => console.error("Upload cleanup failed. Will retry."))
     .finally(() => { cleanup = undefined; });
 }, 60_000).unref();
+// The people and other figures scripts may place by name, and where their files are.
+const figures = new OfferedFigures(offeredLists(process.env.MUTINYBIM_WEB_FIGURE_LISTS), await openFigureStore(config, bucket, process.env.MUTINYBIM_WEB_UPLOAD_BACKEND));
 const app = await startWebApp(createApp, config, {
-  storage: (context) => createLocalWebStorage(context, bucket, hosted),
+  storage: (context) => createLocalWebStorage(context, bucket, hosted, undefined, undefined, figures),
   reviews: configuredReviews(config.origin),
 });
 

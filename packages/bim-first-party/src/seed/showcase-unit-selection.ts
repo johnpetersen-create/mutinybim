@@ -74,12 +74,12 @@ export interface CapacityOnType {
   readonly values: Readonly<Record<string, string | number>>;
 }
 
-/** Made-up capacity for every stage, in cooling, subcooling and hot gas reheat. */
-export const syntheticCapacity = (source: string, stages: readonly SyntheticStage[]): CapacityOnType =>
+/** Made-up capacity for every stage in cooling, and in subcooling and hot gas reheat from stage `driesFrom` up. */
+export const syntheticCapacity = (source: string, stages: readonly SyntheticStage[], driesFrom = 1): CapacityOnType =>
   capacityOnType({
     basis: "gross",
     source,
-    stages: stages.map((stage) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } })),
+    stages: stages.map((stage, i) => ({ airflowCfm: stage.cfm, rows: rows(stage, 0), ...(i + 1 >= driesFrom ? { subcooling: { rows: rows(stage, 0.25) }, hotGasReheat: { rows: rows(stage, 0.7) } } : {}) })),
   });
 
 export function capacityOnType(spec: CoolingCapacityTableSpec): CapacityOnType {
@@ -125,6 +125,7 @@ export const UNIT_SELECTION_LOAD: UnitSelectionCooling = {
   roomDryBulbC: C(75),
   roomRelativeHumidity: 0.5,
   maxRoomRelativeHumidity: 0.6,
+  maxRoomRelativeHumiditySource: "example value",
   outdoorAirCfm: 250,
   roomSensibleBtuh: 14_000,
   roomLatentBtuh: 12_000,
@@ -190,7 +191,7 @@ export function showcaseUnitSelectionSheet(): readonly Command[] {
     { type: "create_sheet", sheetId: UNIT_SELECTION_SHEET, number: "M-308", name: "UNIT SELECTION FROM PUBLISHED CAPACITY", discipline: "mechanical", group: "Mechanical", sortOrder: 408 },
     note("basis", 34, "A ROOFTOP UNIT CHECKED AGAINST ITS PUBLISHED CAPACITY", [
       `${SOURCE}. Reference only: ${btuh(rating.grossTotalBtuh)} gross at ${DX_RATING_POINT.edbF} °F db / ${DX_RATING_POINT.ewbF} °F wb entering, ${DX_RATING_POINT.odbF} °F outside and ${n0(top.airflowCfm)} cfm. The scenario uses ${UNIT_SELECTION_LOAD.fanW} W of fan heat before the coil.`,
-      `Load: ${n0(UNIT_SELECTION_LOAD.roomSensibleBtuh)} Btu/h sensible and ${n0(UNIT_SELECTION_LOAD.roomLatentBtuh)} Btu/h latent in the room, ${UNIT_SELECTION_LOAD.outdoorAirCfm} cfm of outdoor air at ${OUTDOOR.dbF} °F db / ${OUTDOOR.wbF} °F wb: a humid day at part load. Room design 75 °F, 50% RH; up to 60% RH accepted. Worked by the selection function when the Showcase was built; it does not change when the model does.`,
+      `Load: ${n0(UNIT_SELECTION_LOAD.roomSensibleBtuh)} Btu/h sensible and ${n0(UNIT_SELECTION_LOAD.roomLatentBtuh)} Btu/h latent in the room, ${UNIT_SELECTION_LOAD.outdoorAirCfm} cfm of outdoor air at ${OUTDOOR.dbF} °F db / ${OUTDOOR.wbF} °F wb: a humid day at part load. Room design 75 °F, 50% RH; a limit of 60% RH is entered (an example value). Worked by the selection function when the Showcase was built; it does not change when the model does.`,
     ]),
     showcaseTable(UNIT_SELECTION_SHEET, "note-m308-states", 4, 45, 80, 680, "AIR STATES AT 50% ROOM RH", ["Point | Airflow | Dry bulb | Wet bulb | Humidity ratio | Relative humidity", ...shown.states.map((s) => `${s.label} | ${n0(s.airflowCfm)} cfm | ${s.dryBulbF.toFixed(1)} °F | ${s.wetBulbF.toFixed(1)} °F | ${(s.humidityRatio * 7000).toFixed(1)} gr/lb | ${s.relativeHumidityPct.toFixed(0)}%`)]),
     showcaseTable(UNIT_SELECTION_SHEET, "note-m308-checks", 4, 45, 176, 680, `SYNTHETIC CHECK WITH REHEAT AT 55% RH: ${shown.verdict.replace("_", " ").toUpperCase()}`, ["Check | Needed | Available | Margin | Margin share | Result", ...shown.checks.map(checkLine), shown.checks.find((c) => c.id === "cooling_latent")?.note ?? shown.summary]),

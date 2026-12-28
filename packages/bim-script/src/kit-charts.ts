@@ -11,6 +11,7 @@ import {
   type ChartDefinition,
   type ChartDrawing,
   type ChartMark,
+  type ChartNamed,
   type ChartReads,
   type ChartStyle,
   type ModelState,
@@ -21,7 +22,7 @@ import { scheduleReadIssue } from "./kit-documents";
 import { ScriptReadError } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
-export type { ChartAggregate, ChartAxisDefinition, ChartMark, ChartStyle } from "@permitzip/bim-kernel";
+export type { ChartAggregate, ChartAxisDefinition, ChartMark, ChartNamed, ChartStyle } from "@permitzip/bim-kernel";
 
 /**
  * `charts`: graphs drawn from the model and kept in step with it. A chart
@@ -55,11 +56,14 @@ export interface ChartLayerSpec {
   /** `rows` joins points as the source lists them; `x` from left to right. */
   readonly order?: "x" | "rows";
   readonly label?: string;
+  /** Where its name prints: in the `legend` (the default), at its `end`, or `none` for a part that reads with another line. */
+  readonly named?: ChartNamed;
   readonly style?: ChartStyle;
 }
 
 export interface ChartReferenceSpec {
-  readonly axis: "x" | "y";
+  /** `x`, `y`, or one of the space's guides, such as `relative_humidity` (`charts.spaces` lists them). */
+  readonly axis: string;
   /** A number in `unit`, or a value read from a source's column. */
   readonly at: { readonly value: number; readonly unit?: string } | { readonly source?: string; readonly field: string; readonly aggregate: ChartAggregate };
   readonly label?: string;
@@ -110,7 +114,7 @@ export interface ChartValues {
     readonly mark: ChartMark;
     readonly points: readonly ({ readonly x: number; readonly y: number; readonly from?: number; readonly label?: string; readonly elementId?: string } | null)[];
   }[];
-  readonly references: readonly { readonly axis: "x" | "y"; readonly at: number; readonly label?: string }[];
+  readonly references: readonly { readonly axis: string; readonly at: number; readonly label?: string }[];
   /** What prints about the data ("TYPED VALUES", "OUT OF DATE: ..."). Empty: live from the model. */
   readonly statuses: readonly string[];
   /** Everything else printed under the chart, what was left off included. */
@@ -195,9 +199,9 @@ export const charts = {
   sources(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly choices: readonly { readonly label: string; readonly group?: string; readonly params: Readonly<Record<string, unknown>> }[] }[] {
     return onWorking(ctx, "charts.sources", (model) => chartSources().map((s) => ({ id: s.id, label: s.label, choices: s.choices(model) })));
   },
-  /** The axis systems this model's add-ons offer, and the fields that place a point on each. */
-  spaces(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly fields: readonly (readonly string[])[] }[] {
-    return onWorking(ctx, "charts.spaces", () => chartSpaces().map((s) => ({ id: s.id, label: s.label, fields: s.positions.map((p) => p.map((c) => c.id)) })));
+  /** The axis systems this model's add-ons offer, the fields that place a point on each, and the curves a reference can follow besides x and y. */
+  spaces(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly fields: readonly (readonly string[])[]; readonly guides: readonly string[] }[] {
+    return onWorking(ctx, "charts.spaces", () => chartSpaces().map((s) => ({ id: s.id, label: s.label, fields: s.positions.map((p) => p.map((c) => c.id)), guides: (s.guides ?? []).map((g) => g.id) })));
   },
   /** A chart view; returns its id. Put it on a sheet with `documents.place`. A chart that can't be drawn is refused here, in words. */
   create(ctx: ScriptContext, spec: ChartSpec): string {
@@ -240,7 +244,7 @@ export const charts = {
           mark: s.mark,
           points: s.points.map((p) => p && { x: x(p.x), y: y(p.y), ...(p.from === undefined ? {} : { from: along(p.from) }), ...(p.label ? { label: p.label } : {}), ...(p.elementId ? { elementId: p.elementId } : {}) }),
         })),
-        references: d.references.map((r) => ({ axis: r.axis, at: (r.axis === "x" ? x : y)(r.at), ...(r.label ? { label: r.label } : {}) })),
+        references: d.references.map((r) => ({ axis: r.axis, at: r.path ? (r.unit ? fromSI(r.at, r.unit) : r.at) : (r.axis === "x" ? x : y)(r.at), ...(r.label ? { label: r.label } : {}) })),
         statuses: d.statuses.flatMap((s) => chartStatusText(s) ?? []),
         notes: d.notes,
       };

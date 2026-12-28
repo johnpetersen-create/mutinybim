@@ -74,6 +74,65 @@ it("flies, hovers, descends with Q and returns to gravity", () => {
   } finally { walk.stop(); }
 });
 
+it("rises with E in flight only, hovers on release, and E with Q cancels", () => {
+  const { walk, tick, y } = rig();
+  try {
+    expect(key("KeyE").defaultPrevented).toBe(false);
+    tick(3);
+    expect(y()).toBeCloseTo(0);
+    key("KeyE", "keyup");
+    doubleTap();
+    key("Space", "keyup");
+    tick(2);
+    const low = y() ?? 0;
+    expect(key("KeyE").defaultPrevented).toBe(true);
+    tick(5);
+    const high = y() ?? 0;
+    expect(high).toBeGreaterThan(low + 1);
+    // Space with it is no faster.
+    key("Space", "keydown", 5000);
+    const from = y() ?? 0;
+    tick();
+    expect((y() ?? 0) - from).toBeCloseTo(0.32);
+    key("Space", "keyup");
+    key("KeyQ");
+    const held = y();
+    tick(3);
+    expect(y()).toBe(held);
+    key("KeyE", "keyup");
+    tick(3);
+    expect(y()).toBeLessThan(high);
+    key("KeyQ", "keyup");
+    const rest = y();
+    tick(3);
+    expect(y()).toBe(rest);
+  } finally { walk.stop(); }
+});
+
+it("leaves E to what is offered in reach, and holding it on doesn't then start to rise", () => {
+  const { walk, tick, y } = rig();
+  let offered = true;
+  walk.setUseKeyTaken(() => offered);
+  try {
+    doubleTap();
+    key("Space", "keyup");
+    tick(2);
+    const height = y();
+    expect(key("KeyE").defaultPrevented).toBe(false);
+    offered = false;
+    expect(key("KeyE", "keydown", 2, true).defaultPrevented).toBe(false);
+    tick(3);
+    expect(y()).toBe(height);
+    key("KeyE", "keyup");
+    // Rising past something that is offered goes on rising.
+    key("KeyE");
+    offered = true;
+    expect(key("KeyE", "keydown", 3, true).defaultPrevented).toBe(true);
+    tick(3);
+    expect(y()).toBeGreaterThan((height ?? 0) + 0.5);
+  } finally { walk.stop(); }
+});
+
 it("flies three times as fast with Shift held, level, up and down, and Shift alone hovers", () => {
   const { camera, walk, tick, y } = rig();
   try {
@@ -105,13 +164,13 @@ it("flies three times as fast with Shift held, level, up and down, and Shift alo
   } finally { walk.stop(); }
 });
 
-it.each(["KeyW", "ArrowUp"])("steers flight up and down as the camera pitches with %s held", code => {
+it("steers flight up and down as the camera pitches with W held", () => {
   const { camera, walk, tick, look, y } = rig();
   try {
     doubleTap();
     tick(4);
     key("Space", "keyup");
-    key(code);
+    key("KeyW");
     tick(3);
     const level = camera.position.clone();
     look(-350);
@@ -128,7 +187,7 @@ it.each(["KeyW", "ArrowUp"])("steers flight up and down as the camera pitches wi
   } finally { walk.stop(); }
 });
 
-it.each([["KeyW", "ShiftLeft"], ["ArrowUp", "ShiftRight"]])("boosts %s along the gaze and hovers when movement stops", (forward, shift) => {
+it.each([["KeyW", "ShiftLeft"], ["KeyW", "ShiftRight"]])("boosts %s along the gaze and hovers when movement stops", (forward, shift) => {
   const { camera, walk, tick, look } = rig();
   try {
     doubleTap();

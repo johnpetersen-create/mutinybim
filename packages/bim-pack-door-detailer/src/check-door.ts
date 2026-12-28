@@ -154,7 +154,8 @@ function mag1ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConsta
   const fire = d.fireRelayCuts ?? DETAILING_DEFAULTS.fireRelayCuts;
   if (fire === "controller_input") return "MAG-1 models the fire relay cutting lock power or the main supply only";
   const grant = d.strikeTimeTicks ?? MAG1_DEFAULT_TIMERS.strikeTimeTicks;
-  const maxGrant = OPENING_MODELS["MAG-1"].timerLimits.GrantTicks!;
+  const maxGrant = OPENING_MODELS["MAG-1"].timerLimits.GrantTicks;
+  if (maxGrant === undefined) throw new Error("MAG-1 states no limit for its card grant timer.");
   if (grant > maxGrant) return `MAG-1 checks a card grant of at most ${maxGrant} ticks; the detailing's strikeTimeTicks is ${grant}`;
   return {
     GrantTicks: grant,
@@ -175,7 +176,7 @@ export function constantsFor(set: HardwareSetEntry, detailing: DetailingEntry): 
   }
   if (id !== "MAG-1" && detailing.exitSwitchInput === "lock_power") return `${id} models the inside switch on a controller input, not in the lock's power`;
   const c = id === "STR-1" ? str1ConstantsFor(set, detailing) : id === "MAG-1" ? mag1ConstantsFor(set, detailing) : mortiseConstantsFor(id, set, detailing);
-  return typeof c === "string" ? c : { opening: id, constants: c as unknown as ModelConstants };
+  return typeof c === "string" ? c : { opening: id, constants: { ...c } };
 }
 
 const CACHE_LIMIT = 64;
@@ -191,14 +192,15 @@ export function modelVerdict(opening: OpeningId, c: ModelConstants): ModelVerdic
   const x = explore(model.spec(c), { maxStates: model.maxStates });
   const violations = [...x.violations].sort((a, b) => a.trace.length - b.trace.length || order.indexOf(a.property) - order.indexOf(b.property));
   const verdict: ModelVerdict = { opening, constants: c, generated: x.generated, distinct: x.distinct, violations };
-  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  const oldest = cache.keys().next();
+  if (cache.size >= CACHE_LIMIT && !oldest.done) cache.delete(oldest.value);
   cache.set(key, verdict);
   return verdict;
 }
 
 /** STR-1 explored under `c`, every design.cfg property checked. */
 export function str1Verdict(c: Str1Constants): ModelVerdict {
-  return modelVerdict("STR-1", c as unknown as ModelConstants);
+  return modelVerdict("STR-1", { ...c });
 }
 
 /** A detailing filed under the set's key but spelled another way ("hw-1" for set "HW-1"): present, never attached. */
@@ -230,7 +232,7 @@ export function orphanedDetailingId(elements: Elements, el: BimElement): string 
   if (el.kind !== "service_catalog") return null;
   const entry = Reflect.get(el, "entry");
   if (typeof entry !== "object" || entry === null || Reflect.get(entry, "type") !== DETAILING_TYPE) return null;
-  const id = Reflect.get(entry, "id");
+  const id: unknown = Reflect.get(entry, "id");
   if (typeof id !== "string") return null;
   return catalogEntryOf(elements, HARDWARE_SET_TYPE, id) ? null : id;
 }

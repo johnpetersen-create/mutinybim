@@ -1,0 +1,600 @@
+# Sync protocol public shape. Written by packages/bim-sync/__tests__/protocol-shape.test.ts;
+# rewrite with UPDATE_GOLDEN=1 and commit the result. See docs/COMPATIBILITY.md.
+
+PROTOCOL_VERSION = 2
+
+## Named features (PROTOCOL_FEATURES, key = wire value)
+actorsProvider = actors:provider
+analysisResults = analysis:results
+annotationDimensionFixedUnits = annotation:dimension_fixed_units
+annotationLinkedAnchors = annotation:linked_anchors
+annotationTextStyles = annotation:text_styles
+annotationViewTitleStyle = annotation:view_title_style
+asks = presence:asks
+beamsDepthSquare = beams:depth_square
+blocksCalc = blocks:calc
+branchesDiscardChanges = branches:discard_changes
+branchesImport = branches:import
+branchesMerge = branches:merge
+branchesSessions = branches:sessions
+branchesStateBroadcast = branches:state_broadcast
+changesetPatch = changeset:patch
+constructionInstallStatus = construction:install_status
+diagramsFaultCurrent = diagrams:fault_current
+diagramsFilters = diagrams:filters
+diagramsLinkLoads = diagrams:link_loads
+diagramsOpenKinds = diagrams:open_kinds
+diagramsPipingHints = diagrams:piping_hints
+diagramsSchematicHints = diagrams:schematic_hints
+dimensionText = annotation:dimension_text
+disciplinesRegistry = disciplines:registry
+documentsAlignmentGuides = documents:alignment_guides
+documentsPrintBlackOnly = documents:print_black_only
+documentsPrintCapitals = documents:print_capitals
+documentsSheetInlineImages = documents:sheet_inline_images
+documentsSheetMarkups = documents:sheet_markups
+documentsSheetPdf = documents:sheet_pdf
+documentsSheetSets = documents:sheet_sets
+documentsTitleBlockBorders = documents:title_block_borders
+draftingCadStandards = drafting:cad_standards
+draftingCallouts = drafting:callouts
+draftingComponentOptions = drafting:component_options
+draftingDetailSource = drafting:detail_source
+draftingGraphicStyles = drafting:graphic_styles
+draftingLineColour = drafting:line_colour
+elementTypes = elements:types
+elementsCeilings = elements:ceilings
+elementsCore = elements:core
+elementsCreate = elements:create
+elementsCreateLongValues = elements:create_long_values
+elementsCreatePolyline = elements:create_polyline
+elementsLinkedCopy = elements:linked_copy
+exactBatchCopyGeneration = commands:exact-batch-copy-generation
+exactBatchRevision = commands:exact-batch-revision
+findingsLedger = findings:ledger
+gatesRecords = gates:records
+geometryPartMechanism1 = geometry:part_mechanism_1
+geometryPartSkin1 = geometry:part_skin_1
+geometryPartSkin2 = geometry:part_skin_2
+geometrySolidProgram2 = geometry:solid_program_2
+graphDeterminations = graph:determinations
+gridsArc = grids:arc
+historyCoverageRead = history:coverage_read
+historyQuantityDelta = history:quantity_delta
+historyRevisionReads = history:revision_reads
+historyUndoReads = history:undo_reads
+kindsAddonOwned = kinds:addon_owned
+kindsAddonShapes = kinds:addon_shapes
+leaderRouting = annotation:leader_routing
+levelsBuildingStory = levels:building-story
+levelsStarter = levels:starter
+libraryAddonRows = library:addon_rows
+lineagesAcceptBack = lineages:accept_back
+lineagesDelta = lineages:delta
+lineagesGrants = lineages:grants
+lineagesReview = lineages:review
+lineagesRoles = lineages:roles
+linksDesign = links:design
+materialsPaint = materials:paint_1
+materialsPaint2 = materials:paint_2
+meetings = presence:meetings
+modelPerformanceData = organization:performance_data_1
+modelWriteAccess = model:write_access
+noteLeaderRefs = annotation:leader_refs
+organizationElementLocks = organization:element_locks
+organizationSetup = organization:setup
+packsOutsidePins = packs:outside_pins
+packsPins = packs:pins
+pagedBoot = boot:paged
+partitionClassDisciplines = partition:class_disciplines
+partsBehaviors = parts:behaviors_1
+partsClassSolids = parts:class_solids
+partsConnectorDispositions = parts:connector_dispositions
+partsConnectorEndTypes = parts:connector_end_types
+partsConnectorRole = parts:connector_role
+partsConnectorValues = parts:connector_values
+partsDatumFrames = parts:datum_frames
+partsDirectJoins = parts:direct_joins
+partsExtendedConnectors = parts:extended_connectors
+partsExtendedGeometry = parts:extended_geometry
+partsFormulaInverseTrig = parts:formula_inverse_trig_1
+partsHungHosting = parts:hung_hosting_1
+partsIfcMeasuredGeometry = parts:ifc_measured_geometry_1
+partsInteractionGrips = parts:interaction_grips_1
+partsInteractions = parts:interactions_1
+partsInteractions2 = parts:interactions_2
+partsInteractions3 = parts:interactions_3
+partsLineHost = parts:line_host
+partsLinkedWallFace = parts:linked_wall_face
+partsLongTextValues = parts:long_text_values
+partsMaterials = parts:materials_1
+partsPackValues = parts:pack_values
+partsPartHost = parts:part_host
+partsPointComponentHost = parts:point_component_host
+partsPositionValues = parts:position_values_1
+partsSavedSlider = parts:saved_slider
+partsSchematic = parts:schematic_1
+partsSections = parts:sections_1
+partsSupportSolids = parts:support_solids_1
+partsUnitCodes = parts:unit_codes
+partsWallFaceHost = parts:wall_face_host
+pipesAddonProducts = pipes:addon_products
+pipesOpenSpecs = pipes:open_specs
+placementAnchors = placement:anchors
+projectParameters = organization:project_parameters
+projectPublication = organization:project_publication
+questionsAnswers = questions:answers
+questionsCustody = questions:custody
+questionsDocumentRefs = questions:document_refs
+questionsForwardPerson = questions:forward_person
+questionsThreads = questions:threads
+recordSchemaVersion = schema:record_version
+routingConnectInto = routing:connect_into
+routingConnectIntoPoints = routing:connect_into_points
+routingFittingFinish = routing:fitting_finish
+routingInsertPart = routing:insert_part
+routingPlusEveryRun = routing:plus_every_run
+routingProfilePaths = routing:profile_paths
+routingRunFace = routing:run_face
+routingTapFaces = routing:tap_faces
+routingTapOffset = routing:tap_offset
+routingTeeRunOn = routing:tee_run_on
+saveReceipts = model:save_receipts
+savedSnapshotReceipts = model:saved_snapshot_receipts
+scheduleAutoCount = schedules:auto_count
+schedulesColumnAlign = schedules:column_align
+schedulesColumnWidths = schedules:column_widths
+schedulesEditSteps = schedules:edit_steps
+schedulesFooterNotes = schedules:footer_notes
+schedulesListFilters = schedules:list_filters
+scriptExactReview = script:exact_action_review
+servicesRegistry = services:registry
+signoffsCheckingContext = signoffs:checking_context
+signoffsDispositions = signoffs:dispositions
+siteCrs = site:crs
+siteLocation = site:location
+slabsEdgeThickening = slabs:edge_thickening
+spacesBounded = spaces:bounded
+spacesBuiltinUse = spaces:builtin_use
+spacesNested = spaces:nested
+spacesOccupantsBasis = spaces:occupants_basis
+spacesParameterRates = spaces:parameter_rates
+spacesReferenceMeasurements = spaces:reference-measurements
+spacesSeparators = spaces:separators
+submittalsDivergence = submittals:divergence
+submittalsRecords = submittals:records
+tagsMaskLeader = annotation:tag_mask_leader
+tagsSlabStyles = annotation:tag_slab_styles
+tagsSlopeArrow = annotation:tag_slope_arrow
+tagsStructuralStyles = annotation:tag_structural_styles
+typicalsMirror = typicals:mirror
+underlaysCad3d = underlays:cad_3d_placement
+unknownMessageAck = ack:unknown_message
+validityReliance = validity:reliance
+valuesBasis = values:basis
+viewAnalysisOverlay = views:analysis_overlay
+viewChart = views:chart
+viewLinkCornerRadius = graphics:link_corner_radius
+viewLinkLoadLines = graphics:link_load_lines
+viewLinkRouting = graphics:link_routing
+viewPlacements = views:placements
+viewProfile = views:profile
+viewSchematicDetail = graphics:view_schematic_detail
+viewSymbolScale = graphics:symbol_scale
+viewportNorthArrowOffset = documents:viewport_north_arrow_offset
+viewportTitle = documents:viewport_title
+viewsAnnotated3d = views:annotated_3d
+viewsComponentFootprints = views:component_footprints
+viewsCutFill = views:cut_fill
+viewsEmbeddedBeyond = views:embedded_beyond
+viewsFloorUnderlay = views:floor_underlay
+viewsFlythrough = views:flythrough
+viewsGridHeads = views:grid_heads
+viewsHashMarks = views:hash_marks
+viewsHiddenElements = views:hidden_elements
+viewsLinkedHiddenElements = views:linked_hidden_elements
+viewsMarkerLevel = views:marker_level
+viewsRangeAndBrowser = views:range_and_browser
+viewsSiteImagery = views:site_imagery
+viewsSurfaceColors = views:surface_colors
+viewsTemplates = views:templates
+viewsTypLabels = views:typ_labels
+viewsWalkBehind = views:walk-behind
+viewsWalkCourse = views:walk-course
+viewsWalkGame = views:walk-game_2
+viewsWalkWear = views:walk-wear
+viewsWalker = views:walker
+walkDrive = presence:walk_drive
+walkOrderedUses = presence:walk_ordered_uses
+walkRound = presence:walk_round
+walkUses = presence:walk_uses
+wallsEndAttachment = walls:end_attachment
+wallsSurfaceBinding = walls:surface_binding
+wallsTopConstraint = walls:top_constraint
+welcomeParts = model:welcome_parts
+
+## Advertised by a model server of this release (serverProtocol())
+ack:unknown_message
+actors:provider
+analysis:results
+annotation:dimension_fixed_units
+annotation:dimension_text
+annotation:leader_refs
+annotation:leader_routing
+annotation:linked_anchors
+annotation:tag_mask_leader
+annotation:tag_slab_styles
+annotation:tag_slope_arrow
+annotation:tag_structural_styles
+annotation:text_styles
+annotation:view_title_style
+beams:depth_square
+blocks:calc
+commands:exact-batch-copy-generation
+commands:exact-batch-revision
+construction:install_status
+construction:stages
+diagrams:fault_current
+diagrams:filters
+diagrams:link_loads
+diagrams:open_kinds
+diagrams:piping_hints
+diagrams:schematic_hints
+disciplines:registry
+documents:alignment_guides
+documents:print_black_only
+documents:print_capitals
+documents:sheet_inline_images
+documents:sheet_markups
+documents:sheet_pdf
+documents:title_block_borders
+documents:viewport_north_arrow_offset
+documents:viewport_title
+drafting:cad_standards
+drafting:callouts
+drafting:component_options
+drafting:detail_source
+drafting:graphic_styles
+drafting:line_colour
+elements:ceilings
+elements:core
+elements:create
+elements:create_long_values
+elements:create_polyline
+elements:linked_copy
+elements:types
+gates:records
+geometry:part_mechanism_1
+geometry:part_skin_1
+geometry:part_skin_2
+geometry:solid_program_2
+graph:determinations
+graph:document_evidence
+graph:requirement_states
+graph:rules
+graphics:category_overrides
+graphics:link_corner_radius
+graphics:link_load_lines
+graphics:link_routing
+graphics:symbol_scale
+graphics:view_schematic_detail
+grids:arc
+kinds:addon_owned
+kinds:addon_shapes
+levels:building-story
+levels:starter
+library:addon_rows
+links:design
+materials:paint_1
+materials:paint_2
+organization:element_locks
+organization:performance_data_1
+organization:project_parameters
+organization:project_publication
+organization:setup
+packs:pins
+partition:class_disciplines
+parts:behaviors_1
+parts:connector_dispositions
+parts:connector_end_types
+parts:connector_role
+parts:connector_values
+parts:datum_frames
+parts:direct_joins
+parts:extended_connectors
+parts:extended_geometry
+parts:formula_inverse_trig_1
+parts:hung_hosting_1
+parts:ifc_measured_geometry_1
+parts:interaction_grips_1
+parts:interactions_1
+parts:interactions_2
+parts:interactions_3
+parts:line_host
+parts:linked_wall_face
+parts:long_text_values
+parts:materials_1
+parts:pack_values
+parts:part_host
+parts:point_component_host
+parts:position_values_1
+parts:saved_slider
+parts:schematic_1
+parts:sections_1
+parts:support_solids_1
+parts:unit_codes
+parts:wall_face_host
+pipes:addon_products
+pipes:open_specs
+placement:anchors
+presence:walk_drive
+presence:walk_ordered_uses
+presence:walk_round
+presence:walk_uses
+qto:classification
+questions:answers
+questions:custody
+questions:document_refs
+questions:forward_person
+questions:threads
+routing:connect_into
+routing:connect_into_points
+routing:fitting_finish
+routing:insert_part
+routing:plus_every_run
+routing:profile_paths
+routing:run_face
+routing:tap_faces
+routing:tap_offset
+routing:tee_run_on
+schedules:auto_count
+schedules:column_align
+schedules:column_widths
+schedules:edit_steps
+schedules:footer_notes
+schedules:list_filters
+schema:record_version
+schema:zone@2
+script:exact_action_review
+services:registry
+signoffs:checking_context
+signoffs:dispositions
+site:crs
+site:location
+slabs:edge_thickening
+spaces:bounded
+spaces:builtin_use
+spaces:nested
+spaces:occupants_basis
+spaces:parameter_rates
+spaces:reference-measurements
+spaces:separators
+submittals:divergence
+submittals:records
+typicals:mirror
+underlays:cad_3d_placement
+validity:reliance
+views:analysis_overlay
+views:annotated_3d
+views:chart
+views:component_footprints
+views:cut_fill
+views:embedded_beyond
+views:floor_underlay
+views:flythrough
+views:grid_heads
+views:hash_marks
+views:hidden_elements
+views:linked_hidden_elements
+views:marker_level
+views:placements
+views:profile
+views:range_and_browser
+views:site_imagery
+views:surface_colors
+views:templates
+views:typ_labels
+views:walk-behind
+views:walk-course
+views:walk-game_2
+views:walk-wear
+views:walker
+walls:end_attachment
+walls:surface_binding
+walls:top_constraint
+
+## Read by a client of this release (clientProtocol())
+ack:unknown_message
+actors:provider
+analysis:results
+annotation:dimension_fixed_units
+annotation:dimension_text
+annotation:leader_refs
+annotation:leader_routing
+annotation:linked_anchors
+annotation:tag_mask_leader
+annotation:tag_slab_styles
+annotation:tag_slope_arrow
+annotation:tag_structural_styles
+annotation:text_styles
+annotation:view_title_style
+beams:depth_square
+blocks:calc
+branches:state_broadcast
+commands:exact-batch-copy-generation
+commands:exact-batch-revision
+construction:install_status
+construction:stages
+diagrams:fault_current
+diagrams:filters
+diagrams:link_loads
+diagrams:open_kinds
+diagrams:piping_hints
+diagrams:schematic_hints
+disciplines:registry
+documents:alignment_guides
+documents:print_black_only
+documents:print_capitals
+documents:sheet_inline_images
+documents:sheet_markups
+documents:sheet_pdf
+documents:title_block_borders
+documents:viewport_north_arrow_offset
+documents:viewport_title
+drafting:cad_standards
+drafting:callouts
+drafting:component_options
+drafting:detail_source
+drafting:graphic_styles
+drafting:line_colour
+elements:ceilings
+elements:core
+elements:create
+elements:create_long_values
+elements:create_polyline
+elements:linked_copy
+elements:types
+gates:records
+geometry:part_mechanism_1
+geometry:part_skin_1
+geometry:part_skin_2
+geometry:solid_program_2
+graph:determinations
+graph:document_evidence
+graph:requirement_states
+graph:rules
+graphics:category_overrides
+graphics:link_corner_radius
+graphics:link_load_lines
+graphics:link_routing
+graphics:symbol_scale
+graphics:view_schematic_detail
+grids:arc
+kinds:addon_owned
+kinds:addon_shapes
+levels:building-story
+levels:starter
+library:addon_rows
+links:design
+materials:paint_1
+materials:paint_2
+model:saved_snapshot_receipts
+model:welcome_parts
+model:write_access
+organization:element_locks
+organization:performance_data_1
+organization:project_parameters
+organization:project_publication
+organization:setup
+packs:pins
+partition:class_disciplines
+parts:behaviors_1
+parts:connector_dispositions
+parts:connector_end_types
+parts:connector_role
+parts:connector_values
+parts:datum_frames
+parts:direct_joins
+parts:extended_connectors
+parts:extended_geometry
+parts:formula_inverse_trig_1
+parts:hung_hosting_1
+parts:ifc_measured_geometry_1
+parts:interaction_grips_1
+parts:interactions_1
+parts:interactions_2
+parts:interactions_3
+parts:line_host
+parts:linked_wall_face
+parts:long_text_values
+parts:materials_1
+parts:pack_values
+parts:part_host
+parts:point_component_host
+parts:position_values_1
+parts:saved_slider
+parts:schematic_1
+parts:sections_1
+parts:support_solids_1
+parts:unit_codes
+parts:wall_face_host
+pipes:addon_products
+pipes:open_specs
+placement:anchors
+presence:meetings
+presence:walk_drive
+presence:walk_ordered_uses
+presence:walk_round
+presence:walk_uses
+qto:classification
+questions:answers
+questions:custody
+questions:document_refs
+questions:forward_person
+questions:threads
+routing:connect_into
+routing:connect_into_points
+routing:fitting_finish
+routing:insert_part
+routing:plus_every_run
+routing:profile_paths
+routing:run_face
+routing:tap_faces
+routing:tap_offset
+routing:tee_run_on
+schedules:auto_count
+schedules:column_align
+schedules:column_widths
+schedules:edit_steps
+schedules:footer_notes
+schedules:list_filters
+schema:record_version
+schema:zone@2
+services:registry
+signoffs:checking_context
+signoffs:dispositions
+site:crs
+site:location
+slabs:edge_thickening
+spaces:bounded
+spaces:builtin_use
+spaces:nested
+spaces:occupants_basis
+spaces:parameter_rates
+spaces:reference-measurements
+spaces:separators
+submittals:divergence
+submittals:records
+typicals:mirror
+underlays:cad_3d_placement
+validity:reliance
+views:analysis_overlay
+views:annotated_3d
+views:chart
+views:component_footprints
+views:cut_fill
+views:embedded_beyond
+views:floor_underlay
+views:flythrough
+views:grid_heads
+views:hash_marks
+views:hidden_elements
+views:linked_hidden_elements
+views:marker_level
+views:placements
+views:profile
+views:range_and_browser
+views:site_imagery
+views:surface_colors
+views:templates
+views:typ_labels
+views:walk-behind
+views:walk-course
+views:walk-game_2
+views:walk-wear
+views:walker
+walls:end_attachment
+walls:surface_binding
+walls:top_constraint
+
+## Retired (RETIRED_SERVER_FEATURES)

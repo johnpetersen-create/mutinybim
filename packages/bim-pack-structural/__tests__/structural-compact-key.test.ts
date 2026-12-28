@@ -7,7 +7,7 @@ import type { Beam, BimElement, ModelState, PlanGraphic, PlanGraphicsContext, Pr
 import { installedFirstPartyPacks, PackSet, withPackSet } from "@permitzip/bim-pack";
 import { STRUCTURAL_ANNOTATION_VIEW_GRAPHICS, tosMarkerPrimitives } from "../src/annotation-view-graphics";
 import { relativeOffsetText, structuralAnnotationViewSchema, tosOffsetFor, tosReferenceFor, referenceElevationText, type TosReference } from "../src/annotation-model";
-import { STEEL_BEAM_PLAN_GRAPHICS } from "../src/graphics";
+import { beamPlanKey } from "../src/plan-keys";
 import { FT, ROOF, twoBayFrame } from "./two-bay-frame";
 
 const SET = PackSet.create([...installedFirstPartyPacks()]);
@@ -24,8 +24,8 @@ const patchBeam = (m: ModelState, id: string, patch: Record<string, unknown>): M
 type Tag = Extract<PlanGraphic, { form: "tag_place" }>;
 function draw(m: ModelState, id: string, hints?: unknown): readonly PlanGraphic[] {
   const el = m.elements[id] as BimElement;
-  const ctx = { elements: m.elements, scale: 50, detail: "medium", unitSystem: "imperial", ...(hints ? { viewHints: { structuralAnnotation: hints } } : {}) } as unknown as PlanGraphicsContext;
-  return inPack(() => STEEL_BEAM_PLAN_GRAPHICS.planGraphics(el, ctx) ?? []);
+  const ctx = { elements: m.elements, scale: 50, detail: "medium", discipline: "structure", unitSystem: "imperial", ...(hints ? { viewHints: { structuralAnnotation: hints } } : {}) } as unknown as PlanGraphicsContext;
+  return inPack(() => beamPlanKey(el, ctx) ?? []);
 }
 const tags = (g: readonly PlanGraphic[]): Tag[] => g.filter((x): x is Tag => x.form === "tag_place" && x.text !== undefined);
 const texts = (g: readonly PlanGraphic[]): string[] => tags(g).map((t) => t.text!);
@@ -33,18 +33,13 @@ const texts = (g: readonly PlanGraphic[]): string[] => tags(g).map((t) => t.text
 describe("compact beam key", () => {
   const m0 = twoBayFrame() as ModelState;
 
-  it("an older beam in an older view keeps the legacy label: nothing changes without an opt-in", () => {
-    expect(texts(draw(m0, "B1"))).toEqual(["W16×26"]);
-    expect(texts(draw(withValues(m0, "B1", { "struct.camber": 0.75 * IN, "struct.camber_unit": "mm" }), "B1"))).toEqual(['W16×26 [C=0.75"]']);
-  });
-
-  it("the view asks for it: the key prints the stored section and nothing else when nothing else is known", () => {
-    expect(texts(draw(m0, "B1", { notation: "compact" }))).toEqual(["W16X26"]);
+  it("every beam has its key, whatever an older view stored: its section, and nothing else when nothing else is known", () => {
+    for (const hints of [undefined, { notation: "compact" }, { notation: "legacy" }]) expect(texts(draw(m0, "B1", hints))).toEqual(["W16X26"]);
   });
 
   it("section, studs and camber share one line; a zero camber and a missing stud count leave no trace", () => {
     const full = withValues(m0, "B1", { "struct.stud_count": 24, "struct.camber": 0.75 * IN, "struct.camber_unit": "mm" });
-    expect(texts(draw(full, "B1", { notation: "compact" }))).toEqual(['W16X26 24 ST C=3/4"']);
+    expect(texts(draw(full, "B1", { notation: "compact" }))).toEqual(['W16X26 (24) C=3/4"']);
     const zero = withValues(m0, "B1", { "struct.camber": 0 });
     expect(texts(draw(zero, "B1", { notation: "compact" }))).toEqual(["W16X26"]);
     const noStuds = withValues(m0, "B1", { "struct.stud_count": 0, "struct.camber": 0.75 * IN, "struct.camber_unit": "mm" });
@@ -53,32 +48,26 @@ describe("compact beam key", () => {
     expect(((zero.elements["B1"] as Beam).values as Record<string, unknown>)["struct.camber"]).toBe(0);
   });
 
-  it("a beam carrying its own annotation values uses the compact key even in a view that says nothing", () => {
-    const noted = withValues(m0, "B1", { "struct.stud_count": 24 });
-    expect(texts(draw(noted, "B1"))).toEqual(["W16X26 24 ST"]);
-    expect(texts(draw(noted, "B1", { notation: "legacy" }))).toEqual(["W16×26"]);
-  });
-
-  it("reactions sit at their own ends, kips only; the start value is always at the start end", () => {
+  it("reactions sit at their own ends, in kips; the start value is always at the start end", () => {
     const m = withValues(m0, "B1", { "struct.reaction_start": 15 * KIP, "struct.reaction_end": 12.5 * KIP });
     const g = tags(draw(m, "B1", { notation: "compact" }));
-    const start = g.find((t) => t.text === "15")!;
-    const end = g.find((t) => t.text === "12.5")!;
+    const start = g.find((t) => t.text === "15K")!;
+    const end = g.find((t) => t.text === "12.5K")!;
     const b = m.elements["B1"] as Beam;
     expect(Math.abs(start.at.x - b.start.x)).toBeLessThan(Math.abs(start.at.x - b.end.x));
     expect(Math.abs(end.at.x - b.end.x)).toBeLessThan(Math.abs(end.at.x - b.start.x));
     // Reverse the beam: the same stored values stay with their physical ends.
     const flipped = patchBeam(m, "B1", { start: b.end, end: b.start });
     const gf = tags(draw(flipped, "B1", { notation: "compact" }));
-    const fStart = gf.find((t) => t.text === "15")!;
+    const fStart = gf.find((t) => t.text === "15K")!;
     expect(Math.abs(fStart.at.x - b.end.x)).toBeLessThan(Math.abs(fStart.at.x - b.start.x));
   });
 
-  it("an unknown reaction prints nothing, a stored zero prints 0", () => {
+  it("an unknown reaction prints nothing, a stored zero prints 0K", () => {
     const one = withValues(m0, "B1", { "struct.reaction_start": 15 * KIP });
-    expect(texts(draw(one, "B1", { notation: "compact" })).sort()).toEqual(["15", "W16X26"]);
+    expect(texts(draw(one, "B1", { notation: "compact" })).sort()).toEqual(["15K", "W16X26"]);
     const zero = withValues(m0, "B1", { "struct.reaction_end": 0 });
-    expect(texts(draw(zero, "B1", { notation: "compact" })).sort()).toEqual(["0", "W16X26"]);
+    expect(texts(draw(zero, "B1", { notation: "compact" })).sort()).toEqual(["0K", "W16X26"]);
   });
 
   it("a typed grade note prints in brackets below the beam; an empty one prints nothing", () => {

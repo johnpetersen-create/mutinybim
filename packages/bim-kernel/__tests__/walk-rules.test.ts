@@ -324,3 +324,18 @@ it("walks a round that starts where they stand on an aisle", () => {
   for (let i = 0; i < 20; i++) play.step(0.1, on(0));
   expect(play.npc("host")?.at.y).toBeCloseTo(2000, 3);
 });
+
+it.each([1200, 1000, 5400])("walks a round past a corner of the aisles, starting %d mm along", (x) => {
+  // 5600 mm to the corner is 40 steps to the last digit, and rounding leaves a sliver of it over.
+  const g = game({
+    bindings: {
+      places: { near: { level: "floor", x, y: 3000 }, far: { level: "floor", x: 6800, y: 4300 } },
+      aisles: [{ level: "floor", points: [{ x: 1000, y: 3000 }, { x: 6800, y: 3000 }] }, { level: "floor", points: [{ x: 6800, y: 1200 }, { x: 6800, y: 4300 }] }],
+    },
+    roles: [{ id: "me", name: "Me", start: "start" }, { id: "host", name: "Host", start: "near", npc: true, speedMmPerSec: 1400, does: [{ kind: "patrol", places: ["far"] }, { kind: "say", text: "Here" }] }],
+  });
+  const play = playing(g, corridor({}));
+  let at: unknown = null;
+  for (let i = 0; i < 100 && !at; i++) if (play.step(0.1, on(0)).some((e) => e.type === "say")) at = play.npc("host")?.at;
+  expect(at).toMatchObject({ x: expect.closeTo(6800, 3), y: expect.closeTo(4300, 3) });
+});

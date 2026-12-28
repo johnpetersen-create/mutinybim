@@ -63,7 +63,7 @@ export class WalkCourseRun {
     this.beacon.position.set(...kernelToScene(at.x, at.y, at.z));
   }
 
-  step(foot: WalkPose | null, camera: THREE.Camera, dt: number) {
+  step(foot: WalkPose | null, camera: THREE.Camera, dt: number, deferFrame = false) {
     const { play } = this;
     // Off the ground the course stands still, and picks up from where they land.
     const feet = foot ? new Map([[WALK_COURSE_WALKER, { ...sceneToKernel(foot), z: foot.y / MM }]]) : undefined;
@@ -75,7 +75,7 @@ export class WalkCourseRun {
       const [next] = play.marks(WALK_COURSE_WALKER);
       if (!next) {
         this.beacon.visible = false;
-        if (this.guide) this.guide.root.visible = false;
+        this.guide?.hide();
         return true;
       }
       this.mark(next.at);
@@ -88,9 +88,13 @@ export class WalkCourseRun {
       // On the way it looks ahead, and between stops at whoever it leads.
       const yaw = guide.walking ? Math.atan2(-guide.heading.x, guide.heading.y) : Math.atan2(x - camera.position.x, z - camera.position.z);
       this.guide.target = { ...this.guide.target, x, y, z, yaw };
-      this.guide.step(dt, camera);
+      this.guide.step(dt, camera, null, deferFrame);
     }
     return true;
+  }
+
+  frame(camera: THREE.Camera): void {
+    this.guide?.frame(camera);
   }
 
   dispose() {

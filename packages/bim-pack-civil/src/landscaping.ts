@@ -54,6 +54,9 @@ function strVal(values: Readonly<Record<string, unknown>> | undefined, key: stri
   return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
+/** What a plant that states no name or container prints: neither is guessed from its symbol. */
+const NOT_GIVEN = "Not given";
+
 export interface PlantScheduleEntry {
   readonly key: string;
   readonly botanicalName: string;
@@ -174,13 +177,13 @@ export function evaluateLandscaping(
   let totalShrubs = 0;
 
   for (const plant of plantParts) {
-    const botanicalName = strVal(plant.values, SITE_LAYOUT_PARAM.botanicalName) ?? "Acer rubrum";
-    const commonName = strVal(plant.values, SITE_LAYOUT_PARAM.commonName) ?? plant.mark ?? "Red Maple";
+    const botanicalName = strVal(plant.values, SITE_LAYOUT_PARAM.botanicalName) ?? NOT_GIVEN;
+    const commonName = strVal(plant.values, SITE_LAYOUT_PARAM.commonName) ?? (plant.mark?.trim() || NOT_GIVEN);
     const defaultCategory = standardPlantCategory(plant.typeId) ?? "shade_tree";
     const category = strVal(plant.values, SITE_LAYOUT_PARAM.plantCategory) ?? defaultCategory;
     const caliperIn = numVal(plant.values, SITE_LAYOUT_PARAM.plantCaliperIn);
     const heightFt = numVal(plant.values, SITE_LAYOUT_PARAM.plantHeightFt);
-    const container = strVal(plant.values, SITE_LAYOUT_PARAM.plantContainer) ?? (isTreeCategory(category) ? "B&B" : "#3 Cont.");
+    const container = strVal(plant.values, SITE_LAYOUT_PARAM.plantContainer) ?? NOT_GIVEN;
     const qty = Math.max(1, Math.round(numVal(plant.values, SITE_LAYOUT_PARAM.plantQuantity) ?? 1));
 
     const sizeLabel = plantSizeText(caliperIn, heightFt, container, units);

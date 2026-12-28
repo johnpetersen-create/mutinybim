@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import type { BlockFreshness, BlockSnapshot, ElementId, ModelState, RenderedBlock } from "@permitzip/bim-kernel";
-import { blockFreshness, blockHashInput, renderFieldBlock, sheetFieldBlocks, type BlockRenderOptions } from "../../bim-kernel/src/blocks/render";
-import type { FrozenBlocks } from "../../bim-kernel/src/blocks/sheet-block";
+import { blockFreshness, blockHashInput, renderFieldBlock, sheetFieldBlocks, type BlockRenderOptions, type FrozenBlocks } from "@permitzip/bim-kernel/blocks";
 
-export { blockFreshnessLabel, fieldBlockTemplateProblem, LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE } from "../../bim-kernel/src/blocks/render";
-export { blockFieldChoices, type BlockFieldChoice } from "../../bim-kernel/src/blocks/fields";
-export type { FrozenBlocks } from "../../bim-kernel/src/blocks/sheet-block";
+export { blockFieldChoices, blockFreshnessLabel, fieldBlockTemplateProblem, LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE, type BlockFieldChoice, type FrozenBlocks } from "@permitzip/bim-kernel/blocks";
 export {
   expandStructuredTableBlocks,
   parseStructuredBlockTable,

@@ -2,6 +2,7 @@ import { peerReads } from "../elements/feature";
 import { registerSchemaStep, schemaSteps } from "../schema-version/registry";
 import { KINDS_ADDON_OWNED_FEATURE, elementKindTable, type ElementKindItem, type ElementKindTable, type ElementKindValue } from "../registry/element-kind-point";
 import type { BimElement, ParamValue } from "../types";
+import { storedField, storedFields, type StoredFields } from "../stored-record";
 
 /**
  * Reading and writing the values add-on-owned kinds keep (`ELEMENT_KIND_POINT`),
@@ -18,17 +19,7 @@ import type { BimElement, ParamValue } from "../types";
  * upgrade moves it.
  */
 
-/** Any stored record, read by field name without assuming its kind's shape. */
-type AnyRecord = { readonly [field: string]: unknown };
-
-function asAnyRecord(el: object): AnyRecord {
-  return el as AnyRecord;
-}
-
-/** A record's own field, as stored, without assuming its shape. Records are plain parsed objects, so a plain read is an own read (a hot path: no `hasOwnProperty`). */
-export function storedField(el: object, name: string): unknown {
-  return asAnyRecord(el)[name];
-}
+export { storedField, storedFields, type StoredFields };
 
 /** `field` on `el` as stored when `el`'s kind row marks that shape field authored (`KindShapeField.authored`); undefined otherwise, so the caller's other fields answer. */
 export function authoredShapeField(el: BimElement, field: string, table: ElementKindTable = elementKindTable()): unknown {
@@ -46,7 +37,7 @@ export function storedRecord<T extends BimElement>(el: StoredRecord<T>): T {
 
 /** A record's parameter values (`values`), or undefined when it keeps none. */
 function parameterValues(el: BimElement): Readonly<Record<string, ParamValue>> | undefined {
-  const v = asAnyRecord(el).values;
+  const v = storedFields(el).values;
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Readonly<Record<string, ParamValue>>) : undefined;
 }
 
@@ -63,7 +54,7 @@ export function kindValue(el: BimElement, key: string, table: ElementKindTable =
 
 /** `spec`'s value on `el`, from either stored form (no row lookup: for an add-on reading its own values on a hot path). */
 export function readKindValue(el: BimElement, value: ElementKindValue): number | null {
-  const rec = asAnyRecord(el);
+  const rec = storedFields(el);
   if (value.stored !== undefined) {
     // Most stored records are still in the flat form: read it first.
     const s = rec[value.stored];
@@ -71,7 +62,7 @@ export function readKindValue(el: BimElement, value: ElementKindValue): number |
   }
   const values = rec.values;
   if (typeof values === "object" && values !== null) {
-    const p = (values as AnyRecord)[value.key];
+    const p = (values as StoredFields)[value.key];
     if (typeof p === "number") return p;
   }
   return null;
@@ -139,9 +130,9 @@ export function liftKindRecord(el: BimElement, row: ElementKindItem): BimElement
     drop.push(spec.stored);
   }
   if (values === null) return el;
-  const out: Record<string, unknown> = { ...el, values };
-  for (const name of drop) delete out[name];
-  return out as unknown as BimElement;
+  const out = { ...el, values };
+  for (const name of drop) Reflect.deleteProperty(out, name);
+  return out;
 }
 
 /** `el` as an older peer stores it: every parameter value its row has a flat field for, back in that field. The reverse of `liftKindRecord`. */
@@ -157,11 +148,11 @@ export function lowerKindRecord(el: BimElement, row: ElementKindItem): BimElemen
     delete rest[spec.key];
   }
   if (Object.keys(flat).length === 0) return el;
-  const out: Record<string, unknown> = { ...el, ...flat };
-  if (Object.keys(rest).length > 0) out.values = rest;
-  else delete out.values;
-  delete out.schemaVersion;
-  return out as unknown as BimElement;
+  const out = Object.assign({ ...el }, flat);
+  if (Object.keys(rest).length > 0) Reflect.set(out, "values", rest);
+  else Reflect.deleteProperty(out, "values");
+  Reflect.deleteProperty(out, "schemaVersion");
+  return out;
 }
 
 /** Whether `el` holds a flat field its row would lift (a record still at the first schema version). */

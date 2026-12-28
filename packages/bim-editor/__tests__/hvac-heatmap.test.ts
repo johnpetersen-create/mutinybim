@@ -67,12 +67,14 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toMatch(/tons/i)
     expect(all.summary).toMatch(/Btu\/h/i)
 
-    // Realistic commercial cooling load intensities (10..60 Btu/h·ft²), but for one full conference room.
+    // The design studio has two exterior curtain walls. Check its calculated peak separately.
     // 201 Conference by hand, 5.486 m × 6.401 m = 35.1 m² (378 ft²), 18.9 people at the use's 50 per 1,000 ft²:
-    //   people 18.9 × 108 W (seated and quiet) = 2,041; sun 1,250; lights and plug 15.1 W/m² = 530; envelope and glass 466;
-    //   infiltration 381: 4,668 W in the room, 42.1 Btu/h·ft².
+    //   people 18.9 × 108 W (seated and quiet) = 2,041; sun 1,108; lights and plug 15.1 W/m² = 530; envelope and glass 466;
+    //   infiltration 381: 4,526 W in the room, 40.9 Btu/h·ft².
+    //   The sun is 1,250 less the 142 W of direct sun the roof's eave keeps off the south window at 3 PM:
+    //   102 W/m² × 4.09 m² × SHGC 0.34. The eave's shadow falls short of the west window.
     //   Ventilation rounds up to 19 people. Outdoor air 19 × 5 + 378 × 0.06 = 117.68 cfm (118 displayed):
-    //   499 W sensible + 1,449 W latent adds 17.6 Btu/h·ft² for 59.7 combined. Equipment is unspecified.
+    //   499 W sensible + 1,449 W latent adds 17.6 Btu/h·ft² for 58.5 combined. Equipment is unspecified.
     const rooms = showcaseCooling(showcase)
     const sum = rooms.reduce((total, room) => total + room.btuh, 0)
     const values = rooms.map(({ density }) => Math.round(density * 100) / 100)
@@ -80,10 +82,14 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.overlay!.cells.every((cell) => !cell.fail)).toBe(true)
     for (const room of rooms) {
       expect(room.density).toBeGreaterThanOrEqual(10)
-      if (room.id !== 'sp-201') expect(room.density).toBeLessThanOrEqual(60)
+      if (room.id === 'sp-104') {
+        // 16.353 m² south + 15.330 m² east curtain glass. At peak, 5,266.52 W
+        // from sun plus 4,944.33 W other loads, over 548.51 square feet.
+        expect(room.density).toBeCloseTo(convert(5266.52 + 4944.33, 'W', 'Btu/h') / 548.51, 2)
+      } else expect(room.density).toBeLessThanOrEqual(60)
     }
-    expect(all.stats.peakSpace).toBe('201 CONFERENCE')
-    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(59.8, 1)
+    expect(all.stats.peakSpace).toBe('104 DESIGN STUDIO')
+    expect(Number(all.stats.peakBtuhPerFt2)).toBeCloseTo(63.52, 2)
     expect(all.stats.totalBtuh).toBe(Math.round(sum))
     expect(Number(all.stats.totalTons)).toBeCloseTo(sum / 12_000, 2)
     // The density counts the outdoor air, so the key and the summary say so.
@@ -92,9 +98,9 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toContain('Room + outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    // The seven rooms' own peaks: 727.18 + 2,730.29 + 6,277.87 + 665.67 + 6,626.66 + 540.53 + 3,495.18 = 21,063.38 W.
+    // The seven rooms' own peaks: 727.18 + 3,970.91 + 10,210.85 + 665.67 + 6,485.02 + 540.53 + 3,495.18 = 26,095.34 W.
     // Each counts its design people: 3, 3 and 1 in the offices and 19 in 201, rounded up, and nobody in the two restrooms.
-    expect(Number(all.stats.totalTons)).toBeCloseTo(5.99, 2)
+    expect(Number(all.stats.totalTons)).toBeCloseTo(7.42, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)
     expect(all.stats.peakBtuhPerFt2).toBe(Math.max(...values))

@@ -10,7 +10,7 @@
  *
  * Fails on round 8b's code: bim-ifc had no reader and the kernel no import.
  */
-import { type BimElement, type Wall } from "@permitzip/bim-kernel";
+import { type BimElement, type ImportProvenance, type Wall } from "@permitzip/bim-kernel";
 import { PackSet, bindModelPacks, unbindModelPacks } from "@permitzip/bim-kernel/packs";
 import { importIfc } from "../src";
 import { FIRE_PROTECTION_TEST_PACK, HEAD_CLASS } from "./fixtures/i9-fire-protection-pack";
@@ -71,11 +71,27 @@ describe("i9-convert-sample", () => {
     expect(slab?.thickness).toBe(250);
     const [column] = ofKind(r, "column");
     expect(column).toMatchObject({ position: { x: 3000, y: 2500 }, size: { x: 400, y: 400 } });
+    // Source subtypes survive when the native class has no specific IFC mapping.
+    // The room and roof classes already declare INTERNAL and FLAT_ROOF.
+    const subtypes: Readonly<Record<string, ImportProvenance["ifcSubtype"]>> = {
+      wall: { entity: "IfcWall", predefinedType: "STANDARD", classId: "arch.wall" },
+      opening: { entity: "IfcDoor", predefinedType: "DOOR", classId: "arch.door" },
+      slab: { entity: "IfcSlab", predefinedType: "FLOOR", classId: "arch.slab" },
+      column: { entity: "IfcColumn", predefinedType: "COLUMN", classId: "struct.column" },
+      beam: { entity: "IfcBeam", predefinedType: "BEAM", classId: "struct.beam" },
+      "architecture.stair": { entity: "IfcStair", predefinedType: "STRAIGHT_RUN_STAIR", classId: "arch.stair" },
+    };
     // Every converted record remembers the GlobalId it came from and the linked model version.
     // One that the file gives property sets keeps them too (import-keeps-property-sets.test.ts).
     for (const rec of r.filter((x) => x.kind !== "level")) {
       const { ifcSets, ifcSetsOf, ...identity } = Reflect.get(rec, "provenance") as Record<string, unknown>;
-      expect(identity).toEqual({ ifcGlobalId: expect.stringMatching(/^[0-9A-Z]{22}$/), ifcReferenceId: "ref-arch", source: "ver-arch-1" });
+      const ifcSubtype = subtypes[rec.kind];
+      expect(identity).toEqual({
+        ifcGlobalId: expect.stringMatching(/^[0-9A-Z]{22}$/),
+        ifcReferenceId: "ref-arch",
+        source: "ver-arch-1",
+        ...(ifcSubtype ? { ifcSubtype } : {}),
+      });
       expect(ifcSetsOf === undefined).toBe(ifcSets === undefined);
     }
     expect(ofKind(r, "wall").map((w) => Reflect.get(Reflect.get(w, "provenance") as object, "ifcSets"))).toContainEqual([

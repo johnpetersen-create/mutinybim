@@ -620,14 +620,19 @@ describe("bim-script rendering kit", () => {
 
           expect(() => r.walkthroughPreset({ roomName: "Lobby", walkProfile: { gravity: units.mm(1) } })).toThrow(/walkProfile gravityMmPerSec2/);
           expect(() => r.walkthroughPreset({ roomName: "Lobby", walkProfile: { bands: [] } })).toThrow(/1 to 16 walkProfile bands/);
+          expect(() => r.walkthroughPreset({ roomName: "Lobby", walkProfile: { startBehind: "yes" as unknown as boolean } })).toThrow(/walkProfile startBehind/);
           expect(() => r.walkthroughPreset({
             roomName: "Lobby",
             course: { guide: { name: "Scout", avatar: "nobody" }, checkpoints: [{ label: "Start", offset: [units.m(0), units.m(0)] }, { label: "End", offset: [units.m(0), units.m(1)] }] },
           })).toThrow(/guide avatar: no part type "nobody"/);
           r.walkthroughPreset({
             id: "v-walk-moon", roomName: "Lobby", name: "Moon walk",
-            walkProfile: { gravity: units.m(1.62), walkSpeed: units.m(2), ledge: units.m(3), abilities: { changeSpeed: false } },
+            walkProfile: { gravity: units.m(1.62), walkSpeed: units.m(2), ledge: units.m(3), abilities: { changeSpeed: false }, startBehind: true },
           });
+
+          expect(() => r.walkthroughPreset({ roomName: "Lobby", walkProfile: { wear: "people.vest-man" as unknown as string[] } })).toThrow(/walkProfile wear/);
+          r.walkthroughPreset({ id: "v-walk-crew", roomName: "Lobby", name: "Crew", walkProfile: { wear: ["people.construction-man", "people.vest-man"] } });
+          r.walkthroughPreset({ id: "v-walk-behind", roomName: "Lobby", name: "From behind", walkProfile: { startBehind: true } });
 
           const studioWalkId = r.walkthroughPreset({
             id: "v-walk-studio",
@@ -684,7 +689,10 @@ describe("bim-script rendering kit", () => {
       const studioWalk = model.elements["v-walk-studio"] as ViewElement;
       expect(lobbyWalk.props?.walkProfile).toBeUndefined();
       expect(studioWalk.props?.walkProfile).toEqual({ eyeHeightMm: 1750, bandsMm: [50, 1100], maxStepMm: 13 });
-      expect((model.elements["v-walk-moon"] as ViewElement).props?.walkProfile).toEqual({ eyeHeightMm: 1680, ledgeMm: 3000, walkMmPerSec: 2000, gravityMmPerSec2: 1620, abilities: { changeSpeed: false } });
+      expect((model.elements["v-walk-moon"] as ViewElement).props?.walkProfile).toEqual({ eyeHeightMm: 1680, ledgeMm: 3000, walkMmPerSec: 2000, gravityMmPerSec2: 1620, abilities: { changeSpeed: false }, startBehind: true });
+      // Choosing the camera doesn't choose a height, so a short avatar keeps its own.
+      expect((model.elements["v-walk-crew"] as ViewElement).props?.walkProfile).toEqual({ wear: ["people.construction-man", "people.vest-man"] });
+      expect((model.elements["v-walk-behind"] as ViewElement).props?.walkProfile).toEqual({ startBehind: true });
       expect(studioWalk.name).toBe("Studio North Look");
       expect(studioWalk.props?.visualStyle).toBe("realistic");
       expect(studioWalk.props?.level).toBe("Level 2");

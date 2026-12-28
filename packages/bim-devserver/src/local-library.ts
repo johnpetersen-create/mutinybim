@@ -9,7 +9,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { z } from "zod";
-import { libraryRowWithoutPictures } from "@permitzip/bim-kernel";
+import { libraryRowWithoutPictures, readVisualFile, type MeshFileStore, type VisualFileInfo } from "@permitzip/bim-kernel";
+import type { FileBringer } from "@permitzip/bim-sync";
 
 const MAX_GLB_BYTES = 16 * 1024 * 1024;
 const MAX_TEX_BYTES = 8 * 1024 * 1024;
@@ -106,6 +107,36 @@ function mimeForExt(ext: string): string {
       return "application/octet-stream";
   }
 }
+
+/** The 3D file this library gave this address to. Null for any other address: it is only ever read as a name. */
+export async function localLibraryFile(rootDir: string, address: string): Promise<Uint8Array | null> {
+  const name = /^\/api\/library\/blobs\/([0-9a-f]{64}\.glb)$/.exec(address)?.[1];
+  if (!name) return null;
+  try {
+    return new Uint8Array(await readFile(path.join(rootDir, "blobs", name)));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/**
+ * Keeps the 3D file somebody gives a part from this library with this computer's other model files, as the hosted app does
+ * (`library-looks.ts` there). Everyone on this server may open its library, so nobody is asked whose file it is.
+ */
+export const localLookBringer = (rootDir: string, files: () => Pick<MeshFileStore, "put"> | null): FileBringer => async (modelId, digests, _person, addresses) => {
+  const kept = new Map<string, VisualFileInfo>(), store = files();
+  for (const digest of store ? digests : []) for (const address of addresses?.get(digest) ?? []) {
+    if (kept.has(digest)) break;
+    const bytes = await localLibraryFile(rootDir, address);
+    if (!bytes || `sha384:${createHash("sha384").update(bytes).digest("hex")}` !== digest) continue;
+    const info = readVisualFile(digest, bytes);
+    if (typeof info === "string") return { refused: `This 3D file can't be kept with the project: ${info}. Nothing was changed.` };
+    await store?.put(digest, bytes, modelId);
+    kept.set(digest, info);
+  }
+  return kept;
+};
 
 export function createLocalLibraryHandler(rootDir: string) {
   const blobsDir = path.join(rootDir, "blobs");
@@ -207,7 +238,7 @@ export function createLocalLibraryHandler(rootDir: string) {
 
     if (method === "POST" && url.pathname === "/api/library/blobs") {
       try {
-        const rawMime = String(req.headers["content-type"] ?? "model/gltf-binary").split(";")[0]!.trim().toLowerCase();
+        const rawMime = String(req.headers["content-type"] ?? "model/gltf-binary").replace(/;[\s\S]*/, "").trim().toLowerCase();
         const ext = extForMime(rawMime);
         if (!ext) {
           sendJson(res, 415, { error: `Unsupported content type: ${rawMime}` });

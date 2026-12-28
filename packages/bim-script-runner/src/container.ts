@@ -393,7 +393,8 @@ export class ContainerScriptRunner implements ScriptRunner {
 
   private removeRequest(folder: string): void {
     try {
-      rmSync(folder, { recursive: true, force: true });
+      // Retried briefly: on Windows a container engine can hold the mounted file a moment after the container ends.
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch (err) {
       console.error("[script-runner] a request folder couldn't be removed", { folder, err });
     }

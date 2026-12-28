@@ -238,7 +238,10 @@ function profileDemand(nec: NecEdition, profile: DemandProfile, input: DemandInp
     // demand silently (its default, or nothing, in its place), so the method
     // is refused in words. With no name to go by, a profile that reads facts
     // can't tell it isn't one of them. Anything else stays a note.
-    const refused = own.problems.filter((_, i) => (own.unread[i] === "" ? declared.size > 0 : declared.has(own.unread[i]!)));
+    const refused = own.problems.filter((_, i) => {
+      const name = own.unread[i];
+      return name === "" ? declared.size > 0 : name !== undefined && declared.has(name);
+    });
     if (refused.length > 0) throw new DemandProfileError(`${input.node}'s demand facts can't be read: ${refused.join("; ")}. Fix ${NODE_DEMAND_FACTS_KEY} on ${input.node}.`);
     for (const problem of own.problems) ownNotes.push(`${input.node}'s demand facts: ${problem}, so it is not used.`);
     for (const [name, value] of Object.entries(own.facts)) {

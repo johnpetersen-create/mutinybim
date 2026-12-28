@@ -2,7 +2,7 @@
 
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { SCHOOL_LIGHTING_2020, SPACE_USE_RATE_TARGETS } from "./space-uses";
-import { densityLoads, derivedDemandProfileProblems, isDerivedDemandProfile, validateDemandProfile, type DemandProfile, type StoredDemandProfile } from "@permitzip/bim-calc";
+import { densityLoads, derivedDemandProfileProblems, isDerivedDemandProfile, validateDemandProfile } from "@permitzip/bim-calc";
 import { demandProfileItemKeyIssues, type DemandProfileItem } from "./items/demand-profile";
 
 /**
@@ -15,10 +15,10 @@ import { demandProfileItemKeyIssues, type DemandProfileItem } from "./items/dema
 
 /** Plain-words problems with a stored demand profile (whole or derived); empty when valid. */
 export function bimDemandProfileCheck(profile: Readonly<Record<string, unknown>>): string[] {
-  if (isDerivedDemandProfile(profile as unknown as StoredDemandProfile)) {
+  if (isDerivedDemandProfile(profile)) {
     return derivedDemandProfileProblems(profile).map((problem) => `${problem}.`);
   }
-  return validateDemandProfile(profile as unknown as DemandProfile);
+  return validateDemandProfile(profile);
 }
 
 /**

@@ -74,7 +74,7 @@ export default defineScript({
 
 ## pullRequests.conflicts
 
-List what stops a hosted pull request merging cleanly: each element that conflicts with the target at the revisions pullRequests.get reports, with elementId, elementKind, elementName, the kind of conflict (both_modified, deleted_on_main, deleted_on_branch, both_added, connection, duplicate_document), words that say how to settle it, and fields with each conflicting path. A short value comes whole as base, ours (the target) and theirs (the branch). A long list, map or text comes as compact: its size on each side with added, removed and changed counts and up to 5 ids each, never three full copies. Private notes are named and withheld. Up to 25 conflicts; pullRequests.get(ctx).conflictsCount is the total when more. Empty when nothing conflicts; null on hosts without model reviews. Set reads.pullRequests to the request id. Fix a conflict with an ordinary edit on the branch (make the field match the target, or redo the change), then read again: once nothing conflicts, the author or the model owner submits the latest revisions for review.
+List what stops a hosted pull request merging cleanly: each element that conflicts with the target at the revisions pullRequests.get reports, with elementId, elementKind, elementName, the kind of conflict (both_modified, deleted_on_main, deleted_on_branch, both_added, connection, duplicate_document), words that say how to settle it, and fields with each conflicting path. A short value comes whole as base, ours (the target) and theirs (the branch). A long list, map or text comes as compact: its size on each side with added, removed and changed counts and up to 5 ids each, never three full copies. Private notes are named and withheld. Up to 25 conflicts; pullRequests.get(ctx).conflictsCount is the total when more. Not a conflict, but read it too: pullRequests.get(ctx).notDeleted lists records the branch deleted that merging leaves on the target. Empty when nothing conflicts; null on hosts without model reviews. Set reads.pullRequests to the request id. Fix a conflict with an ordinary edit on the branch (make the field match the target, or redo the change), then read again: once nothing conflicts, the author or the model owner submits the latest revisions for review.
 
 ```ts
 conflicts(ctx: ScriptContext): readonly ScriptPullConflict[] | null
@@ -82,7 +82,7 @@ conflicts(ctx: ScriptContext): readonly ScriptPullConflict[] | null
 
 Topics: model PR, pull request, merge conflict, conflicts, blockers, both modified, branch
 
-Search phrases: which elements conflict in a pull request, list merge conflicts, resolve the merge conflicts on the branch, pull request blocked by conflicts, conflicting fields, why can't this branch merge
+Search phrases: which elements conflict in a pull request, list merge conflicts, resolve the merge conflicts on the branch, pull request blocked by conflicts, conflicting fields, why can't this branch merge, deleted on the branch but still on Main
 
 <details><summary>Example script</summary>
 

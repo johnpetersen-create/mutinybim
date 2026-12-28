@@ -42,7 +42,7 @@ import {
   proposeFoundationTypes,
   foundationTypeImpact,
 } from "../src/foundation-types";
-import { foundationCallout } from "../src/foundation-annotation";
+import { columnPlanKey, foundationPlanKey } from "../src/plan-keys";
 
 installFirstPartyAddOns();
 
@@ -128,7 +128,7 @@ describe("types, not instances, are the rows", () => {
     expect(rows(m, PIER_SCHEDULE).result.elementIds).toHaveLength(1);
     expect(PAD_FOOTING_SCHEDULE.columns.map((c) => c.heading)).toEqual(["MARK", "L × B", "THICKNESS", "TOP REINF.", "BOTTOM REINF."]);
     expect(CONTINUOUS_FOOTING_SCHEDULE.columns.map((c) => c.heading)).toEqual(["MARK", "WIDTH", "DEPTH", "TOP REINF.", "BOTTOM REINF."]);
-    expect(PIER_SCHEDULE.columns.map((c) => c.heading)).toEqual(["MARK", "PIER DIAMETER", "PENETR", "VERT REINF", "HOOP TIES"]);
+    expect(PIER_SCHEDULE.columns.map((c) => c.heading)).toEqual(["MARK", "PIER DIAMETER", "PENTR", "VERT REINF", "HOOP TIES"]);
   });
 
   it("per-element area and volume are not columns of the four type schedules", () => {
@@ -227,18 +227,18 @@ describe("plan marks and the column key follow the type", () => {
     return withModelStatePacks(m.head, () => tagLines(m.head, spec));
   };
 
-  it("prints the type mark, follows a rename, and prints a legacy mark until a type is assigned", () => {
+  it("follows an explicit type rename without assigning its reinforcement to a new pad of equal size", () => {
     const m = fixture();
     pad(m, "f1", 0, 0, 5 * FT, "t-f5");
     pad(m, "f2", 20 * FT, 0, 5 * FT, "t-f5");
     pad(m, "old", 40 * FT, 0, 5 * FT, undefined, { mark: "F-NE-3" });
     expect(tagOf(m, "f1")).toEqual(["F5.0"]);
-    expect(tagOf(m, "old")).toEqual(["F-NE-3"]);
+    expect(tagOf(m, "old")).toEqual(["F5.0B"]);
     m.ok({ type: "set_element_values", elementIds: ["t-f5"], values: { [K.mark]: "F5.0X" } });
     expect(tagOf(m, "f1")).toEqual(["F5.0X"]);
     expect(tagOf(m, "f2")).toEqual(["F5.0X"]);
-    expect(tagOf(m, "old")).toEqual(["F-NE-3"]);
-    expect(foundationDisplayMark(m.head.elements, m.head.elements["old"]!)).toBe("F-NE-3");
+    // The existing F5.0 and F5.0A both specify reinforcement. The new pad keeps its own mark.
+    expect(foundationDisplayMark(m.head.elements, m.head.elements["old"]!)).toBe("F5.0B");
   });
 
   it("a copy of an element keeps its type reference, and the element stays itself", () => {
@@ -249,13 +249,16 @@ describe("plan marks and the column key follow the type", () => {
     expect(tagOf(m, "f1-copy")).toEqual(["F5.0"]);
   });
 
-  it("the column / base plate / footing key prints the type mark with the footing size", () => {
+  it("the column key has the section over the base plate, and the footing its own key with its type mark", () => {
     const m = fixture();
     pad(m, "f1", 0, 0, 5 * FT, "t-f5");
     m.ok({ type: "create_element", elementId: "c1", levelId: "L1", kind: "column", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 300, depthMm: 300 }, values: { "struct.section": "W10X33", "struct.base_plate": "BP1", "struct.footing": "f1" } } as never);
-    const key = withModelStatePacks(m.head, () => foundationCallout(m.head, m.head.elements["c1"]!, "W10X33", "imperial"));
-    expect(key.column).toEqual(["W10X33", "BP1"]);
-    expect(key.footing[0]).toMatch(/^F5\.0 /);
+    const ctx = { elements: m.head.elements, scale: 48, levelId: "L1", detail: "medium", drawing: "view", lookingUp: false, discipline: "structure", unitSystem: "imperial", connectedTo: () => null } as const;
+    const words = (key: ReturnType<typeof columnPlanKey>) => (key ?? []).flatMap((g) => (g.form === "tag_place" ? [g.text] : []));
+    withModelStatePacks(m.head, () => {
+      expect(words(columnPlanKey(m.head.elements["c1"]!, ctx))).toEqual(["W10X33", "BP1"]);
+      expect(words(foundationPlanKey(m.head.elements["f1"]!, ctx))[0]).toBe("F5.0");
+    });
   });
 
   it("an instance that differs from its type is flagged, with what differs", () => {
@@ -289,11 +292,11 @@ describe("concrete quantity summary", () => {
     const pierVol = Math.PI * (12 * IN) ** 2 * (36 * IN) / 1e9;
     expect(m3(["p1", "p2"])).toBeCloseTo(2 * pierVol, 6);
     const text = JSON.stringify(r.result);
-    expect(text).toContain("Pad Footings");
-    expect(text).toContain("Piers");
-    expect(text).toContain("Pedestals");
-    expect(text).toContain("Continuous Footings");
-    expect(text).not.toContain("Slab on Grade");
+    expect(text).toContain("PAD FOOTINGS");
+    expect(text).toContain("PIERS AND PILES");
+    expect(text).toContain("PEDESTALS");
+    expect(text).toContain("CONTINUOUS FOOTINGS");
+    expect(text).not.toContain("SLAB ON GRADE");
   });
 
   it("recalculates when a type's thickness changes, and counts only flagged slabs as slab on grade", () => {
@@ -304,11 +307,11 @@ describe("concrete quantity summary", () => {
     const after = measureElement(m.head.elements, m.head.elements["a0"]!)?.values["qto.volume"];
     expect(after).toBeCloseTo((before ?? 0) * 2, 6);
     m.ok({ type: "create_element", elementId: "sg", kind: "slab", levelId: "L1", placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 10 * FT, y: 0 }, { x: 10 * FT, y: 10 * FT }, { x: 0, y: 10 * FT }] }, size: { thicknessMm: 5 * IN }, values: {} } as never);
-    expect(JSON.stringify(rows(m, CONCRETE_QUANTITY_SUMMARY).result)).not.toContain("Slab on Grade");
+    expect(JSON.stringify(rows(m, CONCRETE_QUANTITY_SUMMARY).result)).not.toContain("SLAB ON GRADE");
     m.ok({ type: "set_element_values", elementIds: ["sg"], values: { [K.slabOnGrade]: true, "material.id": "wood" } });
-    expect(JSON.stringify(rows(m, CONCRETE_QUANTITY_SUMMARY).result)).not.toContain("Slab on Grade");
+    expect(JSON.stringify(rows(m, CONCRETE_QUANTITY_SUMMARY).result)).not.toContain("SLAB ON GRADE");
     m.ok({ type: "set_element_values", elementIds: ["sg"], values: { "material.id": "architecture.concrete" } });
-    expect(JSON.stringify(rows(m, CONCRETE_QUANTITY_SUMMARY).result)).toContain("Slab on Grade");
+    expect(JSON.stringify(rows(m, CONCRETE_QUANTITY_SUMMARY).result)).toContain("SLAB ON GRADE");
   });
 });
 
@@ -416,6 +419,9 @@ describe("editing, duplicating, assigning, deleting and migrating", () => {
     for (let i = 0; i < 3; i++) pad(m, `a${i}`, i * 10 * FT, 0, 5 * FT, undefined, { mark: `F-${i + 1}` });
     pad(m, "b", 40 * FT, 0, 6 * FT, undefined, { mark: "F-9" });
     m.ok({ type: "create_element", elementId: "strip", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing", placement: { kind: "point", position: { x: 0, y: 30 * FT } }, size: { widthMm: 20 * FT, depthMm: 3 * FT }, values: { [FND_THICKNESS_KEY]: 18 * IN } } as never);
+    // A file saved before types: drawing now names a type at once, so take them back out as that file never had them.
+    const legacy = Object.fromEntries(Object.entries(m.head.elements).filter(([, e]) => e.kind !== "element_type").map(([id, e]) => [id, "typeId" in e ? { ...e, typeId: undefined } : e]));
+    m.head = { ...m.head, elements: legacy as ModelState["elements"] };
     const before = JSON.stringify(m.head.elements);
     const proposals = proposeFoundationTypes(m.head.elements);
     expect(JSON.stringify(m.head.elements)).toBe(before);

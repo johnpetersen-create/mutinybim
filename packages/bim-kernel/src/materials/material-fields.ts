@@ -22,10 +22,13 @@ const texturesSchema = z
     paint: materialPaintSchema.optional(),
     fit: z.enum(PAINT_FITS).optional(),
     faces: z.array(z.enum(CLEARANCE_FACES)).min(1).max(6).optional(),
+    /** Not there where the color painting covers less than this. */
+    cutout: z.number().finite().gt(0).max(1).optional(),
   })
   .strict()
   .refine((t) => t.paint || (!t.fit && !t.faces), "fit and faces say where a paint goes; give paint too")
-  .refine((t) => !t.faces || t.fit === "once", 'A paint on some faces only is laid once on each: give fit "once"');
+  .refine((t) => !t.faces || t.fit === "once", 'A paint on some faces only is laid once on each: give fit "once"')
+  .refine((t) => t.cutout === undefined || t.paint?.color, "cutout goes by what paint.color leaves clear; give that too");
 
 export const MATERIAL_FIELDS = {
   category: z.string().trim().min(1).max(60).optional(),

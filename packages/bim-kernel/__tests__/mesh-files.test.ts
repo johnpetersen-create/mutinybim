@@ -11,6 +11,7 @@ import {
   MESH_FILE_LIMITS,
   MeshFileBodies,
   PartModelError,
+  asElementId,
   checkMesh,
   decodeMeshFile,
   encodeMeshFile,
@@ -27,10 +28,14 @@ import {
   partBodyMeshes,
   partMesh,
   partModelReady,
+  unloadedMeshBoundsMm,
+  type PartInstance,
+  withModelInForce,
   type BimElement,
   type MeshFileInfo,
   type PartTypeDefinition,
 } from "../src";
+import { twoLevels } from "./a13a-fixtures";
 
 /** A unit cube of side `s` (mm): 8 corners, 12 outward triangles. */
 function cube(s = 1000, at: readonly [number, number, number] = [0, 0, 0]): { positions: number[]; indices: number[] } {
@@ -247,34 +252,64 @@ describe("faceTriangles: a planar face of loops cut into triangles wound to it",
 
 describe("loading a model's mesh files", () => {
   const info = (): { info: MeshFileInfo; bytes: Uint8Array } => meshFileOf(checked(cube()));
-  const typeOf = (i: MeshFileInfo): PartTypeDefinition => ({ typeName: "Thing", familyName: "Mesh", category: "generic_model", geometry: [], symbol: [], connectors: [], parameters: [], source: { kind: "ifc" }, model: meshFilePartModel(i) } as unknown as PartTypeDefinition);
+  const typeOf = (i: MeshFileInfo): PartTypeDefinition => ({ typeName: "Thing", familyName: "Mesh", category: "generic_model", geometry: [], symbol: [], connectors: [], typeParams: [], typeValues: {}, instanceParams: [], source: { kind: "ifc" }, model: meshFilePartModel(i) } as unknown as PartTypeDefinition);
   const elements = (i: MeshFileInfo): Record<string, BimElement> => {
     const record = meshFileRecord(i);
     return { [record.id]: record };
   };
+  const modelOf = (i: MeshFileInfo) => ({ modelId: "m", elements: elements(i) });
+
+  it("bounds an unloaded mesh at its placed angle and world height only with matching metadata", () => {
+    const { info: i, bytes } = info();
+    const m = twoLevels("mesh-bounds").head;
+    const part: PartInstance = { id: asElementId("box"), typeId: asElementId("cube"), kind: "part", levelId: asElementId("L2"),
+      position: { x: 2000, y: 3000 }, rotationDeg: 90, offsetMm: -3500, mark: "M", values: {}, version: 1, authoredRev: {} };
+    const type: BimElement = { id: part.typeId, kind: "part_type", definition: typeOf(i), version: 1, authoredRev: {} };
+    const model = { ...m, elements: { ...m.elements, ...elements(i), cube: type, box: part } };
+    const span = unloadedMeshBoundsMm(model, part);
+    expect(span?.min.x).toBeCloseTo(1000, 2);
+    expect(span?.max.y).toBeCloseTo(4000, 2);
+    expect(span?.min.z).toBeCloseTo(500, 2);
+    expect(span?.max.z).toBeCloseTo(1500, 2);
+    // A malformed remote record cannot be used to rule out a nearby obstacle.
+    for (const max of [[1000, 1000], [1000, 1000, 0], [1000, Infinity, 1000], [1000, 1000, 1000, 1000]]) {
+      const record = { ...meshFileRecord(i), mesh: { ...i, bounds: { ...i.bounds, max } } };
+      expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
+    }
+    // Neither can one of a format this version doesn't know, or of the other kind of file.
+    for (const format of ["mbmesh2", "mbskin", undefined]) {
+      const record = { ...meshFileRecord(i), mesh: { ...i, format } } as unknown as BimElement;
+      expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [record.id]: record } }, part)).toBeNull();
+    }
+    const other = meshFileRecord(meshFileOf(checked(cube(500))).info);
+    expect(unloadedMeshBoundsMm({ ...model, elements: { ...model.elements, [meshFileId(i.digest)]: other } }, part)).toBeNull();
+    expect(meshFileBodies.add(model.modelId, i.digest, bytes)).toBeNull();
+    expect(withModelInForce(model.modelId, () => unloadedMeshBoundsMm(model, part))).toBeNull();
+    expect(withModelInForce("other-model", () => unloadedMeshBoundsMm(model, part))).toEqual(span);
+  });
 
   it("loads each file the model names from the store, checked against its digest", async () => {
     const { info: i, bytes } = info();
     const store = memoryMeshFileStore();
-    await store.put(i.digest, bytes);
+    await store.put(i.digest, bytes, "m");
     const bodies = new MeshFileBodies();
     expect(meshFileDigestsOf(elements(i))).toEqual([i.digest]);
-    expect(await loadMeshFiles(elements(i), store, bodies)).toEqual({ loaded: 1, missing: [] });
-    expect(bodies.mesh(i.digest)?.triangleCount).toBe(12);
+    expect(await loadMeshFiles(modelOf(i), store, bodies)).toEqual({ loaded: 1, missing: [] });
+    expect(bodies.mesh("m", i.digest)?.triangleCount).toBe(12);
     // Loaded once: a second load asks the store for nothing.
-    expect(await loadMeshFiles(elements(i), { get: async () => { throw new Error("asked again"); } }, bodies)).toEqual({ loaded: 0, missing: [] });
+    expect(await loadMeshFiles(modelOf(i), { get: async () => { throw new Error("asked again"); } }, bodies)).toEqual({ loaded: 0, missing: [] });
     bodies.clear();
   });
 
   it("a file the store hasn't got, can't read, or that doesn't match its digest is reported missing", async () => {
     const { info: i, bytes } = info();
     const bodies = new MeshFileBodies();
-    expect((await loadMeshFiles(elements(i), memoryMeshFileStore(), bodies)).missing).toEqual([{ digest: i.digest, why: "the store has no file with this digest" }]);
-    expect((await loadMeshFiles(elements(i), { get: async () => { throw new Error("offline"); } }, bodies)).missing).toEqual([{ digest: i.digest, why: "it couldn't be read (offline)" }]);
+    expect((await loadMeshFiles(modelOf(i), memoryMeshFileStore(), bodies)).missing).toEqual([{ digest: i.digest, why: "the store has no file with this digest" }]);
+    expect((await loadMeshFiles(modelOf(i), { get: async () => { throw new Error("offline"); } }, bodies)).missing).toEqual([{ digest: i.digest, why: "it couldn't be read (offline)" }]);
     const damaged = Uint8Array.from(bytes);
     damaged[20] = (damaged[20] ?? 0) ^ 1;
-    expect((await loadMeshFiles(elements(i), { get: async () => damaged }, bodies)).missing).toEqual([{ digest: i.digest, why: "the file doesn't match its digest" }]);
-    expect(bodies.has(i.digest)).toBe(false);
+    expect((await loadMeshFiles(modelOf(i), { get: async () => damaged }, bodies)).missing).toEqual([{ digest: i.digest, why: "the file doesn't match its digest" }]);
+    expect(bodies.has("m", i.digest)).toBe(false);
   });
 
   it("a part whose file isn't loaded says so when drawn, never drawing its box; loaded, it draws the file's triangles without the engine", () => {
@@ -283,10 +318,10 @@ describe("loading a model's mesh files", () => {
     expect(partModelReady(def)).toBe(true);
     expect(() => partMesh(def)).toThrow(PartModelError);
     expect(() => partMesh(def)).toThrow(/mesh file \(sha384:.*\) isn't loaded here/);
-    expect(meshFileBodies.add(i.digest, bytes)).toBeNull();
-    const mesh = partMesh(def);
+    expect(meshFileBodies.add("m", i.digest, bytes)).toBeNull();
+    const mesh = withModelInForce("m", () => partMesh(def));
     expect(mesh.triangleCount).toBe(12);
-    expect(partBodyMeshes(def)).toHaveLength(1);
+    expect(withModelInForce("m", () => partBodyMeshes(def))).toHaveLength(1);
   });
 });
 
@@ -319,7 +354,7 @@ describe("size and speed", () => {
     const { bytes, info } = meshFileOf(m);
     const t2 = performance.now();
     const bodies = new MeshFileBodies();
-    expect(bodies.add(info.digest, bytes)).toBeNull();
+    expect(bodies.add("m", info.digest, bytes)).toBeNull();
     const t3 = performance.now();
     expect(info.triangles).toBe(100_000);
     expect(info.vertices).toBe(2 + 100 * 500);

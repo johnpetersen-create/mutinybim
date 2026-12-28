@@ -66,8 +66,12 @@ describe("associative foundation dimensions", () => {
 
   it("reads as orphaned (keeping its drawn points) once what it measures is deleted, and on an element with no plan box", () => {
     const m = plan();
-    dimension(m, "d-grid", { elementId: "g1", anchor: "edge_minx" }, { elementId: "F1", anchor: "center" });
-    expect(dimensionPoints(m.head, view(m.head), item(m.head, "d-grid")).orphaned).toEqual([0]);
+    // A new one on a point the grid line lacks is refused. One saved before that was checked still opens.
+    expect(() => dimension(m, "d-no", { elementId: "g1", anchor: "edge_minx" }, { elementId: "F1", anchor: "center" })).toThrow('A grid has no "edge_minx"');
+    dimension(m, "d-grid", { elementId: "g1", anchor: "start" }, { elementId: "F1", anchor: "center" });
+    const saved = item(m.head, "d-grid");
+    const old: DrawingItem = { ...saved, dim: { kind: "linear", offsetMm: -8, ...saved.dim, refs: [{ elementId: "g1", anchor: "edge_minx" }, { elementId: "F1", anchor: "center" }] } };
+    expect(dimensionPoints(m.head, view(m.head), old).orphaned).toEqual([0]);
     dimension(m, "d-gone", { elementId: "C1", anchor: "center" }, { elementId: "F1", anchor: "edge_minx" });
     m.ok({ type: "delete_elements", ids: ["F1"], policy: "disconnect" });
     expect(dimensionPoints(m.head, view(m.head), item(m.head, "d-gone")).orphaned).toEqual([1]);

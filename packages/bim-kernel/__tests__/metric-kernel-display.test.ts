@@ -19,6 +19,7 @@ import {
   evaluateSchedule,
   executeCommand,
   exampleFloorDrain,
+  pitchText,
   scheduleV2Paper,
   tagLines,
   withUpgradePolicy,
@@ -225,5 +226,24 @@ describe("gap 6: a v2 schedule that names no display profile", () => {
 
   it("still prints feet and inches on an imperial model", () => {
     expect(printed(duct())).toEqual({ headings: ["LENGTH"], rows: [[`12'-6"`]] });
+  });
+});
+
+describe("how steep a roof or ceiling is", () => {
+  it.each([
+    [6 / 12, "6 in 12", "26.6°"],
+    [Math.tan(Math.PI / 6), "6.9 in 12", "30°"],
+    [2 / 12, "2 in 12", "9.5°"],
+    // Under 2 in 12 a slope is a fall, printed as a sloped floor, a drain or a roof that falls to drains prints it.
+    [1.9 / 12, "1.9 in 12", "15.83%"],
+    [0.1666, "2 in 12", "16.66%"],
+    // Choose percent or degrees from the actual rise before rounding for display.
+    [0.16666, "2 in 12", "16.67%"],
+    [0.25 / 12, "0.3 in 12", "2.08%"],
+    [0.02, "0.2 in 12", "2%"],
+    [0, "0 in 12", "0%"],
+  ])("prints a rise of %d as %s, and as %s in a metric model", (rise, imperial, metricText) => {
+    expect(pitchText(rise)).toBe(imperial);
+    expect(pitchText(rise, "metric")).toBe(metricText);
   });
 });

@@ -8,6 +8,8 @@ export interface MeshPerson {
   readonly name: string;
   /** The id the server gave their voice (`VoiceLock`). A new one means they came back, so the connection starts over. */
   readonly voice?: string;
+  /** Only through the relay, so neither browser learns the other's address. Nothing connects where there is no relay. */
+  readonly relayOnly?: boolean;
 }
 
 /** A direct message between two browsers. Everything in it came from the other person's page. */
@@ -50,7 +52,7 @@ interface Link extends MeshPerson {
   channel: RTCDataChannel | null;
   stream: MediaStream | null;
   publish(description: RTCSessionDescriptionInit): void;
-  watchdog?: ReturnType<typeof setTimeout>;
+  watchdog?: ReturnType<typeof setInterval>;
   published?: boolean;
   failed?: boolean;
   waiting?: boolean;
@@ -59,6 +61,10 @@ interface Link extends MeshPerson {
   /** The slot our own encryption is on. */
   locked?: RTCRtpTransceiver;
 }
+
+/** How long the other page has to answer. */
+const FIRST_TRY_SECONDS = 15;
+const SECOND_TRY_SECONDS = 45;
 
 /** How often people are placed again. Steps between are eased, so nobody hears them. */
 const PLACE_EVERY_MS = 100;
@@ -101,12 +107,21 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     !link.failed && !link.waiting && (lock ? link.pc.connectionState === "connected"
       : link.pc.connectionState !== "disconnected" && link.channel?.readyState === "open");
 
+  /**
+   * Seconds are counted one by one, so a page too busy to answer loses no time by it: it wakes to one second gone.
+   * The second attempt waits longer before anyone is told, because the other page may be opening a large building.
+   * A connection the network refuses fails at once either way.
+   */
   function watch(link: Link) {
-    clearTimeout(link.watchdog);
-    link.watchdog = setTimeout(() => {
+    clearInterval(link.watchdog);
+    let left = link.retried ? SECOND_TRY_SECONDS : FIRST_TRY_SECONDS;
+    link.watchdog = setInterval(() => {
+      left -= 1;
+      if (left > 0) return;
+      clearInterval(link.watchdog);
       link.waiting = false;
       fail(link);
-    }, 15_000);
+    }, 1000);
   }
 
   // The lower ID always starts the next attempt. A simultaneous retry request
@@ -129,14 +144,14 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
   function fail(link: Link) {
     if (!current(link) || link.waiting || link.failed) return;
     if (!link.retried) return retry(link);
-    clearTimeout(link.watchdog);
+    clearInterval(link.watchdog);
     link.failed = true;
     callbacks.warn("Voice could not connect to " + link.name + ". Retry or use your call for audio.");
     callbacks.state();
   }
 
   function reached(link: Link) {
-    clearTimeout(link.watchdog);
+    clearInterval(link.watchdog);
     link.failed = false;
     link.waiting = false;
     callbacks.state();
@@ -174,9 +189,9 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     link.publish(description);
   }
 
-  function add({ id, name, voice }: MeshPerson, generation = 0): Link | undefined {
+  function add({ id, name, voice, relayOnly }: MeshPerson, generation = 0): Link | undefined {
     if (!certificate || (lock && !voice)) return;
-    const pc = new RTCPeerConnection({ iceServers, certificates: [certificate] });
+    const pc = new RTCPeerConnection({ iceServers, certificates: [certificate], ...(relayOnly ? { iceTransportPolicy: "relay" as const } : {}) });
     const audio = self < id ? pc.addTransceiver("audio", { direction: "sendrecv" }) : null;
     const video = !lock && self < id ? pc.addTransceiver("video", { direction: "sendrecv" }) : null;
     const sound = document.createElement("audio");
@@ -201,6 +216,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       candidates: [],
       name,
       ...(voice ? { voice } : {}),
+      ...(relayOnly ? { relayOnly } : {}),
       channel: null,
       stream: null,
       publish({ type, sdp }) {
@@ -283,7 +299,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     const link = peers.get(id);
     if (!link) return;
     peers.delete(id);
-    clearTimeout(link.watchdog);
+    clearInterval(link.watchdog);
     link.pc.close();
     link.placed?.close();
     link.sound.srcObject = null;
@@ -368,7 +384,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       const now = Date.now();
       for (const [id, record] of absent) if (record.until <= now) absent.delete(id);
       for (const [id, link] of peers) {
-        if (people.some((p) => p.id === id && p.voice === link.voice)) continue;
+        if (people.some((p) => p.id === id && p.voice === link.voice && Boolean(p.relayOnly) === Boolean(link.relayOnly))) continue;
         absent.set(id, { generation: link.generation, ...(link.voice ? { voice: link.voice } : {}), until: now + 45_000 });
         drop(id);
       }

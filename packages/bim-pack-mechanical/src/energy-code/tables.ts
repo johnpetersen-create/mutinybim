@@ -82,7 +82,7 @@ export function requirementsTable(units: readonly CheckedUnit[], code: CheckedCo
       section: `${c.section}${changes.mark(...units.map((u) => u.checks[k]))}`,
       ...Object.fromEntries(units.map((u, i) => [`u${i}`, energyCodeStatusText(u.checks[k] ?? c)])),
     })),
-    footerNotes: [ENERGY_CODE_REVIEW_NOTE, '"Provided" is what the product data states. "Unknown" and "not confirmed" are open items, not approvals.', ...changes.notes, ...code.notes],
+    footerNotes: [ENERGY_CODE_REVIEW_NOTE, '"Provided" is what the unit\'s data and its sequence of operation state. "Unknown" and "not confirmed" are open items, not approvals.', ...changes.notes, ...code.notes],
   };
 }
 

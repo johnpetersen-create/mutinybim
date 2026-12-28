@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { z } from "zod";
-import type { Usable } from "@permitzip/bim-kernel";
+import { STILL_MOVER, type Usable } from "@permitzip/bim-kernel";
 import { activePackSet, PackSetError } from "@permitzip/bim-kernel/packs";
 import { WalkDoor } from "./walk-door";
 import { fitsOpening, type DoorOpening } from "./walk-fittings";
@@ -39,7 +39,7 @@ export const OWN_JOINTS = "part";
 
 interface BuiltinMover extends WalkMover {
   /** What a target that says only what draws it is used as: a leaf opens and shuts, a readout goes up and down. */
-  readonly plain: Usable;
+  readonly plain?: Usable;
 }
 
 const DOOR: BuiltinMover = {
@@ -98,7 +98,10 @@ const THERMOSTAT: BuiltinMover = {
   readout: (scene) => new WalkThermostat(scene),
 };
 
-const BUILTIN: ReadonlyMap<string, BuiltinMover> = new Map([DOOR, THERMOSTAT].map((m) => [m.id, m]));
+/** A plain switch or breaker: nothing in its drawing says how it moves, so it stays as it is while people throw it. */
+const STILL: BuiltinMover = { id: STILL_MOVER, label: "Stays as it is drawn" };
+
+const BUILTIN: ReadonlyMap<string, BuiltinMover> = new Map([DOOR, THERMOSTAT, STILL].map((m) => [m.id, m]));
 
 export function plainUse(moverId: string): Usable | undefined {
   return BUILTIN.get(moverId)?.plain;

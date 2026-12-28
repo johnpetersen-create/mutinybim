@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement } from "../types";
 import type { LinkedSurfaceElement, LinkedSurfaceSource } from "./surfaces-at";
+import { storedFields } from "../stored-record";
 
 export type LinkedOpeningKind = "door" | "window" | "opening";
 
@@ -18,9 +19,41 @@ const linkedKinds = new Map([
   ["IFCSTAIR", "stair"], ["IFCFURNITURE", "furniture"],
 ]);
 
-/** Shared occurrence kind for fragment readers and class-only linked indexes. */
+/** Shared occurrence kind for class-only linked indexes. A reader that knows more than the class asks `ifcOccurrenceKind`. */
 export function linkedIfcKind(ifcClass: string): string {
   return linkedKinds.get(ifcClass.toUpperCase()) ?? "other";
+}
+
+// Occurrence classes again, IFC2X3 names and IFC4's own. A class not listed here is not a service.
+const linkedServices = new Map<string, LinkedServiceKind>([
+  ...["IFCPIPESEGMENT", "IFCDUCTSEGMENT", "IFCCABLESEGMENT", "IFCCABLECARRIERSEGMENT", "IFCFLOWSEGMENT"].map((c) => [c, "run"] as const),
+  ...["IFCPIPEFITTING", "IFCDUCTFITTING", "IFCCABLEFITTING", "IFCCABLECARRIERFITTING", "IFCFLOWFITTING", "IFCJUNCTIONBOX"].map((c) => [c, "fitting"] as const),
+  ...["IFCVALVE", "IFCDAMPER", "IFCAIRTERMINAL", "IFCAIRTERMINALBOX", "IFCSANITARYTERMINAL", "IFCWASTETERMINAL", "IFCFIRESUPPRESSIONTERMINAL", "IFCOUTLET", "IFCSWITCHINGDEVICE", "IFCLIGHTFIXTURE", "IFCFAN", "IFCPUMP",
+    "IFCDUCTSILENCER", "IFCTANK", "IFCUNITARYEQUIPMENT", "IFCELECTRICDISTRIBUTIONBOARD", "IFCFLOWTERMINAL", "IFCFLOWCONTROLLER", "IFCFLOWMOVINGDEVICE", "IFCFLOWSTORAGEDEVICE", "IFCFLOWTREATMENTDEVICE", "IFCENERGYCONVERSIONDEVICE"].map((c) => [c, "device"] as const),
+]);
+export type LinkedServiceKind = "run" | "fitting" | "device";
+/** A linked service’s role from its IFC occurrence class. Type objects have no physical role. */
+export function linkedServiceKind(ifcClass: string): LinkedServiceKind | null {
+  return linkedServices.get(ifcClass.toUpperCase()) ?? null;
+}
+
+/** What a file says an occurrence is. */
+export interface IfcOccurrence {
+  readonly ifcClass: string;
+  /** Its PredefinedType, else its type's. */
+  readonly predefinedType?: string | null;
+  /** The class of the element it is a part of (IfcRelAggregates). */
+  readonly partOf?: string | null;
+}
+
+/**
+ * The kind of an IFC occurrence from everything the file says of it, not its
+ * class alone: IFC writes a roof as an IfcRoof with no body, made of IfcSlab
+ * parts, so a slab typed ROOF or a slab that is part of an IfcRoof is a roof.
+ */
+export function ifcOccurrenceKind({ ifcClass, predefinedType, partOf }: IfcOccurrence): string {
+  const kind = linkedIfcKind(ifcClass);
+  return kind === "slab" && (predefinedType?.toUpperCase() === "ROOF" || partOf?.toUpperCase() === "IFCROOF") ? "roof" : kind;
 }
 
 export function isLinkedWall(el: LinkedSurfaceElement, inferred = linkedIfcKind(el.ifcClass)): boolean {
@@ -43,6 +76,8 @@ export function isLinkedSpace(el: LinkedSurfaceElement, inferred = linkedIfcKind
 /** A linked reference visible to the caller, counted once even when also named by a level or view. */
 export interface LinkedModelSummary {
   readonly id: string;
+  /** The placement in this project when it differs from the shared source model id. */
+  readonly linkedPlacementId?: string;
   readonly name: string;
   readonly format: "ifc" | "linked";
   readonly source: "host" | "model_reference";
@@ -81,7 +116,7 @@ export function summarizeLinkedModels(
     } else if (el.kind === "view" && el.props?.references) {
       for (const id of Object.keys(el.props.references)) remember(id);
     } else if ((el.kind as string) === "reference_model" || (el.kind as string) === "linked_model") {
-      const rec = el as unknown as Record<string, unknown>;
+      const rec = storedFields(el);
       const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : el.id;
       const fmt = typeof rec.format === "string" && rec.format.toLowerCase() === "ifc" ? "ifc" : "linked";
       const rev = typeof rec.revision === "string" ? rec.revision : typeof rec.revision === "number" ? String(rec.revision) : undefined;
@@ -101,6 +136,7 @@ export function summarizeLinkedModels(
   const seen = new Set<string>();
   for (const s of sources) {
     seen.add(s.modelId);
+    if (s.linkId) seen.add(s.linkId);
     let wallCount = 0;
     let openingCount = 0;
     let spaceCount = 0;
@@ -116,9 +152,10 @@ export function summarizeLinkedModels(
       else if (isLinkedSpace(el, inferred)) spaceCount++;
       else if (kind === "level" || kind === "storey" || cls === "IFCBUILDINGSTOREY") storeyCount++;
     }
-    const levelCount = Math.max(storeyCount, levelsByRef.get(s.modelId)?.size ?? 0);
+    const levelCount = Math.max(storeyCount, levelsByRef.get(s.linkId || s.modelId)?.size ?? levelsByRef.get(s.modelId)?.size ?? 0);
     out.push({
       id: s.modelId,
+      ...(s.linkId && s.linkId !== s.modelId ? { linkedPlacementId: s.linkId } : {}),
       name: s.label || s.modelId,
       format: hasIfcClass || s.elements.length === 0 ? "ifc" : "linked",
       source: "host",

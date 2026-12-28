@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
+import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
 import type { ModelSession } from '../model-session'
+import type { WalkLine } from '../walk/walk-line'
+import type { Shown } from './proposed'
 import type { MeetRoom, Relay } from './room'
+
+const NO_CHANGES: readonly AskChange[] = []
+
+export interface AskFrom {
+  readonly place: AskPlace | undefined
+  readonly example: string
+}
 
 type Target = { readonly kind: 'come' | 'follow'; readonly id: string }
 
 export interface MeetInput {
   /** The open model's connection, kept through a dropped line and a change of branch. */
-  readonly session: Pick<ModelSession, 'watchMeeting' | 'meet' | 'servesMeetings' | 'shareWalk' | 'followWalker' | 'comeToWalker' | 'hearWalker'> | null
+  readonly session: Pick<WalkLine, 'watchMeeting' | 'meet' | 'servesMeetings' | 'shareWalk' | 'followWalker' | 'comeToWalker' | 'hearWalker'> | null
+  /** Asks this person's own assistant for a change. Absent for a guest, who has none here. */
+  readonly asker?: Pick<ModelSession, 'mayAsk' | 'askPlace' | 'askExample' | 'showProposed'> | null
   /** Each branch has its own meeting. */
   readonly branch: string | null
   /** The line is up, to the branch shown. */
@@ -18,18 +30,28 @@ export interface MeetInput {
   /** Put this person into Walk in the open model, on this spot of the room so nobody lands in anybody. */
   readonly goWalk: (place: number) => void
   readonly relay?: (signal: AbortSignal) => Promise<Relay>
+  /** The relay answers only people who are already in the meeting. */
+  readonly relayInside?: boolean
+  /** A guest: joins a meeting that is on, and never starts one. */
+  readonly joinOnly?: boolean
   readonly voiceWorker?: () => Worker
   /** The address asked to join on open. */
   readonly joinOnOpen: boolean
   readonly onJoined: () => void
+  /** Somebody has a change to approve, so its line has to be on screen. */
+  readonly onChange: () => void
 }
 
 export interface Meet {
   /** Meetings work here: connected, to a server that has them. */
   readonly available: boolean
+  /** Someone who can only join has nothing to start. */
+  readonly canStart: boolean
   /** How many are in the meeting on this model now (0: none is on). */
   readonly people: number
   readonly joining: boolean
+  /** Why this person didn't get in, until they try again. */
+  readonly turnedAway: string | null
   /** Set once this person is in. */
   readonly room: MeetRoom | null
   readonly walking: boolean
@@ -38,6 +60,10 @@ export interface Meet {
   readonly join: () => void
   readonly follow: (id: string) => void
   readonly stopFollowing: () => void
+  /** Where this person stands and looks, to go with what they ask their assistant, and something they could ask for there. Null when they can't ask here. */
+  readonly askFrom: (() => AskFrom) | null
+  /** How much of each change people have to approve can be seen in the building. */
+  readonly shown: Readonly<Record<string, Shown>>
 }
 
 /** This person's slot in the meeting, in the order people joined. */
@@ -50,10 +76,11 @@ function placeOf(room: MeetRoom | null): number {
  * The project's meeting, as the editor sees it. This part loads with the editor, so it only knows how many
  * are in. Voice and chat (`room.ts`, `MeetPanel`) load the first time someone joins.
  */
-export function useMeet({ session, branch, online, denied, walking, goWalk, relay, voiceWorker, joinOnOpen, onJoined }: MeetInput): Meet {
+export function useMeet({ session, asker, branch, online, denied, walking, goWalk, relay, relayInside, joinOnly = false, voiceWorker, joinOnOpen, onJoined, onChange }: MeetInput): Meet {
   const [people, setPeople] = useState(0)
   const [room, setRoom] = useState<MeetRoom | null>(null)
   const [joining, setJoining] = useState(false)
+  const [turnedAway, setTurnedAway] = useState<string | null>(null)
   const [following, setFollowing] = useState<string | null>(null)
   const roomRef = useRef<MeetRoom | null>(null)
   const target = useRef<Target | null>(null)
@@ -61,8 +88,9 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
   const sharing = useRef(false)
   /** The join that is loading. A newer one, or leaving the model, replaces it. */
   const loading = useRef<symbol | null>(null)
-  const latest = useRef({ session, goWalk, relay, voiceWorker, walking, people })
-  useEffect(() => { latest.current = { session, goWalk, relay, voiceWorker, walking, people } })
+  const wasIn = useRef(false)
+  const latest = useRef({ session, goWalk, relay, relayInside, voiceWorker, walking, people })
+  useEffect(() => { latest.current = { session, goWalk, relay, relayInside, voiceWorker, walking, people } })
 
   const you = useSyncExternalStore(
     useCallback((listen) => room?.subscribe(listen) ?? (() => undefined), [room]),
@@ -111,6 +139,7 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
     const mine = Symbol('join')
     loading.current = mine
     setJoining(true)
+    setTurnedAway(null)
     // Straight into the model. Everything else catches up while they walk.
     if (!latest.current.walking) latest.current.goWalk(latest.current.people)
     const stillWanted = () => loading.current === mine && latest.current.session === at
@@ -119,11 +148,14 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
       const next = new Room({
         send: (act) => at.meet(act),
         ...(latest.current.relay ? { relay: latest.current.relay } : {}),
+        ...(latest.current.relayInside ? { relayInside: true } : {}),
         ...(latest.current.voiceWorker ? { voiceWorker: latest.current.voiceWorker } : {}),
         hear: (id) => at.hearWalker(id),
         gather: (id) => goTo({ kind: 'come', id }),
         over: (message) => {
           if (roomRef.current !== next) return
+          if (!wasIn.current) setTurnedAway(message)
+          wasIn.current = false
           stopFollowing()
           target.current = null
           roomRef.current = null
@@ -174,6 +206,7 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
 
   useEffect(() => {
     if (!you) return
+    wasIn.current = true
     setJoining(false)
     const state = roomRef.current?.snapshot()
     // Start next to whoever is hosting, not alone somewhere else in the building.
@@ -194,14 +227,37 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
   const available = online && (session?.servesMeetings() ?? false)
   const autoJoined = useRef(false)
   useEffect(() => {
-    if (!joinOnOpen || !available || autoJoined.current) return
+    if (!joinOnOpen || !available || autoJoined.current || (joinOnly && people === 0)) return
     autoJoined.current = true
     onJoined()
     join()
-  }, [joinOnOpen, available, join, onJoined])
+  }, [joinOnOpen, joinOnly, people, available, join, onJoined])
 
   const follow = useCallback((id: string) => goTo({ kind: 'follow', id }), [goTo])
   const inside = you ? room : null
-  return useMemo(() => ({ available, people, joining, room: inside, walking, following, join, follow, stopFollowing }),
-    [available, people, joining, inside, walking, following, join, follow, stopFollowing])
+  const mayAsk = available && (asker?.mayAsk() ?? false)
+  const askFrom = useMemo(() => (mayAsk && asker ? () => {
+    const place = asker.askPlace()
+    return { place, example: asker.askExample(place) }
+  } : null), [mayAsk, asker])
+  const changes = useSyncExternalStore(
+    useCallback((listen) => room?.subscribe(listen) ?? (() => undefined), [room]),
+    () => room?.snapshot()?.changes ?? NO_CHANGES,
+    () => NO_CHANGES,
+  )
+  const [shown, setShown] = useState<Meet['shown']>({})
+  useEffect(() => {
+    if (!asker || changes.length === 0) return
+    let over = false
+    asker.showProposed(changes).then((next) => { if (!over) setShown(next) }, (err: unknown) => console.error('[meeting] a change could not be drawn', err))
+    return () => {
+      over = true
+      void asker.showProposed([])
+    }
+  }, [asker, changes])
+  const ready = changes.map((change) => change.id).join()
+  useEffect(() => { if (ready) onChange() }, [ready, onChange])
+
+  return useMemo(() => ({ available, canStart: !joinOnly, people, joining, turnedAway, room: inside, walking, following, join, follow, stopFollowing, askFrom, shown }),
+    [available, joinOnly, people, joining, turnedAway, inside, walking, following, join, follow, stopFollowing, askFrom, shown])
 }

@@ -344,6 +344,42 @@ export interface UnitCoolingInput {
   readonly dependsOn?: Set<ElementId>;
 }
 
+/**
+ * Each zone's Vpz at the room-sum scenario, and each room's. Missing or overlapping zones
+ * invalidate that scenario. A fallback to terminal or unit flow would mix
+ * different operating points in the same intake calculation.
+ */
+export function zoneAirflowsFromRooms(
+  elements: Elements,
+  zones: readonly Zone[],
+  supplyCfm: (room: ElementId) => number | null | undefined,
+  expectedRooms?: number,
+): Record<string, number> | null {
+  const out: Record<string, number> = {};
+  const counted = new Set<ElementId>();
+  const leaves = leafSpaceIndex(elements);
+  for (const z of zones) {
+    let zoneCfm = 0;
+    for (const space of spacesOfZone(elements, z.id)) {
+      let roomCfm = 0;
+      for (const id of leaves(space.id)) {
+        const cfm = supplyCfm(id);
+        if (counted.has(id) || cfm == null || !Number.isFinite(cfm) || cfm <= 0) return null;
+        counted.add(id);
+        roomCfm += cfm;
+      }
+      if (roomCfm <= 0) return null;
+      // Rooms of different uses can themselves be ventilation zones.
+      out[space.id] = roomCfm;
+      zoneCfm += roomCfm;
+    }
+    if (zoneCfm <= 0) return null;
+    out[z.id] = zoneCfm;
+  }
+  if (expectedRooms !== undefined && counted.size !== expectedRooms) return null;
+  return counted.size > 0 ? out : null;
+}
+
 /** The ASHRAE 62.1 system check for a unit, or null when it serves no zone. */
 export function unitVentilation(elements: Elements, served: ServedUnit, zoneAirflowsCfm: Readonly<Record<string, number>>): MultiZoneVentilationResult | null {
   if (served.zones.length === 0) return null;

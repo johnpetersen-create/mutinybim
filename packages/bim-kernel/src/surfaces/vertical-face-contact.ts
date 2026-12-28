@@ -168,16 +168,20 @@ function interiorGap(head: Polygon, covered: readonly Polygon[]): Vec2 | undefin
   const rings = [head, ...covered];
   const ys = [...new Set(rings.flatMap(ring => ring.map(p => p.y)))].sort((a, b) => a - b);
   for (let i = 1; i < ys.length; i++) {
-    const y = (ys[i - 1]! + ys[i]!) / 2;
+    const below = ys[i - 1], above = ys[i];
+    if (below === undefined || above === undefined) continue;
+    const y = (below + above) / 2;
     const xs: number[] = [];
     for (const ring of rings) for (let j = 0; j < ring.length; j++) {
-      const a = ring[j]!, b = ring[(j + 1) % ring.length]!;
+      const a = ring[j], b = ring[(j + 1) % ring.length];
+      if (a === undefined || b === undefined) throw new Error("A wall face outline is missing a corner.");
       if ((a.y > y) !== (b.y > y)) xs.push(a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y)));
     }
     xs.sort((a, b) => a - b);
     for (let j = 1; j < xs.length; j += 2) {
-      if (xs[j]! - xs[j - 1]! <= COORD_EPS) continue;
-      const p = { x: (xs[j - 1]! + xs[j]!) / 2, y };
+      const left = xs[j - 1], right = xs[j];
+      if (left === undefined || right === undefined || right - left <= COORD_EPS) continue;
+      const p = { x: (left + right) / 2, y };
       if (!covered.some(ring => pointInPolygon(p, ring, COORD_EPS))) return p;
     }
   }

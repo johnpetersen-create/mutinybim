@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { toJson } from "./pg-json";
+import { settingsJson, toJson } from "./pg-json";
 import {
   applyChangeset,
   branchAcceptsEdits,
@@ -13,6 +13,7 @@ import {
   asRevision,
   readBranchState,
   readModelSettings,
+  writeModelSettings,
   validationStateOf,
   buildPointReads,
   managedRecordsChanged,
@@ -305,6 +306,9 @@ export class PostgresCommitStore implements PipelinedCommitStore {
   private branchBaseRevision: number | null;
   /** Monotonic counter bumped on every branch rebase so an older in-flight head load never clobbers the rebased cache. */
   private rebaseEpoch = 0;
+  // A process reopening this copy deliberately issues a new generation. Old pending exact-copy
+  // commands must re-preview even if the numerical revision survived the handoff.
+  private copyGeneration = globalThis.crypto.randomUUID();
 
   constructor(
     private readonly sql: Sql,
@@ -411,9 +415,19 @@ export class PostgresCommitStore implements PipelinedCommitStore {
     return (await this.headSnapshot()).model;
   }
 
-  async headSnapshot(): Promise<CachedHead> {
+  // Capture identity before yielding the chosen head to another save or rebase.
+  private snapshotOf(head: CachedHead): CachedHead & { readonly copyGeneration?: string } {
+    const copyGeneration = this.copyGenerationFor(head.model);
+    return { ...head, ...(copyGeneration ? { copyGeneration } : {}) };
+  }
+
+  copyGenerationFor(head: ModelState): string | undefined {
+    return head === this.cache?.model ? this.copyGeneration : undefined;
+  }
+
+  async headSnapshot(): Promise<CachedHead & { readonly copyGeneration?: string }> {
     // Decided edits not yet written are ahead of the database on purpose; the next write checks it hasn't moved.
-    if (this.cache && this.unflushed.length > 0) return this.cache;
+    if (this.cache && this.unflushed.length > 0) return this.snapshotOf(this.cache);
     const cached = this.cache;
     if (cached) {
       const [row] = await this.sql<{ revision: string; epoch: string }[]>`
@@ -421,8 +435,8 @@ export class PostgresCommitStore implements PipelinedCommitStore {
       // This authority decided an edit while the row was being read: the head moved here, not outside, and the
       // edit's write is queued. Reloading now would drop it and fail the next group write.
       const now = this.cache;
-      if (now && (now !== cached || this.unflushed.length > 0)) return now;
-      if (now && row && row.epoch === cached.epoch && Number(row.revision) === cached.model.revision) return cached;
+      if (now && (now !== cached || this.unflushed.length > 0)) return this.snapshotOf(now);
+      if (now && row && row.epoch === cached.epoch && Number(row.revision) === cached.model.revision) return this.snapshotOf(cached);
       if (now) {
         console.error("[bim-authority] head moved outside this authority; reloading", {
           modelId: this.opts.modelId,
@@ -450,13 +464,13 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         }));
     const head = await loading;
     // A branch rebase replaced the head while this read was in flight: keep the rebased cache.
-    if (this.rebaseEpoch !== startedRebaseEpoch && this.cache) return this.cache;
+    if (this.rebaseEpoch !== startedRebaseEpoch && this.cache) return this.snapshotOf(this.cache);
     // Edits decided on the old cache while it loaded are still queued: adopting would drop them. The lease
     // fence refuses their write if the head really moved, and the model is handed off as for any stale write.
-    if (this.unflushed.length > 0 && this.cache) return this.cache;
+    if (this.unflushed.length > 0 && this.cache) return this.snapshotOf(this.cache);
     this.adopt(head);
     this.scheduleValidationState();
-    return head;
+    return this.snapshotOf(head);
   }
 
   async changesSince(revision: number): Promise<readonly Changeset[]> {
@@ -643,7 +657,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         where exists (select 1 from guard)
         returning 1
       ), advance as (
-        update bim.models set revision = ${last}${nextSettings ? this.sql`, settings = ${this.sql.json(toJson(nextSettings))}` : this.sql``}
+        update bim.models set revision = ${last}${nextSettings ? this.sql`, settings = ${this.sql.json(settingsJson(nextSettings))}` : this.sql``}
         where id = ${id} and revision = ${expected} and exists (select 1 from guard)
         returning 1
       ), answer as (
@@ -782,7 +796,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         where exists (select 1 from guard)
         returning 1
       ), advance as (
-        update bim.models set revision = ${cs.revision}${cs.settings ? this.sql`, settings = ${this.sql.json(toJson(cs.settings))}` : this.sql``}
+        update bim.models set revision = ${cs.revision}${cs.settings ? this.sql`, settings = ${this.sql.json(settingsJson(cs.settings))}` : this.sql``}
         where id = ${id} and revision = ${expected} and exists (select 1 from guard)
         returning 1
       ), answer as (
@@ -881,6 +895,20 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         throw new BranchRefusal(branchClosedMessage(state));
       }
 
+      // A revision number can be reused by this replacement. Retire only
+      // the replaced branch's saved-version pointers and their history pins.
+      await tx`
+        with replaced as (
+          delete from bim.saved_versions
+          where model_id = ${id} and (revision > ${this.branchBaseRevision ?? -1}
+            or not exists (
+              select 1 from bim.models m join bim.models parent on parent.id = m.base_model_id
+              where m.id = ${id} and parent.id = ${parentModelId} and parent.base_model_id is null
+            ))
+          returning version_id
+        )
+        delete from bim.history_pins where model_id = ${id}
+          and pinned_by in (select 'version:' || version_id::text from replaced)`;
       await tx`delete from bim.changesets where model_id = ${id}`;
       await tx`delete from bim.command_outcomes where model_id = ${id}`;
       await tx`delete from bim.elements where model_id = ${id}`;
@@ -917,7 +945,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
 
       await tx`
         update bim.models
-        set base_revision = ${newBaseRevision}, revision = ${model.revision}, settings = ${tx.json(toJson(model.settings))}
+        set base_revision = ${newBaseRevision}, revision = ${model.revision}, settings = ${tx.json(settingsJson(model.settings))}
         where id = ${id}`;
 
       await tx`
@@ -931,6 +959,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
     });
 
     this.rebaseEpoch += 1;
+    this.copyGeneration = globalThis.crypto.randomUUID();
     this.branchBaseRevision = newBaseRevision;
     this.adopt({ model, epoch });
     this.answered.clear();
@@ -948,6 +977,10 @@ export class PostgresCommitStore implements PipelinedCommitStore {
 
   /** Only ever called with nothing decided and unwritten (a load, or the serial path after a drain). */
   private adopt(head: CachedHead): void {
+    // React only to replacement/recreation (or a conservatively uncertain reload), not ordinary commits.
+    if (!this.cache || this.cache.epoch !== head.epoch || this.cache.model.revision > head.model.revision) {
+      this.copyGeneration = globalThis.crypto.randomUUID();
+    }
     this.cache = head;
     this.recent = [];
     this.unflushed = [];
@@ -1128,7 +1161,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
           where exists (select 1 from fence)
           returning 1
         ), advance as (
-          update bim.models set revision = ${cs.revision}${cs.settings ? tx`, settings = ${tx.json(toJson(cs.settings))}` : tx``} where id = ${id} and exists (select 1 from fence) returning 1
+          update bim.models set revision = ${cs.revision}${cs.settings ? tx`, settings = ${tx.json(settingsJson(cs.settings))}` : tx``} where id = ${id} and exists (select 1 from fence) returning 1
         ), answer as (
           insert into bim.command_outcomes (model_id, idempotency_key, actor_id, outcome)
           select ${id}, ${idempotencyKey}, ${cs.actor.id}, ${tx.json(toJson(outcome))}
@@ -1178,7 +1211,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
       }
       return;
     }
-    const body = { revision, elements, connections: cache.model.connections, settings: cache.model.settings };
+    const body = { revision, elements, connections: cache.model.connections, settings: writeModelSettings(cache.model.settings) };
     this.checkpointing = this.writeCheckpoint(term, revision, elements.length, body)
       .catch((err: unknown) => {
         console.error("[bim-authority] checkpoint failed; will try again at the next interval", { modelId: this.opts.modelId, revision, err });

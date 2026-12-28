@@ -72,7 +72,7 @@ export class VentilationEngine implements VentilationReader {
     this.uses = opts.uses;
     this.governing = opts.governing ?? resolveGoverningStandard();
     this.overrides = opts.overrides ?? {};
-    this.kept = shared?.kept ?? new Map();
+    this.kept = shared?.kept ?? new Map<ElementId, { readonly key: string; readonly value: SpaceCore }>();
     this.counter = shared?.counter ?? { evaluations: 0 };
   }
 
@@ -201,7 +201,8 @@ export class VentilationEngine implements VentilationReader {
         outdoorAir: flow(system.unitOutdoorAirCfm),
         ...(check?.heating ? { outdoorAirWarm: qty("flow_air", check.heating.outdoorCfm, "cfm") } : {}),
         zoneCount,
-        comparison: system.unitComparison,
+        // The zone table shows an unsettled comparison as "not compared", with the reason in systemNote.
+        comparison: system.unitComparison === "insufficient_data" ? "unknown" : system.unitComparison,
         required: flow(check?.coolVotCfm),
         ...(check?.warmVotCfm !== undefined && check.warmVotCfm !== check.coolVotCfm ? { requiredWarm: flow(check.warmVotCfm) } : {}),
         ...(check?.atLeast ? { requiredAtLeast: true as const } : {}),

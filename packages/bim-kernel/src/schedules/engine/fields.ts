@@ -29,6 +29,8 @@ export type Elements = ModelState["elements"];
 
 export interface FieldType {
   readonly valueType: ValueType;
+  /** Element references display as text but compare as exact, case-sensitive IDs. */
+  readonly elementReference?: boolean;
   readonly kind?: Kind;
   /** The unit the model stores (and the default display unit). */
   readonly unit?: UnitCode;
@@ -62,6 +64,10 @@ export interface PathReader {
   readonly aggregation?: FieldDef["aggregation"];
   /** The record an element's value belongs to (`FieldDef.sharedBy`): totals fold it once per key. Own fields only. */
   sharedBy?(el: BimElement, elements: Elements): string | null;
+  /** What the element sorts by, when that isn't its value (`FieldDef.sortBy`). Own fields only. */
+  sortBy?(el: BimElement, elements: Elements): number | null;
+  /** How a group on this field is headed (`FieldDef.groupHeading`). Own fields only. */
+  readonly groupHeading?: FieldDef["groupHeading"];
   read(el: BimElement, elements: Elements, reads: string[]): CellValue;
   /** The final field read straight off an element already reached through the steps. */
   readAt(el: BimElement, elements: Elements, reads: string[]): CellValue;
@@ -80,6 +86,7 @@ function registryType(field: FieldDef): FieldType {
   const valueType: ValueType = field.valueType === "quantity" ? "quantity" : field.valueType === "boolean" ? "boolean" : field.valueType === "choice" ? "choice" : "text";
   return {
     valueType,
+    ...(field.valueType === "element" ? { elementReference: true } : {}),
     ...(field.kind === undefined ? {} : { kind: field.kind as Kind }),
     ...(field.unit === undefined ? {} : { unit: field.unit as UnitCode }),
     ...(field.choices === undefined ? {} : { choices: field.choices }),
@@ -133,7 +140,10 @@ function registryReader(registry: Registry, classId: string, path: string, conte
   const field = d.field;
   const read = field.read;
   if (!read) return null;
-  const readContext = (elements: Elements): FieldReadContext => ({ elements, ...context });
+  const readContext = (elements: Elements, reads?: string[]): FieldReadContext =>
+    reads && field.deps?.trackedKinds?.length
+      ? { elements, ...context, trackRead: (id) => { reads.push(id); } }
+      : { elements, ...context };
   const type: FieldType = d.steps.length === 0 ? registryType(field) : { ...withoutTarget(registryType(field)), writer: null, lockedReason: `Read through ${d.steps.map((s) => s.label.toLowerCase()).join(" › ")}`, sourceRef: path };
   return {
     type,
@@ -141,6 +151,8 @@ function registryReader(registry: Registry, classId: string, path: string, conte
     ...(field.deps ? { deps: field.deps } : {}),
     ...(field.aggregation ? { aggregation: field.aggregation } : {}),
     ...(field.sharedBy && d.steps.length === 0 ? { sharedBy: (el: BimElement, elements: Elements) => field.sharedBy?.(el, readContext(elements)) ?? null } : {}),
+    ...(field.sortBy && d.steps.length === 0 ? { sortBy: (el: BimElement, elements: Elements) => field.sortBy?.(el, readContext(elements)) ?? null } : {}),
+    ...(field.groupHeading && d.steps.length === 0 ? { groupHeading: field.groupHeading } : {}),
     many: d.many,
     coarse: false,
     read(el, elements, reads) {
@@ -150,13 +162,13 @@ function registryReader(registry: Registry, classId: string, path: string, conte
       let at: BimElement[] = [el];
       for (const step of d.steps) at = resolveStep(step, at, elements, reads, context);
       const first = at[0];
-      return first === undefined ? null : registryCell(read(first, readContext(elements)), type);
+      return first === undefined ? null : registryCell(read(first, readContext(elements, reads)), type);
     },
     readAt(el, elements, reads) {
       reads.push(el.id);
       const t = typeIdOf(el);
       if (t) reads.push(t);
-      return registryCell(read(el, readContext(elements)), type);
+      return registryCell(read(el, readContext(elements, reads)), type);
     },
   };
 }
@@ -418,7 +430,7 @@ function storedLabel(key: string): string {
  * field to say so (`opening.cut_above_mm`). A test on the Showcase fails when
  * one is missing: declare the value as a field, or add its namespace here.
  */
-const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "space", "structural"];
+const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "site_safety", "space", "structural"];
 
 const namespaceOf = (id: string): string | null => /^([^.:]+)[.:]/.exec(id)?.[1] ?? null;
 

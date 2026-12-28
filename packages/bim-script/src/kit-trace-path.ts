@@ -39,8 +39,8 @@ export function tracePath(ctx: ScriptContext, model: ModelState, ids: readonly s
     if (first && (s.systemId !== first.systemId || s.levelId !== first.levelId)) return broken("Use one system and level per path.");
     segments.push(s);
   }
-  const first = segments[0]!;
-  const second = segments[1];
+  const [first, second] = segments;
+  if (!first) return broken("Choose 1 to 128 segments in path order.");
   const firstLink = first.links.start?.elementId;
   // Both terminal ports can belong to one part. Only a shared fitting determines traversal.
   const joinsAtStart = second && firstLink && ctx.model.find(firstLink)?.kind === "run_fitting" &&
@@ -90,7 +90,8 @@ export function tracePath(ctx: ScriptContext, model: ModelState, ids: readonly s
     }
     const pointsMm = tube.rings.map(r => ({ ...r.center }));
     if (incoming !== fitting.ports[0]) pointsMm.reverse();
-    if (!samePoint(line[exit], pointsMm[0]!, 0.01)) return broken(`Gap into ${fitting.id}.`);
+    const bendStart = pointsMm[0];
+    if (!bendStart || !samePoint(line[exit], bendStart, 0.01)) return broken(`Gap into ${fitting.id}.`);
     pieces.push({ id: fitting.id, pointsMm, lengthMm: body.radiusMm * frame.turnDeg * Math.PI / 180, radiusMm: body.radiusMm, turnDeg: frame.turnDeg });
     entry = port;
   }

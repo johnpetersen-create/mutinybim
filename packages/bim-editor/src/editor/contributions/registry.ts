@@ -1,7 +1,7 @@
 import { isFirstPartyPackId } from '@permitzip/bim-kernel/packs'
 import { isStaleChunkError } from './chunk-error'
 import { FIRST_PARTY_CONTRIBUTIONS } from './first-party'
-import type { AddonAvailability, AddonContributions, AddonId, ComponentContribution, ComponentSlot, RibbonContribution } from './types'
+import type { AnyComponentContribution, AddonAvailability, AddonContributions, AddonId, ComponentContribution, ComponentSlot, RibbonContribution } from './types'
 
 export { isStaleChunkError }
 
@@ -12,8 +12,18 @@ export function ribbonContributions(): readonly RibbonContribution[] {
   return registered.flatMap((a) => a.ribbon)
 }
 
+// Tab assignments change only when a contribution joins or leaves.
+// Completing a lazy import also notifies subscribers, but keeps these rows.
+let tabDisciplines: { source: readonly AddonContributions[]; values: ReadonlyMap<string, string> } | undefined
+export function addonTabDisciplines(): ReadonlyMap<string, string> {
+  if (tabDisciplines?.source !== registered) {
+    tabDisciplines = { source: registered, values: new Map(addonTabsWith('discipline').map(t => [t.id, t.value] as const)) }
+  }
+  return tabDisciplines.values
+}
+
 /** The add-on tabs that carry `field` in their UI data, with its value, in registration order. */
-export function addonTabsWith(field: 'plan' | 'scheduleStart'): readonly { readonly id: string; readonly value: string }[] {
+export function addonTabsWith(field: 'plan' | 'scheduleStart' | 'discipline'): readonly { readonly id: string; readonly value: string }[] {
   const out: { readonly id: string; readonly value: string }[] = []
   for (const c of ribbonContributions()) {
     const value = c.kind === 'ribbon-command' ? undefined : c[field]
@@ -22,10 +32,13 @@ export function addonTabsWith(field: 'plan' | 'scheduleStart'): readonly { reado
   return out
 }
 
+/** A slot is one object, and `componentContribution` built `c` for it: the same slot means the same props. */
+const isInSlot = <P,>(c: AnyComponentContribution, slot: ComponentSlot<P>): c is ComponentContribution<P> => c.slot === slot
+
 /** The components contributed to one slot, typed by the slot. */
 export function componentContributions<P>(slot: ComponentSlot<P>): readonly ComponentContribution<P>[] {
   const out: ComponentContribution<P>[] = []
-  for (const a of registered) for (const c of a.components) if (c.slot === slot) out.push(c as unknown as ComponentContribution<P>)
+  for (const a of registered) for (const c of a.components) if (isInSlot(c, slot)) out.push(c)
   return out
 }
 

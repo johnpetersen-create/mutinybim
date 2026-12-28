@@ -17,7 +17,7 @@ function positions(index: number) {
   return [start, start + 2, start + 4];
 }
 
-function busway(path: Path, prefix: string, points: Route["points"]): Route {
+function busway(path: Path, prefix: string, points: Route["points"]): Route & { readonly elevationMm: number } {
   return {
     type: "route_run", idPrefix: prefix, domain: "profile", levelId: "L1",
     system: { id: path === "a" ? "show-hall-busway" : "show-hall-busway-b", kind: "electrical.busway_path",
@@ -80,7 +80,7 @@ export function rackPower(equipment: Command[]): Command[] {
     }
     const tap = (elementId: string, slot: number, rowY: number) => {
       const rack = racks.get(elementId);
-      if (!rack) throw new Error("Missing rack placement " + elementId);
+      if (rack?.mark === undefined) throw new Error("Missing rack placement or mark " + elementId);
       const tapId = "tap-" + path + "-" + elementId;
       const feeder = "fdr-" + tapId;
       const sign = rack.rotationDeg === 180 ? -1 : 1;
@@ -89,8 +89,8 @@ export function rackPower(equipment: Command[]): Command[] {
       const mark = rack.mark + "-" + path.toUpperCase();
       links.push(
         { type: "place_part", partId: tapId, typeId: RACK_TAP.id, levelId: "L1", discipline: "electrical",
-          position: { x, y: ft(rowY) }, rotationDeg: rack.rotationDeg, offsetMm: route.elevationMm! - 60 - 240,
-          mark: "T-" + mark, values: { rack: rack.mark! } },
+          position: { x, y: ft(rowY) }, rotationDeg: rack.rotationDeg, offsetMm: route.elevationMm - 60 - 240,
+          mark: "T-" + mark, values: { rack: rack.mark } },
         { type: "create_service_link", linkId: feeder, sourceId, positions: positions(slot),
           description: "Tap " + mark, members: [{ elementId: tapId, connector: "feeder" }] },
         { type: "edit_service_link", linkId: feeder, realizedBy },
@@ -114,7 +114,7 @@ export function rackPower(equipment: Command[]): Command[] {
         const box = "fiber-" + elementId;
         links.push(
           { type: "place_part", partId: box, typeId: RACK_FIBER.id, levelId: "L1", discipline: "electrical",
-            position: rack.position, offsetMm: 2900 - 50 - 120, rotationDeg: 0, mark: "FO-" + rack.mark, values: { rack: rack.mark! } },
+            position: rack.position, offsetMm: 2900 - 50 - 120, rotationDeg: 0, mark: "FO-" + rack.mark, values: { rack: rack.mark } },
           { type: "route_run", domain: "conduit", idPrefix: box, levelId: "L1", points: [],
             size: { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" },
             system: { id: box + "-system", kind: "data", name: rack.mark + " · fiber drop" },

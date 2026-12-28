@@ -63,7 +63,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
         paragraph("INTEGRATE TRADES ON A SHARED BRANCH BEFORE MAIN", true),
         paragraph(`1. Run the branch-merge-into example (step "inspect"). "${SHOWCASE_TRADE_BRANCH}" lists "${SHOWCASE_UNIFIED_BRANCH}" as its parent.`),
         paragraph(`2. Step "fork" starts another trade branch from "${SHOWCASE_UNIFIED_BRANCH}" with branches.create(ctx, { name, from }).`),
-        paragraph(`3. Step "merge" merges "${SHOWCASE_TRADE_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}". Review all changes and conflicts. The kit refuses unknown options such as onlyIds. Approval is required by default. A merge keeps element ids and lands as one revision.`),
+        paragraph(`3. Step "merge" merges "${SHOWCASE_TRADE_BRANCH}" into "${SHOWCASE_UNIFIED_BRANCH}". Review changes before approval. Step "canopy" uses includeIds to take only ${SHOWCASE_CANOPY_WALL} from the facade branch. A later full merge still checks its pinned wall.`),
         paragraph(`4. Conflicts show the element's id, kind and name and each field. A long list comes as counts with a few added and removed ids, never three copies. Send up to ${MAX_MERGE_RESOLUTIONS} resolutions together. For a merge, ours keeps the target and theirs takes the source.`),
         paragraph("5. A second merge carries only the trade branch's newer changes. Step \"rebase\" pulls the unified set's changes into the trade branch."),
         paragraph("6. A merge into Main is refused: Main only changes through branches.proposeMerge, reviewed by the engineer of record. Main is not changed by any step on this sheet."),

@@ -794,8 +794,9 @@ describe("WS-5 (#209): 7 live MCP flex bugs + configurable code rules", () => {
           ctx,
           sh,
           { x: units.mm(45), y: units.mm(45) },
-          { id: "legend-test", discipline: "plumbing", title: "PLUMBING LEGEND" },
+          { id: "legend-test", discipline: "plumbing", title: "PLUMBING LEGEND", excludeSystemIds: ["study-water"] },
         );
+        documents.updateLegend(ctx, legId, { showQuantities: true });
         const calcId = documents.placeCalcBlock(
           ctx,
           sh,
@@ -833,6 +834,7 @@ describe("WS-5 (#209): 7 live MCP flex bugs + configurable code rules", () => {
     // Confirm field_block items landed cleanly on the model with legend + useBuiltinFallback options
     const legEl = afterModel.elements["legend-test"];
     expect(legEl?.kind === "drawing_item" && legEl.block?.table?.kind).toBe("legend");
+    expect(legEl?.kind === "drawing_item" && legEl.block?.table?.kind === "legend" && legEl.block.table.excludeSystemIds).toEqual(["study-water"]);
     const calcEl = afterModel.elements["calc-test"];
     expect(calcEl?.kind === "drawing_item" && calcEl.block?.calc?.options?.useBuiltinFallback).toBe(true);
   });

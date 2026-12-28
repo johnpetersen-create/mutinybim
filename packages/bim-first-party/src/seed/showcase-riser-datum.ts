@@ -136,6 +136,7 @@ export function showcaseRiserDatumSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "Run rated-wall-elevations. The branch crosses the barrier on L1 Ceiling and clears the 7 ft wall on Level 1. Only the barrier needs a crossing review." }] },
         { runs: [{ text: "Preview wall-rating-metadata. The temporary shaft wall needs rating data. The barrier here has a rating field." }] },
         { runs: [{ text: "Datums read from their names (ceiling, roof, U.S./B.O./T.O., TOS, BOS, beam, joist, truss, bearing) or from building.setBuildingStory, which also marks a datum-named level a story. The riser-datum-taps script demonstrates both." }] },
+        { runs: [{ text: "Preview damper-placeholder. A frame citing this branch still needs a duct connection." }] },
       ],
     },
   ];

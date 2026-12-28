@@ -41,3 +41,40 @@ it("says what is wrong with a row", () => {
   expect(partBehaviorRowProblems([RADIO])).toEqual([]);
   expect(partBehaviorRowProblems([{ ...RADIO, label: " " }])).toEqual([expect.stringMatching(/no label/)]);
 });
+
+it("poses the same solids for interactions and behaviours, then sees a changed default size", () => {
+  const spans: (number | null)[] = [];
+  let sketchReads = 0;
+  const probe: PartBehaviorRow = {
+    kind: "zzfun.probe", label: "Probe", schema: z.object({}),
+    issues: (_, part) => {
+      const before = sketchReads;
+      spans.push(part.spanMm());
+      // The default was solved earlier in this validation. Asking for its bounds must not solve the sketches again.
+      expect(sketchReads).toBe(before);
+      return part.standsAt({ fold_q: 0.5 }, "middle", "Half open");
+    },
+  };
+  const packs = PackSet.create([definePack({ id: "zzfun", name: "Probe", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(PART_BEHAVIOR_POINT, [probe])])]);
+  const leaves = exampleFoldingLeaves();
+  if (!leaves.model) throw new Error("Expected folding leaves with a model");
+  const { sketches } = leaves.model;
+  const typeValues = { ...leaves.typeValues, leaf_width: 1200 };
+  const def: PartTypeDefinition = {
+    ...leaves, typeValues, model: { ...leaves.model, types: [], get sketches() { sketchReads++; return sketches; } }, positions: [],
+    interactions: [{ id: "door", name: "Door", trigger: "use", states: [
+      { name: "Flat", action: "Close", values: { fold_q: 0 } }, { name: "Folded", action: "Open", values: { fold_q: 1 } },
+    ] }],
+    behaviors: [{ kind: "zzfun.probe" }],
+  };
+  withPackSet(packs, () => {
+    expect(said(def)).toEqual([]);
+    expect(sketchReads).toBeGreaterThan(0);
+    typeValues.leaf_width = 2200;
+    expect(said(def)).toEqual([]);
+    // Explicit type rows must not replace the default size used by the behaviour.
+    expect(said({ ...def, model: leaves.model })).toEqual([]);
+  });
+  expect(spans[1]).toBeGreaterThan(spans[0] ?? Infinity);
+  expect(spans[2]).toBe(spans[1]);
+});

@@ -15,7 +15,10 @@ function triangles(def: PartTypeDefinition, emit: (xyz: ArrayLike<number>, visit
   if (def.model) {
     const mesh = partMesh(def)
     emit(mesh.positions, draw => {
-      for (let i = 0; i < mesh.indices.length; i += 3) draw(mesh.indices[i]!, mesh.indices[i + 1]!, mesh.indices[i + 2]!)
+      for (let i = 0; i < mesh.indices.length; i += 3) {
+        const a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2]
+        if (a !== undefined && b !== undefined && c !== undefined) draw(a, b, c)
+      }
     })
     return
   }
@@ -63,7 +66,8 @@ function renderPartPreview(def: PartTypeDefinition, angle: number, large: boolea
     const rgb = index === selected ? 0x509bff : swatch ? parseInt(swatch.color.slice(1), 16) : 0xa1b6bd
     const start = vertices.length / 3
     for (let i = 0; i < xyz.length; i += 3) {
-      const x = xyz[i]!, y = xyz[i + 1]!, z = xyz[i + 2]!
+      const x = xyz[i], y = xyz[i + 1], z = xyz[i + 2]
+      if (x === undefined || y === undefined || z === undefined) throw new Error('No solid geometry')
       const u = screenX(x,y)
       const v = screenY(x,y,z)
       vertices.push(u, v, 0.866 * (sin * x - cos * y) + side * 0.5 * z)
@@ -77,9 +81,11 @@ function renderPartPreview(def: PartTypeDefinition, angle: number, large: boolea
   const scale = Math.min((W - 24) / (right - left), (H - 24) / (bottom - top))
   if (!faces.length || !Number.isFinite(scale)) throw new Error('No solid geometry')
   for (let i = 0; i < vertices.length; i += 3) {
-    vertices[i] = W / 2 + (vertices[i]! - (left + right) / 2) * scale
-    vertices[i + 1] = H / 2 + (vertices[i + 1]! - (top + bottom) / 2) * scale
-    vertices[i + 2] = vertices[i + 2]! * scale
+    const u = vertices[i], v = vertices[i + 1], depth = vertices[i + 2]
+    if (u === undefined || v === undefined || depth === undefined) break
+    vertices[i] = W / 2 + (u - (left + right) / 2) * scale
+    vertices[i + 1] = H / 2 + (v - (top + bottom) / 2) * scale
+    vertices[i + 2] = depth * scale
   }
   drawTriangles(ctx,vertices,faces)
   const pins = def.typeValues.reference_type || large ? resolveConnectors(def).map(({ id, position: [x,y,z] }) => ({

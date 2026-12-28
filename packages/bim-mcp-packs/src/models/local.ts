@@ -1,4 +1,4 @@
-import type { RouteDefaultDomain, RouteDefaults } from "@permitzip/bim-editor/contracts/building-model/route-defaults";
+import type { RouteDefaultDomain, RouteDefaults } from "@permitzip/bim-editor-contracts/building-model/route-defaults";
 import { notAvailableHere, type Capability } from "../capabilities";
 import type { LinkedModelStore, LinkedModelToolsHost, ModelFirmDisciplines, PictureRowsReader, RouteDefaultsStore } from "./capabilities";
 

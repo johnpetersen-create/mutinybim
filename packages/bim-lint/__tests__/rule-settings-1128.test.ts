@@ -18,6 +18,7 @@ import {
   type Changeset,
   type Command,
   type ElementId,
+  type LintSettingsEntry,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import {
@@ -31,6 +32,7 @@ import {
   readLintConfig,
   ruleOverrideProblems,
   ruleSettingSources,
+  ruleSettingsEntryProblem,
   rulesFor,
   rulesTurnedOff,
   storedRuleOverrides,
@@ -335,6 +337,22 @@ describe("stored settings are model records (#1128)", () => {
       expect(replace(rules)).toMatchObject({ ok: false });
     }
     expect(replace({})).toMatchObject({ ok: true, changed: [RULE], entry: { rules: {} } });
+  });
+
+  it("checks every changed rule of a full catalog write, even one named like an object's own property", () => {
+    const { head } = new Model();
+    const problem = (rules: LintSettingsEntry["rules"]) => ruleSettingsEntryProblem(head, RULES, { type: "lint_settings", name: "Project", rules });
+    expect(problem({ [RULE]: { params: { maxElevationFt: 20 } } })).toBeNull();
+    expect(problem({ ["__proto__"]: { severity: "info" } })).toContain('no rule "__proto__"');
+    expect(problem({ constructor: { severity: "info" as const } })).toContain('no rule "constructor"');
+  });
+
+  it("saves its own copy of a list parameter", () => {
+    const listRule: RuleDef = { ...heightRule, params: { names: { type: "string_list", default: [], description: "Level names to skip." } } };
+    const names = ["ROOF"];
+    const plan = planRuleSettings(new Model().head, [listRule], { layer: "Project", rules: { [RULE]: { params: { names } } } });
+    names.push("Level 1");
+    expect(plan).toMatchObject({ ok: true, entry: { rules: { [RULE]: { params: { names: ["ROOF"] } } } } });
   });
 
   it("preserves future rule IDs and untouched parameters without accepting new undeclared parameters", () => {

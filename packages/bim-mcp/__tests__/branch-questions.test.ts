@@ -13,6 +13,7 @@ import { createBimToolServer, LOCAL_SCHEMAS } from "@permitzip/bim-mcp";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import type { AgentSession } from "@permitzip/bim-sync";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
+import { readOrderedVariants } from "../src/ordered-variants";
 import { readBranchQuestions } from "../src/branch-questions";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -23,6 +24,22 @@ const script = (body: string, reads = "{ branchQuestions: true }") =>
   `import { branches, defineScript, documents } from "@permitzip/bim-script";\nexport default defineScript({ kind: "layout", reads: ${reads}, parameters: {}, run(ctx) { ${body} } });`;
 const READ = script('ctx.report("read", branches.questions(ctx));');
 
+it("bounds the whole saved-choice read when a host never opens the base", async () => {
+  const opened: string[] = [];
+  const result = await readOrderedVariants({
+    withModel: async (_extra, args) => {
+      opened.push(args.model_id);
+      return new Promise<never>(() => {});
+    },
+  }, {}, "local", model_id, {
+    base: { lineageId: "main", versionId: "base", revision: 9 },
+    order: [{ id: "A", saved: { lineageId: "other", versionId: "choice", revision: 10 } }],
+    selected: ["A"],
+  }, 50);
+  expect(opened).toEqual([model_id]);
+  expect(result).toEqual({ state: "not_reviewed", reason: "unavailable" });
+});
+
 interface Fixture {
   readonly host: ReturnType<typeof createLocalHost>;
   readonly models: LocalModelServer;
@@ -30,6 +47,7 @@ interface Fixture {
   /** Every line opened, and which of them now refuse. */
   readonly opened: string[];
   readonly refuse: Set<string>;
+  readonly readable: Set<string>;
   /** What a branch's server does with a read of it: never answer, or fail. */
   readonly trouble: Map<string, "silent" | "fails">;
   /** Refuse `modelId` from its next opening after this many. */
@@ -38,7 +56,17 @@ interface Fixture {
 }
 
 async function fixture(branches: boolean): Promise<Fixture> {
-  const models = startInMemoryModelServer({ branches, seededModelsOnly: true });
+  const readable = new Set<string>();
+  const models = startInMemoryModelServer({
+    branches, seededModelsOnly: true,
+    authorize: async (hello) => {
+      const lineageId = hello.modelId?.split("~")[1] ?? "main";
+      const rights = new Map([...readable].map((id) => [id, new Set(["read"] as const)]));
+      return { ok: true, principal: { actorId: "*", canWrite: true,
+        ...(rights.size ? { lineage: { lineageId, rights, rightsOf: () => rights } } : {}),
+      } };
+    },
+  });
   await models.seed(starterModel(model_id));
   const local = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
   const opened: string[] = [];
@@ -78,7 +106,7 @@ async function fixture(branches: boolean): Promise<Fixture> {
     const text = result.content?.[0]?.text ?? "";
     return text.trimStart().startsWith("{") ? (JSON.parse(text) as Body) : { message: text };
   };
-  return { host: local, models, client, opened, refuse, refuseAfter, trouble, call };
+  return { host: local, models, client, opened, readable, refuse, refuseAfter, trouble, call };
 }
 
 const reported = (body: Body) => (body.report as { label: string; value: Body }[] | undefined)?.find((r) => r.label === "read")?.value;
@@ -112,6 +140,47 @@ describe("questions on a model's other branches", () => {
     await f.client.close();
     await f.models.close();
   });
+
+  it("checks a saved sequence through the script runner and withholds a receipt after revocation", async () => {
+    const electrical = ids.get("Electrical");
+    if (!electrical) throw new Error("Expected the electrical copy.");
+    const pin = async (id: string, lineageId: string) => f.host.withModel({}, {
+      model_id: id, project_id: "local", ...(id === model_id ? { branch: "main" } : {}),
+    }, async (session) => {
+      const saved = await session.request({ type: "version_save", name: "Tender " + lineageId });
+      if (saved.type !== "version_saved") throw new Error("Could not save the review version.");
+      return { lineageId, versionId: saved.version.versionId, revision: saved.version.revision };
+    });
+    const base = await pin(model_id, "main");
+    const saved = await pin(electrical, electrical.slice(model_id.length + 1));
+    const order = [{ id: "A", saved }, { id: "B", saved: { lineageId: "private", versionId: "unread", revision: 100 } }];
+    const source = (selected: string[], body = 'ctx.report("read", branches.orderedVariants(ctx));') =>
+      script(body, JSON.stringify({ orderedVariants: { base, order, selected } }));
+    f.opened.length = 0;
+    const skipped = await run(source(["B"]), "main");
+    expect(skipped).toMatchObject({ status: "reported", report: [{ label: "read", value: { state: "not_reviewed", reason: "selection" } }] });
+    expect(f.opened).not.toContain(electrical);
+    expect(reported(await run(source(["A"]), "main"))).toEqual({ state: "not_reviewed", reason: "unavailable" });
+    f.readable.add(base.lineageId);
+    f.readable.add(saved.lineageId);
+    try {
+      const verified = await run(source(["A"]), "main");
+      expect(verified).toMatchObject({ status: "reported", report: [{ label: "read", value: { state: "verified_prefix", purpose: "review_only" } }] });
+      expect(f.opened).not.toContain(model_id + "~private");
+      f.refuseAfter.set(electrical, 1);
+      const denied = await run(source(["A"]), "main");
+      expect(JSON.stringify(denied)).toContain("The saved choices or your access changed");
+      expect(JSON.stringify(denied)).not.toContain("verified_prefix");
+      expect(reported(await run(source(["A"]), "main"))).toEqual({ state: "not_reviewed", reason: "unavailable" });
+    } finally {
+      f.readable.clear();
+      f.refuseAfter.clear();
+    }
+    const edit = await run(source(["A"], 'branches.create(ctx, { name: "Unexpected" });'), "main");
+    expect(JSON.stringify(edit)).toContain("supports reports only");
+    expect(edit.apply_with).toBeUndefined();
+    expect((await f.models.head(electrical))?.revision).toBe(saved.revision);
+  }, 180_000);
 
   it("says what could not be opened and nothing of what it holds", async () => {
     expect(reported(await run(READ, "Mechanical"))).toMatchObject({ total: 1, waiting: 1, branchesRead: [{ name: "Main" }, { name: "Electrical" }, { name: "Plumbing" }] });

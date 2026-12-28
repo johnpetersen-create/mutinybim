@@ -14,7 +14,9 @@ here imports host app code, its permissions, Supabase, or its environment variab
   charcoal `#182126` text, slate `#626C73` secondary text, electric lime
   `#D7E620` as a fill with charcoal on it (never as text on a light surface),
   pale lime `#F2F6D4` for a pressed tool. Cream stays in the logo artwork and
-  the dark theme (`mutinyDarkTheme`).
+  the dark theme (`mutinyDarkTheme`). `paper` is a sheet shown in a list, such
+  as a model's picture: white in light, cream `#F3E9D2` in dark. The sheet
+  editor doesn't use it.
 - **`MutinyThemeProvider`**: resolves `default → host adapter → overrides` and
   writes `--mutiny-*` CSS variables on its own root element. Popovers and
   tooltips portal into that root so they keep the theme.
@@ -26,6 +28,10 @@ here imports host app code, its permissions, Supabase, or its environment variab
   variables, so standalone and embedded MutinyBIM draw with the same components
   and a host only maps variables. A host can still hand in its own shadcn
   components with `<MutinyThemeProvider components={{ Button, … }}>`.
+- **`Paper` and `PaperDrawing`**: a sheet with a drawing on it. Controls placed
+  on it take ink-on-paper colors by themselves.
+- **`Menu` and `ChoiceChip`**: a small menu and radio chips that need no React
+  in the browser, for server-rendered pages.
 - **Brand**: `MutinyWordmark` (vector slab, `currentColor`), `MutinyIcon`,
   `MutinyMark` (the small embedded mark), `MutinySplash`, `MutinyEmptyState`.
 - **Window**: `useFullscreen`, `openInNewWindow`, `WindowControls`.

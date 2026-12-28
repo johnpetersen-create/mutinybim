@@ -97,7 +97,11 @@ function normalizedRating(input: z.infer<typeof claim>) {
   const convertBound = (value: number | null) => value === null ? null : inUnit(value, input.range.unit, kind, unit);
   const values = { minimum: convertBound(input.range.minimum), typical: convertBound(input.range.typical), maximum: convertBound(input.range.maximum) };
   const defined = [values.minimum, values.typical, values.maximum].filter((v): v is number => v !== null);
-  if (!defined.length || defined.some((value, i) => value < 0 || (i > 0 && value < defined[i - 1]!))) {
+  const outOfOrder = defined.some((value, i) => {
+    const previous = defined[i - 1];
+    return value < 0 || (previous !== undefined && value < previous);
+  });
+  if (!defined.length || outOfOrder) {
     throw new Error(`Catalog claim ${input.id} needs one or more non-negative bounds in minimum, typical, maximum order.`);
   }
   const at = normalizedConditions(input.conditions);
@@ -184,6 +188,7 @@ export function reviewComponentRatings(input: PinnedComponentCatalog, request: u
     const known = ratings.filter((rating) => rating.metric === metricId);
     const exact = known.filter((rating) => hash(rating.conditions) === hash(context));
     const candidates = exact.filter((rating) => query.purpose === "design_comparison" ? rating.basis !== "nameplate" : rating.basis === "nameplate");
+    const [candidate] = candidates;
     const rangeCount = new Set(candidates.map((rating) => hash(rating.range))).size;
     const designCandidates = known.filter((rating) => rating.basis !== "nameplate");
     const coverage = designCandidates.flatMap((rating) => {
@@ -199,8 +204,8 @@ export function reviewComponentRatings(input: PinnedComponentCatalog, request: u
       : query.purpose === "design_comparison" && coverage.length > 0 && coverage.length === designCandidates.length ? "outside_tested_extent"
       : query.purpose === "design_comparison" && installationDiffers ? "installation_differs" : "conditions_differ";
     const status = !known.length ? "missing" : query.purpose === "design_comparison" && !conditionComplete(metricId, context) ? "conditions_required"
-      : !exact.length ? absentExact : !candidates.length ? "other_basis_only" : rangeCount > 1 ? "conflicting" : "comparable";
-    return { metric: metricId, status, range: status === "comparable" ? candidates[0]!.range : null,
+      : !exact.length ? absentExact : !candidate ? "other_basis_only" : rangeCount > 1 ? "conflicting" : "comparable";
+    return { metric: metricId, status, range: status === "comparable" && candidate ? candidate.range : null,
       evidence: exact.map(({ id, basis, source, range, uncertainty, extent }) => ({ id, basis, source, range, uncertainty, extent })),
       coverage: query.purpose === "design_comparison" ? coverage : [], otherConditions: known.length - exact.length };
   });

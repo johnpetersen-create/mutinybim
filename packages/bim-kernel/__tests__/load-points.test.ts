@@ -8,7 +8,7 @@
  * reads electrical records saved before trades. Golden numbers are the
  * issued 7492 sheet (fixtures/sample-market.ts).
  */
-import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement } from "../src";
+import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, landMergePart, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, plainElements, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement, withUpgradePolicy } from "../src";
 import { PipeHydraulicsEngine, pipeCarriesLine, PlumbingNetworkEngine, gasNetwork, type DrainageReport, type WaterReport } from "@permitzip/bim-pack-plumbing";
 import { STACK_TOTALS, stackLoadPointCommand, threeStoreyStack } from "./fixtures/three-storey-stack";
 import { buildGasLine, GAS_LINE_SYSTEM } from "./fixtures/gas-pe-line";
@@ -164,6 +164,67 @@ describe("Example A: Sample Market (7492) on load points", () => {
   });
 });
 
+describe("catalog quantities on directly connected parts", () => {
+  function drain(explicit: boolean) {
+    const m = new Model();
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const fd = builtinPartType("builtin:plumbing-floor-drain@1");
+    if (!fd) throw new Error("no starter floor drain");
+    const save = (designator: string, dfu: number) =>
+      m.ok({ type: "save_connection_type", entry: { designator, trade: "plumbing", description: "Drain", quantities: { dfu } } });
+    if (explicit) save("SHOP", 3);
+    m.ok({ type: "place_part", partId: "drain", typeId: fd.id, partType: fd.definition, levelId: "lvl-1",
+      position: { x: 14 * FT, y: 0 }, offsetMm: -FT, mark: "D1", ...(explicit ? { values: { connection_type: "SHOP" } } : {}) });
+    m.ok({ type: "route_run", idPrefix: "pipe", levelId: "lvl-1", domain: "pipe", size: { shape: "pipe", nominalMm: 3 * IN, material: "pvc" },
+      elevationMm: -3 * FT, system: { id: "san", kind: "sanitary" }, points: [{ x: 0, y: 0 }], from: { kind: "part", partId: "drain", connectorId: "w" } });
+    const flows = () => [m.seg("pipe-s1").flow, m.seg("pipe-s2").flow];
+    return { m, save, flows };
+  }
+
+  it("writes new quantities in the catalog revision and agrees with a reopened model", () => {
+    const { m, save, flows } = drain(true);
+    expect(flows()).toEqual([3, 3]);
+    expect(save("FD", 5).elements.map(e => e.id)).toEqual([catalogElementId("connection_type", "FD")]);
+    const edit = save("shop", 8);
+    expect(flows()).toEqual([8, 8]);
+    expect(edit.elements.map(e => e.id).sort()).toEqual([catalogElementId("connection_type", "SHOP"), "pipe-s1", "pipe-s2"].sort());
+    expect(edit.authored.map(a => a.elementId)).toEqual([catalogElementId("connection_type", "SHOP")]);
+    const level = { type: "create_level", levelId: "upper", name: "Upper", elevationMm: 4000 } as const;
+    const reopened = structuredClone({ ...m.head, elements: plainElements(m.head.elements) });
+    for (const head of [m.head, reopened]) {
+      const result = executeCommand(head, level);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.changedIds).toEqual(["upper"]);
+    }
+    m.undo(edit);
+    expect(flows()).toEqual([3, 3]);
+    expect(m.refused({ type: "delete_catalog_entry", entryType: "connection_type", name: "SHOP" }).code).toBe("in_use");
+  });
+
+  it("recomputes an existing branch network when the catalog alone lands", () => {
+    const { m, save } = drain(false);
+    const target = m.head;
+    const record = save("FD", 6).elements.find(e => e.kind === "service_catalog");
+    if (!record) throw new Error("missing drain catalog entry");
+    const result = landMergePart(target, [{ elementId: record.id, record }]);
+    if (!result.ok) throw new Error(result.error.message);
+    expect([...result.changedIds].sort()).toEqual([record.id, "pipe-s1", "pipe-s2"].sort());
+    for (const id of ["pipe-s1", "pipe-s2"]) expect(result.model.elements[id]).toMatchObject({ flow: 6 });
+    expect(recomputeDerived(result.model).changedIds).toEqual([]);
+  });
+
+  it("picks up a starter type when its record arrives after the route and drops it on undo", () => {
+    const { m, save, flows } = drain(false);
+    const original = flows();
+    const edit = save("FD", 7);
+    expect(flows()).toEqual([7, 7]);
+    expect(recomputeDerived(m.head).changedIds).toEqual([]);
+    m.undo(edit);
+    expect(flows()).toEqual(original);
+    expect(recomputeDerived(m.head).changedIds).toEqual([]);
+  });
+});
+
 describe("attach a fixture: one record, two views", () => {
   it("attaching changes no total; editing the fixture's units edits its points and every total; undo restores both", () => {
     const { m, build } = sampleMarketModel();
@@ -192,6 +253,37 @@ describe("attach a fixture: one record, two views", () => {
     m.undo(edit);
     expect([m.seg("san-s4").flow, m.seg(build.ids.cwService).flow]).toEqual(before);
     expect((m.head.elements[coldId] as { values: object }).values).toEqual({});
+  });
+
+  it.each(["instance", "default"])("a connection type edit or merge updates a routed part's %s load before the next preview", (source) => {
+    const m = new Model();
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const fd = builtinPartType("builtin:plumbing-floor-drain@1");
+    if (!fd) throw new Error("no starter floor drain");
+    const designator = source === "default" ? "FD" : "D-1";
+    const save = (dfu: number) => m.ok({ type: "save_connection_type", entry: { designator, trade: "plumbing", description: "Drain", quantities: { dfu } } });
+    save(0);
+    m.ok({ type: "place_part", partId: "drain", typeId: fd.id, partType: fd.definition, levelId: "lvl-1", position: { x: 20 * FT, y: 0 },
+      offsetMm: -FT, ...(source === "instance" ? { values: { connection_type: "d-1" } } : {}) });
+    m.ok({ type: "route_run", idPrefix: "d", levelId: "lvl-1", domain: "pipe", size: { shape: "pipe", nominalMm: 3 * IN, material: "pvc" },
+      elevationMm: -3 * FT, system: { id: "san", kind: "sanitary" }, points: [{ x: 0, y: 0 }], from: { kind: "part", partId: "drain", connectorId: "w" } });
+    expect(m.seg("d-s1").flow).toBe(0);
+    const prior = m.head;
+    const change = save(4);
+    const elementId = catalogElementId("connection_type", designator);
+    const record = m.head.elements[elementId];
+    if (!record) throw new Error("missing connection type");
+    // A merge can land the catalog record alone, without rewriting the part or its pipes.
+    const merged = landMergePart(prior, [{ elementId, record }]);
+    if (!merged.ok) throw new Error(merged.error.message);
+    for (const head of [m.head, merged.model]) {
+      expect(head.elements["d-s1"]).toMatchObject({ flow: 4 });
+      expect(recomputeDerived(head).changedIds).toEqual([]);
+    }
+    expect(change.elements.map(el => el.id)).toContain("d-s1");
+    expect(change.elements.map(el => el.id)).not.toContain("drain");
+    m.undo(change);
+    expect(m.seg("d-s1").flow).toBe(0);
   });
 
   it("a fixture routed into the same pipe as its point doesn't count twice", () => {
@@ -572,5 +664,43 @@ describe("quantities written with a unit", () => {
     ]);
     expect(connectionTypeQuantityWarnings({ trade: "gas", designator: "WH-GT", quantities: { mbh: 199, min_inlet_pressure: 0.25 } })).toEqual([]);
     expect(connectionTypeQuantityWarnings({ trade: "plumbing", designator: "WC-FV", quantities: { min_inlet_pressure: 25 } })).toEqual([]);
+  });
+});
+
+describe("a load counts on every service whose row names a quantity", () => {
+  const lineWith = (kind: string, domain: "pipe" | "duct", values: Record<string, number>) => withUpgradePolicy(() => true, () => {
+    const m = new Model();
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m.ok({
+      type: "route_run", idPrefix: "p", levelId: "lvl-1", domain, elevationMm: 9 * FT, system: { id: "sys", kind },
+      size: domain === "pipe" ? { shape: "pipe", nominalMm: 2 * IN, material: "copper" } : { shape: "round", diameter: 10 * IN },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }],
+    });
+    m.ok({ type: "create_load_point", points: [{ hostId: "p-s1", port: "end", values, mark: "EQ-1" }] });
+    return m;
+  });
+
+  it.each(["process_water", "plumbing_gas.force_main", "plumbing_gas.sump_discharge"])("20 gpm at the end of a %s run is 20 gpm in the run", (kind) => {
+    const m = lineWith(kind, "pipe", { gpm_fixed: 20 });
+    expect(m.seg("p-s1").flow).toBe(20);
+    expect(loadPointPlacementRows(m.head.elements, [loadPointId("p-s1", "end")])[0]).toMatchObject({ adds: "20 gpm", warnings: [] });
+  });
+
+  it.each(["mechanical.flue", "mechanical.combustion_air", "mechanical.transfer_air"])("150 cfm at the end of a %s run is 150 cfm in the run, with no warning that it doesn't count", (kind) => {
+    const m = lineWith(kind, "duct", { cfm: 150 });
+    expect(m.seg("p-s1").flow).toBe(150);
+    expect(loadPointPlacementRows(m.head.elements, [loadPointId("p-s1", "end")])[0]?.warnings).toEqual([]);
+  });
+
+  it.each(["process_water", "chilled_water_supply"])("the pressure report reads %s loads as gpm, not as fixture units", (kind) => {
+    const m = lineWith(kind, "pipe", { gpm_fixed: 20 });
+    const report = new PipeHydraulicsEngine().report(m.head, "sys");
+    expect(report).toMatchObject({ kind: "water", peakGpm: 20, method: { demand: "flow_is_gpm" } });
+    expect(pipeCarriesLine(new PipeHydraulicsEngine(), m.head, "p-s1")).toContain("20 gpm");
+  });
+
+  it("a vent, and a quantity the service doesn't count, still add nothing", () => {
+    expect(lineWith("vent", "pipe", { dfu: 4 }).seg("p-s1").flow).toBe(0);
+    expect(lineWith("process_water", "pipe", { dfu: 4 }).seg("p-s1").flow).toBe(0);
   });
 });

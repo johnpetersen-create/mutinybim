@@ -13,6 +13,8 @@ regexes = [
   '''^[a-z]+(_[a-z0-9]+)*_(yd3|m3|ft3|ft2|m2)$''',
   # Photometric egress calc output field names (90-minute end-of-discharge metrics, not API keys).
   '''^end_90min_(avg_fc|min_fc|max_min_ratio)$''',
+  # M-720 IFC rejection fixture uses this sourceKey to group inconsistent flex imports.
+  '''^m720-contradicted$''',
   # Synthetic schedule cell keys in the library conformance test.
   '''^P\d{4}\.Demand$''',
   # The script-runner conformance test plants this value to prove it never leaks.
@@ -24,6 +26,8 @@ regexes = [
   '''^el2-2-r0-pl03-8-40379-19568$''',
   # Electrical part value name for the dwelling demand floor area ("electrical." prefix, m2 unit), not a credential.
   '''^electrical\.demand_floor_area_m2$''',
+  # Civil zoning field for stalls per 1,000 square feet, used as a result key and in comparisons.
+  '''^parkingRatioPer1000Sf$''',
   # A function name imported after linkedIndexesFromSources, which reads as "linkedIn" and an ID. Not a credential.
   '''^readLintConfig$''',
 ]

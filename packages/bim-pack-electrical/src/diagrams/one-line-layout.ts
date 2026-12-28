@@ -69,7 +69,7 @@ export function explicitOneLineKind(elements: Readonly<Record<string, BimElement
   const explicit = resolveField(elements, part.id, "param.one_line_kind").value;
   if (typeof explicit !== "string") return;
   const k = explicit.trim().toLowerCase().replace(/[\s-]+/g, "_");
-  if (k === "meter_stack" || k === "meter_center") return "switchboard";
+  if (k === "switchgear" || k === "meter_stack" || k === "meter_center") return "switchboard";
   // A generic equipment box cannot carry children. Keep the tap role so its leads stay connected.
   if (k === "wireway" || (k === "equipment" && role === "tap_box")) return "tap_box";
   return ONE_LINE_KINDS.find(x => x === k);

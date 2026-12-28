@@ -430,10 +430,12 @@ export function findRunCrossings(elements: Elements, opts: RunCrossingOptions = 
     const len = bucket.length;
     if (len < 2) continue;
     for (let p = 0; p < len; p++) {
-      const i = bucket[p]!;
-      const itemI = prepared[i]!;
+      const i = bucket[p];
+      const itemI = i === undefined ? undefined : prepared[i];
+      if (i === undefined || !itemI) throw new Error("The crossing search lost one of its runs.");
       for (let q = p + 1; q < len; q++) {
-        const j = bucket[q]!;
+        const j = bucket[q];
+        if (j === undefined) throw new Error("The crossing search lost one of its runs.");
         if (i === j) continue;
         const lo = i < j ? i : j;
         const hi = i < j ? j : i;
@@ -441,7 +443,8 @@ export function findRunCrossings(elements: Elements, opts: RunCrossingOptions = 
         if (tested.has(pairKey)) continue;
         tested.add(pairKey);
 
-        const itemJ = prepared[j]!;
+        const itemJ = prepared[j];
+        if (!itemJ) throw new Error("The crossing search lost one of its runs.");
         let a: PreparedSegment;
         let b: PreparedSegment;
         if (itemI.inA && itemJ.inB) {

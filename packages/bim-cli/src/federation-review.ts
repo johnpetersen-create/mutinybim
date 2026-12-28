@@ -35,7 +35,7 @@ async function milestone(io: MutinyIo, path: string): Promise<FederationMileston
 
 export async function prepareNativeFederation(io: MutinyIo, planPath: string, previousPath?: string): Promise<FederationMilestone> {
   try {
-    const plan = JSON.parse(new TextDecoder().decode(await bytes(io, planPath)));
+    const plan: unknown = JSON.parse(new TextDecoder().decode(await bytes(io, planPath)));
     return prepareFederationMilestone(plan, previousPath ? await milestone(io, previousPath) : undefined);
   } catch (error) {
     throw new FederationError(`Could not prepare milestone. ${error instanceof Error ? error.message : String(error)}`);
@@ -44,16 +44,27 @@ export async function prepareNativeFederation(io: MutinyIo, planPath: string, pr
 
 async function reopen(io: MutinyIo, record: FederationMilestone, paths: Pair): Promise<FederationModelInput> {
   const sources = record.plan.sources;
-  if (sources.length !== 2 || new Set(sources.map((source) => source.discipline.toLowerCase())).size !== 2
+  const [first, second] = sources;
+  if (!first || !second || sources.length !== 2 || new Set(sources.map((source) => source.discipline.toLowerCase())).size !== 2
     || new Set(sources.map((source) => source.modelId)).size !== 2) {
     throw new FederationError("Choose exactly two pinned native models for two separate disciplines.");
   }
-  const files = await Promise.all(paths.map((path) => bytes(io, path)));
-  const inputs = new Map(sources.map((source, i) => [source.id, { bytes: files[i]!, path: paths[i]! }]));
+  const [firstPath, secondPath] = paths;
+  const [firstBytes, secondBytes] = await Promise.all([bytes(io, firstPath), bytes(io, secondPath)]);
+  const inputs = new Map([
+    [first.id, { bytes: firstBytes, path: firstPath }],
+    [second.id, { bytes: secondBytes, path: secondPath }],
+  ]);
   const snapshots = new Map<string, ModelState>();
   const input: FederationModelInput = {
     bytesFor: (source) => inputs.get(source.id)?.bytes,
-    modelFrom: (raw, source) => snapshots.get(source.id) ?? parseModelFile(new TextDecoder().decode(raw), inputs.get(source.id)!.path),
+    modelFrom: (raw, source) => {
+      const snapshot = snapshots.get(source.id);
+      if (snapshot) return snapshot;
+      const file = inputs.get(source.id);
+      if (!file) throw new FederationError(`Pinned source "${source.id}" could not be reopened.`);
+      return parseModelFile(new TextDecoder().decode(raw), file.path);
+    },
   };
   // Verify every source, including those filtered out of the selected date and mode.
   for (const source of sources) {

@@ -107,11 +107,11 @@ describe("arch.door operation, swing, and handing", () => {
     });
     for (const [left, right] of [[2610, 2790], [2820, 3180], [3210, 3390]]) {
       expect(boxes).toContainEqual([left, right, 120, 853, 6, "glazing"]);
-      expect(boxes).toContainEqual([left, right, 853, 883, 45, undefined]);
+      expect(boxes).toContainEqual([left, right, 853, 883, 45, "closure"]);
       expect(boxes).toContainEqual([left, right, 883, 1990, 6, "glazing"]);
     }
-    expect(boxes).toContainEqual([2790, 2820, 120, 1990, 45, undefined]);
-    expect(boxes).toContainEqual([3180, 3210, 120, 1990, 45, undefined]);
+    expect(boxes).toContainEqual([2790, 2820, 120, 1990, 45, "closure"]);
+    expect(boxes).toContainEqual([3180, 3210, 120, 1990, 45, "closure"]);
     expect(parts).toHaveLength(bodyOf(control).length - 1 + 6 + 5);
   });
 
@@ -150,6 +150,9 @@ describe("arch.door operation, swing, and handing", () => {
     expect(() => encodeGlazingDividers({ vertical: [0.28, 0.36] }, 845, 2100)).not.toThrow();
     const layout = encodeGlazingDividers({ vertical: [0.1] }, 1000, 2100);
     expect(readGlazingDividers(layout, 1000, 2100)).toEqual({ vertical: [0.1] });
+    for (const stored of ['{"vertical":["0.5"]}', '{"horizontal":[null]}', '{"vertical":null}', "[0.5]", "null"]) {
+      expect(readGlazingDividers(stored, 1000, 2100)).toBeNull();
+    }
     const control = bodyOf(makeDoorModel({ "architecture.glazed_leaf": true }, 1, 500));
     for (const stored of [layout, "bad JSON", '{"vertical":"0.5"}', '{"other":[0.5]}', "{}"]) {
       const model = makeDoorModel({ "architecture.glazed_leaf": true, [GLAZING_DIVIDERS_KEY]: stored }, 1, 500);

@@ -93,6 +93,7 @@ test("one injected bundle owns model creation, reads, files, library and close",
         create: async (...args) => { seen.push("create"); return local.creator.create(...args); },
         recover: local.creator.recover.bind(local.creator), cancel: local.creator.cancel.bind(local.creator),
         fork: local.creator.fork.bind(local.creator), forkReceipt: local.creator.forkReceipt.bind(local.creator),
+        fromTemplate: local.creator.fromTemplate.bind(local.creator), template: local.creator.template.bind(local.creator),
       },
       files: { ...local.files, open: async (file) => { seen.push("file"); return local.files.open(file); } },
       library: { ...local.library, handleNodeRequest: async (...args) => { seen.push("library"); return local.library.handleNodeRequest(...args); } },
@@ -214,13 +215,13 @@ test("shutdown waits for a disconnected HTTP handler and releases the bundle onc
   await current.settled();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const head = current.models.head.bind(current.models);
-  jest.spyOn(current.models, "head").mockImplementationOnce(async (id) => {
+  const summaryOf = current.models.summaryOf!.bind(current.models);
+  jest.spyOn(current.models, "summaryOf").mockImplementationOnce(async (id) => {
     entered.resolve();
     await release.promise;
-    const model = await head(id);
+    const summary = await summaryOf(id);
     events.push("read");
-    return model;
+    return summary;
   });
   const request = fetch(base + "/api/hosted/models/" + modelId + "/summary", { headers: { cookie } }).catch(() => null);
   await entered.promise;

@@ -106,6 +106,10 @@ export function createDemoLinkedModels(name: string, fetcher: typeof fetch = fet
       },
       // Mesh files (imported objects' exact shapes) the dev server keeps beside the linked files.
       meshFile: ({ digest }, options) => fetcher(`/api/local/mesh-files/${encodeURIComponent(digest)}`, { signal: options?.signal }),
+      walkPeople: {
+        read: ({ id }, { signal }) => fetcher(`/api/local/walk-people${id === undefined ? '' : `?id=${encodeURIComponent(id)}`}`, { signal, cache: 'no-store' }),
+        file: ({ id }, { signal }) => fetcher(`/api/local/walk-people?id=${encodeURIComponent(id)}&file=1`, { signal }),
+      },
       // Local links carry no Revit parameters (they set no `parametersSource`).
       read: async () => {
         const text = JSON.stringify({ available: false })

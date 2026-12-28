@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ok } from "@permitzip/bim-object-store/result";
+import { figureFileName } from "@permitzip/bim-library";
 import type { ObjectRange, StoredObject } from "@permitzip/bim-object-store";
 import type { SupabaseStoreOptions } from "./db-supabase";
 
@@ -92,6 +93,29 @@ export function managedFiles(options: SupabaseStoreOptions) {
           key, sizeBytes: Number(response.headers.get("content-length")),
           modifiedAt: response.headers.get("last-modified") ?? new Date(0).toISOString(),
         } });
+      },
+    },
+    /** Figures offered by name. The caller checks each file against its digest, coming and going. */
+    offered: {
+      async get(digest: string) {
+        const response = await request(root + "offered-figures/" + figureFileName(digest));
+        if (response.ok) return new Uint8Array(await response.arrayBuffer());
+        await response.body?.cancel();
+        // The storage API says 400 for a file that isn't there, with the reason in the answer's body.
+        if (response.status === 404 || response.status === 400) return null;
+        throw new Error("The stored file is unavailable.");
+      },
+      async has(digest: string) {
+        // Asked for like the file itself, and let go once the answer starts: nothing of it is read.
+        const response = await request(root + "offered-figures/" + figureFileName(digest));
+        await response.body?.cancel();
+        if (response.ok) return true;
+        if (response.status === 404 || response.status === 400) return false;
+        throw new Error("The stored file is unavailable.");
+      },
+      async add(digest: string, bytes: Uint8Array) {
+        await ensure();
+        if (!await write("offered-figures/" + figureFileName(digest), bytes)) throw new Error("The file couldn't be stored.");
       },
     },
     async put(id: string, size: number, input: AsyncIterable<Uint8Array>, allowed: () => Promise<boolean>) {

@@ -11,7 +11,7 @@ import { buildSheetSceneFor, elementsOfKind, sceneToSvg, sheetProof } from "@per
 import { energyCodeStatus } from "@permitzip/bim-pack-mechanical";
 import { readEnergyCodeUnitData } from "@permitzip/bim-pack-thermal";
 import { createShowcaseDemoModel } from "../src/seed";
-import { ENERGY_CODE_SHEET, ENERGY_CODE_TYPES, localChangesTable, showcaseEnergyCode } from "../src/seed/showcase-energy-code";
+import { ENERGY_CODE_SHEET, ENERGY_CODE_TYPES, localChangesTable, sequenceLimitsTable, showcaseEnergyCode } from "../src/seed/showcase-energy-code";
 
 describe("Showcase M-313 HVAC energy code check", () => {
   const model = createShowcaseDemoModel("showcase-energy-code");
@@ -56,6 +56,14 @@ describe("Showcase M-313 HVAC energy code check", () => {
     expect(rows).toContainEqual({ provision: "Air economizer", record: "Not required", local: "Required", why: expect.stringContaining("Lower economizer limit") });
     expect(rows).toContainEqual({ provision: "Refrigerant leak alarm", record: "Not in this code", local: "Required", why: expect.stringContaining("EC-2") });
     for (const text of ["Same 4 ton unit, amended code", "Example City", "no amendments"]) expect(sheet.toLowerCase()).toContain(text.toLowerCase());
+  });
+
+  it("reads RTU-81's limits from its damper and its sequence, and names both when they differ", () => {
+    const { rows } = sequenceLimitsTable(model);
+    expect(rows.map((r) => r.status)).toEqual(["Provided", "NOT CONFIRMED"]);
+    expect(rows[0]?.why).toMatch(/dry bulb 65 °F \(economizer_high_limit_f\).*enthalpy 28 Btu\/lb \(its sequence of operation\)/);
+    expect(rows[1]?.why).toMatch(/28 Btu\/lb.*26 Btu\/lb.*Make them agree/);
+    expect(sheet).toContain("RTU-81, as modeled");
   });
 
   it("fits the sheet", () => {

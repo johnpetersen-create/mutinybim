@@ -3,12 +3,18 @@ import { connections, type Mesh } from '@permitzip/bim-meetings/mesh'
 import { watchTalking } from '@permitzip/bim-meetings/talking'
 import { canLockVoice, voiceLock, type VoiceLock } from '@permitzip/bim-meetings/voice-lock'
 import { IN_FULL, type VoicePlace } from '@permitzip/bim-meetings/voice-stage'
-import type { MeetingAct, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
+import type { AskChange, AskPlace, MeetingAct, MeetingAsk, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
 
 /** Chat kept in the panel. Nothing is saved anywhere. */
 const CHAT_KEPT = 100
 /** Ask for new relay access this long before it runs out. */
 const RELAY_EARLY_MS = 5 * 60_000
+/** An assistant that listens takes a request at once. Between two of its calls there can be a few seconds. */
+const NOBODY_LISTENS_MS = 20_000
+/** With none yet, ask again this soon. */
+const RELAY_AGAIN_MS = 60_000
+/** Several connections' worth of notes, for the second it takes the relay to answer. */
+const EARLY_NOTES = 200
 
 export interface Relay {
   readonly iceServers: RTCIceServer[]
@@ -19,6 +25,8 @@ export interface RoomPort {
   /** False when the line is down. */
   send(act: MeetingAct): boolean
   relay?: (signal: AbortSignal) => Promise<Relay>
+  /** The relay answers only people who are already in, as it does guests. */
+  relayInside?: boolean
   /** A fresh worker for the meeting's own encryption on voice. Absent: no voice here. */
   voiceWorker?: () => Worker
   /** How loud someone is from where this person stands, and from which side. Null when either isn't walking. */
@@ -45,9 +53,17 @@ export interface RoomState {
   readonly muted: boolean
   /** Why nobody can be heard here, or null when voice works. The rest of the meeting works either way. */
   readonly noVoice: string | null
+  /** A guest is in, and voice connects browsers directly because this server has no relay, so people should know before they speak. */
+  readonly direct: boolean
   /** Voices fade with distance. Off until this person chooses it: nobody should miss a word without knowing why. */
   readonly fading: boolean
   readonly chat: readonly ChatLine[]
+  /** What people here asked their own assistants for, one each. */
+  readonly asks: readonly MeetingAsk[]
+  /** This person's own request that no assistant took in time. */
+  readonly unheard: string | null
+  /** What the ready ones would change, for whoever may see it. */
+  readonly changes: readonly AskChange[]
   /** The browser wants a click before it plays sound. */
   readonly soundBlocked: boolean
   /** People whose voice couldn't connect, for the retry button. */
@@ -66,15 +82,24 @@ const OVER: Readonly<Record<string, string>> = {
   access: 'You no longer have access to this project.',
 }
 
+/** Nobody checked a guest's name, so it never stands alone. */
+export const shownName = (p: MeetingPerson): string => (p.guest ? `${p.name} (guest)` : p.name)
+
 /** One person's side of the meeting: voice and chat, driven by what the model server says. No React and no 3D. */
 export class MeetRoom {
   private mesh: Mesh | null = null
   private lock: VoiceLock | null = null
   private state: RoomState | null = null
   private relay: RTCIceServer[] = []
+  /** The server said it has no relay. Until it has answered, nothing with a guest in it may connect directly. */
+  private direct: boolean
+  /** Connection notes with a guest that came before this browser knew how it may reach them. */
+  private early: Extract<MeetingEvent, { kind: 'signal' }>[] = []
   private certificate: RTCCertificate | null = null
   private readonly listeners = new Set<() => void>()
   private readonly stopped = new AbortController()
+  /** What was last said about a voice connection that failed. */
+  private warned: string | null = null
   private relayTimer: ReturnType<typeof setTimeout> | undefined
   private stopTalkingWatch: (() => void) | undefined
   private watchedMic: MediaStreamTrack | null = null
@@ -82,10 +107,14 @@ export class MeetRoom {
   private sentFlags = ''
   private lines = 0
   private passingTimer: ReturnType<typeof setTimeout> | undefined
+  /** This person's own request that waits to be taken, and when to say that nobody listens. */
+  private waiting: { readonly id: string; readonly timer: ReturnType<typeof setTimeout> } | null = null
   /** The microphone was on when the line dropped. */
   private speakAgain = false
 
-  constructor(private readonly port: RoomPort) {}
+  constructor(private readonly port: RoomPort) {
+    this.direct = !port.relay
+  }
 
   readonly subscribe = (listen: () => void): (() => void) => {
     this.listeners.add(listen)
@@ -103,22 +132,26 @@ export class MeetRoom {
 
   private async readyVoice(): Promise<void> {
     // A meeting without a relay still works on most networks, so never wait long or give up for it.
-    const relay = Promise.race([this.renewRelay(), new Promise((resolve) => setTimeout(resolve, 3000))])
+    const relay = this.port.relayInside ? undefined : Promise.race([this.renewRelay(), new Promise((resolve) => setTimeout(resolve, 3000))])
     this.certificate = await voiceCertificate()
     await relay
   }
 
   private async renewRelay(): Promise<void> {
     if (!this.port.relay) return
+    clearTimeout(this.relayTimer)
     try {
       const { iceServers, expiresAt } = await this.port.relay(this.stopped.signal)
       if (this.stopped.signal.aborted) return
       this.relay = iceServers
+      this.direct = iceServers.length === 0
       this.mesh?.setIceServers(iceServers)
+      if (this.state) this.setPeople(this.state.people)
+      for (const note of this.early.splice(0)) this.takeNote(note)
       this.relayTimer = setTimeout(() => { void this.renewRelay() }, Math.max(60_000, expiresAt - Date.now() - RELAY_EARLY_MS))
     } catch (err) {
       if (this.stopped.signal.aborted) return
-      this.relayTimer = setTimeout(() => { void this.renewRelay() }, RELAY_EARLY_MS)
+      this.relayTimer = setTimeout(() => { void this.renewRelay() }, this.relay.length > 0 ? RELAY_EARLY_MS : RELAY_AGAIN_MS)
       console.warn('[meeting] no relay, so voice only connects directly:', err instanceof Error ? err.message : err)
     }
   }
@@ -143,13 +176,13 @@ export class MeetRoom {
       case 'person': {
         // Someone who moved to another tab takes their own place over: nobody came or went.
         const place = state.people.findIndex((p) => p.id === event.person.id || p.id === event.was)
-        if (place < 0) this.pass(`${event.person.name} joined.`)
+        if (place < 0) this.pass(`${shownName(event.person)} joined.`)
         return this.setPeople(place < 0 ? [...state.people, event.person] : state.people.with(place, event.person))
       }
       case 'gone': {
         const gone = state.people.find((p) => p.id === event.id)
         if (!gone) return
-        this.pass(`${gone.name} left.`)
+        this.pass(`${shownName(gone)} left.`)
         return this.setPeople(state.people.filter((p) => p !== gone))
       }
       case 'host':
@@ -157,15 +190,21 @@ export class MeetRoom {
       case 'key':
         return this.lock?.setKey(event.voiceKey.epoch, event.voiceKey.key)
       case 'signal':
-        this.mesh?.receive({ sender: event.from, payload: event.data }).catch((err: unknown) => {
-          // The connection times out and retries by itself.
-          console.warn('[meeting] a connection note could not be used:', err instanceof Error ? err.message : err)
-        })
-        return
+        if (this.waits(state.people.find((p) => p.id === event.from))) {
+          if (this.early.length < EARLY_NOTES) this.early.push(event)
+          return
+        }
+        return this.takeNote(event)
       case 'chat': {
-        const name = state.people.find((p) => p.id === event.from)?.name ?? 'Someone who left'
+        const from = state.people.find((p) => p.id === event.from)
+        const name = from ? shownName(from) : 'Someone who left'
         return this.change({ chat: [...state.chat, { id: ++this.lines, from: event.from, name, text: event.text }].slice(-CHAT_KEPT) })
       }
+      case 'asks':
+        this.waitForAssistant(event.asks.find((ask) => ask.from === state.you && ask.state === 'waiting')?.id)
+        return this.change({ asks: event.asks, changes: state.changes.filter((c) => event.asks.some((ask) => ask.id === c.id && ask.state === 'ready')) })
+      case 'ask_change':
+        return this.change({ changes: [...state.changes.filter((c) => c.id !== event.id), { id: event.id, count: event.count, drawn: event.drawn }] })
       case 'muted':
         if (this.mesh && !this.mesh.muted()) void this.mesh.toggleMic()
         return this.change({ notice: 'The host muted you. You can turn your microphone back on.' })
@@ -173,6 +212,14 @@ export class MeetRoom {
         this.change({ notice: `${state.people.find((p) => p.id === event.to)?.name ?? 'The host'} brought everyone together.` })
         return this.port.gather(event.to)
     }
+  }
+
+  /** The time a request has belongs to the request, whatever is on screen meanwhile and through a dropped line. */
+  private waitForAssistant(id: string | undefined): void {
+    if (this.waiting?.id === id) return
+    clearTimeout(this.waiting?.timer)
+    this.waiting = id === undefined ? null : { id, timer: setTimeout(() => this.change({ unheard: id }), NOBODY_LISTENS_MS) }
+    this.change({ unheard: null })
   }
 
   private enter(event: Extract<MeetingEvent, { kind: 'state' }>): void {
@@ -184,12 +231,13 @@ export class MeetRoom {
     this.closeMesh()
     this.state = {
       you: event.you, host: event.host, startedAt: event.startedAt, people: event.people, canEnd: event.canEnd,
-      muted: true, noVoice: null, fading: previous?.fading ?? false, chat: previous?.chat ?? [], soundBlocked: false, failed: [], notice: null, passing: null,
+      muted: true, noVoice: null, direct: false, fading: previous?.fading ?? false, chat: previous?.chat ?? [], asks: [], unheard: previous?.unheard ?? null, changes: [], soundBlocked: false, failed: [], notice: null, passing: null,
     }
     this.sentFlags = JSON.stringify([true, false])
     const noVoice = this.startVoice(event)
     if (noVoice) this.state = { ...this.state, noVoice }
     this.setPeople(event.people)
+    if (this.port.relayInside && this.relay.length === 0 && !this.direct) void this.renewRelay()
     if (resumeMic) void this.toggleMic()
   }
 
@@ -211,11 +259,30 @@ export class MeetRoom {
     this.mesh = connections(event.you, {
       signal: ({ to, data }) => { this.port.send({ kind: 'signal', to, data }) },
       state: () => this.meshChanged(),
-      warn: (message) => this.change({ notice: message }),
+      warn: (message) => {
+        this.warned = message
+        this.change({ notice: message })
+      },
       blocked: () => this.change({ soundBlocked: true }),
     }, this.certificate, lock, this.relay)
     this.placeVoices()
     return null
+  }
+
+  private takeNote({ from, data }: Extract<MeetingEvent, { kind: 'signal' }>): void {
+    this.mesh?.receive({ sender: from, payload: data }).catch((err: unknown) => {
+      // The connection times out and retries by itself.
+      console.warn('[meeting] a connection note could not be used:', err instanceof Error ? err.message : err)
+    })
+  }
+
+  private withGuest(p: MeetingPerson | undefined): boolean {
+    return p?.guest === true || this.state?.people.some((me) => me.id === this.state?.you && me.guest) === true
+  }
+
+  /** Nothing with a guest in it starts until the server has said whether it has a relay. */
+  private waits(p: MeetingPerson | undefined): boolean {
+    return !this.direct && this.relay.length === 0 && this.withGuest(p)
   }
 
   /** Everyone at full volume, or each voice from where that person stands while people walk. */
@@ -236,11 +303,13 @@ export class MeetRoom {
 
   private setPeople(people: readonly MeetingPerson[]): void {
     if (!this.state) return
-    const others = people.filter((p) => p.id !== this.state?.you)
+    const { you } = this.state
+    const others = people.filter((p) => p.id !== you)
     // Muted means muted here too, whatever that person's browser still sends.
     for (const p of others) this.mesh?.silence(p.id, p.muted)
-    this.mesh?.update(others)
-    this.change({ people })
+    // Both ends of a connection with a guest in it keep to the relay, or one of them would still give the other's address away.
+    this.mesh?.update(others.filter((p) => !this.waits(p)).map((p) => ({ ...p, relayOnly: !this.direct && this.withGuest(p) })))
+    this.change({ people, direct: this.direct && people.some((p) => p.guest) })
   }
 
   /** The connections or this person's own microphone changed. */
@@ -254,10 +323,9 @@ export class MeetRoom {
       this.talking = false
       this.stopTalkingWatch = mic ? watchTalking(mic, (talking) => { this.talking = talking; this.sendFlags() }) : undefined
     }
-    this.change({
-      muted: mesh.muted(),
-      failed: state.people.filter((p) => p.id !== state.you && mesh.state(p.id) === 'failed').map((p) => p.id),
-    })
+    const failed = state.people.filter((p) => p.id !== state.you && mesh.state(p.id) === 'failed').map((p) => p.id)
+    // A page that was busy loading can answer after everyone gave up on it, and then all is well.
+    this.change({ muted: mesh.muted(), failed, ...(failed.length === 0 && state.notice === this.warned ? { notice: null } : {}) })
     this.sendFlags()
   }
 
@@ -286,6 +354,12 @@ export class MeetRoom {
   say(text: string): boolean {
     const line = text.trim()
     return line !== '' && this.act({ kind: 'chat', text: line })
+  }
+
+  /** Ask this person's own assistant for a change. A second request replaces the first. */
+  ask(text: string, place: AskPlace | undefined): boolean {
+    const words = text.trim()
+    return words !== '' && this.act({ kind: 'ask', text: words, ...(place ? { place } : {}) })
   }
 
   act(act: MeetingAct): boolean {
@@ -327,6 +401,7 @@ export class MeetRoom {
     this.stopped.abort()
     clearTimeout(this.relayTimer)
     clearTimeout(this.passingTimer)
+    clearTimeout(this.waiting?.timer)
     this.closeMesh()
     this.state = null
     this.port.over(message)
@@ -338,6 +413,7 @@ export class MeetRoom {
     this.stopTalkingWatch = undefined
     this.watchedMic = null
     this.talking = false
+    this.early = []
     const { mesh } = this
     this.mesh = null
     this.lock = null

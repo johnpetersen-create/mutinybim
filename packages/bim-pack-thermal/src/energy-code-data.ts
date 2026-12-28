@@ -4,7 +4,9 @@ import { evaluatePerformanceCurve, paramValue, type ParamValue, type PartSection
 import { convert } from "@permitzip/bim-units";
 import { DX_RATING_POINT, coolingCapacityAt, readsInWords, readCoolingCapacityTables, topCoolingStage } from "./epjson/cooling-capacity-table";
 import { ECONOMIZER_TYPES, statedEconomizerType, HVAC_HEATING_TYPES, HVAC_RATING_PARAM_DEFS, HVAC_RATING_PARAMS, readHeatingType, type HvacHeatingType, type Sourced } from "./epjson/hvac-product-data";
-import { economizerHighLimit, sectionEconomizer, unitSections, type EconomizerHighLimit } from "./epjson/unit-sections";
+import { settleEconomizerLimits } from "./economizer-limits";
+import { economizerLimitText, sectionEconomizer, unitSections } from "./epjson/unit-sections";
+import { controlNumber, controlText, unitControlDef, type SequenceControlSetting, type SettledControl } from "./unit-controls";
 
 /**
  * What a mechanical energy-code check reads from a unit: the ratings the
@@ -12,7 +14,8 @@ import { economizerHighLimit, sectionEconomizer, unitSections, type EconomizerHi
  * fans and controls below. A script sets them with `PartBuilder.energyCodeData`.
  *
  * Nothing is inferred from a description, a name or nominal tons. A value the
- * product data doesn't state stays unstated, and the check says so.
+ * product data doesn't state stays unstated, and the check says so. The
+ * economizer's high limits can also be set in the unit's sequence of operation.
  */
 export const ENERGY_CODE_PARAMS = {
   equipmentClass: "equipment_class",
@@ -178,8 +181,10 @@ export interface EnergyCodeUnitData {
   readonly setbackControl?: Sourced<boolean>;
   readonly supplementalHeatLockout?: Sourced<boolean>;
   readonly exceptions: readonly string[];
-  /** Values that can't be read, in words. They count as not stated. */
+  /** Values that can't be read, and ones the unit's data and its sequence disagree on, in words. They count as not stated. */
   readonly issues: readonly string[];
+  /** Why one of these counts as not stated, when there is more to say than that nobody states it. */
+  readonly unsettled?: { readonly [K in "economizer" | "highLimit" | "highLimitF" | "highLimitBtuLb"]?: string };
 }
 
 export interface EnergyCodeDataInput {
@@ -188,6 +193,8 @@ export interface EnergyCodeDataInput {
   readonly sections?: readonly PartSection[];
   /** Values given for this check by parameter name. They win over the product's. */
   readonly given?: Readonly<Record<string, ParamValue>>;
+  /** What the unit's sequence of operation states (`sequenceControlSettings`). Left out for a type, which has none. */
+  readonly sequence?: readonly SequenceControlSetting[];
 }
 
 /** What a unit states under a parameter name: given for the check, on the part, on its type, or on a section. */
@@ -253,15 +260,6 @@ export function readEnergyCodeUnitData(input: EnergyCodeDataInput): EnergyCodeUn
     if (shown ? stated.value === "air" : stated.value !== "air") return stated;
     return void issues.push(`economizer is "${stated.value}" (${stated.from}), but the unit's sections show ${shown ? "an air economizer" : "no air economizer"}`);
   };
-  /** A setting on the outdoor air damper wins over the unit's own, as it does in the energy model. */
-  const onSections = economizerHighLimit(unitSections(input.def), () => undefined);
-  if ("invalid" in onSections) issues.push(`${onSections.invalid} on the unit's outdoor air section isn't a setting it can have`);
-  const highLimit = (name: string, key: keyof EconomizerHighLimit): Sourced<number> | undefined => {
-    if (input.given?.[name] !== undefined) return typed<number>(name);
-    if ("invalid" in onSections) return onSections.invalid === name ? undefined : typed<number>(name);
-    const set = onSections[key];
-    return set !== undefined ? { value: set, from: "outdoor air section" } : typed<number>(name);
-  };
   const numberOf = (name: string): Sourced<number> | undefined => {
     const v = raw(name);
     return typeof v?.value === "number" && Number.isFinite(v.value) ? { value: v.value, from: v.from } : undefined;
@@ -273,6 +271,9 @@ export function readEnergyCodeUnitData(input: EnergyCodeDataInput): EnergyCodeUn
     }
     return undefined;
   };
+  const before = issues.length;
+  const kind = economizer();
+  const freeCooling = economizerFacts(input, { economizer: kind, unreadable: issues.length > before, highLimit: typed<HighLimitType>(P.economizerHighLimit), given: typed<number> }, issues);
   const exceptions: string[] = [];
   for (const id of (typed<string>(P.exceptions)?.value ?? "").split(/[\s,;]+/).filter(Boolean)) {
     if (ENERGY_CODE_EXCEPTION_ID.test(id)) exceptions.push(id);
@@ -300,10 +301,7 @@ export function readEnergyCodeUnitData(input: EnergyCodeDataInput): EnergyCodeUn
     cop17: typed<number>(P.cop17),
     afue: typed<number>(HVAC_RATING_PARAMS.afue),
     zoning: typed<(typeof SYSTEM_ZONINGS)[number]>(P.zoning),
-    economizer: economizer(),
-    highLimit: typed<HighLimitType>(P.economizerHighLimit),
-    highLimitF: highLimit(P.economizerHighLimitF, "dryBulbF"),
-    highLimitBtuLb: highLimit(P.economizerHighLimitBtuLb, "enthalpyBtuLb"),
+    ...freeCooling,
     relief: typed<(typeof ECONOMIZER_RELIEFS)[number]>(P.economizerRelief),
     faultDetection: typed<boolean>(P.economizerFaultDetection),
     modulatingOutdoorDamper: typed<boolean>(P.modulatingOutdoorDamper),
@@ -326,6 +324,60 @@ export function readEnergyCodeUnitData(input: EnergyCodeDataInput): EnergyCodeUn
     supplementalHeatLockout: typed<boolean>(P.supplementalHeatLockout),
   };
   return { ...(Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) as Partial<typeof data>), cooling: ratedCooling(input, numberOf), exceptions, issues } as EnergyCodeUnitData;
+}
+
+type EconomizerFacts = Pick<EnergyCodeUnitData, "economizer" | "highLimit" | "highLimitF" | "highLimitBtuLb" | "unsettled">;
+
+/**
+ * The economizer and its high limits from the unit's data and its sequence of
+ * operation, by the rule the energy model uses (`settleEconomizerLimits`).
+ * Where the two disagree the model runs the unit's own value and warns; a code
+ * check can't pick one, so the value counts as not stated and both are named.
+ * A value given for the check settles it.
+ */
+function economizerFacts(
+  input: EnergyCodeDataInput,
+  read: { readonly economizer: EconomizerFacts["economizer"]; /** The unit's data already contradicts itself on it. */ readonly unreadable: boolean; readonly highLimit: EconomizerFacts["highLimit"]; readonly given: (name: string) => Sourced<number> | undefined },
+  issues: string[],
+): EconomizerFacts {
+  const isGiven = (name: string): boolean => input.given?.[name] !== undefined;
+  const settled = settleEconomizerLimits(unitSections(input.def), (name) => paramValue(input.def, input.values ?? {}, name), input.sequence ?? []);
+  const unsettled: { -readonly [K in keyof NonNullable<EconomizerFacts["unsettled"]>]: string } = {};
+  const differs = (key: keyof typeof unsettled, why: string): undefined => {
+    issues.push(why);
+    unsettled[key] = `${why}. Make them agree`;
+  };
+  const closes = (l: SettledControl | undefined): string => (l?.sequence ? `its sequence of operation closes free cooling above ${controlText(l.id, l.sequence)}` : "");
+  const limit = (key: "highLimitF" | "highLimitBtuLb", name: string, l: SettledControl): Sourced<number> | undefined => {
+    if (isGiven(name)) return read.given(name);
+    if (l.own && "invalid" in l.own) issues.push(`${name} isn't a setting the economizer can have`);
+    if (l.problem !== null) {
+      const why = `${unitControlDef(l.id)?.label ?? l.id} in its sequence of operation ${l.problem}`;
+      issues.push(why);
+      unsettled[key] = `${why}. Correct the sequence setting`;
+      return undefined;
+    }
+    if (l.disagree) return differs(key, `${closes(l)}, and its own data says ${controlText(l.id, l.disagree.own)}`);
+    return l.used ? { value: controlNumber(l.id, l.used.value), from: l.used.source === "sequence" ? "its sequence of operation" : l.used.from } : undefined;
+  };
+  const highLimitF = limit("highLimitF", P.economizerHighLimitF, settled.dryBulb);
+  const highLimitBtuLb = limit("highLimitBtuLb", P.economizerHighLimitBtuLb, settled.enthalpy);
+
+  let { economizer, highLimit } = read;
+  const first = [settled.dryBulb, settled.enthalpy].find((l) => l.sequence !== null);
+  if (first && economizer?.value !== "air" && !read.unreadable && !isGiven(P.economizer)) {
+    economizer = differs("economizer", `${closes(first)}, and its own data ${economizer === undefined ? "doesn't say it has an air economizer" : `says it has ${economizer.value === "none" ? "no" : "a water"} economizer`}`);
+  }
+  if (settled.enthalpy.sequence && (highLimit?.value === "fixed_dry_bulb" || highLimit?.value === "differential_dry_bulb") && !isGiven(P.economizerHighLimit)) {
+    highLimit = differs("highLimit", `${closes(settled.enthalpy)}, and its own data says the high-limit control is ${highLimit.value.replaceAll("_", " ")}`);
+  } else if (highLimit === undefined) {
+    const text = economizerLimitText({ ...(highLimitF ? { dryBulbF: highLimitF.value } : {}), ...(highLimitBtuLb ? { enthalpyBtuLb: highLimitBtuLb.value } : {}) });
+    if (text !== null) unsettled.highLimit = `The limit of ${text} isn't checked until the unit states its kind of high-limit control (${P.economizerHighLimit})`;
+  }
+  return {
+    ...(economizer ? { economizer } : {}), ...(highLimit ? { highLimit } : {}), ...(highLimitF ? { highLimitF } : {}), ...(highLimitBtuLb ? { highLimitBtuLb } : {}),
+    ...(Object.keys(unsettled).length > 0 ? { unsettled } : {}),
+  };
 }
 
 function scaled(v: Sourced<number> | undefined, factor: number): Sourced<number> | undefined {

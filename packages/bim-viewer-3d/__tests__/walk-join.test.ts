@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { PartPlay, type Usable } from "@permitzip/bim-kernel";
 import { MAX_WALK_STATES, presenceSchema, walkUseMessage, type WalkState } from "@permitzip/bim-sync";
 import { GameWalkController } from "../src/game-walk";
-import { WalkTogether, type SharedDriving, type WalkPose } from "../src/walk-together";
+import { avatar, WalkTogether, type SharedDriving, type WalkPose } from "../src/walk-together";
 import { WalkUse } from "../src/walk-use";
 
 const camera = new THREE.PerspectiveCamera();
@@ -62,11 +62,11 @@ it("sends no more than one message holds", () => {
 describe("someone at the wheel", () => {
   const at = (value: 0 | 1, xMm: number): WalkState => ({ id: "truck", use: "drive", value, drive: { pose: { xMm, yMm: 0, headingDeg: 0 }, floor: { backMm: 0, frontMm: 0 } } });
 
-  function cab(standing = false) {
+  function cab(standing = false, onFoot = false) {
     let said: WalkState | undefined;
     let eyes: THREE.Vector3 | null = null;
     const left = jest.fn();
-    const driving: SharedDriving = { said: () => said, left, seatOf: () => eyes && { eyes, topM: 2.1, standing } };
+    const driving: SharedDriving = { said: () => said, left, seatOf: () => eyes && { eyes, topM: 2.1, standing, onFoot, hands: [null, null] } };
     const controller = new GameWalkController();
     controller.start(camera, null, () => []);
     const sent: (WalkPose | null)[] = [];
@@ -143,7 +143,8 @@ describe("someone at the wheel", () => {
       const pose = sent[0];
       if (!pose) throw new Error("no pose");
       together.receive("ben", { id: "ben", name: "Ben", pose: { ...pose, x: 3, z: 0 } }, 0);
-      sit(new THREE.Vector3(4, 4, 0));
+      // In front of the camera: nobody poses a figure it can't see.
+      sit(new THREE.Vector3(4, 4, -6));
       for (let i = 0; i < 120; i++) step(20 + i, 1 / 60);
       const root = scene.getObjectByName("Walk together");
       const hand = scene.getObjectByName("Right glove");
@@ -156,6 +157,64 @@ describe("someone at the wheel", () => {
     };
     expect(glove(true)).toBeLessThan(glove(false) - 0.2);
   });
+
+  it("strides along with something they walk with, on the floor they say they are on", () => {
+    const { together, sent, sit, step, scene, done } = cab(true, true);
+    step(0);
+    const pose = sent[0];
+    if (!pose) throw new Error("no pose");
+    together.receive("ben", { id: "ben", name: "Ben", pose: { ...pose, x: 4, y: 0.3, z: 0 } }, 0);
+    const eyes = new THREE.Vector3(4, 1.65, 0);
+    sit(eyes);
+    const root = scene.getObjectByName("Walk together");
+    const boot = scene.getObjectByName("Right boot");
+    if (!root || !boot) throw new Error("no figure");
+    /** How far one foot swings fore and aft of them, over a second. */
+    const swing = (mPerSecond: number, from: number) => {
+      const at: number[] = [];
+      for (let i = 0; i < 90; i++) {
+        eyes.z -= mPerSecond / 60;
+        step(from + i, 1 / 60);
+        scene.updateMatrixWorld(true);
+        if (i >= 30) at.push(boot.getWorldPosition(new THREE.Vector3()).z - root.position.z);
+      }
+      return Math.max(...at) - Math.min(...at);
+    };
+    expect(swing(0, 10)).toBeLessThan(0.02);
+    expect(swing(1.4, 200)).toBeGreaterThan(0.2);
+    expect(root.position.y).toBeCloseTo(0.3, 2);
+    expect(root.position.z).toBeCloseTo(eyes.z, 3);
+    done();
+  });
+});
+
+it.each([
+  ["stopped after a walk", (s: number) => Math.min(s, 2) * 1.4, false],
+  ["set off after standing", (s: number) => Math.max(0, s - 2) * 1.4, false],
+  ["crouched", () => 0, true],
+] as const)("someone who %s out of sight is posed so in the first frame that shows them", (_, walked, crouches) => {
+  const drawn = (watched: boolean) => {
+    const eye = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
+    const pose: WalkPose = { x: 0, y: 0, z: 6, yaw: Math.PI / 2, pitch: 0, eyeHeight: 1.65 };
+    const them = avatar({ id: "ben", name: "Ben", pose }, 0);
+    // Until its last frame the camera faces them, or the other way.
+    if (watched) eye.rotation.y = Math.PI;
+    eye.updateMatrixWorld();
+    for (let i = 1; i <= 240; i++) {
+      // The viewer turns the camera and steps the others before it draws, so nothing has read where it points.
+      if (i === 240) eye.rotation.y = Math.PI;
+      them.target = { ...pose, x: -walked(i / 60), ...(crouches && i > 120 ? { stance: "crouch" as const, eyeHeight: 1.15 } : {}) };
+      them.step(1 / 60, eye);
+    }
+    them.root.updateMatrixWorld(true);
+    const at: THREE.Vector3[] = [];
+    them.root.traverse((part) => { if (part instanceof THREE.Mesh) at.push(part.getWorldPosition(new THREE.Vector3())); });
+    them.dispose();
+    return at;
+  };
+  const [seen, watched] = [drawn(false), drawn(true)];
+  expect(seen.length).toBeGreaterThan(10);
+  expect(Math.max(...seen.map((at, i) => at.distanceTo(watched[i] ?? new THREE.Vector3(Infinity))))).toBeLessThan(0.01);
 });
 
 /** One walker with real play state: a button that springs back, the gate its signal works, and a panel with two switches. */

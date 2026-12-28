@@ -1,5 +1,6 @@
 import {
   allUnderlays,
+  type FlatLineworkSegment as Seg,
   lengthText,
   resolveUnderlayFrame,
   underlayPointToModel3d,
@@ -8,6 +9,7 @@ import {
   type ModelState,
   type UnderlayVectorData,
 } from "@permitzip/bim-kernel";
+import { fixtureSymbolsFromLinework, type FixtureSymbol } from "@permitzip/bim-calc";
 import { measure } from "@permitzip/bim-units";
 import { ScriptRunError } from "./context";
 import type { PlanPoint } from "./kit-building";
@@ -190,4 +192,43 @@ export function readDrawingTags(model: ModelState, ref: string, spec: ReadDrawin
     counts: [...counts].sort(([a], [b]) => markOrder(a, b)).map(([mark, count]) => ({ mark, count })),
     notes,
   };
+}
+
+export interface ReadFixtureSymbolsSpec {
+  /** Read linework on these layers only (the fixture layer, say). Default: every layer. */
+  readonly layers?: readonly string[];
+}
+
+export type { FixtureSymbol } from "@permitzip/bim-calc";
+
+export interface FixtureSymbolRead {
+  readonly underlayId: string;
+  readonly underlayName: string;
+  readonly levelId: string;
+  readonly sourceUnit: string;
+  /** Every symbol read, left to right, then bottom to top. */
+  readonly symbols: readonly FixtureSymbol[];
+  /** Outlines seen but not read as a known symbol, in plain words. Nothing is guessed. */
+  readonly notes: readonly string[];
+}
+
+/**
+ * Reads plumbing fixture and locker symbols from a linked drawing's linework.
+ * The fixture-symbols convention includes a sink (an outline holding one to three drain
+ * circles, one per bowl) and a locker bank (an outline split by full-depth
+ * lines into three or more equal leaves, with no drain). Anything else of
+ * that size is listed in `notes`.
+ */
+export function readFixtureSymbols(model: ModelState, ref: string, spec: ReadFixtureSymbolsSpec = {}): FixtureSymbolRead {
+  const helper = "plumbing.readFixtureSymbols";
+  const plan = planUnderlay(model, ref, spec.layers, helper);
+  const raw: Seg[] = [];
+  for (const [ax, ay, bx, by, layer] of plan.vectors.segments) {
+    if (!plan.onLayer(layer)) continue;
+    const a = plan.toModel(ax, ay);
+    const b = plan.toModel(bx, by);
+    raw.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y });
+  }
+  const { symbols, notes } = fixtureSymbolsFromLinework(raw, plan.length);
+  return { underlayId: plan.underlay.id, underlayName: plan.underlay.source.name, levelId: plan.levelId, sourceUnit: plan.sourceUnit, symbols, notes };
 }

@@ -3,19 +3,21 @@ import { convexPrismMesh } from "../drawing/prism-mesh";
 import type { ConvexLoft, KindSolidContext, KindSolidShape } from "../registry/kind-row-faces";
 import type { Beam } from "../types";
 import { rolledLineSection } from "../placement/geometric-math";
+import { beamVerticalDepthMm } from "./beam-depth";
 import { beamDimensions } from "./read";
 
 type PrismBlock = Extract<KindSolidShape, { form: "prisms" }>["blocks"][number];
 
-/** Before roll, rectangular beams have plumb ends. Their depth is measured vertically,
- * even when both faces slope between different placement offsets. */
+/** Before roll, rectangular beams have plumb ends, even when both faces slope between
+ * different placement offsets. `beamVerticalDepthMm` gives how deep those ends are. */
 export function rectangularBeamPrism(beam: Beam, { elements, floorMm }: KindSolidContext): PrismBlock | null {
   const d = sub(beam.end, beam.start);
   const len = Math.hypot(d.x, d.y);
   if (len < 1e-6) return null;
   const u = { x: d.x / len, y: d.y / len };
   const n = perp(u);
-  const { widthMm, depthMm: depth } = beamDimensions(elements, beam);
+  const { widthMm, depthMm } = beamDimensions(elements, beam);
+  const depth = beamVerticalDepthMm(beam, depthMm);
   const halfW = widthMm / 2;
   const p = beam.placement?.kind === "line" ? beam.placement : null;
   const startOff = p?.startOffsetMm ?? 0;
@@ -43,7 +45,8 @@ export function rectangularBeamPrism(beam: Beam, { elements, floorMm }: KindSoli
 export function rolledBeamLoft(beam: Beam, ctx: KindSolidContext): ConvexLoft | null {
   const p = beam.placement;
   if (p?.kind !== "line" || p.rollDeg === undefined || p.rollDeg % 360 === 0) return null;
-  const { widthMm, depthMm } = beamDimensions(ctx.elements, beam);
+  const { widthMm, depthMm: stated } = beamDimensions(ctx.elements, beam);
+  const depthMm = beamVerticalDepthMm(beam, stated);
   const frame = rolledLineSection({ ...p, start: beam.start, end: beam.end }, widthMm, depthMm);
   if (!frame) return null;
   const { across, up, centre } = frame;

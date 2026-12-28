@@ -1,0 +1,116 @@
+/**
+ * @jest-environment jsdom
+ *
+ * A view drawn for one trade shows the others see-through, as its sheet does. Whoever walks in that view stands
+ * in the building, so everything around them is solid. The whole viewer runs here.
+ */
+import { DEFAULT_SETTINGS, planCommit, playCopy, withUpgradePolicy, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { ModelViewer3D } from "../src/viewer";
+import { headlessViewer } from "./headless-viewer";
+
+jest.mock("three", () => jest.requireActual("./headless-viewer").headlessThree(jest.requireActual("three")));
+jest.mock("@thatopen/fragments", () => jest.requireActual("./headless-viewer").headlessFragments());
+
+type Command = { readonly type: string } & Readonly<Record<string, unknown>>;
+const corner = (x: number, y: number) => ({ x, y });
+const line = (y: number) => ({ kind: "line", start: corner(-6000, y), end: corner(6000, y) });
+const BUILDING: readonly Command[] = [
+  { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+  { type: "create_element", elementId: "floor", levelId: "L1", kind: "slab", size: { thicknessMm: 150 }, placement: { kind: "area", outline: [corner(-9000, -9000), corner(9000, -9000), corner(9000, 9000), corner(-9000, 9000)] } },
+  { type: "create_element", elementId: "wall", levelId: "L1", kind: "wall", placement: line(2000), size: { thicknessMm: 200, heightMm: 2700 } },
+  { type: "create_element", elementId: "beam", levelId: "L1", kind: "beam", placement: line(-2000), size: { widthMm: 150, depthMm: 300 } },
+];
+const TRADES: Readonly<Record<string, string>> = { floor: "architecture", wall: "architecture", beam: "structure" };
+
+function build(): ModelState {
+  let model: ModelState = { modelId: "solid", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  for (const [n, command] of BUILDING.entries()) {
+    const request = { idempotencyKey: `step-${n}`, baseRevision: model.revision, actor: { id: "agent:test", name: "Test", kind: "agent" }, command } as unknown as Parameters<typeof planCommit>[2];
+    const done = withUpgradePolicy(() => true, () => planCommit(model, [], request, () => "2026-12-24T00:00:00.000Z", []));
+    if (!done.ok) throw new Error(`${command.type}: ${done.error.message}`);
+    model = done.model;
+  }
+  const elements = Object.fromEntries(Object.entries(model.elements).map(([id, el]) => [id, id in TRADES ? { ...el, partition: { level: "L1", zone: "Z1", discipline: TRADES[id] } } : el]));
+  return { ...model, elements } as unknown as ModelState;
+}
+
+const view = (props: object, id = "room") => ({ id, kind: "view", name: id, viewType: "three_d", cropMin: corner(-9000, -9000), cropMax: corner(9000, 9000), props: { cropView: false, ...props } }) as unknown as ViewElement;
+
+let dispose = () => {};
+afterEach(() => dispose());
+
+function opened(shown: ViewElement) {
+  const made = headlessViewer(ModelViewer3D);
+  ({ dispose } = made);
+  const { viewer, pass } = made;
+  viewer.setCategoryView(shown);
+  viewer.setAuthored(build());
+  type Inside = { nativeEntries: readonly { readonly solids: readonly { readonly elementId: string }[]; readonly object: { traverse(see: (o: { material?: { transparent: boolean; opacity: number }; isLineSegments?: true }) => void): void } }[] };
+  /** Who is drawn see-through. */
+  const faded = () => {
+    const ids = new Set<string>();
+    for (const { solids, object } of (viewer as unknown as Inside).nativeEntries) object.traverse((o) => {
+      if (!o.isLineSegments && o.material?.transparent && o.material.opacity < 1) for (const { elementId } of solids) ids.add(elementId);
+    });
+    return [...ids].sort();
+  };
+  const walk = () => { viewer.dropIntoGameWalk({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 }); pass(0.1); };
+  return { viewer, pass, faded, walk, drawn: jest.spyOn(viewer, "setAuthored") };
+}
+
+test("other trades are solid while someone walks in a trade's view, and see-through again once they stop", () => {
+  const { viewer, faded, walk, drawn, pass } = opened(view({ discipline: "architecture" }));
+  expect(faded()).toEqual(["beam"]);
+  walk();
+  expect(faded()).toEqual([]);
+  expect(drawn).toHaveBeenCalledTimes(1);
+  // An edit by someone else is drawn the same way, and no frame looks through the model again.
+  viewer.setAuthored(build());
+  expect(faded()).toEqual([]);
+  drawn.mockClear();
+  pass(1);
+  expect(drawn).not.toHaveBeenCalled();
+  viewer.setGameWalk(false);
+  expect(faded()).toEqual(["beam"]);
+  expect(drawn).toHaveBeenCalledTimes(1);
+});
+
+test("a view of every trade isn't drawn again for a walk", () => {
+  const { viewer, walk, drawn } = opened(view({}));
+  walk();
+  viewer.setGameWalk(false);
+  expect(drawn).not.toHaveBeenCalled();
+});
+
+test("a walk drawn in another style is still drawn once going in and once coming out", () => {
+  const { viewer, faded, walk, drawn } = opened(view({ discipline: "architecture" }));
+  // As on a computer with the graphics for it.
+  const inside = viewer as unknown as { renderQuality: string; deviceBudgets: object };
+  Object.assign(inside, { renderQuality: "standard", deviceBudgets: { ...inside.deviceBudgets, realPictures: true } });
+  viewer.setWalkVisualStyle("realistic");
+  walk();
+  expect([viewer.getVisualStyle(), faded(), drawn.mock.calls.length]).toEqual(["realistic", [], 1]);
+  viewer.setGameWalk(false);
+  expect([faded(), drawn.mock.calls.length]).toEqual([["beam"], 2]);
+});
+
+test("a game's view is solid too, whichever trade it was made for", () => {
+  const { viewer, faded, walk, drawn } = opened(view({ discipline: "architecture" }));
+  walk();
+  drawn.mockClear();
+  viewer.wearView(view({ discipline: "structure" }, "game"));
+  expect([faded(), drawn.mock.calls.length]).toEqual([[], 1]);
+  viewer.setGameWalk(false);
+  expect([faded(), drawn.mock.calls.length]).toEqual([["beam"], 2]);
+});
+
+test("what a view asks to be see-through stays so in a walk, for a guest as for the host", () => {
+  const own = view({ discipline: "architecture", categoryOverrides: { structure: { halftone: true } } });
+  const guests = playCopy({ ...build(), elements: { ...build().elements, room: own } } as unknown as ModelState, "room").model.elements["room" as ViewElement["id"]];
+  for (const shown of [own, guests]) {
+    const { faded, walk } = opened(shown as ViewElement);
+    walk();
+    expect(faded()).toEqual(["beam"]);
+    dispose();
+  }
+});

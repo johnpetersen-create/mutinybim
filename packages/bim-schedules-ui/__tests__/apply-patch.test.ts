@@ -63,6 +63,11 @@ describe("applyRowPatch", () => {
     );
   });
 
+  it("reads cells an inserted row leaves out as empty", () => {
+    const next = applyRowPatch(base, { viewId: "v", fromRevision: 1, toRevision: 2, upserts: [{ rowKey: "d", elementId: "el-d", values: {} }], removes: [], order: ["d", "a", "b", "c"] });
+    expect(plain(next).values).toEqual({ mark: [null, "P-1", "P-2", "P-3"], flow: [NaN, 1, 2, 3], on: [-1, 1, 0, -1] });
+  });
+
   it("ignores a patch for another schedule", () => {
     expect(applyRowPatch(base, { viewId: "other", fromRevision: 1, toRevision: 2, upserts: [], removes: ["a"] })).toBe(base);
   });

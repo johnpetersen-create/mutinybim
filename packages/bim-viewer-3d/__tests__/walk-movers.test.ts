@@ -14,6 +14,7 @@ import { DEFAULT_ELEVATIONS, elementSolids, type Solid } from "../src/native-geo
 import { ModelViewer3D } from "../src/viewer";
 import { WalkPlay } from "../src/walk-play";
 import { walkMover } from "../src/walk-movers";
+import { WalkEffects } from "../src/walk-effects";
 import { WalkUse, walkTargets } from "../src/walk-use";
 
 const heights: number[] = [];
@@ -226,6 +227,7 @@ function viewerOf(state: ModelState) {
   const viewer = Object.assign(Object.create(ModelViewer3D.prototype) as { refreshWalkTargets(): void; usablesNow(): UsableIndex }, {
     pace: { changed: noop }, lastAuthored: { accepted: state, view: state }, usables: new UsableIndex(), walkUse: use, scene, walkDoorColliders: new THREE.Group(),
     solidsById: new Map([["w", elementSolids(el, DEFAULT_ELEVATIONS, state)]]), nativeEntriesByElement: new Map([["w", [{ object: new THREE.Object3D() }]]]), instanceSlotsByElement: new Map(),
+    walkEffects: new WalkEffects({ changed: noop, linked: noop, near: () => [], nameOf: String }), walkPlay: { connect: noop, linksChanged: noop },
     hidePartForPreview: () => [noop], material: () => new THREE.MeshBasicMaterial(), invalidateShadows: noop,
     gameWalk: { colliderBuild: () => 0, setDoorMovers: noop, invalidateColliders: noop },
   });

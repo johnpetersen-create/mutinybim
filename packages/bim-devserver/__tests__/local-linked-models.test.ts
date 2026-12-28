@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -308,6 +308,41 @@ describe('local linked models', () => {
       expect(await s.store.available()).toBe(false);
       expect(await files(dir)).toEqual(['unrelated.part']);
       expect((await s.demo.linkedModels.list({ projectId }, {})).status).toBe(503);
+    } finally { await s.close(); }
+  });
+
+  it('reads a link with its fields in the order they were saved, so its revision stays the same', async () => {
+    const first = await serve(dir, fakeConverter());
+    try {
+      await link(first.demo, IFC);
+      await first.store.idle();
+    } finally { await first.close(); }
+    const file = path.join(dir, 'linked-models.json');
+    const kept = JSON.parse(await readFile(file, 'utf8')) as { references: { adjustment: unknown }[] };
+    kept.references[0]!.adjustment = { rotationDeg: 0, x: 0, y: 0, z: 0 };
+    await writeFile(file, JSON.stringify(kept));
+    const s = await serve(dir, fakeConverter());
+    try {
+      const listed = await list(s.demo);
+      expect(Object.keys(listed.references[0]!.adjustment as object)).toEqual(['rotationDeg', 'x', 'y', 'z']);
+    } finally { await s.close(); }
+  });
+
+  it('turns linking off and keeps the list when one stored link lost its versions', async () => {
+    const first = await serve(dir, fakeConverter());
+    try {
+      await first.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } });
+      await first.store.idle();
+    } finally { await first.close(); }
+    const file = path.join(dir, 'linked-models.json');
+    const kept = JSON.parse(await readFile(file, 'utf8')) as { references: { versions?: unknown }[] };
+    delete kept.references[0]!.versions;
+    const damaged = JSON.stringify(kept);
+    await writeFile(file, damaged);
+    const s = await serve(dir, fakeConverter());
+    try {
+      expect(await s.store.available()).toBe(false);
+      expect(await readFile(file, 'utf8')).toBe(damaged);
     } finally { await s.close(); }
   });
 

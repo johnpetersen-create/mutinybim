@@ -20,6 +20,7 @@ type Props = { def: Definition; change: (d: Definition) => void; preview?: (valu
 const field = 'h-8 w-full min-w-0 font-normal tabular-nums'
 const axis = { x: 'Front to back', y: 'Left to right', z: 'Vertical' }
 const axes = ['x','y','z'] as const
+const stops = { x: ['Back','Mid','Front'], y: ['Right','Mid','Left'], z: ['Base','Mid','Top'] } as const
 const jointNames = { revolute: 'Hinge', prismatic: 'Slide', fixed: 'Fixed' }
 const fmt = (v: number) => +v.toFixed(4)
 
@@ -62,6 +63,7 @@ export function MotionTools({ def, change, preview }: Props) {
   const inputs = motionInputs(def)
   const drivers = motionDrivers(def)
   const active = positions.find(p => p.id === position)
+  const sweep = active?.sweep
   const linked = moving?.value && typeof moving.value === 'object' && 'param' in moving.value ? moving.value.param : undefined
   const driver = drivers.find(p => p.name === driverId) ?? drivers.find(p => p.name === linked) ?? drivers[0]
   const direct = driver && linked === driver.name && moving && typeof moving.value === 'object' && 'param' in moving.value &&
@@ -148,7 +150,7 @@ export function MotionTools({ def, change, preview }: Props) {
           <span className="text-muted-foreground">{'operation' in f && f.operation !== 'join' ? f.operation : f.kind}</span>
         </label>)}
       </div>
-      {editing ? <Button type="button" size="sm" className="self-start" disabled={!members.length} onClick={() => group('fixed')}>Update group</Button> :
+      {editing ? <Button type="button" size="sm" className="self-start" disabled={!members.length && body?.features.length !== 0} onClick={() => group('fixed')}>Update group</Button> :
         <div className="flex flex-wrap gap-1.5">
           <Button type="button" size="sm" disabled={!members.length} onClick={() => group('revolute')}><RotateCw data-icon="inline-start" />Hinge</Button>
           <Button type="button" size="sm" disabled={!members.length} onClick={() => group('prismatic')}><ArrowLeftRight data-icon="inline-start" />Slide</Button>
@@ -217,7 +219,7 @@ export function MotionTools({ def, change, preview }: Props) {
                 <NumberBox label={['Forward','Left','Up'][i] + ' (mm)'} value={v} set={set} mm />
                 {bounds?.[i]?.map((n, j) => <Button type="button" key={j} variant="outline" size="xs" aria-pressed={Math.abs(n-v) < 1e-5}
                   className="h-8 px-1.5 aria-pressed:bg-muted" onClick={() => set(n)}>
-                  {[['Back','Mid','Front'],['Right','Mid','Left'],['Base','Mid','Top']][i]![j]}</Button>)}
+                  {stops[k][j]}</Button>)}
               </div>
             })}
           </div>}
@@ -288,9 +290,8 @@ export function MotionTools({ def, change, preview }: Props) {
         </div>)}
         {active && <div className="flex flex-col gap-2 rounded-md border p-2">
           <Input aria-label="Position name" className={field} maxLength={120} value={poseName} onChange={e => setPoseName(e.target.value)} />
-          {active.sweep && <div className="grid grid-cols-2 gap-2">
+          {sweep && <div className="grid grid-cols-2 gap-2">
             {(['from','to'] as const).map(key => {
-              const sweep = active.sweep!
               return <NumberBox key={key} label={(key === 'from' ? 'From' : 'To') + unit} value={sweep[key]}
                 set={n => updatePose({ ...active, sweep: { ...sweep, [key]: n } })} mm={driver?.kind === 'length'} />
             })}

@@ -21,8 +21,9 @@ export function handGrip(grip: PartGrip, place: THREE.Matrix4, size: (dim: PartG
     along.normalize();
   }
   const at = new THREE.Vector3(size(grip.at[0]), size(grip.at[1]), size(grip.at[2])).applyMatrix4(place);
-  const radius = THREE.MathUtils.clamp(grip.thicknessMm === undefined ? 0.01 : (size(grip.thicknessMm) * MM) / 2, 0.002, 0.06);
-  return { kind: heldGripKind(grip), at, out, along, radius, ...(grip.free ? { free: direction(grip.free) } : {}) };
+  const half = (dim: PartGrip["at"][number]) => THREE.MathUtils.clamp((size(dim) * MM) / 2, 0.002, 0.06);
+  const radius = grip.thicknessMm === undefined ? 0.01 : half(grip.thicknessMm);
+  return { kind: heldGripKind(grip), at, out, along, radius, ...(grip.depthMm === undefined ? {} : { depth: half(grip.depthMm) }), ...(grip.free ? { free: direction(grip.free) } : {}) };
 }
 
 function fixed(dim: PartGrip["at"][number]): number {

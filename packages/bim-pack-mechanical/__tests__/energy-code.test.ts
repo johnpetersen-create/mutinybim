@@ -14,6 +14,7 @@ import { runPackConformance } from "@permitzip/bim-pack";
 import type { EnergyCodeUnitData, RatedCooling } from "@permitzip/bim-pack-thermal";
 import { ENERGY_CODE_CALCS, ENERGY_CODE_CATALOG_ROW, ENERGY_CODE_SCOPE, energyCodeOptionRule, energyCodeProjectSubject, energyCodeStatus, energyCodeSubject, findEnergyCodeUnit, HVAC_UNIT_VOCABULARY, IECC_2021, MECHANICAL_PACK, type EnergyCodeCheckDetail, type EnergyCodeProject, type EnergyCodeUnitInput, type ServedSpace } from "../src";
 
+import { CREATE_CONTROL_POINTS } from "../src/controls/points";
 import { ENERGY_CODE_READ } from "../src/energy-code/catalog";
 
 type Facts = { readonly [K in Exclude<keyof EnergyCodeUnitData, "cooling" | "exceptions" | "issues">]?: EnergyCodeUnitData[K] extends { readonly value: infer V } | undefined ? V : never };
@@ -687,6 +688,92 @@ describe("the energy-code-option-missing rule", () => {
     const at = (values: Readonly<Record<string, ParamValue>>) => only(values, { jurisdiction: CITY, saved: [CITY_CODE] }).map((f) => f.message);
     expect(at({ ...UNITS["RTU-1"]!, cooling_capacity_btuh: 35_999, leak_alarm: true })).toEqual([]);
     expect(at({ ...UNITS["RTU-1"]!, cooling_capacity_btuh: 36_000 })).toEqual([expect.stringMatching(/^RTU-1 \(36,000 Btu\/h\) needs under Test City energy code \(made up\): air economizer, .*refrigerant/)]);
+  });
+});
+
+// ---------------------------------------------------------------- limits set in the sequence of operation
+
+describe("economizer limits set in the unit's sequence of operation", () => {
+  const { economizer_high_limit: _type, economizer_high_limit_f: _limit, ...BARE } = UNITS["RTU-3"] as Record<string, ParamValue>;
+  type Point = readonly [purpose: "economizer.high_limit" | "economizer.high_limit_enthalpy", setpoint: string];
+  const F = (setpoint: string): Point => ["economizer.high_limit", setpoint];
+  const BTU_LB = (setpoint: string): Point => ["economizer.high_limit_enthalpy", setpoint];
+  const run = (values: Record<string, ParamValue>, points: readonly Point[], inputs: Record<string, unknown> = {}, opts: BuildingOptions = {}) => {
+    let m = building({ climateZone: "4A", ...opts, units: { "RTU-1": { ...BARE, ...values } } });
+    const command = { type: CREATE_CONTROL_POINTS, points: points.map(([purpose, setpoint], i) => ({ id: `p${i}`, hostId: "rtu-1", purpose, name: purpose, tag: `P${i}`, type: "AV", units: purpose.endsWith("enthalpy") ? "Btu/lb" : "°F", ...(setpoint ? { setpoint } : {}) })) } as unknown as Command;
+    if (points.length > 0) {
+      const d = withUpgradePolicy(() => true, () => planCommit(m, [], { idempotencyKey: "points", baseRevision: m.revision, actor: { id: "a", name: "A", kind: "human" }, command }, () => "2026-12-22T00:00:00Z"));
+      if (!d.ok) throw new Error(d.error.message);
+      m = d.model;
+    }
+    const { issues, detail } = check(m, inputs);
+    if (!detail) throw new Error(issues.join(" "));
+    const of = (id: string) => detail.units[0]!.checks.find((c) => c.id === id)!;
+    return { limit: of("economizer_high_limit"), economizer: of("economizer"), issues: issues.filter((i) => i.includes("counts as not stated")), notChecked: detail.notChecked };
+  };
+  const FIXED = { economizer_high_limit: "fixed_dry_bulb" };
+  const ENTHALPY = { economizer_high_limit: "fixed_enthalpy_fixed_dry_bulb" };
+
+  it("checks a limit the sequence sets, and says that is where it is from", () => {
+    expect(run(FIXED, [F("65")]).limit).toMatchObject({ requirement: "required", provided: "yes", input: expect.stringContaining("high-limit dry bulb 65 °F (its sequence of operation") });
+    expect(run(FIXED, [F("66")]).limit.provided).toBe("no");
+    expect(run({ ...ENTHALPY, economizer_high_limit_f: 75 }, [BTU_LB("28")]).limit).toMatchObject({ provided: "yes", input: expect.stringContaining("high-limit enthalpy 28 Btu/lb (its sequence of operation") });
+    expect(run({ ...ENTHALPY, economizer_high_limit_f: 75 }, [BTU_LB("28.1")]).limit.provided).toBe("no");
+    expect(run(ENTHALPY, [F("75"), BTU_LB("28")]).limit.provided).toBe("yes");
+  });
+
+  it("leaves conflicting settings unconfirmed regardless of point order", () => {
+    for (const points of [[F("65"), F("70")], [F("70"), F("65")]]) {
+      expect(run(FIXED, points).limit).toMatchObject({ provided: "unknown", reason: expect.stringMatching(/65 °F.*70 °F/) });
+      expect(run({ ...FIXED, economizer_high_limit_f: 65 }, points).limit.provided).toBe("unknown");
+      expect(run(FIXED, points, { given: { "RTU-1": { economizer_high_limit_f: 65 } } }).limit.provided).toBe("yes");
+    }
+    expect(run(FIXED, [F("65"), F("65.0")]).limit.provided).toBe("yes");
+  });
+
+  it("rejects zero economizer limits on the unit and in the sequence alike", () => {
+    expect(run(FIXED, [F("0")]).limit.provided).toBe("unknown");
+    const dry = { ...ENTHALPY, economizer_high_limit_f: 75 };
+    expect(run(dry, [BTU_LB("0")]).limit.provided).toBe("unknown");
+    expect(run({ ...dry, economizer_high_limit_btu_lb: 0 }, []).limit.provided).toBe("unknown");
+  });
+
+  it("names both values when the unit's data and its sequence disagree, and uses neither", () => {
+    // Either value alone would pass.
+    const r = run({ ...FIXED, economizer_high_limit_f: 65 }, [F("60")]);
+    expect(r.limit).toMatchObject({ provided: "unknown", reason: expect.stringMatching(/sequence of operation closes free cooling above 60 °F.*its own data says 65 °F/) });
+    expect(r.issues).toEqual([expect.stringMatching(/60 °F.*65 °F.*counts as not stated/)]);
+    expect(run({ ...FIXED, economizer_high_limit_f: 65 }, [F("65")])).toMatchObject({ limit: { provided: "yes" }, issues: [] });
+    // A value given for this check settles it.
+    expect(run({ ...FIXED, economizer_high_limit_f: 65 }, [F("60")], { given: { "RTU-1": { economizer_high_limit_f: 65 } } })).toMatchObject({ limit: { provided: "yes" }, issues: [] });
+  });
+
+  it("says so when the sequence sets what the unit's data says it doesn't have", () => {
+    const none = run({ ...FIXED, economizer: "none" }, [F("65")]);
+    expect(none.economizer).toMatchObject({ provided: "unknown", reason: expect.stringMatching(/65 °F.*says it has no economizer/) });
+    expect(none.issues).toHaveLength(1);
+    // A dry bulb control, by the unit's data, that also closes on enthalpy, by its sequence.
+    const kind = run({ ...FIXED, economizer_high_limit_f: 65 }, [BTU_LB("28")]);
+    expect(kind.limit).toMatchObject({ provided: "unknown", reason: expect.stringMatching(/28 Btu\/lb.*fixed dry bulb/) });
+    expect(kind.issues).toHaveLength(1);
+  });
+
+  it("never fills in a limit: a blank or unreadable one is unknown, and so is one with no kind of control", () => {
+    expect(run(FIXED, [F("")]).limit).toMatchObject({ provided: "unknown", reason: expect.stringContaining("economizer.high_limit in its sequence of operation") });
+    expect(run(FIXED, [F("soon")])).toMatchObject({ limit: { provided: "unknown" }, issues: [expect.stringContaining("soon")] });
+    expect(run({}, [F("65"), BTU_LB("28")]).limit).toMatchObject({ provided: "unknown", reason: expect.stringMatching(/65 °F and 28 Btu\/lb isn't checked until .*\(economizer_high_limit\)/) });
+  });
+
+  it("tells the check rule to look again when a control point changes", () => {
+    expect(energyCodeOptionRule.reads).toContain("mechanical.control_point");
+    expect(energyCodeOptionRule.partialModelReadIssue!({} as ModelState, { holdsAll: (kind) => kind !== "mechanical.control_point" })).toContain("mechanical.control_point");
+  });
+
+  it("says a limit wasn't checked under a code that holds no rule for it", () => {
+    const saved: ProvisionSetInput = { schema: 1, id: "no-limit", label: "Made-up code", base: "iecc_2021", changes: [{ change: "remove_provision", id: "economizer_high_limit", reason: "Made up" }] };
+    const under = (code_basis: string) => check(building({ climateZone: "4A", saved: [saved], units: { "RTU-3": UNITS["RTU-3"]! } }), { code_basis }).detail!.notChecked.filter((n) => n.includes("RTU-3"));
+    expect(under("no-limit")).toEqual([expect.stringMatching(/dry bulb.*Made-up code.*RTU-3 \(65 °F\)/)]);
+    expect(under("iecc_2021")).toEqual([]);
   });
 });
 

@@ -17,6 +17,9 @@ Talking to each other is the point of being there.
 - **One walk.** Hosts, teammates, guests and games use the same viewer, hands,
   doors, vehicles and voice. A guest link is another way into the same room. It
   may show less of the project, but it never opens a different app.
+  Imported objects have their exact shape for guests too: their page fetches each
+  one after the building is on screen, and only a shape the guests' own copy of
+  the building uses.
 - **One change path.** A change made in the room is a normal edit: checked,
   previewed, approved, saved, undoable and visible on the sheets.
 
@@ -27,6 +30,12 @@ A person describes what they want, and their agent writes a script. So:
 - Any part can do things: open, turn, carry, drive, light up, fall, make a
   sound, keep score. Avatars, characters and vehicles are parts too, as
   detailed as any other part and saved in the same library.
+- A character drawn in another program can come in too: a person brings the
+  rigged `.glb` in with its pictures and movements, and a script says when it
+  does which (`parts.skinFiles`, the `rigged-character` example).
+- Whoever chooses no avatar is one of the people the host offers, in work
+  clothes. A view's `wear` names another crew, and a list a server reads says
+  who they are for everyone ([Offer figures by name](OFFERED-FIGURES.md)).
 - What a character does and how a game is played are data a script writes. A new
   game must never need a new release.
 - When a script can't do something, add the missing piece to the kernel, with a

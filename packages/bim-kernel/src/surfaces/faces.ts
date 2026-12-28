@@ -1,10 +1,12 @@
 import { asCeiling, ceilingHeightAtPoint } from "../ceilings/read";
+import { readFirstValue } from "../elements/suffix-value";
 import { levelOf } from "../fields/providers/level-room";
 import { supportsPlacement } from "../materials/registry";
-import { slabTopAt } from "../placement/slab-top";
+import { readableSlab, slabTopAt } from "../placement/slab-top";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
+import { isRoofDatumLevel } from "../routing/levels-across";
 import type { BimElement, Level, Vec2 } from "../types";
 
 /**
@@ -102,17 +104,27 @@ export function elementLevel(elements: Elements, el: BimElement): Level | null {
   return levelOf(elements, el);
 }
 
+/** A slab that is a roof: its function says so, or it is drawn on a level that is a roof's datum. */
+export function isRoofSlab(elements: Elements, slab: BimElement): boolean {
+  if (slab.kind !== "slab") return false;
+  if (readFirstValue(elements, slab, ["slab_function"], [".slab_function"]) === "ROOF") return true;
+  const level = elementLevel(elements, slab);
+  return level !== null && isRoofDatumLevel(level);
+}
+
 const SLAB_FACE_ROW: SurfaceFaceRow = {
   kind: "slab",
   label: "Floor",
   role: "structure",
-  footprint: (el) => (el.kind === "slab" && el.outline.length >= 3 ? el.outline : null),
+  footprint: (el) => (el.kind === "slab" ? readableSlab(el, "support")?.outline ?? null : null),
   faceAt(el, elements, p) {
     if (el.kind !== "slab" || !supportsPlacement({ elements }, el)) return null;
     const level = elementLevel(elements, el);
     if (!level) return null;
     // A slab's top is its level's floor raised by its offset, on a sloped floor (a ramp) the one plane at this point; its thickness hangs plumb below.
-    const top = level.elevationMm + slabTopAt(el, p);
+    const slab = readableSlab(el, "support");
+    if (!slab) return null;
+    const top = level.elevationMm + slabTopAt(slab, p);
     return { top, underside: top - el.thickness };
   },
 };

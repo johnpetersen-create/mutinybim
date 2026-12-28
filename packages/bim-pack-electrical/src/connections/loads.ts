@@ -37,6 +37,8 @@ export interface MemberLoad {
   readonly basis?: { readonly text: string; readonly cite: readonly string[] };
   /** The device is demolished on this renovation: gone once the work is done, so it counts in no total (absent: it stays). */
   readonly demolished?: true;
+  /** The part it is mounted on and takes its supply from (`electrical.supply_from_host`): it is on this circuit through that part, not as a member (absent: a member). */
+  readonly throughHost?: string;
 }
 
 /** Demolished in some phase (the organization's reading of the element's phases): gone once the work is done. */

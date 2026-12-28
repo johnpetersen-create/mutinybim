@@ -1021,7 +1021,7 @@ export const SHOWCASE_CAFE_ISLAND: { readonly id: string; readonly definition: P
     familyName: "Casework, café island",
     typeName: "6'-6\" × 2'-6\" Marble & Walnut Break Island",
     category: "generic",
-    description: "Reception break room waterfall Carrara marble island with fluted walnut cabinet, brushed brass plinth, and sculpted stools.",
+    description: "Break room island with a Carrara marble top, a fluted walnut case and a brushed brass plinth.",
     ...projectPiece("architecture.marble_carrara", 1067, "1981 × 762 mm marble top and walnut case over a brass plinth. Dry island, no equipment."),
     instanceParams: [txt("room", "Room")],
     connectors: [],

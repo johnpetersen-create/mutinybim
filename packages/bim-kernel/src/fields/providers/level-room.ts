@@ -51,7 +51,8 @@ export function levelCandidates(elements: Elements, name: string): readonly Leve
 }
 
 /** Its own level id, else its geometric placement's (a wall, slab or column placed on a level). */
-function ownLevelId(el: BimElement): string | null {
+/** The level an element says it is on by id, itself or in its placement. */
+export function ownLevelId(el: BimElement): string | null {
   if ("levelId" in el && typeof el.levelId === "string") return el.levelId;
   const placement = "placement" in el ? el.placement : undefined;
   return placement && typeof placement === "object" && "levelId" in placement && typeof placement.levelId === "string" && placement.levelId !== "" ? placement.levelId : null;

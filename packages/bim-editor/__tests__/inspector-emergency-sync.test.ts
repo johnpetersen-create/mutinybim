@@ -9,11 +9,10 @@
  */
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
 import { createShowcaseDemoModel } from '@permitzip/bim-first-party/seed'
-import { executeCommand, withUpgradePolicy, type Command, type ModelState, type PartInstance, type PartTypeElement } from '@permitzip/bim-kernel'
-import { collectPlacedLuminaires } from '@permitzip/bim-pack-electrical'
+import { executeCommand, lampReads, withUpgradePolicy, type Command, type ModelState, type PartInstance, type PartTypeElement } from '@permitzip/bim-kernel'
+import { collectPlacedLuminaires, ELECTRICAL_LAMPS } from '@permitzip/bim-pack-electrical'
 import { displayText, inspectorSections, planParameterEdit, storedValue } from '../src/editor/inspector/parameter-model'
 import { syncLuminaireEmergencyEdits } from '../src/editor/electrical/emergency-sync'
-import { buildSceneLightEmitters } from '../src/editor/electrical/photometrics-heatmap'
 
 beforeAll(() => {
   installFirstPartyAddOns()
@@ -41,7 +40,7 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     })
     const photo = collectPlacedLuminaires(model).find((l) => l.id === 'lt-214')?.photo
     expect(photo).toMatchObject({ isEmergency: true, isEmergencyOnly: true, emergencyScale: factor })
-    const emitters = buildSceneLightEmitters(model)
+    const emitters = lampReads(ELECTRICAL_LAMPS, model.elements)
     const ids = emitters.map((emitter) => emitter.id)
     expect(ids).not.toContain('lt-214:sign')
     expect(ids).toEqual(expect.arrayContaining(['exit-1:sign', 'exit-2:sign', 'exit-2:em-heads']))
@@ -73,7 +72,7 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     expect(byName.has('electrical.ies_file')).toBe(false)
 
     // Starts normal (non-emergency)
-    expect(buildSceneLightEmitters(model).find((e) => e.id === 'lt-214')?.activeInBlackout).toBe(false)
+    expect(lampReads(ELECTRICAL_LAMPS, model.elements).find((e) => e.id === 'lt-214')?.activeInBlackout).toBe(false)
 
     // 1. User checks Emergency battery + sets Emergency mode = switched in PartInspector
     const textsOn: Record<string, string> = {}
@@ -92,7 +91,7 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     model = run(model, { type: 'set_parameters', id: part.id, scope: 'instance', values: syncedOn.partValues })
     model = run(model, { type: 'set_element_values', elementIds: [part.id], values: syncedOn.packValues })
 
-    const emitterOn = buildSceneLightEmitters(model).find((e) => e.id === 'lt-214')!
+    const emitterOn = lampReads(ELECTRICAL_LAMPS, model.elements).find((e) => e.id === 'lt-214')!
     expect(emitterOn.activeInBlackout).toBe(true)
     expect(emitterOn.blackoutScale).toBeGreaterThan(0)
     // Its branch is described as an emergency circuit, so the calc infers that source for display, without credit.
@@ -113,7 +112,7 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     expect(syncedGen.packValues['electrical.emergency_mode']).toBe('generator_circuit')
 
     model = run(model, { type: 'set_element_values', elementIds: [part.id], values: syncedGen.packValues })
-    const emitterGen = buildSceneLightEmitters(model).find((e) => e.id === 'lt-214')!
+    const emitterGen = lampReads(ELECTRICAL_LAMPS, model.elements).find((e) => e.id === 'lt-214')!
     expect(emitterGen.activeInBlackout).toBe(true)
     // Choosing the source declares it; the output matches the inferred circuit.
     const photoGen = collectPlacedLuminaires(model).find((l) => l.id === 'lt-214')!.photo
@@ -136,6 +135,6 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
 
     model = run(model, { type: 'set_parameters', id: part.id, scope: 'instance', values: syncedOff.partValues })
     model = run(model, { type: 'set_element_values', elementIds: [part.id], values: syncedOff.packValues })
-    expect(buildSceneLightEmitters(model).find((e) => e.id === 'lt-214')?.activeInBlackout).toBe(false)
+    expect(lampReads(ELECTRICAL_LAMPS, model.elements).find((e) => e.id === 'lt-214')?.activeInBlackout).toBe(false)
   })
 })

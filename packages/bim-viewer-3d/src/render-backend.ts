@@ -1,5 +1,6 @@
 import type * as THREE from "three";
 import type { RenderStyleDef } from "./render-style-point";
+import type { FrameDetail } from "./walk-detail";
 
 /**
  * Pluggable 3D rendering backend contract for `ModelViewer3D`.
@@ -30,6 +31,10 @@ export interface RenderBackendFrame {
   readonly quality: "draft" | "standard" | "high";
   /** True when the camera moved or scene geometry/lighting changed since the prior frame. */
   readonly dirty: boolean;
+  /** What to leave out of this frame for a device that can't keep up. Absent: nothing. */
+  readonly detail?: FrameDetail;
+  /** Someone walks here: the picture must keep up with them, and thin things must hold still as they pass. */
+  readonly walking?: boolean;
 }
 
 export interface RenderBackend {
@@ -41,7 +46,15 @@ export interface RenderBackend {
   resize(width: number, height: number, pixelRatio: number): void;
   /** Discard any accumulated temporal samples (called on camera move, model edit, or lighting change). */
   resetAccumulation(): void;
-  /** Render one frame. Returns true if the backend handled drawing to the canvas. */
+  /** Start building the shaders `frame` needs, without drawing it or waiting for them. A backend without this waits for them as it draws. */
+  prepare?(frame: RenderBackendFrame): void;
+  /** The same for what `detail` lays over the picture, while `frame` goes on being drawn with less. */
+  prepareDetail?(frame: RenderBackendFrame, detail: FrameDetail): void;
+  /**
+   * Render one frame. Returns true if the backend handled drawing to the canvas. World matrices are
+   * up to date when it is called and three.js doesn't redo them, so a backend that adds or moves
+   * something here calls `updateMatrixWorld()` on it.
+   */
   render(frame: RenderBackendFrame): boolean;
   /** Current progressive refinement status. */
   progress(): RenderBackendProgress;

@@ -255,7 +255,7 @@ describe("host controls on a live hub", () => {
     tab.client.submit(command);
     await waitFor("ordered refusal", () => tab.outcomes.length === 1);
     const refusal = expect.stringMatching(/view this model but not edit it/);
-    expect(submit).toHaveBeenCalledWith(expect.anything(), { readOnlyReason: refusal });
+    expect(submit).toHaveBeenCalledWith(expect.anything(), { readOnlyReason: refusal, writerReads: expect.any(Function) });
     expect(tab.outcomes[0]).toMatchObject({ status: "rejected", error: { code: "forbidden", message: refusal } });
     expect((await sequencer.head()).revision).toBe(base.revision);
     const key = "tab-a-earlier-save", digest = commandDigest(command);

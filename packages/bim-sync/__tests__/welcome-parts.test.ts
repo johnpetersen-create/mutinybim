@@ -6,7 +6,7 @@
  * up and began again. It now comes in parts to a client that reads them.
  */
 import type { Actor, ModelState } from "@permitzip/bim-kernel";
-import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, readModelSettings } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost, PROTOCOL_FEATURES, SyncClient, SyncHub, clientProtocol } from "../src";
 import { WELCOME_PART_CHARS } from "../src/hub";
 
@@ -23,6 +23,26 @@ async function served(model: ModelState) {
   return { hub: new SyncHub(copy.sequencer) };
 }
 const flush = async () => { for (let i = 0; i < 50; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+
+test("the sync welcome keeps pin fields flat on the wire and preserves unknown settings on the client", async () => {
+  const stored = {
+    ...DEFAULT_SETTINGS, future: { keep: true },
+    packs: [{ id: "outside", version: "1.0.0", digest: "future:build", tier: "isolated", catalogue: "west" }],
+  };
+  const settings = readModelSettings(stored);
+  const { hub } = await served({ ...large, elements: {}, settings });
+  const frames: string[] = [];
+  const conn = { id: "pin", send: (data: string) => { frames.push(data); client.receive(data); } };
+  const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, sam,
+    { onView: () => undefined }, 0, { modelId: large.modelId });
+  hub.join(conn);
+  client.opened();
+  await flush();
+  expect(JSON.parse(frames.find(frame => frame.startsWith('{"type":"welcome",'))!).model.settings).toEqual(stored);
+  expect(client.confirmedModel()?.settings).toEqual(settings);
+  client.closed();
+  hub.leave(conn);
+});
 
 test("a client that reads parts gets the same model, and hears how much of it is here", async () => {
   const { hub } = await served(large);

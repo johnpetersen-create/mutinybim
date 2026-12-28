@@ -188,11 +188,12 @@ function findingsOf(ctx: ScriptContext, el: BimElement): AnchorFinding[] {
   return allAnchorFindings(el, elementsAround(ctx, el), onWorkingIfAny(ctx, unitSystemOf));
 }
 
-function assemblyElement(ctx: ScriptContext, call: string, id: string): BimElement {
+function findAssembly(ctx: ScriptContext, call: string, id: string) {
   const el = ctx.model.find(id);
   if (!el) throw new ScriptRunError(`${call}: there is no element ${id}. Include it in the script's reads.`);
-  if (!readAnchorAssembly(el)) throw new ScriptRunError(`${call}: ${id} is not a base plate assembly (class ${ANCHOR_ASSEMBLY_CLASS}).`);
-  return el;
+  const assembly = readAnchorAssembly(el);
+  if (!assembly) throw new ScriptRunError(`${call}: ${id} is not a base plate assembly (class ${ANCHOR_ASSEMBLY_CLASS}).`);
+  return { el, assembly };
 }
 
 function valuesOf(v: { readonly thickness: number; readonly hole: number; readonly rodDia: number; readonly rodLen: number; readonly emb: number; readonly rods: readonly RodPoint[]; readonly count?: number; readonly pattern: RodPattern }, extra: { readonly mark?: string | null; readonly rodMark?: string | null; readonly plateMaterial?: string | null; readonly rodMaterial?: string | null; readonly column?: string | null; readonly support?: string | null }): Record<string, number | string | null> {
@@ -274,8 +275,7 @@ export const anchorage = {
    */
   update(ctx: ScriptContext, id: string, patch: AnchorAssemblyUpdate): void {
     const call = "anchorage.update";
-    const el = assemblyElement(ctx, call, id);
-    const a = readAnchorAssembly(el)!;
+    const { el, assembly: a } = findAssembly(ctx, call, id);
     if (el.kind !== "component" || el.placement?.kind !== "point") throw new ScriptRunError(`${call}: ${id} has no point placement.`);
     const num = (v: unknown, what: string): number => {
       if (typeof v !== "number" || !Number.isFinite(v)) throw new ScriptRunError(`${call}: ${id} stores no valid ${what} to keep. Give it.`);
@@ -359,8 +359,7 @@ export const anchorage = {
 
   /** Everything an assembly stores, in lengths, with its derived plate volume and weight and its current findings. */
   read(ctx: ScriptContext, id: string): AnchorAssemblyRead {
-    const el = assemblyElement(ctx, "anchorage.read", id);
-    const a = readAnchorAssembly(el)!;
+    const { el, assembly: a } = findAssembly(ctx, "anchorage.read", id);
     const rods = a.rods ?? [];
     const opt = (v: unknown): Measure | null => (typeof v === "number" && Number.isFinite(v) ? len(v) : null);
     const projection = rodProjectionMm(a);
@@ -389,7 +388,7 @@ export const anchorage = {
 
   /** The geometry and reference findings for one assembly: errors cannot be built; warnings are worth a look. */
   findings(ctx: ScriptContext, id: string): AnchorFinding[] {
-    return findingsOf(ctx, assemblyElement(ctx, "anchorage.findings", id));
+    return findingsOf(ctx, findAssembly(ctx, "anchorage.findings", id).el);
   },
 
   /** Rod centres a rectangular pattern would give on a plate, in the plate frame, before anything is made. Refused in words when the counts and spacings disagree. */

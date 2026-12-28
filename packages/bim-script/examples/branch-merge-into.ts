@@ -21,8 +21,20 @@
  * ] });
  * This keeps the parent's first element and this branch's second element.
  *
- * A merge considers the whole branch. There is no `onlyIds` filter. The kit
- * refuses unknown merge options. Review all changes before approving.
+ * An `up_to_date` preview means this merge would change nothing. For G-708
+ * step 8, merge "Facade rework (storefront)" into "Unified construction set".
+ * Set `conflictId` to "wall-g708-storefront" and `choose` to "ours" to keep
+ * the target's wall. After applying, clear `conflictId` and preview the same
+ * merge again. Compare the storefront wall on both branches.
+ *
+ * The answer can also list `not_deleted`: records the source deleted that the
+ * target still has, where the history can't show the target got them from the
+ * source. The merge leaves those. Look at each one on the target and delete it
+ * there if it should go.
+ *
+ * Step "canopy" uses includeIds to bring only the G-708 canopy wall across.
+ * A later full merge still considers the pinned storefront. Leave the source
+ * open, include any dependencies and review the preview before approving.
  *
  * Step "onto-main" is for a branch whose parent already merged into Main
  * (re-parent on merge): it rebases the current branch onto Main with
@@ -73,6 +85,7 @@ export default defineScript({
       choices: [
         { value: "inspect", label: "List branches and their parents" },
         { value: "fork", label: "Start a branch from the target branch" },
+        { value: "canopy", label: "Merge only the Showcase canopy wall" },
         { value: "merge", label: "Merge the source branch into the target branch" },
         { value: "rebase", label: "Pull the parent's changes into the current branch" },
         { value: "onto-main", label: "Rebase onto Main once the parent merged into Main" },
@@ -96,6 +109,10 @@ export default defineScript({
     if (step === "fork") {
       branches.create(ctx, { name, from: target });
       ctx.label(`Start "${name.trim()}" from "${target.trim()}"`);
+      return;
+    }
+    if (step === "canopy") {
+      branches.mergeInto(ctx, { source: "Facade rework (storefront)", target, includeIds: ["wall-g708-canopy"] });
       return;
     }
     if (step === "merge") {

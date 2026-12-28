@@ -784,11 +784,13 @@ function deviceTypes(version: string): LibraryEntry[] {
 
   const light = (id: string, familyName: string, typeName: string, watts: number, voltage: number, emergency: boolean, size: readonly [number, number], symbol: SymbolPrimitive[]): LibraryEntry => ({
     id,
+    ...(id.startsWith("builtin:linear-pendant-") ? { hosting: "suspended" as const } : {}),
     definition: {
       familyName,
       typeName,
       category: "lighting_fixture",
-      ...(id.includes("wall-pack") ? { hosting: "wall_face" as const } : {}),
+      // A light that can go up more than one way says nothing: an exit sign.
+      ...(id.includes("wall-pack") ? { hosting: "wall_face" as const } : /^builtin:(troffer|downlight)-/.test(id) ? { hosting: "ceiling" as const } : {}),
       typeParams: [length("length", "Length"), length("width", "Width"), num("watts", "Input power", "w"), num("voltage", "Voltage", "v")],
       typeValues: { length: size[0], width: size[1], watts, voltage },
       instanceParams: [

@@ -30,3 +30,15 @@ export function hasModeledParts(model: ModelState): boolean {
   for (const el of elementValues(model.elements)) if (el.kind === "part_type" && el.definition.model) return true;
   return false;
 }
+
+/**
+ * The engine, before a server checks a model for clashes, so that it measures
+ * the same solids as the editor. Most modeled parts split without it
+ * (`partClashCells`); an imported body doesn't. When the engine can't load
+ * (already logged) the check still runs, and what it could only measure on an
+ * outline says so.
+ */
+export async function partGeometryForChecks(model: ModelState): Promise<void> {
+  if (partGeometryReady() || !hasModeledParts(model)) return;
+  await initPartGeometry().catch(() => undefined);
+}

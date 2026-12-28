@@ -139,6 +139,32 @@ describe("sequence of operation", () => {
     expect(found()[1]).toBe("sequence-energy-economizer: RTU-4 closes free cooling above 72 °F in its sequence, and its data doesn't say it has an economizer, so its EnergyPlus run has no free cooling");
   });
 
+  it("an outdoor enthalpy limit is offered beside the dry bulb limit, prints with it, and is never filled in", () => {
+    const economizer = (id: string, limits: PartSection["params"]) => type(id, [section("oa_damper", "Outdoor air damper", "damper", { control: "modulating", economizer: true, ...limits }), section("ra_damper", "Return damper", "damper", { control: "modulating" }), ...FAN_AND_DX, OWN], { supply_cfm: 1600, outdoor_cfm: 500 });
+    const m = new Plant();
+    m.unit("u1", economizer("t-dry-bulb", { economizer_high_limit_f: 65 }), 0, "RTU-1");
+    m.unit("u2", economizer("t-both", { economizer_high_limit_f: 70, economizer_high_limit_btu_lb: 30 }), 20 * FT, "RTU-2");
+    m.unit("u3", economizer("t-none", {}), 40 * FT, "RTU-3");
+    m.unit("u4", economizer("t-enthalpy", { economizer_high_limit_btu_lb: 30 }), 60 * FT, "RTU-4");
+    const plan = (id: string) => starterSequenceOf(m.head.elements, id)!;
+    const limits = (settings: readonly { readonly name_in_text: string }[]) => settings.map((s) => s.name_in_text).filter((n) => n === "ehi" || n === "ehh");
+    // Asked for, then only offered.
+    expect(["u1", "u2", "u3", "u4"].map((id) => [limits(plan(id).settings), limits(plan(id).optional)])).toEqual([[[], ["ehh"]], [[], []], [["ehi"], ["ehh"]], [[], ["ehi"]]]);
+    const offered = plan("u1").optional.map(({ name_in_text: _name, ...s }) => ({ ...s, setpoint: "28" }));
+    m.starter("u1");
+    expect(step(m.head, "economizer", "u1").text).toContain("(OAT) at or below 65 °F, open");
+    m.points("u1", offered);
+    expect(step(m.head, "economizer", "u1").text).toContain("(OAT) at or below 65 °F and 28 Btu/lb, open");
+    expect(plan("u1").optional).toEqual([]);
+    m.starter("u3");
+    expect(step(m.head, "economizer", "u3").text).toContain("(OAT) at or below MISSING, open");
+    // The unit's own limit is the one its run uses, and another in the sequence is a finding.
+    m.starter("u2");
+    m.points("u2", offered);
+    expect(step(m.head, "economizer", "u2").text).toContain("at or below 70 °F and 30 Btu/lb, open");
+    expect(findings(m.head).filter((f) => f.startsWith("sequence-energy-economizer"))).toEqual(["sequence-energy-economizer: RTU-2 closes free cooling above 28 Btu/lb in its sequence, and at 30 Btu/lb in its EnergyPlus run"]);
+  });
+
   it("the control flow strip shows a damper position until the unit measures outdoor air, and leaves out what a step no longer says", () => {
     const m = new Plant();
     m.unit("u1", HEAT_PUMP_LIKE, 0, "RTU-1");

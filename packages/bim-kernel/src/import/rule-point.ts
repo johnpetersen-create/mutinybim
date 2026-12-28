@@ -4,8 +4,9 @@ import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
 import type { HostFromShape } from "./host-from-shape";
+import type { ChoosePipeMaterial } from "./pipe-material-choice";
 import { KERNEL_IMPORT_RULES } from "./rules";
-import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult } from "./types";
+import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult, ImportSource } from "./types";
 
 /**
  * How a class's instances come in from a linked model (contract 1.7.0,
@@ -32,6 +33,10 @@ export interface ImportRuleContext {
   readonly fields: Readonly<Record<string, string | number | boolean>>;
   /** The class's `ifc.import.options`. */
   readonly options: Readonly<Record<string, string | number | boolean>>;
+  /** Ask about a schematic diameter in this proposal. No selection means keep the source linked. */
+  readonly reviewPipeSize?: (id: string, product: string, nominalMm: number, outsideMm: number, drawnMm: number) => boolean;
+  /** Ask which product a pipe of a material this model doesn't know is (`pipe-material-choice.ts`). No choice means keep it linked. */
+  readonly choosePipeMaterial?: ChoosePipeMaterial;
   /** The element id a product (and an optional suffix for a second record) becomes. Stable for a source. */
   idFor(sourceId: string, suffix?: string): ElementId;
   /** The level the product's storey maps to (the nearest level when it has none). */
@@ -94,6 +99,8 @@ export interface ImportRuleContext {
   openingsIn?(wall: ImportProduct): readonly ImportProduct[];
   /** Explicit fills of this host whose classes opt into measuring frame depth. */
   readonly depthFills?: readonly ImportProduct[];
+  /** Distance from the run face to the source branch end, verified while seating a tap. */
+  readonly tapDepthMm?: number;
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */
@@ -154,6 +161,10 @@ export interface ImportRuleDef {
   readonly forKinds?: readonly string[];
   /** Lower runs first (hosts before what they host). Absent: 10. */
   readonly order?: number;
+  /** Optional IFC entity names this rule may convert as a fallback when a primary rule declines (e.g. sloped/mesh bridge beams). */
+  readonly fallbackForEntities?: readonly string[];
+  /** Gate determining whether this fallback rule applies for a declined product in the given source. */
+  canFallback?(product: ImportProduct, reason: string, source: ImportSource): boolean;
   convert(product: ImportProduct, ctx: ImportRuleContext): ImportRuleResult;
   /**
    * Set on a rule that converts a group of the file: the records the group becomes, or why it wasn't brought in

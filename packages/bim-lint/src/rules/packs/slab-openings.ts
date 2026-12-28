@@ -26,6 +26,7 @@ export const slabOpeningRules: readonly RuleDef[] = [
     id: SLAB_OPENING_INVALID,
     version: 1,
     pack: "placement",
+    constructability: "opening conflict",
     severity: "warning",
     title: "A slab opening outside the slab, duplicated, overlapping another or crossing itself",
     scope: "element",

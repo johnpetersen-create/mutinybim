@@ -141,12 +141,20 @@ export class ModelFileBytes {
 
 /** Buffers given to the system in one call. */
 const PARTS_PER_WRITE = 1024;
+/** Bytes given to the system in one call, unless one buffer alone has more. At 2 GiB, Node's count of what was written overflows. */
+const BYTES_PER_WRITE = 256 * 1024 * 1024;
 
 /** Writes every byte of `parts`, in order, at the handle's position. */
 export async function writeParts(handle: Pick<FileHandle, "write" | "writev">, parts: readonly Buffer[]): Promise<void> {
-  for (let start = 0; start < parts.length; start += PARTS_PER_WRITE) {
-    const group = parts.slice(start, start + PARTS_PER_WRITE);
-    const size = group.reduce((sum, part) => sum + part.length, 0);
+  for (let start = 0; start < parts.length;) {
+    const group: Buffer[] = [];
+    let size = 0;
+    for (const part of parts.slice(start, start + PARTS_PER_WRITE)) {
+      if (group.length > 0 && size + part.length > BYTES_PER_WRITE) break;
+      group.push(part);
+      size += part.length;
+    }
+    start += group.length;
     const { bytesWritten } = await handle.writev(group);
     if (bytesWritten === size) continue;
     // The system may take only part of a write.

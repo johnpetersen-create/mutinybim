@@ -1,7 +1,7 @@
 import type { DimSpec } from "./annotations";
 
 /** Turn a detail's measurement with its geometry, both at insertion and in
- * the modify tools. A linear dimension always projects onto a paper axis,
+ * the modify tools. A linear dimension projects onto an axis of the detail,
  * including when the horizontal default was omitted. Paper y increases down. */
 export function transformDetailDimension(dim: DimSpec, degrees: number, scale: number): DimSpec | string {
   if (dim.textOverride && Math.abs(scale - 1) > 1e-9) return "A dimension has fixed text. Place it at scale 1 or remove the override.";

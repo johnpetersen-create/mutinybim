@@ -65,6 +65,11 @@ export interface CatalogEntryUse {
 export interface CatalogEntryReferences {
   /** What a list of them is called in a refusal ("devices and load points"). */
   readonly plural: string;
+  /** Existing uses invalidated by an edit, checked under the original key before any rename. */
+  editConflict?(elements: Readonly<Record<string, BimElement>>, key: string, prior: object, next: object): {
+    readonly uses: readonly CatalogEntryUse[];
+    readonly reason: string;
+  } | null;
   /** Elements naming the record whose key (`catalogKey`) is `key`, in model order. */
   find(elements: Readonly<Record<string, BimElement>>, key: string): readonly CatalogEntryUse[];
   /**

@@ -29,6 +29,8 @@ interface Page {
   resets: number;
   stalledUntil: number;
   gone: boolean;
+  /** Whether it has read all it needs to carry out the rules. */
+  ready: boolean;
   /** The game as this page has it. */
   game: WalkGame;
 }
@@ -46,6 +48,7 @@ function walk(game = make(), lagMs = 40, guests: readonly string[] = []) {
   let trouble: (to: string, said: string) => Way | null = () => null;
   /** Everyone who ran the round, in order, as the hub has it. */
   const ran: string[] = [];
+  let memberRan = false;
   const post = (due: number, run: () => void) => { line.push({ due, order: order++, run }); };
   const deliver = (from: string, said: string, runs: boolean) => {
     for (const to of pages) {
@@ -60,16 +63,23 @@ function walk(game = make(), lagMs = 40, guests: readonly string[] = []) {
   };
   const enter = (name: string, x = 0): Page => {
     const page: Page = {
-      name, seen: [], at: { x, y: 0, z: 0 }, resets: 0, stalledUntil: -1, gone: false, game,
+      name, seen: [], at: { x, y: 0, z: 0 }, resets: 0, stalledUntil: -1, gone: false, ready: true, game,
       round: new WalkRound(game, {
         fresh: () => new WalkGamePlay(page.game, bindWalkGame(page.game, elements)),
         reset: () => { page.resets++; },
-        outranks: (from) => guests.includes(from) && !guests.includes(name),
+        guest: (who) => guests.includes(who || name),
+        ready: () => page.ready,
         send: (said, runs) => post(now + lagMs, () => {
           expect(said.length).toBeLessThanOrEqual(runs ? MAX_WALK_ROUND_CHARS : MAX_WALK_ROUND_ASK_CHARS);
           if (page.gone) return;
           if (!runs) leases.free("game", name, now);
-          else if (!leases.hold("game", name, now, guests.includes(name) ? 0 : 1)) return;
+          else {
+            // As the hub does: a guest never says how a round stands that a member ran, while one is here.
+            memberRan &&= pages.some((p) => !p.gone && !guests.includes(p.name));
+            if (memberRan && guests.includes(name)) return;
+            if (!leases.hold("game", name, now, guests.includes(name) ? 0 : 1)) return;
+            memberRan ||= !guests.includes(name);
+          }
           longest = Math.max(longest, JSON.stringify(said).length);
           if (runs && ran.at(-1) !== name) ran.push(name);
           deliver(name, said, runs);
@@ -170,6 +180,97 @@ it("gives a thing two people take at once to one of them", () => {
     expect(a.round.now()?.itemAt("lamp")).toEqual({ x: 5000, y: 0, z: 0 });
     same(a, b, c);
   }
+});
+
+describe("a page that is still reading what the rules work", () => {
+  it("begins a round once it has, and not if its person stopped meanwhile", () => {
+    for (const stops of [false, true]) {
+      const w = walk();
+      const a = w.enter("a");
+      a.ready = false;
+      a.round.begin("player", w.clock());
+      w.run(3);
+      expect([a.round.now(), a.round.opening(), a.resets]).toEqual([null, true, 0]);
+      if (stops) a.round.stop(w.clock());
+      a.ready = true;
+      w.run(1);
+      expect([a.round.now() !== null, a.round.opening(), a.resets]).toEqual([!stops, false, stops ? 0 : 1]);
+    }
+  });
+
+  it.each([["asked first", 0], ["asked after the round began", 2]])("comes into someone else's round and begins none, when it %s", (_, wait) => {
+    const w = walk();
+    const [a, b] = [w.enter("a"), w.enter("b")];
+    a.ready = false;
+    if (wait === 0) a.round.begin("player", w.clock());
+    w.run(1);
+    b.round.begin("player", w.clock());
+    w.run(wait);
+    if (wait > 0) a.round.begin("player", w.clock());
+    w.run(1);
+    const id = b.round.round();
+    expect([a.round.round(), a.round.opening()]).toEqual([id, false]);
+    a.ready = true;
+    w.run(3);
+    expect([a.round.round(), b.round.round(), a.resets, b.resets]).toEqual([id, id, 1, 1]);
+    expect(seats(a, b)).toEqual(["player~2", "player~1"]);
+    expect(w.ran).toEqual(["b"]);
+    same(a, b);
+  });
+
+  it("ends in one round when two wait and are ready at once", () => {
+    const w = walk();
+    const [a, b] = [w.enter("a"), w.enter("b")];
+    for (const page of [a, b]) {
+      page.ready = false;
+      page.round.begin("player", w.clock());
+    }
+    w.run(1);
+    a.ready = b.ready = true;
+    w.run(3);
+    expect(w.ran).toHaveLength(1);
+    expect(seats(a, b).sort()).toEqual(["player~1", "player~2"]);
+    same(a, b);
+  });
+
+  it("only watches a round that arrives after its person stopped", () => {
+    const w = walk();
+    const [a, b] = [w.enter("a"), w.enter("b")];
+    b.round.begin("player", w.clock());
+    w.run(2);
+    a.ready = false;
+    a.round.stop(w.clock());
+    w.run(1);
+    expect(seats(a, b)).toEqual([null, "player~1"]);
+  });
+
+  it("leaves going on to someone who has read it", () => {
+    const w = walk();
+    const [a, b, c] = [w.enter("a"), w.enter("b"), w.enter("c")];
+    a.round.begin("player", w.clock());
+    w.run(3);
+    b.ready = false;
+    w.leave(a);
+    w.run(5);
+    expect([b.round.running(), c.round.running()]).toEqual([false, true]);
+    same(b, c);
+  });
+
+  it("starts over once it has, when someone asks for another", () => {
+    const w = walk(make({ timeLimitSeconds: 10 }));
+    const [a, b] = [w.enter("a"), w.enter("b")];
+    a.round.begin("player", w.clock());
+    w.run(12);
+    expect(a.round.now()?.playing()).toBe(false);
+    a.ready = false;
+    b.round.begin("player", w.clock());
+    w.run(1);
+    expect(a.resets).toBe(1);
+    a.ready = true;
+    w.run(1);
+    expect([a.resets, a.round.now()?.playing(), b.round.now()?.playing()]).toEqual([2, true, true]);
+    same(a, b);
+  });
 });
 
 it.each(["leaves", "hides their page"] as const)("goes on within two seconds when the one who runs it %s, and nothing starts over", (how) => {
@@ -339,6 +440,67 @@ it("a guest runs it while only guests are there, and a member who comes in takes
   same(g, h, m);
   w.run(5);
   expect(w.ran).toEqual(["g", "m"]);
+});
+
+it("a guest who plays while a member is there plays in a round that member's page runs", () => {
+  const w = walk(make(), 40, ["g", "h"]);
+  const [g, m] = [w.enter("g"), w.enter("m")];
+  w.run(1);
+  g.round.begin("player", w.clock());
+  expect(g.round.now()).toBeNull();
+  w.run(2);
+  expect(w.ran).toEqual(["m"]);
+  // The member only watches, until they want to play.
+  expect(seats(g, m)).toEqual(["player~1", null]);
+  same(g, m);
+  m.round.begin("player", w.clock());
+  w.run(1);
+  expect(seats(g, m)).toEqual(["player~1", "player~2"]);
+  // Their page stalls: a guest's never puts its own in the place of a round a member runs.
+  const h = w.enter("h");
+  w.run(1);
+  const before = ticks(h) ?? 0;
+  w.stall(m, 2500);
+  w.run(4);
+  expect(w.ran).toEqual(["m"]);
+  expect(ticks(h)).toBeGreaterThan(before);
+  same(g, h, m);
+  // Only guests are left.
+  w.leave(m);
+  w.run(4);
+  expect(w.ran).toEqual(["m", "g"]);
+  same(g, h);
+});
+
+it("a guest whose members' pages never begin it plays anyway", () => {
+  const w = walk(make(), 40, ["g"]);
+  const [g, m] = [w.enter("g"), w.enter("m")];
+  w.stall(m, 60_000);
+  w.run(1);
+  w.trouble(() => "drop");
+  g.round.begin("player", w.clock());
+  w.run(5);
+  expect([g.round.seat(), m.round.now()]).toEqual(["player~1", null]);
+});
+
+it("a guest can't speak for somebody else's page, or take more than one seat", () => {
+  const w = walk(make(), 40, ["g", "h"]);
+  const [m, g] = [w.enter("m"), w.enter("g")];
+  w.enter("h");
+  m.round.begin("player", 0);
+  w.run(2);
+  const seated = m.round.now()?.players().filter((p) => !p.npc).map((p) => p.id);
+  expect(seated).toHaveLength(3);
+  // The one the round is told about: `g` says it is `h`, and wants to stop.
+  m.round.hear("g", JSON.stringify({ me: "page-h", did: [[99, "out", ""]] }), false, w.clock());
+  // And the names of pages nobody has.
+  for (let i = 0; i < 40; i++) m.round.hear("g", JSON.stringify({ me: `made-up-${i}`, did: [[1, "in", "player"]] }), false, w.clock());
+  expect(m.round.seatOf("h")).toBe("player~3");
+  expect(m.round.others()).toBe(2);
+  w.run(3);
+  expect(m.round.now()?.players().filter((p) => !p.npc)).toHaveLength(3);
+  expect(g.round.seat()).not.toBeNull();
+  same(m, g);
 });
 
 it("sends a big round in pieces that a guest may send too", () => {

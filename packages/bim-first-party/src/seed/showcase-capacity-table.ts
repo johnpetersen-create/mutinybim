@@ -10,8 +10,10 @@ import { capacityOnType } from "./showcase-unit-selection";
  * The tables are blank where the wet bulb would be above the dry bulb. The
  * reheat tables are printed at one entering dry bulb with the coil's bypass
  * factors, and many of their rows heat the air while they dry it. One reheat
- * row can't be right as printed, so it is left out and estimated. The sheet is
- * a live drawing of the placed unit's type with the cells marked.
+ * row can't be right as printed, so it is left out and estimated. The unit runs
+ * stage 1 at an airflow 1.8% under the lowest its tables print, so the table is
+ * held there and the sheet says so. The sheet is a live drawing of the placed
+ * unit's type with the cells marked.
  *
  * The unit is planned work on no duct system, so it joins no load, schedule of
  * served rooms or energy model of the building. Every number is made up.
@@ -20,9 +22,10 @@ export const CAPACITY_TABLE_SHEET = "sheet-m317";
 export const CAPACITY_TABLE_UNIT = "rtu-m317";
 export const CAPACITY_TABLE_TYPE = "showcase.rtu-catalog-tables";
 
+/** `airflowCfm`: the middle of the tables' airflows. `runsAtCfm`: what the unit moves in that stage. */
 const STAGES = [
-  { airflowCfm: 1300, btuh: 38_000, bypassFactors: { 1100: 0.05, 1300: 0.06, 1500: 0.08 } },
-  { airflowCfm: 1900, btuh: 60_000, bypassFactors: { 1600: 0.06, 1900: 0.08, 2200: 0.11 } },
+  { airflowCfm: 1300, runsAtCfm: 1080, btuh: 38_000, bypassFactors: { 1100: 0.05, 1300: 0.06, 1500: 0.08 } },
+  { airflowCfm: 1900, runsAtCfm: 1900, btuh: 60_000, bypassFactors: { 1600: 0.06, 1900: 0.08, 2200: 0.11 } },
 ] as const;
 
 /** Straight lines in each condition, to the nearest hundred. `reheatShare` of the cooling comes back as heat. */
@@ -45,7 +48,7 @@ export const catalogTables = (): CoolingCapacityTableSpec => ({
   basis: "gross",
   source: "Made-up catalog table CAT-RTU-5, not a manufacturer's data",
   stages: STAGES.map((stage) => ({
-    airflowCfm: stage.airflowCfm,
+    airflowCfm: stage.runsAtCfm,
     rows: printed(stage, [75, 80, 85]),
     subcooling: { rows: printed(stage, [80], 0.25), dryBulbCorrection: { tableDryBulbF: 80, bypassFactors: stage.bypassFactors } },
     hotGasReheat: {

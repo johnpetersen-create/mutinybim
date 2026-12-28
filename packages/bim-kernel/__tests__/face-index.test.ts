@@ -29,7 +29,7 @@ function face(id: number, u: number, v: number, r: number, sides: number, turn: 
   });
   const us = poly.map((q) => q.u);
   const vs = poly.map((q) => q.v);
-  return { owner: `f${id}`, piece: id, poly, a, b, c, minU: Math.min(...us), minV: Math.min(...vs), maxU: Math.max(...us), maxV: Math.max(...vs), light: 1, meanNear: near };
+  return { owner: `f${id}`, piece: id, poly, a, b, c, minU: Math.min(...us), minV: Math.min(...vs), maxU: Math.max(...us), maxV: Math.max(...vs), light: 1 };
 }
 
 /** Looks at every face for every edge. */

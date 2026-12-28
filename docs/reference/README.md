@@ -12,6 +12,8 @@ Generated from the code on every change, for people and for agents. For guides a
   - [ctx: the script context](script-kit/ctx.md): What a script's `run(ctx)` gets: reading the model slice it declared, sending edits, running calcs and reads, proposals, labels and reports.
   - [units](script-kit/units.md): Typed lengths and other measures. Every length a kit function takes is a `units.*` value, never a bare number.
   - [building](script-kit/building.md): Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and spaces.
+  - [starters](script-kit/starters.md): Building-type starters: a rule table whose every rule says its source (firm, code with a citation, or rule of thumb), the person's values over the rules, and a trace of which one set each value written.
+  - [barriers](script-kit/barriers.md): Water, air, vapor and thermal control on the walls, roofs and parts already in a model: which piece keeps out what, which goes over which, how each edge stops, the laps measured from the bodies, and the order they go in.
   - [routes](script-kit/routes.md): Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends, and connecting into a run.
   - [equipment](script-kit/equipment.md): Placing parts (equipment, fixtures, devices) by type, and their connectors.
   - [parts](script-kit/parts.md): Making part types: a part's bodies, connectors and parameters.
@@ -20,6 +22,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [charts](script-kit/charts.md): Charts on sheets that read the model: what to plot, the marks and axes, and the numbers a chart prints. They redraw when the model changes.
   - [markups](script-kit/markups.md): Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups.
   - [drafting](script-kit/drafting.md): Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA.
+  - [reinforcement](script-kit/reinforcement.md): Structural annotation text: bar callouts built from the bar name, count and spacing the drawing states. Reinforcement itself is drawn with the trade-neutral `drafting.path`, `drafting.distribute` and `drafting.modify`; nothing is sized, looked up or checked.
   - [checks](script-kit/checks.md): Checks a script runs on its own output before a person sees it.
   - [games](script-kit/games.md): Games and rehearsals people play while walking through the model, with NPCs, a clock and scores.
   - [workcells](script-kit/workcells.md): Inspect a saved slider and check its full travel against the current model.
@@ -40,6 +43,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [rendering](script-kit/rendering.md): Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries.
   - [use](script-kit/use.md): What people can use while walking through the model, and what using it does: list it, change it on any door or part, and try it out without a viewer.
   - [sightlines](script-kit/sightlines.md): Line-of-sight studies: from eye-level viewpoints, whether rooftop equipment or exhaust discharges are hidden behind parapets or screens, with eye-level views, sightline sections and a verdict table for a sheet.
+  - [effects](script-kit/effects.md): What the model's own links turn on and off: which parts follow a breaker, a switch or a thermostat, and what changes when one is thrown.
   - [ifc](script-kit/ifc.md): Data an imported IFC object kept when it became a native element: every property set and quantity set its file gave, with lists, ranges, enumerations and tables as the file wrote them, and whether its quantities still describe the element.
   - [branches](script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept).
   - [pullRequests](script-kit/pull-requests.md): Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge.

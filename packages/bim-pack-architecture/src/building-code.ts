@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementLevel, elementsOfKind, slabIsSloped, type BimElement, type Slab, type Vec2 } from "@permitzip/bim-kernel";
-import { clip, feet, type RuleParamDef, type RuleParamValue } from "@permitzip/bim-lint";
+import { clip, feet, type LinkedRef, type RuleParamDef, type RuleParamValue } from "@permitzip/bim-lint";
 import { checkStairArrival } from "./stair-arrival";
 import { insideSlab, resolvedStair, slabEdges, slabTop, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
-import { asStair, STAIR_KIND, type StairFlightLayout, type StairLandingLayout, type StairRecord } from "./kinds";
+import { asStair, stairLandingDepth, STAIR_KIND, type StairFlightLayout, type StairLandingLayout, type StairRecord } from "./kinds";
 import { RAILING_KIND } from "./railing";
 
 /**
@@ -17,7 +17,8 @@ import { RAILING_KIND } from "./railing";
  * - `fail`: measured, and outside the limit;
  * - `pass`: measured, and within it (the item carries the evidence);
  * - `unverified`: the model lacks what the check needs (no guard, wall or
- *   railing modelled at an open edge; no floor at a stair's foot).
+ *   railing modelled at an open edge; no floor at a stair's foot), or
+ *   stairs are in a linked model (`linked-stairs.ts`).
  *
  * The lint rules (`building-code-rules.ts`) report fails and unverified items
  * as findings; `checks.buildingCode` returns every item, passes included.
@@ -51,7 +52,10 @@ export interface CodeCheckItem {
   /** Code and section, e.g. "IBC 2021 1011.5.2". */
   readonly section: string;
   readonly status: CodeStatus;
+  /** Ours. Empty for stairs in a linked model. */
   readonly elementIds: readonly string[];
+  /** The stairs and flights of one linked model that a review couldn't measure. */
+  readonly linked?: readonly LinkedRef[];
   /** What was measured: "flight 1", "edge 3", "tier Level 2". Part of a finding's id. */
   readonly subject: string;
   readonly measured?: number;
@@ -133,6 +137,8 @@ const VEHICLE_WORDS_DEF: RuleParamDef = {
 interface StairContext {
   readonly stair: StairRecord;
   readonly flights: readonly StairFlightLayout[];
+  readonly firstFlight: StairFlightLayout;
+  readonly lastFlight: StairFlightLayout;
   readonly landings: readonly StairLandingLayout[];
   readonly level: string;
 }
@@ -142,7 +148,10 @@ function stairContext(scene: CodeScene, el: BimElement, once: Once): StairContex
     const stair = asStair(el);
     const resolved = stair && resolvedStair(scene.model.elements, stair);
     if (!stair || !resolved) return null;
-    return { stair, flights: resolved.layout.flights, landings: resolved.layout.landings, level: levelName(scene, el) };
+    const { flights, landings } = resolved.layout;
+    const firstFlight = flights[0], lastFlight = flights.at(-1);
+    if (!firstFlight || !lastFlight) throw new Error("The stair layout has no flights.");
+    return { stair, flights, firstFlight, lastFlight, landings, level: levelName(scene, el) };
   });
 }
 
@@ -188,7 +197,7 @@ function riserTread(scene: CodeScene, el: BimElement, p: CodeParams, once: Once)
   const items: CodeCheckItem[] = [];
   const last = c.flights.length - 1;
   // The first and last risers are set by the floors, not the stair: read them from the slabs modelled there.
-  const first = c.flights[0]!, end = c.flights[last]!;
+  const { firstFlight: first, lastFlight: end } = c;
   const foot = floorTopNear(scene, flightPoint(first, -150), first.z0, el.id);
   const headPoint = flightPoint(end, end.runMm + 150);
   const arrival = c.stair.arrivalSlabId ? checkStairArrival(scene.model.elements, c.stair, 0) : null;
@@ -258,7 +267,7 @@ function stairWidth(scene: CodeScene, el: BimElement, p: CodeParams, once: Once)
   const reduced = num(p, "occupant_load", 50) < num(p, "reduced_below_occupants", 50);
   const need = (reduced ? num(p, "reduced_min_width_in", 36) : num(p, "min_width_in", 44)) * IN;
   const w = c.stair.widthMm;
-  const f = c.flights[0]!;
+  const f = c.firstFlight;
   const ok = w >= need - EPS;
   return [{
     rule: STAIR_WIDTH_RULE, section, status: ok ? "pass" : "fail", elementIds: [el.id], subject: "width",
@@ -278,17 +287,29 @@ function stairLanding(scene: CodeScene, el: BimElement, p: CodeParams, once: Onc
   const w = c.stair.widthMm;
   const straight = (c.stair.form ?? "straight") === "straight";
   const need = straight ? Math.min(w, num(p, "straight_run_cap_in", 48) * IN) : w;
-  const u = c.flights[0]!.u;
+  const { u } = c.firstFlight;
   return c.landings.map((l, i) => {
     // Depth in the direction of travel: the landing's extent along the first flight.
-    const along = l.outline.map((q) => q.x * u.x + q.y * u.y);
-    const depth = Math.max(...along) - Math.min(...along);
+    const depth = stairLandingDepth(l, u);
     const cx = l.outline.reduce((s, q) => s + q.x, 0) / l.outline.length;
     const cy = l.outline.reduce((s, q) => s + q.y, 0) / l.outline.length;
     const ok = depth >= need - EPS;
+    const landing = {
+      rule: STAIR_LANDING_RULE, section, elementIds: [el.id], subject: `landing ${i + 1}`,
+      at: marker(c.level, { x: cx, y: cy }, l.zTop), required: inch(need), unit: "in",
+    } as const;
+    // Older stairs draw at least the stair width. That extra depth cannot establish
+    // compliance when the depth saved on the stair is short of the minimum.
+    const saved = c.stair.landingDepthMm;
+    if (ok && c.stair.treadMm === undefined && saved !== undefined && saved < need - EPS && depth - saved > EPS) {
+      return {
+        ...landing, status: "unverified",
+        values: { saved_depth_in: inch(saved), drawn_depth_in: inch(depth) },
+        message: clip(`Stair landing ${i + 1} was saved at ${inch(saved)} in. and drawn at ${inch(depth)} in. Verify the depth against the ${inch(need)} in. minimum (${section}).`),
+      } satisfies CodeCheckItem;
+    }
     return {
-      rule: STAIR_LANDING_RULE, section, status: ok ? "pass" : "fail", elementIds: [el.id], subject: `landing ${i + 1}`,
-      at: marker(c.level, { x: cx, y: cy }, l.zTop), measured: inch(depth), required: inch(need), unit: "in",
+      ...landing, status: ok ? "pass" : "fail", measured: inch(depth),
       message: clip(`Stair landing ${i + 1} is ${inText(depth)} deep in the direction of travel; ${ok ? "meets" : "under"} the ${inText(need)} minimum (${section}).`),
     } satisfies CodeCheckItem;
   });
@@ -374,13 +395,15 @@ function headroom(scene: CodeScene, el: BimElement, p: CodeParams, once: Once): 
 
 // ── Open edges: guards and vehicle barriers ───────────────────────────────────
 
-interface EdgeSpec {
+export interface EdgeSpec {
   readonly a: Vec2;
   readonly b: Vec2;
   /** Unit normal away from the walking surface. */
   readonly out: Vec2;
   /** Walking height at a distance along the edge from `a`. */
   walk(s: number): number;
+  /** Supply the full vertical range for a non-linear walk such as a roof. */
+  readonly walkRange?: { readonly minTop: number; readonly maxTop: number };
   readonly requiredMm: number;
   readonly dropMm: number;
   readonly reachMm: number;
@@ -398,10 +421,30 @@ export interface EdgeScan {
   readonly low: number;
   readonly missing: number;
   readonly stations: number;
+  readonly neededMm: number;
+  readonly lowMm: number;
+  readonly missingMm: number;
   readonly maxDropMm: number;
   /** The lowest guard top found where one is needed, above the walking surface. */
   readonly lowestMm?: number;
   readonly worst?: { readonly p: Vec2; readonly z: number };
+  readonly guardIds: readonly string[];
+}
+
+/** One station of an edge walk: its drop and, where the drop calls for one, what stands at the edge. */
+export interface EdgeStation {
+  /** Distance of the station's middle along the edge from `a`, mm. */
+  readonly s: number;
+  /** Half the station's length along the edge, mm. */
+  readonly halfMm: number;
+  readonly p: Vec2;
+  /** Walking height at the station, mm. */
+  readonly z: number;
+  readonly dropMm: number;
+  /** `clear`: the drop is within the limit. Otherwise the guard found is `ok`, `low` or `missing` (25 mm or less). */
+  readonly state: "clear" | "ok" | "low" | "missing";
+  /** Height of the guard found above the walking surface, mm (0 where the drop is within the limit). */
+  readonly guardMm: number;
   readonly guardIds: readonly string[];
 }
 
@@ -412,19 +455,61 @@ export interface EdgeScan {
  * stacked from the walking surface up with gaps no larger than `maxGapMm`.
  * Floors, roofs and stairs are somewhere to stand, never a guard.
  */
-export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
+export function scanEdgeStations(scene: CodeScene, e: EdgeSpec): EdgeStation[] {
   const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
+  if (!(len > 0)) return [];
   const ux = (e.b.x - e.a.x) / len, uy = (e.b.y - e.a.y) / len;
   const step = Math.max(300, len / 60);
   const n = Math.max(1, Math.round(len / step));
   const reaches = [25, e.reachMm / 3, (2 * e.reachMm) / 3, e.reachMm].filter((r, i, all) => r > 0 && all.indexOf(r) === i);
-  let needed = 0, ok = 0, low = 0, missing = 0, maxDrop = 0;
-  let lowest: number | undefined;
-  let worst: { p: Vec2; z: number } | undefined;
-  let worstRank = -1;
-  const guardIds = new Set<string>();
-  for (let i = 0; i < n; i++) {
-    const s = ((i + 0.5) * len) / n;
+  const stations: EdgeStation[] = [];
+  // Keep the regular probes for changes in the drop. A cap on their number
+  // must never bridge an opening between two guards, even on a very long edge.
+  const cuts = Array.from({ length: n + 1 }, (_, i) => i * len / n);
+  const range = e.walkRange ?? (() => {
+    const a = e.walk(0), b = e.walk(len);
+    return { minTop: Math.min(a, b), maxTop: Math.max(a, b) };
+  })();
+  const returns: { at: number; start: boolean; corner: Vec2; solid: CodeSolid }[] = [];
+  const depth = (p: Vec2) => (e.a.x - p.x) * e.out.x + (e.a.y - p.y) * e.out.y;
+  const project = (p: Vec2) => (p.x - e.a.x) * ux + (p.y - e.a.y) * uy;
+  const split = (s: number) => { if (s > 0 && s < len) cuts.push(s); };
+  for (const solid of scene.near({
+    min: { x: Math.min(e.a.x, e.b.x) - e.bandMm, y: Math.min(e.a.y, e.b.y) - e.bandMm, z: range.minTop - 2 * e.maxGapMm - 25 },
+    max: { x: Math.max(e.a.x, e.b.x) + e.bandMm, y: Math.max(e.a.y, e.b.y) + e.bandMm, z: range.maxTop + 3 * e.requiredMm },
+  })) {
+    if (e.self.has(solid.id)) continue;
+    const path = solid.guardPath ?? [];
+    for (const v of path) split(project(v));
+    // At a corner an inset rail can turn continuously onto the adjacent edge.
+    // Only credit the same physical bend, never two separate near-miss ends.
+    for (let i = 1; i < path.length - 1; i++) {
+      const prev = path[i - 1], v = path[i], next = path[i + 1];
+      if (!prev || !v || !next || depth(v) < 0 || depth(v) > e.bandMm) continue;
+      const at = project(v);
+      if (at < 0 || at > len || Math.min(at, len - at) > e.bandMm) continue;
+      const start = at < len / 2;
+      const wraps = (arm: Vec2, back: Vec2) =>
+        (project(arm) - at) * (start ? 1 : -1) > e.bandMm && Math.abs(depth(arm) - depth(v)) < 1 &&
+        Math.abs(project(back) - at) < 1 && depth(back) > e.bandMm;
+      if (wraps(prev, next) || wraps(next, prev)) returns.push({ at, start, corner: v, solid });
+    }
+    const wall = solid.wall;
+    if (!wall) continue;
+    const a = project(wall.start);
+    const ratio = (project(wall.end) - a) / Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+    for (const h of wall.holes) {
+      split(a + h.from * ratio);
+      split(a + h.to * ratio);
+    }
+  }
+  cuts.sort((a, b) => a - b);
+  let previous = 0;
+  for (const end of cuts) {
+    const start = previous;
+    if (end - start < 1e-6) continue;
+    previous = end;
+    const s = (start + end) / 2;
     const p = { x: e.a.x + ux * s, y: e.a.y + uy * s };
     const w = e.walk(s);
     // Walk outward. A surface level with the walking one (a floor that carries on, a stair that
@@ -439,9 +524,11 @@ export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
       floor = Math.min(floor, top);
     }
     const drop = w - floor;
-    if (drop > maxDrop) maxDrop = drop;
-    if (drop <= e.dropMm + EPS) continue;
-    needed++;
+    const station = { s, halfMm: (end - start) / 2, p, z: w, dropMm: drop };
+    if (drop <= e.dropMm + EPS) {
+      stations.push({ ...station, state: "clear", guardMm: 0, guardIds: [] });
+      continue;
+    }
     let best = 0;
     let bestIds: string[] = [];
     for (let o = -e.bandMm; o <= e.bandMm + 1e-6; o += Math.max(25, Math.min(75, e.bandMm / 4 || 25))) {
@@ -463,29 +550,64 @@ export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
         bestIds = ids;
       }
     }
-    for (const id of bestIds) guardIds.add(id);
-    const rank = best <= 25 ? 1 : best < e.requiredMm - EPS ? 2 : 0;
+    for (const bend of returns) {
+      if (bend.start ? s > bend.at : s < bend.at) continue;
+      const { solid, corner } = bend;
+      for (const span of spansAt(scene, corner.x, corner.y, w - e.maxGapMm, w + e.requiredMm * 3, item => item.id === solid.id)) {
+        if (span.lo <= w + e.maxGapMm && span.hi - w > best) {
+          best = span.hi - w;
+          bestIds = [solid.id];
+        }
+      }
+    }
+    stations.push({ ...station, state: best <= 25 ? "missing" : best < e.requiredMm - EPS ? "low" : "ok", guardMm: best, guardIds: bestIds });
+  }
+  return stations;
+}
+
+/** `scanEdgeStations` summed up: how many stations need a guard and how many have one, too low or none. */
+export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
+  const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
+  const stations = scanEdgeStations(scene, e);
+  let needed = 0, ok = 0, low = 0, missing = 0, maxDrop = 0;
+  let neededMm = 0, lowMm = 0, missingMm = 0;
+  let lowest: number | undefined;
+  let worst: { p: Vec2; z: number } | undefined;
+  let worstRank = -1;
+  const guardIds = new Set<string>();
+  for (const st of stations) {
+    if (st.dropMm > maxDrop) maxDrop = st.dropMm;
+    if (st.state === "clear") continue;
+    needed++;
+    neededMm += 2 * st.halfMm;
+    if (st.state === "low") lowMm += 2 * st.halfMm;
+    if (st.state === "missing") missingMm += 2 * st.halfMm;
+    for (const id of st.guardIds) guardIds.add(id);
+    const rank = st.state === "missing" ? 1 : st.state === "low" ? 2 : 0;
     if (rank === 1) missing++;
     else if (rank === 2) low++;
     else ok++;
-    if (rank === 2 && (lowest === undefined || best < lowest)) lowest = best;
-    if (rank > worstRank || (rank === 2 && lowest === best)) {
+    if (rank === 2 && (lowest === undefined || st.guardMm < lowest)) lowest = st.guardMm;
+    if (rank > worstRank || (rank === 2 && lowest === st.guardMm)) {
       worstRank = rank;
-      worst = { p, z: w };
+      worst = { p: st.p, z: st.z };
     }
   }
-  return { lengthMm: len, needed, ok, low, missing, stations: n, maxDropMm: maxDrop, ...(lowest !== undefined ? { lowestMm: lowest } : {}), ...(worst ? { worst } : {}), guardIds: [...guardIds].sort() };
+  return { lengthMm: len, needed, ok, low, missing, neededMm, lowMm, missingMm, stations: stations.length, maxDropMm: maxDrop, ...(lowest !== undefined ? { lowestMm: lowest } : {}), ...(worst ? { worst } : {}), guardIds: [...guardIds].sort() };
 }
 
 function edgeItem(rule: string, section: string, subject: string, owner: string, level: string, scan: EdgeScan, need: number, what: string): CodeCheckItem | null {
   if (scan.needed === 0) return null;
   const status: CodeStatus = scan.low > 0 ? "fail" : scan.missing > 0 ? "unverified" : "pass";
   const at = marker(level, scan.worst?.p ?? { x: 0, y: 0 }, scan.worst?.z ?? 0);
-  const share = (k: number) => `${Math.round((100 * k) / scan.needed)}%`;
+  const share = (mm: number) => {
+    const percent = Math.round((100 * mm) / scan.neededMm);
+    return mm > 0 && !percent ? "<1%" : `${percent}%`;
+  };
   const message = status === "fail"
-    ? `${subject}: ${what} only ${inText(scan.lowestMm ?? 0)} high over ${share(scan.low)} of the open edge (drop ${ftInText(scan.maxDropMm)}); needs ${inText(need)} (${section}).`
+    ? `${subject}: ${what} only ${inText(scan.lowestMm ?? 0)} high over ${share(scan.lowMm)} of the open edge (drop ${ftInText(scan.maxDropMm)}); needs ${inText(need)} (${section}).`
     : status === "unverified"
-      ? `${subject}: no ${what} modelled along ${share(scan.missing)} of an edge that drops ${ftInText(scan.maxDropMm)}; needs ${inText(need)} (${section}).`
+      ? `${subject}: no ${what} modelled along ${share(scan.missingMm)} of an edge that drops ${ftInText(scan.maxDropMm)}; needs ${inText(need)} (${section}).`
       : `${subject}: ${what} at least ${inText(need)} along the open edge (drop ${ftInText(scan.maxDropMm)}).`;
   return {
     rule, section, status, elementIds: [owner, ...(status === "fail" ? scan.guardIds : [])], subject, at,
@@ -708,19 +830,35 @@ export function vehicleDeckGroups(scene: CodeScene, levelId: string, vehicleWord
     const xs = d.outline.map((q) => q.x), ys = d.outline.map((q) => q.y);
     return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   });
+  // Sweep by the left edge, then assemble groups in the original id order.
+  // Do not allocate a copy of the remaining decks for each comparison.
+  const sorted = boxes.map((box, index) => ({ ...box, index })).sort((a, b) => a.x0 - b.x0);
   const parent = decks.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
-  for (let i = 0; i < decks.length; i++) {
-    for (let j = i + 1; j < decks.length; j++) {
-      const a = boxes[i]!, b = boxes[j]!;
-      const gap = Math.max(a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1);
-      if (gap <= TIER_JOIN_MM) parent[find(i)] = find(j);
+  const find = (i: number): number => {
+    let root = i;
+    for (;;) {
+      const up = parent[root];
+      if (up === undefined) throw new Error(`Vehicle deck ${root} has no group.`);
+      if (up === root) break;
+      root = up;
     }
-  }
+    parent[i] = root;
+    return root;
+  };
+  sorted.forEach((a, i) => {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      if (!b || b.x0 - a.x1 > TIER_JOIN_MM) break;
+      const gap = Math.max(a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1);
+      if (gap <= TIER_JOIN_MM) parent[find(b.index)] = find(a.index);
+    }
+  });
   const groups = new Map<number, string[]>();
   decks.forEach((d, i) => {
     const root = find(i);
-    groups.set(root, [...(groups.get(root) ?? []), d.id]);
+    const group = groups.get(root);
+    if (group) group.push(d.id);
+    else groups.set(root, [d.id]);
   });
   return [...groups.values()];
 }

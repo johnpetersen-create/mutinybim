@@ -73,6 +73,22 @@ describe("a duct under a sloped ceiling", () => {
     expect(across.said({ topMm: 2930, bottomMm: 2630 })).toEqual([]);
   });
 
+  it("checks a soffit over only the wrap and measures the wrapped edge under a cross slope", () => {
+    // A 400 mm duct ends at y=200. A 25 mm wrap reaches y=225.
+    const edge = under({ heightMm: 3060, outline: rect(1000, 3000, 210, 400) });
+    expect(edge.check()).toEqual([]);
+    expect(edge.check({ wrapMm: 25 })).toHaveLength(1);
+    expect(edge.check({ wrapMm: 25 })[0]?.at).toEqual(edge.check({ widthMm: 450, topMm: 3025, bottomMm: 2675 })[0]?.at);
+
+    // The ceiling at y=200 is 3080, clear even of a top at 3025. At y=224 it is 3074, only 49 mm above the wrap.
+    const slope = under({ heightMm: 3630, slope: [270, 1 / 4] });
+    expect(slope.check({ topMm: 3025 })).toEqual([]);
+    const hits = slope.check({ wrapMm: 25 });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.at.y).toBeCloseTo(224, 0);
+    expect(hits[0]?.message).toContain("wrapped top");
+  });
+
   it("is clear when it rises with it", () => {
     // Both rise 1 in 12 east. The duct's top is 100 under the ceiling all the way.
     const rising = under({ heightMm: 3000, slope: [0, 1 / 12] });
@@ -100,6 +116,7 @@ describe("a duct under a sloped ceiling", () => {
     expect(said()).toEqual([`The ceiling at 9'-0 9/16" comes 0'-2 5/16" up into the run at the worst place: raise the run's bottom to 9'-0 5/8" or higher here`]);
     expect(check()[0]?.at.x).toBeCloseTo(5499, 0);
     expect(said({ bottomMm: 2760, topMm: 3060 })).toEqual([]);
+    expect(said({ bottomMm: 2760, topMm: 3060, wrapMm: 25 })).toEqual([expect.stringContaining(`raise the wrapped bottom to 9'-0 5/8"`)]);
   });
 
   it.each(["round", "oval"] as const)("finds a clearance breach between the %s section vertices", (section) => {

@@ -1,5 +1,5 @@
 import { ceilingsAlong } from "../../ceilings/ceiling-index";
-import { ceilingHeightAtPoint, ceilingPlanPieces, ceilingSlope } from "../../ceilings/read";
+import { ceilingHeightAtPoint, ceilingPlanPieces, ceilingSlope, isOpenToStructure } from "../../ceilings/read";
 import type { Ceiling } from "../../ceilings/types";
 import { clipConvexHalfPlane, type PlanPoint } from "../../placement/area-pieces";
 import type { ElementId, ModelState, Vec2 } from "../../types";
@@ -128,6 +128,8 @@ export function ceilingsTooClose(model: ModelState, span: RouteSpan, levelId: El
 
   const out: RunCeilingClearance[] = [];
   for (const ceiling of ceilingsAlong(model.elements, levelId, span.start, span.end, halfWidth)) {
+    // An exposed area marks the ceiling plan but has no physical surface to clear.
+    if (isOpenToStructure(ceiling)) continue;
     const clearance = clearanceOf(ceiling);
     if (clearance === null) continue;
     const slope = ceilingSlope(ceiling);

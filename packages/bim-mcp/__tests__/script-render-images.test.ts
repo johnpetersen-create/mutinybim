@@ -9,6 +9,25 @@ import { renderScriptRequests, resolveRenderFontFiles } from "../src/scripts/ren
 const freshShowcase = withShowcaseFixture();
 
 describe("bim_run_script sheet markup PNG rendering", () => {
+  it("reports PDF placeholders only in PNGs that include the placement", async () => {
+    const model = freshShowcase("showcase-pdf-render");
+    // G-075 has a PDF from (230,184) to (320,220) and a separate PNG logo.
+    const script = defineScript({
+      kind: "layout", reads: { kinds: ["sheet"] }, parameters: {},
+      run(ctx) {
+        documents.renderSheet(ctx, "G-075", { maxPx: 600 });
+        markups.renderSheet(ctx, "G-075", { regionMm: { min: { x: 220, y: 180 }, max: { x: 245, y: 192 } } });
+        documents.renderSheet(ctx, "G-075", { regionMm: { min: { x: 20, y: 20 }, max: { x: 230, y: 220 } } });
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "pdf-crop" });
+    if (output.kind !== "edits") throw new Error("Expected sheet renders");
+    const [full, partial, outside] = await renderScriptRequests(model, output.renders!);
+    expect(full).toMatchObject({ pdfPlaceholderCount: 1 });
+    expect(partial).toMatchObject({ pdfPlaceholderCount: 1 });
+    expect(outside).not.toHaveProperty("pdfPlaceholderCount");
+  });
+
   it("keeps a displaced note inside a partial-read auto crop and leaves a manual crop untouched", async () => {
     let model: ModelState = { modelId: "review", revision: 0 as Revision, connections: [], elements: {}, settings: DEFAULT_SETTINGS };
     function add(command: Command) {

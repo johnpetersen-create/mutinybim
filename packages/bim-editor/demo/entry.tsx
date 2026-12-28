@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { MutinyThemeProvider, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
-import { editorIfcExport, meetingVoiceWorker } from './browser-exports'
+import { editorIfcExport, meetingVoiceWorker, paintPatternsBesidePage } from './browser-exports'
 import { createLocalEditorHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
@@ -28,6 +28,7 @@ import { createDemoReferenceUnderlays } from './quantity-reference'
 import { registerOptInAddOns } from './opt-in-addons'
 
 registerOptInAddOns()
+paintPatternsBesidePage()
 
 const callback = readNativeCallback()
 const userName = new URLSearchParams(location.search).get('name') ?? 'You'

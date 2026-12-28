@@ -128,3 +128,50 @@ test("checks.rebaseCommands: refuses partial working model, accepts complete rea
   expect(typedRebase.report).toEqual({ status: "clean", conflicts: 0 });
   expect(JSON.stringify(base)).toBe(before);
 });
+
+test("missing link geometry is distinct from no clashes, and unresolved merges have no clash verdict", async () => {
+  const script = defineScript({
+    kind: "layout", reads: { all: true }, parameters: {},
+    run(ctx) {
+      expect(checks.mergeBranches(ctx, { base, theirs, compareClashes: true }).clashComparison?.linked).toBeNull();
+      const conflict = checks.mergeBranches(ctx, { base: model, theirs, compareClashes: true });
+      expect(conflict.clean).toBe(false);
+      expect(conflict.clashComparison).toBeUndefined();
+      ctx.report("Unresolved conflicts", conflict.conflicts.length);
+    },
+  });
+  await runScript(script, { slice: sliceModel(base, script.manifest.reads, [], []), values: {}, scriptHash: "merge-conflict" });
+});
+
+test("a merge preview needs the whole working target and does not read undeclared links", async () => {
+  const run = async (all: boolean, linked: boolean, areaOnly = false) => {
+    const script = defineScript({
+      kind: "layout", reads: { ...(all ? { all: true } : { levels: true }), ...(linked ? { linked: true } : {}) }, parameters: {},
+      run(ctx) {
+        expect(() => checks.mergeBranches(ctx, { base, theirs, ours: base, compareClashes: true })).toThrow(ScriptReadError);
+        const area = { ...sliceModel(base, { all: true }, [], []), areaOnly: true } as unknown as ModelState;
+        expect(() => checks.mergeBranches(ctx, { base, theirs: area, compareClashes: true })).toThrow(ScriptReadError);
+        const report = checks.mergeBranches(ctx, { base, theirs, compareClashes: true });
+        expect(report.clean).toBe(true);
+        const delta = report.clashComparison;
+        expect(delta?.native).toBeDefined();
+        expect(delta?.linked).toBeNull();
+        expect(delta?.linkedModelIds).toEqual(linked ? ["shell"] : []);
+        expect(delta?.linkedUnread).toEqual(linked ? ["Mechanical"] : []);
+        if (linked) expect(report.clashComparisonWarning).toMatch(/incomplete/i);
+        ctx.report("Merge coverage", report.clashComparisonWarning ?? "Native only");
+      },
+    });
+    const slice = sliceModel(base, script.manifest.reads, [], [], {}, {
+      linkedIncomplete: true, linkedUnread: ["Mechanical"],
+      linkedSources: [{ modelId: "shell", label: "Shell", discipline: "architecture", elements: [
+        { globalId: "deck", name: "Deck", ifcClass: "IfcSlab", kind: "slab", box: [0, 0, -300, 11000, 3000, 0] },
+      ] }],
+    });
+    return runScript(script, { slice: areaOnly ? { ...slice, areaOnly: true } : slice, values: {}, scriptHash: "partial-merge" });
+  };
+  await expect(run(false, true)).rejects.toThrow(ScriptReadError);
+  await expect(run(true, true, true)).rejects.toThrow(ScriptReadError);
+  await run(true, true);
+  await run(true, false);
+});

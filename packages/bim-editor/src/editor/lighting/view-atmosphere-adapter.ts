@@ -1,5 +1,4 @@
-import type { ViewAtmosphere } from '@permitzip/bim-kernel'
-import type { SceneLightingPreset } from '@permitzip/bim-viewer-3d'
+import { resolveViewLighting, viewMoodOf, type ViewAtmosphere } from '@permitzip/bim-kernel'
 import type { AtmosphereControlsValue, AtmosphereHdriPreset } from './AtmosphereControlsPopover'
 
 const DEFAULT_SITE_LAYERS = {
@@ -29,34 +28,28 @@ export function atmosphereControlsFromView(
       siteLayers: DEFAULT_SITE_LAYERS,
     }
   }
-  const preset: SceneLightingPreset =
-    viewAtmosphere.lightingPreset === 'dusk'
-      ? 'evening'
-      : viewAtmosphere.lightingPreset === 'overcast'
-        ? 'noon'
-        : (viewAtmosphere.lightingPreset ?? 'noon')
+  const light = resolveViewLighting(viewAtmosphere)
+  const hdriMode = viewAtmosphere.hdriMode ?? (light.overcastHdri ? 'overcast' : 'auto')
   const hdriPreset: AtmosphereHdriPreset =
-    viewAtmosphere.hdriMode === 'studio'
+    hdriMode === 'studio'
       ? 'studio-neutral'
-      : viewAtmosphere.hdriMode === 'overcast'
+      : hdriMode === 'overcast'
         ? 'overcast-daylight'
-        : viewAtmosphere.hdriMode === 'golden_hour'
+        : hdriMode === 'golden_hour'
           ? 'golden-hour'
-          : viewAtmosphere.hdriMode === 'custom'
+          : hdriMode === 'custom'
             ? 'custom'
-            : viewAtmosphere.lightingPreset === 'overcast'
-              ? 'overcast-daylight'
-              : 'physical_sky'
+            : 'physical_sky'
   const sc = viewAtmosphere.siteContext
   return {
-    preset,
-    useSolarTime:
-      viewAtmosphere.useSolarTime ??
-      (viewAtmosphere.localTimeHours !== undefined || viewAtmosphere.dayOfYear !== undefined),
-    localTimeHours: viewAtmosphere.localTimeHours ?? 14.0,
-    dayOfYear: Math.min(365, Math.max(1, viewAtmosphere.dayOfYear ?? 172)),
+    preset: light.preset,
+    useSolarTime: light.useSolarTime,
+    localTimeHours: light.localTimeHours,
+    dayOfYear: Math.min(365, Math.max(1, light.dayOfYear)),
     hdriPreset,
     customHdriUrl: viewAtmosphere.hdriMode === 'custom' && viewAtmosphere.hdriUri ? viewAtmosphere.hdriUri : '',
+    hdriIntensity: viewAtmosphere.hdriIntensity ?? 1,
+    hdriRotationDeg: viewAtmosphere.hdriRotationDeg ?? 0,
     hdriAsBackground: viewAtmosphere.hdriAsBackground ?? false,
     exposureOffset: viewAtmosphere.exposureOffset ?? 0,
     emitterDimmer: viewAtmosphere.emitterDimmer ?? 1.0,
@@ -68,6 +61,7 @@ export function atmosphereControlsFromView(
       massing: sc?.massing ?? true,
       scatter: sc?.scatter ?? true,
     },
+    mood: viewMoodOf(viewAtmosphere),
   }
 }
 
@@ -96,6 +90,8 @@ export function viewAtmosphereFromControls(value: AtmosphereControlsValue): View
     dayOfYear: value.dayOfYear,
     hdriMode,
     hdriUri: hdriMode === 'custom' && customUri ? customUri : null,
+    ...(value.hdriIntensity !== undefined ? { hdriIntensity: value.hdriIntensity } : {}),
+    ...(value.hdriRotationDeg !== undefined ? { hdriRotationDeg: value.hdriRotationDeg } : {}),
     hdriAsBackground: value.hdriAsBackground,
     ...(value.exposureOffset !== undefined ? { exposureOffset: value.exposureOffset } : {}),
     emitterDimmer: value.emitterDimmer,
@@ -107,5 +103,6 @@ export function viewAtmosphereFromControls(value: AtmosphereControlsValue): View
       massing: value.siteLayers.massing,
       scatter: value.siteLayers.scatter,
     },
+    ...value.mood,
   }
 }

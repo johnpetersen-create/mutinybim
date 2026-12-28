@@ -103,7 +103,9 @@ describe("p10-old-models-open-identically", () => {
   });
 
   it("every round 9 product is an add-on row with the same dimensions, values and words, joints by end type", () => {
-    const now = pipeProducts();
+    // Products with open spec ids were added after round 9. Compare every
+    // stored built-in row, in order, against the original catalogue.
+    const now = pipeProducts().filter(p => isStoredPipeSpec(p.spec));
     expect(now.map((p) => `${p.materialId}:${p.spec}`)).toEqual(R9.products.map((p) => `${p.material}:${p.id}`));
     R9.products.forEach((was, i) => {
       const p = now[i];
@@ -121,7 +123,7 @@ describe("p10-old-models-open-identically", () => {
   it("every family offers the same joints, and on every product picks the same joint and judges every joint the same", () => {
     // Families added since round 9 (new rows; every round 9 row keeps its place and joints).
     // #1176: the double fittings (two branches from opposite sides at one point).
-    const added = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "dwv.transition_coupling", "pipe.water.cross"]);
+    const added = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "dwv.transition_coupling", "pipe.water.cross", "pipe.water.pex_bend_45", "pipe.water.pex_bend_90", "pipe.valve.study_ball", "pipe.valve.study_gate"]);
     const families = fittingFamilies().filter((f) => f.domain === "pipe" && !added.has(f.id));
     expect(families.map((f) => f.id)).toEqual(Object.keys(R9.familyJoints));
     for (const f of families) {
@@ -129,7 +131,7 @@ describe("p10-old-models-open-identically", () => {
       expect({ id: f.id, joints: f.pipe?.joints, param: f.params.find((p) => p.key === "joint") }).toEqual({ id: f.id, joints: was?.joints, param: was?.param });
     }
     let compared = 0;
-    for (const p of pipeProducts()) {
+    for (const p of pipeProducts().filter(p => isStoredPipeSpec(p.spec))) {
       if (!isPipeMaterial(p.materialId) || !isStoredPipeSpec(p.spec)) throw new Error(`${p.id} isn't a stored built-in product`);
       const size: RunSize = { shape: "pipe", nominalMm: (p.sizes[0]?.nominalIn ?? 1) * 25.4, material: p.materialId, spec: p.spec };
       for (const f of families) {

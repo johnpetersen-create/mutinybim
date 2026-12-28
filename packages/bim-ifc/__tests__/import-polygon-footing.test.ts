@@ -7,7 +7,7 @@
  * tool (no statement) or one whose statement disagrees with its body stays linked, with the reason.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, elementsAabb, landImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, elementsAabb, measuredValue, landImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc } from "../src";
 
 const PROJECT = { id: "6b1d0c2e-3f4a-4b5c-8d9e-0a1b2c3d4e5f", name: "Synthetic polygon footing" };
@@ -70,6 +70,34 @@ describe("an exported polygon footing comes back native and editable", () => {
   });
 });
 
+describe("a strip cut to another shape by the footings it butts to, and a curved one", () => {
+  const { model: landed } = bringBack(exported.text);
+  const pair = (id: string) => {
+    const back = Object.values(landed.elements).find((e): e is Footing => e.kind === "component" && "provenance" in e && e.provenance?.ifcGlobalId === exported.report.globalIds[id]);
+    if (!back) throw new Error(`${id} didn't come back native`);
+    return { was: source.elements[id] as Footing, back, corners: JSON.parse(String(back.values?.["struct.footing_outline"])) as number[][] };
+  };
+  const area = (p: number[][]) => Math.abs(p.reduce((s, [x = 0, y = 0], i) => { const [u = 0, v = 0] = p[(i + 1) % p.length] ?? []; return s + x * v - u * y; }, 0)) / 2;
+
+  it("comes back as the concrete it was drawn with, not its outline before the cut", () => {
+    // S-624's west strip runs beside the end of the one it butts to and 9.258 mm past it: a full-width run, a half-width neck and a lip.
+    const { was, back, corners } = pair("s617-f-west");
+    expect(was.values?.["struct.footing_outline"]).toBeUndefined();
+    expect(corners).toHaveLength(8);
+    expect(area(corners)).toBeCloseTo((6908.8 + 9.258) * 406.4 + 406.4 * 203.2, -1);
+    expect(box(landed, back.id)).toEqual(box(source, was.id));
+  });
+
+  it("keeps a curved edge as an arc, and refuses one that isn't the arc drawn", () => {
+    const { was, back } = pair("s617-f-bay");
+    expect(back.values?.["struct.footing_outline"]).toBe(was.values?.["struct.footing_outline"]);
+    expect(box(landed, back.id)).toEqual(box(source, was.id));
+    const flatter = exported.text.replace("-0.403607291", "-0.3");
+    expect(flatter).not.toBe(exported.text);
+    expect(bringBack(flatter).linked.some((r) => /statement and the body disagree|corners/.test(r))).toBe(true);
+  });
+});
+
 describe("a footing that does not prove its outline stays linked", () => {
   const pset = /('FootingOutline',\$,IFCLABEL\(')([^']*)('\))/g;
 
@@ -119,9 +147,11 @@ describe("a footing with a stepped bottom (different thickness joined)", () => {
   };
   const steppedExport = exportIfc({ model: steppedModel(), project: PROJECT, timeStamp: "2026-12-21T00:00:00" });
 
+  const guid = steppedExport.report.globalIds["stepped-1"];
+  if (!guid) throw new Error("Missing exported stepped footing ID");
+
   it("is written with its steps stated and as two stacked solids, not one uniform block", () => {
     expect(steppedExport.text).toContain("FootingSteps");
-    const guid = steppedExport.report.globalIds["stepped-1"]!;
     expect(guid).toBeDefined();
     // Two extruded solids of the one product, 457.2 + 200 mm deep in all.
     const body = steppedExport.text.match(/IFCEXTRUDEDAREASOLID/g)?.length ?? 0;
@@ -129,12 +159,26 @@ describe("a footing with a stepped bottom (different thickness joined)", () => {
     expect(body - plain).toBeGreaterThanOrEqual(2);
   });
 
-  it("does not come back as a one-thickness footing: it stays linked (stepped bottoms are not re-imported as native yet)", () => {
+  it("keeps the original thicknesses, turn, volume and placement when every layer agrees", () => {
     const plan = importIfc(steppedExport.text, { model: emptyModel(), ...READ });
     const model = withUpgradePolicy(() => true, () => landImport(emptyModel(), plan.records)).model;
-    const guid = steppedExport.report.globalIds["stepped-1"]!;
-    const back = Object.values(model.elements).find((e): e is Footing => e.kind === "component" && e.category === "footing" && "provenance" in e && e.provenance?.ifcGlobalId === guid);
-    expect(back).toBeUndefined();
-    expect(plan.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toContainEqual(expect.stringMatching(/one straight piece with a constant section/));
+    const back = Object.values(model.elements).find((e): e is Footing => e.kind === "component" && e.category === "footing" && e.provenance?.ifcGlobalId === guid);
+    if (!back) throw new Error("Missing native stepped footing");
+    const original = steppedModel();
+    const before = original.elements["stepped-1"];
+    expect(back.values?.["struct.footing_steps"]).toEqual(before?.kind === "component" && before.values?.["struct.footing_steps"]);
+    expect(back.rotationDeg).toBeCloseTo(lShape.rotationDeg, 2);
+    expect(box(model, back.id)).toEqual(box(original, "stepped-1"));
+    expect(measuredValue(model.elements, back.id, "qto.volume")).toBeCloseTo((2 * t1 + 200) / 1000, 6);
+  });
+
+  it("keeps a stepped bottom linked when its lower layer moves, even at identical total volume and bounds", () => {
+    const shifted = steppedExport.text.replace(JSON.stringify(rect(-500, -500, 500, 500)), JSON.stringify(rect(-400, -500, 600, 500)));
+    expect(shifted).not.toBe(steppedExport.text);
+    for (const text of [shifted, steppedExport.text.replaceAll("'FootingSteps'", "'OtherNote'")]) {
+      const plan = importIfc(text, { model: emptyModel(), ...READ });
+      expect(plan.converted.has(guid)).toBe(false);
+      expect(plan.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toContainEqual(expect.stringMatching(/drawn layers differ/));
+    }
   });
 });

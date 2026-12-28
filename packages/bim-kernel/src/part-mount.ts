@@ -1,4 +1,4 @@
-import type { ResolvedConnector, ResolvedPrimitive, ResolvedSymbol, Vec3 } from "./parts";
+import type { LocalBox, ResolvedConnector, ResolvedPrimitive, ResolvedSymbol, Vec3 } from "./parts";
 import type { Vec2 } from "./types";
 
 /**
@@ -34,6 +34,18 @@ export function mountPoint(mount: PartMount | undefined, p: Vec3): Vec3 {
   }
 }
 
+/** An axis-aligned box in the part's frame as drawn, where the mount puts it (still in the part's own frame, before its plan turn). */
+export function mountBox(mount: PartMount | undefined, box: LocalBox): LocalBox {
+  if (!mount) return { min: box.min, max: box.max };
+  // A mount is made of quarter turns, so two opposite corners stay opposite corners. Adding 0 turns -0 into 0.
+  const a = mountPoint(mount, box.min);
+  const b = mountPoint(mount, box.max);
+  return {
+    min: [Math.min(a[0], b[0]) + 0, Math.min(a[1], b[1]) + 0, Math.min(a[2], b[2]) + 0],
+    max: [Math.max(a[0], b[0]) + 0, Math.max(a[1], b[1]) + 0, Math.max(a[2], b[2]) + 0],
+  };
+}
+
 /** A box's size (or any axis-aligned extent) under the mount: axes swap, lengths don't change sign. */
 function mountExtent(mount: PartMount | undefined, s: Vec3): Vec3 {
   return mount === "on_side" ? [s[2], s[1], s[0]] : s;
@@ -48,7 +60,7 @@ function mountAxis(mount: PartMount | undefined, axis: "x" | "y" | "z"): "x" | "
 export function mountedGeometry(prims: readonly ResolvedPrimitive[], mount: PartMount | undefined): ResolvedPrimitive[] {
   if (!mount) return [...prims];
   return prims.map((p): ResolvedPrimitive => {
-    const mat = p.material !== undefined ? { material: p.material } : {};
+    const mat = { ...(p.material !== undefined ? { material: p.material } : {}), ...(p.support ? { support: true as const } : {}) };
     switch (p.kind) {
       case "box":
         return { kind: "box", center: mountPoint(mount, p.center), size: mountExtent(mount, p.size), ...mat };

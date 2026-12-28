@@ -103,3 +103,10 @@ it('lists the openings in Properties: a typed level size, a refusal in words, an
   fireEvent.click(screen.getByRole('button', { name: 'Close opening 1' }))
   expect(roof()?.holes ?? []).toEqual([])
 })
+
+it('shows the pitch of a roof in a metric model in percent or degrees', () => {
+  const { m } = roofed('gable')
+  m.ok({ type: 'set_model_unit_system', unitSystem: 'metric', expected: 'imperial' })
+  render(<ArchitectureProperties model={m.head} selectedIds={['roof']} editBlocked={null} notify={jest.fn()} submit={() => null} />)
+  expect(screen.getByTestId('architecture-roof-properties')).toHaveTextContent('Pitch8.33%')
+})

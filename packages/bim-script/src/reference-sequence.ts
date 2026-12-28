@@ -31,21 +31,21 @@ const TOPICS = ["sequence of operation", "sequence of operations", "SOO", "contr
 export const SEQUENCE_ENTRIES: readonly KitEntry[] = [
   {
     name: "sequence.starter",
-    summary: "What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. It adds nothing.",
+    summary: "What a starting sequence of operation for a unit would be, from the sections its type has: gas or electric heat, compressor stages, economizer, reheat, barometric or powered relief, CO2 control, exhaust interlock and smoke shutdown each give a step only when the unit has them. `settings` lists the setpoints and times the text reads that have no point yet, and `missing` the device points. `optional` lists more the unit takes and runs without, such as an outdoor enthalpy limit (`ehh`) beside an economizer's dry bulb limit. It adds nothing.",
     topics: [...TOPICS, "starter sequence", "electric heat", "gas heat", "economizer", "hot gas reheat", "demand control ventilation"],
     signature: "starter(ctx: ScriptContext, unit: ControlDevice): StarterSequencePlan",
     example: script(`${SETUP}    const plan = sequence.starter(ctx, unit);\n    ctx.report("Steps", plan.steps.map((s) => [s.key, s.text]));\n    ctx.report("Settings", plan.settings.map((s) => [s.name_in_text, s.name]));\n    ctx.report("No point yet", plan.missing);`),
   },
   {
     name: "sequence.addStarter",
-    summary: "Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.",
-    topics: [...TOPICS, "add sequence", "setpoints", "BA-102", "write a sequence"],
+    summary: "Add the starting sequence as one record per step, and a control point for each setpoint and time its text reads. Give their values with `setpoints`, by the name in the text; one left out prints MISSING and is a finding, never a typical value. A setting in the plan's `optional` list is added only when you give it: `ehh` is the outdoor enthalpy (Btu/lb) above which free cooling stops, read by the energy model and printed in the economizer step with the dry bulb limit. In a sequence that is already there, add a point with the purpose `economizer.high_limit_enthalpy` (`controls.addPoints`); the step prints it where its text has `{unit.economizer_limit}`. Leave steps out with `skip` and change their words with `set`, by key. Add the unit's own points first (`controls.starterPoints`, `controls.addPoints`). Refused when the unit already has one. Edit the words for the project.",
+    topics: [...TOPICS, "add sequence", "setpoints", "economizer high limit", "enthalpy limit", "ehh", "BA-102", "write a sequence"],
     signature: "addStarter(ctx: ScriptContext, unit: ControlDevice, options?: StarterSequenceOptions): AddedSequence",
     example: script(`${STARTED}    ctx.report("Added", { steps: Object.keys(added.steps), missing: added.missing });`),
   },
   {
     name: "sequence.addStep",
-    summary: "Add one step in your own words. `{name.setpoint}`, `{name.tag}`, `{name.name}` and `{name.limits}` read the control point `refs` calls `name`; `{unit.supply_air}`, `{unit.outdoor_air}`, `{unit.stage_1_air}`, `{unit.heating_stages}`, `{unit.cooling_stages}`, `{unit.economizer_limit}` and `{unit.param.<parameter>}` read the unit. Use `refs` for every number, so the step follows the model. A value the model doesn't have prints MISSING.",
+    summary: "Add one step in your own words. `{name.setpoint}`, `{name.tag}`, `{name.name}` and `{name.limits}` read the control point `refs` calls `name`; `{unit.supply_air}`, `{unit.outdoor_air}`, `{unit.stage_1_air}`, `{unit.heating_stages}`, `{unit.cooling_stages}`, `{unit.economizer_limit}` (every outdoor limit free cooling stops at, from the unit and its sequence) and `{unit.param.<parameter>}` read the unit. Use `refs` for every number, so the step follows the model. A value the model doesn't have prints MISSING.",
     topics: [...TOPICS, "add step", "live text", "live setpoint", "custom sequence"],
     signature: "addStep(ctx: ScriptContext, spec: SequenceStepSpec): string",
     example: script(`${SETUP}    const purge = controls.addPoints(ctx, { device: unit, points: [{ key: "purge", name: "Purge time", tag: "PRG-T", type: "AV", units: "min", setpoint: "15" }] }).byKey.purge!;\n    const id = sequence.addStep(ctx, { unit, title: "Morning purge", group: "Ventilation and humidity", sections: ["oa_damper"], refs: { purge }, text: "Before occupancy, bring in {unit.outdoor_air} of outdoor air for {purge.setpoint}." });\n    ctx.report("Prints", sequence.review(ctx, unit).steps.find((s) => s.id === id)?.text);`),
@@ -130,6 +130,8 @@ export interface StarterSequencePlan {
     readonly sectionIds: readonly string[]; readonly uses: readonly string[];
   }[];
   readonly settings: readonly SequenceSetting[];
+  /** More the unit takes and runs without: a second economizer limit, such as outdoor enthalpy (\`ehh\`). \`addStarter\` adds one only when \`setpoints\` gives it a value. */
+  readonly optional: readonly SequenceSetting[];
   /** Names the unit already has a point for. */
   readonly refs: Readonly<Record<string, string>>;
   /** Names with no point: add the device's point with \`controls.addPoints\` and its \`purpose\`, or edit the step. */
@@ -139,7 +141,7 @@ export interface StarterSequencePlan {
 export interface StarterSequenceOptions {
   /** Steps to leave out, by key ("co2_control"). */
   readonly skip?: readonly string[];
-  /** Setpoints and times for the settings the starter adds, by the name the text uses: { proof: "10", rhsp: "60" }. One left out prints MISSING. */
+  /** Setpoints and times for the settings the starter adds, by the name the text uses: { proof: "10", rhsp: "60" }. One left out prints MISSING, unless it is in \`optional\`. */
   readonly setpoints?: Readonly<Record<string, string>>;
   /** Another title or text for a step, by key. */
   readonly set?: Readonly<Record<string, { readonly title?: string; readonly text?: string }>>;

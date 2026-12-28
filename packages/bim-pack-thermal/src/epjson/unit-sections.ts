@@ -81,23 +81,32 @@ export interface EconomizerHighLimit {
   readonly enthalpyBtuLb?: number;
 }
 
-/** The unit's stated high limit: its outdoor air damper's, then its economizer section's, then the part's own (`part` reads a part parameter). */
-export function economizerHighLimit({ all, outdoorDamper }: UnitSections, part: (name: string) => unknown): EconomizerHighLimit | { invalid: string } {
+export const ECONOMIZER_LIMIT_PARAMS = { dryBulbF: HVAC_RATING_PARAMS.economizerHighLimitF, enthalpyBtuLb: HVAC_RATING_PARAMS.economizerHighLimitBtuLb } as const satisfies Record<keyof EconomizerHighLimit, string>;
+
+/** One high limit in the unit's data: its outdoor air damper's, then its economizer section's, then the part's own (`part` reads a part parameter). */
+export function unitHighLimit({ all, outdoorDamper }: UnitSections, part: (name: string) => unknown, key: keyof EconomizerHighLimit): { readonly value: number; readonly onSection: boolean } | { readonly invalid: string } | null {
+  const name = ECONOMIZER_LIMIT_PARAMS[key];
+  const set = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
   // A type can list its economizer damper without linking its sections.
-  const sections = [outdoorDamper, ...all.filter((s) => s.role === "economizer" || s.params?.economizer === true)];
+  const onSection = [outdoorDamper, ...all.filter((s) => s.role === "economizer" || s.params?.economizer === true)].map((s) => s?.params?.[name]).find(set);
+  const raw = onSection ?? part(name);
+  if (!set(raw)) return null;
+  // The damper's own malformed setting must not be silently replaced by a
+  // lower-priority type default or interpreted as unrestricted cooling.
+  const value = typeof raw === "string" && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw;
+  const max = HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)?.max;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || (max !== undefined && value > max)) return { invalid: name };
+  return { value, onSection: onSection !== undefined };
+}
+
+/** Both of the unit's stated high limits, or the first that can't be read. */
+export function economizerHighLimit(sections: UnitSections, part: (name: string) => unknown): EconomizerHighLimit | { invalid: string } {
   const limits: EconomizerHighLimit = {};
-  for (const [key, name] of [
-    ["dryBulbF", HVAC_RATING_PARAMS.economizerHighLimitF],
-    ["enthalpyBtuLb", HVAC_RATING_PARAMS.economizerHighLimitBtuLb],
-  ] as const) {
-    const raw = [...sections.map((s) => s?.params?.[name]), part(name)].find((v) => v !== undefined && v !== null && v !== "");
-    if (raw === undefined) continue;
-    // The damper's own malformed setting must not be silently replaced by a
-    // lower-priority type default or interpreted as unrestricted cooling.
-    const value = typeof raw === "string" && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw;
-    const max = HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)?.max;
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || (max !== undefined && value > max)) return { invalid: name };
-    Object.assign(limits, { [key]: value });
+  for (const key of ["dryBulbF", "enthalpyBtuLb"] as const) {
+    const limit = unitHighLimit(sections, part, key);
+    if (limit === null) continue;
+    if ("invalid" in limit) return limit;
+    Object.assign(limits, { [key]: limit.value });
   }
   return limits;
 }

@@ -170,6 +170,8 @@ const LIST: readonly UnitDefinition[] = [
   unit("inHg", "Inches of mercury", PRESSURE, 3386.389, "in. Hg", { ucum: "[in_i'Hg]", aliases: ["in Hg", "in. Hg", "\"Hg"] }),
   unit("N/m", "Newtons per metre", LINE_LOAD, 1, "N/m", { ucum: "N/m", ifc: ["LINEARFORCEUNIT", "NEWTON PER METRE"] }),
   unit("kN/m", "Kilonewtons per metre", LINE_LOAD, 1e3, "kN/m", { ucum: "kN/m" }),
+  unit("N/mm", "Newtons per millimetre", LINE_LOAD, 1e3, "N/mm", { ucum: "N/mm" }),
+  unit("lbf/in", "Pounds force per inch", LINE_LOAD, LBF / IN, "lbf/in", { ucum: "[lbf_av]/[in_i]" }),
   unit("plf", "Pounds per linear foot", LINE_LOAD, LBF / FT, "plf", { aliases: ["PLF", "lb/ft", "lb/lf"] }),
   unit("klf", "Kips per linear foot", LINE_LOAD, (1000 * LBF) / FT, "klf", { aliases: ["KLF", "kip/ft"] }),
   unit("kg/m3", "Kilograms per cubic metre", DENSITY, 1, "kg/m³", { ucum: "kg/m3", ifc: ["MASSDENSITYUNIT", "KILOGRAM PER CUBIC METRE"], aliases: ["kg/m^3", "kg/m³"] }),

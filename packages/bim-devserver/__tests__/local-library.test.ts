@@ -4,7 +4,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createLocalLibraryHandler } from "../src/local-library";
+import { createHash } from "node:crypto";
+import { meshFileBodies } from "@permitzip/bim-kernel";
+import { glb } from "../../bim-geometry/testing/glb";
+import { createLocalLibraryHandler, localLookBringer } from "../src/local-library";
+import { localMeshFiles } from "../src/mesh-files";
 
 let dir: string;
 let server: Server;
@@ -86,4 +90,21 @@ it("keeps what was painted on a material and no picture file, whoever sends it",
   const kept = await (await fetch(`${base}/materials`)).text();
   expect(kept).toContain("#ff0000");
   expect(kept).not.toContain("private-file");
+});
+
+it("keeps a part's 3D file with this computer's model files, by its digest, and only one this library has", async () => {
+  const bytes = glb({ scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }] }, [["VEC3", 5126, [0, 0, 0, 1, 0, 0, 0, 1, 0]]]);
+  const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
+  const { url } = await (await fetch(`${base}/blobs`, { method: "POST", headers: { "content-type": "model/gltf-binary" }, body: Uint8Array.from(bytes) })).json() as { url: string };
+  const files = localMeshFiles(path.join(dir, "linked")), log = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  const bring = localLookBringer(dir, () => files);
+  for (const address of ["https://example.com/a.glb", "/api/library/blobs/../index.json", `https://example.com${url}`]) expect(await bring("m", [digest], undefined, new Map([[digest, [address]]]))).toEqual(new Map());
+  expect(await files.get(digest)).toBeNull();
+  // Another part may give the digest too, with an address where that file isn't.
+  expect(await bring("m", [digest], undefined, new Map([[digest, ["/api/library/blobs/a.glb", url, "https://example.com/a.glb"]]]))).toEqual(new Map([[digest, { digest, format: "glb", bytes: bytes.length, triangles: 1 }]]));
+  expect(await files.get(digest)).toEqual(new Uint8Array(bytes));
+  // It is no shape, so nothing tries to read it as one.
+  expect(log).not.toHaveBeenCalled();
+  expect(meshFileBodies.has("m", digest)).toBe(false);
+  log.mockRestore();
 });

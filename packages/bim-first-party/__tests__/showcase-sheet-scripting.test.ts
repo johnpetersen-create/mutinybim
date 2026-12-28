@@ -50,6 +50,16 @@ describe("Showcase G-061: sheet scripting layout edits", () => {
     expect(proof.findings.filter(f => f.kind === "note_overhang")).toEqual([expect.objectContaining({ ids: [itemId] })]);
   });
 
+  it("flags A-301's keynote list when it is moved down past the border, and not where it is", () => {
+    const list = model.elements["keynotes-a301"];
+    if (list?.kind !== "drawing_item") throw new Error("A-301 has no keynote list");
+    const overhangs = (y: number) =>
+      sheetProof({ ...model, elements: { ...model.elements, [list.id]: { ...list, points: [{ x: list.points[0]!.x, y }] } } }, "sheet-a301", { projectName: "MutinyBIM Showcase" })
+        .findings.filter((f) => f.kind === "note_overhang");
+    expect(overhangs(list.points[0]!.y)).toEqual([]);
+    expect(overhangs(590)).toEqual([expect.objectContaining({ ids: [list.id], message: expect.stringMatching(/^Keynote list "ELEVATION KEYNOTES" on sheet A-301 runs past the bottom /) })]);
+  });
+
   it("Print Proof finds no overhang, overlap, title block overflow or label collision on G-061", () => {
     const proof = sheetProof(model, SHOWCASE_SHEET_SCRIPTING_SHEET_ID, { projectName: "MutinyBIM Showcase" });
     expect(proof.findings.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);

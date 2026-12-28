@@ -157,6 +157,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
 
   const INLINE_FAN: LibraryEntry = {
     id: "builtin:inline-fan-10@1",
+    hosting: "ceiling_space",
     definition: {
       familyName: "Inline centrifugal fan",
       typeName: '10" round, 800 CFM',
@@ -187,6 +188,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
   /** An inline fan that brings outdoor air in (a ventilation or makeup-air fan): both openings carry outdoor air. */
   const INLINE_FAN_OA: LibraryEntry = {
     id: "builtin:inline-fan-oa-10@1",
+    hosting: "ceiling_space",
     definition: {
       ...INLINE_FAN.definition,
       familyName: "Inline centrifugal fan, outdoor air",
@@ -199,6 +201,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
 
   const VAV: LibraryEntry = {
     id: "builtin:vav-8@1",
+    hosting: "ceiling_space",
     definition: {
       familyName: "VAV terminal unit, single duct",
       typeName: '8" inlet, electric reheat',
@@ -232,6 +235,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
    */
   const VAV_V2: LibraryEntry = {
     id: "builtin:vav-8@2",
+    hosting: "ceiling_space",
     definition: {
       ...VAV.definition,
       instanceParams: [...VAV.definition.instanceParams, num("outdoor_cfm", "Zone outdoor airflow", "cfm", { min: 0, max: 5000, default: 0 })],

@@ -3,6 +3,7 @@ import type { Vec2 } from "../types";
 import type { RunPoint } from "../routing/types";
 import type { ConvexLoft } from "../registry/kind-row-faces";
 import { triangulateSimplePolygon } from "../drawing/polygon-clip";
+import { geometryAt } from "../math/geometry-index";
 import { areaConvexPieces, signedPolygonArea } from "../placement/area-pieces";
 import { areaRingsProblem } from "../placement/area-holes";
 import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
@@ -48,14 +49,17 @@ const same = (a: Vec2, b: Vec2) => Math.abs(a.x - b.x) < EPS && Math.abs(a.y - b
 
 /** The path without a repeated closing point, and whether it closes. */
 function pathOf(path: readonly RunPoint[], closed: boolean | undefined): { readonly points: readonly RunPoint[]; readonly closed: boolean } {
+  const first = path[0];
   const last = path[path.length - 1];
-  const repeats = path.length > 2 && last !== undefined && same(path[0]!, last);
+  const repeats = path.length > 2 && first !== undefined && last !== undefined && same(first, last);
   return { points: repeats ? path.slice(0, -1) : path, closed: closed === true || repeats };
 }
 
 /** The section counter-clockwise, without a repeated closing point. */
 function sectionOf(section: readonly Vec2[]): readonly Vec2[] {
-  const ring = section.length > 3 && same(section[0]!, section[section.length - 1]!) ? section.slice(0, -1) : section;
+  const first = section[0];
+  const last = section[section.length - 1];
+  const ring = section.length > 3 && first !== undefined && last !== undefined && same(first, last) ? section.slice(0, -1) : section;
   return signedPolygonArea(ring) < 0 ? [...ring].reverse() : ring;
 }
 
@@ -69,8 +73,8 @@ function legsOf(points: readonly RunPoint[], closed: boolean): Leg[] {
   const out: Leg[] = [];
   const count = closed ? points.length : points.length - 1;
   for (let i = 0; i < count; i++) {
-    const a = points[i]!;
-    const b = points[(i + 1) % points.length]!;
+    const a = geometryAt(points, i);
+    const b = geometryAt(points, (i + 1) % points.length);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const length = Math.hypot(dx, dy);
@@ -91,7 +95,8 @@ function mitresOf(legs: readonly Leg[], stations: number, closed: boolean): { re
     const before = closed ? legs[(i - 1 + legs.length) % legs.length] : legs[i - 1];
     const after = closed ? legs[i % legs.length] : legs[i];
     if (!before || !after) {
-      const leg = (before ?? after)!;
+      const leg = before ?? after;
+      if (!leg) throw new RangeError(`Path station ${i} has no leg on either side.`);
       out.push({ across: leg.left, slide: 0, turnDeg: 0 });
       continue;
     }
@@ -134,14 +139,14 @@ export function sectionSweepProblem(section: readonly Vec2[], path: readonly Run
   const mitres = mitresOf(legs, stations, run.closed);
   const sharp = mitres.findIndex((m) => m.turnDeg > SWEEP_MAX_TURN_DEG);
   if (sharp >= 0) return `The path turns more than ${SWEEP_MAX_TURN_DEG}° at point ${sharp + 1}; add a point to round the corner`;
-  for (let i = 0; i < legs.length; i++) {
-    const from = mitres[i]!;
-    const to = mitres[(i + 1) % stations]!;
+  for (const [i, leg] of legs.entries()) {
+    const from = geometryAt(mitres, i);
+    const to = geometryAt(mitres, (i + 1) % stations);
     // Where the section's widest x reaches along this leg at each end; the leg must stay longer than both mitres take.
     for (const x of [xMin, xMax]) {
       const start = -x * from.slide;
       const end = run.closed || i + 1 < stations ? x * to.slide : 0;
-      if (legs[i]!.length + end - start < 1) return `Path leg ${i + 1} is too short for a section ${lengthText(Math.max(Math.abs(xMin), Math.abs(xMax)), units)} wide to turn its corners; lengthen it or use a narrower section`;
+      if (leg.length + end - start < 1) return `Path leg ${i + 1} is too short for a section ${lengthText(Math.max(Math.abs(xMin), Math.abs(xMax)), units)} wide to turn its corners; lengthen it or use a narrower section`;
     }
   }
   return null;
@@ -168,54 +173,61 @@ export function sweepSection(section: readonly Vec2[], path: readonly RunPoint[]
     uvs.push(u, v);
     return positionsMm.length / 3 - 1;
   };
-  const at = (station: number, q: Vec2): readonly [number, number, number] => {
-    const p = run.points[station % stationCount]!;
-    const m = mitres[station % stationCount]!;
-    return [p.x + m.across.x * q.x, p.y + m.across.y * q.x, p.z + q.y];
+  /** Where a section corner lands at a station. */
+  const placeAt = (station: number) => {
+    const p = geometryAt(run.points, station % stationCount);
+    const { across } = geometryAt(mitres, station % stationCount);
+    return (q: Vec2): readonly [number, number, number] => [p.x + across.x * q.x, p.y + across.y * q.x, p.z + q.y];
   };
 
   // Round the section: which corners turn gently (shared vertex) and how far round each corner is (texture v).
   const smooth = sec.map((q, i) => {
-    const a = sec[(i - 1 + n) % n]!;
-    const b = sec[(i + 1) % n]!;
+    const a = geometryAt(sec, (i - 1 + n) % n);
+    const b = geometryAt(sec, (i + 1) % n);
     const u = { x: q.x - a.x, y: q.y - a.y };
     const w = { x: b.x - q.x, y: b.y - q.y };
     const cos = (u.x * w.x + u.y * w.y) / (Math.hypot(u.x, u.y) * Math.hypot(w.x, w.y));
     // The first corner is where the texture wraps round, so it keeps two vertices.
     return i > 0 && Math.acos(Math.max(-1, Math.min(1, cos))) < (SMOOTH_TURN_DEG * Math.PI) / 180;
   });
-  const round: number[] = [0];
-  for (let i = 1; i <= n; i++) round.push(round[i - 1]! + Math.hypot(sec[i % n]!.x - sec[i - 1]!.x, sec[i % n]!.y - sec[i - 1]!.y));
+  let girth = 0;
+  const corners = sec.map((q, i) => {
+    const v = girth / UV_TILE_MM;
+    const next = geometryAt(sec, (i + 1) % n);
+    girth += Math.hypot(next.x - q.x, next.y - q.y);
+    return { q, v, smooth: smooth[i] };
+  });
 
   let along = 0;
-  for (let leg = 0; leg < legs.length; leg++) {
+  for (const [leg, { length }] of legs.entries()) {
     const s0 = leg;
     const s1 = leg + 1;
     const u0 = along / UV_TILE_MM;
-    const u1 = (along + legs[leg]!.length) / UV_TILE_MM;
-    along += legs[leg]!.length;
+    const u1 = (along + length) / UV_TILE_MM;
+    along += length;
     // One ring of side vertices per end of the leg: a smooth corner once, a sharp one twice (one per face).
     const ring = (station: number, u: number) => {
+      const place = placeAt(station);
       const own: { before: number; after: number }[] = [];
-      for (let i = 0; i < n; i++) {
-        const [x, y, z] = at(station, sec[i]!);
-        const v = round[i]! / UV_TILE_MM;
-        const after = vertex(x, y, z, u, v);
-        const before = smooth[i] ? after : vertex(x, y, z, u, i === 0 ? round[n]! / UV_TILE_MM : v);
+      for (const corner of corners) {
+        const [x, y, z] = place(corner.q);
+        const after = vertex(x, y, z, u, corner.v);
+        // The first corner closes the turn, so its second vertex carries the whole way round.
+        const before = corner.smooth ? after : vertex(x, y, z, u, own.length === 0 ? girth / UV_TILE_MM : corner.v);
         own.push({ before, after });
       }
       return own;
     };
     const a = ring(s0, u0);
     const b = ring(s1, u1);
+    let fromA = geometryAt(a, 0), fromB = geometryAt(b, 0);
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
+      const toA = geometryAt(a, j), toB = geometryAt(b, j);
       // Edge i→j of a counter-clockwise section faces out; with travel it makes an outward quad.
-      const a0 = a[i]!.after;
-      const a1 = a[j]!.before;
-      const b0 = b[i]!.after;
-      const b1 = b[j]!.before;
-      indices.push(a0, a1, b1, a0, b1, b0);
+      indices.push(fromA.after, toA.before, toB.before, fromA.after, toB.before, fromB.after);
+      fromA = toA;
+      fromB = toB;
     }
   }
 
@@ -224,10 +236,16 @@ export function sweepSection(section: readonly Vec2[], path: readonly RunPoint[]
     const key = (q: Vec2) => `${q.x},${q.y}`;
     const slot = new Map(sec.map((q, i) => [key(q), i] as const));
     const tris = triangulateSimplePolygon(sec, true);
-    const cap = (station: number) => sec.map((q) => {
-      const [x, y, z] = at(station, q);
-      return vertex(x, y, z, q.x / UV_TILE_MM, q.y / UV_TILE_MM);
-    });
+    // Corner i of a cap is the cap's first vertex plus i.
+    const cap = (station: number) => {
+      const place = placeAt(station);
+      const start = positionsMm.length / 3;
+      for (const q of sec) {
+        const [x, y, z] = place(q);
+        vertex(x, y, z, q.x / UV_TILE_MM, q.y / UV_TILE_MM);
+      }
+      return start;
+    };
     const startCap = cap(0);
     const endCap = cap(stationCount - 1);
     for (const [p, q, r] of tris) {
@@ -235,23 +253,26 @@ export function sweepSection(section: readonly Vec2[], path: readonly RunPoint[]
       const ib = slot.get(key(q));
       const ic = slot.get(key(r));
       if (ia === undefined || ib === undefined || ic === undefined) continue;
-      indices.push(endCap[ia]!, endCap[ib]!, endCap[ic]!, startCap[ia]!, startCap[ic]!, startCap[ib]!);
+      indices.push(endCap + ia, endCap + ib, endCap + ic, startCap + ia, startCap + ic, startCap + ib);
     }
   }
 
   const pieces = areaConvexPieces(sec)
     .map((piece) => piece.filter((q, i) => {
-      const prev = piece[(i + piece.length - 1) % piece.length]!;
+      const prev = geometryAt(piece, (i + piece.length - 1) % piece.length);
       return Math.hypot(q.x - prev.x, q.y - prev.y) > 1e-6;
     }))
     .filter((piece) => piece.length >= 3);
   const convex: ConvexLoft[] = [];
   for (let leg = 0; leg < legs.length; leg++) {
     for (const piece of pieces) {
-      const ringAt = (station: number) => piece.map((q) => {
-        const [x, y, z] = at(station, q);
-        return { x, y, z };
-      });
+      const ringAt = (station: number) => {
+        const place = placeAt(station);
+        return piece.map((q) => {
+          const [x, y, z] = place(q);
+          return { x, y, z };
+        });
+      };
       convex.push({ r0: ringAt(leg), r1: ringAt(leg + 1) });
     }
   }
@@ -267,6 +288,10 @@ export function sweepOffsetLine(path: readonly Vec2[], x: number, closed?: boole
   if (run.points.length < 2) return [];
   const legs = legsOf(run.points, run.closed);
   const mitres = mitresOf(legs, run.points.length, run.closed);
-  const out = run.points.map((p, i) => ({ x: p.x + mitres[i]!.across.x * x, y: p.y + mitres[i]!.across.y * x }));
-  return run.closed ? [...out, out[0]!] : out;
+  const out = run.points.map((p, i) => {
+    const { across } = geometryAt(mitres, i);
+    return { x: p.x + across.x * x, y: p.y + across.y * x };
+  });
+  const [first] = out;
+  return run.closed && first ? [...out, first] : out;
 }

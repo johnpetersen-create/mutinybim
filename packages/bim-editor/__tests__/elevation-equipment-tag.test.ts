@@ -10,13 +10,16 @@ import {
   elementBodyInView,
   planCommit,
   tagLeaderTarget,
+  withUpgradePolicy,
   type BimElement,
   type Command,
   type ModelState,
   type PartTypeDefinition,
   type ViewElement,
 } from '@permitzip/bim-kernel'
+import { SERVER_FEATURES } from '@permitzip/bim-sync'
 import { tagTargetAt } from '../src/editor/views-sheets/annotation-tools'
+import { tagMoveCommand } from '../src/editor/views-sheets/tag-elbow/tag-elbow-commands'
 
 const FT = 304.8
 const IN = 25.4
@@ -122,5 +125,25 @@ describe('a part stood on its side', () => {
     expect(rim).not.toBeNull()
     expect(rim!.x).toBeCloseTo(10 * FT - LIFT, 0)
     expect(Math.abs(rim!.y)).toBeLessThanOrEqual(WIDTH / 2 + 1)
+  })
+})
+
+describe('dragging the tag of an upper-level wall on an elevation', () => {
+  let m = apply(model().model, { type: 'create_level', levelId: 'lvl-2', name: 'Level 2', elevationMm: 12 * FT })
+  // Drawn walls need a model server that takes them.
+  m = withUpgradePolicy((f) => (SERVER_FEATURES as readonly string[]).includes(f), () => apply(m, { type: 'create_element', elementId: 'upper', kind: 'wall', levelId: 'lvl-2', placement: { kind: 'line', start: { x: 2 * FT, y: 0 }, end: { x: 18 * FT, y: 0 } }, size: { heightMm: 10 * FT, thicknessMm: 200 } }))
+  m = apply(m, { type: 'add_drawing_item', itemId: 'tag', ownerId: 'v-elev', shape: 'tag', points: [{ x: 10 * FT, y: 17 * FT }], tag: { elementId: 'upper', template: 'mark', leader: false } })
+  const view = m.elements['v-elev']
+  const item = m.elements['tag']
+  if (view?.kind !== 'view' || item?.kind !== 'drawing_item') throw new Error('fixture missing')
+  const drop = (x: number, y: number) => tagMoveCommand(m, view, item, { x: x * FT, y: y * FT })
+
+  it('only moves while the head stays on the wall', () => {
+    expect(drop(5, 20)).toEqual({ command: { type: 'update_drawing_item', itemId: 'tag', points: [{ x: 5 * FT, y: 20 * FT }] }, label: 'move the tag' })
+  })
+
+  it('adds a leader when the head leaves the wall, even to project zero under it, where its leader used to end', () => {
+    expect(drop(24, 17).command).toMatchObject({ tag: { leader: true, elbow: 'auto' } })
+    expect(drop(10, 0).command).toMatchObject({ tag: { leader: true, elbow: 'auto' } })
   })
 })

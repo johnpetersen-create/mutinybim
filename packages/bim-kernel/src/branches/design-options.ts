@@ -79,14 +79,17 @@ function shape(level: string | undefined, outline: readonly Vec2[]): Shape | nul
   if (!level || outline.length < 3 || outline.length > 256 ||
       !outline.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return null;
   // Canonicalize start and winding without changing the saved outline coordinates.
-  const key = (p: Vec2) => [p.x, p.y] as const;
-  const min = outline.reduce((best, point, i) => point.x < outline[best]!.x ||
-    (point.x === outline[best]!.x && point.y < outline[best]!.y) ? i : best, 0);
-  const rotate = (direction: 1 | -1) => outline.map((_, i) => {
-    const [x, y] = key(outline[(min + direction * i + outline.length) % outline.length]!);
-    return { x, y };
-  });
-  const a = rotate(1), b = rotate(-1);
+  let min = 0;
+  let lowest: Vec2 | undefined;
+  for (const [i, point] of outline.entries()) {
+    if (!lowest || point.x < lowest.x || (point.x === lowest.x && point.y < lowest.y)) {
+      lowest = point;
+      min = i;
+    }
+  }
+  // From the lowest corner round one way, then from the same corner round the other.
+  const a = [...outline.slice(min), ...outline.slice(0, min)].map(({ x, y }) => ({ x, y }));
+  const b = [...a.slice(0, 1), ...a.slice(1).reverse()];
   const normalized = canonicalJson(a) < canonicalJson(b) ? a : b;
   const { areaMm2 } = polygonAreaAndCentroid(normalized);
   return Number.isFinite(areaMm2) && areaMm2 > 0 ? { level, outline: normalized, area: measure("area", areaMm2, "mm2") } : null;
@@ -218,20 +221,20 @@ export function layoutDesignOptionPair(
   if (leftCheck.frame !== "retained" || rightCheck.frame !== "retained" || !leftCheck.program || !rightCheck.program) {
     return stop("Both options need the same brief and native coordinate frame.");
   }
-  const raw = [left, right].map((e) => {
-    const records = [{ kind: "envelope" as const, shape: e.basis.envelope! }];
-    return [
-      ...records,
-      ...brief.program.flatMap((row, i) => {
-        const reported = e.program[i];
-        return reported?.id === row.id && reported.shape && reported.shape.level === e.basis.envelope?.level
-          ? [{ kind: row.retainOutline ? "held" as const : "program" as const, shape: reported.shape }]
-          : [];
-      }),
-    ];
-  });
-  if (raw.some((rows) => rows.length !== brief.program.length + 1)) return stop("Draw one level at a time with all selected outlines readable.");
-  const coords = raw.flatMap((rows) => rows.flatMap((row) => row.shape.outline));
+  const raw = [
+    { shapes: left.program, envelope: left.basis.envelope, decision: leftCheck.status, program: leftCheck.program },
+    { shapes: right.program, envelope: right.basis.envelope, decision: rightCheck.status, program: rightCheck.program },
+  ].map(({ shapes, envelope, decision, program }) => ({ decision, program, rows: [
+    { kind: "envelope" as const, shape: envelope },
+    ...brief.program.flatMap((row, i) => {
+      const reported = shapes[i];
+      return reported?.id === row.id && reported.shape && reported.shape.level === envelope.level
+        ? [{ kind: row.retainOutline ? "held" as const : "program" as const, shape: reported.shape }]
+        : [];
+    }),
+  ] }));
+  if (raw.some(({ rows }) => rows.length !== brief.program.length + 1)) return stop("Draw one level at a time with all selected outlines readable.");
+  const coords = raw.flatMap(({ rows }) => rows.flatMap((row) => row.shape.outline));
   if (coords.length < 6 || coords.length > 2000 || coords.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
     return stop("Select no more than 2,000 readable plan vertices.");
   }
@@ -240,11 +243,10 @@ export function layoutDesignOptionPair(
   const w = Math.max(...x) - minX, h = maxY - Math.min(...y);
   if (!(w > 0 && h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return stop("The native plan extent could not be measured.");
   const ratio = Math.ceil(Math.max(w / 245, h / 170, 1));
-  const checks = [leftCheck, rightCheck] as const;
   const modelPlanOrigin = { x: minX, y: maxY };
-  return { status: "laid_out", ratio, modelPlanOrigin, frames: raw.map((rows, i) => ({
-    decision: checks[i]!.status,
-    summaries: checks[i]!.program!.slice(0, 8).map((row) => {
+  return { status: "laid_out", ratio, modelPlanOrigin, frames: raw.map(({ decision, program, rows }, i) => ({
+    decision,
+    summaries: program.slice(0, 8).map((row) => {
       const actual = row.area ? `${measureIn(row.area, "m2").toFixed(2)} m²` : "not measured";
       const delta = row.deltaArea ? `${measureIn(row.deltaArea, "m2").toFixed(2)} m² vs base` : "no delta";
       return `${row.label} · ${actual} · ${delta} · ${row.status.replaceAll("_", " ")}${row.retained === "not_requested" ? "" : ` · lock ${row.retained}`}`;
@@ -290,9 +292,13 @@ export function compareNativeDesignOptionPair(
     canonicalJson(elevation) !== canonicalJson(b.levelElevation)) {
     return { status: "unreviewed", reason: "The options need the same pinned native level and saved elevation for an overlay." };
   }
-  const native = [{ id: brief.envelopeId, label: "Envelope", left: a, right: b }, ...brief.program.map((row, i) => ({
-    id: row.id, label: row.label, left: left.program[i]!.shape!, right: right.program[i]!.shape!,
-  }))];
+  const native = [{ id: brief.envelopeId, label: "Envelope", left: a, right: b }];
+  for (const [i, row] of brief.program.entries()) {
+    const before = left.program[i]?.shape, after = right.program[i]?.shape;
+    // The pair above is laid out only when every selected outline is readable in both options.
+    if (!before || !after) throw new Error(`The laid-out options have no outline for ${row.label}.`);
+    native.push({ id: row.id, label: row.label, left: before, right: after });
+  }
   const rows = native.map((entry) => {
     const overlap = (shape: Shape) => shape.outline.map((point) => projectPlan(point, pair.modelPlanOrigin, pair.ratio));
     const change = canonicalJson(entry.left.outline) === canonicalJson(entry.right.outline) ? "unchanged" as const : "outline_changed" as const;

@@ -74,7 +74,6 @@
     "./contracts/bim/signing/words": "./src/contracts/bim/signing/words.ts",
     "./contracts/bim/underlays/formats": "./src/contracts/bim/underlays/formats.ts",
     "./contracts/building-model/add-ons": "./src/contracts/building-model/add-ons.ts",
-    "./contracts/building-model/agent-drawing-prompt": "./src/contracts/building-model/agent-drawing-prompt.ts",
     "./contracts/building-model/air-pressure": "./src/contracts/building-model/air-pressure.ts",
     "./contracts/building-model/branch-compare": "./src/contracts/building-model/branch-compare.ts",
     "./contracts/building-model/branch-follow": "./src/contracts/building-model/branch-follow.ts",
@@ -93,6 +92,7 @@
     "./contracts/building-model/view-background-request": "./src/contracts/building-model/view-background-request.ts",
     "./contracts/building-model/view-camera-prefs": "./src/contracts/building-model/view-camera-prefs.ts",
     "./contracts/read-answer": "./src/contracts/read-answer.ts",
+    "./editor/walk/GuestWalk": "./src/editor/walk/GuestWalk.tsx",
     "./editor/architecture/architecture-tab": "./src/editor/architecture/architecture-tab.ts",
     "./editor/architecture/ArchitectureProperties": "./src/editor/architecture/ArchitectureProperties.tsx",
     "./editor/architecture/DraftOverlay": "./src/editor/architecture/DraftOverlay.tsx",
@@ -614,6 +614,7 @@
   },
   "peerDependencies": {
     "@permitzip/bim-cad": "*",
+    "@permitzip/bim-editor-contracts": "*",
     "@permitzip/bim-editor-host": "*",
     "@permitzip/bim-formula": "*",
     "@permitzip/bim-kernel": "*",

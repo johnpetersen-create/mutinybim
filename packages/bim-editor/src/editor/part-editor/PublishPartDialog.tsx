@@ -2,20 +2,21 @@
 
 import { useEffect, useState } from 'react'
 import { Library } from 'lucide-react'
-import { partWithoutPictures, picturesLeftWords, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { partPictures, partWithoutPictures, picturesCopiedWords, picturesLeftWords, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Spinner } from '../../ui/spinner'
 import { drawnPartItemId } from '../../contracts/bim/firm-part-versions'
 import { useEditorHost } from '@permitzip/bim-editor/host'
+import type { ReadPaintedPicture } from '@permitzip/bim-editor/host/project-picture'
 import { newElementId } from '../placement'
-import { fetchLibraryPartTypesFrom, publishPartTypeFrom } from './part-type-library'
+import { fetchLibraryPartTypesFrom, publishPartTypeFrom, PublishUnconfirmed } from './part-type-library'
 
 type Stage =
   | { readonly kind: 'checking' }
   | { readonly kind: 'ready' | 'saving'; readonly current: number }
-  | { readonly kind: 'unconfirmed'; readonly request: { definition: PartTypeDefinition; baseRevision: number; requestId: string }; readonly message: string }
+  | { readonly kind: 'unconfirmed'; readonly request: { definition: PartTypeDefinition; sent?: PartTypeDefinition; baseRevision: number; requestId: string }; readonly message: string }
   | { readonly kind: 'failed'; readonly message: string }
 
 interface Props {
@@ -26,6 +27,8 @@ interface Props {
   readonly baseRevision?: number
   readonly partName: string
   readonly sizesText: string
+  /** Reads the pictures on it, so a library that keeps pictures gets its own copies. */
+  readonly readPicture?: ReadPaintedPicture | undefined
   /** Refreshes Place part after publication, including the copy required by older hosts. */
   readonly alsoSaveForPlacePart?: (definition: PartTypeDefinition) => Promise<string | null>
   /** The outcome in words, for the editor's status line. */
@@ -38,7 +41,7 @@ interface Props {
  * "A newer version is in the library" › Review update in the projects that
  * use them. Esc or Cancel leaves everything as it was.
  */
-export function PublishPartDialog({ open, onOpenChange, definition, baseRevision, partName, sizesText, alsoSaveForPlacePart, onDone }: Props) {
+export function PublishPartDialog({ open, onOpenChange, definition, baseRevision, partName, sizesText, readPicture, alsoSaveForPlacePart, onDone }: Props) {
   const library = useEditorHost().data.firmLibrary
   const [stage, setStage] = useState<Stage>({ kind: 'checking' })
   const modelId = definition.model?.id ?? null
@@ -76,17 +79,17 @@ export function PublishPartDialog({ open, onOpenChange, definition, baseRevision
   const current = stage.kind === 'ready' || stage.kind === 'saving' ? stage.current : null
   const publish = async () => {
     if (stage.kind !== 'ready' && stage.kind !== 'unconfirmed') return
-    const request = stage.kind === 'unconfirmed' ? stage.request : {
+    const request: Extract<Stage, { kind: 'unconfirmed' }>['request'] = stage.kind === 'unconfirmed' ? stage.request : {
       definition, baseRevision: stage.current, requestId: newElementId('publish'),
     }
     setStage({ kind: 'saving', current: request.baseRevision })
     let answer
     try {
-      answer = await publishPartTypeFrom(library, request.definition, request.baseRevision, request.requestId)
+      answer = await publishPartTypeFrom(library, request.sent ?? request.definition, request.baseRevision, request.requestId, readPicture)
     } catch (err) {
       console.error('[part-editor] publish failed', err)
       setStage(library?.publishPartTypeAtRevision
-        ? { kind: 'unconfirmed', request, message: `The library did not confirm the save. Retry this same publish to recover its receipt. ${err instanceof Error ? err.message : ''}`.trim() }
+        ? { kind: 'unconfirmed', request: err instanceof PublishUnconfirmed ? { ...request, sent: err.sent } : request, message: `The library did not confirm the save. Retry this same publish to recover its receipt. ${err instanceof Error ? err.message : ''}`.trim() }
         : { kind: 'failed', message: 'The library did not confirm the save. Close and reopen Publish to check the current revision.' })
       return
     }
@@ -112,7 +115,7 @@ export function PublishPartDialog({ open, onOpenChange, definition, baseRevision
           <DialogTitle>Publish {partName}</DialogTitle>
           <DialogDescription>
             {stage.kind === 'checking' ? 'Checking the firm library…' : stage.kind === 'unconfirmed' ? 'Your original edit and its publish ID are ready to retry.' : current === null ? 'Close this dialog to return to your part.' : current === 0 ? `Publish ${sizesText} as the first revision in the firm library.` : `The library has revision ${current}. Publish ${sizesText} as revision ${current + 1}. Projects using this part can review the update.`}
-            {current !== null && picturesLeftWords(partWithoutPictures(definition).pictures)}
+            {current !== null && (library?.keepPicture && readPicture ? picturesCopiedWords(partPictures(definition).length) : picturesLeftWords(partWithoutPictures(definition).pictures))}
           </DialogDescription>
         </DialogHeader>
         {(stage.kind === 'failed' || stage.kind === 'unconfirmed') && (

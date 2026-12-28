@@ -33,20 +33,39 @@ export class WalkNear<T extends WalkUsable> {
   private readonly byId = new Map<string, T>();
 
   constructor(items: Iterable<T> = []) {
-    for (const item of items) {
-      this.byId.set(item.id, item);
-      const radius = item.span ? Math.max(CELL_M, 2 ** Math.ceil(Math.log2(item.span.half))) : 0;
-      const size = radius || CELL_M;
-      let cells = this.layers.get(radius);
-      if (!cells) {
-        cells = new Map<string, T[]>();
-        this.layers.set(radius, cells);
-      }
-      const key = `${Math.floor(item.point.x / size)},${Math.floor(item.point.z / size)}`;
-      const cell = cells.get(key);
-      if (cell) cell.push(item);
-      else cells.set(key, [item]);
+    for (const item of items) this.put(item);
+  }
+
+  private cellOf(item: T): { readonly radius: number; readonly key: string } {
+    const radius = item.span ? Math.max(CELL_M, 2 ** Math.ceil(Math.log2(item.span.half))) : 0;
+    const size = radius || CELL_M;
+    return { radius, key: `${Math.floor(item.point.x / size)},${Math.floor(item.point.z / size)}` };
+  }
+
+  /** Add one, in place of the one it had by that id. */
+  put(item: T): void {
+    this.remove(item.id);
+    this.byId.set(item.id, item);
+    const { radius, key } = this.cellOf(item);
+    let cells = this.layers.get(radius);
+    if (!cells) {
+      cells = new Map<string, T[]>();
+      this.layers.set(radius, cells);
     }
+    const cell = cells.get(key);
+    if (cell) cell.push(item);
+    else cells.set(key, [item]);
+  }
+
+  remove(id: string): void {
+    const item = this.byId.get(id);
+    if (!item) return;
+    this.byId.delete(id);
+    const { radius, key } = this.cellOf(item);
+    const cells = this.layers.get(radius);
+    const left = cells?.get(key)?.filter((other) => other !== item);
+    if (left?.length) cells?.set(key, left);
+    else cells?.delete(key);
   }
 
   get(id: string): T | undefined {

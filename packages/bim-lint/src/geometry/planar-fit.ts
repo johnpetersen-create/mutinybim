@@ -36,13 +36,15 @@ export function convexBoundary(points: readonly Vec2[]): Vec2[] | null {
   const hull = convexHull2(points);
   const n = hull.length;
   if (n !== points.length || n < 3) return null;
-  const start = hull.findIndex(p => p.x === points[0]!.x && p.y === points[0]!.y);
+  const [first] = points, [origin] = hull;
+  if (!first || !origin) return null;
+  const start = hull.findIndex(p => p.x === first.x && p.y === first.y);
   const follows = (step: number) => points.every((p, i) => {
-    const q = hull[(start + step * i + n) % n]!;
-    return q.x === p.x && q.y === p.y;
+    const q = hull[(start + step * i + n) % n];
+    return q !== undefined && q.x === p.x && q.y === p.y;
   });
   if (!follows(1) && !follows(-1)) return null;
-  const area = signedPolygonArea(hull.map(p => sub(p, hull[0]!)));
+  const area = signedPolygonArea(hull.map(p => sub(p, origin)));
   return Number.isFinite(area) && area > 1e-6 ? hull : null;
 }
 
@@ -86,8 +88,9 @@ export function planarGap(a: CutPlate, b: CutPlate, face: "top" | "underside", p
   const clip = convexBoundary(patch);
   const source = convexBoundary(a.outline);
   const target = convexBoundary(projected);
-  if (!clip || !source || !target) return null;
-  const area = (poly: readonly Vec2[]) => Math.abs(signedPolygonArea(poly.map(p => sub(p, patch[0]!))));
+  const [origin] = patch;
+  if (!clip || !source || !target || !origin) return null;
+  const area = (poly: readonly Vec2[]) => Math.abs(signedPolygonArea(poly.map(p => sub(p, origin))));
   const patchArea = area(patch);
   const interfaceAreaM2 = patchArea * norm / 1e6;
   const left = regions(a), right = regions(b);

@@ -1,8 +1,7 @@
 import type { ViewCategory, ViewProps } from "../documents";
-import type { PartCategory } from "../parts";
 import { kindRowOf } from "../kinds/rows";
-import { recognizes } from "../registry/recognition";
-import type { ClassId, ObjectClass } from "../registry/types";
+import { directClassesOf } from "../registry/recognition";
+import type { ClassId, Registry } from "../registry/types";
 import type { BimElement, ElementKind, ModelState, ViewElement } from "../types";
 import { activeCategoryRegistry, isViewCategory, serviceCategoryId, viewCategoryOfPartCategory, type CategoryRegistry } from "./registry";
 import { DEFAULT_LOOK, hasCategoryOverrides, resolveChain, type CategoryLook } from "./resolve";
@@ -76,71 +75,33 @@ export function elementViewCategory(elements: Elements, el: BimElement): ViewCat
   return partCategoryViewCategory(elements, el);
 }
 
-interface Recognizer {
-  readonly byKind: ReadonlyMap<string, readonly ObjectClass[]>;
-  readonly byPartCategory: ReadonlyMap<PartCategory, readonly ObjectClass[]>;
-  readonly anyKind: readonly ObjectClass[];
-  readonly depth: ReadonlyMap<ClassId, number>;
-}
+// Recognition already caches by instance, type and system. Keep only the
+// preference order here so the ribbon, schedules and graphics classify an
+// unchanged placement the same way when a related record changes.
+const classRanks = new WeakMap<Registry, ReadonlyMap<ClassId, { depth: number; conditions: number }>>();
 
-const recognizers = new WeakMap<CategoryRegistry, Recognizer>();
-
-function recognizerFor(categories: CategoryRegistry): Recognizer {
-  const cached = recognizers.get(categories);
-  if (cached) return cached;
-  const byKind = new Map<string, ObjectClass[]>();
-  const byPartCategory = new Map<PartCategory, ObjectClass[]>();
-  const anyKind: ObjectClass[] = [];
-  const depth = new Map<ClassId, number>();
-  for (const cls of categories.classes.listClasses({ includeAbstract: true })) {
-    depth.set(cls.id, categories.classes.ancestors(cls.id).length);
-    const rule = cls.recognize;
-    if (!rule) continue;
-    for (const k of rule.elementKinds ?? []) byKind.set(k, [...(byKind.get(k) ?? []), cls]);
-    for (const c of rule.partCategories ?? []) byPartCategory.set(c, [...(byPartCategory.get(c) ?? []), cls]);
-    if ((rule.elementKinds?.length ?? 0) === 0 && (rule.partCategories?.length ?? 0) === 0 && (rule.where?.length ?? 0) > 0) anyKind.push(cls);
-  }
-  const out: Recognizer = { byKind, byPartCategory, anyKind, depth };
-  recognizers.set(categories, out);
-  return out;
-}
-
-const classCache = new WeakMap<CategoryRegistry, WeakMap<BimElement, { type: BimElement | undefined; id: ClassId | null }>>();
-
-/** The most specific class that recognizes the element (deepest in the class tree; the first registered on a tie), or null. */
+/** Most specific class: deepest, then most conditions, then registry order. An assigned class wins at equal depth. */
 export function elementClass(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): ClassId | null {
-  let perRegistry = classCache.get(categories);
-  if (!perRegistry) {
-    perRegistry = new WeakMap();
-    classCache.set(categories, perRegistry);
+  const classes = categories.classes;
+  const matches = directClassesOf(classes, elements, el);
+  if (matches.length < 2) return matches[0] ?? null;
+  let ranks = classRanks.get(classes);
+  if (!ranks) {
+    ranks = new Map(classes.listClasses().map(c => [c.id, { depth: classes.ancestors(c.id).length, conditions: c.recognize?.where?.length ?? 0 }]));
+    classRanks.set(classes, ranks);
   }
-  // Reloading a type can reclassify its placements without replacing their objects.
-  const type = el.kind === "part" ? elements[el.typeId] : undefined;
-  const hit = perRegistry.get(el);
-  if (hit && hit.type === type) return hit.id;
-  const r = recognizerFor(categories);
-  const candidates = [...(r.byKind.get(el.kind) ?? []), ...(type?.kind === "part_type" ? (r.byPartCategory.get(type.definition.category) ?? []) : []), ...r.anyKind];
   let best: ClassId | null = null;
   let bestDepth = -1;
   let bestConditions = -1;
-  // Honor explicit `classId` (ElementCore), matching `registry/recognition.ts`:
-  // a deeper recognized subclass (e.g. a firm class extending `el.classId`) may
-  // still specialize it, while shallower catch-alls never override it.
-  const explicit = "classId" in el && typeof el.classId === "string" ? categories.classes.getClass(el.classId) : undefined;
-  if (explicit && !explicit.abstract) {
-    best = explicit.id;
-    bestDepth = r.depth.get(explicit.id) ?? 0;
-    bestConditions = Number.MAX_SAFE_INTEGER;
+  for (const id of matches) {
+    const rank = ranks.get(id);
+    if (!rank) continue;
+    const conditions = "classId" in el && el.classId === id ? Number.MAX_SAFE_INTEGER : rank.conditions;
+    if (rank.depth < bestDepth || (rank.depth === bestDepth && conditions <= bestConditions)) continue;
+    best = id;
+    bestDepth = rank.depth;
+    bestConditions = conditions;
   }
-  for (const cls of candidates) {
-    const d = r.depth.get(cls.id) ?? 0;
-    const conds = cls.recognize?.where?.length ?? 0;
-    if (d < bestDepth || (d === bestDepth && conds <= bestConditions) || !recognizes(cls, el, elements)) continue;
-    best = cls.id;
-    bestDepth = d;
-    bestConditions = conds;
-  }
-  perRegistry.set(el, { type, id: best });
   return best;
 }
 
@@ -213,17 +174,23 @@ export function elementSymbolId(elements: Elements, el: BimElement, categories: 
   return null;
 }
 
-/** Whether drawings keep the lines where an element's own solids meet flush (`drawsJoints`), by its class or the nearest one up the line that says. */
-export function elementDrawsJoints(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): boolean {
+/** What an element's class says of a drawing rule, by the nearest class up the line that says. */
+function classSays(elements: Elements, el: BimElement, rule: "drawsJoints" | "embedded", categories: CategoryRegistry): boolean {
   if (!categories.classesPlaceElements) return false;
   const cls = elementClass(elements, el, categories);
   if (cls === null) return false;
   for (const id of categories.classes.ancestors(cls)) {
-    const joints = categories.classes.getClass(id)?.drawsJoints;
-    if (joints !== undefined) return joints;
+    const said = categories.classes.getClass(id)?.[rule];
+    if (said !== undefined) return said;
   }
   return false;
 }
+
+/** Whether drawings keep the lines where an element's own solids meet flush (`drawsJoints`). */
+export const elementDrawsJoints = (elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): boolean => classSays(elements, el, "drawsJoints", categories);
+
+/** Whether an element is set inside other bodies (`embedded`), so a section shows it inside what it cuts. */
+export const elementIsEmbedded = (elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): boolean => classSays(elements, el, "embedded", categories);
 
 /** The classes whose members a plan leaves out above its cut: framing, with the discipline whose plans keep it, and covers, which no plan keeps. */
 export interface OverheadClasses {
@@ -253,15 +220,15 @@ const NO_PROPS: ViewProps = Object.freeze({});
 const HIDDEN_ELEMENT_LOOK: CategoryLook = Object.freeze({ ...DEFAULT_LOOK, visible: false });
 const hiddenElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
 
-function hiddenElementSet(props: ViewProps): ReadonlySet<string> | null {
-  const list = props.hiddenElementIds;
-  if (!list || list.length === 0) return null;
+/** Both model elements and placed annotations can be hidden individually in a view. */
+export function hiddenById(props: ViewProps | undefined, id: string): boolean {
+  if (!props?.hiddenElementIds?.length) return false;
   let set = hiddenElementSets.get(props);
   if (!set) {
-    set = new Set(list);
+    set = new Set(props.hiddenElementIds);
     hiddenElementSets.set(props, set);
   }
-  return set;
+  return set.has(id);
 }
 
 type Nested<T> = Map<string, Map<string, Map<string, T>>>;
@@ -279,7 +246,7 @@ const viewLooks = new WeakMap<ViewProps, Map<string, CategoryLook>>();
  */
 export function elementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
   const props = view.props ?? NO_PROPS;
-  if (hiddenElementSet(props)?.has(el.id)) return HIDDEN_ELEMENT_LOOK;
+  if (hiddenById(props, el.id)) return HIDDEN_ELEMENT_LOOK;
   const view0 = elementViewCategory(model.elements, el);
   if (!hasCategoryOverrides(view) && !categories.classesPlaceElements) {
     let byView = viewLooks.get(props);

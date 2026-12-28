@@ -62,6 +62,8 @@ export interface StarterSequencePlan {
     readonly sectionIds: readonly string[]; readonly uses: readonly string[];
   }[];
   readonly settings: readonly SequenceSetting[];
+  /** More the unit takes and runs without: a second economizer limit, such as outdoor enthalpy (`ehh`). `addStarter` adds one only when `setpoints` gives it a value. */
+  readonly optional: readonly SequenceSetting[];
   /** Names the unit already has a point for. */
   readonly refs: Readonly<Record<string, string>>;
   /** Names with no point: add the device's point with `controls.addPoints` and its `purpose`, or edit the step. */
@@ -71,7 +73,7 @@ export interface StarterSequencePlan {
 export interface StarterSequenceOptions {
   /** Steps to leave out, by key ("co2_control"). */
   readonly skip?: readonly string[];
-  /** Setpoints and times for the settings the starter adds, by the name the text uses: { proof: "10", rhsp: "60" }. One left out prints MISSING. */
+  /** Setpoints and times for the settings the starter adds, by the name the text uses: { proof: "10", rhsp: "60" }. One left out prints MISSING, unless it is in `optional`. */
   readonly setpoints?: Readonly<Record<string, string>>;
   /** Another title or text for a step, by key. */
   readonly set?: Readonly<Record<string, { readonly title?: string; readonly text?: string }>>;
@@ -169,9 +171,19 @@ export const sequence = {
     const steps = plan.steps.filter((s) => !skip.has(s.key));
     const text = (s: (typeof steps)[number]): string => options.set?.[s.key]?.text ?? s.text;
     const used = new Set(steps.flatMap((s) => [...text(s).matchAll(/\{([a-z][a-z0-9_]*)/g)].map((m) => m[1] ?? "")));
-    const wanted = plan.settings.filter((s) => used.has(s.name_in_text));
-    for (const k of Object.keys(options.setpoints ?? {})) {
-      if (!wanted.some((s) => s.name_in_text === k)) throw new ScriptRunError(`sequence.addStarter: no new setting "${k}" on ${plan.mark}; it adds ${wanted.map((s) => `${s.name_in_text} (${s.name})`).join(", ") || "none"}. Change a point it already has with controls.setPoint.`);
+    const given = options.setpoints ?? {};
+    // A step prints its own points by name, and the economizer's limits as one value of the unit.
+    const isLimit = (s: SequenceSetting): boolean => s.purpose.startsWith("economizer.high_limit");
+    const prints = (s: SequenceSetting): boolean => used.has(s.name_in_text) || (isLimit(s) && steps.some((step) => text(step).includes("{unit.economizer_limit}")));
+    const hasValue = (s: SequenceSetting): boolean => Boolean(given[s.name_in_text]?.trim());
+    const optional = plan.optional.filter(prints);
+    const could = [...plan.settings.filter(prints), ...optional];
+    // One limit is enough: with the other one given, a limit the text doesn't name isn't asked for.
+    const limited = could.some((s) => isLimit(s) && hasValue(s));
+    const asked = (s: SequenceSetting): boolean => used.has(s.name_in_text) || !(optional.includes(s) || (isLimit(s) && limited));
+    const wanted = could.filter((s) => hasValue(s) || asked(s));
+    for (const k of Object.keys(given)) {
+      if (!could.some((s) => s.name_in_text === k)) throw new ScriptRunError(`sequence.addStarter: no new setting "${k}" on ${plan.mark}; it adds ${could.map((s) => `${s.name_in_text} (${s.name})`).join(", ") || "none"}. Change a point it already has with controls.setPoint.`);
     }
     const settings: Record<string, string> = {};
     if (wanted.length > 0) {
@@ -179,7 +191,7 @@ export const sequence = {
         type: "mechanical.create_control_points",
         points: wanted.map(({ name_in_text, purpose, name, tag, type, units }) => {
           const id = (settings[name_in_text] = ctx.id("cpt"));
-          const setpoint = options.setpoints?.[name_in_text]?.trim();
+          const setpoint = given[name_in_text]?.trim();
           return { id, hostId: plan.unitId, purpose, name, tag, type, ...(units ? { units } : {}), access: "Read/write", group: "settings", onSchematic: false, ...(setpoint ? { setpoint } : {}) };
         }),
       });

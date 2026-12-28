@@ -452,9 +452,11 @@ export function snapOnPaper(
   // 3. Pairwise centerline intersections across local segments (strictly capped to O(1)).
   const cap = Math.min(projectedSegs.length, MAX_INTERSECTION_CANDIDATES)
   for (let i = 0; i < cap; i++) {
-    const s1 = projectedSegs[i]!
+    const s1 = projectedSegs[i]
+    if (!s1) break
     for (let j = i + 1; j < cap; j++) {
-      const s2 = projectedSegs[j]!
+      const s2 = projectedSegs[j]
+      if (!s2) break
       const hit = segmentIntersection2D(s1.da, s1.db, s2.da, s2.db, toleranceMm)
       if (!hit) continue
       const tA = Math.min(1, Math.max(0, hit.tA))

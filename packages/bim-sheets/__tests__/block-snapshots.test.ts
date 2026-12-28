@@ -11,7 +11,7 @@
 import { asElementId, layoutNote, type BimElement, type DrawingItem, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
 import { blockStatuses, blockSnapshotsAt, blockValueHash, expandStructuredTableBlocks, frozenBlocksFrom, parseStructuredBlockTable, sheetBlockValues } from "../src/blocks";
 import { LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE } from "../../bim-kernel/src/blocks/render";
-import { fieldBlockTextBlock } from "../../bim-kernel/src/blocks/sheet-block";
+import { fieldBlockTextBlock } from "../../bim-kernel/src/blocks";
 import { referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const BLOCK_ID = asElementId("blk-load");

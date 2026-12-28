@@ -60,7 +60,7 @@ describe("inputs", () => {
 
   it("an unknown calc lists what exists", () => {
     const r = registry.run({ calc: "nec.arc_flash", inputs: {} });
-    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
+    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.design_storm, civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
   });
 
   it("model calcs refuse without a model", () => {
@@ -99,8 +99,9 @@ describe("determinism and versioning", () => {
 describe("the catalogue", () => {
   const list = registry.list();
 
-  it("lists electrical, mechanical, plumbing and structural calcs with a version, a JSON schema and an example", () => {
+  it("lists all first-party calcs with a version, a JSON schema and an example", () => {
     expect(list.map((c) => c.id)).toEqual([
+      "civil.design_storm",
       "civil.detention_routing",
       "civil.earthwork_balance",
       "civil.esc_quantities",
@@ -121,9 +122,11 @@ describe("the catalogue", () => {
       "electrical.photometrics_normal",
       "electrical.photometrics_site",
       "mech.building_envelope_summary",
+      "mech.dryer_exhaust_length",
       "mech.duct_acoustics",
       "mech.duct_friction",
       "mech.duct_system_pressure",
+      "mech.dwelling_ventilation",
       "mech.energy_code_check",
       "mech.fabric_duct_airflow",
       "mech.fabric_duct_outlets",
@@ -142,6 +145,7 @@ describe("the catalogue", () => {
       "mech.unit_selection",
       "mech.ventilation_multi_zone",
       "mech.ventilation_outdoor_air",
+      "nec.box_fill",
       "nec.conductor_ampacity",
       "nec.conduit_fill",
       "nec.demand_load",
@@ -167,14 +171,61 @@ describe("the catalogue", () => {
       "plumbing.water_heater",
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
+      "struct.arm_stress",
+      "struct.cfs_built_up_column",
+      "struct.cfs_connector",
+      "struct.cfs_header",
+      "struct.cfs_member",
+      "struct.cfs_prescriptive",
+      "struct.cfs_select",
+      "struct.cfs_shear_wall",
+      "struct.cfs_spans",
+      "struct.cfs_strap_wall",
+      "struct.cfs_track",
+      "struct.cfs_uplift",
       "struct.gravity_load_path",
+      "struct.masonry_anchor",
+      "struct.masonry_footing_dowels",
+      "struct.masonry_junction",
+      "struct.masonry_lintel",
+      "struct.masonry_lintel_allowable",
+      "struct.masonry_plain_wall",
+      "struct.masonry_shear_wall",
+      "struct.masonry_shear_wall_allowable",
+      "struct.masonry_wall",
+      "struct.masonry_wall_allowable",
       "struct.pad_footing_assembly",
       "struct.prestressed_member",
+      "struct.rafter_ties",
       "struct.rc_column",
       "struct.simple_beam",
       "struct.spread_footing",
+      "struct.w_beam_design",
+      "struct.w_beam_strength",
+      "struct.w_beam_strength_model",
       "struct.wall_footing",
+      "struct.wood_anchorage",
       "struct.wood_beam",
+      // Studs, posts and packs with bending.
+      "struct.wood_beam_column",
+      // Bearing and dowel-type connections.
+      "struct.wood_bearing",
+      "struct.wood_connected_member",
+      "struct.wood_connection",
+      "struct.wood_cut_section",
+      "struct.wood_fastener_group",
+      // Wood floor members, from the floor framing.
+      "struct.wood_floor_member",
+      // Wood header selection and stud compression, from the project's NDS Code of Record.
+      "struct.wood_header_design",
+      // Continuous and overhanging members.
+      "struct.wood_member",
+      // Sawn wood roof members, from the roof framing.
+      "struct.wood_roof_member",
+      "struct.wood_sloped_member",
+      "struct.wood_stud",
+      "struct.wood_truss_analysis",
+      "struct.wood_truss_fabrication",
     ]);
     for (const c of list) {
       // The version is fingerprinted into every runKey. The simple-beam

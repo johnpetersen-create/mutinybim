@@ -525,8 +525,9 @@ function carryBoundaryOutlines(before: Elements, working: Record<string, BimElem
       const tol = w.tol;
       for (let i = 0; i < n; i++) {
         const cur = pts ?? rawOutline;
-        const a = cur[i]!;
-        const b = cur[(i + 1) % n]!;
+        const a = cur[i];
+        const b = cur[(i + 1) % n];
+        if (!a || !b) throw new RangeError(`The outline of ${id} is missing a corner.`);
         const edx = b.x - a.x;
         const edy = b.y - a.y;
         const elen = Math.hypot(edx, edy);

@@ -55,9 +55,9 @@ const atStation = (edge: Edge, s: number) => {
 };
 
 /** Clip to the exterior half-plane, preserving the height on every new edge. */
-function exteriorPolygon(triangle: readonly Point[]): Point[] {
+function exteriorPolygon(triangle: readonly [Point, Point, Point]): Point[] {
   const polygon: Point[] = [];
-  let previous = triangle[triangle.length - 1]!;
+  let previous = triangle[2];
   for (const point of triangle) {
     if ((point.outward < 0) !== (previous.outward < 0)) {
       const t = previous.outward / (previous.outward - point.outward);
@@ -105,7 +105,8 @@ function terrainEdges(surface: GradingSurface, face: WallTerrainFace, length: nu
     const area2 = (b.station - a.station) * (c.outward - a.outward) - (b.outward - a.outward) * (c.station - a.station);
     const polygon = exteriorPolygon(area2 > 0 ? [a, b, c] : [a, c, b]);
     for (let i = 0; i < polygon.length; i++) {
-      const start = polygon[i]!, end = polygon[(i + 1) % polygon.length]!;
+      const start = polygon[i], end = polygon[i + 1] ?? polygon[0];
+      if (!start || !end) break;
       // On a CCW ring, the increasing edges face the wall; the interior lies beyond them.
       if (end.station - start.station > EPS_MM && end.station > face.fromMm && start.station < face.toMm) edges.push({ start, end });
     }
@@ -118,10 +119,12 @@ function profileSegment<T extends { stationMm: number }>(knots: readonly T[], mi
   let lo = 0, hi = knots.length;
   while (lo < hi) {
     const i = (lo + hi) >>> 1;
-    if (knots[i]!.stationMm <= mid) lo = i + 1;
+    const knot = knots[i];
+    if (knot && knot.stationMm <= mid) lo = i + 1;
     else hi = i;
   }
-  return lo > 0 && lo < knots.length ? [knots[lo - 1]!, knots[lo]!] : undefined;
+  const before = knots[lo - 1], after = knots[lo];
+  return before && after ? [before, after] : undefined;
 }
 
 function appendSpan(spans: WallTerrainSpan[], span: WallTerrainSpan): void {
@@ -158,15 +161,16 @@ function measureInterval(
   const mid = (from + until) / 2;
   const profile = profileSegment(face.profile, mid);
   if (!profile) return;
+  const [profileFrom, profileTo] = profile;
   const grade = face.grade && profileSegment(face.grade, mid);
   function sample(s: number) {
     const point = atStation(edge, s);
-    const [a, b] = profile!;
-    const t = (s - a.stationMm) / (b.stationMm - a.stationMm);
+    const t = (s - profileFrom.stationMm) / (profileTo.stationMm - profileFrom.stationMm);
     const gradeDelta = grade && point.z - mix(grade[0].elevationMm, grade[1].elevationMm,
       (s - grade[0].stationMm) / (grade[1].stationMm - grade[0].stationMm));
     return {
-      point, below: mix(a.baseMm, b.baseMm, t) - point.z, above: point.z - mix(a.topMm, b.topMm, t), gradeDelta,
+      point, below: mix(profileFrom.baseMm, profileTo.baseMm, t) - point.z,
+      above: point.z - mix(profileFrom.topMm, profileTo.topMm, t), gradeDelta,
     };
   }
   const a = sample(from), b = sample(until);
@@ -188,8 +192,10 @@ function measureInterval(
     thresholdCut(cuts, a.gradeDelta, b.gradeDelta, -tolerance);
   }
   cuts.sort((x, y) => x - y);
-  for (let i = 1; i < cuts.length; i++) {
-    const lo = mix(from, until, cuts[i - 1]!), hi = mix(from, until, cuts[i]!);
+  let lastCut = 0;
+  for (const cut of cuts) {
+    const lo = mix(from, until, lastCut), hi = mix(from, until, cut);
+    lastCut = cut;
     if (hi - lo <= EPS_MM) continue;
     const center = sample((lo + hi) / 2);
     function report(spans: WallTerrainSpan[], kind: WallTerrainSpan["kind"], distance: (v: ReturnType<typeof sample>) => number) {
@@ -214,7 +220,7 @@ function measureInterval(
     }
 
     if (atFace && center.gradeDelta !== undefined && Math.abs(center.gradeDelta) > tolerance + EPS_MM) {
-      report(grades, center.gradeDelta > 0 ? "grade-high" : "grade-low", v => Math.abs(v.gradeDelta!));
+      report(grades, center.gradeDelta > 0 ? "grade-high" : "grade-low", v => Math.abs(v.gradeDelta ?? NaN));
     }
   }
 }
@@ -238,10 +244,12 @@ export function measureWallTerrain(surface: GradingSurface, face: WallTerrainFac
   const sorted = [...stations].sort((a, b) => a - b);
   const active = new Set<Edge>(), contacts: WallTerrainSpan[] = [], grades: WallTerrainSpan[] = [];
   let next = 0;
-  for (let i = 1; i < sorted.length; i++) {
-    const from = sorted[i - 1]!, until = sorted[i]!, mid = (from + until) / 2;
+  let lastStation = face.fromMm;
+  for (const until of sorted) {
+    const from = lastStation, mid = (from + until) / 2;
+    lastStation = until;
     if (until - from <= EPS_MM) continue;
-    while (next < edges.length && edges[next]!.start.station <= mid) active.add(edges[next++]!);
+    for (let edge = edges[next]; edge && edge.start.station <= mid; edge = edges[++next]) active.add(edge);
     let nearest: Edge | undefined;
     let distance = Infinity;
     for (const edge of active) {

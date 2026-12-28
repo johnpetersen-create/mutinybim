@@ -9,6 +9,7 @@
  * missing scope cannot establish completeness. The host must confirm
  * every kind contributing to the walk.
  */
+import { elementsOfKind } from "@permitzip/bim-kernel";
 import type { PackReadDef, PackRefusal, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, structuralLoadPath } from "./load-path";
@@ -22,12 +23,16 @@ const refuse = (refused: string): PackRefusal => ({ refused });
 export const STRUCTURAL_READS: readonly PackReadDef[] = [
   {
     id: LOAD_PATH_READ_ID,
-    label: "Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results.",
+    label: "Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). A beam end bears only where a column's resolved top reaches it; a shared level alone is not enough. An end on a wood plate between two studs is shared between them by distance (startSupport or endSupport of kind plate, with each stud's share); the plate's bending is not checked, and problems names a phase in which nothing it can read carries the end. Forces are plain numbers in newtons and lengths in metres: units.in_(units.of('force', n, 'N'), 'lbf') gives pounds. Each beam's deflectionInputStatus says whether its deflections come from complete inputs (Modeled, Live incomplete, Live unavailable, Total unavailable, Unavailable). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results.",
     run(model, input, scope?: PackReadScope) {
       const p = LOAD_PATH_INPUT.safeParse(input ?? {});
       if (!p.success) return refuse(`${LOAD_PATH_READ_ID} takes no input; pass {} or nothing.`);
       if (!scope) return refuse("The host must confirm the model includes the complete frame before reading the load path.");
-      const missing = LOAD_PATH_READ_KINDS.filter((kind) => !scope.holdsAll(kind));
+      // Existing unphased scripts remain complete. Without a demolition, all support
+      // lifetimes overlap regardless of the order of the project's phases.
+      const missing = LOAD_PATH_READ_KINDS.filter((kind) => !scope.holdsAll(kind) && (kind !== "organization"
+        || elementsOfKind(model.elements, "beam").some((beam) => beam.phaseDemolished !== undefined)
+        || elementsOfKind(model.elements, "column").some((column) => column.phaseDemolished !== undefined)));
       if (missing.length > 0) {
         return refuse(
           `the load path adds up every beam, column, deck, footing and piece of equipment, with the types they take their section and weight from, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).`,

@@ -1,7 +1,10 @@
+import { coverFace } from "../drawing/cap-triangles";
 import { pointInPolygon, triangulateSimplePolygon } from "../drawing/polygon-clip";
+import { geometryAt } from "../math/geometry-index";
 import { areaConvexPieces, signedPolygonArea } from "../placement/area-pieces";
 import type { ConvexLoft } from "../registry/kind-row-faces";
 import { selfIntersects } from "../spaces/space-geometry";
+import { beamDepthScale, beamVerticalDepthMm } from "./beam-depth";
 import type { Beam, BimElement, Column, SectionPoint, Vec2 } from "../types";
 
 /**
@@ -121,11 +124,13 @@ function touchesItself(points: readonly SectionPoint[]): boolean {
   const n = points.length;
   const far = (p: SectionPoint, q: SectionPoint) => Math.hypot(p.x - q.x, p.y - q.y) > TOUCH_MM;
   for (let i = 0; i < n; i++) {
-    const a = points[i]!;
-    const b = points[(i + 1) % n]!;
+    const a = geometryAt(points, i);
+    const b = geometryAt(points, (i + 1) % n);
+    // Edge c–d starts as the one after a–b, so its first corner is b.
+    let c = b;
     for (let j = i + 1; j < n; j++) {
-      const c = points[j]!;
-      const d = points[(j + 1) % n]!;
+      const d = points[(j + 1) % n];
+      if (!d) throw new RangeError("Missing corner in section outline.");
       if (j === i + 1) {
         // Edges a–b and b–d: they may share b only. d back on a–b, or a on b–d, folds back.
         if ((far(d, b) && onSegment(d, a, b)) || (far(a, b) && onSegment(a, b, d))) return true;
@@ -133,6 +138,7 @@ function touchesItself(points: readonly SectionPoint[]): boolean {
         // Edges c–a and a–b: they may share a only.
         if ((far(c, a) && onSegment(c, a, b)) || (far(b, a) && onSegment(b, c, a))) return true;
       } else if (segmentsMeet(a, b, c, d)) return true;
+      c = d;
     }
   }
   return false;
@@ -142,8 +148,8 @@ function touchesItself(points: readonly SectionPoint[]): boolean {
 function area2(points: readonly SectionPoint[]): number {
   let a2 = 0;
   for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-    const q = points[(i + 1) % points.length]!;
+    const p = geometryAt(points, i);
+    const q = geometryAt(points, (i + 1) % points.length);
     a2 += p.x * q.y - q.x * p.y;
   }
   return a2;
@@ -156,8 +162,8 @@ export function sectionOutlineProblem(points: readonly SectionPoint[]): string |
   if (points.some((p) => typeof p !== "object" || p === null || !Number.isFinite(p.x) || !Number.isFinite(p.y))) return "a section outline's corners must be finite numbers";
   if (points.some((p) => Math.abs(p.x) > SECTION_OUTLINE_MAX_MM || Math.abs(p.y) > SECTION_OUTLINE_MAX_MM)) return `a section outline must stay within ${SECTION_OUTLINE_MAX_MM / 1000} m of its member`;
   for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-    const q = points[(i + 1) % points.length]!;
+    const p = geometryAt(points, i);
+    const q = geometryAt(points, (i + 1) % points.length);
     if (Math.hypot(q.x - p.x, q.y - p.y) < 1e-6) return "a section outline repeats a corner";
   }
   if (selfIntersects(points)) return "a section outline crosses itself";
@@ -191,8 +197,8 @@ export function counterClockwise(points: readonly SectionPoint[]): readonly Sect
 function ringMoments(points: readonly SectionPoint[], origin: SectionPoint) {
   let a2 = 0, sx6 = 0, sy6 = 0, ix12 = 0, iy12 = 0;
   for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-    const q = points[(i + 1) % points.length]!;
+    const p = geometryAt(points, i);
+    const q = geometryAt(points, (i + 1) % points.length);
     const x = p.x - origin.x, y = p.y - origin.y;
     const u = q.x - origin.x, v = q.y - origin.y;
     const c = x * v - u * y;
@@ -263,7 +269,8 @@ export function memberSectionAreaMm2(el: BimElement): number | null {
   // A valid void is no material: the area is the outline's less the void's.
   const hole = checkedMemberHole(el, outline);
   if (hole) return hole.netAreaMm2;
-  return checkedOutline((el as Beam | Column).sectionOutline!)?.areaMm2 ?? null;
+  const raw = (el as Beam | Column).sectionOutline;
+  return (raw && checkedOutline(raw)?.areaMm2) ?? null;
 }
 
 /**
@@ -273,27 +280,33 @@ export function memberSectionAreaMm2(el: BimElement): number | null {
 function capTriangles(points: readonly Vec2[]): (readonly [number, number, number])[] | null {
   if (points.length < 3) return null;
   // Areas from the first corner, so a plan far from the origin keeps its precision.
-  const o = points[0]!;
+  const o = geometryAt(points, 0);
   const local = points.map((q) => ({ x: q.x - o.x, y: q.y - o.y }));
   const key = (q: { readonly x: number; readonly y: number }) => `${q.x},${q.y}`;
   const slot = new Map<string, number>();
   for (let i = 0; i < points.length; i++) {
-    const k = key(points[i]!);
+    const k = key(geometryAt(points, i));
     if (slot.has(k)) return null;
     slot.set(k, i);
   }
-  const out: (readonly [number, number, number])[] = [];
-  let area = 0;
-  for (const [a, b, c] of triangulateSimplePolygon(points.map((q) => ({ x: q.x, y: q.y })))) {
-    const ia = slot.get(key(a));
-    const ib = slot.get(key(b));
-    const ic = slot.get(key(c));
-    if (ia === undefined || ib === undefined || ic === undefined) return null;
-    area += Math.abs(cross(local[ia]!, local[ib]!, local[ic]!)) / 2;
-    out.push([ia, ib, ic]);
-  }
   const want = Math.abs(area2(local)) / 2;
-  return want > 0 && Math.abs(area - want) <= 1e-3 + want * 1e-7 ? out : null;
+  // Triangles from every corner meet the sides edge to edge. An outline with corners to spare (one halfway along a
+  // straight side) may not divide that way, so its cap leaves those out.
+  for (const everyCorner of [true, false]) {
+    const out: (readonly [number, number, number])[] = [];
+    let area = 0;
+    for (const [a, b, c] of triangulateSimplePolygon(points.map((q) => ({ x: q.x, y: q.y })), everyCorner)) {
+      const ia = slot.get(key(a));
+      const ib = slot.get(key(b));
+      const ic = slot.get(key(c));
+      if (ia === undefined || ib === undefined || ic === undefined) return null;
+      area += Math.abs(cross(geometryAt(local, ia), geometryAt(local, ib), geometryAt(local, ic))) / 2;
+      out.push([ia, ib, ic]);
+    }
+    if (everyCorner && out.length !== points.length - 2) continue;
+    if (want > 0 && Math.abs(area - want) <= 1e-3 + want * 1e-7) return out;
+  }
+  return null;
 }
 
 export interface SectionMesh {
@@ -306,15 +319,16 @@ export interface SectionMesh {
  * member, y up from its top) swept straight from `start` (top at `zStart`) to
  * `end` (top at `zEnd`), as a closed mesh. Each face has its own corners, so
  * 3D shading stays flat; the two end caps are the profile triangulated.
+ * `depthScale` is a sloped beam's `beamDepthScale`: how much taller its plumb ends are than the profile.
  */
-export function extrudeSection(profile: readonly SectionPoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number, hole?: readonly SectionPoint[]): SectionMesh | null {
+export function extrudeSection(profile: readonly SectionPoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number, hole?: readonly SectionPoint[], depthScale = 1): SectionMesh | null {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const len = Math.hypot(dx, dy);
   if (len < 1e-3 || profile.length < 3) return null;
   const nx = -dy / len;
   const ny = dx / len;
-  const at = (q: SectionPoint, base: Vec2, z: number): readonly [number, number, number] => [base.x + nx * q.x, base.y + ny * q.x, z + q.y];
+  const at = (q: SectionPoint, base: Vec2, z: number): readonly [number, number, number] => [base.x + nx * q.x, base.y + ny * q.x, z + q.y * depthScale];
   const positionsMm: number[] = [];
   const indices: number[] = [];
   const vertex = (p: readonly [number, number, number]): number => {
@@ -322,14 +336,15 @@ export function extrudeSection(profile: readonly SectionPoint[], start: Vec2, en
     return positionsMm.length / 3 - 1;
   };
   const n = profile.length;
+  let a = geometryAt(profile, 0);
   for (let i = 0; i < n; i++) {
-    const a = profile[i]!;
-    const b = profile[(i + 1) % n]!;
+    const b = geometryAt(profile, (i + 1) % n);
     const s0 = vertex(at(a, start, zStart));
     const s1 = vertex(at(b, start, zStart));
     const e1 = vertex(at(b, end, zEnd));
     const e0 = vertex(at(a, end, zEnd));
     indices.push(s0, s1, e1, s0, e1, e0);
+    a = b;
   }
   if (hole) return closeHollowSection(profile, hole, positionsMm, indices,
     (q) => vertex(at(q, start, zStart)), (q) => vertex(at(q, end, zEnd)));
@@ -337,20 +352,22 @@ export function extrudeSection(profile: readonly SectionPoint[], start: Vec2, en
   // distinct even when a cut flange barely projects beyond its stem.
   const tris = capTriangles(profile);
   if (!tris) return null;
-  const startCap = profile.map((q) => vertex(at(q, start, zStart)));
-  const endCap = profile.map((q) => vertex(at(q, end, zEnd)));
+  // A cap's corners are added in profile order, so corner i is the cap's first vertex plus i.
+  const startCap = positionsMm.length / 3, endCap = startCap + n;
+  for (const q of profile) vertex(at(q, start, zStart));
+  for (const q of profile) vertex(at(q, end, zEnd));
   for (const [ia, ib, ic] of tris) {
     // Counterclockwise in (across, up) faces along the member: the end cap as is, the start cap reversed.
-    indices.push(endCap[ia]!, endCap[ib]!, endCap[ic]!, startCap[ia]!, startCap[ic]!, startCap[ib]!);
+    indices.push(endCap + ia, endCap + ib, endCap + ic, startCap + ia, startCap + ic, startCap + ib);
   }
   return { positionsMm, indices };
 }
 
-/** World mm of a beam's top at each end: its level floor, its placement offsets and its vertical justification. */
+/** World mm of a beam's top at each end: its level floor, its placement offsets and its vertical justification. `depthMm` is its depth as stated. */
 export function beamTopZ(el: Beam, floorMm: number, depthMm: number): { readonly start: number; readonly end: number } {
   const p = el.placement?.kind === "line" ? el.placement : null;
   const vAlign = p?.vertical ?? "top";
-  const zShift = vAlign === "bottom" ? depthMm : vAlign === "center" ? depthMm / 2 : 0;
+  const zShift = beamVerticalDepthMm(el, vAlign === "bottom" ? depthMm : vAlign === "center" ? depthMm / 2 : 0);
   return { start: floorMm + (p?.startOffsetMm ?? 0) + zShift, end: floorMm + (p?.endOffsetMm ?? 0) + zShift };
 }
 
@@ -371,7 +388,7 @@ export function beamSectionMesh(el: Beam, floorMm: number): SectionMesh | null {
   const z = beamTopZ(el, floorMm, box.depth);
   // The void moves with the outline, so the top of the section stays the beam's line.
   const hole = memberSectionHoleOutline(el);
-  return extrudeSection(beamSectionFromTop(outline, box.maxY), el.start, el.end, z.start, z.end, hole ? beamSectionFromTop(hole, box.maxY) : undefined);
+  return extrudeSection(beamSectionFromTop(outline, box.maxY), el.start, el.end, z.start, z.end, hole ? beamSectionFromTop(hole, box.maxY) : undefined, beamDepthScale(el));
 }
 
 /** A column's plan outline in world mm, turned and placed, counterclockwise, or null when it has no outline of its own. */
@@ -402,21 +419,24 @@ export function uprightSectionMesh(plan: readonly Vec2[], z0: number, z1: number
     return positionsMm.length / 3 - 1;
   };
   const n = plan.length;
+  let a = geometryAt(plan, 0);
   for (let i = 0; i < n; i++) {
-    const a = plan[i]!;
-    const b = plan[(i + 1) % n]!;
+    const b = geometryAt(plan, (i + 1) % n);
     const a0 = vertex(a, z0);
     const b0 = vertex(b, z0);
     const b1 = vertex(b, z1);
     const a1 = vertex(a, z1);
     indices.push(a0, b0, b1, a0, b1, a1);
+    a = b;
   }
   if (hole) return closeHollowSection(plan, hole, positionsMm, indices, (q) => vertex(q, z0), (q) => vertex(q, z1));
   const tris = capTriangles(plan);
   if (!tris) return null;
-  const bottom = plan.map((q) => vertex(q, z0));
-  const top = plan.map((q) => vertex(q, z1));
-  for (const [ia, ib, ic] of tris) indices.push(top[ia]!, top[ib]!, top[ic]!, bottom[ia]!, bottom[ic]!, bottom[ib]!);
+  // As in `extrudeSection`: corner i of a cap is its first vertex plus i.
+  const bottom = positionsMm.length / 3, top = bottom + n;
+  for (const q of plan) vertex(q, z0);
+  for (const q of plan) vertex(q, z1);
+  for (const [ia, ib, ic] of tris) indices.push(top + ia, top + ib, top + ic, bottom + ia, bottom + ic, bottom + ib);
   return { positionsMm, indices };
 }
 
@@ -438,12 +458,12 @@ export function convexSections(profile: readonly SectionPoint[], hole?: readonly
   if (hit !== undefined) return hit;
   let out: readonly (readonly SectionPoint[])[] | null = null;
   if (profile.length >= 3) {
-    const o = profile[0]!;
+    const o = geometryAt(profile, 0);
     const areaOf = (ring: readonly SectionPoint[]) => Math.abs(area2(ring.map((q) => ({ x: q.x - o.x, y: q.y - o.y })))) / 2;
     const want = areaOf(profile);
     const bands = areaConvexPieces(profile)
       .map((piece) => piece.filter((q, i) => {
-        const prev = piece[(i + piece.length - 1) % piece.length]!;
+        const prev = geometryAt(piece, (i + piece.length - 1) % piece.length);
         return Math.hypot(q.x - prev.x, q.y - prev.y) > 1e-6;
       }))
       .filter((piece) => piece.length >= 3);
@@ -451,7 +471,7 @@ export function convexSections(profile: readonly SectionPoint[], hole?: readonly
     if (want > 0 && Math.abs(got - want) <= 1e-3 + want * 1e-7) out = bands;
     else {
       const tris = capTriangles(profile);
-      out = tris ? tris.map((t) => t.map((i) => profile[i]!)) : null;
+      out = tris ? tris.map((t) => t.map((i) => geometryAt(profile, i))) : null;
     }
   }
   CONVEX_SECTIONS.set(profile, out);
@@ -460,9 +480,9 @@ export function convexSections(profile: readonly SectionPoint[], hole?: readonly
 
 /**
  * `extrudeSection`'s body as convex pieces: each of `convexSections(profile)` swept the same way, from `start` (top at
- * `zStart`) to `end` (top at `zEnd`). Together they are the member exactly. Empty when the section has none.
+ * `zStart`) to `end` (top at `zEnd`), `depthScale` times as tall. Together they are the member exactly. Empty when the section has none.
  */
-export function sweptSectionPieces(profile: readonly SectionPoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number, hole?: readonly SectionPoint[] | null): readonly SectionPiece[] {
+export function sweptSectionPieces(profile: readonly SectionPoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number, hole?: readonly SectionPoint[] | null, depthScale = 1): readonly SectionPiece[] {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const len = Math.hypot(dx, dy);
@@ -470,7 +490,7 @@ export function sweptSectionPieces(profile: readonly SectionPoint[], start: Vec2
   if (!sections) return [];
   const nx = -dy / len;
   const ny = dx / len;
-  const ring = (section: readonly SectionPoint[], base: Vec2, z: number) => section.map((q) => ({ x: base.x + nx * q.x, y: base.y + ny * q.x, z: z + q.y }));
+  const ring = (section: readonly SectionPoint[], base: Vec2, z: number) => section.map((q) => ({ x: base.x + nx * q.x, y: base.y + ny * q.x, z: z + q.y * depthScale }));
   return sections.map((section) => ({ r0: ring(section, start, zStart), r1: ring(section, end, zEnd) }));
 }
 
@@ -481,7 +501,9 @@ export function beamSectionPieces(el: Beam, floorMm: number): readonly SectionPi
   const box = sectionOutlineBox(outline);
   const z = beamTopZ(el, floorMm, box.depth);
   // The top of the section is the beam's top: the stored outline (split once) is lowered by its own top.
-  const pieces = sweptSectionPieces(outline, el.start, el.end, z.start - box.maxY, z.end - box.maxY, memberSectionHoleOutline(el));
+  const scale = beamDepthScale(el);
+  const top = box.maxY * scale;
+  const pieces = sweptSectionPieces(outline, el.start, el.end, z.start - top, z.end - top, memberSectionHoleOutline(el), scale);
   return pieces.length > 0 ? pieces : null;
 }
 
@@ -572,28 +594,32 @@ function checkedMemberHole(el: BimElement, outline: readonly SectionPoint[]): Ch
   return hole;
 }
 
-/** Use the same material bands for clash and both mesh caps. Inner walls face
- * the opening. The near cap faces outwards, opposite the direction of sweep. */
+/** Close both ends round the opening. A cap's triangles use the two rings' own corners, so they meet the walls edge to
+ * edge and the body has no gaps. Inner walls face the opening. The near cap faces outwards, opposite the direction of
+ * sweep. Null when clash would have no pieces for the section (`holeConvexSections`), so no check misses a drawn body. */
 function closeHollowSection(outline: readonly SectionPoint[], hole: readonly SectionPoint[],
     positionsMm: number[], indices: number[], start: (q: SectionPoint) => number, end: (q: SectionPoint) => number): SectionMesh | null {
-  const pieces = holeConvexSections(outline, hole);
+  const o = geometryAt(outline, 0);
+  // Triangles are found from the first corner, so a plan far from the origin keeps its precision.
+  const corners = new Map<SectionPoint, SectionPoint>();
+  const local = (ring: readonly SectionPoint[]) => ring.map((q) => {
+    const near = { x: q.x - o.x, y: q.y - o.y };
+    corners.set(near, q);
+    return near;
+  });
+  const cap = holeConvexSections(outline, hole) && coverFace(local(outline), [local(hole)]);
   let a = hole.at(-1);
-  if (!pieces || !a) return null;
+  if (!cap || !a) return null;
   for (const b of hole) {
     const s0 = start(b), s1 = start(a), e1 = end(a), e0 = end(b);
     indices.push(s0, s1, e1, s0, e1, e0);
     a = b;
   }
-  for (const [first, second, ...rest] of pieces) {
-    if (!first || !second || !rest.length) return null;
-    const far0 = end(first), near0 = start(first);
-    let far1 = end(second), near1 = start(second);
-    for (const point of rest) {
-      const far2 = end(point), near2 = start(point);
-      indices.push(far0, far1, far2, near0, near2, near1);
-      far1 = far2;
-      near1 = near2;
-    }
+  const ring = cap.points.map((q) => geometryAt([corners.get(q)], 0));
+  const near = ring.map(start), far = ring.map(end);
+  const at = (ids: readonly number[], t: number) => geometryAt(ids, geometryAt(cap.triangles, t));
+  for (let t = 0; t + 2 < cap.triangles.length; t += 3) {
+    indices.push(at(far, t), at(far, t + 1), at(far, t + 2), at(near, t), at(near, t + 2), at(near, t + 1));
   }
   return { positionsMm, indices };
 }

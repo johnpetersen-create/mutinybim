@@ -46,7 +46,7 @@ function footprint(slab: Slab) {
   if (p?.kind !== "area" || p.slope || p.offsetMm !== 0 || p.vertical !== "top" || p.holes?.length || p.outline.length !== 4 || p.outline.length !== slab.outline.length) return null;
   const bounds = boundsOf(p.outline);
   if (!bounds || !outline(bounds).every((corner) => p.outline.some((p) => same(p, corner)) && slab.outline.some((p) => same(p, corner))) ||
-    p.outline.some((a, i) => { const b = p.outline[(i + 1) % 4]!; return (a.x === b.x) === (a.y === b.y); })) return null;
+    p.outline.some((a, i) => { const b = p.outline[(i + 1) % 4]; return !b || (a.x === b.x) === (a.y === b.y); })) return null;
   return { bounds, levelId: p.levelId };
 }
 

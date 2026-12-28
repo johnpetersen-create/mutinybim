@@ -2,7 +2,7 @@
 
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
-import type { Rect, Vec2, ViewElement } from '@permitzip/bim-kernel'
+import { seenCut, type Rect, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { CROP_HANDLES, HANDLE_CURSOR, HANDLE_LABEL, annotationCropRect, dragRect, feet, handlePoint, type CropHandle } from './crop-geometry'
 import type { SubmitCommand } from './types'
 
@@ -56,7 +56,8 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
     return () => window.removeEventListener('keydown', onKey)
   }, [drag, viewer])
 
-  const cut = view.viewType === 'section' || view.viewType === 'elevation' ? view.props?.section ?? null : null
+  const stored = view.viewType === 'section' || view.viewType === 'elevation' ? view.props?.section : undefined
+  const cut = stored ? seenCut(stored) : null
   const axis = cut ? unit({ x: cut.end.x - cut.start.x, y: cut.end.y - cut.start.y }) : null
 
   /** Canvas pixel of a point in the crop's frame. */

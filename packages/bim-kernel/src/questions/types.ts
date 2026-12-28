@@ -170,3 +170,6 @@ export interface Question {
   readonly links?: readonly import("../graph/record-bedrock").RecordLink[];
   readonly evidence?: readonly import("../graph/document-evidence").DocumentEvidenceAnchor[];
 }
+
+/** Limits shared by command validation and import previews. */
+export const QUESTION_LIMITS = { subjects: 200, text: 1000 } as const;

@@ -25,6 +25,9 @@ export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
   ["p001-dwv-co-trunk", "dwv.cleanout_wye"],
   ["p001-dwv-co-branch", "dwv.cleanout_wye"],
   ["p001-aav-co", "dwv.cleanout_wye"],
+  ["p001-valve-ordinary-valve", "pipe.valve.ball"],
+  ["p001-valve-open-valve", "pipe.valve.study_ball"],
+  ["p001-valve-closed-valve", "pipe.valve.study_gate"],
   ["p104-stack-a-co", "dwv.cleanout_wye"],
   ["p104-stack-b-co", "dwv.cleanout_wye"],
   ["p104-stack-c-co", "dwv.cleanout_wye"],
@@ -36,6 +39,7 @@ export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
   ["p109-b-co", "dwv.cleanout_wye"],
   ["p109-c-co", "dwv.cleanout_wye"],
   ["p109-stack-co", "dwv.cleanout_tee"],
+  ["p117-cleanout", "dwv.cleanout_wye"],
 ];
 
 export type V3 = readonly [number, number, number];

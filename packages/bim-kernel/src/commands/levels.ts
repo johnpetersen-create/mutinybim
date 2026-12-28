@@ -113,10 +113,11 @@ export function needsStarterLevel(model: Pick<ModelState, "elements"> & Partial<
   return modelLevels(model).length === 0;
 }
 
-/** Whether a level is a starter nobody has put anything on (nothing stands on it or sits in its partition; views and sheets don't count). */
+/** A starter with work or a marker bound to its ID is in use. Plans keyed by name can follow a replacement. */
 export function isEmptyStarterLevel(model: Pick<ModelState, "elements">, level: Level): boolean {
   if (!level.starter) return false;
   for (const el of elementValues(model.elements)) {
+    if (el.kind === "view" && !el.deleted && el.props?.markerLevelId === level.id) return false;
     if (el.id === level.id || el.kind === "level" || el.kind === "view" || el.kind === "sheet") continue;
     if ("levelId" in el && el.levelId === level.id) return false;
     if (el.partition && el.partition !== GLOBAL_PARTITION && el.partition.level === level.name) return false;
@@ -263,6 +264,8 @@ function uniqueName(name: string, taken: ReadonlySet<string>): string {
  * are still part of the change, so every view redraws them where they now are.
  */
 function standsOn(el: BimElement, levelId: ElementId): boolean {
+  // A point placement also supplies the base of any parts mounted on this component.
+  if (el.kind === "component" && el.placement?.kind === "point") return el.placement.levelId === levelId;
   return (el.kind === "part" || el.kind === "run_segment" || el.kind === "run_fitting") && el.levelId === levelId;
 }
 

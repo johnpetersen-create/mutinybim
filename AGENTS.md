@@ -17,7 +17,7 @@ lists what it left to CI.
 
 | If you change | Also |
 | --- | --- |
-| The script kit, an example, a command, calc, model check, pack read, add-on or tool | Run `npm run docs` (10 s) and commit what it writes. Never edit `docs/reference/`, `llms.txt` or `*.generated.ts` by hand. |
+| The script kit, an example, a command, calc, model check, pack read, add-on or tool | Run `npm run docs` (10 s) and commit what it writes. Never edit `docs/reference/`, `llms.txt`, the README's counts block or `*.generated.ts` by hand. |
 | The script kit | Run an example that uses the change: `npm run example -- <name>` (12 s) |
 | Which sheets or levels the Showcase has, or their names | Run `npm run showcase:outline` and commit the result |
 | A new model check | [Prove it finds the problem](CONTRIBUTING.md#add-a-check), and run `npx jest packages/bim-lint` (1 min) |

@@ -9,13 +9,17 @@
  * 48 corners, mitred at every one, with no joints and no ends. A path takes
  * up to 512 points, so never split a ring into pieces.
  *
+ * A wall section cuts the west side, across the ring from where both sweeps
+ * start and end. The wall, the cornice and the band course are each cut and
+ * filled there, as they would be on any side.
+ *
  * This script reports the length of each sweep: 127.67 ft of cornice and
  * 127.67 ft of band course, round the 48 outside faces.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- rotunda-cornice`.
  */
-import { building, defineScript, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const inch = units.in;
@@ -55,13 +59,19 @@ export default defineScript({
       section: building.trimProfile("band", { projection: inch(3), height: inch(8) }), material: "architecture.plaster_warm", mark: "BC-1",
     });
 
+    // A section across the west wall, a foot north of the ring's middle.
+    documents.sectionView(ctx, {
+      name: "Rotunda wall section", from: { x: ft(X0 - RADIUS - 3), y: ft(Y0 + 1) }, to: { x: ft(X0 - RADIUS + 3), y: ft(Y0 + 1) },
+      direction: 1, depth: ft(2), scale: 24, crop: { from: { x: ft(0), y: ft(-1) }, to: { x: ft(6), y: ft(13) } },
+    });
+
     const lengthFt = (id: string) => {
       const s = ctx.model.get(id) as unknown as { points: { x: number; y: number }[] };
       const mm = s.points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - s.points[i]!.x, p.y - s.points[i]!.y), 0);
       return Math.round((mm / 304.8) * 100) / 100;
     };
     ctx.report("Rotunda cornice", { corners: SIDES, corniceFt: lengthFt(cornice), bandCourseFt: lengthFt(band) });
-    ctx.note({ publicNote: "A 48-sided rotunda with a cornice and a band course, each one sweep round all its corners." });
+    ctx.note({ publicNote: "A 48-sided rotunda with a cornice and a band course, each one sweep round all its corners, and a section across its west wall." });
     ctx.label("Rotunda: cornice and band course round 48 corners");
   },
 });

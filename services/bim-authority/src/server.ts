@@ -27,13 +27,14 @@ import {
   kernelScheduleEvaluator,
   mergeSessionHandler,
   sequencerLander,
+  receivedReader,
+  type ReceivedReader,
   type BranchMergeIntoHost,
   type HistoryReader,
   type MainLander,
   parseClientMessage,
   percentiles,
-  PROTOCOL_FEATURES,
-  serverProtocol,
+  presenceSender,
   type BranchRegistry,
   type ConnectionPrincipal,
   type MergeApprovalSource,
@@ -47,8 +48,9 @@ import {
   type LineageStore,
 } from "@permitzip/bim-sync/lineages";
 import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
-import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, hostedIds, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
+import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
+import { authorityProtocol } from "./authority-protocol";
 import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, touchesModelSetup } from "./packs";
 import { loadOptInAddOns } from "./opt-in";
 import { loadConfig, servedModelId, type ServedModels } from "./config";
@@ -237,7 +239,7 @@ async function storedChangesSince(modelId: string, revision: number, db: QuerySq
  * it (shared element objects, copy on write), otherwise one consistent read of
  * the base's stored head. Never leases the base.
  */
-function baseSourceFor(baseModelId: string): BaseSource {
+function baseSourceFor(baseModelId: string): BaseSource & Required<Pick<BaseSource, "snapshotSince">> {
   return {
     async head(): Promise<ModelState> {
       const live = models.get(baseModelId);
@@ -299,7 +301,7 @@ function lineageSourceFor(modelId: string): BaseSource {
     async snapshotSince(revision: number, callerTx?: QuerySql): Promise<{ readonly head: ModelState; readonly changes: readonly Changeset[] }> {
       const live = models.get(modelId);
       const ref = live || !parseBranchModelId(modelId) ? null : await pgBranches.get(modelId);
-      if (!ref) return plain.snapshotSince!(revision, callerTx);
+      if (!ref) return plain.snapshotSince(revision, callerTx);
       const parent = lineageSourceFor(await pgLineages.parentModelIdOf(ref));
       if (callerTx) {
         const head = (await loadBranchHead(callerTx, modelId, ref.baseRevision, parent)).model;
@@ -335,6 +337,7 @@ function mergeHandler(input: {
   readonly mainHistory: HistoryReader;
   readonly conns: ReadonlyMap<string, LiveConn>;
   readonly source: MergeApprovalSource;
+  readonly received?: ReceivedReader;
 }) {
   return mergeSessionHandler({
     source: input.source,
@@ -343,6 +346,7 @@ function mergeHandler(input: {
       mainHistory: input.mainHistory,
       branchHistory: branchHistory(() => input.service.current()?.baseRevision ?? input.branchRef.baseRevision, input.store, input.mainHistory),
       branchHead: await input.sequencer.head(),
+      ...(input.received ? { received: input.received } : {}),
     }),
     who: (connectionId, principal) => {
       const conn = input.conns.get(connectionId);
@@ -445,7 +449,28 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   // #1339: branch-to-branch merges read each copy's line and land on the target's own runtime (one revision, recording the source's head).
   const mergeInto: BranchMergeIntoHost = {
     line: (branchId) => copyLine(pgLineages, baseModelId, branchId, lineageSourceFor),
-    land: async ({ target, source, actor, plan, sourceRevision, targetHead, label }) => {
+    upgradePolicy: async (branchId) => models.get(branchModelId(baseModelId, branchId))?.sequencer.upgradePolicy(),
+    // A branch served elsewhere is read from the database, where a rebase is one transaction.
+    decided: async (branchId) => models.get(branchModelId(baseModelId, branchId))?.sequencer.decided(),
+    closeSource: async (source, revision, mayClose) => {
+      let opened;
+      try {
+        opened = await runtimeFor(source.modelId);
+      } catch (err) {
+        if (err instanceof LeaseHeldError) return null;
+        throw err;
+      }
+      const { runtime } = opened;
+      return runtime.sequencer.serialize(async () => {
+        if ((await runtime.sequencer.head()).revision !== revision) return null;
+        const latest = await pgLineages.rows(baseModelId);
+        const term = runtime.store.leaseTerm();
+        if (!term || !mayClose(latest)) return null;
+        const closed = await pgBranches.closeSource(source, revision, term);
+        return closed && branchChanged(closed);
+      });
+    },
+    land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
       let opened;
       try {
         opened = await runtimeFor(target.modelId);
@@ -454,7 +479,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
         console.error("[bim-authority] opening a branch to merge into it failed", { target: target.modelId, source: source.modelId, err });
         return { ok: false, message: STORAGE_UNAVAILABLE };
       }
-      return sequencerLander({ sequencer: opened.runtime.sequencer, actor, branchModelId: source.modelId }).land({
+      return sequencerLander({ sequencer: opened.runtime.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
         writes: plan.writes,
         add: plan.addConnections,
         remove: plan.removeConnections,
@@ -466,6 +491,11 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
       });
     },
   };
+  const parentLineageId = chain?.[1]?.lineage.id ?? null;
+  // What the parent got of this branch's work through other branches: for merging into it and for updating from it.
+  const received = parentLineageId && branchRef
+    ? receivedReader({ baseModelId, rows: () => pgLineages.rows(baseModelId), line: mergeInto.line, decided: mergeInto.decided }, branchRef.branchId, () => parentLineageId)
+    : undefined;
   branchService = new BranchService({
     modelId,
     registry: branchRegistry,
@@ -494,6 +524,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
                 branchHeadModel,
                 mainHistory,
                 branchHistory: ownHistory,
+                ...(received ? { received } : {}),
                 upgradePolicy: sequencer.upgradePolicy(),
                 ...(chain?.[1] && chain[1].lineage.parent !== null ? { ontoName: `"${chain[1].lineage.name}"` } : {}),
                 ...(resolutions && resolutions.length > 0 ? { resolutions } : {}),
@@ -535,6 +566,8 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
                 autoMergedIds: computed.autoMergedIds,
                 conflicts: [],
                 ...(computed.warnings ? { warnings: computed.warnings } : {}),
+                ...(computed.notDeleted ? { notDeleted: computed.notDeleted } : {}),
+                ...(computed.checkCutShort ? { checkCutShort: true } : {}),
                 message: computed.message,
               };
             }),
@@ -573,7 +606,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   const warm = config.prewarm ? withModelPacks(modelId, () => warmModel(head)) : null;
   const conns = new Map<string, LiveConn>();
   const storage = store.storageFeatures();
-  // The head as last committed, for what a host holds now (quantity deltas read openings through it).
+  // The head as last committed, for what a comparison left unchanged (quantity deltas measure it from here).
   let headNow: ModelState = head;
   onRebased = (next) => {
     headNow = next;
@@ -587,8 +620,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
       })
       .catch((err: unknown) => console.error("[bim-authority] reading the head after a commit failed", { modelId, err }));
   });
-  const parentLineageId = chain?.[1]?.lineage.id ?? null;
-  const merge = mergeApprovals && branchRef && mainHistory && parentModelId && parentLineageId ? mergeHandler({ modelId, branchRef, parentModelId, parentLineageId, service, sequencer, store, mainHistory, conns, source: mergeApprovals }) : null;
+  const merge = mergeApprovals && branchRef && mainHistory && parentModelId && parentLineageId ? mergeHandler({ modelId, branchRef, parentModelId, parentLineageId, service, sequencer, store, mainHistory, conns, source: mergeApprovals, ...(received ? { received } : {}) }) : null;
   const lineages = new LineageService({
     baseModelId,
     lineageId: chain?.[0]?.lineage.id ?? (await pgLineages.rows(baseModelId))[0]?.lineage.id ?? "",
@@ -655,14 +687,14 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     lineages,
     ...(merge ? { merge } : {}),
     quantityDelta: async (msg) =>
-      (await handleQuantityDeltaMessage(msg, { history: ownHistory, ...(mainHistory ? { main: mainHistory } : {}), branch: service.current() ?? branchRef, hostedNow: (hostId) => hostedIds(headNow.elements, hostId) }, modelId)) ?? {
+      (await handleQuantityDeltaMessage(msg, { history: ownHistory, ...(mainHistory ? { main: mainHistory } : {}), branch: service.current() ?? branchRef, headNow: headNow.elements, model: headNow }, modelId)) ?? {
         type: "quantity_delta_refused",
         requestId: msg.requestId,
         reason: "That comparison request wasn't understood. Reload and try again.",
       },
     schedules: scheduleEvaluator,
     // Storage features ride in welcome so clients and drills can see what this database holds; none changes the wire.
-    protocol: serverProtocol([PROTOCOL_FEATURES.pagedBoot, PROTOCOL_FEATURES.branchesImport, ...(storage.changesetPatch ? [PROTOCOL_FEATURES.changesetPatch] : [])]),
+    protocol: authorityProtocol(storage),
     onLeaseLost: (err: StaleLeaseError) => retire(modelId, "stale_lease_on_write", err),
     onReport: ({ actorId, report }) => {
       const actorKind = actorId.startsWith("agent:") ? "agent" : "human";
@@ -805,6 +837,7 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
     clearTimeout(authTimer);
     authTimer = null;
   };
+  const send = presenceSender(socket, req.socket);
   const hubConn = {
     id,
     send: (data: string) => {
@@ -812,7 +845,7 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
         welcomed = true;
         sample(cold ? timings.joinColdMs : timings.joinWarmMs, performance.now() - helloAt);
       }
-      socket.send(data);
+      send(data);
     },
   };
   let queue: Promise<void> = Promise.resolve();

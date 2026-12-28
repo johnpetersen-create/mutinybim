@@ -1,7 +1,7 @@
 import {
-  MATERIAL_ID_KEY, activeClassRegistry, classSolidsFace, clipPolygonToPieces, decomposePolygonConvex,
+  MATERIAL_ID_KEY, activeClassRegistry, asElementId, classSolidsFace, clipPolygonToPieces, decomposePolygonConvex,
   distance, dot, elementsOfKind, hostVoidsOf, isParallel, levelOf, materialOf, measureElement, perp, rectangularBeamPrism,
-  scale, signedPolygonArea, statedBeamDimensions, sub, tiltedZ, unit, type BimElement, type ElementKindItem, type Vec2,
+  scale, signedPolygonArea, statedBeamDimensions, sub, tiltedZ, unit, type BimElement, type ElementKindItem, type ParamValue, type StoredAddOnElement, type Vec2,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, elementShape, loftConvex, penetration } from "@permitzip/bim-lint";
 import { asRoof, roofBlocks, roofFacets } from "./kinds";
@@ -10,18 +10,24 @@ export const RAFTER_INSULATION_KIND = "architecture.rafter_insulation";
 export const INSULATION_THICKNESS = "architecture.insulation_thickness_mm";
 const EPS = 0.005; // Plan coordinates are rounded to 0.001 mm by create_element.
 type Elements = Readonly<Record<string, BimElement>>;
-type Values = Readonly<Record<string, unknown>>;
-interface Field {
+interface RafterInsulationFields {
   readonly levelId: string;
   readonly outline: readonly Vec2[];
   readonly baseOffsetMm: number;
   readonly rise: Vec2;
-  readonly values: Values;
+  readonly values: Readonly<Record<string, ParamValue>>;
 }
 
-function read(el: BimElement): Field | null {
-  const f = el as unknown as Field;
-  return Array.isArray(f.outline) && f.outline.length === 4 && f.rise && f.values && Number.isFinite(f.baseOffsetMm) ? f : null;
+declare module "@permitzip/bim-kernel/types" {
+  interface AddOnElementTypes {
+    "architecture.rafter_insulation": StoredAddOnElement<RafterInsulationFields & { readonly kind: typeof RAFTER_INSULATION_KIND }>;
+  }
+}
+
+function read(el: BimElement): RafterInsulationFields | null {
+  if (el.kind !== RAFTER_INSULATION_KIND) return null;
+  const { levelId, outline, baseOffsetMm, rise, values } = el;
+  return Array.isArray(outline) && outline.length === 4 && rise && values && Number.isFinite(baseOffsetMm) ? { levelId, outline, baseOffsetMm, rise, values } : null;
 }
 
 function rafter(elements: Elements, id: unknown) {
@@ -75,14 +81,16 @@ function covered(outline: readonly Vec2[], face: readonly Vec2[]) {
 
 // The two end cuts are plumb, like the beams. Parallel planes separated by d
 // along their unit normal are d / normal.z apart at a fixed plan point.
-function blockOf(f: Field, floorMm: number, thickness: number) {
-  const tilt = { at: f.outline[0]!, rise: f.rise };
+function blockOf(f: Omit<RafterInsulationFields, "values">, floorMm: number, thickness: number) {
+  const [at] = f.outline;
+  if (!at) throw new Error("This rafter insulation's outline is missing its first corner.");
+  const tilt = { at, rise: f.rise };
   const z0 = floorMm + f.baseOffsetMm;
   const z1 = z0 + thickness * Math.hypot(1, f.rise.x, f.rise.y);
   return { outline: f.outline, z0, z1, tilt0: tilt, tilt1: tilt };
 }
 
-function fit(elements: Elements, levelId: string, outline: readonly Vec2[], values: Values): Field | string {
+function fit(elements: Elements, levelId: string, outline: readonly Vec2[], values: Readonly<Record<string, unknown>>): Omit<RafterInsulationFields, "values"> | string {
   const level = elements[levelId], roofId = values["architecture.roof_id"];
   const host = typeof roofId === "string" && elements[roofId];
   const roof = host && asRoof(host);
@@ -129,7 +137,7 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
     return "Keep both edges inside one roof facet without openings.";
 
   const baseOffsetMm = tiltedZ(a.block.z0, a.block.tilt0, p) - level.elevationMm;
-  const field = { levelId, outline, rise: face.rise, baseOffsetMm, values };
+  const field = { levelId, outline, rise: face.rise, baseOffsetMm };
   const block = blockOf(field, level.elevationMm, thickness);
   const bottom = outline.map(pt => ({ ...pt, z: tiltedZ(block.z0, block.tilt0, pt) }));
   const top = outline.map(pt => ({ ...pt, z: tiltedZ(block.z1, block.tilt1, pt) }));
@@ -138,7 +146,7 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
       return acrossZones ? "For sloping rafters choose one slope zone by its facetIndex." : "Both rafter undersides must share one plane parallel to the roof facet.";
     if (block.z1 - block.z0 > beam.z1 - beam.z0 + EPS) return "Reduce the insulation thickness to fit the rafter depth.";
   }
-  if (top.some(pt => pt.z > tiltedZ(level.elevationMm + roof.baseOffsetMm, { at: face.low, rise: face.rise }, pt) + EPS))
+  if (top.some(pt => pt.z > tiltedZ(level.elevationMm + roof.baseOffsetMm + (acrossZones ? 0 : ("aboveMm" in face && face.aboveMm) || 0), { at: face.low, rise: face.rise }, pt) + EPS))
     return acrossZones ? "Keep a level bay below the lowest roof elevation or choose one slope zone by its facetIndex." : "The insulation reaches into the roof. Check the thickness and rafter elevations.";
 
   // Check other framing at commit time too, including a beam added since preview.
@@ -154,7 +162,7 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
 }
 
 export const RAFTER_INSULATION_ROW: ElementKindItem = {
-  kind: RAFTER_INSULATION_KIND, label: "Rafter insulation", nature: "physical", newForOlderPeers: true,
+  kind: RAFTER_INSULATION_KIND, label: "Rafter insulation", nature: "physical", play: { fields: ["levelId", "outline", "baseOffsetMm", "rise"] }, newForOlderPeers: true,
   shape: {
     fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "baseOffsetMm", form: "number" }, { name: "rise", form: "point" }],
     points: el => read(el)?.outline ?? [],
@@ -166,8 +174,8 @@ export const RAFTER_INSULATION_ROW: ElementKindItem = {
       const field = fit(elements, input.levelId, input.placement.outline, input.values ?? {});
       if (typeof field === "string") return { refused: field };
       const level = elements[input.levelId];
-      return { ...field, id: input.id, kind: RAFTER_INSULATION_KIND, version: 0, authoredRev: {},
-        partition: { level: level?.kind === "level" ? level.name : input.levelId, zone: "*", discipline: "architecture" } } as unknown as BimElement;
+      return { ...field, values: input.values ?? {}, id: asElementId(input.id), kind: RAFTER_INSULATION_KIND, version: 0, authoredRev: {},
+        partition: { level: level?.kind === "level" ? level.name : input.levelId, zone: "*", discipline: "architecture" } };
     },
   },
   validateValues(el, incoming, elements) {

@@ -1,6 +1,6 @@
 import type { WalkRule } from "./game";
 import { walkWordRow, type WalkHappening, type WalkNow } from "./word-point";
-import { inRange, isKnownWord, isWalkSeatOf, WALK_WORDS, type WalkDo, type WalkIf, type WalkWhen } from "./words";
+import { DEFAULT_WALK_WITHIN_MM, inRange, isKnownWord, isWalkSeatOf, WALK_WORDS, type WalkDo, type WalkIf, type WalkWhen } from "./words";
 
 /** A rule that goes off more often than this in one chain of events is going round in a circle. */
 export const WALK_RULE_MAX_PER_CHAIN = 16;
@@ -50,6 +50,8 @@ export function walkHappened(when: WalkWhen, event: WalkHappening, now: WalkNow)
       return when.part === event.part && by(when.role, event.role) && (when.place === undefined || (event.at !== undefined && now.covers(when.place, event.at) === true));
     case "done":
       return when.objective === event.objective;
+    case "near":
+      return by(when.other, event.other) && (when.role === undefined ? event.person === true : by(when.role, event.role)) && (when.withinMm ?? DEFAULT_WALK_WITHIN_MM) === event.withinMm && Boolean(when.sees) === event.sees;
   }
 }
 
@@ -80,6 +82,15 @@ function reads(cond: WalkIf, event: WalkHappening, now: WalkNow): boolean | unde
       return now.inside(cond.place, cond.role ?? event.role);
     case "done":
       return now.done(cond.objective);
+    case "near": {
+      const role = cond.role ?? event.role;
+      const mm = role === undefined ? undefined : now.apart(role, cond.other);
+      if (role === undefined || mm === undefined) return undefined;
+      return mm <= (cond.withinMm ?? DEFAULT_WALK_WITHIN_MM) && (!cond.sees || now.sees(cond.other, role));
+    }
+    // Each person answers it for themselves: see `audienceOf`.
+    case "gentle":
+      return undefined;
   }
 }
 
@@ -92,11 +103,30 @@ export function walkHolds(conditions: readonly WalkIf[] | undefined, event: Walk
 }
 
 /** The kernel's own actions a word stands for. */
-export function walkActions(word: WalkDo, event: WalkHappening, now: WalkNow): readonly Extract<WalkDo, { kind: "set" | "count" | "say" | "sound" | "move" | "end" }>[] {
+export function walkActions(word: WalkDo, event: WalkHappening, now: WalkNow): readonly Extract<WalkDo, { kind: "set" | "count" | "say" | "sound" | "move" | "away" | "look" | "end" }>[] {
   if (isKnownWord("do", word)) return [word];
   const row = walkWordRow("do", word.kind);
   return row ? safely(() => row.does(word, now, event).slice(0, 8).filter((w) => isKnownWord("do", w)), []) : [];
 }
+
+/** For whom a rule that asks `gentle` is: those who want a gentle game (true) or don't (false). Undefined: everyone. Null: nobody can be both. */
+function audienceOf(rule: WalkRule): boolean | undefined | null {
+  const asked = new Set((rule.if ?? []).flatMap((cond) => (isKnownWord("if", cond) && cond.kind === "gentle" ? [cond.not !== true] : [])));
+  return asked.size > 1 ? null : [...asked][0];
+}
+
+/** Something a rule does, and for whom, when it isn't for everyone. */
+export interface WalkRuleAct {
+  readonly word: WalkDo;
+  readonly gentle: boolean | undefined;
+}
+/** Whether a rule may ask more of what set it off than who did it. The kernel's own words don't; an add-on's might. */
+export function walkRuleAsksWhat(rule: WalkRule): boolean {
+  return !(rule.if ?? []).every((w) => isKnownWord("if", w)) || !rule.do.every((w) => isKnownWord("do", w));
+}
+
+/** What a rule keeps while it waits: no more than it will ask, since everyone in the round keeps it too. */
+const toKeep = (rule: WalkRule, event: WalkHappening): WalkHappening => (walkRuleAsksWhat(rule) ? event : { kind: event.kind, ...(event.role !== undefined ? { role: event.role } : {}) });
 
 /** A rule waiting out its `afterSeconds`, and what set it off. */
 interface Waiting {
@@ -109,6 +139,9 @@ interface Waiting {
 
 interface Kept {
   readonly spec: WalkRule;
+  /** What must hold in the round itself. */
+  readonly holds: readonly WalkIf[];
+  readonly gentle: boolean | undefined;
   fired: number;
   inChain: number;
   stopped: boolean;
@@ -128,7 +161,10 @@ export class WalkRules {
   private inChain = 0;
 
   constructor(rules: readonly WalkRule[], private readonly now: WalkNow) {
-    this.rules = rules.map((spec) => ({ spec, fired: 0, inChain: 0, stopped: false }));
+    this.rules = rules.map((spec) => {
+      const gentle = audienceOf(spec);
+      return { spec, gentle: gentle ?? undefined, holds: (spec.if ?? []).filter((cond) => gentle === null || cond.kind !== "gentle"), fired: 0, inChain: 0, stopped: false };
+    });
     this.byKind = new Map(Object.keys(WALK_WORDS.when).map((kind) => [kind, this.rules.filter(({ spec }) => spec.when.some((w) => w.kind === kind || !isKnownWord("when", w)))]));
   }
 
@@ -139,11 +175,11 @@ export class WalkRules {
   }
 
   /** What to do about this, now. A rule that waits is kept for `due`. */
-  *happened(event: WalkHappening, at: number): Generator<WalkDo> {
+  *happened(event: WalkHappening, at: number): Generator<WalkRuleAct> {
     for (const rule of this.byKind.get(event.kind) ?? []) {
       if (rule.stopped || !rule.spec.when.some((w) => walkHappened(w, event, this.now))) continue;
       if (rule.spec.afterSeconds !== undefined) {
-        if (this.waiting.length < WALK_RULES_MAX_WAITING) this.waiting.push({ n: ++this.waited, rule, event, at: at + rule.spec.afterSeconds });
+        if (this.waiting.length < WALK_RULES_MAX_WAITING) this.waiting.push({ n: ++this.waited, rule, event: toKeep(rule.spec, event), at: at + rule.spec.afterSeconds });
         else rule.stopped = true;
       } else yield* this.fire(rule, event);
     }
@@ -157,12 +193,12 @@ export class WalkRules {
   }
 
   /** What the rules that have waited long enough do, the longest wait over first. */
-  *due(at: number): Generator<{ readonly event: WalkHappening; readonly word: WalkDo }> {
+  *due(at: number): Generator<WalkRuleAct & { readonly event: WalkHappening }> {
     const over = this.waiting.filter((w) => w.at <= at + NO_TIME).sort((a, b) => a.at - b.at);
     if (over.length === 0) return;
     const still = this.waiting.filter((w) => w.at > at + NO_TIME);
     this.waiting.splice(0, this.waiting.length, ...still);
-    for (const { rule, event } of over) for (const word of this.fire(rule, event)) yield { event, word };
+    for (const { rule, event } of over) for (const act of this.fire(rule, event)) yield { event, ...act };
   }
 
   report(): readonly { readonly id: string; readonly fired: number; readonly stopped: boolean }[] {
@@ -189,8 +225,8 @@ export class WalkRules {
     if (given && rule && this.waiting.length < WALK_RULES_MAX_WAITING) this.waiting.push({ n, rule, at: given.at, event: given.event });
   }
 
-  private *fire(rule: Kept, event: WalkHappening): Generator<WalkDo> {
-    if (rule.stopped || (rule.spec.times !== undefined && rule.fired >= rule.spec.times) || !walkHolds(rule.spec.if, event, this.now)) return;
+  private *fire(rule: Kept, event: WalkHappening): Generator<WalkRuleAct> {
+    if (rule.stopped || (rule.spec.times !== undefined && rule.fired >= rule.spec.times) || !walkHolds(rule.holds, event, this.now)) return;
     if (rule.inChain >= WALK_RULE_MAX_PER_CHAIN || this.inChain >= WALK_RULES_MAX_PER_CHAIN) {
       rule.stopped = true;
       return;
@@ -198,6 +234,6 @@ export class WalkRules {
     rule.inChain++;
     this.inChain++;
     rule.fired++;
-    yield* rule.spec.do;
+    for (const word of rule.spec.do) yield { word, gentle: rule.gentle };
   }
 }

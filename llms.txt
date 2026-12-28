@@ -17,6 +17,8 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 - [ctx: the script context](docs/reference/script-kit/ctx.md): What a script's `run(ctx)` gets: reading the model slice it declared, sending edits, running calcs and reads, proposals, labels and reports.
 - [units](docs/reference/script-kit/units.md): Typed lengths and other measures. Every length a kit function takes is a `units.*` value, never a bare number.
 - [building](docs/reference/script-kit/building.md): Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and spaces.
+- [starters](docs/reference/script-kit/starters.md): Building-type starters: a rule table whose every rule says its source (firm, code with a citation, or rule of thumb), the person's values over the rules, and a trace of which one set each value written.
+- [barriers](docs/reference/script-kit/barriers.md): Water, air, vapor and thermal control on the walls, roofs and parts already in a model: which piece keeps out what, which goes over which, how each edge stops, the laps measured from the bodies, and the order they go in.
 - [routes](docs/reference/script-kit/routes.md): Duct, pipe and conduit runs: sizes, systems, slopes, where a run starts and ends, and connecting into a run.
 - [equipment](docs/reference/script-kit/equipment.md): Placing parts (equipment, fixtures, devices) by type, and their connectors.
 - [parts](docs/reference/script-kit/parts.md): Making part types: a part's bodies, connectors and parameters.
@@ -25,6 +27,7 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 - [charts](docs/reference/script-kit/charts.md): Charts on sheets that read the model: what to plot, the marks and axes, and the numbers a chart prints. They redraw when the model changes.
 - [markups](docs/reference/script-kit/markups.md): Sheet review markups: list marked sheets, render full sheets or tight markup crops with vivid redlines over monochrome linework, add strokes, and yellow-line (mark addressed), resolve or clear review markups.
 - [drafting](docs/reference/script-kit/drafting.md): Full CAD drafting-view authoring: detail views, linework, curves, hatched/halftone/screened/masking regions, 2D components, repeating details, batt insulation, masked notes with filled NCS leaders, margin-aligned callout stacks, dimensions, modify operations, auto-crop, and layout QA.
+- [reinforcement](docs/reference/script-kit/reinforcement.md): Structural annotation text: bar callouts built from the bar name, count and spacing the drawing states. Reinforcement itself is drawn with the trade-neutral `drafting.path`, `drafting.distribute` and `drafting.modify`; nothing is sized, looked up or checked.
 - [checks](docs/reference/script-kit/checks.md): Checks a script runs on its own output before a person sees it.
 - [games](docs/reference/script-kit/games.md): Games and rehearsals people play while walking through the model, with NPCs, a clock and scores.
 - [workcells](docs/reference/script-kit/workcells.md): Inspect a saved slider and check its full travel against the current model.
@@ -45,6 +48,7 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 - [rendering](docs/reference/script-kit/rendering.md): Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries.
 - [use](docs/reference/script-kit/use.md): What people can use while walking through the model, and what using it does: list it, change it on any door or part, and try it out without a viewer.
 - [sightlines](docs/reference/script-kit/sightlines.md): Line-of-sight studies: from eye-level viewpoints, whether rooftop equipment or exhaust discharges are hidden behind parapets or screens, with eye-level views, sightline sections and a verdict table for a sheet.
+- [effects](docs/reference/script-kit/effects.md): What the model's own links turn on and off: which parts follow a breaker, a switch or a thermostat, and what changes when one is thrown.
 - [ifc](docs/reference/script-kit/ifc.md): Data an imported IFC object kept when it became a native element: every property set and quantity set its file gave, with lists, ranges, enumerations and tables as the file wrote them, and whether its quantities still describe the element.
 - [branches](docs/reference/script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept).
 - [pullRequests](docs/reference/script-kit/pull-requests.md): Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge.
@@ -60,6 +64,7 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 
 - [Architecture](docs/ARCHITECTURE.md): kernel, add-ons, sync and the model server
 - [Add-on contract](docs/ADD-ON-CONTRACT.md): the extension points an add-on plugs into
+- [Compatibility](docs/COMPATIBILITY.md): what is public in the script kit and the sync protocol, and how a change to it is announced
 - [Your first add-on](docs/YOUR-FIRST-ADD-ON.md): a tutorial
 - [Scripting coverage](docs/SCRIPTING-COVERAGE.md): what scripts can do of each add-on, and what is missing
 - [Contributing](CONTRIBUTING.md): sign-off, setup, tests and the bedrock rule

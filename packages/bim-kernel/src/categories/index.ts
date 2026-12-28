@@ -6,3 +6,4 @@ export * from "./symbols";
 export * from "./symbol-registry";
 export * from "./feature";
 export * from "./locks";
+export * from "./disciplines-in-use";

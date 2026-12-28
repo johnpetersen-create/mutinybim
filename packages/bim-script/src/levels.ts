@@ -7,12 +7,14 @@ import { onWorkingIfAny } from "./working";
  * A kit helper's level argument as the level's id. Kernel commands take a
  * level's id; the kit also takes the name of exactly one level the script
  * read (`reads.levels`), so "Level 2" works as well as its id. Anything else
- * is refused in words with the levels there are. A script that didn't read
- * the levels, or a context with no run behind it (a test's recorder), passes
- * its argument on unchanged: the kernel decides it.
+ * is refused in words with the levels there are, and so is a level left out
+ * (plain JavaScript or a cast can miss it). A name or id in a script that
+ * didn't read the levels, and anything in a context with no run behind it (a
+ * test's recorder), is passed on unchanged: the kernel decides it.
  */
 export function levelOf(ctx: ScriptContext, given: string, what = "The level"): string {
   if (!onWorkingIfAny(ctx, () => true)) return given;
+  if (typeof given !== "string") throw new ScriptRunError(notALevelArgument(ctx, given, what));
   const direct = ctx.model.find(given);
   if (direct) {
     if (direct.kind === "level") return given;
@@ -31,6 +33,18 @@ export function levelOf(ctx: ScriptContext, given: string, what = "The level"): 
   if (named.length === 1 && only) return only.id;
   if (named.length > 1) throw new ScriptRunError(`${named.length} levels are named "${given}" (${named.map((l) => l.id).join(", ")}). Give the level's id.`);
   throw new ScriptRunError(`${what} "${given}" isn't a level here. A level argument is the level's id, or the name of exactly one level. The levels: ${levelList(levels)}.`);
+}
+
+/** Why a level that isn't text can't be used, with the levels there are when the script read them. */
+function notALevelArgument(ctx: ScriptContext, given: unknown, what: string): string {
+  const problem = given === undefined || given === null ? "is missing" : `is ${typeof given === "object" ? "an object" : `a ${typeof given}`}, not text`;
+  const rule = `${what} ${problem}. A level argument is the level's id, or the name of exactly one level.`;
+  try {
+    return `${rule} The levels: ${levelList(ctx.model.levels().filter((l): l is Level => l.kind === "level"))}.`;
+  } catch (err) {
+    if (err instanceof ScriptReadError) return rule;
+    throw err;
+  }
 }
 
 /**

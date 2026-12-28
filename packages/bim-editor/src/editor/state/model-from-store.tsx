@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import type { ModelState } from '@permitzip/bim-kernel'
-import { selectModel, selectModelForZones, type ModelSelector, type ModelStore } from '../model-store'
+import { selectModel, selectModelForZones, selectShapes, type ModelSelector, type ModelStore } from '../model-store'
 import { useModelSelector } from '../use-model-selector'
 
 /**
@@ -11,9 +11,10 @@ import { useModelSelector } from '../use-model-selector'
  * surface passing its own `model` down. `zones`: the partition zones the
  * reader looks in (the status bar reads only the organization zone), so an
  * edit elsewhere skips it; omit for readers of the whole model. Read once on
- * mount; a different set needs a new mount.
+ * mount; a different set needs a new mount. The second value says which
+ * imported shapes are loaded, for a drawing: they can arrive after it is open.
  */
-export function ModelFromStore({ store, zones, children }: { store: ModelStore; zones?: ReadonlySet<string>; children: (model: ModelState | null) => ReactNode }): ReactNode {
+export function ModelFromStore({ store, zones, children }: { store: ModelStore; zones?: ReadonlySet<string>; children: (model: ModelState | null, shapes: string) => ReactNode }): ReactNode {
   const [selector] = useState<ModelSelector<ModelState | null>>(() => (zones ? selectModelForZones(zones) : selectModel))
-  return children(useModelSelector(store, selector))
+  return children(useModelSelector(store, selector), useModelSelector(store, selectShapes))
 }

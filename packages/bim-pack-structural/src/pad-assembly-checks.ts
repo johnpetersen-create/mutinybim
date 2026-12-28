@@ -1,3 +1,4 @@
+import { anchorFuta, breakoutShear, breakoutTension, effectiveEmbedment, PHI_CONCRETE as PHI_CONCRETE_B, PHI_STEEL_SHEAR as PHI_STEEL_V, PHI_STEEL_TENSION as PHI_STEEL_T, pryoutFactor, pulloutHeaded, sideFaceBasic, sideFaceCorner, type AnchorConcrete } from "./aci-anchors";
 import { bar, type BarSize } from "./aci-concrete";
 import { nutBearingArea, rodStressArea, WATER_PCF, type PadMethodId, type RodRow } from "./pad-assembly-basis";
 import type { ColumnShape, PadNorm, PadSet } from "./pad-assembly-input";
@@ -128,9 +129,7 @@ export interface AnchorCapacities {
   readonly edgeY: number;
 }
 
-const PHI_STEEL_T = 0.75;
-const PHI_STEEL_V = 0.65;
-const PHI_CONCRETE_B = 0.7;
+const concreteOf = (norm: PadNorm, fc: number): AnchorConcrete => ({ fcPsi: fc, lambda: norm.mat.lambda, cracked: norm.mat.cracked });
 /** DG1 3rd ed. Eq. 4-30. */
 const PHI_FRICTION = 0.65;
 const PHI_AISC_ROD = 0.75;
@@ -146,27 +145,15 @@ export function aiscRod(norm: PadNorm, da: number): { readonly ab: number; reado
 /** ACI 318-19 Chapter 17 tension capacities of the 2 × 2 group in this footing. */
 export function anchorCapacities(norm: PadNorm, g: PadGeom, hef: number, fc: number): AnchorCapacities {
   const { rx, ry } = inFooting(norm, g);
-  const lam = norm.mat.lambda;
-  const rootFc = Math.sqrt(Math.min(fc, 10_000));
+  const concrete = concreteOf(norm, fc);
   const ase = rodStressArea(g.rod);
-  const futa = Math.min(norm.mat.rodFu, 1.9 * norm.mat.rodFy, 125_000);
+  const futa = anchorFuta(norm.mat.rodFu, norm.mat.rodFy);
   const edgeX = g.bx / 2 - rx / 2;
   const edgeY = g.by / 2 - ry / 2;
-  // 17.6.2.1.2: near three or more edges closer than 1.5hef, a smaller hef'.
-  const close = (edgeX < 1.5 * hef ? 2 : 0) + (edgeY < 1.5 * hef ? 2 : 0);
-  const influencing = [edgeX, edgeY].filter((c) => c < 1.5 * hef);
-  const hefUsed = close >= 3 ? Math.min(hef, Math.max(Math.max(...influencing) / 1.5, Math.max(rx, ry) / 3)) : hef;
-  const span = (c: number) => Math.min(c, 1.5 * hefUsed);
-  const anco = 9 * hefUsed * hefUsed;
-  const anc = Math.min((2 * span(edgeX) + rx) * (2 * span(edgeY) + ry), 4 * anco);
-  const cmin = Math.min(edgeX, edgeY);
-  const psiEdN = cmin < 1.5 * hefUsed ? 0.7 + (0.3 * cmin) / (1.5 * hefUsed) : 1;
-  const psiC = norm.mat.cracked ? 1 : 1.25;
-  const nb15 = 24 * lam * rootFc * hefUsed ** 1.5;
-  const nb = hefUsed >= 11 ? Math.min(nb15, 16 * lam * rootFc * hefUsed ** (5 / 3)) : nb15;
-  const ncbg = (anc / anco) * psiEdN * psiC * nb;
+  const hefUsed = effectiveEmbedment(hef, [edgeX, edgeX, edgeY, edgeY], Math.max(rx, ry));
+  const { ncbg, anc, anco, psiEd: psiEdN } = breakoutTension(concrete, { hef: hefUsed, edgesX: [edgeX, edgeX], edgesY: [edgeY, edgeY], spreadX: rx, spreadY: ry, count: 4 });
   const abrg = nutBearingArea(g.rod.da);
-  const npn = (norm.mat.cracked ? 1 : 1.4) * 8 * abrg * fc;
+  const npn = pulloutHeaded(concrete, abrg);
   const groutFactor = norm.plate.grout > 0 ? 0.8 : 1;
   return {
     ase,
@@ -188,17 +175,8 @@ export function anchorCapacities(norm: PadNorm, g: PadGeom, hef: number, fc: num
 
 /** ACI 318-19 17.7.2 breakout of one row of two anchors pushed toward an edge ca1 away. */
 export function shearBreakout(norm: PadNorm, ca1: number, ca2: number, sPerp: number, ha: number, da: number, hef: number, fc: number): { readonly phiVcb: number; readonly c1: number; readonly avc: number; readonly avco: number; readonly psiEd: number; readonly psiH: number; readonly vb: number } {
-  const lam = norm.mat.lambda;
-  const rootFc = Math.sqrt(Math.min(fc, 10_000));
-  const c1 = ca2 < 1.5 * ca1 && ha < 1.5 * ca1 ? Math.min(ca1, Math.max(ca2 / 1.5, ha / 1.5, sPerp / 3)) : ca1;
-  const avco = 4.5 * c1 * c1;
-  const avc = Math.min((2 * Math.min(1.5 * c1, ca2) + sPerp) * Math.min(1.5 * c1, ha), 2 * avco);
-  const psiEd = ca2 < 1.5 * c1 ? 0.7 + (0.3 * ca2) / (1.5 * c1) : 1;
-  const psiC = norm.mat.cracked ? 1 : 1.4;
-  const psiH = ha < 1.5 * c1 ? Math.sqrt((1.5 * c1) / ha) : 1;
-  const le = Math.min(hef, 8 * da);
-  const vb = Math.min(7 * (le / da) ** 0.2 * Math.sqrt(da) * lam * rootFc * c1 ** 1.5, 9 * lam * rootFc * c1 ** 1.5);
-  return { phiVcb: PHI_CONCRETE_B * (avc / avco) * psiEd * psiC * psiH * vb, c1, avc, avco, psiEd, psiH, vb };
+  const { vcbg, ...rest } = breakoutShear(concreteOf(norm, fc), { ca1, ca2: [ca2, ca2], sPerp, count: 2, ha, da, hef });
+  return { phiVcb: PHI_CONCRETE_B * vcbg, ...rest };
 }
 
 /** Minimum fillet weld size by the thinner part joined, AISC 360-22 Table J2.4. */
@@ -547,8 +525,8 @@ export function evaluatePad(norm: PadNorm, g: PadGeom): PadEvaluation {
         for (const [dir, ca1, ca2, sAlong] of [["x", a.edgeX, a.edgeY, ry], ["y", a.edgeY, a.edgeX, rx]] as const) {
           if (ca1 >= 0.4 * hef) continue;
           // 17.6.4.1.1: the corner factor applies to a single anchor; 17.6.4.2: a pair along the edge closer than 6ca1 uses Nsb without it.
-          const corner = ca2 < 3 * ca1 ? (1 + Math.min(Math.max(ca2 / ca1, 1), 3)) / 4 : 1;
-          const nsb0 = 160 * ca1 * Math.sqrt(a.abrg) * norm.mat.lambda * Math.sqrt(Math.min(fc, 10_000));
+          const corner = sideFaceCorner(ca1, ca2);
+          const nsb0 = sideFaceBasic(concreteOf(norm, fc), ca1, a.abrg);
           const nsbg = sAlong < 6 * ca1 ? (1 + sAlong / (6 * ca1)) * nsb0 : 2 * nsb0 * corner;
           const rsf = nua / 2 / (PHI_CONCRETE_B * nsbg);
           ratios.t = Math.max(ratios.t, rsf);
@@ -590,7 +568,7 @@ export function evaluatePad(norm: PadNorm, g: PadGeom): PadEvaluation {
           rbr += r;
         }
         add({ key: `breakout_shear:${s.id}`, group: "anchors", label: `Concrete breakout in shear, ${s.id}`, set: s.id, demand: rbr, capacity: 1, quantity: "ratio", utilisation: rbr, methods: ["aci17_breakout_shear"], words: (w) => `${parts.map((part) => part(w)).join("; ")}; the x and y ratios are added (a conservative combination)` });
-        const kcp = hef >= 2.5 ? 2 : 1;
+        const kcp = pryoutFactor(hef);
         const pry = PHI_CONCRETE_B * kcp * a.ncbg;
         add({ key: `pryout:${s.id}`, group: "anchors", label: `Pryout, ${s.id}`, set: s.id, demand: v, capacity: pry, quantity: "force", utilisation: v / pry, methods: ["aci17_pryout", "aci17_breakout_tension"], words: (w) => w`Vu ${k(v)} kip vs φVcpg = 0.70 × ${kcp} × Ncbg ${k(a.ncbg)} kip = ${k(pry)} kip` });
         ratios.v = Math.max(rsv, rbr, v / pry);

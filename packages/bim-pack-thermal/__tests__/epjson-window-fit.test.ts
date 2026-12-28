@@ -10,7 +10,7 @@
  * `openingFits` and a warning: no window is dropped silently.
  */
 import { asElementId, DEFAULT_SETTINGS, type BimElement, type ModelState, type Opening, type Space, type Vec2, type Vec3, type Wall } from "@permitzip/bim-kernel";
-import { compileModelToEpJson } from "../src";
+import { AnalyticalDesignDaySolver, compileModelToEpJson, HttpThermalSolver, thermalDesignDayBasis, validateEpJsonDocument, WasmThermalSolver } from "../src";
 import { fitSubSurfaceToBase } from "../src/epjson/fenestration-fit";
 
 const core = { version: 1, authoredRev: {} };
@@ -91,6 +91,32 @@ function areaOf(v: readonly Vec3[]): number {
 const zoneOf = (spaceId: string) => (name: string) => name.endsWith(`_${spaceId}`);
 
 describe("epJSON windows fit their base surface", () => {
+  it("traces a 6 mm door fragment to the original opening, wall and room before running a solver", async () => {
+    // The door ends at x = 4006 mm. Its ID cannot be recovered from the sanitized export name.
+    const model = twoRooms((s) => [{ ...win("entry@1", s, 3556, 900, 2100, 0), openingType: "door" }]);
+    const { compiled, rows } = written(model);
+    expect(rows.map(r => r.x)).toEqual([[3.106, 4], [4, 4.006]]);
+    const raw = validateEpJsonDocument(compiled.epJson);
+    expect(raw.errors).toEqual([expect.objectContaining({ code: "polygon_short_edge", path: expect.stringContaining("entry_1") })]);
+    expect(thermalDesignDayBasis(model, compiled).schemaErrors[0]).toContain("Opening entry@1");
+
+    const unexpected = jest.fn(async (): Promise<never> => { throw new Error("invalid geometry reached a solver"); });
+    for (const solver of [
+      new HttpThermalSolver({ endpoint: "https://example.invalid", fetchFn: unexpected }),
+      new WasmThermalSolver({ runtime: unexpected }),
+      new AnalyticalDesignDaySolver(),
+    ]) {
+      const result = await solver.solve({ model });
+      expect(result.status).toBe("failed");
+      expect(result.error).toContain("Opening entry@1");
+      expect(result.diagnostics).toEqual([expect.objectContaining({
+        code: "polygon_short_edge", severity: "error", elementIds: ["b", "w-s", "entry@1"],
+        message: expect.stringContaining("10 mm"),
+      })]);
+    }
+    expect(unexpected).not.toHaveBeenCalled();
+  });
+
   it("writes a window across the room line once per room, each part on the wall surface that holds it", () => {
     // 3 m wide, centred on x = 4 m: the Showcase's 219A / 219B window.
     const { compiled, rows } = written(twoRooms((s) => [win("win-line", s, 4000, 3000, 1500, 900)]));
@@ -147,13 +173,20 @@ describe("epJSON windows fit their base surface", () => {
 describe("epJSON openings that fill a wall surface", () => {
   const share = (rows: ReturnType<typeof written>["rows"]) => rows.reduce((t, r) => t + r.areaM2, 0) / rows[0]!.baseAreaM2;
 
-  it("leaves some wall around a passage as wide and tall as the room's face, and names it", () => {
+  it("writes no glass for a passage as wide and tall as the room's face, and names it", () => {
     const { compiled, rows } = written(twoRooms((s) => [{ ...win("passage", s, 2000, 4000, 3000, 0), openingType: "opening" }]));
+    expect(rows).toEqual([]);
+    expect(compiled.warnings.join("\n")).not.toMatch(/leave no wall/);
+    expect(compiled.warnings.filter((w) => w.startsWith("Opening PASSAGE (passage) is a hole to outdoors with no door, window or storefront in 12 m² of it"))).toHaveLength(1);
+    expect(compiled.warnings.join("\n")).toMatch(/counts as the wall around it, not as glass.*draw the room out to the real exterior wall/);
+  });
+
+  it("leaves some wall around a window as wide and tall as the room's face, and says so", () => {
+    const { compiled, rows } = written(twoRooms((s) => [win("whole", s, 2000, 4000, 3000, 0)]));
     expect(rows).toHaveLength(1);
     expect(rows[0]!.inside).toBe(true);
     expect(share(rows)).toBeCloseTo(0.9801, 3);
     expect(compiled.warnings.join("\n")).toMatch(/leave no wall.*99% of its width and height/);
-    expect(compiled.warnings.join("\n")).toMatch(/Opening passage is a hole in exterior wall surface/);
   });
 
   it("leaves some wall around two windows that fill the face together", () => {
@@ -163,10 +196,31 @@ describe("epJSON openings that fill a wall surface", () => {
     expect(share(rows)).toBeCloseTo(0.9801, 3);
   });
 
+  it("reports the area actually written when a window is clipped and then scaled", () => {
+    const { compiled, rows } = written(twoRooms((s) => [win("tall", s, 2000, 4000, 3500, 0)]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.areaM2).toBeCloseTo(11.7612, 4);
+    expect(compiled.openingFits).toEqual([expect.objectContaining({
+      openingAreaM2: 14, clipped: true, split: false, exportedAreaM2: 11.7612,
+    })]);
+    expect(compiled.warnings.join("\n")).toContain("11.7612 m²");
+  });
+
+  it("reports each part of a split window at the scale of its own wall", () => {
+    const { compiled, rows } = written(twoRooms((s) => [win("span", s, 3000, 6000, 3000, 0)]));
+    expect(rows).toHaveLength(2);
+    expect(compiled.openingFits).toHaveLength(2);
+    for (const row of rows) {
+      const fit = compiled.openingFits.find((f) => f.fenestrationName === row.name);
+      expect(fit).toMatchObject({ openingAreaM2: 18, split: true, clipped: false });
+      expect(fit?.exportedAreaM2).toBeCloseTo(row.areaM2, 4);
+    }
+  });
+
   it("writes openings that leave enough wall at their own size, with no warning", () => {
     const { compiled, rows } = written(twoRooms((s) => [win("wide", s, 2000, 3600, 3000, 0)]));
     expect(share(rows)).toBeCloseTo(0.9, 6);
-    expect(compiled.warnings.join("\n")).not.toMatch(/leave no wall|is a hole in/);
+    expect(compiled.warnings.join("\n")).not.toMatch(/leave no wall|is a hole to/);
   });
 });
 

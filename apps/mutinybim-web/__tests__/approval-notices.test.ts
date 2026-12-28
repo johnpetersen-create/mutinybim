@@ -3,23 +3,24 @@ import "@testing-library/jest-dom";
 import { createElement } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApprovalNotices } from "../client/ApprovalNotices";
+import { Approvals } from "../client/approvals";
 
 const request = { assistant: "Example assistant", modelId: "hall", modelName: "Hall", title: "Repaint the lobby", askedAt: 1 };
 const OUTDATED = "A later change touched the same items, so this request can't be approved any more. Nothing was saved.";
 const original = globalThis.fetch;
 
 /** Answers the two addresses the bar uses; what is posted is kept. */
-function serve(waiting: () => unknown) {
+function serve(waiting: () => unknown, ended: () => unknown = () => ({ state: "declined", outcome: "You declined it. Nothing changed." })) {
   const posted: string[] = [];
   const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => body }) as Response;
   globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     if (init?.method !== "POST") return reply(waiting());
     posted.push(`${url} ${String(init.body)}`);
-    return reply({ state: "declined", outcome: "You declined it. Nothing changed." });
+    return reply(ended());
   }) as never;
   return posted;
 }
-const show = () => render(createElement(ApprovalNotices, { modelId: "hall", modelName: "Hall", onSignedOut: jest.fn() }));
+const show = (approvals = new Approvals()) => render(createElement(ApprovalNotices, { approvals, modelId: "hall", modelName: "Hall", onSignedOut: jest.fn() }));
 
 afterEach(() => { globalThis.fetch = original; });
 
@@ -50,6 +51,53 @@ test("a request the model has moved past says why, and can only be dismissed", a
   fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
   await waitFor(() => expect(screen.queryByTestId("approval-notices")).toBeNull());
   expect(posted).toEqual(["/approvals/old decision=decline"]);
+});
+
+test("the meeting and the bar share one list, and one rule for what may be approved outside the review page", async () => {
+  serve(() => ({ waiting: [
+    { ...request, id: "plain", href: "/approvals/plain" },
+    { ...request, id: "plan", href: "/approvals/plan", hasPlan: true },
+    { ...request, id: "old", href: "/approvals/old", outdated: OUTDATED },
+  ] }));
+  const approvals = new Approvals();
+  show(approvals);
+  await screen.findAllByTestId("approval-notice");
+  expect(approvals.waiting().map(({ id, here }) => [id, here])).toEqual([["plain", true], ["plan", false], ["old", false]]);
+  const list = approvals.waiting();
+  approvals.refresh();
+  await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+  // Nothing new, so nothing is drawn again.
+  expect(approvals.waiting()).toBe(list);
+});
+
+const APPLYING = "Approved. Applying it now.";
+const DECLINED = "You declined it. Nothing changed.";
+const EXPIRED = "Nobody approved it within 30 minutes, so it was dropped. Nothing changed.";
+test.each([
+  ["Decline", "declined", DECLINED, true, DECLINED],
+  ["Decline", "approved", APPLYING, false, `You already answered this. ${APPLYING}`],
+  ["Decline", "landed", "Applied.", false, "You already answered this. Applied."],
+  ["Decline", "failed", "It couldn't be applied.", false, "You already answered this. It couldn't be applied."],
+  ["Decline", "expired", EXPIRED, false, EXPIRED],
+  ["Approve", "approved", APPLYING, true, APPLYING],
+  ["Approve", "landed", "Applied.", true, "Applied."],
+  ["Approve", "declined", DECLINED, false, `You already answered this. ${DECLINED}`],
+  ["Approve", "failed", "It couldn't be applied.", false, "It couldn't be applied."],
+  ["Approve", "a state from a newer server", "", false, "Open Approvals to see how it ended."],
+] as const)("%s, when the request turns out %s, is told as it is", async (button, state, outcome, ok, words) => {
+  let left: unknown[] = [{ ...request, id: "one", href: "/approvals/one" }];
+  serve(() => ({ waiting: left }), () => ({ state, outcome }));
+  const approvals = new Approvals();
+  const answer = jest.spyOn(approvals, "answer");
+  show(approvals);
+  const notice = await screen.findByTestId("approval-notice");
+  left = [];
+  fireEvent.click(within(notice).getByRole("button", { name: button }));
+  const said = await screen.findByText(words);
+  expect(said.className.includes("danger")).toBe(!ok);
+  expect(await answer.mock.results[0]!.value).toEqual({ ok, words });
+  // The list is read again, so the stale request leaves.
+  await waitFor(() => expect(screen.queryByTestId("approval-notice")).toBeNull());
 });
 
 test("an answer this page can't read is a problem, never an empty list", async () => {

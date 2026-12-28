@@ -32,7 +32,7 @@ import { qty, to } from "@permitzip/bim-units";
 import { MANNING_EQUATION, type CivilCitation } from "./citations";
 import { circularPartialFlow } from "./hec22";
 import { CIVIL_PACK_ID, CIVIL_PARAM, CIVIL_STORM_SERVICE } from "./ids";
-import { GRADING_SURFACE_KIND, gradingSurfaceQuery, readGradingSurfaces } from "./surfaces";
+import { finishedGradingSurfaces, GRADING_SURFACE_KIND, gradingSurfaceQuery } from "./surfaces";
 import {
   GPM_PER_CFS,
   HAZEN_WILLIAMS_CITATION,
@@ -128,6 +128,8 @@ const UTILITY_STRUCTURE_CLASS_SET: ReadonlySet<string> = new Set(UTILITY_STRUCTU
 
 export interface SiteUtilityAnalysisOptions {
   readonly units?: UnitSystem;
+  /** Measure cover to this grading surface only (default: the proposed surfaces, else the existing ones, else the rest). */
+  readonly surfaceId?: string;
   /** Minimum horizontal water-to-sewer/storm edge-to-edge separation, mm (default 3,048 mm = 10 ft). */
   readonly minHorizontalSeparationMm?: number;
   /** Minimum vertical water-to-sewer/storm edge-to-edge clearance at crossings, mm (default 457.2 mm = 18 in.). */
@@ -256,7 +258,7 @@ function segmentNominalMm(seg: RunSegment): number {
   return s.height;
 }
 
-function segmentOuterDiamMm(seg: RunSegment): number {
+export function segmentOuterDiamMm(seg: RunSegment): number {
   const override = finiteNumber(seg.values?.[OUTER_DIAMETER_KEY]);
   if (override !== null && override > 0) return override;
   return segmentNominalMm(seg);
@@ -281,7 +283,8 @@ function linkedPartInvertMm(elements: Elements, elementId: string | undefined): 
   return finiteNumber(el.values[CIVIL_PARAM.invertElevation]);
 }
 
-function segmentEndInvertsMm(
+/** Each end's own invert, else its structure's, else the pipe as drawn on its level. */
+export function segmentEndInvertsMm(
   seg: RunSegment,
   elements: Elements,
   odMm: number,
@@ -306,23 +309,31 @@ function segmentEndInvertsMm(
   };
 }
 
+/** The height of a pipe's centre at `t` along it, from the same inverts its cover is measured with. */
+export function segmentCenterFromInvertsMm(seg: RunSegment, t: number, elements: Elements): number {
+  const odMm = segmentOuterDiamMm(seg);
+  const inverts = segmentEndInvertsMm(seg, elements, odMm);
+  return inverts.startMm + t * (inverts.endMm - inverts.startMm) + odMm / 2;
+}
+
 /** Both storm and utility cover use one terrain role for the whole run. A lower-priority
- * surface must not hide a gap in the chosen survey. Keep the same order for points and profiles. */
-export function resolveGradingSurfaceEvaluator(elements: Elements): {
+ * surface must not hide a gap in the chosen survey. Keep the same order for points and profiles.
+ * With `onlySurfaceId`, that surface is the only ground; `surfaceId` is null when it can't be used. */
+export function resolveGradingSurfaceEvaluator(elements: Elements, onlySurfaceId?: string): {
   readonly proposedIds: readonly string[];
   readonly surfaceId: string | null;
   readonly surfaceRole: "proposed" | "existing" | "unassigned" | null;
   readonly elevationAt: ((xMm: number, yMm: number) => number | null) | null;
   readonly profileAlong?: (a: Vec2, b: Vec2) => readonly SurfaceProfilePiece[] | null;
 } {
-  const { surfaces } = readGradingSurfaces(elements);
+  const surfaces = finishedGradingSurfaces(elements);
   if (surfaces.length === 0) {
     return { proposedIds: [], surfaceId: null, surfaceRole: null, elevationAt: null };
   }
   const proposed = surfaces.filter((s) => s.role === "proposed");
   const proposedIds = proposed.map((s) => s.id);
   const existing = surfaces.filter((s) => s.role === "existing");
-  const chosen = proposed.length > 0 ? proposed : existing.length > 0 ? existing : surfaces;
+  const chosen = onlySurfaceId !== undefined ? surfaces.filter((s) => s.id === onlySurfaceId) : proposed.length > 0 ? proposed : existing.length > 0 ? existing : surfaces;
 
   const evaluators = chosen
     .map((s) => {
@@ -332,11 +343,11 @@ export function resolveGradingSurfaceEvaluator(elements: Elements): {
     })
     .filter((row): row is { readonly surface: (typeof chosen)[number]; readonly ev: NonNullable<ReturnType<typeof gradingSurfaceQuery>> } => row !== null);
 
-  if (evaluators.length === 0) {
+  const [primary] = evaluators;
+  if (!primary) {
     return { proposedIds, surfaceId: null, surfaceRole: null, elevationAt: null };
   }
 
-  const primary = evaluators[0]!;
   const terrain = evaluators.map(({ ev }) => ev);
   return {
     proposedIds,
@@ -364,6 +375,15 @@ function defaultMinCoverFtFor(serviceKind: string, opts?: SiteUtilityAnalysisOpt
     return opts?.minStormCoverFt ?? DEFAULT_STORM_MIN_COVER_FT;
   }
   return opts?.minDryUtilityCoverFt ?? DEFAULT_DRY_UTILITY_MIN_COVER_FT;
+}
+
+/** The cover a pipe needs: its own minimum, else its system's, else the default for its service. */
+export function requiredCoverMm(seg: RunSegment, sys: MepSystem | undefined, serviceKind: string, opts?: SiteUtilityAnalysisOptions): number {
+  for (const { values } of [seg, sys ?? {}]) {
+    const own = finiteNumber(values?.[UTILITY_PARAM.minCover]);
+    if (own !== null && own >= 0) return own;
+  }
+  return defaultMinCoverFtFor(serviceKind, opts) * FT_MM;
 }
 
 function buildQuantitySummary(
@@ -437,7 +457,7 @@ export function analyzeSiteUtilities(
 ): SiteUtilityAnalysis {
   const elements = model.elements;
   const units = opts?.units ?? unitSystemOf(model);
-  const surface = resolveGradingSurfaceEvaluator(elements);
+  const surface = resolveGradingSurfaceEvaluator(elements, opts?.surfaceId);
 
   const systemsById = new Map<string, MepSystem>();
   for (const sys of elementsOfKind(elements, "mep_system")) {
@@ -462,13 +482,7 @@ export function analyzeSiteUtilities(
     const dzMm = Math.abs(inverts.endMm - inverts.startMm);
     const slopePct = lengthMm > EPS ? (dzMm / lengthMm) * 100 : 0;
 
-    const customMinCoverMm =
-      finiteNumber(seg.values?.[UTILITY_PARAM.minCover]) ??
-      finiteNumber(sys?.values?.[UTILITY_PARAM.minCover]);
-    const minRequiredCoverMm =
-      customMinCoverMm !== null && customMinCoverMm >= 0
-        ? customMinCoverMm
-        : defaultMinCoverFtFor(serviceKind, opts) * FT_MM;
+    const minRequiredCoverMm = requiredCoverMm(seg, sys, serviceKind, opts);
     const minRequiredCoverFt = minRequiredCoverMm / FT_MM;
 
     let coverResult: RunCoverDepthResult | null = null;
@@ -588,11 +602,7 @@ export function analyzeSiteUtilities(
     minHorizontalClearanceMm: minHorizMm,
     excludeConnected: true,
     outerDiameterMm: (seg) => segmentOuterDiamMm(seg),
-    centerlineZMm: (seg, t, els) => {
-      const od = segmentOuterDiamMm(seg);
-      const inv = segmentEndInvertsMm(seg, els, od);
-      return inv.startMm + t * (inv.endMm - inv.startMm) + od / 2;
-    },
+    centerlineZMm: segmentCenterFromInvertsMm,
   });
 
   const violations = evaluateCrossingClearances(rawCrossings, {

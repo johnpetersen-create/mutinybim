@@ -4,6 +4,7 @@ import { connectorDomainOf, sameSize } from "../routing/rules";
 import { endJoinsAcrossSystems } from "../routing/service-branch";
 import type { PortRef, RunDomain, RunFitting, RunPoint, RunSegment, RunSize } from "../routing/types";
 import type { BimElement, ElementId, Level, PartInstance, PartTypeElement } from "../types";
+import { turnedFromEachOther } from "./run-lie";
 import type { ImportJoin, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -228,9 +229,19 @@ function joinSegments(input: JoinRunsInput, aId: ElementId, aProduct: ImportProd
   if (dist3(endPoint(a, aEnd, aFloor), endPoint(b, bEnd, bFloor)) > input.toleranceMm) return "their ends don't meet where the file joins them";
   if (a.links[aEnd] || b.links[bEnd]) return "one of those ends is already joined to something else";
   if (a.systemId !== b.systemId && !endJoinsAcrossSystems((id) => input.record(id), a, aEnd, b, bEnd)) return "the file puts them in different systems";
-  const away = (seg: RunSegment, end: End) => (end === "start" ? sub3(seg.end, seg.start) : sub3(seg.start, seg.end));
-  if (180 - angleBetween(away(a, aEnd), away(b, bEnd)) > STRAIGHT_DEG) return "the file joins them where they turn, with no fitting between them";
+  const away = (seg: RunSegment, end: End, port: ImportPort) => {
+    const [at, opposite] = end === "start" ? [seg.start, seg.end] : [seg.end, seg.start];
+    const inside = end === "start" ? seg.flex?.path[0] : seg.flex?.path.at(-1);
+    const chord = sub3(inside ?? opposite, at);
+    // A flex is curved between its ports. Prefer the stated local tangent when
+    // it agrees with the first centreline interval, never the end-to-end chord.
+    if (!inside || !port.direction) return chord;
+    const tangent = { x: -port.direction.x, y: -port.direction.y, z: -port.direction.z };
+    return angleBetween(chord, tangent) <= 30 ? tangent : chord;
+  };
+  if (180 - angleBetween(away(a, aEnd, aPort), away(b, bEnd, far.port)) > STRAIGHT_DEG) return "the file joins them where they turn, with no fitting between them";
   if (!sameSize(a.size, b.size)) return "the file joins them where they change size, with no fitting between them";
+  if (turnedFromEachOther(a, b)) return "their sections are turned about their line from each other, with no fitting between them";
   input.replace({ ...a, links: { ...a.links, [aEnd]: { elementId: b.id, port: bEnd } } });
   input.replace({ ...b, links: { ...b.links, [bEnd]: { elementId: a.id, port: aEnd } } });
   return null;

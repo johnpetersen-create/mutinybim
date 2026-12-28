@@ -32,8 +32,13 @@ export function commandPartDefinitions(command: unknown): readonly PartTypeDefin
     if (!data) return false;
     switch (data.type) {
       case "place_part":
+      case "set_part_type":
       case "plan_part":
         return data.partType === undefined || add(data.partType);
+      case "resize_stretch": {
+        const end = record(data.retypeEnd);
+        return end?.partType === undefined || add(end.partType);
+      }
       case "save_part_types":
         return addRows(data.types);
       case "place_devices":

@@ -420,7 +420,10 @@ export function CodesGovernanceHubSection({
             <TableBody>
               {filteredRefs.map((row) => {
                 const liveAnchors = model
-                  ? row.anchorIds.filter((id) => Boolean(model.elements[id] && !('deleted' in model.elements[id]! && model.elements[id]!.deleted)))
+                  ? row.anchorIds.filter((id) => {
+                      const el = model.elements[id]
+                      return el !== undefined && !('deleted' in el && el.deleted)
+                    })
                   : []
                 return (
                   <TableRow key={row.id} data-testid={`gov-code-ref-${row.rule.ruleId}`}>

@@ -14,6 +14,7 @@ import {
   type ProjectAssetSourceScope,
 } from "./project";
 import { registeredMaterialById } from "./registry";
+import { isRecord } from "../stored-record";
 
 /**
  * Moving materials between a model and a material library (the person's,
@@ -36,7 +37,6 @@ import { registeredMaterialById } from "./registry";
 type Elements = Readonly<Record<string, BimElement>>;
 type Raw = Readonly<Record<string, unknown>>;
 
-const isRecord = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 const SCOPES: ReadonlySet<string> = new Set(PROJECT_ASSET_SOURCE_SCOPES);
 
 /** The project material id a library item is copied to: `project.` and the item id in lower case words. The same item always lands on the same id. */
@@ -159,7 +159,7 @@ export function applyLibraryMaterialCommand(
     type: "batch_edits",
     label: opts?.label ?? `Apply material ${typeof raw.name === "string" ? raw.name : copy.id}`,
     commands: [{ type: "save_catalog_entry", entry: copy.entry }, assign(copy.id)],
-  } as unknown as Command;
+  } as Command;
   return { command, materialId: copy.id, copied: true };
 }
 
@@ -210,7 +210,7 @@ export function libraryMaterialBody(
   const metadata: Record<string, unknown> = {};
   for (const key of COPIED_FIELDS) {
     if (key === "category" || key === "roughness" || key === "metalness" || key === "pattern") continue;
-    const value = (def as unknown as Raw)[key];
+    const value = def[key];
     if (value !== undefined) metadata[key] = value;
   }
   if (def.textures) {

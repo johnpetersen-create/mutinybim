@@ -1,3 +1,4 @@
+import type { ProjectLayerSetEntry, ProjectMaterialEntry } from "../materials/project";
 import { z } from "zod";
 import type { ModelElementBase } from "../types";
 import { withConnectionFieldDefaults, type ConnectionTypeFields } from "./connection-field-point";
@@ -190,6 +191,8 @@ export interface CatalogEntryTypes {
   load_policy: LoadPolicyEntry;
   load_template: LoadTemplateEntry;
   lint_settings: LintSettingsEntry;
+  material: ProjectMaterialEntry;
+  material_layer_set: ProjectLayerSetEntry;
 }
 
 export type CatalogEntryType = keyof CatalogEntryTypes & string;

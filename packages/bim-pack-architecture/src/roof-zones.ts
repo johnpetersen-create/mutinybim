@@ -10,7 +10,9 @@ import { clipPolygonToPieces, decomposePolygonConvex, pointInPolygon, roundVec, 
  * own low corner (the corner furthest down its slope) and rises `rise` per
  * unit run toward `directionDeg`, the same rule as a single-slope roof. The
  * zones tile the roof's outline: each lies inside it, none overlaps another,
- * and together they cover it.
+ * and together they cover it. A zone can start higher than the roof's base
+ * (`aboveMm`: the upper pitch of a gambrel or mansard), and can stop under an
+ * upright face (`step`: the end plane of a Dutch hip under its gablet).
  *
  * Zones are given when the roof is made, one value per zone:
  * `architecture.slope_zone_1`, `architecture.slope_zone_2` and on, each the
@@ -28,8 +30,10 @@ export const isSlopeZoneKey = (key: string): boolean => ZONE_KEY.test(key);
 
 /** Most zones one roof takes (a value each, of the 80 a new element can have). */
 export const MAX_SLOPE_ZONES = 60;
-/** Steepest zone slope, rise per unit run (a 45-degree pitch). */
+/** Steepest slope of a zone that says nothing about its height, rise per unit run (a 45-degree pitch). */
 const MAX_ZONE_RISE = 1;
+/** Steepest slope of a roof made of planes at stated heights (a mansard's lower pitch), about 80 degrees. */
+const MAX_PLANE_RISE = 6;
 /** Area slack when checking that zones tile the outline, mm², per zone (rounding of the drawn corners). */
 const AREA_SLACK_MM2 = 1;
 
@@ -39,6 +43,10 @@ export interface RoofSlopeZone {
   readonly directionDeg: number;
   /** Rise per unit run (0.02 is a 2 percent fall). */
   readonly rise: number;
+  /** Its low corner above the roof's base, mm. Absent: 0. */
+  readonly aboveMm?: number;
+  /** Its high edge stops under an upright face, so it may meet the planes there at another height. */
+  readonly step?: boolean;
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -47,9 +55,10 @@ const isVec = (v: unknown): v is Vec2 => typeof v === "object" && v !== null && 
 /** One stored zone, or null when it isn't one. */
 function asZone(v: unknown): RoofSlopeZone | null {
   if (typeof v !== "object" || v === null) return null;
-  const z = v as { outline?: unknown; directionDeg?: unknown; rise?: unknown };
+  const z = v as { outline?: unknown; directionDeg?: unknown; rise?: unknown; aboveMm?: unknown; step?: unknown };
   if (!Array.isArray(z.outline) || z.outline.length < 3 || !z.outline.every(isVec) || !isNum(z.directionDeg) || !isNum(z.rise)) return null;
-  return { outline: z.outline, directionDeg: z.directionDeg, rise: z.rise };
+  if ((z.aboveMm !== undefined && !(isNum(z.aboveMm) && z.aboveMm >= 0)) || (z.step !== undefined && typeof z.step !== "boolean")) return null;
+  return { outline: z.outline, directionDeg: z.directionDeg, rise: z.rise, ...(z.aboveMm !== undefined ? { aboveMm: z.aboveMm } : {}), ...(z.step ? { step: true } : {}) };
 }
 
 /** A record's stored zones, or undefined when it has none in this shape (a roof stored before zones, or a hand-edited one). */
@@ -83,13 +92,13 @@ function readZone(text: unknown, name: string): RoofSlopeZone | { readonly refus
     return { refused: `${name} isn't readable JSON. ${shape}` };
   }
   if (typeof raw !== "object" || raw === null) return { refused: shape };
-  const r = raw as { outline?: unknown; rise?: unknown; directionDeg?: unknown };
+  const r = raw as { outline?: unknown; rise?: unknown; directionDeg?: unknown; aboveMm?: unknown; step?: unknown };
   const corners = Array.isArray(r.outline) ? r.outline.map((p: unknown) => {
     if (!Array.isArray(p) || p.length !== 2) return p;
     const pair: readonly unknown[] = p;
     return { x: pair[0], y: pair[1] };
   }) : null;
-  const zone = asZone({ outline: corners, rise: r.rise, directionDeg: r.directionDeg });
+  const zone = asZone({ outline: corners, rise: r.rise, directionDeg: r.directionDeg, aboveMm: r.aboveMm, step: r.step });
   return zone ?? { refused: `${name} needs an outline of at least three corners, a rise and a directionDeg, all numbers. ${shape}` };
 }
 
@@ -102,22 +111,23 @@ export function parseSlopeZones(given: readonly { readonly key: string; readonly
   const missing = given.findIndex((g, i) => g.n !== i + 1);
   if (missing >= 0) return { refused: `Slope zones are numbered from 1 with none left out: ${SLOPE_ZONE_KEY_PREFIX}${missing + 1} is missing` };
   const zones: RoofSlopeZone[] = [];
+  const maxRise = given.some((g) => typeof g.text === "string" && g.text.includes('"aboveMm"')) ? MAX_PLANE_RISE : MAX_ZONE_RISE;
   for (const g of given) {
     const name = `Slope zone ${g.n}`;
     const zone = readZone(g.text, name);
     if ("refused" in zone) return zone;
-    if (zone.rise < 0 || zone.rise > MAX_ZONE_RISE) return { refused: `${name}'s rise is ${zone.rise}; give a rise from 0 to ${MAX_ZONE_RISE} per unit run (0.02 is a 2 percent fall), and point directionDeg the way it rises` };
+    if (zone.rise < 0 || zone.rise > maxRise) return { refused: `${name}'s rise is ${zone.rise}; give a rise from 0 to ${maxRise} per unit run (0.02 is a 2 percent fall), and point directionDeg the way it rises` };
     const outlineMm = zone.outline.map(roundVec);
     if (selfIntersects(outlineMm)) return { refused: `${name} crosses itself. Draw a simple outline` };
     if (areaOf(outlineMm) <= 0) return { refused: `${name} has no area; give at least three corners that enclose something` };
-    zones.push({ outline: outlineMm, directionDeg: zone.directionDeg, rise: zone.rise });
+    zones.push({ ...zone, outline: outlineMm });
   }
   const roofArea = areaOf(outline);
   const roofPieces = decomposePolygonConvex(outline);
   const planes = zones.map(zonePlane);
   const height = (i: number, p: Vec2) => {
     const { low, rise } = planes[i] as { readonly low: Vec2; readonly rise: Vec2 };
-    return (p.x - low.x) * rise.x + (p.y - low.y) * rise.y;
+    return ((zones[i] as RoofSlopeZone).aboveMm ?? 0) + (p.x - low.x) * rise.x + (p.y - low.y) * rise.y;
   };
   let total = 0;
   for (let i = 0; i < zones.length; i++) {
@@ -130,6 +140,7 @@ export function parseSlopeZones(given: readonly { readonly key: string; readonly
       // A plane is linear along a seam. Check both sets of vertices to include T junctions.
       const other = zones[j] as RoofSlopeZone;
       const mismatch = (p: Vec2) => Math.abs(height(i, p) - height(j, p)) > 0.1;
+      if (zone.step || other.step) continue;
       if (zone.outline.some(p => distanceToOutline(p, other.outline) < 1e-6 && mismatch(p)) ||
           other.outline.some(p => distanceToOutline(p, zone.outline) < 1e-6 && mismatch(p))) {
         return { refused: `Slope zones ${j + 1} and ${i + 1} meet at different heights. Adjust their rise or direction so the planes join` };
@@ -180,15 +191,15 @@ export function zonedRiseAt(zones: readonly RoofSlopeZone[], p: Vec2): number {
   }
   if (!zone) return 0;
   const plane = zonePlane(zone);
-  return plane.rise.x * (p.x - plane.low.x) + plane.rise.y * (p.y - plane.low.y);
+  return (zone.aboveMm ?? 0) + plane.rise.x * (p.x - plane.low.x) + plane.rise.y * (p.y - plane.low.y);
 }
 
 /** Each zone as convex pieces with its plane, for the roof's body. */
-export function zoneBlocks(zones: readonly RoofSlopeZone[]): { readonly outline: Vec2[]; readonly low: Vec2; readonly rise: Vec2 }[] {
-  const out: { outline: Vec2[]; low: Vec2; rise: Vec2 }[] = [];
+export function zoneBlocks(zones: readonly RoofSlopeZone[]): { readonly outline: Vec2[]; readonly low: Vec2; readonly rise: Vec2; readonly aboveMm: number }[] {
+  const out: { outline: Vec2[]; low: Vec2; rise: Vec2; aboveMm: number }[] = [];
   for (const zone of zones) {
     const plane = zonePlane(zone);
-    for (const piece of decomposePolygonConvex(zone.outline)) out.push({ outline: [...piece.vertices], low: plane.low, rise: plane.rise });
+    for (const piece of decomposePolygonConvex(zone.outline)) out.push({ outline: [...piece.vertices], low: plane.low, rise: plane.rise, aboveMm: zone.aboveMm ?? 0 });
   }
   return out;
 }

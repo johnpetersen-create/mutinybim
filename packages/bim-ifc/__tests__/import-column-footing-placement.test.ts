@@ -11,7 +11,7 @@
  * file's, and its size is along its own axes.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, elementsOfKind, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, elementTypeValue, measuredValue, elementsAabb, elementsOfKind, landImport, planIfcImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { IfcText } from "./i9-fixtures";
@@ -83,13 +83,14 @@ describe("an imported column or footing keeps its height, turn and height above 
   it("keeps the fractional elevations of a pad, a raised column base and its level-tied top", () => {
     const m = twoLevels("fractional-steel-seat");
     withUpgradePolicy(() => true, () => {
-      const placement = { kind: "point", position: { x: 0, y: 0 } } as const;
+      const position = { x: 1002438.4, y: 961380.45 };
+      const placement = { kind: "point", position } as const;
       m.ok({ type: "create_element", elementId: "steel", levelId: "L1", kind: "column", classId: "struct.column_steel", material: "steel", placement, size: { widthMm: 254, depthMm: 254 }, baseOffsetMm: 5.125, topLevelId: "L2", topOffsetMm: -125.375, values: { "struct.section": "W10x33" } });
       m.ok({ type: "create_element", elementId: "pad", levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement, baseOffsetMm: -60.325, size: { widthMm: 1500, depthMm: 1000 }, values: { "struct.footing_thickness_mm": 600 } });
     });
     const { of } = roundTrip(m.head);
-    expect(pointOf(of("steel"))).toMatchObject({ offsetMm: 5.125, topOffsetMm: -125.375 });
-    expect(pointOf(of("pad"))).toMatchObject({ offsetMm: -60.325 });
+    expect(pointOf(of("steel"))).toMatchObject({ position: { x: 1002438.4, y: 961380.45 }, offsetMm: 5.125, topOffsetMm: -125.375 });
+    expect(pointOf(of("pad"))).toMatchObject({ position: { x: 1002438.4, y: 961380.45 }, offsetMm: -60.325 });
   });
 
   it("uses a column's section axes when the profile and product placement turn in opposite directions", () => {
@@ -159,17 +160,11 @@ describe("an imported column or footing keeps its height, turn and height above 
     const { after, of } = roundTrip(source);
     const landedIds = new Set<string>();
     const expected = elementsOfKind(source.elements, "column", "component")
-      .filter(el => el.kind === "column" || (el.category === "footing" && el.id !== "s505-stepped"))
+      .filter(el => el.kind === "column" || el.category === "footing")
       .map(el => el.id);
     const checked = new Set<string>();
     for (const el of Object.values(source.elements)) {
       if (el.kind !== "column" && !(el.kind === "component" && el.category === "footing")) continue;
-      // A footing with a stepped bottom (S-505's FB-J1) is written as stacked solids and comes back linked, not native: documented in import-polygon-footing.test.ts.
-      if (el.id === "s505-stepped") {
-        expect(el.kind === "component" && el.values?.["struct.footing_steps"]).toEqual(expect.any(String));
-        expect(of(el.id)).toBeUndefined();
-        continue;
-      }
       const got = of(el.id);
       if (!got) throw new Error(`Missing IFC placement for ${el.id}`);
       if (landedIds.has(got.id)) throw new Error(`${el.id} reused IFC placement ${got.id}`);
@@ -177,6 +172,12 @@ describe("an imported column or footing keeps its height, turn and height above 
       const want = pointOf(el);
       expect([el.id, pointOf(got)?.offsetMm, pointOf(got)?.rotationDeg ?? 0]).toEqual([el.id, want?.offsetMm ?? 0, want?.rotationDeg ?? 0]);
       expect([el.id, drawn(after, got.id)]).toEqual([el.id, drawn(source, el.id)]);
+      if (el.kind === "component" && el.values?.["struct.footing_steps"] !== undefined) {
+        expect(got.kind === "component" && got.values?.["struct.footing_steps"]).toEqual(el.values["struct.footing_steps"]);
+        const volume = measuredValue(source.elements, el.id, "qto.volume");
+        expect(volume).toEqual(expect.any(Number));
+        expect(measuredValue(after.elements, got.id, "qto.volume")).toBe(volume);
+      }
       // A strip's butt link names element ids, which re-import replaces: it is not written, and the trimmed body stands alone.
       if (el.kind === "component" && el.values?.["struct.footing_butts_to"] !== undefined) expect(got.kind === "component" ? got.values?.["struct.footing_butts_to"] : undefined).toBeUndefined();
       checked.add(el.id);
@@ -202,7 +203,7 @@ describe("an imported column or footing keeps its height, turn and height above 
     ];
     expect(new Set(original).size).toBe(127);
     expect(original.filter(id => !checked.has(id))).toEqual([]);
-    for (const id of ["s505-lshape", "s505-butt-pad", "s505-butt-strip"]) expect(checked.has(id)).toBe(true);
+    for (const id of ["s505-lshape", "s505-butt-pad", "s505-butt-strip", "s505-stepped", "s541-fs1", "s541-fs2", "s541-fs3"]) expect(checked.has(id)).toBe(true);
     expect(checked).toEqual(new Set(expected));
     expect(landedIds.size).toBe(expected.length);
   }, 180_000);

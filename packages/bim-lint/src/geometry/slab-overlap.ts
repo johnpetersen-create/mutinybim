@@ -9,8 +9,9 @@ function area(ring: readonly PlanPoint[]): number {
   if (!first) return 0;
   let twice = 0;
   for (let i = 1; i + 1 < ring.length; i++) {
-    const a = ring[i]!;
-    const b = ring[i + 1]!;
+    const a = ring[i];
+    const b = ring[i + 1];
+    if (!a || !b) throw new Error("A slab outline has a missing corner.");
     twice += (a.x - first.x) * (b.y - first.y) - (b.x - first.x) * (a.y - first.y);
   }
   return Math.abs(twice) / 2;
@@ -51,8 +52,8 @@ function localDepth(pieces: readonly Convex[], subject: Convex, span: Aabb): num
 }
 
 /** Preserve slab overlap across internal cuts, using only convex regions of real slab material. */
-export function measureSlabPair(subject: readonly Convex[], pieces: readonly Convex[], slab: Slab, span: Aabb, farMm: number): PairMeasure {
-  const base = measurePair(subject, pieces, farMm);
+export function measureSlabPair(subject: readonly Convex[], pieces: readonly Convex[], slab: Slab, span: Aabb, farMm: number, enoughMm = Infinity): PairMeasure {
+  const base = measurePair(subject, pieces, farMm, "intersection", enoughMm);
   if (pieces.length < 2 || base.kind !== "overlap") return base;
 
   let depth = base.depthMm;
@@ -76,7 +77,7 @@ export function measureSlabPair(subject: readonly Convex[], pieces: readonly Con
     const alternate = measurePair([shape], across, 0);
     if (alternate.kind === "overlap") depth = Math.max(depth, alternate.depthMm);
   }
-  return { kind: "overlap", depthMm: depth };
+  return { ...base, depthMm: depth };
 }
 
 /** A flat slab's openings as solids through its thickness. */

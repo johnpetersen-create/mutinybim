@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PICTURE_LIMITS } from '@permitzip/bim-kernel'
+import { isLibraryPicture, PICTURE_LIMITS } from '@permitzip/bim-kernel'
 import type { EditorDataHost, EditorFileAnswer } from '@permitzip/bim-editor-host'
 import { readAnswer } from '../contracts/read-answer'
 import { EditorServiceUnavailableError } from './unavailable'
@@ -57,6 +57,21 @@ export async function pictureBytes(port: NonNullable<ProjectPicturesPort>, url: 
   if (res.status === 404) throw new Error("The picture isn't in this project, or you can't open it")
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return limit === undefined ? new Uint8Array(await res.arrayBuffer()) : bytesWithin(res, limit)
+}
+
+/** Reads a picture painted on something by the file its mark names. */
+export type ReadPaintedPicture = (fileId: string, signal?: AbortSignal) => Promise<Uint8Array>
+
+/** From the project that keeps it, or from the library whose copy it is: each asks its own host whether this person may read it. */
+export function paintedPictures(data: Pick<EditorDataHost, 'sheetImages' | 'firmLibrary'>, projectId: string): ReadPaintedPicture {
+  return async (fileId, signal) => {
+    if (!isLibraryPicture(fileId)) return readProjectPicture(data.sheetImages, projectId, fileId, signal)
+    const res = await data.firmLibrary?.picture?.({ contentHash: fileId.slice(fileId.indexOf(':') + 1), signal })
+    if (!res) throw new EditorServiceUnavailableError("The library's pictures")
+    if (res.status === 404) throw new Error("The picture isn't in the library, or you can't open it")
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return bytesWithin(res, PICTURE_LIMITS.bytes)
+  }
 }
 
 /** A picture painted on something, no larger than a painted one may be: a mark can name any file the project keeps. */

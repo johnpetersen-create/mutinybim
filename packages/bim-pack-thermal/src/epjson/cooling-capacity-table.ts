@@ -25,8 +25,16 @@ import { known } from "./known";
  * part type, in the published units, so a part keeps what the submittal says.
  * This module reads them, gives capacity at any condition inside the
  * published range, and fits them to an EnergyPlus `Coil:Cooling:DX`
- * (`CurveFit` speeds with `Table:Lookup` modifiers). Outside the published
- * range there is no answer: a condition past the table's edge is refused.
+ * (`CurveFit` speeds with `Table:Lookup` modifiers).
+ *
+ * Outside the published range nothing is worked out. A condition past the
+ * table's edge is refused with how far out it is, and never verified. A stage's
+ * airflow is one number for its whole run, and makers often print a table that
+ * starts a little above the unit's own low fan speed. So an airflow within
+ * `TABLE_AIRFLOW_TOLERANCE` of the table also gives the table's value at its
+ * nearest airflow (`held`), for a caller that says so wherever it prints. An
+ * EnergyPlus run in whole stages holds temperatures at the edge the same way,
+ * minute by minute, and counts the hours.
  *
  * Blank cells: a maker prints nothing where the wet bulb would be above the
  * dry bulb, and may print a reheat table at one dry bulb with a correction to
@@ -153,25 +161,38 @@ export interface CoolingCapacityTables {
   readonly stages: readonly CoolingCapacityStage[];
 }
 
-/** Gross capacity at one condition, or why the table does not give it. */
+export interface CoolingCapacityValue {
+  readonly grossTotalBtuh: number;
+  readonly grossSensibleBtuh: number;
+  readonly grossLatentBtuh: number;
+  readonly compressorKw: number | null;
+  /** The kinds of cell it is read from other than published ones. Left out when all are published. */
+  readonly reads?: readonly Exclude<CellOrigin, "published">[];
+}
+
+/**
+ * Gross capacity at one condition, or why the table does not give it. `held`:
+ * only the airflow is outside, within `TABLE_AIRFLOW_TOLERANCE`, and this is the
+ * table at its nearest airflow. It isn't published for the condition, so
+ * whoever uses it says so (`airflowPastTable`) and verifies nothing with it.
+ */
 export type CoolingCapacityReading =
-  | {
-      readonly ok: true;
-      readonly grossTotalBtuh: number;
-      readonly grossSensibleBtuh: number;
-      readonly grossLatentBtuh: number;
-      readonly compressorKw: number | null;
-      /** The kinds of cell it is read from other than published ones. Left out when all are published. */
-      readonly reads?: readonly Exclude<CellOrigin, "published">[];
-    }
-  | { readonly ok: false; readonly reason: string };
+  | (CoolingCapacityValue & { readonly ok: true })
+  | { readonly ok: false; readonly reason: string; readonly held?: CoolingCapacityValue };
 
 const AXES = [
-  { key: "airflowCfm", variable: "airflow", unit: "cfm", label: "airflow", suffix: " cfm" },
-  { key: "ewbF", variable: "entering_wet_bulb", unit: "degF", label: "entering wet bulb", suffix: " °F" },
-  { key: "edbF", variable: "entering_dry_bulb", unit: "degF", label: "entering dry bulb", suffix: " °F" },
-  { key: "odbF", variable: "outdoor_dry_bulb", unit: "degF", label: "outdoor temperature", suffix: " °F" },
+  { key: "airflowCfm", variable: "airflow", unit: "cfm", label: "airflow" },
+  { key: "ewbF", variable: "entering_wet_bulb", unit: "degF", label: "entering wet bulb" },
+  { key: "edbF", variable: "entering_dry_bulb", unit: "degF", label: "entering dry bulb" },
+  { key: "odbF", variable: "outdoor_dry_bulb", unit: "degF", label: "outdoor temperature" },
 ] as const;
+
+/** A condition as it prints: "1,090.5 cfm" or "515 L/s", "67 °F" or "19.4 °C". */
+const axisText = (key: AxisKey, v: number, metric: boolean): string => `${axisNumber(key, v, metric)} ${axisUnit(key, metric)}`;
+type AxisKey = (typeof AXES)[number]["key"];
+const axisUnit = (key: AxisKey, metric: boolean): string => (key === "airflowCfm" ? (metric ? "L/s" : "cfm") : metric ? "°C" : "°F");
+const axisNumber = (key: AxisKey, v: number, metric: boolean): string =>
+  !metric ? n1(v) : key === "airflowCfm" ? Math.round(convert(v, "cfm", "L/s")).toLocaleString("en-US") : n1(convert(v, "degF", "degC"));
 
 const ascending = (values: Iterable<number>): number[] => [...new Set(values)].sort((a, b) => a - b);
 const pos = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
@@ -491,14 +512,78 @@ export function coolingTableEstimates(table: CoolingModeTable, metric = false): 
   return `${tableWords(c)}: ${cells(c.extrapolated.length)} of ${(c.published + c.corrected + c.extrapolated.length).toLocaleString("en-US")} ${c.extrapolated.length === 1 ? "is an estimate" : "are estimates"}, extrapolated from the published ones and not the maker's: ${c.extrapolated.slice(0, 3).map((x) => cellWords(x, metric)).join("; ")}${c.extrapolated.length > 3 ? `; and ${c.extrapolated.length - 3} more` : ""}`;
 }
 
+/**
+ * How far a stage's airflow may be past its table's, as a share of the table's
+ * nearest airflow, for the table to be held there. It is how close the airflow
+ * must be to the rated one when a unit's capacity is measured: within 3 percent,
+ * 10 CFR 431 Subpart F, Appendix A, (6)(i) (80 FR 79670, Dec. 23, 2015).
+ */
+export const TABLE_AIRFLOW_TOLERANCE = 0.03;
+const TOLERANCE_WORDS = `${TABLE_AIRFLOW_TOLERANCE * 100}%, the airflow tolerance of the federal rating test (10 CFR 431 Subpart F, Appendix A, (6)(i), 80 FR 79670)`;
+
+/** The airflow a table is held at, when the one asked for is outside it. */
+interface AirflowEdge {
+  readonly heldAtCfm: number;
+  readonly pastPct: number;
+  readonly side: "under the lowest" | "over the highest";
+  readonly close: boolean;
+}
+
+function airflowEdge(table: CoolingModeTable, airflowCfm: number): AirflowEdge | null {
+  const { lo, hi } = published(table, 0);
+  if (!isOutside(airflowCfm, lo, hi)) return null;
+  const heldAtCfm = airflowCfm < lo ? lo : hi;
+  const past = Math.abs(airflowCfm - heldAtCfm) / heldAtCfm;
+  return { heldAtCfm, pastPct: past * 100, side: airflowCfm < lo ? "under the lowest" : "over the highest", close: past <= TABLE_AIRFLOW_TOLERANCE + 1e-9 };
+}
+
+/** "1.3%", and never "0%" for an airflow that is outside. */
+const smallPct = (v: number): string => (v > 0 && v < 0.05 ? "under 0.1%" : `${v.toFixed(1)}%`);
+
+/**
+ * What a reader must know of a stage that runs just past its table's airflows:
+ * how far, that the table is held there, and how much capacity changes over
+ * that much airflow at the table's edge. Null when the airflow is inside the
+ * table, or too far out for it to be held.
+ */
+export function airflowPastTable(table: CoolingModeTable, metric = false): string | null {
+  const edge = airflowEdge(table, table.airflowCfm);
+  if (!edge?.close) return null;
+  const flow = (cfm: number): string => axisText("airflowCfm", cfm, metric);
+  const grid = gridOf(table.total);
+  const flows = grid.airflowCfm;
+  const low = edge.heldAtCfm === flows[0];
+  const next = flows[low ? 1 : flows.length - 2];
+  const told = `${tableWords(table)}: it runs at ${flow(table.airflowCfm)}, ${smallPct(edge.pastPct)} ${edge.side} airflow in its table. Its capacity is held at the table's ${flow(edge.heldAtCfm)}. That isn't published for its airflow, so it isn't verified`;
+  if (next === undefined) return `${told}. The table has one airflow, so it doesn't show how much capacity changes with airflow`;
+  // The change the table prints between its last two airflows, over the airflow that is missing.
+  const share = Math.abs(table.airflowCfm - edge.heldAtCfm) / Math.abs(next - edge.heldAtCfm);
+  const perAirflow = table.total.values.length / flows.length;
+  const [at, beside] = [low ? 0 : (flows.length - 1) * perAirflow, (low ? 1 : flows.length - 2) * perAirflow];
+  const most = (curve: LookupPerformanceCurveND): number => {
+    let found = 0;
+    for (let i = 0; i < perAirflow; i += 1) {
+      if (!canExist(cellOf(grid, i))) continue;
+      const value = (index: number): number => Math.min(known(table.total.values[index], "a total"), known(curve.values[index], "a capacity"));
+      found = Math.max(found, (Math.abs(value(at + i) - value(beside + i)) / known(table.total.values[at + i], "a total")) * share * 100);
+    }
+    return found;
+  };
+  return `${told}. At the change the table prints from there to ${flow(next)}, total would differ by up to ${smallPct(most(table.total))} and sensible by up to ${smallPct(most(table.sensible))} of total`;
+}
+
+/** What in a stage's capacity isn't the maker's and must be seen first: estimated cells, and an airflow outside the table. */
+export const coolingTableCautions = (table: CoolingModeTable, metric = false): readonly string[] =>
+  [airflowPastTable(table, metric), coolingTableEstimates(table, metric)].filter((v): v is string => v !== null);
+
 /** What a reader must know about a table that is not all the maker's, one sentence each. Empty for one that is. */
 export function coolingTableNotes(table: CoolingModeTable): readonly string[] {
-  if (!table.cells) return [];
+  const cautions = coolingTableCautions(table);
+  if (!table.cells) return cautions;
   const c = coolingTableCoverage(table);
   const at = tableWords(c);
-  const estimates = coolingTableEstimates(table);
   return [
-    ...(estimates ? [estimates] : []),
+    ...cautions,
     ...(c.correction ? [`${at}: published at ${c.correction.tableDryBulbF} °F entering dry bulb only. ${cells(c.corrected)} at other dry bulbs follow the maker's correction, sensible changing by ${STANDARD_AIR_BTUH_PER_CFM_F} (sea level) × cfm × (1 − bypass factor) × the difference${c.heldAtTotal > 0 ? `; sensible is held at total in ${c.heldAtTotal}` : ""}`] : []),
     ...(c.impossible > 0 ? [`${at}: ${cells(c.impossible)} would have a wet bulb above the dry bulb, which can't happen. They are filled only because EnergyPlus needs a full grid`] : []),
     ...c.repeatedAirflows.map(([a, b]) => `${at}: ${a} and ${b} cfm have the same capacity in every row, and other airflows differ. Check the source for a column given twice`),
@@ -522,6 +607,12 @@ function published(table: CoolingModeTable, axis: number): { readonly lo: number
   return { lo: Math.min(...values), hi: Math.max(...values) };
 }
 
+/** Outside a published range, past the last digit of a converted temperature or airflow. */
+function isOutside(v: number, lo: number, hi: number): boolean {
+  const slack = 1e-6 * Math.max(1, Math.abs(hi));
+  return !Number.isFinite(v) || v < lo - slack || v > hi + slack;
+}
+
 /** The highest cooling stage: the unit's full capacity. */
 export function topCoolingStage(tables: CoolingCapacityTables): CoolingCapacityStage {
   return known(tables.stages[tables.stages.length - 1], "a cooling stage");
@@ -530,32 +621,69 @@ export function topCoolingStage(tables: CoolingCapacityTables): CoolingCapacityS
 /** A saturated state worked out or printed to two decimals can have its wet bulb this far above its dry bulb, °F. */
 const SATURATION_ROUNDING_F = 0.05;
 
-/** Gross total and sensible capacity at one condition, interpolated between published points; refused outside them and where the air can't exist. */
-export function coolingCapacityAt(stage: CoolingModeTable, at: CoolingConditions): CoolingCapacityReading {
+/** Gross total and sensible capacity at one condition, interpolated between published points; refused outside them and where the air can't exist. `metric`: the units of a refusal's words. */
+export function coolingCapacityAt(stage: CoolingModeTable, at: CoolingConditions, metric = false): CoolingCapacityReading {
   if (at.ewbF > at.edbF + SATURATION_ROUNDING_F) {
-    return { ok: false, reason: `stage ${stage.stage}${stage.mode === "cooling" ? "" : ` ${COOLING_MODE_LABELS[stage.mode]}`}: entering wet bulb ${n1(at.ewbF)} °F is above entering dry bulb ${n1(at.edbF)} °F, which can't happen` };
+    return { ok: false, reason: `stage ${stage.stage}${stage.mode === "cooling" ? "" : ` ${COOLING_MODE_LABELS[stage.mode]}`}: entering wet bulb ${axisText("ewbF", at.ewbF, metric)} is above entering dry bulb ${axisText("edbF", at.edbF, metric)}, which can't happen` };
   }
-  return gridCapacityAt(stage, at);
+  return gridCapacityAt(stage, at, metric);
 }
 
 /** As `coolingCapacityAt`, at any point of the grid. The EnergyPlus curves need values at its filled cells too. */
-function gridCapacityAt(stage: CoolingModeTable, at: CoolingConditions): CoolingCapacityReading {
+function gridCapacityAt(stage: CoolingModeTable, at: CoolingConditions, metric = false): CoolingCapacityReading {
   const outside: string[] = [];
+  const edge = airflowEdge(stage, at.airflowCfm);
   AXES.forEach((a, k) => {
     const v = at[a.key];
     const { lo, hi } = published(stage, k);
-    // Allow the last digit of a converted temperature or airflow.
-    const slack = 1e-6 * Math.max(1, Math.abs(hi));
-    if (!Number.isFinite(v) || v < lo - slack || v > hi + slack) outside.push(`${a.label} ${n1(v)}${a.suffix} is outside the published ${lo === hi ? n1(lo) : `${n1(lo)} to ${n1(hi)}`}${a.suffix}`);
+    const how = edge && k === 0 ? `, ${smallPct(edge.pastPct)} ${edge.side}` : "";
+    if (isOutside(v, lo, hi)) outside.push(`${a.label} ${axisText(a.key, v, metric)} is outside the published ${lo === hi ? "" : `${axisNumber(a.key, lo, metric)} to `}${axisText(a.key, hi, metric)}${how}`);
   });
-  if (outside.length > 0) return { ok: false, reason: `stage ${stage.stage}${stage.mode === "cooling" ? "" : ` ${COOLING_MODE_LABELS[stage.mode]}`}: ${outside.join("; ")}` };
+  if (outside.length > 0) {
+    const reason = `stage ${stage.stage}${stage.mode === "cooling" ? "" : ` ${COOLING_MODE_LABELS[stage.mode]}`}: ${outside.join("; ")}`;
+    return edge?.close && outside.length === 1 ? { ok: false, reason, held: valueAt(stage, { ...at, airflowCfm: edge.heldAtCfm }) } : { ok: false, reason };
+  }
+  return { ok: true, ...valueAt(stage, at) };
+}
+
+/** The table at a condition inside it. */
+function valueAt(stage: CoolingModeTable, at: CoolingConditions): CoolingCapacityValue {
   const coords = AXES.map((a) => at[a.key]);
   const total = known(evaluatePerformanceCurve(stage.total, coords), "total capacity");
   const sensible = Math.min(total, known(evaluatePerformanceCurve(stage.sensible, coords), "sensible capacity"));
   const fanBtuh = stage.fan ? known(evaluatePerformanceCurve(stage.fan, at.airflowCfm), "the deducted fan power") / BTUH_TO_W : 0;
   const power = stage.power ? evaluatePerformanceCurve(stage.power, coords) : null;
   const reads = stage.cells ? [...originsAround(gridOf(stage.total), stage.cells.origins, at)].filter((o): o is Exclude<CellOrigin, "published"> => o !== "published") : [];
-  return { ok: true, grossTotalBtuh: total + fanBtuh, grossSensibleBtuh: sensible + fanBtuh, grossLatentBtuh: total - sensible, compressorKw: power, ...(reads.length > 0 ? { reads } : {}) };
+  return { grossTotalBtuh: total + fanBtuh, grossSensibleBtuh: sensible + fanBtuh, grossLatentBtuh: total - sensible, compressorKw: power, ...(reads.length > 0 ? { reads } : {}) };
+}
+
+/** A capacity at the airflow a stage runs at, held at the table's edge when that is close enough, or what to do about it. For a simulation, which reports `coolingTableCautions` beside it. */
+function atStageAirflow(got: CoolingCapacityReading): CoolingCapacityValue | string {
+  if (got.ok) return got;
+  return got.held ?? `${got.reason}. A table is held at its edge up to ${TOLERANCE_WORDS}. Correct the stage's airflow, or add the maker's rows for it`;
+}
+
+/** A table at the airflow its stage runs at, gross, over its own entering wet bulb, entering dry bulb and outdoor temperatures (outdoor fastest). */
+export interface StageCapacityGrid {
+  readonly ewbF: readonly number[];
+  readonly edbF: readonly number[];
+  readonly odbF: readonly number[];
+  readonly totalBtuh: readonly number[];
+  /** Can be more than total, as the table holds it. Hold it at total after interpolating, as `coolingCapacityAt` does. */
+  readonly sensibleBtuh: readonly number[];
+}
+
+/** The whole table at the stage's own airflow, or why it doesn't cover that airflow. For a program that interpolates it itself. */
+export function stageCapacityGrid(stage: CoolingModeTable): StageCapacityGrid | string {
+  const { ewbF, edbF, odbF } = gridOf(stage.total);
+  const [first, second, third] = [ewbF[0], edbF[0], odbF[0]];
+  const covered = atStageAirflow(gridCapacityAt(stage, { airflowCfm: stage.airflowCfm, ewbF: known(first, "a wet bulb"), edbF: known(second, "a dry bulb"), odbF: known(third, "an outdoor temperature") }));
+  if (typeof covered === "string") return covered;
+  const airflowCfm = airflowEdge(stage, stage.airflowCfm)?.heldAtCfm ?? stage.airflowCfm;
+  const fanBtuh = stage.fan ? known(evaluatePerformanceCurve(stage.fan, airflowCfm), "the deducted fan power") / BTUH_TO_W : 0;
+  const read = (curve: LookupPerformanceCurveND): readonly number[] =>
+    ewbF.flatMap((w) => edbF.flatMap((d) => odbF.map((o) => known(evaluatePerformanceCurve(curve, [airflowCfm, w, d, o]), "a capacity") + fanBtuh)));
+  return { ewbF, edbF, odbF, totalBtuh: read(stage.total), sensibleBtuh: read(stage.sensible) };
 }
 
 /**
@@ -623,12 +751,12 @@ export function fitCoolingStage(stage: CoolingModeTable): CoilFitStage | string 
   const odbF = nearest(3, DX_RATING_POINT.odbF);
   const cfm = stage.airflowCfm;
   const at = (c: Partial<CoolingConditions>): CoolingCapacityReading => gridCapacityAt(stage, { airflowCfm: cfm, edbF, ewbF, odbF, ...c });
-  const ref = at({});
-  if (!ref.ok) return `the table does not cover the airflow the stage runs at: ${ref.reason}`;
+  const ref = atStageAirflow(at({}));
+  if (typeof ref === "string") return `the table does not cover the airflow the stage runs at: ${ref}`;
   const [flows, wbs, dbs, ods] = stage.total.axes.map((a) => a.values) as [number[], number[], number[], number[]];
-  const got = (c: Partial<CoolingConditions>): Extract<CoolingCapacityReading, { ok: true }> => {
-    const r = at(c);
-    if (!r.ok) throw new Error(r.reason);
+  const got = (c: Partial<CoolingConditions>): CoolingCapacityValue => {
+    const r = atStageAirflow(at(c));
+    if (typeof r === "string") throw new Error(r);
     return r;
   };
   const refShr = ref.grossSensibleBtuh / ref.grossTotalBtuh;

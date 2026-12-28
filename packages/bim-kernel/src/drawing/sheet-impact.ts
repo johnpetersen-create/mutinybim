@@ -24,7 +24,7 @@ import { unitSystemOf, type UnitSystem } from "../display-units";
 import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
-import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
+import { pieceCharX, pieceCharacters, wordsOfPiece, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
 import { textBlockFor, type TextBlock } from "../annotation/text-note";
 import { evaluateChart } from "../charts/evaluate";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
@@ -43,6 +43,7 @@ import { renderKeynotesBlockPrimitives } from "./keynote-block";
 import { renderLegendBlockPrimitives } from "./legend-block";
 import type { Primitive } from "./sheet";
 import { buildSheetSceneFor, buildViewScene, frameForViewport, modelToPaper, sheetViewports, visiblePlanParts, type ViewFrame } from "./views";
+import { storedField, storedFields } from "../stored-record";
 
 export interface SheetPaperRect {
   readonly min: Vec2;
@@ -187,21 +188,19 @@ function buildDiffPrimitiveLayers(
   const afterPrims: Primitive[] = [];
   const overlayPrims: Primitive[] = [];
 
-  const removedTexts: Array<{ idx: number; prim: TextPrimitive }> = [];
-  const addedTexts: Array<{ idx: number; prim: TextPrimitive }> = [];
+  const removedTexts: TextPrimitive[] = [];
+  const addedTexts: TextPrimitive[] = [];
 
-  for (let i = 0; i < removed.length; i++) {
-    const p = removed[i]!;
-    if (p.kind === "text") removedTexts.push({ idx: i, prim: p });
+  for (const p of removed) {
+    if (p.kind === "text") removedTexts.push(p);
     else {
       const red = asDiffAccentPrimitive(p, DIFF_BEFORE_COLOR);
       beforePrims.push(red);
       overlayPrims.push(red);
     }
   }
-  for (let i = 0; i < added.length; i++) {
-    const p = added[i]!;
-    if (p.kind === "text") addedTexts.push({ idx: i, prim: p });
+  for (const p of added) {
+    if (p.kind === "text") addedTexts.push(p);
     else {
       const green = asDiffAccentPrimitive(p, DIFF_AFTER_COLOR);
       afterPrims.push(green);
@@ -210,29 +209,30 @@ function buildDiffPrimitiveLayers(
   }
 
   const matchedAdded = new Set<number>();
-  for (const r of removedTexts) {
-    const b = r.prim;
+  for (const b of removedTexts) {
     const tol = Math.max(2.5, b.size * 1.2);
     let bestIdx = -1;
+    let best: TextPrimitive | undefined;
     let bestDist = Infinity;
     for (let j = 0; j < addedTexts.length; j++) {
-      if (matchedAdded.has(j)) continue;
-      const a = addedTexts[j]!.prim;
+      const a = addedTexts[j];
+      if (!a || matchedAdded.has(j)) continue;
       if (a.text === b.text) continue;
       if (Math.abs((a.rotate ?? 0) - (b.rotate ?? 0)) > 1) continue;
       const d = Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y);
       if (d <= tol && d < bestDist) {
         bestDist = d;
         bestIdx = j;
+        best = a;
       }
     }
 
     const redB: TextPrimitive = { ...b, tone: "ink", color: DIFF_BEFORE_COLOR, bold: true };
     beforePrims.push(redB, textStrikeLine(redB, DIFF_BEFORE_COLOR));
 
-    if (bestIdx >= 0) {
+    if (best) {
       matchedAdded.add(bestIdx);
-      const a = addedTexts[bestIdx]!.prim;
+      const a = best;
       const greenA: TextPrimitive = { ...a, tone: "ink", color: DIFF_AFTER_COLOR, bold: true };
       afterPrims.push(greenA);
 
@@ -263,9 +263,8 @@ function buildDiffPrimitiveLayers(
     }
   }
 
-  for (let j = 0; j < addedTexts.length; j++) {
+  for (const [j, a] of addedTexts.entries()) {
     if (matchedAdded.has(j)) continue;
-    const a = addedTexts[j]!.prim;
     const greenA: TextPrimitive = { ...a, tone: "ink", color: DIFF_AFTER_COLOR, bold: true };
     afterPrims.push(greenA);
     overlayPrims.push(greenA);
@@ -337,27 +336,60 @@ function partitionPrimitives(
 
 interface WordToken {
   readonly text: string;
+  readonly printed: readonly string[];
   readonly piece: GlyphPiece;
   readonly x: number;
   readonly width: number;
+}
+
+/** A piece with the next word on its end. */
+function joined({ printed, ...piece }: GlyphPiece, tok: WordToken): GlyphPiece {
+  return { ...piece, ...wordsOfPiece(piece.text + tok.text, [...(printed ?? pieceCharacters(piece)), ...tok.printed]), width: piece.width + tok.width };
 }
 
 function tokenizeLineToWords(line: LaidOutLine): readonly WordToken[] {
   const tokens: WordToken[] = [];
   for (const piece of line.pieces) {
     const xs = pieceCharX(piece);
+    const printed = pieceCharacters(piece);
     const totalEnd = piece.x + piece.width;
-    const re = /\S+|\s+/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(piece.text)) !== null) {
-      const start = m.index;
-      const end = start + m[0].length;
+    // Regex indices count UTF-16 units. Both positions and printed glyphs use source code points.
+    let start = 0;
+    for (const [text] of piece.text.matchAll(/\S+|\s+/gu)) {
+      const end = start + [...text].length;
       const x0 = xs[start] ?? piece.x;
-      const x1 = end < xs.length ? xs[end]! : totalEnd;
-      tokens.push({ text: m[0], piece, x: x0, width: Math.max(0, x1 - x0) });
+      const x1 = xs[end] ?? totalEnd;
+      tokens.push({ text, printed: printed.slice(start, end), piece, x: x0, width: Math.max(0, x1 - x0) });
+      start = end;
     }
   }
   return tokens;
+}
+
+/** The index pairs of one longest common subsequence, in order. On a tie it passes over an item of `a` first. */
+function lcsPairs(a: readonly string[], b: readonly string[]): Array<readonly [number, number]> {
+  // lengths[i * width + j]: how much a[i..] and b[j..] have in common. The last row and column stay 0.
+  const width = b.length + 1;
+  const lengths = new Int32Array((a.length + 1) * width);
+  const common = (i: number, j: number): number => {
+    const length = lengths[i * width + j];
+    if (length === undefined) throw new RangeError(`No common length for items ${i} and ${j}.`);
+    return length;
+  };
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lengths[i * width + j] = a[i] === b[j] ? common(i + 1, j + 1) + 1 : Math.max(common(i + 1, j), common(i, j + 1));
+    }
+  }
+  const pairs: Array<readonly [number, number]> = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) pairs.push([i++, j++]);
+    else if (common(i + 1, j) >= common(i, j + 1)) i++;
+    else j++;
+  }
+  return pairs;
 }
 
 /** LCS matching indices for token or line arrays (small N <= ~200, exact & deterministic). */
@@ -372,29 +404,8 @@ function lcsMatchedIndices(a: readonly string[], b: readonly string[]): { readon
       inB: new Set(b.map((v, i) => (aSet.has(v) ? i : -1)).filter((i) => i >= 0)),
     };
   }
-  const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
-    }
-  }
-  const inA = new Set<number>();
-  const inB = new Set<number>();
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      inA.add(i);
-      inB.add(j);
-      i++;
-      j++;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
-      i++;
-    } else {
-      j++;
-    }
-  }
-  return { inA, inB };
+  const pairs = lcsPairs(a, b);
+  return { inA: new Set(pairs.map(([i]) => i)), inB: new Set(pairs.map(([, j]) => j)) };
 }
 
 function colorLineTokens(
@@ -408,8 +419,7 @@ function colorLineTokens(
   const strikes: UnderlineBar[] = [];
   let changedTokens = 0;
 
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i]!;
+  for (const [i, tok] of tokens.entries()) {
     const isWhitespace = /^\s+$/.test(tok.text);
     const isUnchanged = matched.has(i) || isWhitespace;
     const color = isUnchanged ? HALFTONE_INK : diffColor;
@@ -427,10 +437,10 @@ function colorLineTokens(
     }
     const prev = pieces[pieces.length - 1];
     if (prev && prev.color === color && prev.face === tok.piece.face && prev.em === tok.piece.em && Math.abs(prev.x + prev.width - tok.x) < 0.05) {
-      pieces[pieces.length - 1] = { ...prev, text: prev.text + tok.text, width: prev.width + tok.width };
+      pieces[pieces.length - 1] = joined(prev, tok);
     } else {
       pieces.push({
-        text: tok.text,
+        ...wordsOfPiece(tok.text, tok.printed),
         x: tok.x,
         width: tok.width,
         baseline: tok.piece.baseline,
@@ -471,28 +481,7 @@ function buildInlineRedlineLine(
   // Compute ordered LCS anchor pairs (bi, ai)
   const n = bToks.length;
   const m = aToks.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    const row = dp[i]!;
-    const nextRow = dp[i + 1]!;
-    for (let j = m - 1; j >= 0; j--) {
-      row[j] = bToks[i]!.text === aToks[j]!.text ? 1 + nextRow[j + 1]! : Math.max(nextRow[j]!, row[j + 1]!);
-    }
-  }
-  const anchors: Array<readonly [number, number]> = [];
-  let bi = 0;
-  let ai = 0;
-  while (bi < n && ai < m) {
-    if (bToks[bi]!.text === aToks[ai]!.text) {
-      anchors.push([bi, ai]);
-      bi++;
-      ai++;
-    } else if (dp[bi + 1]![ai]! >= dp[bi]![ai + 1]!) {
-      bi++;
-    } else {
-      ai++;
-    }
-  }
+  const anchors = lcsPairs(bToks.map((t) => t.text), aToks.map((t) => t.text));
   anchors.push([n, m]);
 
   const pieces: GlyphPiece[] = [];
@@ -513,10 +502,10 @@ function buildInlineRedlineLine(
     }
     const prev = pieces[pieces.length - 1];
     if (prev && prev.color === effColor && prev.face === tok.piece.face && prev.em === tok.piece.em && Math.abs(prev.x + prev.width - cursorX) < 0.05) {
-      pieces[pieces.length - 1] = { ...prev, text: prev.text + tok.text, width: prev.width + tok.width };
+      pieces[pieces.length - 1] = joined(prev, tok);
     } else {
       pieces.push({
-        text: tok.text,
+        ...wordsOfPiece(tok.text, tok.printed),
         x: cursorX,
         width: tok.width,
         baseline: aLine.baseline,
@@ -535,17 +524,17 @@ function buildInlineRedlineLine(
     const delToks = bToks.slice(curB, endB);
     const addToks = aToks.slice(curA, endA);
     const hasRealDel = delToks.some((t) => !/^\s+$/.test(t.text));
-    const hasRealAdd = addToks.some((t) => !/^\s+$/.test(t.text));
+    const firstRealAdd = addToks.find((t) => !/^\s+$/.test(t.text));
 
     for (const dt of delToks) pushTok(dt, DIFF_BEFORE_COLOR, true);
-    if (hasRealDel && hasRealAdd) {
-      const sample = addToks.find((t) => !/^\s+$/.test(t.text)) ?? delToks[0]!;
-      cursorX += Math.max(0.6, sample.piece.em * 0.28);
+    if (hasRealDel && firstRealAdd) {
+      cursorX += Math.max(0.6, firstRealAdd.piece.em * 0.28);
     }
     for (const at of addToks) pushTok(at, DIFF_AFTER_COLOR, false);
 
-    if (endB < n && endA < m) {
-      pushTok(aToks[endA]!, HALFTONE_INK, false);
+    const unchanged = aToks[endA];
+    if (endB < n && unchanged) {
+      pushTok(unchanged, HALFTONE_INK, false);
       curB = endB + 1;
       curA = endA + 1;
     } else {
@@ -629,18 +618,17 @@ function diffTextBlocks(
     const lineMatch = lcsMatchedIndices(bTexts, aTexts);
 
     // Pair unmatched lines that share a paragraph/position for word-level in-sentence diffing!
-    const unmatchedB = b.layout.lines.map((_, i) => i).filter((i) => !lineMatch.inA.has(i));
-    const unmatchedA = a.layout.lines.map((_, i) => i).filter((i) => !lineMatch.inB.has(i));
-    const pairedBToA = new Map<number, number>();
-    const pairedAToB = new Map<number, number>();
+    const unmatchedB = b.layout.lines.map((line, i) => ({ line, i })).filter(({ i }) => !lineMatch.inA.has(i));
+    const unmatchedA = a.layout.lines.map((line, i) => ({ line, i })).filter(({ i }) => !lineMatch.inB.has(i));
+    const pairedBToA = new Map<number, LaidOutLine>();
+    const pairedAToB = new Map<number, LaidOutLine>();
     const usedA = new Set<number>();
-    for (const bi of unmatchedB) {
-      const bLine = b.layout.lines[bi]!;
-      const cand = unmatchedA.find((ai) => !usedA.has(ai) && a.layout.lines[ai]!.paragraph === bLine.paragraph);
-      if (cand !== undefined) {
-        pairedBToA.set(bi, cand);
-        pairedAToB.set(cand, bi);
-        usedA.add(cand);
+    for (const { line: bLine, i: bi } of unmatchedB) {
+      const cand = unmatchedA.find(({ line, i }) => !usedA.has(i) && line.paragraph === bLine.paragraph);
+      if (cand) {
+        pairedBToA.set(bi, cand.line);
+        pairedAToB.set(cand.i, bLine);
+        usedA.add(cand.i);
       }
     }
 
@@ -650,16 +638,15 @@ function diffTextBlocks(
     const overlayOutLines: LaidOutLine[] = [];
     const deletedOnlyLines: LaidOutLine[] = [];
 
-    for (let bi = 0; bi < b.layout.lines.length; bi++) {
-      const bLine = b.layout.lines[bi]!;
+    for (const [bi, bLine] of b.layout.lines.entries()) {
       if (lineMatch.inA.has(bi)) {
         bOutLines.push(colorWholeLine(bLine, HALFTONE_INK));
       } else {
         blockChanged = true;
-        const pairedAi = pairedBToA.get(bi);
-        if (pairedAi !== undefined) {
+        const aLine = pairedBToA.get(bi);
+        if (aLine) {
           const bToks = tokenizeLineToWords(bLine);
-          const aToks = tokenizeLineToWords(a.layout.lines[pairedAi]!);
+          const aToks = tokenizeLineToWords(aLine);
           const tokMatch = lcsMatchedIndices(bToks.map((t) => t.text), aToks.map((t) => t.text));
           const res = colorLineTokens(bLine, bToks, tokMatch.inA, DIFF_BEFORE_COLOR, true);
           changedCount += Math.max(1, res.changedTokens);
@@ -673,17 +660,15 @@ function diffTextBlocks(
       }
     }
 
-    for (let ai = 0; ai < a.layout.lines.length; ai++) {
-      const aLine = a.layout.lines[ai]!;
+    for (const [ai, aLine] of a.layout.lines.entries()) {
       if (lineMatch.inB.has(ai)) {
         const half = colorWholeLine(aLine, HALFTONE_INK);
         aOutLines.push(half);
         overlayOutLines.push(half);
       } else {
         blockChanged = true;
-        const pairedBi = pairedAToB.get(ai);
-        if (pairedBi !== undefined) {
-          const bLine = b.layout.lines[pairedBi]!;
+        const bLine = pairedAToB.get(ai);
+        if (bLine) {
           const bToks = tokenizeLineToWords(bLine);
           const aToks = tokenizeLineToWords(aLine);
           const tokMatch = lcsMatchedIndices(bToks.map((t) => t.text), aToks.map((t) => t.text));
@@ -857,7 +842,7 @@ function primitiveKey(p: Primitive): string {
     case "text":
       return `T:${p.at.x.toFixed(2)},${p.at.y.toFixed(2)},${p.size.toFixed(2)},${p.text}`;
     case "fill":
-      return `F:${p.points.length}:${p.grey.toFixed(2)}:${p.points[0]?.x.toFixed(1) ?? 0},${p.points[0]?.y.toFixed(1) ?? 0}`;
+      return `F:${p.points.length}:${p.grey.toFixed(2)}:${p.color ?? ""}:${(p.opacity ?? 1).toFixed(3)}:${p.points[0]?.x.toFixed(1) ?? 0},${p.points[0]?.y.toFixed(1) ?? 0}`;
     case "stroke":
       return `S:${p.points.length}:${p.widthMm.toFixed(2)}:${p.points[0]?.x.toFixed(1) ?? 0},${p.points[0]?.y.toFixed(1) ?? 0}`;
     default:
@@ -923,9 +908,8 @@ export function diffSheetScenes(beforeModel: ModelState, afterModel: ModelState,
 function elementDiscipline(el: BimElement): string | null {
   const part = (el as { partition?: { discipline?: string } }).partition ?? DEFAULT_PARTITION;
   if (typeof part.discipline === "string" && part.discipline.trim()) return part.discipline.trim();
-  const rec = el as unknown as Record<string, unknown>;
-  if (typeof rec.discipline === "string" && rec.discipline.trim()) return rec.discipline.trim();
-  return null;
+  const own = storedField(el, "discipline");
+  return typeof own === "string" && own.trim() ? own.trim() : null;
 }
 
 function elementLevelName(model: ModelState, el: BimElement): string | null {
@@ -980,7 +964,7 @@ function expandLinkedIds(
   for (const id of directChangedIds) {
     for (const el of [beforeModel.elements[id], afterModel.elements[id]]) {
       if (!isLive(el)) continue;
-      const rec = el as unknown as Record<string, unknown>;
+      const rec = storedFields(el);
       if (el.kind === "part_type" && typeof rec.typeId === "string") {
         changedPartTypeIds.add(rec.typeId);
       }
@@ -992,7 +976,7 @@ function expandLinkedIds(
     for (const model of [beforeModel, afterModel]) {
       for (const el of elementsOfKind(model.elements, "part")) {
         if (!isLive(el)) continue;
-        const typeId = (el as unknown as { typeId?: string }).typeId;
+        const typeId = el.typeId;
         if (typeId && changedPartTypeIds.has(typeId) && !expanded.has(el.id)) {
           expanded.add(el.id);
           linkSourceById.set(el.id, typeId);
@@ -1130,7 +1114,7 @@ function dynamicBlockDiff(
   afterModel: ModelState,
   item: DrawingItem,
 ): { readonly changed: boolean; readonly box: SheetPaperRect | null } {
-  const block = (item as unknown as { block?: { kind?: string; table?: unknown } }).block;
+  const block = (item as { block?: { kind?: string; table?: unknown } }).block;
   if (!block || (block.kind !== "legend" && block.kind !== "keynotes")) return { changed: false, box: null };
   try {
     const render = (model: ModelState): readonly Primitive[] =>
@@ -1161,7 +1145,7 @@ export interface FindImpactedSheetsOptions {
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
 function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number | null } {
-  const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
+  const legacy = sheet as { name?: string; discipline?: string; sortOrder?: number };
   const discipline =
     (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
     (typeof legacy.discipline === "string" && legacy.discipline.trim()) ||
@@ -1200,7 +1184,7 @@ export function findImpactedSheets(
   for (const id of expandedIds) {
     if (!statusById.has(id)) {
       const el = afterModel.elements[id] ?? beforeModel.elements[id];
-      const rec = el as unknown as { mark?: string; name?: string; number?: string } | undefined;
+      const rec = el as { mark?: string; name?: string; number?: string } | undefined;
       const label = rec?.mark || rec?.number || rec?.name || id;
       statusById.set(id, { status: "modified", label });
     }
@@ -1279,7 +1263,8 @@ export function findImpactedSheets(
               const paddedMin = { x: box.min.x - 3, y: box.min.y - 3 };
               const paddedMax = { x: box.max.x + 3, y: box.max.y + 3 };
               const existingIdx = highlights.findIndex((h) => h.elementId === item.id && !h.viewportId);
-              if (existingIdx < 0) {
+              const prev = highlights[existingIdx];
+              if (!prev) {
                 highlights.push({
                   elementId: item.id,
                   status: info.status,
@@ -1289,7 +1274,6 @@ export function findImpactedSheets(
                 });
               } else {
                 // Union before + after bounds so notes/items that grow vertically never get clipped by the highlight box.
-                const prev = highlights[existingIdx]!;
                 highlights[existingIdx] = {
                   ...prev,
                   min: { x: Math.min(prev.min.x, paddedMin.x), y: Math.min(prev.min.y, paddedMin.y) },
@@ -1303,7 +1287,7 @@ export function findImpactedSheets(
           const bd = dynamicBlockDiff(beforeModel, afterModel, item);
           if (bd.changed) {
             recordHit(item.id);
-            const blockKind = (item as unknown as { block?: { kind?: string } }).block?.kind ?? "block";
+            const blockKind = (item as { block?: { kind?: string } }).block?.kind ?? "block";
             addReason(`Dynamic ${blockKind} block updated`);
             if (bd.box) {
               highlights.push({

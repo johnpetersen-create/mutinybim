@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { HOST_VOID_POINT, type BimElement } from "@permitzip/bim-kernel";
+import { HOST_VOID_POINT, reviewedLayout, type BimElement } from "@permitzip/bim-kernel";
 import { bindModelPacks, contribute, definePack, PACK_CONTRACT_VERSION, PackSet, unbindModelPacks } from "@permitzip/bim-kernel/packs";
 import { branches, checks, defineScript, RUNNER_CONTRACT, runScript, type ScriptRunRequest } from "@permitzip/bim-script";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -176,6 +176,27 @@ it("checks the off-area slab in a read-only host report and warns only for the f
     const whole = await env.call("bim_run_script", { level: undefined, clashes });
     expect(whole.clashes).toMatchObject(expected);
     expect(whole.clashes).not.toHaveProperty("warning");
+  } finally { await env.close(); }
+});
+
+it("compares both reviewed floors only when the preview host loaded the whole model", async () => {
+  const fixture = twoLevels("scoped-layout-review");
+  for (const levelId of ["L1", "L2"]) {
+    const spaceId = "room-" + levelId;
+    fixture.ok({ type: "create_space", spaces: [{ spaceId, levelId, number: levelId, name: "Office", outline: OUTLINE }] });
+    fixture.ok({ type: "record_determination", determinationId: "review-" + levelId, confidence: "medium",
+      ...reviewedLayout({ spaceId, source: "Client plan", decidedBy: "Coordinator", label: "Office outlets", typeIds: ["duplex"], count: 1 }),
+    });
+  }
+  const env = await open("level", false, fixture);
+  try {
+    for (const scope of [{}, { zone: "Z1" }]) {
+      const result = await env.call("bim_run_script", scope);
+      expect(result).toMatchObject({ status: "previewed", client_review: { coverage: "partial" } });
+      expect(result.client_review).not.toHaveProperty("warnings");
+    }
+    const full = await env.call("bim_run_script", { level: undefined });
+    expect(full).toMatchObject({ status: "previewed", client_review: { coverage: "recorded_scopes_only", total: 2 } });
   } finally { await env.close(); }
 });
 

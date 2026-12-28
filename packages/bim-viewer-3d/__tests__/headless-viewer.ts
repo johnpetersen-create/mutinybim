@@ -22,6 +22,10 @@ export function headlessThree(actual: typeof THREE): typeof THREE {
     setPixelRatio() {}
     setSize() {}
     setAnimationLoop() {}
+    getRenderTarget() { return null; }
+    setRenderTarget() {}
+    compileAsync() { return Promise.resolve(); }
+    compile() {}
     render() {}
     dispose() {}
     forceContextLoss() {}
@@ -32,7 +36,7 @@ export function headlessThree(actual: typeof THREE): typeof THREE {
 export function headlessFragments(): object {
   class FragmentsModels {
     readonly settings = {};
-    readonly models = { list: new Map(), materials: { list: { onItemSet: { add() {} } } } };
+    readonly models = { list: new Map(), materials: { list: { onItemSet: { add() {} }, values: () => [] } } };
     update() { return Promise.resolve(); }
     dispose() { return Promise.resolve(); }
   }

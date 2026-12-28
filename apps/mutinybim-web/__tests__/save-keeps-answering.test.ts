@@ -6,7 +6,8 @@
  * saw the answer (it timed out while the server was busy) sends the same apply
  * again, from the same connection or a new one, and reads the saved result:
  * the script, the save and the check do not run twice. After a restart the
- * retry still says what was saved, and nothing lands twice.
+ * retry still says what was saved, without running any of it again, and nothing
+ * lands twice.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -209,6 +210,9 @@ test("an apply sent again reads the saved result, and a restart never lands it t
   const late = await call(restarted, "bim_apply_output", args);
   expect(late).toMatchObject({ status: "saved", already_saved: true, revision: saved.revision, changedIds: ["level-once"], landed_on: saved.landed_on });
   expect(late).not.toHaveProperty("nothing_changed");
+  // The save is read from the model's history, so a retry costs a busy server neither the script nor its checks.
+  expect(run).not.toHaveBeenCalled();
+  expect(build).not.toHaveBeenCalled();
   expect((await app.models.head(modelId)).revision).toBe(saved.revision);
   await restarted.close();
 }, 180_000);

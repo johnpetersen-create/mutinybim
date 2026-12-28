@@ -55,4 +55,12 @@ describe("uncoded objects beside coded ones", () => {
   it("never reads complete when it priced nothing, even over spaces alone", () => {
     expect(price([space], [byCode(A, "TEST-0100")]).coverage.status).toBe("unpriced");
   });
+
+  it("prices no uncoded object from a native rate while a code rate has lost its system", () => {
+    const damaged: CostRate = { ...byCode(A, "TEST-0100"), classification: JSON.parse('{"code":"TEST-0100"}') };
+    const native: CostRate = { classId: "arch.wall", measure: "qto.length", per: "m", unitRate: usd(100), provenance };
+    const p = price([wall("w1", 0, [[A, "TEST-0100"]])], [damaged, native]);
+    expect(p.total).toEqual(usd(0));
+    expect(p.lines).toEqual([]);
+  });
 });

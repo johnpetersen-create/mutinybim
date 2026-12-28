@@ -130,11 +130,13 @@ function linesOf(sel: Selected): ComponentLine[] {
     ["finish_set", sel.finish?.code],
   ];
   const raw = owners.flatMap(([owner, code]) => (code === undefined ? [] : COMPONENT_MAPPINGS.filter((m) => m.owner === owner && m.ownerCode === code)));
-  const count = new Map<string, number>();
-  for (const m of raw) count.set(m.component, (count.get(m.component) ?? 0) + 1);
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const m of raw) (seen.has(m.component) ? repeated : seen).add(m.component);
   return raw.map((m) => {
-    const component = PARTS.get(m.component)!;
-    const overlap = count.get(m.component)! > 1;
+    const component = PARTS.get(m.component);
+    if (!component) throw new Error(`The door library has no component ${m.component}, which ${m.ownerCode} uses.`);
+    const overlap = repeated.has(m.component);
     return {
       component,
       owner: m.owner,
@@ -180,7 +182,7 @@ function factsOf(input: OpeningInput): Facts {
     // say. Only that lifecycle word: LEGACY and PROJECT SPECIFIC don't hold.
     [sel.weathering?.code, `${isSuspended(sel.weathering?.lifecycle) ? "SUSPENDED | " : ""}${sel.weathering?.assignment ?? ""} | ${sel.weathering?.procurement ?? ""}`],
   ];
-  const held = statusOf.filter(([code, status]) => code !== undefined && isHeld(status)).map(([code]) => code!);
+  const held = statusOf.flatMap(([code, status]) => (code !== undefined && isHeld(status) ? [code] : []));
   // A blocked component line counts too, unless its owner is already held.
   for (const l of lines) if (l.bucket === "blocked" && !held.includes(l.ownerCode) && !held.includes(l.component.code)) held.push(l.component.code);
   const models = namedModels(sel, lines);
@@ -245,7 +247,7 @@ export const GATES = {
     source: "B41-013",
     level: "hold",
     title: "Library hardware set with no component lines",
-    find: (f) => (f.sel.set && !COMPONENT_MAPPINGS.some((m) => m.owner === "hardware_set" && m.ownerCode === f.sel.set!.code) ? `library set ${f.sel.set.code} has no component lines; a blank list isn't an empty set` : null),
+    find: ({ sel: { set } }) => (set && !COMPONENT_MAPPINGS.some((m) => m.owner === "hardware_set" && m.ownerCode === set.code) ? `library set ${set.code} has no component lines; a blank list isn't an empty set` : null),
   },
   quantity_unknown: {
     source: "B41-014",
@@ -351,9 +353,9 @@ export const GATES = {
     source: "B41-029",
     level: "review",
     title: "Hardware set differs from the security type's default",
-    find: (f) => {
-      const def = f.sel.security?.defaultSet ?? "";
-      return f.sel.set && SETS.has(def) && def !== f.sel.set.code ? `library set ${f.sel.set.code} differs from security type ${f.sel.security!.code}'s default ${def}; coordinate the override, no equivalence is assumed` : null;
+    find: ({ sel: { set, security } }) => {
+      const def = security?.defaultSet ?? "";
+      return set && security && SETS.has(def) && def !== set.code ? `library set ${set.code} differs from security type ${security.code}'s default ${def}; coordinate the override, no equivalence is assumed` : null;
     },
   },
   electrified_review: {

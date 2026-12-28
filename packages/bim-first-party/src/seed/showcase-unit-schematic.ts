@@ -28,6 +28,7 @@ export function unitSchematicBasis(): Readonly<Record<string, number | string>> 
     room_db_f: f(load.roomDryBulbC),
     room_rh_pct: load.roomRelativeHumidity * 100,
     ...(load.maxRoomRelativeHumidity !== undefined ? { max_room_rh_pct: load.maxRoomRelativeHumidity * 100 } : {}),
+    ...(load.maxRoomRelativeHumiditySource !== undefined ? { max_room_rh_source: load.maxRoomRelativeHumiditySource } : {}),
     outdoor_air_cfm: load.outdoorAirCfm,
     room_sensible_btuh: load.roomSensibleBtuh,
     room_latent_btuh: load.roomLatentBtuh,

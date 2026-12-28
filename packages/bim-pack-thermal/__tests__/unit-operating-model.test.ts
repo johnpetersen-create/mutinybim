@@ -48,6 +48,7 @@ const setting = (id: UnitControlId, value: SequenceControlSetting["value"], prob
 const F = (n: number) => measure("temperature", n, "degF");
 const dF = (n: number) => measure("temperature_delta", n, "delta_degF");
 const s = (n: number) => measure("time", n, "s");
+const BTU_LB = (n: number) => measure("specific_enthalpy", n, "Btu/lb");
 const rh = (n: number) => measure("ratio", n, "%");
 /** Every setting the unit needs beyond its own data. */
 const FULL_SEQUENCE: readonly SequenceControlSetting[] = [
@@ -162,6 +163,27 @@ describe("a unit's operating model", () => {
     expect(read(m, "economizer.high_limit")).toEqual(["70 °F", "unit"]);
   });
 
+  const caution = (m: UnitOperatingModel) => (m.cautions ?? []).map((c) => [c.id, c.message]);
+
+  it("says a unit that dries its room with a dry bulb limit alone can bring in damp air, until an enthalpy limit is stated", () => {
+    expect(caution(operating(modelWith(), FULL_SEQUENCE))).toEqual([["economizer.high_limit_enthalpy", expect.stringMatching(/^Free cooling closes on outdoor dry bulb alone \(66 °F\).*can be wetter than the room.*economizer\.high_limit_enthalpy.*economizer_high_limit_btu_lb/)]]);
+    const both = operating(modelWith(), [...FULL_SEQUENCE, setting("economizer.high_limit_enthalpy", BTU_LB(28))]);
+    expect(caution(both)).toEqual([]);
+    expect(read(both, "economizer.high_limit_enthalpy")).toEqual(["28 Btu/lb", "sequence"]);
+    expect(caution(operating(modelWith({ economizer_high_limit_btu_lb: 28 }), FULL_SEQUENCE))).toEqual([]);
+    // Listed with no value: still cautioned, and a gap.
+    const blank = operating(modelWith(), [...FULL_SEQUENCE, setting("economizer.high_limit_enthalpy", null)]);
+    expect(caution(blank)).toHaveLength(1);
+    expect(gapIds(blank)).toContain("missing economizer.high_limit_enthalpy");
+    // One limit is enough, wherever it is stated.
+    const alone = operating(modelWith(), [setting("economizer.high_limit_enthalpy", BTU_LB(28))]);
+    expect(gapIds(alone).filter((g) => g.includes("high_limit"))).toEqual([]);
+    expect(caution(alone)).toEqual([]);
+    // Nothing to say of a unit that holds no humidity, or has no limit at all: that is a gap.
+    expect(caution(operating(modelWith(), [setting("economizer.high_limit", F(66))]))).toEqual([]);
+    expect(caution(operating(modelWith({ dehumidification_setpoint_rh_pct: 55 }), []))).toEqual([]);
+  });
+
   it("a sequence reader written before settings were added still works", () => {
     const m = operating(modelWith({ dehumidification_setpoint_rh_pct: 55 }), null);
     expect(read(m, "space.humidity_setpoint")).toEqual(["55% RH", "unit"]);
@@ -220,6 +242,15 @@ describe("the energy export reads the operating model", () => {
     expect(only("Controller:OutdoorAir")!.economizer_maximum_limit_dry_bulb_temperature).toBeCloseTo(18.889, 3);
     expect(out.warnings.join(" ")).not.toContain("no economizer high limit is stated");
     expect(compile({}, []).only("Controller:OutdoorAir")!.economizer_maximum_limit_dry_bulb_temperature).toBeUndefined();
+  });
+
+  it("closes the economizer at the enthalpy the sequence states too, and warns while there is none", () => {
+    const damp = /^RTU-1: Free cooling closes on outdoor dry bulb alone/;
+    expect(compile({}, FULL_SEQUENCE).out.warnings.filter((w) => damp.test(w))).toHaveLength(1);
+    const { out, only } = compile({}, [...FULL_SEQUENCE, setting("economizer.high_limit_enthalpy", BTU_LB(28))]);
+    // 28 Btu/lb counts from 0 °F. EnergyPlus counts from 0 °C: (28 - 7.687) x 2.326 = 47.25 kJ/kg.
+    expect(only("Controller:OutdoorAir")).toMatchObject({ economizer_maximum_limit_dry_bulb_temperature: expect.closeTo(18.889, 3), economizer_maximum_limit_enthalpy: expect.closeTo(47_264, -2) });
+    expect(out.warnings.filter((w) => damp.test(w))).toEqual([]);
   });
 
   it("runs the unit's own values where the two disagree, and warns", () => {

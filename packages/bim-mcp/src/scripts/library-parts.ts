@@ -1,4 +1,4 @@
-import { definitionTypes, partTypeDefinitionSchema, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { definitionTypes, readablePartTypeDefinitionSchema, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { globMatch } from "@permitzip/bim-script";
 import type { StoredPartTypeItem } from "../host";
 
@@ -14,7 +14,7 @@ export function libraryPartTypesFor(items: readonly StoredPartTypeItem[], patter
   const out: Record<string, PartTypeDefinition> = {};
   if (patterns.length === 0) return out;
   for (const { body } of items) {
-    const parsed = partTypeDefinitionSchema.safeParse(body.definition);
+    const parsed = readablePartTypeDefinitionSchema.safeParse(body.definition);
     if (!parsed.success) {
       console.error("[bim-mcp] a library part type doesn't parse as a current part; leaving it out of the script's run", { id: body.id, issue: parsed.error.issues[0] });
       continue;

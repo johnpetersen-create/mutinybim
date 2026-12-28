@@ -4,7 +4,7 @@
  * Changing a placed part's type keeps the part: its place, its mark and its
  * feeder. The new type supplies the parameters and the single-line symbol.
  */
-import { commandSchema, withUpgradePolicy, applyChangeset, builtinPartTypes, canonicalJson, planCommit, type BimElement, type Changeset, type Command, type CommandRequest, type LibraryEntry, type ModelState } from "../src";
+import { partTypeProtocolFeatures, commandSchema, withUpgradePolicy, applyChangeset, builtinPartTypes, canonicalJson, executeCommand, partTypeDefinitionSchema, planCommit, type BimElement, type Changeset, type Command, type CommandRequest, type LibraryEntry, type ModelState, type PartTypeDefinition } from "../src";
 import { convertRevitType } from "../src/library/revit-convert";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { electricalDiagramGraph } from "@permitzip/bim-pack-electrical";
@@ -113,6 +113,48 @@ describe("set_part_type", () => {
     expect(node?.lines.map((line) => line.text).join(" ")).toMatch(/MCB/);
   });
 
+  it("names the values the new type doesn't take, and says nothing when it takes them all", () => {
+    const m = placed();
+    const summaryOf = (typeId: string, partType?: LibraryEntry["definition"]) => {
+      const done = executeCommand(m.head, { type: "set_part_type", partIds: ["p2"], typeId, ...(partType ? { partType } : {}) });
+      if (!done.ok) throw new Error(done.error.message);
+      return done.summary;
+    };
+    // P2 has a panel name, which a panelboard takes, and says what it serves, which it doesn't.
+    expect(summaryOf(PANEL.id, PANEL.definition)).toEqual([
+      `Changed P2 to ${PANEL.definition.familyName}, ${PANEL.definition.typeName}`,
+      "Left out, as the new type doesn't take them: Serves",
+    ]);
+    expect(summaryOf("disconnect-208", { ...DISCONNECT.definition, typeName: "Another disconnect" })).toEqual([`Changed P2 to ${DISCONNECT.definition.familyName}, Another disconnect`]);
+  });
+
+  it("names a value the old type held without declaring it by its label too, once for all parts", () => {
+    const m = new Model(createDemoModel());
+    m.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const valve = (typeName: string, connectors: PartTypeDefinition["connectors"], instanceParams: PartTypeDefinition["instanceParams"]): PartTypeDefinition => partTypeDefinitionSchema.parse({
+      category: "pipe_accessory", familyName: "Valve", typeName, connectors, instanceParams, typeParams: [], typeValues: {}, tagFields: [],
+      geometry: [{ kind: "box", center: [0, 0, 50], size: [100, 100, 100] }], symbol: [{ kind: "rect", center: [0, 0], size: [200, 100] }], source: { kind: "builtin", libraryVersion: "test" },
+    });
+    const powered = valve("Motorized", [{ id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, 100], direction: [0, 0, 1], shape: "none" }], [
+      { name: "minimum_open", label: "Minimum open", kind: "number" },
+      { name: "fails_open", label: "Fails open", kind: "boolean" },
+      { name: "note_a", label: "Note", kind: "text" },
+      { name: "note_b", label: "Note", kind: "text" },
+      { name: "service_tag", label: "   ", kind: "text" },
+      { name: "remark", label: "Remark", kind: "text" },
+    ]);
+    for (const [partId, x] of [["v1", 0], ["v2", 1200]] as const) {
+      m.ok({ type: "place_part", partId, typeId: "motorized", partType: powered, levelId: "lvl-1", position: { x, y: 3000 }, mark: partId.toUpperCase(),
+        values: { connection_type: "E.05", minimum_open: 0, fails_open: false, note_a: "a", note_b: "b", service_tag: "A-1" } });
+    }
+    const done = executeCommand(m.head, { type: "set_part_type", partIds: ["v1", "v2"], typeId: "passive", partType: valve("Passive", [], []) });
+    if (!done.ok) throw new Error(done.error.message);
+    const [, line, ...more] = done.summary ?? [];
+    expect(more).toEqual([]);
+    expect(line).toMatch(/^Left out, as the new type doesn't take them: /);
+    expect(line?.split(": ")[1]?.split(", ").sort()).toEqual(["Connection type", "Fails open", "Minimum open", "Note", "service_tag"]);
+  });
+
   it("refuses a type from another category, and a type the part already is", () => {
     const m = placed();
     m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
@@ -167,6 +209,97 @@ describe("set_part_type", () => {
   });
 });
 
+describe("changing type with logical service links", () => {
+  const valve: PartTypeDefinition = {
+    familyName: "Inline valve", typeName: "First", category: "pipe_accessory",
+    typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"],
+    source: { kind: "builtin", libraryVersion: "1" },
+    geometry: [{ kind: "box", center: [0, 0, 0], size: [500, 200, 200] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [500, 200] }],
+    connectors: [-1, 1].map((sign) => ({
+      id: sign < 0 ? "in" : "out", label: sign < 0 ? "Inlet" : "Outlet",
+      domain: "pipe", systemKind: "chilled_water_supply", shape: "round", diameter: 50.8, role: "passthrough",
+      position: [sign * 250, 0, 0], direction: [sign, 0, 0], flowDirection: sign < 0 ? "in" : "out",
+    })),
+  };
+  function connected(definition = valve) {
+    const m = placed();
+    m.ok({ type: "place_part", partId: "v", typeId: "valve", partType: definition, levelId: "lvl-1", position: { x: 0, y: 3000 }, offsetMm: 1500, mark: "V" });
+    for (const [id, sign, source, connector] of [["in", -1, "p2", "controls"], ["out", 1, "t1", "controls_2"]] as const) {
+      m.ok({ type: "route_run", idPrefix: id, levelId: "lvl-1", domain: "pipe", size: { shape: "pipe", nominalMm: 50.8, material: "steel" },
+        system: { id: "water", name: "Water", kind: "chilled_water_supply" }, elevationMm: 1500,
+        points: [{ x: 250 * sign, y: 3000 }, { x: 1500 * sign, y: 3000 }], from: { kind: "part", partId: "v", connectorId: id } });
+      m.ok({ type: "create_service_link", adapter: "controls", role: "control_signal",
+        linkId: "signal-" + id, sourceId: source, sourcePort: "controls", members: [{ elementId: "v", connector }] });
+    }
+    return m;
+  }
+  it.each(["out", "renamed"])("keeps logical members and both routed ends with outlet %s", (outlet) => withUpgradePolicy(() => true, () => {
+    const m = connected();
+    const before = m.head.elements;
+    const connectors = valve.connectors.map(c => c.id === "out" ? { ...c, id: outlet } : c);
+    const change = m.ok({ type: "set_part_type", partIds: ["v"], typeId: "new", partType: { ...valve, typeName: "Second", connectors } });
+    expect(m.el("v")).toMatchObject({ typeId: "new", served: { controls: "signal-in", controls_2: "signal-out" },
+      links: { in: { elementId: "in-s1" }, [outlet]: { elementId: "out-s1" } } });
+    expect(m.el("out-s1")).toMatchObject({ links: { start: { elementId: "v", port: outlet } } });
+    for (const id of ["signal-in", "signal-out", "p2", "t1"]) expect(m.el(id)).toEqual(before[id]);
+    m.ok({ type: "undo", revision: change.revision });
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+  }));
+  it.each(["rename", "remove"])("can %s an unused pipe connector named like a logical member", (action) => withUpgradePolicy(() => true, () => {
+    const outlet = valve.connectors[1];
+    if (!outlet) throw new Error("Expected the valve outlet");
+    const spare: typeof outlet = { ...outlet, id: "controls", label: "Spare", position: [0, 100, 0], direction: [0, 1, 0] };
+    const m = connected({ ...valve, connectors: [...valve.connectors, spare] });
+    const before = m.head.elements;
+    const connectors = action === "remove" ? valve.connectors : [...valve.connectors, { ...spare, id: "aux" }];
+    const change = m.ok({ type: "set_part_type", partIds: ["v"], typeId: "new", partType: { ...valve, typeName: "Second", connectors } });
+    expect(m.el("v")).toMatchObject({ typeId: "new", served: { controls: "signal-in", controls_2: "signal-out" } });
+    for (const id of ["signal-in", "signal-out", "in-s1", "out-s1"]) expect(m.el(id)).toEqual(before[id]);
+    m.ok({ type: "undo", revision: change.revision });
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+  }));
+  it.each(["renamed", "controls"])("keeps signal and pipe keys independent when the new pipe port is %s", (outlet) => withUpgradePolicy(() => true, () => {
+    const m = connected();
+    // Logical adapter keys can match the old or new physical port. Their back-pointers live in different maps.
+    m.ok({ type: "create_service_link", adapter: "controls", role: "control_signal", linkId: "extra-signal",
+      sourceId: "p2", sourcePort: "other", members: [{ elementId: "v", connector: "out" }] });
+    const before = m.head.elements;
+    const connectors = valve.connectors.map(c => c.id === "out" ? { ...c, id: outlet } : c);
+    const change = m.ok({ type: "set_part_type", partIds: ["v"], typeId: "new", partType: { ...valve, typeName: "Second", connectors } });
+    expect(m.el("v")).toMatchObject({ served: { controls: "signal-in", controls_2: "signal-out", out: "extra-signal" },
+      links: { in: { elementId: "in-s1" }, [outlet]: { elementId: "out-s1" } } });
+    expect(m.el("extra-signal")).toEqual(before["extra-signal"]);
+    expect(m.el("out-s1")).toMatchObject({ links: { start: { elementId: "v", port: outlet } } });
+    m.ok({ type: "undo", revision: change.revision });
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+  }));
+  it.each([false, true])("still refuses a missing physical outlet without disturbing any link (shared name: %s)", (shared) => withUpgradePolicy(() => true, () => {
+    const m = connected();
+    if (shared) m.ok({ type: "create_service_link", adapter: "controls", role: "control_signal", linkId: "extra-signal",
+      sourceId: "p2", sourcePort: "other", members: [{ elementId: "v", connector: "out" }] });
+    const before = canonicalJson(m.head);
+    const partType = { ...valve, typeName: "Capped", connectors: valve.connectors.slice(0, 1) };
+    expect(() => m.ok({ type: "set_part_type", partIds: ["v"], typeId: "cap", partType })).toThrow(/Outlet.*no pipe connector/);
+    expect(canonicalJson(m.head)).toBe(before);
+  }));
+  it("refuses a real service remap onto an occupied logical service key", () => withUpgradePolicy(() => true, () => {
+    const m = placed();
+    m.ok({ type: "create_service_link", adapter: "controls", role: "control_signal", linkId: "signal",
+      sourceId: "t1", sourcePort: "controls", members: [{ elementId: "p2", connector: "feeder" }] });
+    const before = canonicalJson(m.head);
+    expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition })).toThrow(/logical connection at feeder/);
+    expect(canonicalJson(m.head)).toBe(before);
+  }));
+  it("keeps the source's logical output while retargeting its real feeder", () => withUpgradePolicy(() => true, () => {
+    const m = connected();
+    const signal = m.el("signal-in");
+    m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    expect(m.el("signal-in")).toEqual(signal);
+    expect(m.el("feed-p2")).toMatchObject({ members: [{ elementId: "p2", connector: "feeder" }] });
+  }));
+});
+
 describe("connector capacity across type changes and import", () => {
   function connectedPanel() {
     const m = placed();
@@ -193,6 +326,22 @@ describe("connector capacity across type changes and import", () => {
     expect(t.kind === "part_type" && t.definition.connectors.length).toBe(96);
     expect(m.el("feed-p2")).toMatchObject({ members: [{ elementId: "p2", connector: "feeder" }] });
     expect(commandSchema.safeParse(cabinet(97)).success).toBe(false);
+  });
+
+  it("keeps legacy IFC boxes readable and negotiates measured IFC types before saving", () => {
+    const m = connectedPanel();
+    const feature = "parts:ifc_measured_geometry_1";
+    const edit = (boundingBoxGeometry: boolean, reads: boolean) => {
+      const definition: PartTypeDefinition = { ...PANEL.definition,
+        source: { kind: "ifc", typeName: "Measured", entity: "IfcElectricDistributionBoard", boundingBoxGeometry } };
+      expect(partTypeProtocolFeatures(definition).includes(feature)).toBe(!boundingBoxGeometry);
+      return withUpgradePolicy((f) => f !== feature || reads, () => planCommit(m.head, [], request(m.head.revision,
+        { type: "set_part_type", partIds: ["p2"], typeId: "from-ifc", partType: definition }), NOW));
+    };
+    expect(edit(true, false).ok).toBe(true);
+    const blocked = edit(false, false);
+    expect(blocked.ok ? "" : blocked.error.message).toContain("measured IFC");
+    expect(edit(false, true).ok).toBe(true);
   });
 
   it("retains the 24-port write limit on older connections", () => {

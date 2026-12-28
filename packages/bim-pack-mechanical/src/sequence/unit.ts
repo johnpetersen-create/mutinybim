@@ -28,7 +28,7 @@ export interface UnitFacts {
   readonly reheat: "hot_gas" | "electric" | "other" | null;
   readonly outdoorDamper: PartSection | null;
   readonly economizer: boolean;
-  /** What the unit states, and its energy model uses. */
+  /** What the unit itself states. Its sequence can state the others. */
   readonly economizerLimit: EconomizerHighLimit;
   readonly relief: "barometric" | "powered" | null;
   readonly smoke: readonly PartSection[];

@@ -7,13 +7,14 @@ import { crc32, inflateSync } from "node:zlib";
  * not against the code that made them.
  */
 
-/** A PNG's size and pixel format from its IHDR, and its decoded 8-bit RGB rows; throws on anything else. */
-export function decodePng(bytes: Uint8Array): { readonly width: number; readonly height: number; readonly rgb: Uint8Array; readonly text: Readonly<Record<string, string>> } {
+/** A PNG's size and pixel format from its IHDR, and its decoded 8-bit RGB rows. Sheet renders use RGBA on opaque white. */
+export function decodePng(bytes: Uint8Array, format: "rgb" | "opaque-rgba" = "rgb"): { readonly width: number; readonly height: number; readonly rgb: Uint8Array; readonly text: Readonly<Record<string, string>> } {
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (!buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) throw new Error("not a PNG");
   let at = 8;
   let width = 0;
   let height = 0;
+  const channels = format === "rgb" ? 3 : 4;
   const idat: Buffer[] = [];
   const text: Record<string, string> = {};
   for (;;) {
@@ -24,7 +25,7 @@ export function decodePng(bytes: Uint8Array): { readonly width: number; readonly
     if (type === "IHDR") {
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
-      if (data[8] !== 8 || data[9] !== 2 || data[12] !== 0) throw new Error("not 8-bit RGB, non-interlaced");
+      if (data[8] !== 8 || data[9] !== (channels === 3 ? 2 : 6) || data[12] !== 0) throw new Error(`not 8-bit ${format}, non-interlaced`);
     } else if (type === "IDAT") idat.push(data);
     else if (type === "tEXt") {
       const nul = data.indexOf(0);
@@ -33,22 +34,30 @@ export function decodePng(bytes: Uint8Array): { readonly width: number; readonly
     at += 12 + length;
   }
   const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * 3;
+  const stride = width * channels;
   if (raw.length !== height * (stride + 1)) throw new Error("IDAT size doesn't match IHDR");
-  const rgb = new Uint8Array(width * height * 3);
+  const pixels = new Uint8Array(stride * height);
   for (let y = 0; y < height; y += 1) {
     const filter = raw[y * (stride + 1)]!;
     const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let x = 0; x < stride; x += 1) {
-      const left = x >= 3 ? rgb[y * stride + x - 3]! : 0;
-      const up = y > 0 ? rgb[(y - 1) * stride + x]! : 0;
-      const upLeft = y > 0 && x >= 3 ? rgb[(y - 1) * stride + x - 3]! : 0;
+      const left = x >= channels ? pixels[y * stride + x - channels]! : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + x]! : 0;
+      const upLeft = y > 0 && x >= channels ? pixels[(y - 1) * stride + x - channels]! : 0;
       const p = left + up - upLeft;
       const paeth = Math.abs(p - left) <= Math.abs(p - up) && Math.abs(p - left) <= Math.abs(p - upLeft) ? left : Math.abs(p - up) <= Math.abs(p - upLeft) ? up : upLeft;
       const predict = [0, left, up, (left + up) >> 1, paeth][filter];
       if (predict === undefined) throw new Error(`unknown PNG filter ${filter}`);
-      rgb[y * stride + x] = (row[x]! + predict) & 0xff;
+      pixels[y * stride + x] = (row[x]! + predict) & 0xff;
     }
+  }
+  if (channels === 3) return { width, height, rgb: pixels, text };
+  const rgb = new Uint8Array(width * height * 3);
+  for (let i = 0, j = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] !== 255) throw new Error("expected an opaque PNG");
+    rgb[j++] = pixels[i]!;
+    rgb[j++] = pixels[i + 1]!;
+    rgb[j++] = pixels[i + 2]!;
   }
   return { width, height, rgb, text };
 }

@@ -1,7 +1,8 @@
 import { catalogueSectionOf, incompatibleSection } from "../elements/member-catalogue";
 import { counterClockwise, SECTION_OUTLINE_MAX_POINTS, sectionHoleProblem, sectionOutlineBox, sectionOutlineProblem } from "../elements/member-section";
+import { geometryAt } from "../math/geometry-index";
 import { type Beam, type Column, type SectionPoint, type Vec2 } from "../types";
-import { roundPlan } from "./shape";
+import { roundPlan, seatPosition } from "./shape";
 import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint, type ImportProduct } from "./types";
 
 /**
@@ -145,7 +146,7 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
   const rad = (rotationDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const position = roundPlan(origin);
+  const position = seatPosition(origin);
   const inFrame = (q: ImportPoint) => {
     const dx = q.x - position.x;
     const dy = q.y - position.y;
@@ -164,7 +165,7 @@ export function columnOutline(p: ImportProduct, rotationDeg: number): ColumnOutl
   const own = sectionOutlineBox(outline);
   const world = (q: SectionPoint, z: number) => ({ x: position.x + q.x * cos - q.y * sin, y: position.y + q.x * sin + q.y * cos, z });
   const file = [...only.base, ...only.base.map((q) => add(q, along))];
-  const base = only.base[0]!.z;
+  const base = geometryAt(only.base, 0).z;
   const drawn = [...outline.map((q) => world(q, base)), ...outline.map((q) => world(q, base + along.z))];
   if (!sameCorners(file, drawn)) return { reason: NOT_KEPT };
   if (!p.catalogueProfile && holes[0] && only.holes?.[0]) {
@@ -190,10 +191,11 @@ export function matchesCatalogueOutline(record: Beam | Column, outline: readonly
 
 function matchesRing(ring: readonly SectionPoint[], outline: readonly SectionPoint[]): boolean {
   if (ring.length !== outline.length || !outline.length) return false;
+  const first = geometryAt(outline, 0);
   const expected = counterClockwise(ring);
-  const start = expected.findIndex((p) => Math.hypot(p.x - outline[0]!.x, p.y - outline[0]!.y) <= 0.01);
+  const start = expected.findIndex((p) => Math.hypot(p.x - first.x, p.y - first.y) <= 0.01);
   return start >= 0 && outline.every((q, i) => {
-    const p = expected[(start + i) % expected.length]!;
+    const p = geometryAt(expected, (start + i) % expected.length);
     return Math.hypot(p.x - q.x, p.y - q.y) <= 0.01;
   });
 }

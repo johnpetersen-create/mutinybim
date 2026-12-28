@@ -63,11 +63,11 @@ export function buildVectorUnderlayBatches(
   const batches: VectorUnderlayBatch[] = [];
 
   for (const u of underlays) {
-    if (u.hidden || !u.vectors || u.vectors.segments.length === 0) continue;
+    if (u.hidden || !u.vectors) continue;
     if (opts.hidden?.(u.id)) continue;
     if (u.viewOnlyId) {
       if (opts.mode === "3d") continue;
-      if (opts.activeViewId && u.viewOnlyId !== opts.activeViewId) continue;
+      if (u.viewOnlyId !== opts.activeViewId) continue;
     }
     const world = underlayWorldGeometry(elements, u);
     if (!world || world.segments.length === 0) continue;
@@ -79,11 +79,10 @@ export function buildVectorUnderlayBatches(
     // Tiny lift (2 mm) on horizontal planes prevents Z-fighting with coincident floor slabs
     const liftMm = world.frame.orientation === "horizontal" ? 2 : 0;
 
-    for (let i = 0; i < count; i++) {
-      const seg = world.segments[i]!;
+    let pOff = 0;
+    for (const seg of world.segments) {
       const [ax, ay, az] = kernelToScene(seg.a.x, seg.a.y, seg.a.z + liftMm);
       const [bx, by, bz] = kernelToScene(seg.b.x, seg.b.y, seg.b.z + liftMm);
-      const pOff = i * 6;
       positions[pOff] = ax;
       positions[pOff + 1] = ay;
       positions[pOff + 2] = az;
@@ -98,6 +97,7 @@ export function buildVectorUnderlayBatches(
       colors[pOff + 3] = r;
       colors[pOff + 4] = g;
       colors[pOff + 5] = b;
+      pOff += 6;
     }
 
     batches.push({

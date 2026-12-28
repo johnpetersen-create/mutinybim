@@ -23,6 +23,7 @@ import {
   blockHashInput,
   executeCommand,
   fieldBlockSpecSchema,
+  sheetDependsOn,
   renderFieldBlock,
   withUpgradePolicy,
   type BimElement,
@@ -115,6 +116,22 @@ describe("s12-calc-block", () => {
       const back = peersReadCalc(() => run(m, { type: "edit_field_block", itemId: "blk-calc", calc: null }));
       if (typeof back === "string") throw new Error(back);
       expect((back.elements["blk-calc"] as DrawingItem).block?.calc).toBeUndefined();
+    });
+  });
+
+  it("redraws on any change when its template reads the whole model, and only on its subject otherwise", () => {
+    const whole: Pack = definePack({ id: "zw", name: "Test whole-model sheet", version: "1.0.0", kernel: "^1.10.0" }, [
+      contribute(CALC_SHEET_POINT, [{ id: "zw.count", label: "Count", readsWholeModel: true, build: (m) => ({ ...sheetSpec("b1"), template: "zw.count", inputs: [{ key: "n", label: "Elements", unit: "1", bind: { from: "typed", value: Object.keys(m.elements).length } }], lookups: [], result: { key: "n", label: "Elements" } }) }]),
+    ]);
+    withPackSet(PackSet.create([pack, whole]), () => {
+      const base = peersReadCalc(() => run(sheetModel(), add));
+      if (typeof base === "string") throw new Error(base);
+      const far = { id: "far", kind: "zz_beam", span: 1, load: 1 } as unknown as BimElement;
+      // A subject-bound calculation reaches its beam, not an unrelated element.
+      expect(sheetDependsOn(base, "s-1")("far", far)).toBe(false);
+      const m = peersReadCalc(() => run(base, { type: "add_field_block", itemId: "blk-whole", sheetId: "s-1", at: { x: 40, y: 120 }, block: { template: "Count", calc: { template: "zw.count" } } }));
+      if (typeof m === "string") throw new Error(m);
+      expect(sheetDependsOn(m, "s-1")("far", far)).toBe(true);
     });
   });
 });

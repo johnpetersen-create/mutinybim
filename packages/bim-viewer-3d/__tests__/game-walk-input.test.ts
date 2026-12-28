@@ -5,12 +5,14 @@ import { GameWalkController } from "../src/game-walk";
 import { GAME_WALK_HELP, walkKeyOf } from "../src/walk-keys";
 
 it("describes the same movement and flight keys in every walk HUD", () => {
-  const keys = GAME_WALK_HELP.move.split(" ")[0]!;
+  const keys = GAME_WALK_HELP.move;
   expect([...keys].map(letter => walkKeyOf("Key" + letter))).toEqual(["forward", "left", "back", "right"]);
   const down = GAME_WALK_HELP.flight.match(/([A-Z]) to descend/)?.[1];
   expect(walkKeyOf("Key" + down)).toBe("down");
   expect(GAME_WALK_HELP.flight).toContain("Shift to boost");
-  expect(GAME_WALK_HELP.flight).toContain("Space to rise");
+  const up = GAME_WALK_HELP.flight.match(/([A-Z]) or Space to rise/)?.[1];
+  expect(walkKeyOf("Key" + up)).toBe("up");
+  expect(GAME_WALK_HELP.ground).toContain("Arrows to look");
 });
 
 describe("laptop controls in grounded Walk", () => {
@@ -134,19 +136,121 @@ describe("laptop controls in grounded Walk", () => {
     expect(lock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["KeyW", "ArrowUp"])("can turn while holding %s", code => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { code }));
+  it("can turn while holding W", () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
     wheel({ deltaX: 30 });
     walk.step(1 / 30);
-    window.dispatchEvent(new KeyboardEvent("keyup", { code }));
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" }));
     expect(camera.position.z).toBeLessThan(3);
     expect(camera.rotation.y).toBeGreaterThan(0);
   });
 });
 
+describe("looking with the arrow keys", () => {
+  const press = (code: string, type = "keydown", init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent(type, { code, bubbles: true, cancelable: true, ...init });
+    window.dispatchEvent(event);
+    return event;
+  };
+  const walked = (act: (walk: GameWalkController, camera: THREE.PerspectiveCamera) => void) => {
+    const walk = new GameWalkController();
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 1.65, 0);
+    walk.start(camera, document.createElement("canvas"), () => []);
+    try { act(walk, camera); } finally { walk.stop(); }
+  };
+  const run = (walk: GameWalkController, seconds: number, fps = 60) => { for (let i = 0; i < Math.round(seconds * fps); i++) walk.step(1 / fps); };
+
+  it.each([["ArrowLeft", 1, 0], ["ArrowRight", -1, 0], ["ArrowUp", 0, 1], ["ArrowDown", 0, -1]])("%s turns or tilts on the spot and settles when let go", (code, yaw, pitch) => walked((walk, camera) => {
+    expect(press(code).defaultPrevented).toBe(true);
+    run(walk, 0.5);
+    const held = walk.pose()!;
+    expect(Math.sign(held.yaw)).toBe(yaw);
+    expect(Math.sign(held.pitch)).toBe(pitch);
+    expect(camera.position.toArray()).toEqual([0, 1.65, 0]);
+    expect(walk.isSteering()).toBe(false);
+    press(code, "keyup");
+    run(walk, 1);
+    const rest = walk.pose()!;
+    expect(Math.abs(rest.yaw + rest.pitch - held.yaw - held.pitch)).toBeLessThan(0.12);
+    expect(walk.step(1 / 60)).toBe(false);
+    expect(walk.pose()).toEqual(rest);
+  }));
+
+  it("turns as far at any frame rate, and never tilts past the limit", () => {
+    const turned = [15, 60, 240].map(fps => {
+      let yaw = 0;
+      walked(walk => { press("ArrowLeft"); run(walk, 0.8, fps); yaw = walk.pose()!.yaw; });
+      return yaw;
+    });
+    expect(turned[0]).toBeGreaterThan(1);
+    expect(turned[1]).toBeCloseTo(turned[0]!, 6);
+    expect(turned[2]).toBeCloseTo(turned[0]!, 6);
+    walked(walk => { press("ArrowUp"); run(walk, 5); expect(walk.pose()!.pitch).toBeCloseTo(THREE.MathUtils.degToRad(82)); });
+  });
+
+  it("walks a curve with W and an arrow held, and opposite arrows cancel", () => walked((walk, camera) => {
+    press("KeyW");
+    press("ArrowRight");
+    run(walk, 0.7);
+    expect(camera.position.x).toBeGreaterThan(0.3);
+    expect(camera.position.z).toBeLessThan(-0.3);
+    const { yaw } = walk.pose()!;
+    press("ArrowLeft");
+    run(walk, 1);
+    const settled = walk.pose()!.yaw;
+    expect(Math.abs(settled - yaw)).toBeLessThan(0.12);
+    run(walk, 0.5);
+    expect(walk.pose()!.yaw).toBeCloseTo(settled, 6);
+  }));
+
+  it("looks round at the wheel without steering, while W A S D drive", () => walked(walk => {
+    press("ArrowLeft");
+    press("ArrowUp");
+    run(walk, 0.2);
+    expect(walk.steering()).toEqual({ throttle: 0, steer: 0, brake: false });
+    expect(walk.pose()!.yaw).toBeGreaterThan(0);
+    press("KeyW");
+    press("KeyA");
+    expect(walk.steering()).toEqual({ throttle: 1, steer: 1, brake: false });
+  }));
+
+  it.each(["dialog", "grid", "listbox", "tree", "slider"])("leaves the arrow keys to a focused %s", role => walked(walk => {
+    const panel = document.body.appendChild(document.createElement("div"));
+    panel.setAttribute("role", role);
+    const button = panel.appendChild(document.createElement("button"));
+    try {
+      button.focus();
+      expect(button.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight", bubbles: true, cancelable: true }))).toBe(true);
+      run(walk, 0.2);
+      expect(walk.pose()!.yaw).toBeCloseTo(0);
+    } finally {
+      panel.remove();
+    }
+    expect(press("ArrowRight").defaultPrevented).toBe(true);
+    run(walk, 0.2);
+    expect(walk.pose()!.yaw).toBeLessThan(0);
+  }));
+
+  it("leaves an arrow with Cmd held or in a field alone, and stops when the window loses focus", () => walked(walk => {
+    const field = document.body.appendChild(document.createElement("input"));
+    expect(press("ArrowLeft", "keydown", { metaKey: true }).defaultPrevented).toBe(false);
+    field.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowLeft", bubbles: true }));
+    field.remove();
+    run(walk, 0.2);
+    expect(walk.pose()!.yaw).toBeCloseTo(0);
+    press("ArrowLeft");
+    run(walk, 0.2);
+    window.dispatchEvent(new Event("blur"));
+    const { yaw } = walk.pose()!;
+    run(walk, 0.2);
+    expect(walk.pose()!.yaw).toBe(yaw);
+  }));
+});
+
 describe("visible cursor Walk", () => {
-  it.each([true, false])("steers with one canvas finger while walking (movement first: %s)", movementFirst => {
-    const walk = new GameWalkController({ cursorMode: "visible" });
+  it.each([[true, "visible"], [false, "visible"], [true, "capture"]] as const)("steers with one canvas finger while walking (movement first: %s, cursor: %s)", (movementFirst, cursorMode) => {
+    const walk = new GameWalkController({ cursorMode });
     const camera = new THREE.PerspectiveCamera();
     const canvas = document.createElement("canvas");
     const touch = (type: string, pointerId: number, x: number, y: number) => {

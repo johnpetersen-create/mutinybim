@@ -8,7 +8,7 @@
 import {
   MATERIALS_PAINT_FEATURE, PAINT_LIMITS, PART_MATERIAL_LIMITS, PARTS_MATERIALS_FEATURE, checkPicture, contentKey, exampleFoldingLeaves, materialIn,
   materialPaintSchema, paintPart, paintPictures, paintingCost, paintingSchema, partMaterial, partMaterialSchema, partOwnMaterial, partTypeDefinitionSchema, partTypeIssues,
-  partTypeProtocolFeatures, libraryMaterialBody, libraryRowWithoutPictures, projectMaterials, readPictureFile, PICTURE_LIMITS,
+  partTypeProtocolFeatures, isLibraryPicture, libraryMaterialBody, libraryPicture, libraryRowWithoutPictures, partPictures, partWithoutPictures, projectMaterials, readPictureFile, PICTURE_LIMITS,
   type Painting, type PartMaterial, type PartTypeDefinition,
 } from "../src";
 import { sha384Digest } from "../src/authorship/sha384";
@@ -149,6 +149,27 @@ describe("a painted project material", () => {
   });
 });
 
+describe("a part type painted with pictures", () => {
+  const digest = (of: string) => `sha384:${of.repeat(96)}`;
+  const picture = (fileId: string, of: string) => ({ kind: "picture" as const, picture: { fileId, contentHash: digest(of) }, x: 0, y: 0, width: 9, height: 9 });
+  const part = { materials: [{ id: "part.badge", name: "Badge", color: "#ffffff", textures: { paint: { color: { width: 64, height: 64, marks: [picture("private-a", "a"), { kind: "repeat" as const, marks: [picture("private-b", "b")], dx: 9, dy: 9, columns: 2, rows: 2 }] } } } }] };
+
+  it("names only the library's own copies in a library, and says how many stayed behind", () => {
+    const all = partWithoutPictures(part, ({ contentHash }) => contentHash);
+    expect(all.pictures).toBe(0);
+    expect(JSON.stringify(all.definition)).not.toContain("private");
+    expect(partPictures(all.definition)).toEqual([libraryPicture(digest("a")), libraryPicture(digest("b"))]);
+    expect(partPictures(all.definition).every(({ fileId }) => isLibraryPicture(fileId))).toBe(true);
+    // Once more, as when somebody else saves it again: nothing changes.
+    expect(partWithoutPictures(all.definition, ({ contentHash }) => contentHash).definition).toEqual(all.definition);
+
+    const one = partWithoutPictures(part, ({ contentHash }) => (contentHash === digest("a") ? contentHash : null));
+    expect(one.pictures).toBe(1);
+    expect(partPictures(one.definition)).toEqual([libraryPicture(digest("a"))]);
+    expect(partWithoutPictures(part)).toMatchObject({ pictures: 2, definition: { materials: [{ textures: {} }] } });
+  });
+});
+
 describe("a part type's own material", () => {
   const painted = (): PartTypeDefinition => {
     const out = paintPart(leaves, seat);
@@ -178,12 +199,16 @@ describe("a part type's own material", () => {
 
   it("bounds what all its paintings together ask of a graphics card", () => {
     const big: Painting = { ...star, width: 2048, height: 2048 };
-    const materials = Array.from({ length: 5 }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color: big } } }));
+    /** One dot apart, so no two are the same painting. */
+    const own = (painting: Painting, i: number): Painting => ({ ...painting, marks: [...painting.marks, { kind: "rect", x: i, y: 0, width: 1, height: 1, fill: "#000000" }] });
+    const materials = Array.from({ length: 5 }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color: own(big, i) } } }));
     const read = partTypeDefinitionSchema.safeParse({ ...leaves, materials });
     expect(read.error?.issues[0]?.message).toContain(`the most is ${PART_MATERIAL_LIMITS.pixels}`);
+    // The same painting on all of them is drawn once.
+    expect(partTypeDefinitionSchema.safeParse({ ...leaves, materials: materials.map((m) => ({ ...m, textures: { paint: { color: big } } })) }).success).toBe(true);
 
     // Each of these paintings is fine by itself. Together they would keep whoever opens the model waiting.
-    const together = (color: Painting) => partTypeDefinitionSchema.safeParse({ ...leaves, materials: Array.from({ length: PART_MATERIAL_LIMITS.materials }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color } } })) }).error?.issues[0]?.message;
+    const together = (color: Painting) => partTypeDefinitionSchema.safeParse({ ...leaves, materials: Array.from({ length: PART_MATERIAL_LIMITS.materials }, (_, i): PartMaterial => ({ ...seat, id: `part.m${i}`, textures: { paint: { color: own(color, i) } } })) }).error?.issues[0]?.message;
     const dots: Painting = { width: 8, height: 8, marks: [{ kind: "speckle", x: 0, y: 0, width: 8, height: 8, count: 5000, seed: 1, minSize: 0.1, maxSize: 0.1, colors: ["#000000"] }] };
     for (let i = 0; i < 3; i++) dots.marks.push(dots.marks[0]!);
     expect(paintingSchema.safeParse({ ...dots, width: 128, height: 128 }).success).toBe(true);

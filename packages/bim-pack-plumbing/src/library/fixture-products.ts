@@ -1,4 +1,5 @@
 import { connectionTypeSchema, type ConnectionTypeEntry, productBody, productOption, type Dim, type LibraryEntry, type PartConnector, type ProductOption, type SymbolPrimitive } from "@permitzip/bim-kernel";
+import { PLUMBING_MATERIAL } from "../materials";
 import { PLUMBING_STARTER_CONNECTION_TYPES } from "./plumbing";
 
 const IN = 25.4;
@@ -261,7 +262,7 @@ function sink(base: LibraryEntry, bowls: 1 | 2 | 3) {
   const body = productBody();
   const { box, cylinder } = body;
   const model = bowls === 1 ? "E1C16X20-L-18X" : `E${bowls}C16X20-2-18X`;
-  const w = [0, 36.5, 70, 88][bowls]! * IN;
+  const w = { 1: 36.5, 2: 70, 3: 88 }[bowls] * IN;
   const d = 25.8125 * IN;
   const h = 43.75 * IN;
   const z = h - 9 * IN;
@@ -540,23 +541,35 @@ function outlet(body: Body, x: number, z: Dim, height: Dim) {
   body.cylinder(iron, x, 0, z, p("connection_size", 0.5, 4), height);
 }
 
-function floorDrain(base: LibraryEntry) {
+function floorDrain(base: LibraryEntry, version: 1 | 2) {
   const body = productBody();
   const { cylinder, box } = body;
   outlet(body, 0, -101, 72);
   cylinder(iron, 0, 0, -75, 76, 58);
   cylinder(iron, 0, 0, -46, 106.5, 12);
-  cylinder(steel, 0, 0, -21, 52, 38);
-  cylinder(steel, 0, 0, -6, 76, 12);
+  const top = version === 1 ? steel : PLUMBING_MATERIAL.polishedNickelBronze;
+  cylinder(top, 0, 0, -21, 52, 38);
+  cylinder(top, 0, 0, -6, 76, 12);
   for (let i = -5; i <= 5; i++) {
     const half = Math.sqrt(63 ** 2 - (i * 11) ** 2);
     for (const side of [-1, 1]) box(dark, i * 11, side * half / 2, 0, 6, half - 8, 1);
   }
-  for (const x of [-67, 67]) cylinder(chrome, x, 0, 0, 4, 2);
+  if (version === 1) {
+    for (const x of [-67, 67]) cylinder(chrome, x, 0, 0, 4, 2);
+  } else {
+    // https://files.zurn.com/repair-parts/fd28.pdf p. 1. The parts list
+    // gives the count. The pitch circle and head appearance are schematic.
+    for (let i = 0; i < 3; i++) {
+      const angle = i * 2 * Math.PI / 3;
+      cylinder(chrome, 67 * Math.cos(angle), 67 * Math.sin(angle), 0, 4, 2);
+    }
+  }
   return option(base, body, {
-    manufacturer: "Zurn", model: "Z415B NH", sheet: zurn("z415b"), material: iron, dimensions: [213, 213, 137], sizes: outlets,
+    manufacturer: "Zurn", model: "Z415B NH", version, sheet: zurn("z415b"), material: iron, dimensions: [213, 213, 137], sizes: outlets,
     connectors: [pipe("w", "No-hub outlet", sanitary, [0, 0, -137], down, size, nh)], access: ["top", 305],
-    reference: "6 in strainer, 213 mm body flange, 97 mm no-hub body height plus 40 mm adjustable top. Outlet sizes 2–4 in. Trap and vent downstream.",
+    reference: version === 1
+      ? "6 in strainer, 213 mm body flange, 97 mm no-hub body height plus 40 mm adjustable top. Outlet sizes 2–4 in. Trap and vent downstream."
+      : "Z415B Rev X p. 1. Regular ZN415B polished nickel bronze 6 in top, 213 mm flange, 97 mm no-hub body, 40 mm selected adjustment. Outlets 2–4 in. FD28 Rev B p. 1 lists three #8-32 screws (14855) for strainer 46234. Screw layout and finish schematic. Trap and vent downstream.",
     symbol: [{ kind: "circle", center: [0, 0], radius: 76 }, { kind: "line", from: [-51, -51], to: [51, 51] }, { kind: "line", from: [-51, 51], to: [51, -51] }],
   });
 }
@@ -711,6 +724,11 @@ function roofDrain(base: LibraryEntry, overflow: boolean) {
   });
 }
 
+/** Keep the original floor drain readable for models that pinned it. */
+export function earlierFixtureProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
+  return bases.filter(entry => entry.id === "builtin:plumbing-floor-drain@1").map(base => floorDrain(base, 1));
+}
+
 /** Independent catalog options. Already-placed project types keep their own geometry. */
 export function fixtureProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
   const byId = new Map(bases.map(entry => [entry.id, entry]));
@@ -723,7 +741,7 @@ export function fixtureProducts(bases: readonly LibraryEntry[]): LibraryEntry[] 
     closet(fixture("wc-flush-tank"), "K-3999"), closet(fixture("wc-flushometer"), "K-4325"), urinal(fixture("urinal")),
     lavatory(fixture("lavatory"), false), handSink(fixture("hand-sink")),
     sink(fixture("sink-1"), 1), dropInSink(fixture("sink-1")), sink(fixture("sink-2"), 2), sink(fixture("sink-3"), 3), mop(fixture("mop-sink")),
-    floorDrain(fixture("floor-drain")), floorSink(fixture("floor-sink")), trench(fixture("trench-drain")), hoseBibb(fixture("hose-bibb")),
+    floorDrain(fixture("floor-drain"), 2), floorSink(fixture("floor-sink")), trench(fixture("trench-drain")), hoseBibb(fixture("hose-bibb")),
     fountain(fixture("drinking-fountain")), iceMaker(fixture("ice-maker")), dishwasher(fixture("dishwasher")),
     floorCleanout(fixture("cleanout-floor")), ferrule(fixture("cleanout-wall"), true), inline(fixture("cleanout-inline"), false),
     ferrule(fixture("cleanout"), false), ventCap(fixture("vtr")), roofDrain(fixture("roof-drain"), false),

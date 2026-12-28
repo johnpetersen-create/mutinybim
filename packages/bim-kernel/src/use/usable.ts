@@ -8,7 +8,7 @@ import { driveOf, DRIVE_USE_ID } from "../part-model/drive";
 import { playInteractions } from "../part-model/play";
 import type { PartTypeDefinition } from "../parts";
 import { asElementId, type BimElement, type ModelState, type PartInstance, type Vec2 } from "../types";
-import { rideSettings, withUseSettings } from "./settings";
+import { followsSetting, rideSettings, withUseSettings } from "./settings";
 
 /**
  * What a person can use while walking through a model, whatever it is and
@@ -28,6 +28,8 @@ export interface Usable extends PartInteraction {
   readonly link?: string;
   /** The signal it also answers, besides being used. */
   readonly hears?: string;
+  /** The node of the model's links it turns on and off (effects/uses.ts): found from `turns`, or worked out from the links. */
+  readonly works?: { readonly node: string; readonly startsOff: boolean };
 }
 
 /** Aiming near something in place of straight at it. Lengths are millimetres. */
@@ -150,6 +152,8 @@ interface Entry {
   readonly uses: readonly Usable[];
   /** What it says it goes along with (`use.rides_on`). */
   readonly on?: string;
+  /** What it says it follows (`use.follows`). */
+  readonly follows?: string;
 }
 
 /**
@@ -165,6 +169,12 @@ export class UsableIndex {
   private rows: readonly UsableSourceRow[] = [];
   private readers = new ReadIndex();
   private riders = new Listed();
+  private triggered = new Listed();
+  private follows = new Map<string, string>();
+  /** What the model's links add to an element's uses (effects/uses.ts). */
+  private readonly linked = new Map<string, readonly Usable[]>();
+  /** Asked about since `takeAsked`. Null: every one. */
+  private touched: Set<string> | null = null;
   private types = new WeakMap<BimElement, readonly Usable[]>();
   /** How many elements the last `read` had to ask about. */
   asked = 0;
@@ -184,6 +194,9 @@ export class UsableIndex {
       this.types = new WeakMap();
       this.readers = new ReadIndex();
       this.riders = new Listed();
+      this.triggered = new Listed();
+      this.follows = new Map();
+      this.touched = null;
       for (const kind of kinds) for (const el of elementsOfKind(elements, kind as BimElement["kind"])) this.ask(el.id, el, elements);
     }
     this.elements = elements;
@@ -205,10 +218,20 @@ export class UsableIndex {
 
   private put(id: string, entry: Entry | null): void {
     const before = this.entries.get(id);
-    if (before?.on !== undefined) this.riders.remove(before.on, id);
-    if (entry) this.entries.set(id, entry);
-    else this.entries.delete(id);
-    if (entry?.on !== undefined) this.riders.add(entry.on, id);
+    if (before) {
+      if (before.on !== undefined) this.riders.remove(before.on, id);
+      for (const { trigger } of before.uses) this.triggered.remove(trigger, id);
+    }
+    this.follows.delete(id);
+    this.touched?.add(id);
+    if (!entry) {
+      this.entries.delete(id);
+      return;
+    }
+    this.entries.set(id, entry);
+    if (entry.on !== undefined) this.riders.add(entry.on, id);
+    if (entry.follows !== undefined) this.follows.set(id, entry.follows);
+    for (const { trigger } of entry.uses) this.triggered.add(trigger, id);
   }
 
   private ask(id: string, el: BimElement, elements: Elements): void {
@@ -221,7 +244,8 @@ export class UsableIndex {
         return known;
       });
       const on = el.kind === "part" ? rideSettings(el, read).on : undefined;
-      return { uses: withUseSettings(given, el, read), ...(on !== undefined ? { on } : {}) };
+      const follows = followsSetting(el, read);
+      return { uses: withUseSettings(given, el, read), ...(on !== undefined ? { on } : {}), ...(follows !== undefined ? { follows } : {}) };
     });
     this.readers.put(id, reads);
     this.put(id, result);
@@ -229,7 +253,40 @@ export class UsableIndex {
 
   /** What people can do with this element: the same list until something it depends on changes. */
   usesOf(id: string): readonly Usable[] {
+    return this.linked.get(id) ?? this.ownUsesOf(id);
+  }
+
+  /** The same without what the model's links add. */
+  ownUsesOf(id: string): readonly Usable[] {
     return this.entries.get(id)?.uses ?? NONE;
+  }
+
+  /** Set or take away what the model's links say people can turn on and off at an element (effects/uses.ts). */
+  link(id: string, uses: readonly Usable[] | null): void {
+    if (uses) this.linked.set(id, uses);
+    else this.linked.delete(id);
+  }
+
+  /** The elements asked about since this was last called, whose own uses may differ. Null: all of them. */
+  takeAsked(): ReadonlySet<string> | null {
+    const { touched } = this;
+    this.touched = new Set();
+    return touched;
+  }
+
+  /** What an element says it follows (`use.follows`). */
+  followOf(id: string): string | undefined {
+    return this.follows.get(id);
+  }
+
+  /** Elements that say what they follow. */
+  following(): Iterable<string> {
+    return this.follows.keys();
+  }
+
+  /** Elements with a use set off by one of these triggers. */
+  withTrigger(...triggers: readonly string[]): Iterable<string> {
+    return new Set(triggers.flatMap((trigger) => [...this.triggered.get(trigger)]));
   }
 
   /** Parts that name this element as what they go along with, wherever they are. */
@@ -240,5 +297,6 @@ export class UsableIndex {
   /** Every element with something to use. */
   *ids(): Iterable<string> {
     for (const [id, { uses }] of this.entries) if (uses.length > 0) yield id;
+    for (const id of this.linked.keys()) if (this.ownUsesOf(id).length === 0) yield id;
   }
 }

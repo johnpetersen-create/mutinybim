@@ -10,6 +10,8 @@
 import { MeshCache } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { buildViewScene, setPartMeshProvider, type DetailLevel, type PartTypeDefinition } from "../src";
+import { FaceIndex } from "../src/drawing/projection";
+import { drawPartSymbol } from "../src/drawing/runs";
 import { elementSolid } from "../src/drawing/solids";
 import { Log, twoLevels } from "./a13a-fixtures";
 
@@ -70,4 +72,67 @@ test("what asks for no detail level, as a clash check does, still gets the whole
   const top = (detail?: DetailLevel) => Math.max(...(elementSolid(m.head, part, 0, "display", undefined, detail)?.mesh?.positions ?? []).filter((_, i) => i % 3 === 2));
   expect(top()).toBe(1200);
   expect(top("medium")).toBe(1000);
+});
+
+test("overlapping plans reuse a placed part's visible edges only at matching geometry and line tolerance", () => {
+  const { head } = placed();
+  const part = head.elements["part"];
+  if (part?.kind !== "part") throw new Error("no part");
+  const read = (detail: DetailLevel, scale = 48, instance = part) => {
+    const edges: [number, number, number, number][] = [];
+    drawPartSymbol(head, instance, (a, b) => edges.push([a.x, a.y, b.x, b.y]), () => {}, false, detail, { scale, showMark: false });
+    return edges;
+  };
+  const scans = jest.spyOn(FaceIndex.prototype, "along");
+  try {
+    const body = read("medium");
+    expect(body.length).toBeGreaterThan(0);
+    expect(scans.mock.calls.length).toBeGreaterThan(0);
+    scans.mockClear();
+    expect(read("medium", 96)).toEqual(body);
+    expect(scans).not.toHaveBeenCalled();
+
+    const fine = read("fine");
+    expect(fine.length).toBeGreaterThan(body.length);
+    expect(scans.mock.calls.length).toBeGreaterThan(0);
+    scans.mockClear();
+    expect(read("fine", 2)).toEqual(fine);
+    expect(scans.mock.calls.length).toBeGreaterThan(0);
+
+    const next = read("fine", 2, { ...part, position: { x: 3000, y: 0 } });
+    expect(next).toEqual(fine.map(([x, y, u, v]) => [x + 3000, y, u + 3000, v]));
+
+    const curbed = { ...part, curbMm: 150 };
+    const withCurb = read("medium", 48, curbed);
+    scans.mockClear();
+    expect(read("medium", 48, curbed)).toEqual(withCurb);
+    expect(scans.mock.calls.length).toBeGreaterThan(0);
+  } finally {
+    scans.mockRestore();
+  }
+});
+
+test("a plan draws the part before the geometry engine is loaded, as 3D does", async () => {
+  const m = placed();
+  const part = m.head.elements["part"];
+  if (!part) throw new Error("no part");
+  setPartMeshProvider(null);
+  try {
+    expect(elementSolid(m.head, part, 0)?.mesh).toBeUndefined();
+    expect([lines(m, "iso", "medium"), lines(m, "plan", "medium")].map((n) => n > 0)).toEqual([true, true]);
+  } finally {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  }
+});
+
+test("a plan draws a box's four sides once, not once for its top and once for its bottom", async () => {
+  const m = placed();
+  expect(lines(m, "plan", "medium")).toBe(4);
+  setPartMeshProvider(null);
+  try {
+    // Before the engine every piece is a plain box at any detail level: the body and the bolt.
+    expect(lines(m, "plan", "medium")).toBe(8);
+  } finally {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  }
 });

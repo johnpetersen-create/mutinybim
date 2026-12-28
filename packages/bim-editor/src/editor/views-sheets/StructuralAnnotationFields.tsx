@@ -10,7 +10,6 @@ import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Label } from '../../ui/label'
-import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 
 /**
  * A framing plan's structural annotation settings: whether beams print the compact key, and the reference top-of-steel
@@ -64,28 +63,19 @@ export function StructuralAnnotationFields({ view, elements, units, hostLevelId,
   const smallUnit = small(units)
   const write = (next: StructuralAnnotationViewProps, label: string) => set({ [STRUCTURAL_ANNOTATION_HINTS_KEY]: next } as ViewPropsPatch, label)
   const replace = (id: string, ref: TosReference, label: string) => write({ ...record, references: refs.map((r) => (r.id === id ? ref : r)) }, label)
-  const notation = record.notation ?? 'legacy'
 
   const add = () => {
     let n = refs.length + 1
     while (refs.some((r) => r.id === `tos-${n}`)) n++
     const levelId = hostLevelId ?? levels[0]?.id
     const base = { id: `tos-${n}`, at: { x: view.cropMin.x + 1000, y: view.cropMax.y - 1000 }, label: `Reference ${n}` }
-    write({ ...record, notation: record.notation ?? 'compact', references: [...refs, levelId ? { ...base, levelId, offsetMm: 0 } : { ...base, elevationMm: 0 }] }, 'add a reference TOS')
+    write({ ...record, references: [...refs, levelId ? { ...base, levelId, offsetMm: 0 } : { ...base, elevationMm: 0 }] }, 'add a reference TOS')
   }
 
   return (
     <FieldSet data-testid="view-structural-annotation">
       <FieldLegend variant="label">Structural annotation</FieldLegend>
       <FieldGroup className="gap-3">
-        <Field>
-          <FieldLabel>Beam and column keys</FieldLabel>
-          <ToggleGroup type="single" variant="outline" size="sm" value={notation} disabled={!canEdit} data-testid="view-structural-notation" onValueChange={(v) => { if (v === 'compact' || v === 'legacy') write({ ...record, notation: v }, 'change the structural key') }}>
-            <ToggleGroupItem value="compact" aria-label="Compact">Compact</ToggleGroupItem>
-            <ToggleGroupItem value="legacy" aria-label="As before">As before</ToggleGroupItem>
-          </ToggleGroup>
-          <FieldDescription>Compact prints the section, studs, camber, each end's reaction, the offset from the reference TOS and a typed grade note. Switching it back restores the older label; nothing stored is lost.</FieldDescription>
-        </Field>
         {refs.map((ref, i) => {
           const where = ref.levelId !== undefined ? `${LEVEL}${ref.levelId}` : STATED
           const resolved = referenceElevationText({ elements }, ref, units === 'metric' ? 'metric' : 'imperial')

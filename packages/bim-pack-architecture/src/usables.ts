@@ -1,11 +1,11 @@
 import type { UsableSourceRow } from "@permitzip/bim-pack/runtime";
 import { hostLineOf, isOpeningAccessory, levelOf, ridesOf } from "@permitzip/bim-kernel";
+import { DOOR_OPERATIONS } from "./parameters";
 import { doorLeafSweeps, resolveDoorOperation } from "./graphics";
 
 /**
- * Doors people open while walking: the swing the plan draws, or a curtain
- * that rolls up. Fixed leaves, and doors that slide, fold or revolve, aren't
- * drawn as pieces that can move, so nothing is offered on them.
+ * Doors people open while walking. The same use works the leaf motions on
+ * the body and the overhead tracks. Leave unknown operations alone.
  */
 
 /** How long a hand takes to reach the handle and turn it before the leaf moves, and the leaf to swing. */
@@ -54,7 +54,8 @@ export const ARCHITECTURE_USABLES: UsableSourceRow = {
     const length = Math.hypot(dx, dy);
     const operation = resolveDoorOperation(door, elements);
     const sweeps = doorLeafSweeps(door, elements) ?? [];
-    if (!length || operation.startsWith("SWING_FIXED") || (!sweeps.length && operation !== "ROLLINGUP")) return [];
+    if (!length || !DOOR_OPERATIONS.some(op => op === operation)
+      || operation === "REVOLVING" || operation === "USERDEFINED" || operation === "NOTDEFINED") return [];
     const along = { x: dx / length, y: dy / length };
     const foot = { x: door.position.x, y: door.position.y };
     const sectional = door.classId === "arch.sectional_door";

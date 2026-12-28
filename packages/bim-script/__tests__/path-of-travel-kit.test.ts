@@ -145,6 +145,68 @@ describe("building.pathOfTravel", () => {
     expect(report<PathOfTravelResult>(out, "narrowing").routes[0]).toMatchObject({ status: "reached", to: "D1" });
   });
 
+  it("walks out over the floor inside a U-shaped trim or a low ring, and still goes round a solid one", async () => {
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        const box = (w: number, h: number) => [at(0, 0), at(w, 0), at(w, h), at(0, h)];
+        // The same 6 m room each time, 20 m apart, with one door: what stands in it is all that differs.
+        const rooms: Record<string, (p: (x: number, y: number) => ReturnType<typeof at>, id: string) => void> = {
+          empty: () => {},
+          trim: (p, id) => building.sweep(ctx, { id, level, points: [p(1000, 5900), p(5900, 5900), p(5900, 1000)], base: mm(100), section: box(20, 100) }),
+          // On the floor round the start, 40 mm high: stepped over. The same ring 100 mm high is not.
+          low: (p, id) => building.sweep(ctx, { id, level, points: [p(4000, 4000), p(5000, 4000), p(5000, 5000), p(4000, 5000)], closed: true, section: box(20, 40) }),
+          ring: (p, id) => building.sweep(ctx, { id, level, points: [p(3700, 3700), p(5300, 3700), p(5300, 5300), p(3700, 5300)], closed: true, section: box(20, 100) }),
+          overhead: (p, id) => building.sweep(ctx, { id, level, points: [p(1000, 5900), p(5900, 5900), p(5900, 1000)], base: mm(2100), section: box(20, 100) }),
+          solid: (p, id) => building.sweep(ctx, { id, level, points: [p(4000, 4500), p(5000, 4500)], section: [at(-300, 0), at(300, 0), at(300, 900), at(-300, 900)] }),
+        };
+        Object.entries(rooms).forEach(([name, place], i) => {
+          const p = (x: number, y: number) => at(i * 20_000 + x, y);
+          const walls = building.walls(ctx, { level, points: [p(0, 0), p(6000, 0), p(6000, 6000), p(0, 6000)], closed: true, thickness: mm(150), height: mm(3000) });
+          building.door(ctx, { wall: walls.element(1), along: mm(3000), width: mm(914), height: mm(2134), mark: name });
+          place(p, name);
+        });
+        const names = Object.keys(rooms);
+        ctx.report("r", Object.fromEntries(names.map((name, i) => [name, building.pathOfTravel(ctx, {
+          level, from: [{ at: at(i * 20_000 + 4500, 4500) }], to: [name], width: mm(914), doorWidth: mm(813),
+        })])));
+      },
+    });
+    const r = report<Record<string, PathOfTravelResult>>(await run(empty(), script), "r");
+    const lengthOf = (name: string) => { const l = r[name]?.routes[0]?.length; return l ? measureIn(l, "mm") : null; };
+    // Straight to the doorway is 4743 mm. Each room with nothing in the way gives the empty room's own route.
+    expect(lengthOf("empty")).toBeGreaterThanOrEqual(4743);
+    expect(lengthOf("empty")).toBeLessThan(4800);
+    for (const name of ["trim", "low", "overhead"]) {
+      expect(r[name]?.routes[0]).toMatchObject({ status: "reached", clear: true });
+      expect(lengthOf(name)).toBeCloseTo(lengthOf("empty") ?? 0, 0);
+    }
+    // A ring too high to step over shuts the start in, which the search says; the start is not inside it.
+    expect(r.ring?.routes[0]?.status).toBe("not_found");
+    expect(r.solid?.routes[0]).toMatchObject({ status: "no_route", clear: false });
+    expect(r.trim).toMatchObject({ obstructedDoors: [], approximate: [], bodies: { outer: 0 } });
+  });
+
+  it("says which outlines are larger than what they stand for, and never calls a start inside one no route", async () => {
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = room(ctx);
+        const spec = { level, to: ["D1"], width: mm(600) };
+        // An L-shaped queue is kept clear as its hull, which holds this start in its inside corner.
+        const queue = { label: "Queue", outline: [at(300, 300), at(1900, 300), at(1900, 500), at(500, 500), at(500, 1900), at(300, 1900)] };
+        ctx.report("inside", building.pathOfTravel(ctx, { ...spec, from: [{ at: at(900, 900) }], keepOut: [queue] }));
+        ctx.report("beside", building.pathOfTravel(ctx, { ...spec, from: [{ at: at(4800, 1000) }], keepOut: [queue] }));
+      },
+    });
+    const out = await run(empty(), script);
+    expect(report(out, "inside")).toMatchObject({ approximate: ["Queue"], routes: [{ status: "not_checked", clear: false, inside: "Queue" }] });
+    const beside = report<PathOfTravelResult>(out, "beside");
+    expect(beside.routes[0]).toMatchObject({ status: "reached", clear: true });
+    expect(beside.routes[0]?.message).toContain("see approximate");
+  });
+
   it("names the body a start stands in, and refuses what it cannot read or resolve", async () => {
     const inTable = defineScript({
       kind: "layout", reads: { all: true }, parameters: {},

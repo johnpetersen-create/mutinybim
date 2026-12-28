@@ -338,7 +338,8 @@ export function steppedDemand(total: number, steps: readonly DemandProfileStep[]
 }
 
 function steppedWords(steps: readonly DemandProfileStep[], unit: UnitCode): string {
-  if (steps.length === 1) return pct(steps[0]!.factor);
+  const [first] = steps;
+  if (first && steps.length === 1) return pct(first.factor);
   const parts: string[] = [];
   let from = 0;
   for (const [i, s] of steps.entries()) {
@@ -361,24 +362,35 @@ function largestUnitTotal(list: readonly DemandUnitGroup[], remaining: number): 
   return total;
 }
 
+function missingCurvePoint(points: readonly DemandCurvePoint[], i: number): DemandProfileError {
+  return new DemandProfileError(points.length === 0 ? "The curve has no points." : `The curve is missing point ${i + 1}.`);
+}
+
+/** One of a curve's points. A checked profile has them all; one read without that check may not. */
+function curvePoint(points: readonly DemandCurvePoint[], i: number): DemandCurvePoint {
+  const point = points[i];
+  if (!point) throw missingCurvePoint(points, i);
+  return point;
+}
+
 /** Where `x` falls on a curve; null when it is past the last point and the curve refuses to go on. */
 export function curveValue(rule: Extract<DemandRule, { kind: "curve" }>, x: number): number | null {
   const points = rule.points;
-  const first = points[0]!;
-  const last = points[points.length - 1]!;
+  const first = curvePoint(points, 0);
   if (x <= first.at) return first.value;
+  const last = curvePoint(points, points.length - 1);
   if (x > last.at) {
     const beyond = rule.beyond ?? "refuse";
     if (beyond === "hold" || (beyond !== "refuse" && rule.between === "previous")) return last.value;
     if (beyond === "refuse") return null;
-    const before = points[points.length - 2];
-    if (!before) return last.value;
+    if (points.length === 1) return last.value;
+    const before = curvePoint(points, points.length - 2);
     return last.value + ((last.value - before.value) / (last.at - before.at)) * (x - last.at);
   }
   for (let i = 1; i < points.length; i++) {
-    const hi = points[i]!;
+    const hi = curvePoint(points, i);
     if (x > hi.at) continue;
-    const lo = points[i - 1]!;
+    const lo = curvePoint(points, i - 1);
     if (x === hi.at || rule.between === "next") return hi.value;
     if (rule.between === "previous") return lo.value;
     return lo.value + ((hi.value - lo.value) / (hi.at - lo.at)) * (x - lo.at);
@@ -439,7 +451,8 @@ function applyRule(rule: DemandRule, ctx: RuleContext): { readonly demand: numbe
         let want = rank.units ?? Number.POSITIVE_INFINITY;
         let taken = 0;
         while (want > 0 && at < sorted.length) {
-          const group = sorted[at]!;
+          const group = sorted[at];
+          if (!group) throw new DemandProfileError(`${ctx.line} of ${ctx.profile.label} is missing one of the loads it ranks.`);
           const take = Math.min(want, group.quantity - used);
           demand += take * group.value * rank.factor;
           taken += take;
@@ -458,7 +471,10 @@ function applyRule(rule: DemandRule, ctx: RuleContext): { readonly demand: numbe
       const x = rule.by === "units" ? units : total;
       const value = curveValue(rule, x);
       const where = rule.by === "units" ? plural(units, "unit") : precise(total, loadUnit);
-      if (value === null) throw new DemandProfileError(`${ctx.line} of ${ctx.profile.label} has a curve that stops at ${rule.by === "units" ? plural(rule.points[rule.points.length - 1]!.at, "unit") : precise(rule.points[rule.points.length - 1]!.at, loadUnit)}; this node has ${where}. Add points to the curve, or say what it does beyond its last point.`);
+      if (value === null) {
+        const end = curvePoint(rule.points, rule.points.length - 1).at;
+        throw new DemandProfileError(`${ctx.line} of ${ctx.profile.label} has a curve that stops at ${rule.by === "units" ? plural(end, "unit") : precise(end, loadUnit)}; this node has ${where}. Add points to the curve, or say what it does beyond its last point.`);
+      }
       return { demand: value, basis: `${where} on the curve: ${precise(value, outUnit)}` };
     }
     case "larger_of":
@@ -469,7 +485,8 @@ function applyRule(rule: DemandRule, ctx: RuleContext): { readonly demand: numbe
         const out = applyRule(inner, ctx);
         if (!best || (larger ? out.demand > best.demand : out.demand < best.demand)) best = out;
       }
-      return { demand: best!.demand, basis: `${best!.basis} (the ${larger ? "larger" : "smaller"} of ${rule.rules.length} rules)` };
+      if (!best) throw new DemandProfileError(`${ctx.line} of ${ctx.profile.label} compares rules but lists none.`);
+      return { demand: best.demand, basis: `${best.basis} (the ${larger ? "larger" : "smaller"} of ${rule.rules.length} rules)` };
     }
     case "formula":
       return runDemandFormula(ctx.formulas, rule.expression, { profile: ctx.profile, line: ctx.line, list, units, facts: ctx.facts });
@@ -574,10 +591,10 @@ interface Checked {
   readonly formulas: DemandFormulas;
 }
 
-const checked = new WeakMap<DemandProfile, Checked>();
+const checked = new WeakMap<object, Checked>();
 const NO_FORMULAS: DemandFormulas = new Map();
 
-function check(profile: DemandProfile): Checked {
+function check(profile: unknown): Checked {
   if (typeof profile !== "object" || profile === null) return { problems: ["the profile is not an object"], formulas: NO_FORMULAS };
   let out = checked.get(profile);
   if (!out) {
@@ -587,12 +604,14 @@ function check(profile: DemandProfile): Checked {
   return out;
 }
 
-function checkProfile(profile: DemandProfile): Checked {
-  for (const line of isReadonlyArray(profile.lines) ? profile.lines : []) {
-    if (line && typeof line === "object" && "rule" in line && ruleTooDeep(line.rule)) return { problems: [`${String(line.key)}: rules nest more than ${DEMAND_RULE_MAX_DEPTH} deep`], formulas: NO_FORMULAS };
+function checkProfile(stored: object): Checked {
+  const lines = "lines" in stored ? stored.lines : undefined;
+  for (const line of isReadonlyArray(lines) ? lines : []) {
+    if (line && typeof line === "object" && "rule" in line && ruleTooDeep(line.rule)) return { problems: [`${String("key" in line ? line.key : undefined)}: rules nest more than ${DEMAND_RULE_MAX_DEPTH} deep`], formulas: NO_FORMULAS };
   }
-  const parsed = storedProfile.safeParse(profile);
+  const parsed = storedProfile.safeParse(stored);
   if (!parsed.success) return { problems: parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`), formulas: NO_FORMULAS };
+  const profile = stored as DemandProfile; // `storedProfile` has just checked its shape
   const problems: string[] = [];
   const bad = (what: string) => problems.push(what);
   if (profile.schema !== DEMAND_PROFILE_SCHEMA) bad(`schema ${String(profile.schema)} is not ${DEMAND_PROFILE_SCHEMA}`);
@@ -668,7 +687,7 @@ function checkProfile(profile: DemandProfile): Checked {
           if (s.upTo !== null && !(s.upTo > last)) bad(`${where}: band ${i + 1} must end above the one before it`);
           last = s.upTo ?? last;
         }
-        if (r.steps.length === 0 || r.steps[r.steps.length - 1]!.upTo !== null) bad(`${where}: the last band must be open-ended`);
+        if (r.steps.at(-1)?.upTo !== null) bad(`${where}: the last band must be open-ended`);
         return;
       }
       case "by_count":
@@ -676,7 +695,8 @@ function checkProfile(profile: DemandProfile): Checked {
         if (r.kind === "by_count") scales();
         if (r.rows.length === 0) bad(`${where} has no rows`);
         for (const [i, row] of r.rows.entries()) {
-          if (i > 0 && !(row.minUnits < r.rows[i - 1]!.minUnits)) bad(`${where}: rows run from the largest count down`);
+          const above = r.rows[i - 1];
+          if (above && !(row.minUnits < above.minUnits)) bad(`${where}: rows run from the largest count down`);
           if ("factor" in row && !factorOk(row.factor)) bad(`${where}: the factor at ${row.minUnits} units must be between 0 and 1`);
         }
         return;
@@ -687,11 +707,14 @@ function checkProfile(profile: DemandProfile): Checked {
           if (!factorOk(rank.factor)) bad(`${where}: the factor of rank ${i + 1} must be between 0 and 1`);
           if (rank.units === null && i !== r.ranks.length - 1) bad(`${where}: only the last rank may take the rest`);
         }
-        if (r.ranks.length > 0 && r.ranks[r.ranks.length - 1]!.units !== null) bad(`${where}: the last rank must take the rest (units: null), so every unit has a factor`);
+        if (r.ranks.length > 0 && r.ranks.at(-1)?.units !== null) bad(`${where}: the last rank must take the rest (units: null), so every unit has a factor`);
         return;
       case "curve":
         if (r.points.length === 0) bad(`${where}: the curve has no points`);
-        for (const [i, p] of r.points.entries()) if (i > 0 && !(p.at > r.points[i - 1]!.at)) bad(`${where}: curve points run from the smallest up, each above the one before`);
+        for (const [i, p] of r.points.entries()) {
+          const before = r.points[i - 1];
+          if (before && !(p.at > before.at)) bad(`${where}: curve points run from the smallest up, each above the one before`);
+        }
         if (r.beyond === "extend" && r.between !== "linear") bad(`${where}: only a straight-line curve can carry on past its last point`);
         return;
       case "larger_of":
@@ -764,7 +787,7 @@ function checkProfile(profile: DemandProfile): Checked {
 }
 
 /** Every problem with a profile, in plain words; empty when it can be evaluated. */
-export function validateDemandProfile(profile: DemandProfile): string[] {
+export function validateDemandProfile(profile: unknown): string[] {
   return [...check(profile).problems];
 }
 
@@ -862,19 +885,19 @@ export function evaluateDemandProfile(profile: DemandProfile, input: DemandProfi
   const kept = new Map<string, string | null>();
   for (const line of profile.lines) {
     if (line.kind !== "noncoincident") continue;
-    let best: { readonly key: string; readonly value: number } | null = null;
+    let best: { readonly set: (typeof line.sets)[number]; readonly value: number } | null = null;
     const present = line.sets.filter((set) => set.parts.some((p) => (byClass.get(p.class) ?? []).length > 0));
     for (const set of present) {
       const value = set.parts.reduce((a, p) => a + sum(byClass.get(p.class) ?? []) * (p.factor ?? 1), 0);
-      if (!best || value > best.value) best = { key: set.key, value };
+      if (!best || value > best.value) best = { set, value };
     }
-    kept.set(line.key, best?.key ?? null);
+    kept.set(line.key, best?.set.key ?? null);
     if (!best) continue;
-    const keptSet = line.sets.find((s) => s.key === best.key)!;
+    const keptSet = best.set;
     const keptClasses = new Set(keptSet.parts.map((p) => p.class));
     const dropped = new Set<string>();
     for (const set of present) {
-      if (set.key === best.key) continue;
+      if (set.key === keptSet.key) continue;
       omitted.push(set.key);
       for (const p of set.parts) if (!keptClasses.has(p.class)) dropped.add(p.class);
     }
@@ -916,11 +939,12 @@ export function evaluateDemandProfile(profile: DemandProfile, input: DemandProfi
       if (fromFact === undefined) notes.push(`${line.label}: ${line.unitsFact} was not given, so the ${plural(unitCount, "modelled unit")} were counted instead.`);
       else unitCount = fromFact;
     }
-    const ruled = line.minUnitValue === undefined ? list : list.map((u) => (u.value < line.minUnitValue! ? { ...u, value: line.minUnitValue! } : u));
+    const { minUnitValue } = line;
+    const ruled = minUnitValue === undefined ? list : list.map((u) => (u.value < minUnitValue ? { ...u, value: minUnitValue } : u));
     const out = applyRule(line.rule, { profile, line: line.key, list: ruled, units: unitCount, facts, formulas, sameMeasure });
     if (!(Number.isFinite(out.demand) && out.demand >= 0)) throw new DemandProfileError(`${line.key} of ${profile.label} worked out to ${String(out.demand)}, which is not a load. Check the rule.`);
     const raised = sum(ruled) - sum(list);
-    row(line.key, line.label, list, unitCount, out.demand, `${line.basis ?? out.basis}${raised > 0 ? `; each unit counted at ${amount(line.minUnitValue!, loadUnit)} or more` : ""}`, line.cite);
+    row(line.key, line.label, list, unitCount, out.demand, `${line.basis ?? out.basis}${minUnitValue !== undefined && raised > 0 ? `; each unit counted at ${amount(minUnitValue, loadUnit)} or more` : ""}`, line.cite);
   }
 
   const unlisted = [...byClass.keys()].filter((c) => !used.has(c)).sort();
@@ -1048,13 +1072,14 @@ export function overrideDemandProfile(base: DemandProfile, change: DemandProfile
   }
   const parsed = storedChange.safeParse(change);
   if (!parsed.success) throw new DemandProfileError(`Invalid demand profile change: ${parsed.error.issues.map((issue) => issue.path.join(".") || "change").join(", ")}.`);
+  const wrongOverride = (line: DemandLine) => new DemandProfileError(line.kind === "largest_adder" ? `${line.key} is a largest-unit adder: give the override a factor, not a rule.` : `${line.key} is a class line: give the override a rule, not a factor.`);
   const byLine = new Map<string, DemandProfileOverride>();
   for (const o of change.overrides) {
     const target = base.lines.find((l) => l.key === o.line);
     if (!target) throw new DemandProfileError(`${base.label} has no line ${o.line}. Its lines: ${base.lines.map((l) => l.key).join(", ")}.`);
     if (target.kind === "noncoincident") throw new DemandProfileError(`${o.line} is a noncoincident line; only a class line's rule or an adder's factor can be overridden.`);
     if (target.kind === "largest_adder" ? o.factor === undefined || o.rule !== undefined : o.rule === undefined || o.factor !== undefined) {
-      throw new DemandProfileError(target.kind === "largest_adder" ? `${o.line} is a largest-unit adder: give the override a factor, not a rule.` : `${o.line} is a class line: give the override a rule, not a factor.`);
+      throw wrongOverride(target);
     }
     if (byLine.has(o.line)) throw new DemandProfileError(`${o.line} is overridden twice.`);
     byLine.set(o.line, o);
@@ -1063,9 +1088,13 @@ export function overrideDemandProfile(base: DemandProfile, change: DemandProfile
     const o = byLine.get(line.key);
     if (!o || line.kind === "noncoincident") return line;
     const decided: DemandProfileCite[] = [{ source: "design_criteria", code: change.label, edition: null, clause: `version ${change.version}, override of ${base.label}`, detail: `${o.reason.trim()}${o.by ? ` (${o.by.trim()})` : ""}` }];
-    if (line.kind === "largest_adder") return { ...line, factor: o.factor!, cite: decided };
+    if (line.kind === "largest_adder") {
+      if (o.factor === undefined) throw wrongOverride(line);
+      return { ...line, factor: o.factor, cite: decided };
+    }
+    if (o.rule === undefined) throw wrongOverride(line);
     const { basis: _generated, ...rest } = line;
-    return { ...rest, rule: o.rule!, cite: decided };
+    return { ...rest, rule: o.rule, cite: decided };
   });
   const out: DemandProfile = { ...base, ...(change.inventoryOnly ? { inventoryOnly: true } : {}), id: change.id, label: change.label, version: change.version, verification: { status: base.verification.status === "unverified" ? "unverified" : "firm", note: `Overrides ${[...byLine.keys()].join(", ")} of ${base.label} (${base.version}).${base.verification.status === "unverified" ? ` The base profile is itself unverified: ${base.verification.note}` : ""}` }, lines };
   const problems = validateDemandProfile(out);
