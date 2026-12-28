@@ -17,7 +17,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`equipment.setHost`](#equipmentsethost): Stands placed parts on a slab or roof (`onSlab`), or takes them off it (`null`), with an optional curb or stand height (`curb`; `null` removes it, absent keeps it).
 - [`equipment.setClass`](#equipmentsetclass): Gives placed parts a class, or clears it with `classId: null` (`set_element_class`): the `parts` named, and every part placed so far of a part `type`.
 - [`equipment.changeLevel`](#equipmentchangelevel): Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`).
-- [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
+- [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), scene keypads, 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
 
 ## equipment.setPosition
 
@@ -907,13 +907,13 @@ export default defineScript({
 
 ## equipment.controlZone
 
-Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924). Writes declared `instanceParams` and automatically falls back to `electrical.switch_leg` / `electrical.control_type` / `electrical.control_emergency_mode` pack parameters so custom or firm part types never lose control-zone metadata. Turning emergency on keeps a stated `electrical.emergency_mode` and never writes a guessed one: without a stated source the calc shows an inferred source (lighting inverter on the branch, else a battery pack) and gives no egress credit until a source is declared (the same rule as the editor). When enabling emergency power on a fixture with photometric settings, include its supply in reads.ids or read all parts so the source can be checked.
+Binds switches (single-pole, 3-way/4-way travelers), scene keypads, 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924). Give custom electrical devices that control lighting the `device_role` value `lighting_control`. A keypad without a role needs both a switch leg and a protocol. Writes declared `instanceParams` and automatically falls back to `electrical.switch_leg` / `electrical.control_type` / `electrical.control_emergency_mode` pack parameters so custom or firm part types never lose control-zone metadata. Turning emergency on keeps a stated `electrical.emergency_mode` and never writes a guessed one: without a stated source the calc shows an inferred source (lighting inverter on the branch, else a battery pack) and gives no egress credit until a source is declared (the same rule as the editor). When enabling emergency power on a fixture with photometric settings, include its supply in reads.ids or read all parts so the source can be checked.
 
 ```ts
 controlZone(ctx: ScriptContext, spec: { leg: string; controllers: readonly (string | PlacedPart)[]; loads: readonly (string | PlacedPart)[]; protocol?: "line_voltage" | "0-10v" | "dali" | "low_voltage" | "wireless"; emergencyMode?: "none" | "unswitched" | "switched" }): void
 ```
 
-Topics: switching, switch leg, 0-10v, dimmer, occupancy sensor, controls, lighting control, controlled receptacle, emergency lighting, ul 924
+Topics: switching, switch leg, scene keypad, keypad, 0-10v, dimmer, occupancy sensor, controls, lighting control, controlled receptacle, emergency lighting, ul 924
 
 <details><summary>Example script</summary>
 

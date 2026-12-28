@@ -1552,7 +1552,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "switched-lighting",
     title: "Power lines to switched lights",
-    builds: "On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Fixture loads stay on the same circuit.",
+    builds: "On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Automatic chamfered runs try to clear visible light symbols. Fixture loads stay on the same circuit.",
     fixture: "showcase",
     topics: ["switched lighting", "switch to switch", "branch power", "switch legs", "documents.setCircuitGraphics", "showSwitchedFixturePower"],
   },

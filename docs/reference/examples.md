@@ -28092,7 +28092,7 @@ export default defineScript({
 
 ## Power lines to switched lights
 
-On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Fixture loads stay on the same circuit.
+On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Automatic chamfered runs try to clear visible light symbols. Fixture loads stay on the same circuit.
 
 Run it: `npm run example -- switched-lighting --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/switched-lighting.ts`](../../packages/bim-script/examples/switched-lighting.ts).
 
@@ -28105,11 +28105,12 @@ export default defineScript({
   kind: "layout",
   reads: { kinds: ["view"] },
   parameters: {
+    chamfered: { type: "boolean", label: "Use automatic chamfered routing around light fixtures", default: false },
     curvedHomeRuns: { type: "boolean", label: "Curved home runs", default: true },
     showCircuits: { type: "boolean", label: "Branch power lines", default: true },
     showSwitchedFixturePower: { type: "boolean", label: "Power lines to switched lights", default: true },
   },
-  run(ctx, { curvedHomeRuns, showCircuits, showSwitchedFixturePower }) {
+  run(ctx, { chamfered, curvedHomeRuns, showCircuits, showSwitchedFixturePower }) {
     const plan = "view-elec-ctrl";
     if (!ctx.model.find(plan)) {
       ctx.report("No edits", "Open Showcase to try the lighting controls on E-102.");
@@ -28120,6 +28121,7 @@ export default defineScript({
       : showSwitchedFixturePower ? "Show power lines to switched lights" : "Show only switch legs at switched lights";
     ctx.note({ publicNote: label });
     documents.setCircuitGraphics(ctx, plan, {
+      ...(chamfered ? { style: "chamfered" } : {}),
       showCircuits, homeRuns: true, curvedHomeRuns, switchLegs: true, showSwitchedFixturePower,
     });
     ctx.label(label);

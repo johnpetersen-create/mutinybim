@@ -4564,13 +4564,13 @@ export default defineScript({
 
 ## documents.setCircuitGraphics
 
-By default, switch legs serve lights with a visible wall control on the same branch. Solid lines connect switches and unswitched loads. Use `showSwitchedFixturePower: true` to draw both lines to switched lights. Use `showCircuits: false, homeRuns: true` for home runs without branch lines or numbers. New electrical plans without circuit settings use curved home runs. Set `curvedHomeRuns: true` on an existing plan for curved arrows with centered circuit labels or false for straight arrows. Manually routed arrows keep their shape. Sets style, leg letters and ANSI/NECA 100 wire hash marks (`home_runs`, `home_runs_and_switch_legs`, or `all_runs`) while keeping existing wire waypoints and home-run offsets intact. With `style: "chamfered"`, set `chamferRadiusMm` to a positive radius in paper mm for rounded wire corners. Short legs limit the radius. Pass null to restore automatic rounding.
+By default, switch legs serve lights with a visible wall control on the same branch. Solid lines connect switches and unswitched loads. Use `showSwitchedFixturePower: true` to draw both lines to switched lights. Use `showCircuits: false, homeRuns: true` for home runs without branch lines or numbers. New electrical plans without circuit settings use curved home runs. Set `curvedHomeRuns: true` on an existing plan for curved arrows with centered circuit labels or false for straight arrows. Manually routed arrows keep their shape. Sets style, leg letters and ANSI/NECA 100 wire hash marks (`home_runs`, `home_runs_and_switch_legs`, or `all_runs`) while keeping existing wire waypoints and home-run offsets intact. Automatic chamfered and orthogonal spans try to avoid visible light symbols. Pinned waypoints stay in place. With `style: "chamfered"`, set `chamferRadiusMm` to a positive radius in paper mm for rounded wire corners. Short legs limit the radius. Pass null to restore automatic rounding.
 
 ```ts
 setCircuitGraphics(ctx: ScriptContext, viewRef: string, settings: CircuitGraphicsSettingsSpec): void
 ```
 
-Topics: circuit graphics, wire style, chamfered wire, wire corner radius, rounded wire corners, hash marks, tick marks, switch legs, home runs, controls plan, switched lighting, branch power lines, switched fixture power, showSwitchedFixturePower, home runs only, curved home runs, home run arrow, circuit labels, curvedHomeRuns
+Topics: circuit graphics, wire style, avoid light fixtures, wires over lights, automatic wire routing, chamfered wire, wire corner radius, rounded wire corners, hash marks, tick marks, switch legs, home runs, controls plan, switched lighting, branch power lines, switched fixture power, showSwitchedFixturePower, home runs only, curved home runs, home run arrow, circuit labels, curvedHomeRuns
 
 <details><summary>Example script</summary>
 
