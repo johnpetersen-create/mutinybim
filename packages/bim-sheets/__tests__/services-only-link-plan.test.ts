@@ -10,6 +10,7 @@ import type { ReferencePlan } from "@permitzip/bim-kernel";
 import { cutIfcPlan, deriveModelFrame, IfcFrameError, listStoreys, type PlanCutResult } from "../src/ifc-plan";
 import { IDENTITY4 } from "../src/plan-geometry";
 import { FIRST_PARTY_LINKED_DISPLAY } from "./fixtures/linked-display";
+import { shiftMeshes as shift } from "./fixtures/shift-meshes";
 import { DUCT_MM, servicesIfc, type ServicesBody, type ServicesIfcOptions } from "./fixtures/services-link-ifc";
 
 const BOX = { min: { x: DUCT_MM.minX, y: DUCT_MM.minY }, max: { x: DUCT_MM.maxX, y: DUCT_MM.maxY } };
@@ -38,20 +39,10 @@ const cut = (opts: ServicesIfcOptions): PlanCutResult => open(opts, (id, bytes) 
 
 const lines = (plan: ReferencePlan) => plan.layers.reduce((n, l) => n + l.segments.length / 4, 0);
 
-/** web-ifc handing back every mesh this far (metres, along the file's X) from where the file puts it; or only the first few it reads. */
+/** Every mesh, or the first few read, this far from where the file puts it. */
 function shiftMeshes(byMetres: number, only = Infinity): void {
-  const real = api.GetFlatMesh.bind(api);
   let read = 0;
-  jest.spyOn(api, "GetFlatMesh").mockImplementation((model, id) => {
-    const mesh = real(model, id);
-    if (read++ >= only) return mesh;
-    const get = (i: number) => {
-      const g = mesh.geometries.get(i);
-      return { ...g, flatTransformation: g.flatTransformation.map((v, k) => (k === 12 ? v + byMetres : v)) };
-    };
-    const geometries = new Proxy(mesh.geometries, { get: (all, key) => (key === "get" ? get : key === "size" ? () => all.size() : undefined) });
-    return { ...mesh, geometries };
-  });
+  shift(api, byMetres, () => read++ < only);
 }
 
 function refusal(opts: ServicesIfcOptions, recentre = false): IfcFrameError {
