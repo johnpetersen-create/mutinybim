@@ -738,6 +738,78 @@ describe("a door and a recess in each other's way", () => {
   });
 });
 
+describe("two recesses in one face", () => {
+  const SAYS = "Recess r in Wall w-1 now overlaps recess s on the same face";
+  const second = (over: Partial<WallRecess> = {}): WallRecess => recess({ id: "s", fromMm: 1900, toMm: 2700, ...over });
+  const found = (m: Log) => recessProblems(m.head.elements, wallOf(m.head)).filter((p) => p.problem === "recess").map((p) => [p.cutId, p.otherCutId, p.words]);
+  /** Turns w-1 to 4 in 5 of its length along x: each middle moves in by a fifth, and each recess keeps its size. */
+  const turn = drag("end", { x: 6000, y: 4500 }, { disjoin: true });
+
+  it("says it once: neither a further drag nor another edit repeats it, or is held up by it", () => {
+    const m = room([recess(), second()]);
+    expect(answer(m.head, turn)).toEqual([expect.any(String), SAYS]);
+    m.ok(turn);
+    expect(answer(m.head, drag("end", { x: 6000, y: 4600 }))).toEqual([expect.any(String)]);
+    expect(answer(m.head, { type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 220 })).toEqual([expect.any(String)]);
+    expect(answer(m.head, door(4000))).toHaveLength(1);
+  });
+
+  it("finds each pair once, whatever order and depth they have", () => {
+    const three = [recess(), second({ fromMm: 1700, depthMm: 40 }), second({ id: "t", fromMm: 2600, toMm: 3000 })];
+    expect(found(room(three))).toEqual([["r", "s", expect.any(String)], ["s", "t", expect.any(String)]]);
+    const m = room([recess(), second()]);
+    m.ok(turn);
+    const before = m.head;
+    store(m, [...(wallOf(m.head).cuts ?? [])].reverse());
+    expect(recessNotes(before, m.head, ["w-1"])).toEqual([]);
+  });
+
+  it("compares what is cut: not above a sloping top, and each from its own foot on a sloping one", () => {
+    const on = (bodyProfile: Wall["bodyProfile"], cuts: readonly WallCut[]) => {
+      const m = room(cuts);
+      m.head = { ...m.head, elements: { ...m.head.elements, "w-1": { ...wallOf(m.head), bodyProfile } } } as ModelState;
+      return found(m);
+    };
+    // The top falls from 3000 to 1000. Where the two cross, from 4000 to 4500, it is under 1667.
+    const falling = [{ atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 6000, baseMm: 0, topMm: 1000 }];
+    const pair = (bottomMm: number) => [recess({ fromMm: 1000, toMm: 4500, bottomMm, topMm: 2000 }), second({ fromMm: 4000, toMm: 4800, bottomMm: 500, topMm: 2000 })];
+    expect(on(falling, pair(1700))).toEqual([]);
+    expect(on(falling, pair(1200))).toHaveLength(1);
+    expect(on(undefined, pair(1700))).toHaveLength(1);
+    // The foot rises 1 in 5, so the middles' feet are 200 apart: at one height above it, the second is 200 higher.
+    const rising = [{ atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 6000, baseMm: 1200, topMm: 4200 }];
+    const stacked = (topMm: number) => [recess({ fromMm: 1000, toMm: 3000, bottomMm: 500, topMm }), second({ fromMm: 2000, toMm: 4000, bottomMm: 1000, topMm: 1500 })];
+    expect(on(rising, stacked(1200))).toEqual([]);
+    expect(on(rising, stacked(1210))).toHaveLength(1);
+    expect(on(undefined, stacked(1200))).toHaveLength(1);
+  });
+
+  it("says so for one that is cut again and after a merge, and nothing new for a neighbour's pull or a swap", () => {
+    // Too deep for the wall until it is made thicker.
+    const thin = room([recess(), second({ fromMm: 1700, depthMm: 250 })]);
+    expect(found(thin)).toEqual([]);
+    expect(answer(thin.head, { type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 300 }).slice(1)).toEqual(["Recess s in Wall w-1 is cut again", SAYS]);
+    // A neighbour that turns the wall leaves both as far from its start as they were.
+    const pulled = room([recess(), second()]);
+    const pull = { type: "move_line_end", elementId: "w-2", end: "start", to: { x: 6000, y: 4500 } };
+    pulled.ok({ type: "move_line_end", elementId: "w-2", end: "end", to: { x: 6000, y: 8000 }, disjoin: true });
+    expect(answer(pulled.head, pull)).toHaveLength(1);
+    pulled.ok(pull);
+    expect(wallOf(pulled.head).end).toEqual({ x: 6000, y: 4500 });
+    expect(found(pulled)).toEqual([]);
+    // Trading ends keeps an overlap that was there, and says nothing new.
+    const swapped = room([recess(), second({ fromMm: 1700 })]);
+    expect(answer(swapped.head, place({ x: 6000, y: 0 }, { x: 0, y: 0 }))).toHaveLength(1);
+    swapped.ok(place({ x: 6000, y: 0 }, { x: 0, y: 0 }));
+    expect(found(swapped)).toHaveLength(1);
+    const merged = room([recess()]);
+    const record = { ...wallOf(merged.head), cuts: [recess(), second({ fromMm: 1700 })] };
+    const res = executeCommand(merged.head, { type: "merge_branch_part" } as never, { mergeLanding: { writes: [{ elementId: record.id, record }], add: [], remove: [] } } as never);
+    if (!res.ok) throw new Error(res.error.message);
+    expect(recessProblems(res.model.elements, record).map((p) => p.problem)).toEqual(["recess"]);
+  });
+});
+
 describe("two people editing at once", () => {
   /** `second` was sent from the revision before `first` landed. */
   const race = (first: Record<string, unknown>, second: Record<string, unknown>): ModelState | string => {
