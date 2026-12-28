@@ -8,6 +8,7 @@
 import * as WebIFC from "web-ifc";
 import type { ReferencePlan } from "@permitzip/bim-kernel";
 import { cutIfcPlan, deriveModelFrame, IfcFrameError, listStoreys, type PlanCutResult } from "../src/ifc-plan";
+import { unitFrame } from "../src/ifc-unit-frame";
 import { IDENTITY4 } from "../src/plan-geometry";
 import { FIRST_PARTY_LINKED_DISPLAY } from "./fixtures/linked-display";
 import { shiftMeshes as shift } from "./fixtures/shift-meshes";
@@ -118,6 +119,65 @@ describe("a linked file with only services", () => {
   });
 });
 
+describe("a linked file whose shapes can't all be compared", () => {
+  it.each<[string, ServicesIfcOptions, object]>([
+    ["faces cut back by an opening", { bodies: ["opening-cut"] }, { samples: 1, bodyChecks: 0 }],
+    ["a plain copy and a mirrored one", { bodies: ["plain-and-mirrored"] }, { samples: 2, bodyChecks: 1, bodiesInPlace: 1 }],
+    ["a plain copy and a stretched one", { bodies: ["plain-and-stretched"] }, { samples: 2, bodyChecks: 1, bodiesInPlace: 1 }],
+    ["a copy mirrored by its Axis3 alone", { bodies: ["flipped-copy"] }, { samples: 1, bodyChecks: 0 }],
+    ["two solids joined", { bodies: ["union"] }, { samples: 1, bodyChecks: 0 }],
+  ])("draws it, and counts nothing it can't compare as checked: %s", (_, opts, checked) => {
+    const { plan, frame } = cut(opts);
+    expect(plan.bounds).toEqual(BOX);
+    expect(frame.derivation).toMatchObject(checked);
+  });
+
+  it("still refuses faces cut back by an opening when the reader moved them", () => {
+    shiftMeshes(-0.01);
+    expect(refusal({ bodies: ["opening-cut"] }).reason).toBe("moved");
+  });
+
+  it("draws a solid pushed along a slope, and refuses it moved within the slope's own box", () => {
+    expect(cut({ bodies: ["tilted"] })).toMatchObject({ frame: { derivation: { bodyChecks: 1, bodiesInPlace: 1 } }, plan: { bounds: { min: { x: 3333.3 }, max: { x: 7333.3 } } } });
+    shiftMeshes(0.01);
+    expect(refusal({ bodies: ["tilted"] }).reason).toBe("moved");
+  });
+
+  it.each<ServicesBody>(["extruded", "faceted", "unmeasured", "flipped-copy", "dense"])("refuses %s drawn at the wrong size because the project leaves its units out", (body) => {
+    expect(refusal({ unit: "MILLIMETRE", projectUnits: false, bodies: [body], triangles: 5000 }).reason).toBe("wrong scale");
+  });
+
+  it("refuses a shape it can't measure when the reader turned it", () => {
+    const real = api.GetFlatMesh.bind(api);
+    jest.spyOn(api, "GetFlatMesh").mockImplementation((model, id) => {
+      const mesh = real(model, id);
+      const pg = mesh.geometries.get(0);
+      // A quarter turn about the mesh's own first axis: x stays, y takes z.
+      const [a, b, c, d, e, f, g, h, i, j, k, l, ...rest] = pg.flatTransformation;
+      const flatTransformation = [a, b, c, d, i, j, k, l, -Number(e), -Number(f), -Number(g), h, ...rest].map(Number);
+      return { ...mesh, geometries: new Proxy(mesh.geometries, { get: (all, key) => (key === "get" ? () => ({ ...pg, flatTransformation }) : key === "size" ? () => all.size() : undefined) }) };
+    });
+    expect(refusal({ bodies: ["unmeasured"] }).reason).toBe("moved");
+  });
+});
+
+describe("a linked file the reader can't place", () => {
+  it("refuses any file with something placed on a grid, sampled or not", () => {
+    expect(refusal({ onGrid: 1 }).reason).toBe("grid placement");
+    expect(refusal({ bodies: Array.from({ length: 200 }, () => "extruded" as const), onGrid: 1 }).reason).toBe("grid placement");
+  });
+
+  it.each(["HECTOMETRE", "DECAMETRE", "MICROMETRE", "NANOMETRE"] as const)("refuses a length unit it doesn't know: %s", (unit) => {
+    expect(() => cut({ unit })).toThrow(`Unsupported length unit ${unit}`);
+    expect(() => open({ unit }, (id) => listStoreys(api, id, IDENTITY4))).toThrow(`Unsupported length unit ${unit}`);
+  });
+
+  it("falls back only when the measurement had nothing sound to go on", () => {
+    const walls: ServicesIfcOptions = { unit: "MILLIMETRE", kind: "IFCWALLSTANDARDCASE", projectUnits: false };
+    expect(refusal(walls)).toMatchObject({ reason: "wrong scale", message: expect.stringMatching(/^web-ifc scaled meshes by/) as unknown });
+  });
+});
+
 describe("a linked file the reader puts in the wrong place", () => {
   const measured: ServicesBody[] = ["extruded", "offset", "clipped-offset", "round", "faceted", "tessellated", "scaled-copy"];
   it.each(measured.flatMap((body) => [0.01, -0.01, 1].map((by) => [body, by] as const)))("refuses %s moved by %s m", (body, by) => {
@@ -141,28 +201,120 @@ describe("a linked file the reader puts in the wrong place", () => {
 });
 
 describe("a large file", () => {
-  it("reads a fixed number of objects", () => {
+  const many = (body: ServicesBody, length: number) => Array.from({ length }, () => body);
+
+  it("checks a fixed number of shapes, spread over the file", () => {
     const meshes = jest.spyOn(api, "GetFlatMesh");
-    open({ bodies: Array.from({ length: 500 }, () => "faceted" as const) }, (id) => deriveModelFrame(api, id));
-    expect(meshes.mock.calls.length).toBeLessThanOrEqual(60);
+    const ids = open({ bodies: many("faceted", 500) }, (id) => {
+      deriveModelFrame(api, id);
+      return [...api.GetLineIDsWithType(id, WebIFC.IFCFLOWSEGMENT)];
+    });
+    const looked = meshes.mock.calls.map(([, id]) => ids.indexOf(id));
+    expect(looked).toHaveLength(60);
+    // Eight apart, so no stretch of the file goes unseen.
+    expect(looked).toEqual(looked.map((_, i) => i * 8));
+  });
+
+  it("reads each shape once, however many copies there are", () => {
+    const lines = jest.spyOn(api, "GetLine");
+    const geometries = jest.spyOn(api, "GetGeometry");
+    open({ bodies: many("dense-copies", 15), triangles: 200, copies: 50 }, (id) => {
+      expect(deriveModelFrame(api, id).derivation).toMatchObject({ samples: 60, bodyChecks: 60, bodiesInPlace: 60 });
+      const shapes = new Set(api.GetLineIDsWithType(id, WebIFC.IFCTRIANGULATEDFACESET));
+      expect(lines.mock.calls.filter(([, line]) => shapes.has(line))).toHaveLength(15);
+      expect(geometries).toHaveBeenCalledTimes(15);
+    });
+  });
+
+  it("never reads the points of a mesh too big to compare, and never counts it as checked", () => {
+    const lines = jest.spyOn(api, "GetLine");
+    const vertices = jest.spyOn(api, "GetVertexArray");
+    open({ bodies: ["dense", "extruded"], triangles: 5000 }, (id) => {
+      expect(deriveModelFrame(api, id).derivation).toMatchObject({ samples: 2, bodyChecks: 1, bodiesInPlace: 1 });
+      const [dense] = api.GetLineIDsWithType(id, WebIFC.IFCTRIANGULATEDFACESET);
+      expect(lines.mock.calls.map(([, line]) => line)).not.toContain(dense);
+      expect(vertices).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("stops after a few shapes when they are very heavy", () => {
+    const meshes = jest.spyOn(api, "GetFlatMesh");
+    const real = api.GetGeometry.bind(api);
+    jest.spyOn(api, "GetGeometry").mockImplementation((model, id) => {
+      const geometry = real(model, id);
+      return new Proxy(geometry, { get: (g, key) => (key === "GetIndexDataSize" ? () => 600_000 : key === "delete" ? () => g.delete() : key === "GetVertexDataSize" ? () => g.GetVertexDataSize() : () => 0) });
+    });
+    open({ bodies: many("faceted", 60) }, (id) => deriveModelFrame(api, id));
+    expect(meshes).toHaveBeenCalledTimes(10);
   });
 
   it("passes over ports without looking at them, and stops at a fixed number of openings", () => {
     const lookups = jest.spyOn(api, "GetLineType");
+    const placed = { bodyChecks: 1, bodiesInPlace: 1 };
     open({ bodies: ["extruded"], shapeless: { kind: "IFCDISTRIBUTIONPORT", count: 60_000 } }, (id) => {
-      expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 1, bodiesInPlace: 1 });
+      expect(deriveModelFrame(api, id).derivation).toMatchObject(placed);
     });
     expect(lookups.mock.calls.length).toBeLessThan(100);
     lookups.mockClear();
+    const lines = jest.spyOn(api, "GetLine");
     open({ bodies: ["extruded"], shapeless: { kind: "IFCOPENINGELEMENT", count: 60_000 } }, (id) => {
-      expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 1, bodiesInPlace: 1 });
+      expect(deriveModelFrame(api, id).derivation).toMatchObject(placed);
     });
     expect(lookups.mock.calls.length).toBeLessThan(50_100);
+    // The openings themselves are never read.
+    expect(lines.mock.calls.length).toBeLessThan(100);
+  });
+
+  it("reads a fixed number of objects that turn out to have no shape", () => {
+    const lines = jest.spyOn(api, "GetLine");
+    open({ bodies: ["extruded"], shapeless: { kind: "IFCFLOWSEGMENT", count: 10_000 } }, (id) => deriveModelFrame(api, id));
+    expect(lines.mock.calls.length).toBeLessThan(2100);
   });
 
   it("gives an empty plan when none of its objects has a shape, and refuses when it can't find the ones that do", () => {
     const shapeless = { kind: "IFCFLOWSEGMENT", count: 3000 } as const;
     expect(cut({ bodies: ["none"], shapeless }).stats.elementsWithGeometry).toBe(0);
     expect(refusal({ bodies: ["unreadable"], shapeless }).reason).toBe("no geometry");
+  });
+
+  it.each(["site", "space"] as const)("finds a shape on the %s behind thousands of elements without one", (shapeOn) => {
+    const shapeless = { kind: "IFCFLOWSEGMENT", count: 3000 } as const;
+    const lines = jest.spyOn(api, "GetLine");
+    open({ shapeOn, shapeless }, (id) => {
+      expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 1, bodiesInPlace: 1 });
+      // Looking further doesn't read the same elements again.
+      const elements = new Set(api.GetLineIDsWithType(id, WebIFC.IFCFLOWSEGMENT));
+      const read = lines.mock.calls.map(([, line]) => line).filter((line) => elements.has(line));
+      expect(read).toHaveLength(new Set(read).size);
+    });
+    shiftMeshes(0.01);
+    expect(refusal({ shapeOn, shapeless }).reason).toBe("moved");
+  });
+
+  it("frees every list and mesh it opens, when it refuses too", () => {
+    let held = 0;
+    const track = <T extends object>(value: T): T => {
+      held++;
+      return new Proxy(value, { get: (target, key) => {
+        const member: unknown = Reflect.get(target, key);
+        if (typeof member !== "function") return member;
+        return (...args: unknown[]): unknown => {
+          if (key === "delete") held--;
+          return Reflect.apply(member, target, args);
+        };
+      } });
+    };
+    const [ids, mesh, geometry] = [api.GetLineIDsWithType.bind(api), api.GetFlatMesh.bind(api), api.GetGeometry.bind(api)];
+    jest.spyOn(api, "GetLineIDsWithType").mockImplementation((...args) => track(ids(...args)));
+    jest.spyOn(api, "GetFlatMesh").mockImplementation((...args) => { const found = mesh(...args); return { ...found, geometries: track(found.geometries) }; });
+    jest.spyOn(api, "GetGeometry").mockImplementation((...args) => track(geometry(...args)));
+    const unit = { metres: 1, name: "METRE" };
+    open({ bodies: ["extruded", "faceted", "dense-copies"], triangles: 100 }, (id) => {
+      unitFrame(api, id, unit);
+      expect(held).toBe(0);
+      jest.spyOn(api, "GetVertexArray").mockImplementation(() => { throw new Error("out of memory"); });
+      expect(() => unitFrame(api, id, unit)).toThrow("out of memory");
+      expect(held).toBe(0);
+    });
   });
 });

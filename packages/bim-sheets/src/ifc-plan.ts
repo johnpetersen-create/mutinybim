@@ -13,7 +13,7 @@
  * No recentering: models open with COORDINATE_TO_ORIGIN false and the
  * derivation refuses a translation in the mesh normalisation.
  *   - a file with no object that measurement can use is placed from its length
- *     unit instead, then checked against its own shapes (unitFrame).
+ *     unit instead, then checked against its own shapes (ifc-unit-frame.ts).
  */
 import { createHash } from "node:crypto";
 import * as WebIFC from "web-ifc";
@@ -34,7 +34,6 @@ import {
   seenCut,
 } from "@permitzip/bim-kernel";
 import {
-  IDENTITY4,
   apply,
   arcThrough,
   cutTriangle,
@@ -50,56 +49,15 @@ import {
   type Mat4,
   type Vec3,
 } from "./plan-geometry";
+import { basis, direction, directBodyItems, enumToken, field, type IfcApi, line, listOf, numberOf, placement3d, point, refOf, stringOf, typeName } from "./ifc-lines";
+import { IfcFrameError, type IfcFrameReason, type IfcModelFrame, unitFrame } from "./ifc-unit-frame";
 import { LinkedHiddenLines, closedLoops, facingOutline3d, normalZ, symbolDepth } from "./linked-hidden-lines";
 
-export type IfcApi = WebIFC.IfcAPI;
 export { fromRowMajor, IDENTITY4 } from "./plan-geometry";
+export { IfcFrameError, type IfcFrameReason, type IfcModelFrame, type IfcApi };
 
 /** Element types sampled to measure web-ifc's mesh normalisation (unmapped bodies first). */
 const FRAME_SAMPLE_TYPES = [WebIFC.IFCWALL, WebIFC.IFCSLAB, WebIFC.IFCPIPESEGMENT, WebIFC.IFCDUCTSEGMENT, WebIFC.IFCCOLUMN];
-
-export interface IfcModelFrame {
-  /** Metres per project length unit, from IfcUnitAssignment. */
-  readonly lengthUnitMetres: number;
-  readonly lengthUnitName: string;
-  /** web-ifc mesh world (metres, Y-up) -> IFC project space (metres, Z-up). */
-  readonly meshToIfcMetres: Mat4;
-  readonly derivation: {
-    /** "measured": read off walls, slabs, pipes, ducts or columns. "length unit": those couldn't settle it (unitFrame). */
-    readonly method: "measured" | "length unit";
-    readonly samples: number;
-    readonly agreeing: number;
-    /** Extrusions whose authored origin was checked against their mapped-back mesh. */
-    readonly originChecks: number;
-    readonly originsContained: number;
-    /** Uniform scale found in web-ifc's normalisation; must equal lengthUnitMetres. */
-    readonly meshScale: number;
-    /** "length unit" only: shapes whose own written points could be compared with their mesh, and how many matched. */
-    readonly bodyChecks?: number;
-    readonly bodiesInPlace?: number;
-  };
-}
-
-export type IfcFrameReason =
-  /** Nothing to measure: no sampled object has a mesh, or the file has shapes and none can be read. */
-  | "no geometry"
-  /** Sampled objects exist, but none is a plain extrusion. */
-  | "no extrusion origins"
-  /** Extrusions whose origin is outside their own mesh: moved by the reader, or drawn that way. */
-  | "origins outside meshes"
-  | "inconsistent directions"
-  | "uneven scale"
-  | "wrong scale"
-  /** The reader's meshes are not where the file's own points say. */
-  | "moved";
-
-/** The reader's meshes can't be placed with certainty, so nothing of the file is drawn. */
-export class IfcFrameError extends Error {
-  constructor(readonly reason: IfcFrameReason, message: string) {
-    super(message);
-    this.name = "IfcFrameError";
-  }
-}
 
 /** Reasons that say today's measurement had nothing sound to go on, not that anything is wrong. */
 const UNSETTLED: ReadonlySet<IfcFrameReason> = new Set<IfcFrameReason>(["no geometry", "no extrusion origins", "origins outside meshes"]);
@@ -180,50 +138,6 @@ export interface PlanCutResult {
 // ---------------------------------------------------------------------------
 // Typed access to web-ifc lines (GetLine returns untyped objects).
 
-function field(line: unknown, key: string): unknown {
-  if (typeof line !== "object" || line === null || !(key in line)) return undefined;
-  return Reflect.get(line, key);
-}
-
-function refOf(value: unknown): number | undefined {
-  const v = field(value, "value");
-  return field(value, "type") === 5 && typeof v === "number" ? v : undefined;
-}
-
-function numberOf(value: unknown): number | undefined {
-  if (typeof value === "number") return value;
-  const v = field(value, "value");
-  if (typeof v === "number") return v;
-  const rep = field(value, "_representationValue");
-  if (typeof rep === "number") return rep;
-  const internal = field(value, "_internalValue");
-  if (typeof internal === "string") {
-    const n = Number(internal);
-    return Number.isFinite(n) ? n : undefined;
-  }
-  return undefined;
-}
-
-function stringOf(value: unknown): string | undefined {
-  const v = field(value, "value");
-  return typeof v === "string" && v.trim() ? v.trim() : undefined;
-}
-
-function listOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function line(api: IfcApi, modelId: number, id: number): unknown {
-  const l: unknown = api.GetLine(modelId, id);
-  return l;
-}
-
-function typeName(api: IfcApi, modelId: number, id: number): string {
-  const code: unknown = api.GetLineType(modelId, id);
-  if (typeof code !== "number" || !Number.isInteger(code)) throw new Error(`Invalid IFC type code for line #${id}.`);
-  return api.GetNameFromTypeCode(code).toUpperCase();
-}
-
 /**
  * The express ids a view hides one by one: each GlobalId's element and the
  * parts it is made of (IfcRelAggregates, nested). Null when it hides none, so
@@ -262,6 +176,12 @@ export function skippedExpressIds(api: IfcApi, modelId: number, globalIds: reado
 const SI_PREFIX: Record<string, number> = { MILLI: 1e-3, CENTI: 1e-2, DECI: 1e-1, KILO: 1e3 };
 
 export function lengthUnit(api: IfcApi, modelId: number): { metres: number; name: string } {
+  const unit = writtenLengthUnit(api, modelId);
+  if (!Number.isFinite(unit.metres) || unit.metres <= 0) throw new Error(`Unsupported length unit ${unit.name}`);
+  return unit;
+}
+
+function writtenLengthUnit(api: IfcApi, modelId: number): { metres: number; name: string } {
   const assignments = api.GetLineIDsWithType(modelId, WebIFC.IFCUNITASSIGNMENT);
   if (assignments.size() !== 1) throw new Error(`Expected one IfcUnitAssignment, found ${assignments.size()}`);
   const ua = line(api, modelId, assignments.get(0));
@@ -317,23 +237,6 @@ function planeAngleUnitRadians(api: IfcApi, modelId: number): number {
   return 1;
 }
 
-function directBodyItems(api: IfcApi, modelId: number, product: unknown): Set<number> {
-  const result = new Set<number>();
-  const shape = refOf(field(product, "Representation"));
-  if (shape === undefined) return result;
-  for (const r of listOf(field(line(api, modelId, shape), "Representations"))) {
-    const id = refOf(r);
-    if (id === undefined) continue;
-    const rep = line(api, modelId, id);
-    if (stringOf(field(rep, "RepresentationIdentifier"))?.toLowerCase() !== "body") continue;
-    for (const item of listOf(field(rep, "Items"))) {
-      const entity = refOf(item);
-      if (entity !== undefined) result.add(entity);
-    }
-  }
-  return result;
-}
-
 /**
  * Measure web-ifc's mesh normalisation N (raw IFC units, Z-up -> metres, Y-up).
  *
@@ -352,7 +255,7 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
     return measuredFrame(api, modelId);
   } catch (error) {
     if (!(error instanceof IfcFrameError) || !UNSETTLED.has(error.reason)) throw error;
-    return unitFrame(api, modelId);
+    return unitFrame(api, modelId, lengthUnit(api, modelId));
   }
 }
 
@@ -452,315 +355,6 @@ function measuredFrame(api: IfcApi, modelId: number): IfcModelFrame {
   };
 }
 
-/** Shapes the fallback looks at, spread over the file, and the most from one object. */
-const CHECKED_BODIES = 60;
-const CHECKED_PER_OBJECT = 4;
-/** Objects it reads to find them, and body items it follows in one object. */
-const CHECKED_OBJECTS = 2000;
-/** Entries it passes over to find those: an opening costs a type lookup though it is never read. */
-const CHECKED_ENTRIES = 50_000;
-const ITEMS_PER_OBJECT = 200;
-/** How far a mesh may sit from the file's own points, metres. */
-const IN_PLACE = 0.005;
-
-/** Kinds that are never drawn or have no body: reading them would use up the sample. */
-const NOT_SAMPLED = new Set(["IFCDISTRIBUTIONPORT", "IFCOPENINGELEMENT", "IFCSPACE", "IFCANNOTATION", "IFCGRID", "IFCVIRTUALELEMENT"]);
-
-/**
- * The frame for a file measuredFrame can't settle. Files open without
- * recentring, so web-ifc's normalisation is always the length unit and one
- * fixed turn (x, z, -y), with no shift. That is assumed here, then checked: the
- * reader must report no recentring, and at least 80% of the shapes that can be
- * compared must sit where the file's own points put them. A shape that can't be
- * compared proves nothing either way.
- */
-function unitFrame(api: IfcApi, modelId: number): IfcModelFrame {
-  const unit = lengthUnit(api, modelId);
-  const u = unit.metres;
-  const meshToIfcMetres = multiply(scaleMat(u), invertAffine([u, 0, 0, 0, 0, 0, -u, 0, 0, u, 0, 0, 0, 0, 0, 1]));
-  const rawToMetres = scaleMat(u);
-  let samples = 0;
-  let bodyChecks = 0;
-  let bodiesInPlace = 0;
-  let unsure = 0;
-  let withBody = 0;
-  let read = 0;
-  let entries = 0;
-  let gaveUp = false;
-  for (const id of sampledProducts(api, modelId, () => samples > 0)) {
-    if (samples >= CHECKED_BODIES) break;
-    if (read >= CHECKED_OBJECTS || entries >= CHECKED_ENTRIES) {
-      gaveUp = true;
-      break;
-    }
-    entries++;
-    if (NOT_SAMPLED.has(typeName(api, modelId, id))) continue;
-    read++;
-    const product = line(api, modelId, id);
-    const placement = refOf(field(product, "ObjectPlacement"));
-    if (placement === undefined || refOf(field(product, "Representation")) === undefined) continue;
-    if (directBodyItems(api, modelId, product).size > 0) withBody++;
-    const mesh = api.GetFlatMesh(modelId, id);
-    const size = Math.min(mesh.geometries.size(), CHECKED_PER_OBJECT);
-    if (size === 0) continue;
-    const world = multiply(rawToMetres, mat4(api.GetWorldTransformMatrix(modelId, placement)));
-    const items = bodyItemPlacements(api, modelId, product);
-    for (let g = 0; g < size && samples < CHECKED_BODIES; g++) {
-      const pg = mesh.geometries.get(g);
-      if (!hasVertices(api, modelId, pg.geometryExpressID)) continue;
-      samples++;
-      const placed = items.get(pg.geometryExpressID);
-      if (!placed) continue;
-      const toMetres = multiply(meshToIfcMetres, mat4(pg.flatTransformation));
-      // One shape can be placed several times in one object: any of its places will do.
-      const verdicts = new Set<BodyVerdict>();
-      for (const at of placed) {
-        verdicts.add(bodyInPlace(api, modelId, pg.geometryExpressID, multiply(world, at), toMetres));
-        if (verdicts.has("in place")) break;
-      }
-      if (verdicts.has("in place")) bodiesInPlace++;
-      else if (verdicts.has("unsure")) unsure++;
-      if (verdicts.has("in place") || (verdicts.has("moved") && !verdicts.has("unsure") && !verdicts.has("not comparable"))) bodyChecks++;
-    }
-  }
-  if (samples === 0 && (withBody > 0 || gaveUp)) {
-    throw new IfcFrameError("no geometry", "The file has shapes, but none of those sampled could be read to check their place");
-  }
-  // web-ifc fills this in as it reads meshes, so it says nothing before then.
-  if (samples > 0 && maxAbsDiff(mat4(api.GetCoordinationMatrix(modelId)), scaleMat(1)) > 0) {
-    throw new IfcFrameError("moved", "web-ifc recentred the file: its meshes are not where the file puts them");
-  }
-  // Cut-down shapes alone could hide a small shift, so they need one shape that settles it.
-  if (bodiesInPlace === 0 && unsure > 0) {
-    throw new IfcFrameError("moved", `None of the ${unsure} cut shapes could be matched to the file's own points`);
-  }
-  if (bodiesInPlace < Math.ceil(bodyChecks * 0.8)) {
-    throw new IfcFrameError("moved", `Only ${bodiesInPlace} of ${bodyChecks} shapes are where the file's own points put them`);
-  }
-  return {
-    lengthUnitMetres: u,
-    lengthUnitName: unit.name,
-    meshToIfcMetres,
-    derivation: { method: "length unit", samples, agreeing: bodiesInPlace, originChecks: 0, originsContained: 0, meshScale: u, bodyChecks, bodiesInPlace },
-  };
-}
-
-/** Building elements first: they leave out ports, spaces and grids, which can outnumber them. Anything else only if those gave no shape. */
-function* sampledProducts(api: IfcApi, modelId: number, found: () => boolean): Generator<number> {
-  if (api.GetLineIDsWithType(modelId, WebIFC.IFCPRODUCTDEFINITIONSHAPE).size() === 0) return;
-  for (const type of [WebIFC.IFCELEMENT, WebIFC.IFCPRODUCT]) {
-    const ids = api.GetLineIDsWithType(modelId, type, true);
-    for (const i of spread(ids.size())) yield ids.get(i);
-    if (found()) return;
-  }
-}
-
-/** 0..count-1, evenly spread first: a file lists one kind after another, so its first objects are all alike. */
-function* spread(count: number): Generator<number> {
-  const step = Math.max(1, Math.floor(count / CHECKED_BODIES));
-  for (let from = 0; from < step; from++) for (let i = from; i < count; i += step) yield i;
-}
-
-/** Where each of an object's body items sits in the object's own space, following mapped copies and clipped solids. */
-function bodyItemPlacements(api: IfcApi, modelId: number, product: unknown): Map<number, Mat4[]> {
-  const out = new Map<number, Mat4[]>();
-  let left = ITEMS_PER_OBJECT;
-  const walk = (id: number, at: Mat4, depth: number): void => {
-    if (left-- <= 0 || depth > 8) return;
-    if (typeName(api, modelId, id) === "IFCMAPPEDITEM") {
-      const item = line(api, modelId, id);
-      const target = refOf(field(item, "MappingTarget"));
-      const source = refOf(field(item, "MappingSource"));
-      if (target === undefined || source === undefined) return;
-      const operator = line(api, modelId, target);
-      // A mirrored or unevenly scaled copy can't be compared here.
-      if (refOf(field(operator, "Axis2")) !== undefined && mirrored(api, modelId, operator)) return;
-      if (field(operator, "Scale2") !== undefined || field(operator, "Scale3") !== undefined) return;
-      const map = line(api, modelId, source);
-      const origin = invertAffine(placement3d(api, modelId, refOf(field(map, "MappingOrigin"))));
-      const placed = multiply(at, multiply(transformOperator(api, modelId, target), origin));
-      const inner = refOf(field(map, "MappedRepresentation"));
-      if (inner === undefined) return;
-      for (const next of listOf(field(line(api, modelId, inner), "Items"))) {
-        const nextId = refOf(next);
-        if (nextId !== undefined) walk(nextId, placed, depth + 1);
-      }
-      return;
-    }
-    const places = out.get(id) ?? [];
-    places.push(at);
-    out.set(id, places);
-    // web-ifc names some shapes by the shell inside them.
-    const whole = line(api, modelId, id);
-    for (const key of ["Outer", "SbsmBoundary", "FbsmFaces"]) {
-      const value = field(whole, key);
-      for (const shell of Array.isArray(value) ? listOf(value) : [value]) {
-        const shellId = refOf(shell);
-        if (shellId !== undefined) walk(shellId, at, depth + 1);
-      }
-    }
-  };
-  for (const item of directBodyItems(api, modelId, product)) walk(item, IDENTITY4, 0);
-  return out;
-}
-
-function mirrored(api: IfcApi, modelId: number, operator: unknown): boolean {
-  const x = direction(api, modelId, refOf(field(operator, "Axis1"))) ?? [1, 0, 0];
-  const y = direction(api, modelId, refOf(field(operator, "Axis2"))) ?? [0, 1, 0];
-  const z = direction(api, modelId, refOf(field(operator, "Axis3"))) ?? [0, 0, 1];
-  return (x[1] * y[2] - x[2] * y[1]) * z[0] + (x[2] * y[0] - x[0] * y[2]) * z[1] + (x[0] * y[1] - x[1] * y[0]) * z[2] < 0;
-}
-
-/** "unsure": inside its solid, but cut on both sides of some direction, so it could have moved within it. */
-type BodyVerdict = "in place" | "moved" | "unsure" | "not comparable";
-
-/**
- * Whether a mesh sits where the file writes its shape. `authored` takes the
- * item's space to metres in the file, `toMetres` the mesh's.
- */
-function bodyInPlace(api: IfcApi, modelId: number, item: number, authored: Mat4, toMetres: Mat4): BodyVerdict {
-  // A clip only takes material away, so what is left stays inside the whole solid.
-  let solid = item;
-  for (let depth = 0; depth < 20 && /^IFCBOOLEAN(CLIPPING)?RESULT$/.test(typeName(api, modelId, solid)); depth++) {
-    const clip = line(api, modelId, solid);
-    const first = refOf(field(clip, "FirstOperand"));
-    if (first === undefined || enumToken(field(clip, "Operator")) === "UNION") return "not comparable";
-    solid = first;
-  }
-  if (typeName(api, modelId, solid) === "IFCEXTRUDEDAREASOLID") return extrusionInPlace(api, modelId, item, line(api, modelId, solid), authored, toMetres);
-  if (solid !== item) return "not comparable";
-  const written = writtenPoints(api, modelId, item).map((p) => apply(authored, ...p));
-  if (written.length === 0) return "not comparable";
-  const near = written.map(() => Infinity);
-  eachVertex(api, modelId, item, toMetres, (x, y, z) => {
-    written.forEach((p, i) => {
-      near[i] = Math.min(near[i] ?? Infinity, Math.hypot(p[0] - x, p[1] - y, p[2] - z));
-    });
-  });
-  return near.filter((d) => d <= IN_PLACE).length >= written.length * 0.8 ? "in place" : "moved";
-}
-
-/** An extrusion's mesh against its profile swept along its depth, square to the profile so a turned shape's box stays tight. */
-function extrusionInPlace(api: IfcApi, modelId: number, item: number, extrusion: unknown, authored: Mat4, toMetres: Mat4): BodyVerdict {
-  const profile = profileBounds(api, modelId, refOf(field(extrusion, "SweptArea")));
-  const along = direction(api, modelId, refOf(field(extrusion, "ExtrudedDirection")));
-  const depth = numberOf(field(extrusion, "Depth"));
-  if (!profile || !along || depth === undefined) return "not comparable";
-  const length = Math.hypot(...along);
-  const local = multiply(authored, placement3d(api, modelId, refOf(field(extrusion, "Position"))));
-  const metres = uniformScale(local, 1e-6);
-  if (!(length > 0) || !metres) return "not comparable";
-  const push = along.map((v) => (v / length) * depth);
-  const lo = [profile.minX, profile.minY, 0].map((v, a) => v + Math.min(0, push[a] ?? 0));
-  const hi = [profile.maxX, profile.maxY, 0].map((v, a) => v + Math.max(0, push[a] ?? 0));
-  const tol = IN_PLACE / metres;
-  const { round } = profile;
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  let radius = 0;
-  eachVertex(api, modelId, item, multiply(invertAffine(local), toMetres), (...p) => {
-    for (let a = 0; a < 3; a++) {
-      min[a] = Math.min(min[a] ?? 0, p[a] ?? 0);
-      max[a] = Math.max(max[a] ?? 0, p[a] ?? 0);
-    }
-    if (round) {
-      const t = depth === 0 || !push[2] ? 0 : p[2] / push[2];
-      radius = Math.max(radius, Math.hypot(p[0] - round.x - t * (push[0] ?? 0), p[1] - round.y - t * (push[1] ?? 0)));
-    }
-  });
-  if ([0, 1, 2].some((a) => (min[a] ?? 0) < (lo[a] ?? 0) - tol || (max[a] ?? 0) > (hi[a] ?? 0) + tol)) return "moved";
-  if (round && radius > round.r + tol) return "moved";
-  // The reader draws a circle as a polygon inside it, whose flats stop short of the circle's own box.
-  const slack = round ? round.r * 0.05 : 0;
-  const reaches = [slack, slack, 0].every((s, a) => (min[a] ?? 0) <= (lo[a] ?? 0) + tol + s || (max[a] ?? 0) >= (hi[a] ?? 0) - tol - s);
-  return reaches ? "in place" : "unsure";
-}
-
-/** A profile's extent in its own plane, raw units, for the kinds that say it outright; null for the rest. */
-function profileBounds(api: IfcApi, modelId: number, id: number | undefined): { minX: number; minY: number; maxX: number; maxY: number; round?: { x: number; y: number; r: number } } | null {
-  if (id === undefined) return null;
-  const profile = line(api, modelId, id);
-  const type = typeName(api, modelId, id);
-  const at = (corners: readonly (readonly [number, number])[]) => {
-    const xs = corners.map((c) => c[0]);
-    const ys = corners.map((c) => c[1]);
-    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-  };
-  if (type === "IFCRECTANGLEPROFILEDEF" || type === "IFCROUNDEDRECTANGLEPROFILEDEF" || type === "IFCRECTANGLEHOLLOWPROFILEDEF") {
-    const x = (numberOf(field(profile, "XDim")) ?? NaN) / 2;
-    const y = (numberOf(field(profile, "YDim")) ?? NaN) / 2;
-    if (!(x > 0) || !(y > 0)) return null;
-    const m = placement3d(api, modelId, refOf(field(profile, "Position")));
-    return at(([[-x, -y], [x, -y], [x, y], [-x, y]] as const).map(([px, py]) => {
-      const p = apply(m, px, py, 0);
-      return [p[0], p[1]];
-    }));
-  }
-  if (type === "IFCCIRCLEPROFILEDEF" || type === "IFCCIRCLEHOLLOWPROFILEDEF") {
-    const r = numberOf(field(profile, "Radius")) ?? NaN;
-    if (!(r > 0)) return null;
-    const c = apply(placement3d(api, modelId, refOf(field(profile, "Position"))), 0, 0, 0);
-    return { ...at([[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]]), round: { x: c[0], y: c[1], r } };
-  }
-  if (type === "IFCARBITRARYCLOSEDPROFILEDEF" || type === "IFCARBITRARYPROFILEDEFWITHVOIDS") {
-    const curve = refOf(field(profile, "OuterCurve"));
-    if (curve === undefined || typeName(api, modelId, curve) !== "IFCPOLYLINE") return null;
-    const corners = listOf(field(line(api, modelId, curve), "Points")).map((p) => point(api, modelId, refOf(p)));
-    return corners.length > 2 ? at(corners.map((p) => [p[0], p[1]])) : null;
-  }
-  return null;
-}
-
-/** Up to a dozen of the points a faceted or triangulated shape is written with, from across it. */
-function writtenPoints(api: IfcApi, modelId: number, item: number): Vec3[] {
-  const type = typeName(api, modelId, item);
-  const few = <T>(all: readonly T[], n: number): T[] => all.filter((_, i) => i % Math.max(1, Math.ceil(all.length / n)) === 0);
-  const shape = line(api, modelId, item);
-  if (type === "IFCTRIANGULATEDFACESET" || type === "IFCPOLYGONALFACESET") {
-    const list = refOf(field(shape, "Coordinates"));
-    if (list === undefined || listOf(field(shape, "PnIndex")).length > 0) return [];
-    const coords = listOf(field(line(api, modelId, list), "CoordList"));
-    const corners = type === "IFCTRIANGULATEDFACESET"
-      ? few(listOf(field(shape, "CoordIndex")), 12).map((t) => listOf(t)[0])
-      : few(listOf(field(shape, "Faces")), 12).map((f) => {
-          const face = refOf(f);
-          return face === undefined ? undefined : listOf(field(line(api, modelId, face), "CoordIndex"))[0];
-        });
-    return corners.flatMap((corner) => {
-      const p = listOf(coords[(numberOf(corner) ?? 0) - 1]).map(numberOf);
-      const [x, y, z] = p;
-      return x === undefined || y === undefined || z === undefined ? [] : [[x, y, z] as const];
-    });
-  }
-  const shell = refOf(field(shape, "Outer")) ?? (type === "IFCADVANCEDBREP" ? undefined : item);
-  if (shell === undefined || type === "IFCADVANCEDBREP") return [];
-  const out: Vec3[] = [];
-  for (const f of few(listOf(field(line(api, modelId, shell), "CfsFaces")), 12)) {
-    const face = refOf(f);
-    if (face === undefined || typeName(api, modelId, face) !== "IFCFACE") continue;
-    const bound = refOf(listOf(field(line(api, modelId, face), "Bounds"))[0]);
-    const loop = bound === undefined ? undefined : refOf(field(line(api, modelId, bound), "Bound"));
-    if (loop === undefined || typeName(api, modelId, loop) !== "IFCPOLYLOOP") continue;
-    const first = refOf(listOf(field(line(api, modelId, loop), "Polygon"))[0]);
-    if (first !== undefined) out.push(point(api, modelId, first));
-  }
-  return out;
-}
-
-function eachVertex(api: IfcApi, modelId: number, geometryId: number, m: Mat4, visit: (x: number, y: number, z: number) => void): void {
-  const geom = api.GetGeometry(modelId, geometryId);
-  const v = api.GetVertexArray(geom.GetVertexData(), geom.GetVertexDataSize());
-  for (let i = 0; i + 5 < v.length; i += 6) visit(...apply(m, v[i] ?? 0, v[i + 1] ?? 0, v[i + 2] ?? 0));
-  geom.delete();
-}
-
-function hasVertices(api: IfcApi, modelId: number, geometryId: number): boolean {
-  const geom = api.GetGeometry(modelId, geometryId);
-  const some = geom.GetVertexDataSize() > 0;
-  geom.delete();
-  return some;
-}
-
 export function storeyLevel(api: IfcApi, modelId: number, frame: IfcModelFrame, name: string): StoreyLevel {
   const ids = api.GetLineIDsWithType(modelId, WebIFC.IFCBUILDINGSTOREY);
   const names: string[] = [];
@@ -820,26 +414,6 @@ export function indexPolyCurveSegments(bytes: Uint8Array): Map<number, ("arc" | 
   return out;
 }
 
-function placement3d(api: IfcApi, modelId: number, id: number | undefined): Mat4 {
-  if (id === undefined) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const p = line(api, modelId, id);
-  const loc = point(api, modelId, refOf(field(p, "Location")));
-  const z = direction(api, modelId, refOf(field(p, "Axis"))) ?? [0, 0, 1];
-  const xRaw = direction(api, modelId, refOf(field(p, "RefDirection"))) ?? [1, 0, 0];
-  return basis(loc, xRaw, z);
-}
-
-function basis(origin: Vec3, xRaw: Vec3, zRaw: Vec3, scale = 1): Mat4 {
-  const zl = Math.hypot(...zRaw);
-  const z: Vec3 = [zRaw[0] / zl, zRaw[1] / zl, zRaw[2] / zl];
-  const d = xRaw[0] * z[0] + xRaw[1] * z[1] + xRaw[2] * z[2];
-  const xo: Vec3 = [xRaw[0] - d * z[0], xRaw[1] - d * z[1], xRaw[2] - d * z[2]];
-  const xl = Math.hypot(...xo);
-  const x: Vec3 = [xo[0] / xl, xo[1] / xl, xo[2] / xl];
-  const y: Vec3 = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
-  return [x[0] * scale, x[1] * scale, x[2] * scale, 0, y[0] * scale, y[1] * scale, y[2] * scale, 0, z[0] * scale, z[1] * scale, z[2] * scale, 0, origin[0], origin[1], origin[2], 1];
-}
-
 function transformOperator(api: IfcApi, modelId: number, id: number | undefined): Mat4 {
   if (id === undefined) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const t = line(api, modelId, id);
@@ -848,18 +422,6 @@ function transformOperator(api: IfcApi, modelId: number, id: number | undefined)
   const x = direction(api, modelId, refOf(field(t, "Axis1"))) ?? [1, 0, 0];
   const z = direction(api, modelId, refOf(field(t, "Axis3"))) ?? [0, 0, 1];
   return basis(origin, x, z, numberOf(field(t, "Scale")) ?? 1);
-}
-
-function point(api: IfcApi, modelId: number, id: number | undefined): Vec3 {
-  if (id === undefined) return [0, 0, 0];
-  const c = listOf(field(line(api, modelId, id), "Coordinates")).map((v) => numberOf(v) ?? 0);
-  return [c[0] ?? 0, c[1] ?? 0, c[2] ?? 0];
-}
-
-function direction(api: IfcApi, modelId: number, id: number | undefined): Vec3 | undefined {
-  if (id === undefined) return undefined;
-  const c = listOf(field(line(api, modelId, id), "DirectionRatios")).map((v) => numberOf(v) ?? 0);
-  return [c[0] ?? 0, c[1] ?? 0, c[2] ?? 0];
 }
 
 function booleanOf(value: unknown, fallback: boolean): boolean {
@@ -1075,13 +637,6 @@ function footprintSegments(ctx: SymbolContext, elementId: number, footprintOnly 
 
 // ---------------------------------------------------------------------------
 // Dynamic 2D symbol metadata extraction (for pack-contributed `synthesizeSymbol`).
-
-function enumToken(value: unknown): string | undefined {
-  const raw = typeof value === "string" ? value.trim() : stringOf(value);
-  if (!raw) return undefined;
-  const cleaned = raw.replace(/^\.+|\.+$/g, "").trim().toUpperCase();
-  return cleaned.length > 0 && cleaned !== "NOTDEFINED" ? cleaned : undefined;
-}
 
 function buildTypeByElement(api: IfcApi, modelId: number): Map<number, number> {
   const map = new Map<number, number>();

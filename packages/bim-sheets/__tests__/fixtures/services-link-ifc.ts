@@ -19,13 +19,38 @@ export type ServicesBody =
   | "scaled-copy"
   /** A body no check can measure: a profile this reader doesn't know. */
   | "unmeasured"
+  /** Two halves joined, so the duct reaches past the first. */
+  | "union"
+  /** Pushed along a slope: its top sits 0.5 m further on than its foot. */
+  | "tilted"
+  /** Faces 2 m longer than the duct, cut back to it by an opening. */
+  | "opening-cut"
+  /** The duct twice from one drawn shape: once plain, once mirrored 1 m above it. */
+  | "plain-and-mirrored"
+  /** The same with the second copy stretched instead of mirrored. */
+  | "plain-and-stretched"
+  /** A copy whose Axis3 points down and whose Axis2 is left out, which mirrors it. */
+  | "flipped-copy"
+  /** Triangles, many more than the shape needs. */
+  | "dense"
+  /** One dense shape, placed many times. */
+  | "dense-copies"
   | "none"
   /** A body the reader can make no mesh from. */
   | "unreadable";
 
 export interface ServicesIfcOptions {
   readonly bodies?: readonly ServicesBody[];
-  readonly unit?: "METRE" | "MILLIMETRE" | "FOOT";
+  readonly unit?: "METRE" | "MILLIMETRE" | "FOOT" | "HECTOMETRE" | "DECAMETRE" | "MICROMETRE" | "NANOMETRE";
+  /** False leaves the project without its units, though the file still lists them. */
+  readonly projectUnits?: boolean;
+  /** Objects placed on a grid crossing at 30, 20 m instead of by coordinates, counted from the last. */
+  readonly onGrid?: number;
+  /** What holds the bodies: elements in the storey, or the site or a space itself. */
+  readonly shapeOn?: "element" | "site" | "space";
+  /** Triangles in a "dense" shape, and places of a "dense-copies" one. */
+  readonly triangles?: number;
+  readonly copies?: number;
   readonly schema?: "IFC2X3" | "IFC4";
   readonly kind?: string;
   /** The site's place and turn. */
@@ -39,10 +64,10 @@ type P3 = readonly [number, number, number];
 
 export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
   // Triangulated shapes came with IFC4.
-  const schema = opts.schema ?? (opts.bodies?.includes("tessellated") ? "IFC4" : "IFC2X3");
+  const schema = opts.schema ?? (opts.bodies?.some((b) => b === "tessellated" || b.startsWith("dense")) ? "IFC4" : "IFC2X3");
   const kind = opts.kind ?? "IFCFLOWSEGMENT";
   const unit = opts.unit ?? "METRE";
-  const perMetre = unit === "MILLIMETRE" ? 1000 : unit === "FOOT" ? 1 / 0.3048 : 1;
+  const perMetre = { METRE: 1, MILLIMETRE: 1000, FOOT: 1 / 0.3048, HECTOMETRE: 0.01, DECAMETRE: 0.1, MICROMETRE: 1e6, NANOMETRE: 1e9 }[unit];
   const lines: string[] = [];
   const add = (body: string): string => {
     lines.push(`#${lines.length + 1}=${body};`);
@@ -62,13 +87,13 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
 
   const metre = add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
   const length = unit === "METRE" ? metre
-    : unit === "MILLIMETRE" ? add("IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)")
+    : unit !== "FOOT" ? add(`IFCSIUNIT(*,.LENGTHUNIT.,.${unit.replace("METRE", "")}.,.METRE.)`)
       : add(`IFCCONVERSIONBASEDUNIT(${add("IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)")},.LENGTHUNIT.,'FOOT',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
   const units = add(`IFCUNITASSIGNMENT((${length},${add("IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)")}))`);
   const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${axis([0, 0, 0])},$)`);
   const organization = add("IFCORGANIZATION($,'Test',$,$,$)");
   const owner = add(`IFCOWNERHISTORY(${add(`IFCPERSONANDORGANIZATION(${add("IFCPERSON($,'Test',$,$,$,$,$,$)")},${organization},$)`)},${add(`IFCAPPLICATION(${organization},'1','Synthetic','SYN')`)},$,.ADDED.,$,$,$,0)`);
-  const project = add(`IFCPROJECT(${guid()},${owner},'Services',$,$,$,$,(${context}),${units})`);
+  const project = add(`IFCPROJECT(${guid()},${owner},'Services',$,$,$,$,(${context}),${opts.projectUnits === false ? "$" : units})`);
   const at = opts.site ?? { x: 0, y: 0, z: 0, rotationDeg: 0 };
   const sitePlace = place("$", [at.x, at.y, at.z], at.rotationDeg);
   const site = add(`IFCSITE(${guid()},${owner},'Site',$,$,${sitePlace},$,$,.ELEMENT.,$,$,$,$,$)`);
@@ -93,9 +118,24 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
   };
   const extrude = (profile: string, from: P3, depth: number) => add(`IFCEXTRUDEDAREASOLID(${profile},${axis(from)},${up},${len(depth)})`);
   const flat = (x: number, y: number) => add(`IFCAXIS2PLACEMENT2D(${point(x, y)},$)`);
-  const corners = (s: number): P3[] => [[0, 0, 0], [L, 0, 0], [L, W, 0], [0, W, 0], [0, 0, H], [L, 0, H], [L, W, H], [0, W, H]].map(([x = 0, y = 0, z = 0]) => [x * s, y * s, z * s]);
+  const corners = (x1: number): P3[] => [[0, 0, 0], [x1, 0, 0], [x1, W, 0], [0, W, 0], [0, 0, H], [x1, 0, H], [x1, W, H], [0, W, H]];
   const faces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
   const shape = (item: string, type: string) => add(`IFCSHAPEREPRESENTATION(${context},'Body','${type}',(${item}))`);
+  /** The duct's box split into strips, about this many triangles. */
+  const denseMesh = (triangles: number): string => {
+    const strips = Math.max(1, Math.floor(triangles / 8));
+    const at = (i: number): P3[] => [[(L * i) / strips, 0, 0], [(L * i) / strips, W, 0], [(L * i) / strips, W, H], [(L * i) / strips, 0, H]];
+    const points = Array.from({ length: strips + 1 }, (_, i) => at(i)).flat();
+    const out: number[][] = [[1, 4, 3], [1, 3, 2]];
+    const end = strips * 4;
+    out.push([end + 1, end + 2, end + 3], [end + 1, end + 3, end + 4]);
+    for (let i = 0; i < strips; i++) for (let s = 0; s < 4; s++) {
+      const [a, b] = [i * 4 + s + 1, i * 4 + ((s + 1) % 4) + 1];
+      out.push([a, b, b + 4], [a, b + 4, a + 4]);
+    }
+    const list = add(`IFCCARTESIANPOINTLIST3D((${points.map((c) => `(${c.map(len).join(",")})`).join(",")}))`);
+    return add(`IFCTRIANGULATEDFACESET(${list},$,.T.,(${out.map((t) => `(${t.join(",")})`).join(",")}),$)`);
+  };
   const solid = (body: ServicesBody): { item: string; type: string } | null => {
     switch (body) {
       case "none": return null;
@@ -108,15 +148,41 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
       }
       case "round": return { item: extrude(add(`IFCCIRCLEPROFILEDEF(.AREA.,$,${flat(0, 0)},${len(W / 2)})`), [L / 2, W / 2, 0], H), type: "SweptSolid" };
       case "unmeasured": return { item: extrude(add(`IFCELLIPSEPROFILEDEF(.AREA.,$,${flat(0, 0)},${len(L / 2)},${len(W / 2)})`), [L / 2, W / 2, 0], H), type: "SweptSolid" };
+      case "union": {
+        const half = (x: number) => extrude(polygon(x, 0, x + L / 2, W), [0, 0, 0], H);
+        return { item: add(`IFCBOOLEANRESULT(.UNION.,${half(0)},${half(L / 2)})`), type: "CSG" };
+      }
+      case "tilted": return { item: add(`IFCEXTRUDEDAREASOLID(${polygon(0, 0, L, W)},${axis([0, 0, 0])},${dir(0.5, 0, H)},${len(Math.hypot(0.5, H))})`), type: "SweptSolid" };
+      case "opening-cut":
       case "faceted": {
-        const p = corners(1).map((c) => point(...c));
+        const p = corners(body === "faceted" ? L : L + 2).map((c) => point(...c));
         const made = faces.map((f) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${f.map((i) => p[i]).join(",")}))`)},.T.)`)}))`));
         return { item: add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL((${made.join(",")}))`)})`), type: "Brep" };
       }
       case "tessellated": {
-        const list = add(`IFCCARTESIANPOINTLIST3D((${corners(1).map((c) => `(${c.map(len).join(",")})`).join(",")}))`);
+        const list = add(`IFCCARTESIANPOINTLIST3D((${corners(L).map((c) => `(${c.map(len).join(",")})`).join(",")}))`);
         const triangles = faces.flatMap(([a = 0, b = 0, c = 0, d = 0]) => [[a, b, c], [a, c, d]]).map((t) => `(${t.map((i) => i + 1).join(",")})`);
         return { item: add(`IFCTRIANGULATEDFACESET(${list},$,.T.,(${triangles.join(",")}),$)`), type: "Tessellation" };
+      }
+      case "dense":
+      case "dense-copies": {
+        const mesh = denseMesh(opts.triangles ?? 1000);
+        if (body === "dense") return { item: mesh, type: "Tessellation" };
+        const map = add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${shape(mesh, "Tessellation")})`);
+        const made = Array.from({ length: opts.copies ?? 50 }, (_, i) => add(`IFCMAPPEDITEM(${map},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${point(0, 0, i * 0.5)},1.,$)`)})`));
+        return { item: made.join(","), type: "MappedRepresentation" };
+      }
+      case "plain-and-mirrored":
+      case "plain-and-stretched":
+      case "flipped-copy": {
+        const map = add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${shape(extrude(polygon(0, 0, L, W), [0, 0, 0], H), "SweptSolid")})`);
+        const copy = (operator: string) => add(`IFCMAPPEDITEM(${map},${add(operator)})`);
+        const plain = copy(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${point(0, 0, 0)},1.,$)`);
+        if (body === "flipped-copy") return { item: copy(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${point(0, 0, H)},1.,${dir(0, 0, -1)})`), type: "MappedRepresentation" };
+        const other = body === "plain-and-mirrored"
+          ? copy(`IFCCARTESIANTRANSFORMATIONOPERATOR3D(${dir(-1, 0, 0)},${dir(0, 1, 0)},${point(L, 0, 1)},1.,${up})`)
+          : copy(`IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,${point(0, 0, 0)},1.,$,1.,2.)`);
+        return { item: `${plain},${other}`, type: "MappedRepresentation" };
       }
       case "scaled-copy": {
         const half = shape(extrude(add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${flat(0, 0)},${len(L / 2)},${len(W / 2)})`), [L / 4, W / 4, 0], H / 2), "SweptSolid");
@@ -126,12 +192,30 @@ export function servicesIfc(opts: ServicesIfcOptions = {}): Uint8Array {
       case "unreadable": return { item: add(`IFCFACETEDBREP(${add("IFCCLOSEDSHELL(())")})`), type: "Brep" };
     }
   };
-  const elements = (opts.bodies ?? ["extruded"]).map((body) => {
+  const all = opts.bodies ?? ["extruded"];
+  const gridPlace = (): string => {
+    const line = (x0: number, y0: number, x1: number, y1: number, tag: string) => add(`IFCGRIDAXIS('${tag}',${add(`IFCPOLYLINE((${point(x0, y0)},${point(x1, y1)}))`)},.T.)`);
+    const [across, up1] = [line(0, 20, 60, 20, "A"), line(30, 0, 30, 60, "1")];
+    add(`IFCGRID(${guid()},${owner},'Grid',$,$,${place("$", [0, 0, 0])},$,(${across}),(${up1}),$${schema === "IFC4" ? ",$" : ""})`);
+    return add(`IFCGRIDPLACEMENT(${add(`IFCVIRTUALGRIDINTERSECTION((${across},${up1}),(0.,0.))`)},$)`);
+  };
+  const elements = all.map((body, index) => {
     const made = solid(body);
     const definition = made ? add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${shape(made.item, made.type)}))`) : "$";
-    const own = place(holderPlace, [DUCT_MM.minX / 1000, DUCT_MM.minY / 1000, DUCT_MM.z0 / 1000]);
-    return add(`${kind}(${guid()},${owner},'Duct',$,$,${own},${definition},$${schema === "IFC4" ? ",$" : ""})`);
-  });
+    const own = index >= all.length - (opts.onGrid ?? 0) ? gridPlace() : place(holderPlace, [DUCT_MM.minX / 1000, DUCT_MM.minY / 1000, DUCT_MM.z0 / 1000]);
+    if (opts.shapeOn === "site") lines.push(`#${lines.length + 1}=IFCSITE(${guid()},${owner},'Ground',$,$,${own},${definition},$,.ELEMENT.,$,$,$,$,$);`);
+    else if (opts.shapeOn === "space") lines.push(`#${lines.length + 1}=IFCSPACE(${guid()},${owner},'Room',$,$,${own},${definition},$,.ELEMENT.,.INTERNAL.,$);`);
+    else {
+      const element = add(`${kind}(${guid()},${owner},'Duct',$,$,${own},${definition},$${schema === "IFC4" ? ",$" : ""})`);
+      if (body === "opening-cut") {
+        const hole = shape(extrude(polygon(L, -1, L + 3, 1), [0, 0, -1], 3), "SweptSolid");
+        const opening = add(`IFCOPENINGELEMENT(${guid()},${owner},'Opening',$,$,${place(own, [0, 0, 0])},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${hole}))`)},$${schema === "IFC4" ? ",$" : ""})`);
+        add(`IFCRELVOIDSELEMENT(${guid()},${owner},$,$,${element},${opening})`);
+      }
+      return element;
+    }
+    return "";
+  }).filter(Boolean);
   for (let i = 0; i < (opts.shapeless?.count ?? 0); i++) {
     const name = opts.shapeless?.kind ?? kind;
     add(`${name}(${guid()},${owner},'Extra',$,$,$,$,${name === "IFCDISTRIBUTIONPORT" ? ".SOURCE." : "$"})`);
