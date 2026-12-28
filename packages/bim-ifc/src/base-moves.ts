@@ -94,6 +94,8 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
   const { file } = patch;
   const scale = lengthScale(file);
   const reader = new GeometryReader(file, scale);
+  /** Why a placement can't be read, or null. */
+  const unread = (t: StepToken | undefined): string | null => (reader.resolvedPlacement(t) ? null : reader.unresolvedPlacementReason(t));
   const products = new Map<number, ReadEntity>();
   const byGlobalId = new Map<string, number[]>();
   for (const e of file.entities.values()) {
@@ -166,7 +168,7 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
   // ------------------------------------------------------------ placements
   for (const id of motion.keys()) {
     const placed = products.get(id)?.args[5];
-    const why = refOf(placed) === null ? "it has no placement" : reader.placementUnread(placed);
+    const why = refOf(placed) === null ? "it has no placement" : unread(placed);
     if (why) refuse("An object's place in the file isn't written in a way this can change.", [id, why]);
   }
   const goesOf = new Map<number, Frame>();
@@ -181,9 +183,9 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
   const number = (v: number): string => stepReal(Math.abs(v) < 1e-15 ? 0 : v);
   /** Rewrite placement `target`'s own axes so that what the file has at `l` ends at `goes`, its parent having gone to `parent`. */
   const place = (target: number, l: ReadEntity, goes: Frame, parent: Frame, who: number): void => {
-    const unread = reader.placementUnread({ kind: "ref", id: l.id });
+    const why = unread({ kind: "ref", id: l.id });
     const axes = file.entities.get(refOf(l.args[1]) ?? -1);
-    if (unread || axes?.type !== "IFCAXIS2PLACEMENT3D") refuse("An object's place in the file isn't written in a way this can change.", [who, unread ?? "its placement isn't a plain one"]);
+    if (why || axes?.type !== "IFCAXIS2PLACEMENT3D") refuse("An object's place in the file isn't written in a way this can change.", [who, why ?? "its placement isn't a plain one"]);
     const world = reader.placement({ kind: "ref", id: l.id });
     const out = inverse({ ...reader.placement(l.args[0]), o: IDENTITY.o });
     const change = turned(goes) || turned(parent) ? compose(inverse(parent), goes) : { ...IDENTITY, o: minus(goes.o, parent.o) };
@@ -225,7 +227,7 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
   const done = patch.finish();
   const after = new GeometryReader(done.file, scale);
   for (const [id, e] of products) {
-    if (refOf(e.args[5]) === null || reader.placementUnread(e.args[5])) continue;
+    if (refOf(e.args[5]) === null || unread(e.args[5])) continue;
     const want = compose(at(id), reader.placement(e.args[5]));
     const got = after.placement(done.file.entities.get(id)?.args[5]);
     if (apart(want.o, got.o) > 0.001 || apart(want.x, got.x) > 1e-9 || apart(want.z, got.z) > 1e-9) throw new StepPatchError(`The new IFC file failed its own check: ${objectWords(objectOf(id))} isn't where it should be. Nothing was written.`);

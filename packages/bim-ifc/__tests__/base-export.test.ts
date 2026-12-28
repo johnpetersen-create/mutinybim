@@ -977,17 +977,17 @@ describe("a file another version of MutinyBIM imported", () => {
       })) as ModelState["elements"] };
       const words = keepRefusal(m);
       expect(words).toMatch(/another phase or group was the active one when the file was imported/);
-      expect(words).toMatch(/"Table".*: differs from the file in: .*; apart from its phase and group it is as it was imported/);
+      expect(words).toMatch(/"Table".*: differs from the file in: .*; apart from [\w, ]+ it is as it was imported/);
       expect(words).not.toContain("no longer as it was imported");
     });
 
     it.each([["phaseCreated", phased], ["groupId", grouped]] as const)("%s set on an object that reads differently, or that isn't read now: stops and names it", (key, set) => {
-      expect(keepRefusal(set(older, [table.id]))).toMatch(new RegExp(`^\\d changes? can't[^]*"Table".*differs from the file in: .*${key}.*; apart from its phase and group`));
+      expect(keepRefusal(set(older, [table.id]))).toMatch(new RegExp(`^\\d changes? can't[^]*"Table".*differs from the file in: .*${key}.*; apart from ${key} it is`));
       const wallB = objectOf(now, "Wall B");
       const ramp = { ...wallB, id: "imp.v1.ramp", provenance: { ...rec(wallB).provenance, ifcGlobalId: names(text).get("Ramp") } } as unknown as BimElement;
       const m = by({ ...now, elements: { ...now.elements, [ramp.id]: ramp } }, (e) => e);
       expect(textFrom(keep(m))).toBe(text);
-      expect(keepRefusal(set(m, [ramp.id]))).toMatch(new RegExp(`"Ramp".*doesn't give this object, and it has a phase or group the file doesn't \\(${key}\\)`));
+      expect(keepRefusal(set(m, [ramp.id]))).toMatch(new RegExp(`"Ramp".*doesn't give this object, and apart from ${key} it is as it was imported`));
       // Moved as well: that is an edit.
       expect(keepRefusal(move(set(older, [table.id]), table, 300, 0))).toMatch(/"Table".*no longer as it was imported/);
     });

@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, keptSetsCurrent, keptSetsOf, landImport, meshFileBodies, planIfcImport, withUpgradePolicy, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, keptSetsCurrent, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { exportIfc } from "./export";
 import { readIfcSource, type IfcReadOptions } from "./import";
@@ -69,6 +69,8 @@ export interface IfcBaseExportResult {
 
 /** Two positions this close, mm, are one: every edit rounds to a thousandth, so a move there and back can end this far off. */
 const ROUNDING_MM = 0.002;
+/** The coarsest an importer has rounded a place to, mm: an untouched object this near is where the file has it. */
+const IMPORT_ROUNDING_MM = 0.1;
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -92,34 +94,44 @@ const SKIPPED: ReadonlySet<string> = new Set(["version", "authoredRev", "schemaV
  * The fields that differ. Four are left out, because an edit always shows in another field that is compared:
  * `version` and `authoredRev` (when it was edited), `schemaVersion` (the record's layout, which MutinyBIM raises
  * by itself) and an opening's `position` (worked out from its host and its offset). A class MutinyBIM recognised
- * by itself (`classSource`) follows the other fields; one a person or the file set is compared. A level or a part
+ * by itself (`classSource`) follows the other fields, and no class means it is recognised when it is asked for; one a
+ * person or the file set is compared. A level or a part
  * type without a partition is the same as one with the global partition: importers differ in which they write.
  */
 function changedFields(now: Fields, was: Fields): string[] {
   const out: string[] = [];
-  const recognised = now.classSource === "recognised" && (was.classId === undefined || was.classSource === "recognised");
+  const own = (el: Fields): boolean => el.classId !== undefined && el.classSource !== "recognised";
+  const recognised = !own(now) && !own(was);
   for (const key of keysOf(now, was)) {
     if (SKIPPED.has(key)) continue;
     if ((key === "position" && now.kind === "opening") || (key === "classId" && recognised)) continue;
     if (key === "partition" && now.kind === was.kind && (was.kind === "level" || was.kind === "part_type") && equal(now[key] ?? GLOBAL_PARTITION, was[key] ?? GLOBAL_PARTITION)) continue;
-    if (!equal(key === "provenance" ? withoutBasis(now[key]) : now[key], key === "provenance" ? withoutBasis(was[key]) : was[key])) out.push(key);
+    if (key === "provenance" ? !sameOrigin(now[key], was[key]) : !equal(now[key], was[key])) out.push(key);
   }
   return out;
 }
 
-const withoutBasis = (v: unknown): unknown => (isRecord(v) ? { ...v, basis: undefined } : v);
+/**
+ * Whether two records say they came from the same place, whatever `apart` holds. Imports from before the file's own
+ * subtype was kept (`ifcSubtype`) don't have it. No edit removes it, so a record without one isn't different for that.
+ */
+function sameOrigin(now: unknown, was: unknown, apart: Fields = {}): boolean {
+  const older = isRecord(now) && now.ifcSubtype === undefined ? { ifcSubtype: undefined } : {};
+  const [a, b] = [now, was].map((v) => (isRecord(v) ? { ...v, basis: undefined, ...older, ...apart } : v));
+  return equal(a, b);
+}
 const notesDiffer = (now: Fields, was: Fields): boolean =>
   NOTES.some((key) => !equal(now[key] ?? null, was[key] ?? null)) || !equal((isRecord(now.provenance) && now.provenance.basis) || null, (isRecord(was.provenance) && was.provenance.basis) || null);
 
 /** Pairs of numbers that aren't a place in plan, by field name: they stay as they are when the object moves. */
 const NOT_PLACES: ReadonlySet<string> = new Set(["size"]);
 
-/** Whether `now` is `was` with every plan point in it shifted by `d`, and nothing else different. */
-function shiftedBy(now: unknown, was: unknown, d: Vec2): boolean {
+/** Whether `now` is `was` with every plan point in it shifted by `d`, give or take `off` mm, and nothing else different. */
+function shiftedBy(now: unknown, was: unknown, d: Vec2, off = ROUNDING_MM): boolean {
   const [a, b] = [vec(now), vec(was)];
-  if (a && b) return Math.abs(a.x - b.x - d.x) <= ROUNDING_MM && Math.abs(a.y - b.y - d.y) <= ROUNDING_MM && equal({ ...fields(now), x: 0, y: 0 }, { ...fields(was), x: 0, y: 0 });
-  if (Array.isArray(now) && Array.isArray(was)) return now.length === was.length && now.every((v, i) => shiftedBy(v, was[i], d));
-  if (isRecord(now) && isRecord(was)) return keysOf(now, was).every((k) => (NOT_PLACES.has(k) ? equal(now[k], was[k]) : shiftedBy(now[k], was[k], d)));
+  if (a && b) return Math.abs(a.x - b.x - d.x) <= off && Math.abs(a.y - b.y - d.y) <= off && equal({ ...fields(now), x: 0, y: 0 }, { ...fields(was), x: 0, y: 0 });
+  if (Array.isArray(now) && Array.isArray(was)) return now.length === was.length && now.every((v, i) => shiftedBy(v, was[i], d, off));
+  if (isRecord(now) && isRecord(was)) return keysOf(now, was).every((k) => (NOT_PLACES.has(k) ? equal(now[k], was[k]) : shiftedBy(now[k], was[k], d, off)));
   return equal(now, was);
 }
 
@@ -296,6 +308,8 @@ const saysMore = (now: unknown, was: unknown): boolean =>
 function aboveLevel(now: Fields, was: Fields, changed: readonly string[]): number | null {
   const missing = changed.filter((k) => WHERE.has(k));
   if (missing.length === 0) return 0;
+  // It says where it stood itself.
+  if (now.placement !== undefined) return null;
   const at = fields(was.placement);
   const line = was.kind === "wall" && at.kind === "line";
   if (missing.some((k) => k !== "placement") || !(line || ((was.kind === "slab" || (was.kind === "room" && now.heightMm !== undefined)) && at.kind === "area"))) return null;
@@ -353,6 +367,17 @@ const JOINED = new Set(["wall", "slab", "ceiling"]);
 
 /** Export `model` onto `base`. Throws `IfcBaseRefusal` (or `StepPatchError`) when it can't be done exactly; nothing is half written. */
 export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResult {
+  // The meshes this reads are held for a model of its own, so none stay behind in one somebody has open.
+  const drawnAs = globalThis.crypto.randomUUID();
+  const close = Object.values(input.model.elements).some((el) => el.kind === MESH_FILE_KIND) ? meshFileBodies.open(drawnAs) : undefined;
+  try {
+    return ontoBase(input, drawnAs);
+  } finally {
+    close?.();
+  }
+}
+
+function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResult {
   const { model, base, placement } = input;
   const own = Object.values(model.elements).filter((el) => /^imp\.[^.]+\./.test(el.id));
   const keys = new Set(own.map((el) => el.id.split(".")[1]));
@@ -407,7 +432,13 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
       reused,
     };
   });
-  if (!own.some((el) => again.elements[el.id])) throw new IfcBaseRefusal("Nothing in this model came from this IFC file. Give the file it was imported from.");
+  /** What an object that reading the file again doesn't give came in by, when a person chose its product or size then. */
+  const chosen = (el: BimElement): string => (provenance(fieldsOf(el)).importChoices !== undefined ? "its product or size was chosen when it was imported, and this export can't choose it again" : "");
+  if (!own.some((el) => again.elements[el.id])) {
+    const picked = own.filter((el) => chosen(el) !== "");
+    if (picked.length > 0) throw new IfcBaseRefusal("Reading this file again gives nothing this model has, and it holds pipes whose product or size was chosen when they were imported. Such a model can't be written back onto its file yet. Export it without --base.", picked.map((el) => ({ object: `pipe (${el.id})`, why: chosen(el) })));
+    throw new IfcBaseRefusal("Nothing in this model came from this IFC file. Give the file it was imported from.");
+  }
   const words = (el: Fields): string => {
     if (isRecord(el.set)) return `property set "${String(el.set.name).slice(0, 80)}" (${String(el.id)})`;
     if (isRecord(el.entry)) return `${String(el.entry.type).replace(/_/g, " ")} "${String(el.entry.name ?? el.entry.id ?? el.id).slice(0, 80)}"`;
@@ -448,17 +479,18 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
     if (made.kind === "opening" && held?.kind === "opening") unslid[made.id] = { ...held, offset: made.offset };
   }
   /**
-   * Whether an object's mark fits once its phase and group are left out. The import marks an object before it gives it
-   * the active ones, so this can't tell an object put there since from one imported while they were active.
+   * Whether an object's mark fits once its group, phases and construction stage are left out. No mark holds them: the
+   * active group and phase are given after it is made, and it leaves out what an import rule gave. So this can't tell
+   * one a person gave since from one the import gave.
    */
-  const phaseOnly = (el: BimElement): boolean => !keptSetsCurrent(el, unslid) && keptSetsCurrent({ ...el, phaseCreated: undefined, groupId: undefined }, unslid);
+  const assignedOnly = (el: BimElement): boolean => !keptSetsCurrent(el, unslid) && keptSetsCurrent(withoutGroupPhasesAndStage(el), unslid);
+  /** Those an object has, by field. */
+  const assigned = (el: Fields): string => ["groupId", "phaseCreated", "phaseDemolished", "constructionStageId"].filter((key) => el[key] !== undefined).join(", ");
   // A shared property set is compared on its own, so the objects that name it are read with the file's.
   const withSets = { ...model.elements, ...Object.fromEntries(wasMade.flatMap((el) => (String(el.kind) === "ifc_set" ? [[el.id, el] as const] : []))) };
   /** Whether the file still gives an object the same source and property sets. */
-  const sameData = (held: BimElement, made: BimElement): boolean => {
-    const [a, b] = [held, made].map((el) => ({ ...provenance(fieldsOf(el)), basis: 0, ifcSets: 0, ifcSetsOf: 0 }));
-    return equal(a, b) && equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements));
-  };
+  const sameData = (held: BimElement, made: BimElement): boolean =>
+    sameOrigin(provenance(fieldsOf(held)), provenance(fieldsOf(made)), { ifcSets: 0, ifcSetsOf: 0 }) && equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements));
   const levelsHeld = Object.values(model.elements).filter((el) => el.kind === "level" && !gone(el));
   /**
    * The level an object stands on in the model, when it is at the height of the object's storey in the file. The mark
@@ -472,7 +504,7 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   };
   /** Whether an untouched object is where the file has it: on the same level, at its height, and nowhere else by its own fields. A door goes by its wall. */
   const inPlace = (now: Fields, was: Fields, changed: readonly string[]): boolean =>
-    changed.every((k) => !WHERE.has(k) || now[k] === undefined) && (was.kind === "opening" || (levelAtStorey(now) !== null && levelAtStorey(now) === levelIdOf(was, levels)));
+    changed.every((k) => !WHERE.has(k) || now[k] === undefined || shiftedBy(now[k], was[k], { x: 0, y: 0 }, IMPORT_ROUNDING_MM)) && (was.kind === "opening" || (levelAtStorey(now) !== null && levelAtStorey(now) === levelIdOf(was, levels)));
   // Walls first: a door's place follows its wall's.
   for (const made of wasMade.sort((a, b) => Number(a.kind === "opening") - Number(b.kind === "opening"))) {
     const was = fieldsOf(made);
@@ -494,8 +526,8 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
       // Its mark is there and no longer fits, so it was edited here, whatever the file gives for it now.
       if (same && marked && facts.length > 0 && !keptSetsCurrent(held, unslid)) {
         const differs = `differs from the file in: ${whatChanged(now, was, facts)}`;
-        refused.push({ object: words(was), why: phaseOnly(held) ? `${differs}; apart from its phase and group it is as it was imported` : `no longer as it was imported; ${differs}` });
-        if (!phaseOnly(held)) editedHere.push(now);
+        refused.push({ object: words(was), why: assignedOnly(held) ? `${differs}; apart from ${assigned(now)} it is as it was imported` : `no longer as it was imported; ${differs}` });
+        if (!assignedOnly(held)) editedHere.push(now);
         continue;
       }
       marksOff.push({ by: whatChanged(now, was, facts), sameData: same });
@@ -627,9 +659,9 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
     if (NOTES.some((key) => record[key] !== undefined)) noted += 1;
     // The importer can stop making something, or make it otherwise. The object has to be untouched, in the file, and on its storey.
     const kept = ids.length > 0 ? keptSetsCurrent(el, unslid) && ids.every((id) => inFile.has(id)) && (el.kind === "opening" || levelAtStorey(record) !== null) : unmarked(el);
-    const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !keptSetsCurrent(el, unslid) && !phaseOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
-    const placed = ids.length > 0 && phaseOnly(el) ? `, and it has a phase or group the file doesn't (${["phaseCreated", "groupId"].filter((k) => record[k] !== undefined).join(", ")})` : "";
-    (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${edited}${placed}` });
+    const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !keptSetsCurrent(el, unslid) && !assignedOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
+    const placed = ids.length > 0 && assignedOnly(el) ? `, and apart from ${assigned(record)} it is as it was imported` : "";
+    (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${chosen(el) && `: ${chosen(el)}`}${edited}${placed}` });
     if (edited) editedHere.push(record);
     if (kept) for (const id of ids) {
       moves.set(id, { move: el.kind === "opening" ? byId.get(el.hostId) ?? null : null, el: record });
@@ -648,9 +680,13 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
     refused.push({ object: end(c.a.elementId), why: `${joinsNow.has(k) ? "newly connected to" : "no longer connected to"} ${end(c.b.elementId)}` });
   }
   // What an ordinary export would write is its own to say. It draws imported meshes, whose files this import has just made.
-  for (const [digest, bytes] of files ?? []) if (!meshFileBodies.has(digest)) meshFileBodies.add(digest, bytes);
+  for (const digest of meshFileDigestsOf(model.elements)) {
+    const bytes = files?.get(digest) ?? meshFileBodies.file(model.modelId, digest);
+    if (bytes) meshFileBodies.add(drawnAs, digest, bytes);
+  }
+  const drawn: ModelState = { ...model, modelId: drawnAs };
   const ordinary = (without: ReadonlySet<string>) => exportIfc({
-    model: without.size === 0 ? model : { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !without.has(id))) },
+    model: without.size === 0 ? drawn : { ...drawn, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => !without.has(id))) },
     project: { id: model.modelId, name: model.modelId }, timeStamp: "2026-01-01T00:00:00Z", fileName: "check.ifc",
   });
   const written = ordinary(new Set());
@@ -683,9 +719,10 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
   if (refused.length > 0) {
     const joined = stretched > 0 ? " Moving a wall also stretches the walls, slabs and ceilings joined to it, and those count as changed too." : "";
     const active = refused.some((o) => /\b(phaseCreated|groupId)\b/.test(o.why)) ? " If you didn't put them in that phase or group, another phase or group was the active one when the file was imported, which can't be told from an edit." : "";
+    const picked = notAgain.some((el) => chosen(el) !== "") ? " The model holds pipes whose product or size was chosen when they were imported. This export can't choose them again, so what came in with them counts as changed too." : "";
     const under = levelsUnder(editedHere).map((l) => l.how);
     const level = under.length > 0 ? ` An object moved before its level was renamed or raised also counts as changed, and that may be so here: ${listed(under, "; ")}. If you changed that since the import, change it back for the export.` : "";
-    throw new IfcBaseRefusal(`${count(refused.length, "change")} can't be written onto the original file yet; only moved objects can.${joined}${active}${level} If you didn't make these changes, the file may have been edited since the import, or another version of MutinyBIM imported it.${unsure.length > 0 && !input.keepOriginal ? ` ${count(unsure.length, "more difference")} would need --keep-original.` : ""} No file was written.`, refused);
+    throw new IfcBaseRefusal(`${count(refused.length, "change")} can't be written onto the original file yet; only moved objects can.${joined}${active}${level}${picked} If you didn't make these changes, the file may have been edited since the import, or another version of MutinyBIM imported it.${unsure.length > 0 && !input.keepOriginal ? ` ${count(unsure.length, "more difference")} would need --keep-original.` : ""} No file was written.`, refused);
   }
   if (unsure.length > 0 && !input.keepOriginal) throw new IfcBaseRefusal(`${count(unsure.length, "difference")} from the original file can't be told from an edit: made in the model, made in the file, or read differently by another version of MutinyBIM. To keep the file's own version of ${unsure.length === 1 ? "it" : "them"} and leave out any edit to ${unsure.length === 1 ? "it" : "them"}, add --keep-original. No file was written.`, unsure);
 

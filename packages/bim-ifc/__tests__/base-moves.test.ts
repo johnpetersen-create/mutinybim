@@ -61,6 +61,19 @@ describe("what the file says about holes, parts and placements (moves given by G
     expect(() => moveFile(text.replace(own, own.replace(/\(#\d+/, `(#${place}`)), { Table: by(100) })).toThrow("isn't written in a way");
   });
 
+  it("an object placed along an alignment stops; one with its own place under such a placement moves", () => {
+    const text = single();
+    const line = linesOf(text).find((l) => l.includes("'Table'"))!;
+    const place = /'Table',\$,\$,#(\d+)/.exec(line)![1]!;
+    const own = linesOf(text).find((l) => l.startsWith(`#${place}=`))!;
+    const axes = /#(\d+)\);$/.exec(own)![1]!;
+    // Where the file says the point along the alignment is: the reader takes that over working it out.
+    const along = `IFCLINEARPLACEMENT($,#99998,#${axes});`;
+    expect(() => moveFile(text.replace(own, `#${place}=${along}`), { Table: by(100) })).toThrow("isn't written in a way");
+    const under = text.replace(own, `#99999=${along}\n#${place}=IFCLOCALPLACEMENT(#99999,#${axes});`);
+    expect(went(under, moveFile(under, { Table: by(100, -40) }).text)).toEqual({ Table: [100, -40, 0, 0, 0] });
+  });
+
   it("something placed on a moved object by a point that isn't there, or flat", () => {
     for (const axis of ["IFCAXIS2PLACEMENT3D(#99999,$,$)", "IFCAXIS2PLACEMENT2D(#1,$)"]) {
       const text = single((t, _k, ids) => {

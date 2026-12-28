@@ -4,13 +4,14 @@
  * `exportIfcOntoBase`: a material the file no longer leads to, and an original whose objects were raised after the import.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { executeCommand, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { MESH_FILE_KIND, executeCommand, landImport, meshFileBodies, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
 import type { BasePlacement } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostedCuts, keptSetsCurrent, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
 import { names, scene } from "./base-fixtures";
 import { IfcText, hostModel } from "./i9-fixtures";
+import { segment, start } from "./revit-mep-fixtures";
 
 /** What this version makes of an object that the fixtures' files don't show. Off unless a test sets it. */
 let mockMade: ((el: Record<string, unknown>) => Record<string, unknown>) | null = null;
@@ -194,6 +195,30 @@ describe("an object reading the file again doesn't give, or gives otherwise", ()
     for (const keep of [false, true]) expect(refusal(moved, text, keep)).toMatch(/doesn't give this object, and it is no longer as it was imported: it was moved or edited here/);
   });
 
+  it.each([["phaseDemolished", "ph-2"], ["constructionStageId", "st-1"], ["groupId", "g-1"], ["phaseCreated", "ph-1"]])("%s, which no mark holds: named, and not called a move or an edit", (field, value) => {
+    const add = (was: ModelState, id: string): ModelState => ({ ...was, elements: { ...was.elements, [id]: { ...was.elements[id], [field]: value } as unknown as BimElement } });
+    // Not made from the file again.
+    const gone = refusal(add(ramp(), "imp.v1.ramp"), text, true);
+    expect(gone).toContain(`doesn't give this object, and apart from ${field} it is as it was imported`);
+    // Read otherwise from it, whether the import's rule gave it the field too or a person did since.
+    const wall = byName(m, text, "Wall B");
+    const other = add(as(m, wall, { mark: "Old" }), wall.id);
+    for (const byRule of [false, true]) {
+      mockMade = byRule ? (el) => (el.id === wall.id ? { ...el, [field]: value } : el) : null;
+      const said = refusal(other, text, true);
+      expect(said).toMatch(new RegExp(`Wall B.*apart from ${field} it is as it was imported`));
+      expect(said).not.toMatch(/no longer as it was imported|moved or edited here/);
+    }
+  });
+
+  it("a stage a person gave since stops and is named; one the import's rule gave doesn't stop", () => {
+    const wall = byName(m, text, "Wall B");
+    const staged = { ...m, elements: { ...m.elements, [wall.id]: { ...wall, constructionStageId: "st-1" } as unknown as BimElement } };
+    expect(refusal(staged, text, true)).toMatch(/Wall B.*changed: constructionStageId/);
+    mockMade = (el) => (el.id === wall.id ? { ...el, constructionStageId: "st-1" } : el);
+    expect(textOfBytes(back(staged, text).bytes)).toBe(text);
+  });
+
   it("objects kept with the option aren't counted as they were imported", () => {
     const all = back(m, text).report.unchanged;
     const table = as(m, byName(m, text, "Table"), { mark: "Old" });
@@ -256,5 +281,133 @@ describe("what the messages say", () => {
     // With nothing deleted, a material nobody uses is only counted.
     const spare = run(m, { type: "save_catalog_entry", entry: { type: "material", id: "project.spare", name: "Spare" } });
     expect(back(spare, text, true).report.warnings.join("\n")).not.toContain("No object uses");
+  });
+});
+
+describe("an import from before the file's own subtype was kept", () => {
+  const text = scene();
+  const now = imported(text);
+  /** Every record with another `ifcSubtype`, or none, as an import that didn't keep it left them. */
+  const withSubtype = (change: (own: unknown) => unknown): ModelState => ({
+    ...now,
+    elements: Object.fromEntries(Object.entries(now.elements).map(([id, el]) => {
+      const from = rec(el).provenance;
+      return [id, from?.ifcSubtype === undefined ? el : ({ ...el, provenance: { ...from, ifcSubtype: change(from.ifcSubtype) } } as BimElement)];
+    })),
+  });
+  const older = withSubtype(() => undefined);
+  const door = (m: ModelState) => byName(m, text, "Door");
+
+  it("nobody touched anything: the file comes back, and nothing is said to read differently", () => {
+    expect(rec(byName(now, text, "Wall A")).provenance?.ifcSubtype).toBeDefined();
+    expect(rec(byName(older, text, "Wall A")).provenance?.ifcSubtype).toBeUndefined();
+    const { bytes, report } = back(older, text);
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report.readsMore).toEqual([]);
+  });
+
+  it("a door still slides and a part still moves, to the same file as from an import that kept it", () => {
+    const moved = (m: ModelState): ModelState => {
+      const part = byName(m, text, "Diffuser");
+      if (part.kind !== "part") throw new Error("the diffuser isn't a part");
+      const slid = { ...door(m), offset: Number(rec(door(m)).offset) + 50 } as BimElement;
+      return { ...m, elements: { ...m.elements, [slid.id]: slid, [part.id]: { ...part, position: { x: part.position.x + 300, y: part.position.y } } } };
+    };
+    const { bytes, report } = back(moved(older), text);
+    expect(report.moved.map((o) => o.name).sort()).toEqual(["Diffuser", "Door"]);
+    expect(textOfBytes(bytes)).toBe(textOfBytes(back(moved(now), text).bytes));
+  });
+
+  it("an edit, or another subtype than the file's, still stops", () => {
+    const wider = { ...door(older), width: 1000 } as BimElement;
+    expect(refusal({ ...older, elements: { ...older.elements, [wider.id]: wider } }, text, true)).toMatch(/IfcDoor "Door".*width/);
+    expect(refusal(withSubtype((own) => ({ ...(own as object), predefinedType: "SHEAR" })), text, true)).toContain("don't read back from this file");
+  });
+});
+
+describe("an object an older import put a rounding away from where the file has it", () => {
+  const text = scene();
+  const now = imported(text);
+  const wall = byName(now, text, "Wall B");
+  const off = (by: number, z = 0): ModelState => {
+    if (wall.kind !== "wall") throw new Error("Wall B isn't a wall");
+    return as(now, wall, { start: { x: wall.start.x + by, y: wall.start.y }, end: { x: wall.end.x + by, y: wall.end.y }, ...(z ? { placement: { kind: "line", levelId: "L1", start: wall.start, end: wall.end, startOffsetMm: z, endOffsetMm: z } } : {}) });
+  };
+
+  it("untouched by its mark: named, and the file comes back with the option", () => {
+    expect(refusal(off(0.05), text)).toMatch(/IfcWall "Wall B".*untouched here, but differs from the file in: start, end/);
+    const { bytes, report } = back(off(0.05), text, true);
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report.keptOriginal.join()).toContain("Wall B");
+  });
+
+  it("further off, or at another height, or edited too: stops with the option as well", () => {
+    expect(refusal(off(0.2), text, true)).toContain("Wall B");
+    expect(refusal(off(0.05, 0.05), text, true)).toContain("Wall B");
+    const m = off(0.05);
+    const higher = { ...m.elements[wall.id], height: 3100 } as BimElement;
+    expect(refusal({ ...m, elements: { ...m.elements, [wall.id]: higher } }, text, true)).toMatch(/Wall B.*height/);
+  });
+});
+
+describe("a pipe whose product a person chose at the import", () => {
+  it.each([["alone", false], ["beside a wall", true]])("%s: stops and says so, as the export can't make that choice again", (_name, beside) => {
+    const t = start();
+    if (beside) t.wall("Level 1", "Wall", [0, 9000], 5000, 200, 3000);
+    const pipe = segment(t, "IFCPIPESEGMENT", "Pipe", [0, 0, 3000], [3000, 0, 2937], { r: 48.26 / 2 });
+    t.pset("Mechanical", [pipe.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1", Material: "Plastic" });
+    const text = t.text();
+    const host = hostModel();
+    const read = { model: host, referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Sample", disciplines: [] };
+    const m = withUpgradePolicy(() => true, () => {
+      const product = importIfc(text, read).report.pipeMaterialReview?.materials[0]?.products.find((p) => p.product === "PVC DWV, schedule 40");
+      if (!product) throw new Error("no product is offered");
+      return landImport(host, importIfc(text, { ...read, chosenPipeMaterialGroups: [product.id] }).records).model;
+    });
+    expect(Object.values(m.elements).some((el) => el.kind === "run_segment")).toBe(true);
+    const said = refusal(m, text);
+    expect(said).toMatch(/holds pipes whose product or size was chosen when they were imported/);
+    expect(said).not.toContain("Nothing in this model came from this IFC file");
+  });
+});
+
+describe("a class MutinyBIM recognises now and didn't at the import", () => {
+  const text = scene();
+  const now = imported(text);
+  const table = byName(now, text, "Table");
+  const classed = (m: ModelState, fields: object): ModelState => ({ ...m, elements: { ...m.elements, [table.id]: { ...table, classId: undefined, classSource: undefined, ...fields } as BimElement } });
+
+  it("isn't a change; one a person set is", () => {
+    mockMade = (el) => (el.id === table.id ? { ...el, classId: "arch.component", classSource: "recognised" } : el);
+    expect(textOfBytes(back(classed(now, {}), text).bytes)).toBe(text);
+    expect(refusal(classed(now, { classId: "arch.casework" }), text, true)).toMatch(/Table.*changed: classId/);
+  });
+
+  it("one the file gives and the model doesn't have still stops", () => {
+    mockMade = (el) => (el.id === table.id ? { ...el, classId: "arch.casework", classSource: undefined } : el);
+    expect(refusal(classed(now, {}), text, true)).toMatch(/Table.*changed: classId/);
+  });
+});
+
+describe("an object shaped by a mesh file", () => {
+  /** A pyramid: no box, prism or cylinder, so the import keeps its mesh. */
+  const text = scene("mm", (t) => {
+    const points = t.add("IFCCARTESIANPOINTLIST3D", "((0.,0.,0.),(1000.,0.,0.),(1000.,800.,0.),(0.,800.,0.),(500.,400.,1200.))");
+    const faces = t.add("IFCTRIANGULATEDFACESET", `#${points},$,.T.,((1,3,2),(1,4,3),(1,2,5),(2,3,5),(3,4,5),(4,1,5)),$`);
+    t.product("Level 1", "IFCBUILDINGELEMENTPROXY", "Pyramid", [2000, 6000, 0], t.body([faces], "Body", "Tessellation"), ".NOTDEFINED.");
+  });
+  const host = hostModel();
+  const m = withUpgradePolicy(() => true, () => landImport(host, importIfc(text, { model: host, referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Sample", disciplines: [], meshFiles: true }).records).model);
+
+  it("untouched and moved: written, and no mesh stays loaded", () => {
+    expect(Object.values(m.elements).some((el) => el.kind === MESH_FILE_KIND)).toBe(true);
+    const before = meshFileBodies.counts;
+    expect(textOfBytes(back(m, text).bytes)).toBe(text);
+    const pyramid = byName(m, text, "Pyramid");
+    if (pyramid.kind !== "part") throw new Error("the pyramid isn't a part");
+    const moved = { ...m, elements: { ...m.elements, [pyramid.id]: { ...pyramid, position: { x: pyramid.position.x + 100, y: pyramid.position.y } } } };
+    expect(back(moved, text).report.moved.map((o) => o.name)).toEqual(["Pyramid"]);
+    expect(refusal({ ...moved, elements: { ...moved.elements, copy: { ...pyramid, id: "copy" } as BimElement } }, text)).toContain("a copy (copy)");
+    expect(meshFileBodies.counts).toEqual(before);
   });
 });
