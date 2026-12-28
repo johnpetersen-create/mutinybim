@@ -1339,6 +1339,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["design options", "compare to base", "option branches", "saved base", "interface groups", "what changed", "G-978"],
   },
   {
+    name: "clearance-outlines",
+    title: "Hide clearance outlines on one reflected ceiling plan",
+    builds: "Toggles dashed working and service zones on the Showcase E-102 lighting controls plan while keeping equipment, model checks and other views intact.",
+    topics: ["clearance outlines", "hide clearances", "dashed boxes", "RCP", "working space", "service zones", "showClearanceOutlines", "documents.setView"],
+  },
+  {
     name: "option-review-sheet",
     title: "Draw one saved design option on a draft review sheet",
     builds: "Draws a live Level 1 plan, south elevation, 3D view and reviewed-room schedule on a draft sheet. Set reads.stageAt.at to the saved version name or id. The note records the source at creation and names the save only when the branch still matches it. All sheets follow later edits. After saving again, update the version and choose a new sheet number. Issues, approves and merges nothing.",
@@ -1552,7 +1558,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "switched-lighting",
     title: "Power lines to switched lights",
-    builds: "On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Fixture loads stay on the same circuit.",
+    builds: "On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Automatic chamfered runs try to clear visible light symbols. Fixture loads stay on the same circuit.",
     fixture: "showcase",
     topics: ["switched lighting", "switch to switch", "branch power", "switch legs", "documents.setCircuitGraphics", "showSwitchedFixturePower"],
   },

@@ -1707,7 +1707,9 @@ export interface PlanViewSpec {
   readonly hide?: ViewProps["hiddenCategories"];
   /** Individual element ids hidden in this view only. */
   readonly hideElements?: readonly string[];
-  /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Default true. */
+  /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
+  readonly showClearanceOutlines?: boolean;
+  /** Show text inside visible clearance zones. Default true. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. Default false. */
   readonly hideDeviceMarks?: boolean;
@@ -1800,7 +1802,9 @@ export interface ViewChanges {
    * grey what earlier steps put in this way.
    */
   readonly halftoneElements?: readonly string[];
-  /** Plans: draw text labels inside clearance zones (dashed outlines always draw). */
+  /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
+  readonly showClearanceOutlines?: boolean;
+  /** Show text inside visible clearance zones. Default true. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
   readonly hideDeviceMarks?: boolean;
@@ -1842,7 +1846,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2183,6 +2187,7 @@ export interface ViewTemplateSpec {
   readonly showReferenceDisciplines?: readonly string[];
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
+  readonly showClearanceOutlines?: boolean;
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
   /** Drafting categories this template hides. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
@@ -2233,6 +2238,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
+    ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
     ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
@@ -2274,6 +2280,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
     ...(spec.hideDrafting ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.hideElements ? { hiddenElementIds: [...spec.hideElements] } : {}),
+    ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
     ...(spec.categoryOverrides ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
@@ -4206,6 +4213,7 @@ export const documents = {
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
+        ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),

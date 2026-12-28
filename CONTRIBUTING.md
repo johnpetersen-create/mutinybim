@@ -449,12 +449,14 @@ engineering reports, never to code, models or pull requests (see
    Note: fast DCO and proof-pack checks run on drafts, while heavy CI jobs
    (unit tests, Docker builds, perf gate) run automatically once a pull request
    is marked **Ready for review**.
-6. **Two-stage review:** Once CI is green on a ready pull request, a trusted
-   reviewer, domain owner, or discipline lead reviews it (see
-   [GOVERNANCE.md](GOVERNANCE.md) and `.github/pr-governance.json`). Their
-   approval moves the pull request to `ready-to-merge` for final maintainer
-   review and merge (or direct peer merge for scoped benchmark domains owned in
-   `.github/CODEOWNERS`).
+6. **Review and merge:** A maintainer who owns all changed paths in
+   [CODEOWNERS](.github/CODEOWNERS) can review, approve and merge another
+   author's pull request once checks pass and review concerns are resolved.
+   One qualifying approval satisfies the normal review requirement. GitHub
+   blocks self-approval. Recheck the latest commit and discussions before merging.
+   Trusted reviewers and discipline leads can also review and mark work
+   `ready-to-merge` for a maintainer. Benchmark domain owners can review and
+   merge work limited to their paths. See [GOVERNANCE.md](GOVERNANCE.md).
    Note on fork pull requests: GitHub runs `pull_request_review` with a
    read-only token on PRs from forks, so `needs-review` may not flip to
    `ready-to-merge` immediately after you submit an approval. Check that your
@@ -467,7 +469,7 @@ engineering reports, never to code, models or pull requests (see
    that notice (14 days total idle); ready pull requests close 23 days after that
    notice (30 days total idle). Pull requests labelled `ready-to-merge`,
    `requested licensed review`, or `keep-open` are exempt.
-8. Maintainers merge. We use squash merges and keep a linear history. The
+8. We use squash merges and keep a linear history. The
    one exception is the proof rule: a commit that changes the Civil add-on's
    code changes nothing in `packages/bim-kernel`. Put a kernel change the
    add-on needs in its own pull request first (or its own earlier commit,

@@ -7,7 +7,7 @@
  * the type was drawn, so plans drew the space over a housing that had moved out from under it.
  */
 import {
-  buildViewScene, CLEARANCE_FACES, clearanceDepth, derivedZonesOfHost, derivedZoneTop, drawnFace, isKind, localBounds, mountClearance, mountedGeometry, mountFace, partClearances, PART_MOUNTS,
+  buildSheetSceneFor, buildViewScene, CLEARANCE_FACES, clearanceDepth, derivedZonesOfHost, derivedZoneTop, drawnFace, isKind, localBounds, mountClearance, mountedGeometry, mountFace, partClearances, PART_MOUNTS,
   resolveClearances, resolveGeometry, technicalRoomFitSchedule, withUpgradePolicy, type ClearanceFace, type ClearanceOverride, type ClearanceZone, type PartMount, type PartTypeDefinition, type Primitive, type Vec2,
 } from "../src";
 import { element, twoLevels, type Log } from "./a13a-fixtures";
@@ -235,6 +235,41 @@ function lines(m: Log, viewId: string): { a: Vec2; b: Vec2; dash: string }[] {
   return (scene.primitives as Primitive[]).flatMap((p) => (p.kind === "line" ? [{ a: at(p.a), b: at(p.b), dash: String(p.dash ?? "") }] : []));
 }
 const CLEARANCE_DASH = "2.2,1.2";
+
+it.each(["floor_plan", "ceiling_plan"] as const)("hides only the %s clearance graphics and preserves the equipment and its model zones", (viewType) => {
+  const m = placed(housing({ ...TOP, face: "front", depth: 900 }));
+  const zones = zonesOf(m);
+  const crop = { min: { x: 3000, y: 2000 }, max: { x: 7000, y: 6000 } };
+  for (const id of ["plan", "coordination"]) {
+    m.ok({ type: "create_view", viewId: id, name: id, viewType, crop, props: { level: "Level 1", scale: 20, cutHeightMm: viewType === "ceiling_plan" ? 1200 : 3500 } });
+  }
+  m.ok({ type: "create_sheet", sheetId: "sheet", number: "A-101", name: "Plan" });
+  m.ok({ type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "plan", center: { x: 300, y: 250 } });
+  const paper = () => buildSheetSceneFor(m.head, "sheet", { projectName: "Test" }).primitives;
+  const printedOutline = () => paper().some(p => p.kind === "line" && String(p.dash) === CLEARANCE_DASH);
+  const printedLabel = () => paper().some(p => p.kind === "text" && /Wiring space/i.test(p.text));
+  const before = lines(m, "plan");
+  expect(before.some(l => l.dash === CLEARANCE_DASH)).toBe(true);
+  const equipment = before.filter(l => l.dash !== CLEARANCE_DASH);
+  expect(equipment.length).toBeGreaterThan(0);
+  const hasLabel = () => buildViewScene(m.head, "plan").scene.primitives.some(p => p.kind === "text" && /Wiring space/i.test(p.text));
+  expect(hasLabel()).toBe(true);
+  expect(printedOutline()).toBe(true);
+  expect(printedLabel()).toBe(true);
+  m.ok({ type: "set_view_properties", viewId: "plan", props: { showClearanceOutlines: false } });
+  expect(lines(m, "plan")).toEqual(equipment);
+  expect(printedOutline()).toBe(false);
+  expect(printedLabel()).toBe(false);
+  expect(hasLabel()).toBe(false);
+  expect(lines(m, "coordination")).toEqual(before);
+  expect(zonesOf(m)).toEqual(zones);
+  m.ok({ type: "set_view_properties", viewId: "plan", props: { showClearanceOutlines: true, showClearanceLabels: false } });
+  expect(lines(m, "plan")).toEqual(before);
+  expect(printedOutline()).toBe(true);
+  expect(printedLabel()).toBe(false);
+  expect(hasLabel()).toBe(false);
+});
+
 const spread = (values: readonly number[]) => [Math.min(...values), Math.max(...values)].map((v) => Math.round(v) + 0);
 
 describe.each(["turned_over", "on_side"] as const)("drawn, %s", (mount) => {
@@ -293,5 +328,8 @@ describe.each(["turned_over", "on_side"] as const)("a part that models its own h
     m.ok({ type: "create_view", viewId: "sec", name: "Section", viewType: "section", crop: { min: { x: 0, y: 0 }, max: { x: 4000, y: 4000 } }, props: { scale: 20, showClearanceLabels: false, section: { start: { x: 5000, y: 2000 }, end: { x: 5000, y: 6000 }, depthMm: 1500, direction: 1 } } });
     const ends = lines(m, "sec").filter((l) => l.dash === CLEARANCE_DASH).flatMap((l) => [l.a, l.b]);
     expect([spread(ends.map((q) => q.x)), spread(ends.map((q) => q.y))]).toEqual(mount === "turned_over" ? [[1400, 2600], [BASE - 230, BASE - 80]] : [[1770, 1920], [BASE - 600, BASE + 600]]);
+    const body = lines(m, "sec").filter(l => l.dash !== CLEARANCE_DASH);
+    m.ok({ type: "set_view_properties", viewId: "sec", props: { showClearanceOutlines: false } });
+    expect(lines(m, "sec")).toEqual(body);
   });
 });

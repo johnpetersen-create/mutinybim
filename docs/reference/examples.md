@@ -25691,6 +25691,38 @@ export default defineScript({
 });
 ```
 
+## Hide clearance outlines on one reflected ceiling plan
+
+Toggles dashed working and service zones on the Showcase E-102 lighting controls plan while keeping equipment, model checks and other views intact.
+
+Run it: `npm run example -- clearance-outlines`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/clearance-outlines.ts`](../../packages/bim-script/examples/clearance-outlines.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- clearance-outlines --showcase
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["view"] },
+  parameters: {
+    show: { type: "boolean", label: "Show clearance outlines", default: false },
+  },
+  run(ctx, { show }) {
+    const plan = "view-elec-ctrl";
+    if (!ctx.model.find(plan)) {
+      ctx.report("No edits", "Open Showcase to try this on the E-102 lighting controls plan.");
+      return;
+    }
+    const label = show ? "Show clearance outlines on the controls plan" : "Hide clearance outlines on the controls plan";
+    ctx.note({ publicNote: label });
+    // Keep the label preference so it returns when the outlines do.
+    documents.setView(ctx, plan, { showClearanceOutlines: show });
+    ctx.label(label);
+  },
+});
+```
+
 ## Draw one saved design option on a draft review sheet
 
 Draws a live Level 1 plan, south elevation, 3D view and reviewed-room schedule on a draft sheet. Set reads.stageAt.at to the saved version name or id. The note records the source at creation and names the save only when the branch still matches it. All sheets follow later edits. After saving again, update the version and choose a new sheet number. Issues, approves and merges nothing.
@@ -28092,7 +28124,7 @@ export default defineScript({
 
 ## Power lines to switched lights
 
-On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Fixture loads stay on the same circuit.
+On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Automatic chamfered runs try to clear visible light symbols. Fixture loads stay on the same circuit.
 
 Run it: `npm run example -- switched-lighting --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/switched-lighting.ts`](../../packages/bim-script/examples/switched-lighting.ts).
 
@@ -28105,11 +28137,12 @@ export default defineScript({
   kind: "layout",
   reads: { kinds: ["view"] },
   parameters: {
+    chamfered: { type: "boolean", label: "Use automatic chamfered routing around light fixtures", default: false },
     curvedHomeRuns: { type: "boolean", label: "Curved home runs", default: true },
     showCircuits: { type: "boolean", label: "Branch power lines", default: true },
     showSwitchedFixturePower: { type: "boolean", label: "Power lines to switched lights", default: true },
   },
-  run(ctx, { curvedHomeRuns, showCircuits, showSwitchedFixturePower }) {
+  run(ctx, { chamfered, curvedHomeRuns, showCircuits, showSwitchedFixturePower }) {
     const plan = "view-elec-ctrl";
     if (!ctx.model.find(plan)) {
       ctx.report("No edits", "Open Showcase to try the lighting controls on E-102.");
@@ -28120,6 +28153,7 @@ export default defineScript({
       : showSwitchedFixturePower ? "Show power lines to switched lights" : "Show only switch legs at switched lights";
     ctx.note({ publicNote: label });
     documents.setCircuitGraphics(ctx, plan, {
+      ...(chamfered ? { style: "chamfered" } : {}),
       showCircuits, homeRuns: true, curvedHomeRuns, switchLegs: true, showSwitchedFixturePower,
     });
     ctx.label(label);
