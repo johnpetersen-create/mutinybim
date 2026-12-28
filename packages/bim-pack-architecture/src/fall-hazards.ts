@@ -191,10 +191,10 @@ function segmentBoxDistance(a: Vec2, b: Vec2, box: { readonly min: Vec2; readonl
   return best;
 }
 
-/** The slabs and roofs to walk, each with why it was left out when it was. */
 /** Why a slab brought in from IFC as a part is left out: listed, so the review never says nothing of it. */
 export const SLAB_PART_NOT_WALKED = "An imported slab kept as a generic model: its edges are not walked.";
 
+/** The slabs and roofs to walk, each with why it was left out when it was. */
 function surfaces(model: ModelState, spec: FallHazardSpec): { readonly list: Surface[]; readonly skipped: { id: string; reason: string }[] } {
   const elements = model.elements;
   const skipped: { id: string; reason: string }[] = [];
