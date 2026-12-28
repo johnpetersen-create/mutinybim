@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, keptSetsCurrent, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { exportIfc } from "./export";
 import { readIfcSource, type IfcReadOptions } from "./import";
@@ -309,6 +309,22 @@ const unmarked = (el: BimElement): boolean => UNMARKED.has(el.kind);
 const saysMore = (now: unknown, was: unknown): boolean =>
   now === undefined || (isRecord(now) && isRecord(was) ? Object.keys(now).every((k) => saysMore(now[k], was[k])) : equal(now, was));
 
+/** The mark an object with openings in it got before marks held the margins cut around those. */
+const olderMark = (el: BimElement, elements: ModelState["elements"]): string | undefined => {
+  const cuts = hostedCuts(elements, el.id);
+  return cuts.length === 0 ? undefined : keptSetsFingerprint(el, cuts.map((cut) => ({ ...fields(cut), cut: undefined })));
+};
+
+/**
+ * `now` with the mark of `made`, when it has the older mark of just that: the same import, before marks held the
+ * margins. Those are in the opening's own record, which is compared by itself.
+ */
+function withMarkOf(now: Fields, made: BimElement, again: ModelState): Fields {
+  const [mark, plain] = [provenance(now).ifcSetsOf, withoutGroupPhasesAndStage(made)];
+  if (mark === undefined || !keptSetsCurrent(plain, again.elements) || mark !== olderMark(plain, again.elements)) return now;
+  return { ...now, provenance: { ...provenance(now), ifcSetsOf: provenance(fields(made)).ifcSetsOf } };
+}
+
 /**
  * How far above its level the file has an object that has no `placement` in the model, mm. A wall, a slab and a room
  * without one stand on their level. Null when nothing says where it stood: another kind, a room from before rooms kept
@@ -488,11 +504,25 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     if (made.kind === "opening" && held?.kind === "opening") unslid[made.id] = { ...held, offset: made.offset };
   }
   /**
+   * Whether an object's mark of the import fits. One from before marks held the margins of the openings fits in that
+   * form too, when nobody changed those: each is as the file gives it, or the opening's own mark, which holds them, fits.
+   */
+  const markFits = (el: BimElement): boolean => {
+    if (keptSetsCurrent(el, unslid)) return true;
+    const mark = provenance(fields(el)).ifcSetsOf;
+    if (mark === undefined || mark !== olderMark(el, unslid)) return false;
+    const given = new Map(hostedCuts(again.elements, el.id).map((cut) => [fields(cut).id, fields(cut).cut]));
+    return hostedCuts(unslid, el.id).map(fields).every((cut) => {
+      const opening = unslid[String(cut.id)];
+      return equal(cut.cut, given.get(cut.id)) || (opening !== undefined && keptSetsCurrent(opening, unslid));
+    });
+  };
+  /**
    * Whether an object's mark fits once its group, phases and construction stage are left out. No mark holds them: the
    * active group and phase are given after it is made, and it leaves out what an import rule gave. So this can't tell
    * one a person gave since from one the import gave.
    */
-  const assignedOnly = (el: BimElement): boolean => !keptSetsCurrent(el, unslid) && keptSetsCurrent(withoutGroupPhasesAndStage(el), unslid);
+  const assignedOnly = (el: BimElement): boolean => !markFits(el) && markFits(withoutGroupPhasesAndStage(el));
   /** Those an object has, or that differ from what the file gives, by field. */
   const assigned = (el: Fields, changed: readonly string[] = []): string => ASSIGNED.filter((key) => el[key] !== undefined || changed.includes(key)).join(", ");
   // A shared property set is compared on its own, so the objects that name it are read with the file's.
@@ -522,7 +552,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
       missing.push(was);
       continue;
     }
-    const now = fieldsOf(held);
+    const now = withMarkOf(fieldsOf(held), made, again);
     const changed = changedFields(now, was);
     if (notesDiffer(now, was)) noted += 1;
     // An edit never touches where a record came from, so a difference there is the file's, the link's or the importer's.
@@ -532,7 +562,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     const same = changed.length > 0 && sameData(held, made);
     // The mark fits just as well once one of these is taken off, so it doesn't show that nobody did.
     const reassigned = changed.some((k) => ASSIGNED.includes(k));
-    const fits = keptSetsCurrent(held, unslid);
+    const fits = markFits(held);
     const untouched = same && fits && !reassigned && inPlace(now, was, changed);
     if (!asImported && !untouched) {
       // Its mark is there and no longer fits, or can't show the edit, so it was edited here, whatever the file gives for it now.
@@ -679,8 +709,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     const ids = globalIdsOf(record);
     if (NOTES.some((key) => record[key] !== undefined)) noted += 1;
     // The importer can stop making something, or make it otherwise. The object has to be untouched, in the file, and on its storey.
-    const kept = ids.length > 0 ? keptSetsCurrent(el, unslid) && ids.every((id) => inFile.has(id)) && (el.kind === "opening" || levelAtStorey(record) !== null) : unmarked(el);
-    const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !keptSetsCurrent(el, unslid) && !assignedOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
+    const kept = ids.length > 0 ? markFits(el) && ids.every((id) => inFile.has(id)) && (el.kind === "opening" || levelAtStorey(record) !== null) : unmarked(el);
+    const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !markFits(el) && !assignedOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
     const placed = ids.length > 0 && assignedOnly(el) ? `, and apart from ${assigned(record)} it is as it was imported` : "";
     (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${chosen(el) && `: ${chosen(el)}`}${edited}${placed}` });
     if (edited) editedHere.push(record);

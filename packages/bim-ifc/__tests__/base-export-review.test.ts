@@ -4,7 +4,7 @@
  * `exportIfcOntoBase`: a material the file no longer leads to, and an original whose objects were raised after the import.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { MESH_FILE_KIND, executeCommand, landImport, meshFileBodies, withUpgradePolicy, type BimElement, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { MESH_FILE_KIND, OPENING_CUT_KEYS, executeCommand, landImport, meshFileBodies, withUpgradePolicy, type BimElement, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
 import type { BasePlacement } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
@@ -511,5 +511,57 @@ describe("an object without property sets, up to a rounding away from where the 
     expect(back(nudge(now, table, 0.2), text).report.moved.map((o) => o.name)).toEqual(["Table"]);
     const wall = byName(now, text, "Wall B");
     expect(back(nudge(now, wall, 0.05), text).report.moved.map((o) => o.name)).toEqual(["Wall B"]);
+  });
+});
+
+describe("a wall with doors, marked before marks held the margins cut around them", () => {
+  // Its doors stand in holes 100 mm wider than they are, so the import gives them margins.
+  const plain = scene("mm", (t, _k, ids) => t.pset("Pset_Door", [ids.door!, ids.door2!], { Kind: "x" }));
+  const text = plain.replace(/,900\.,400\.\)/g, ",1000.,400.)");
+  const START = OPENING_CUT_KEYS.start;
+  const now = imported(text);
+  const wall = byName(now, text, "Wall A");
+  const door = doorOf(now, text);
+  /** The model with the wall's mark in the older form, which fits `el` as the wall. */
+  const older = (m: ModelState, el: BimElement = m.elements[wall.id]!): ModelState => {
+    const cuts = hostedCuts(m.elements, wall.id).map((cut) => ({ ...(cut as object), cut: undefined }));
+    return { ...m, elements: { ...m.elements, [wall.id]: { ...el, provenance: { ...rec(el).provenance, ifcSetsOf: keptSetsFingerprint(el, cuts) } } as unknown as BimElement } };
+  };
+  const saved = older(now);
+  const margin = (m: ModelState, start: number | null): ModelState => run(m, { type: "set_element_values", elementIds: [door.id], values: { [START]: start } });
+  /** The wall as an older importer read it: the file gives it another mark now. */
+  const readOtherwise = older(now, { ...wall, mark: "Old" } as BimElement);
+
+  it("untouched: the same bytes, without the option", () => {
+    expect(text).not.toBe(plain);
+    expect(rec(door).values).toMatchObject({ [START]: 50 });
+    expect(keptSetsCurrent(saved.elements[wall.id]!, saved.elements)).toBe(false);
+    const { bytes, report } = back(saved, text);
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report).toEqual(back(now, text).report);
+  });
+
+  it("untouched, and read otherwise now: needs the option, then the same bytes", () => {
+    expect(refusal(readOtherwise, text)).toMatch(/Wall A.*untouched here, but differs from the file in: mark/);
+    expect(textOfBytes(back(readOtherwise, text, true).bytes)).toBe(text);
+  });
+
+  it.each([["set", 120], ["cleared", null]])("a margin %s since: stops and names the door, with the option too", (_how, start) => {
+    for (const m of [saved, readOtherwise]) for (const keep of [false, true]) expect(refusal(margin(m, start), text, keep)).toMatch(/IfcDoor.*(changed|differs from the file in): .*opening\.cut_start_mm/);
+    // The wall that reads as it did isn't blamed for it.
+    expect(refusal(margin(saved, start), text)).not.toContain("Wall A");
+    // Nor does an older mark show that a wall read otherwise is untouched then.
+    expect(refusal(margin(readOtherwise, start), text, true)).toMatch(/Wall A.*no longer as it was imported/);
+  });
+
+  it("moved, or a door slid: written as with today's mark", () => {
+    const edits: object[] = [{ type: "move_elements", ids: [wall.id], delta: { x: 0, y: -700 } }, { type: "move_elements", ids: [door.id], delta: { x: 250, y: 0 } }];
+    for (const edit of edits) {
+      const [was, today] = [back(run(saved, edit), text), back(run(now, edit), text)];
+      expect(was.report.moved.length).toBeGreaterThan(0);
+      expect(textOfBytes(was.bytes)).toBe(textOfBytes(today.bytes));
+      expect(was.report).toEqual(today.report);
+    }
+    expect(refusal(run(readOtherwise, edits[0]!), text, true)).toMatch(/Wall A.*no longer as it was imported/);
   });
 });
