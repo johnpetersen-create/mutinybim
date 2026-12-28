@@ -146,18 +146,81 @@ describe.each(['light', 'dark'] as const)('the category rows in %s mode', (schem
     expect(saved).toEqual([standard({ visible: true, halftone: true })])
   })
 
-  it('a plain show inside a hidden category reads as the model draws, and Like the model still removes it', async () => {
+  it('a plain show inside a hidden category reads as the model draws, and Like its category still removes it', async () => {
     const { saved } = openRows(standard({ visible: true }))
     expect(screen.getByRole('combobox', { name: STANDARD })).toHaveTextContent('Full colour')
-    await choose(STANDARD, 'Like the model')
+    await choose(STANDARD, 'Like its category')
     expect(saved).toEqual([{ visible: true, halftone: false, categories: { IFCWALL: hidden } }])
   })
 
-  it("an exception's overhead tick follows its category, which decides it", () => {
-    openRows({ visible: true, halftone: false, categories: { IFCSLAB: hidden, IFCSLABSTANDARDCASE: { visible: true, halftone: true } } })
-    const tick = screen.getByRole('checkbox', { name: 'Print overhead floors (IFCSLABSTANDARDCASE only) of Services' })
+  const FLOORS = 'Floors of Services'
+  const FLOOR_EXCEPTION = 'Floors (IFCSLABSTANDARDCASE only) of Services'
+  const slabs = (categories: ReferenceDisplay['categories']): ReferenceDisplay => ({ visible: true, halftone: false, ...(categories ? { categories } : {}) })
+  const overhead = (row: string) => screen.getByRole('checkbox', { name: `Print overhead ${row}` })
+
+  it.each<[string, ReferenceCategoryDisplay | undefined, ReferenceCategoryDisplay | undefined]>([
+    ['on', undefined, { visible: true }],
+    ['on, with a colour', { halftone: true }, { halftone: true, visible: true }],
+    ['off', { visible: true }, undefined],
+    ['off, with a colour', { halftone: true, visible: true }, { halftone: true }],
+  ])('turning Print overhead %s keeps the exceptions', (_case, before, after) => {
+    const kept = { IFCSLABSTANDARDCASE: hidden, IFCSLABELEMENTEDCASE: { halftone: false } }
+    const { saved } = openRows(slabs({ ...(before ? { IFCSLAB: before } : {}), ...kept }))
+    fireEvent.click(overhead('floors of Services'))
+    expect(saved).toEqual([slabs({ ...(after ? { IFCSLAB: after } : {}), ...kept })])
+  })
+
+  it("an exception's own overhead tick changes nothing else in it", () => {
+    const { saved } = openRows(slabs({ IFCSLAB: { halftone: true }, IFCSLABSTANDARDCASE: { visible: true } }))
+    fireEvent.click(overhead('floors (IFCSLABSTANDARDCASE only) of Services'))
+    expect(saved).toEqual([slabs({ IFCSLAB: { halftone: true } })])
+  })
+
+  it('a colour chosen for the category still clears its exceptions', async () => {
+    const { saved } = openRows(slabs({ IFCSLABSTANDARDCASE: hidden }))
+    await choose(FLOORS, 'Halftone')
+    expect(saved).toEqual([slabs({ IFCSLAB: { halftone: true } })])
+  })
+
+  it.each<[string, ReferenceCategoryDisplay]>([
+    ['its overhead request', { visible: true }],
+    ['its overhead request and colour', { visible: true, halftone: false }],
+    ['its colour', { halftone: false }],
+  ])('Like its category removes an exception with %s', async (_case, own) => {
+    const { saved } = openRows(slabs({ IFCSLAB: { halftone: true }, IFCSLABSTANDARDCASE: own }))
+    await choose(FLOOR_EXCEPTION, 'Like its category')
+    expect(saved).toEqual([slabs({ IFCSLAB: { halftone: true } })])
+  })
+
+  it('an exception goes back to its category, and a category to the model', async () => {
+    openRows(slabs({ IFCSLAB: { halftone: true }, IFCSLABSTANDARDCASE: { halftone: false } }))
+    const choices = async (row: string) => {
+      fireEvent.keyDown(screen.getByRole('combobox', { name: row }), { key: 'ArrowDown' })
+      const names = (await screen.findAllByRole('option')).map((o) => o.textContent)
+      fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' })
+      return names
+    }
+    expect(await choices(FLOOR_EXCEPTION)).toEqual(['Like its category', 'Halftone', 'Full colour', 'Hidden'])
+    expect(await choices(FLOORS)).toEqual(['Like the model', 'Halftone', 'Full colour', 'Hidden'])
+  })
+
+  it.each<[string, ReferenceCategoryDisplay, string]>([
+    ['prints overhead', { visible: true }, 'Follows Floors'],
+    ['is hidden', hidden, 'On because Floors is Hidden'],
+  ])("an exception's overhead tick is locked and says why when its category %s", (_case, category, reason) => {
+    openRows(slabs({ IFCSLAB: category, IFCSLABSTANDARDCASE: { visible: true, halftone: true } }))
+    const tick = overhead('floors (IFCSLABSTANDARDCASE only) of Services')
     expect(tick).toBeChecked()
     expect(tick).toBeDisabled()
+    expect(screen.getByText(reason)).toBeVisible()
+    expect(tick).toHaveAccessibleDescription(reason)
+  })
+
+  it('a tick that can be changed gives no reason', () => {
+    openRows(slabs({ IFCSLABSTANDARDCASE: { visible: true } }))
+    const tick = overhead('floors (IFCSLABSTANDARDCASE only) of Services')
+    expect(tick).toBeEnabled()
+    expect(tick).not.toHaveAttribute('aria-describedby')
   })
 
   it('a setting that changes nothing is not counted and has no row', () => {
