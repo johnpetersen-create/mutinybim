@@ -9,7 +9,7 @@ import { IfcBaseRefusal, exportIfc, exportIfcOntoBase, importIfc, type IfcBaseEx
 import type { BasePlacement } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostedCuts, keptSetsCurrent, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
-import { names, scene } from "./base-fixtures";
+import { names, scene, went } from "./base-fixtures";
 import { IfcText, hostModel } from "./i9-fixtures";
 import { segment, start } from "./revit-mep-fixtures";
 
@@ -608,5 +608,52 @@ describe("a construction stage of the model's own", () => {
     const wall = byName(m, text, "Wall B");
     const staged = run(m, { type: "set_construction_stage", elementIds: [wall.id], stageId: "shell" });
     for (const keep of [false, true]) expect(refusal(staged, text, keep)).toMatch(/Wall B.*changed: constructionStageId/);
+  });
+});
+
+describe("a wall another edit reaches, or with a recess", () => {
+  /** A recess the file cuts in Wall B, small enough for the import to leave out, and a wall joined to the start of Wall A. */
+  const text = scene("mm", (t, _k, ids) => {
+    t.wall("Level 1", "Neighbour", [0, 0], 4000, 200, 3000, -90);
+    const box = t.body([t.extrude(t.rect(300, 100), 300)]);
+    const at = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([1000, 9466, 1000]));
+    const recess = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Recess',$,$,#${at},#${box},$,.RECESS.`);
+    t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${ids.b},#${recess}`);
+  });
+  const m = imported(text);
+  const wall = byName(m, text, "Wall A");
+  const free = byName(m, text, "Wall B");
+  const cuts = [{ id: "r1", kind: "recess", face: "left", fromMm: 500, toMm: 900, bottomMm: 300, topMm: 900, depthMm: 60 }];
+  const recessed = (el: BimElement): ModelState => ({ ...m, elements: { ...m.elements, [el.id]: { ...el, cuts } as unknown as BimElement } });
+
+  it("stretched by its neighbour's move, with a door that stayed in place: stops for the wall, not for the door", () => {
+    const moved = run(m, { type: "move_elements", ids: [byName(m, text, "Neighbour").id], delta: { x: -300, y: 0 } });
+    const door = moved.elements[doorOf(m, text).id];
+    expect(rec(moved.elements[wall.id]!).start).toMatchObject({ x: -300 });
+    // The same place in plan, so another distance from the wall's new start.
+    expect(door).toMatchObject({ offset: doorOf(m, text).offset + 300 });
+    for (const keep of [false, true]) {
+      const said = refusal(moved, text, keep);
+      expect(said).toMatch(/Wall A.*changed: start/);
+      expect(said).not.toContain("IfcDoor");
+    }
+  });
+
+  it("a recess the model added to an imported wall: stops and names it, moved or not", () => {
+    for (const x of [recessed(free), run(recessed(free), { type: "move_elements", ids: [free.id], delta: { x: 100, y: 0 } })]) {
+      for (const keep of [false, true]) expect(refusal(x, text, keep)).toMatch(/Wall B.*changed: .*cuts/);
+    }
+  });
+
+  it("a wall of the model's own with a recess: stops and names it", () => {
+    const { provenance: _from, ...own } = rec(free);
+    expect(refusal({ ...m, elements: { ...m.elements, mine: { ...own, id: "mine", mark: "Own", cuts } as unknown as BimElement } }, text, true)).toMatch(/"Own" \(mine\): in the model, but not in the file/);
+  });
+
+  it("a recess the file has goes along with its wall", () => {
+    expect(rec(free).cuts).toBeUndefined();
+    expect(textOfBytes(back(m, text).bytes)).toBe(text);
+    const moved = run(m, { type: "move_elements", ids: [free.id], delta: { x: 100, y: 0 } });
+    expect(went(text, textOfBytes(back(moved, text).bytes))).toEqual({ "Wall B": [100, 0, 0, 0, 0], Recess: [100, 0, 0, 0, 0] });
   });
 });
