@@ -22,6 +22,7 @@ import {
   changesetInInterest,
   coveringResponsibilities,
   elementsAabb,
+  executeCommand,
   floorForPiece,
   floorsBetween,
   landImportChunk,
@@ -254,6 +255,71 @@ describe("an old copy that stays unlisted", () => {
     expect(m.elements.w).toEqual(before.elements.w);
     expect(elementsAabb(m, ["w"])).toEqual(elementsAabb(before, ["w"]));
     expect(visibleViewLevelElements(m, m.elements.v as ViewElement).map((el) => el.id)).toContain("w");
+  });
+});
+
+describe("an old copy stays with its level through new storey ids and renames", () => {
+  const both = () => landed(imported(), level("lvl-s1", "Entry", 0, "s1", false), level("lvl-s2", "Upper", 4300, "s2", false));
+  const storeys = (tag: string): SyncStorey[] => [
+    { storeyId: `${tag}1`, name: "Entry", elevationMm: 0, levelId: `lvl-${tag}1` },
+    { storeyId: `${tag}2`, name: "Upper", elevationMm: 4300, levelId: `lvl-${tag}2` },
+  ];
+  const sync = (tag: string): Command => ({ type: "sync_levels", referenceId: REF, storeys: storeys(tag) });
+  const rename: Command = { type: "update_level", levelId: "lvl-s2", name: "Level 2" };
+  const listed = (m: ModelState) => [ids(modelLevels(m)), levelsByHeight(m).map((l) => l.elevationMm)];
+  const ONLY_SYNCED = [["lvl-s1", "lvl-s2"], [0, 4300]];
+  /** The copy as it was, but for the storey it is tied to. */
+  const copyIn = (m: ModelState) => m.elements["imp-upper"] as Level;
+
+  it.each([
+    ["renamed, then new ids", [rename, sync("n")]],
+    ["new ids, then renamed", [sync("n"), rename]],
+    ["renamed between two files with new ids", [sync("n"), rename, sync("r")]],
+  ])("%s", (_order, commands) => {
+    let m = both();
+    for (const c of commands) {
+      m = ok(m, c).model;
+      expect(listed(m)).toEqual(ONLY_SYNCED);
+    }
+    expect(copyIn(m)).toMatchObject({ name: "Upper", elevationMm: 3600, source: { storeyId: (m.elements["lvl-s2"] as Level).source?.storeyId } });
+    expect(copyIn(m)).not.toHaveProperty("partition");
+  });
+
+  it("renamed after an older version took the new ids for the synced level alone", () => {
+    const m = landed(imported(), level("lvl-s1", "Entry", 0, "n1", false), level("lvl-s2", "Upper", 4300, "n2", false));
+    expect(listed(m)).toEqual(ONLY_SYNCED);
+    expect(listed(ok(m, rename).model)).toEqual(ONLY_SYNCED);
+  });
+
+  it("the preview and the change's words name only the levels people see, and the same file again changes nothing", () => {
+    const m = ok(both(), rename).model;
+    const plan = planLevelSync(m, REF, storeys("n"));
+    expect([...plan.rows, ...plan.orphaned].filter((r) => r.levelId.startsWith("imp-"))).toEqual([]);
+    expect(plan.rows.map((r) => r.levelId)).toEqual(["lvl-s1", "lvl-s2"]);
+    const done = ok(m, sync("n"));
+    const told = executeCommand(m, sync("n"));
+    expect(told.ok && told.summary).toEqual(expect.arrayContaining(["Level 2 now follows Upper in the linked model"]));
+    expect(told.ok && told.summary?.filter((line) => /^(Added|Upper|Moved|Renamed)/.test(line))).toEqual([]);
+    expect(planLevelSync(done.model, REF, storeys("n"))).toMatchObject({ changes: false, orphaned: [] });
+    expect(refused(done.model, sync("n"))).toMatch(/already match/);
+  });
+
+  it("undo puts both back on the old storey ids", () => {
+    const m = ok(both(), rename).model;
+    const done = ok(m, sync("n"));
+    const undone = ok(done.model, { type: "undo", revision: done.changeset.revision } as Command, [done.changeset]).model;
+    expect([copyIn(undone).source, (undone.elements["lvl-s2"] as Level).source]).toEqual([copyIn(m).source, (m.elements["lvl-s2"] as Level).source]);
+    expect(listed(undone)).toEqual(ONLY_SYNCED);
+  });
+
+  it("leaves alone another linked model's level, and an old level that is the storey's own", () => {
+    const other = { ...level("other", "Upper", 3000, "o2"), source: { referenceId: "ref-other", storeyId: "s2", storeyName: "Upper" } };
+    const m = landed(both(), other);
+    expect(ok(m, sync("n")).model.elements.other).toBe(m.elements.other);
+    const only = imported();
+    const renamed = ok(only, { type: "update_level", levelId: "imp-upper", name: "Level 2" }).model;
+    expect(renamed.elements["imp-entry"]).toBe(only.elements["imp-entry"]);
+    expect(copyIn(renamed).source).toEqual(copyIn(only).source);
   });
 });
 

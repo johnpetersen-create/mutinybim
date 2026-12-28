@@ -300,6 +300,31 @@ interface LevelChange {
 }
 
 /**
+ * An older import's copy of a level (`withoutOldCopies`) is told by the level's storey, or by its name. A sync can give
+ * the level a new storey id and a rename a new name, so the copy takes the level's storey then: without either it would
+ * be listed again, at a height long out of date. Nothing else of it changes.
+ */
+function keepOldCopiesTied(reader: TrackedReader, working: Record<string, BimElement>, all: readonly BimElement[], changes: readonly LevelChange[]): ElementId[] {
+  const oldCopies = all.filter((el): el is Level => el.kind === "level" && !el.partition && el.source !== undefined);
+  if (oldCopies.length === 0) return [];
+  const tied: ElementId[] = [];
+  for (const c of changes) {
+    const source = c.source ?? c.level.source;
+    if (!c.level.partition || !source || (c.name === c.level.name && !c.source)) continue;
+    const was = c.level.source?.referenceId === source.referenceId ? c.level.source.storeyId : undefined;
+    const name = c.level.name.toLowerCase();
+    for (const old of oldCopies) {
+      if (old.source?.referenceId !== source.referenceId || old.source.storeyId === source.storeyId) continue;
+      if (old.source.storeyId !== was && old.name.toLowerCase() !== name) continue;
+      reader.get(old.id);
+      working[old.id] = { ...old, source };
+      tied.push(old.id);
+    }
+  }
+  return tied;
+}
+
+/**
  * Apply level changes to a working copy: the levels themselves, what stands on
  * moved levels, and every name reference on renamed ones. Refuses when a moved
  * level's runs connect to something that stays put.
@@ -382,6 +407,7 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
     // Going back to the name (null) is no explicit value, so only a set story or datum is authored.
     if (story !== storyBefore && story !== undefined) authored.push({ elementId: level.id, field: "buildingStory", value: story });
   }
+  touched.push(...keepOldCopiesTied(reader, working, all, changes));
   return { touched: [...new Set(touched)], authored };
 }
 
