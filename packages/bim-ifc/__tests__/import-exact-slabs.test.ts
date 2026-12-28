@@ -208,7 +208,7 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
       expect(plannedFrom(source, partway)).toEqual(first);
     });
 
-    /** An n-sided plate 5 m across and 200 thick, its top 3% smaller, each cap a fan round its middle: 2,000 sides cost a fifth of an import's time to check. */
+    /** An n-sided plate 10 m across and 200 thick, its top 3% smaller, each cap a fan round its middle. */
     const wheel = (t: IfcText, n: number, r: number, off = 0): number => {
       const pts: V[] = [];
       const tris: (readonly [number, number, number])[] = [];
@@ -231,28 +231,31 @@ describe("importIfc: a slab no slab or roof record holds comes in as a generic m
       return text(t);
     };
     const NO_TIME = "its shape is a mesh, and this import had used its time for checking meshes on other products before reaching it";
+    /** Time for four 200-sided plates and part of a fifth: past it, a plan runs out partway as an import past its own time does. */
+    const FOUR_AND_A_BIT = 443_441;
 
     it("five slabs that use up the time, then two small ones: one read planned twice gives what a fresh read gives", () => {
-      const file = plates([{ n: 2000 }, { n: 2000 }, { n: 2000 }, { n: 2000 }, { n: 2000 }, { n: 60 }, { n: 60 }]);
+      const file = plates([{ n: 200 }, { n: 200 }, { n: 200 }, { n: 200 }, { n: 200 }, { n: 60 }, { n: 60 }]);
       const source = readIfcSource(file, opts);
-      const first = plannedFrom(source);
+      const first = plannedFrom(source, FOUR_AND_A_BIT);
       expect(first.parts).toEqual(["PL-0", "PL-1", "PL-2", "PL-3"]);
       expect(first.linked.length).toBeGreaterThan(0);
       expect(first.linked.every((l) => l.endsWith(NO_TIME))).toBe(true);
-      expect(plannedFrom(source)).toEqual(first);
-      expect(plannedFrom(readIfcSource(file, opts))).toEqual(first);
+      expect(plannedFrom(source, FOUR_AND_A_BIT)).toEqual(first);
+      expect(plannedFrom(readIfcSource(file, opts), FOUR_AND_A_BIT)).toEqual(first);
     });
 
     it("a slab that passes the check and is refused after it is counted once: it keeps its reason, and a later slab its time", () => {
-      // Four heavy slabs with points 40 km from their own origin, then a small one that can come in.
-      const far = { n: 2000, off: 40_000_000 };
-      const got = plannedFrom(readIfcSource(plates([far, far, far, far, { n: 60 }]), opts));
-      expect(got.parts).toEqual(["PL-4"]);
+      // Three slabs with points 40 km from their own origin, then a small one that can come in: counted twice, the three
+      // would use up the time, change their reason and leave the small one linked.
+      const far = { n: 200, off: 40_000_000 };
+      const got = plannedFrom(readIfcSource(plates([far, far, far, { n: 60 }]), opts), FOUR_AND_A_BIT);
+      expect(got.parts).toEqual(["PL-3"]);
       expect(got.linked.some((l) => l.endsWith(NO_TIME))).toBe(false);
     });
 
     it("six slabs of one shape are counted once", () => {
-      const got = plannedFrom(readIfcSource(plates(Array.from({ length: 6 }, () => ({ n: 2000, shape: 1 }))), opts));
+      const got = plannedFrom(readIfcSource(plates(Array.from({ length: 6 }, () => ({ n: 200, shape: 1 }))), opts), FOUR_AND_A_BIT);
       expect(got.parts).toHaveLength(6);
       expect(got.linked).toEqual([]);
     });
