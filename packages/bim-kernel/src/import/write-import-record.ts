@@ -68,7 +68,7 @@ const PROBE: ImportProduct = {
  * model: what landed can't say it when two levels share a name, since a wall carries only its level's name. A storey
  * whose id another one has too isn't in it, for then nothing says which of them an object was on.
  */
-function importStoreyLevels(source: ImportSource, input: { readonly main: ModelState; readonly referenceId: string; readonly sourceKey: string }): ReadonlyMap<string, string> {
+export function importStoreyLevels(source: ImportSource, input: { readonly main: ModelState; readonly referenceId: string; readonly sourceKey: string }): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   const [ids, twice] = [new Set<string>(), new Set<string>()];
   for (const { sourceId } of source.storeys) (ids.has(sourceId) ? twice : ids).add(sourceId);

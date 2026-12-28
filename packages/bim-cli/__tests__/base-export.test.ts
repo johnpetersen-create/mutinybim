@@ -13,6 +13,8 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc, importIfc } from "@permitzip/bim-ifc";
 import { executeCommand, landImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { IfcText, hostModel } from "../../bim-ifc/__tests__/i9-fixtures";
+import { LINK, scene } from "../../bim-ifc/__tests__/base-fixtures";
+import { importInto } from "../../bim-ifc/__tests__/record-fixtures";
 import { runMutiny } from "../src/cli";
 import { modelFileText, parseModelFile } from "../src/model-file";
 
@@ -214,6 +216,33 @@ it("--base-placement without --base, and an original that isn't there", async ()
   const r = await mutiny("export", "ifc", at("same.model.json"), "--out", at("new.ifc"), "--base", at("nope.ifc"));
   expect(r.code).toBe(1);
   expect(r.err).toBe(`There is no file at ${at("nope.ifc")}.`);
+});
+
+describe("a model whose import left its record", () => {
+  const text = scene();
+  beforeEach(() => {
+    writeFileSync(at("original.ifc"), text);
+    save("same.model.json", importInto(hostModel(), text, "v1", LINK).model);
+  });
+
+  it("needs no --base-placement, and says this is the file that was imported", async () => {
+    const r = await run("same.model.json");
+    expect(r).toMatchObject({ code: 0, err: "" });
+    expect(bytes("new.ifc")).toEqual(bytes("original.ifc"));
+    expect(r.out).toContain("(the file that was imported)");
+    expect(r.out).toContain("so an object that was converted then and deleted since can't be seen.");
+    expect(r.out).toContain("The link sat at 12.3456,-7.0123,0,30");
+  });
+
+  it("another file: exits 1 with both digests, with --keep-original too, and writes nothing", async () => {
+    writeFileSync(at("original.ifc"), `${text}\n`);
+    for (const more of [[], ["--keep-original"]]) {
+      const r = await run("same.model.json", ...more);
+      expect(r.code).toBe(1);
+      for (const read of [text, `${text}\n`]) expect(r.err).toContain(createHash("sha384").update(read).digest("hex"));
+      expect(existsSync(at("new.ifc"))).toBe(false);
+    }
+  });
 });
 
 it("works on a model a server hands out", async () => {
