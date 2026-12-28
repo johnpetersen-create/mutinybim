@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { SHOWCASE_CEILING_LEVEL } from "./branch-merge-into-showcase";
 
 /**
  * A-208: recesses cut part way into a wall (`building.wallRecess`), and what they do when the wall is edited. Two walls
@@ -62,10 +63,12 @@ export function showcaseWallRecesses(): readonly Command[] {
     // No fromMm: it runs to the wall's start, wherever that goes.
     { type: "set_wall_cut", wallId: elementId, cutId: "shelves", cut: { kind: "recess", face: "left", toMm: 4 * FT, bottomMm: 0, topMm: 7 * FT, depthMm: 2 * IN } },
   ];
+  // The building's ceiling levels mean nothing here.
+  const cut = { ...show, hiddenElementIds: ["L1_CLG", SHOWCASE_CEILING_LEVEL] };
   /** Looking south at a wall's recessed face. */
   const face = (viewId: string, name: string, yFt: number): Command => ({
     type: "create_view", viewId, name, viewType: "elevation", crop: { min: { x: 0, y: -1 * FT }, max: { x: 28 * FT, y: 11 * FT } },
-    props: { ...show, scale: 32, section: { start: at(21, yFt + 3), end: at(-7, yFt + 3), depthMm: 3.5 * FT, direction: 1 } },
+    props: { ...cut, scale: 32, section: { start: at(21, yFt + 3), end: at(-7, yFt + 3), depthMm: 3.5 * FT, direction: 1 } },
   });
   const line = (text: string, bold = false) => ({ runs: [{ text, ...(bold ? { bold } : {}) }] });
   const label = (text: string, xFt: number, yFt: number): Command => ({
@@ -86,7 +89,7 @@ export function showcaseWallRecesses(): readonly Command[] {
     // Through the recess beside the door, looking west to the one at the wall's end.
     {
       type: "create_view", viewId: views.section, name: "Section Through WR-2", viewType: "section", crop: { min: { x: 0, y: -1 * FT }, max: { x: 5 * FT, y: 11 * FT } },
-      props: { ...show, scale: 24, section: { start: at(12, -2.5), end: at(12, 2.5), depthMm: 17 * FT, direction: 1, referencingViewId: views.plan } },
+      props: { ...cut, scale: 24, section: { start: at(12, -2.5), end: at(12, 2.5), depthMm: 17 * FT, direction: 1, referencingViewId: views.plan } },
     },
     { type: "create_3d_view", viewId: views.iso, name: "Wall Recesses from the North-West", fit: { elementIds: [made, dragged, ...doors] }, lookFrom: "north_west", projection: "orthographic", showCropBox: false },
     { type: "set_view_properties", viewId: views.iso, props: { ...show, scale: 64 } },
