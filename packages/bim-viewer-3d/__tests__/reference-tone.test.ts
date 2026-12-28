@@ -334,6 +334,15 @@ describe("the viewer applies the tone to the linked model", () => {
     expect(calls).toContainEqual(["setVisible", [3, 4], false]);
   });
 
+  it("Walls hidden switches off standard-case walls too, whatever tone they carry, and leaves curtain walls", async () => {
+    for (const categories of [{ IFCWALL: { visible: false } }, { IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { halftone: false } }]) {
+      const { model, calls } = fakeModel({ IFCWALL: [3], IFCWALLSTANDARDCASE: [4, 5], IFCCURTAINWALL: [6] });
+      await viewerWith({ arch: model }).setReferenceTone("arch", referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, categories }, "3d", "architecture")));
+      const off = calls.flatMap((c) => (c[0] === "setVisible" && c[2] === false ? (c[1] as number[]) : []));
+      expect([...off].sort()).toEqual([3, 4, 5]);
+    }
+  });
+
   it("an element hidden by GlobalId is switched off; the rest of its category stays", async () => {
     const { model, calls } = fakeModel({ IFCBUILDINGELEMENTPROXY: [3, 4] });
     const guids: Record<string, number> = { "1Rtu0old0Proxy00000001": 3, "1Rtu0old0Proxy00000002": 4 };

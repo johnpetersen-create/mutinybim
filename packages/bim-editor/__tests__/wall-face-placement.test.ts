@@ -104,6 +104,26 @@ describe("editor wall-face placement snapping and protocol feature advertisement
     expect(nearestPlacementFace(mixed, "L1", { x: 1500, y: 85 }, linked())?.host.kind).toBe("wall_face");
   });
 
+  it("does not snap to a standard-case wall when the view hides Walls", () => {
+    const model = (categories?: Record<string, { visible: boolean }>) => runCmds([
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_view", viewId: "plan", name: "Power", viewType: "floor_plan", crop: { min: { x: -500, y: -500 }, max: { x: 6000, y: 4000 } },
+        props: { level: "Level 1", scale: 96, ...(categories ? { references: { arch: { visible: true, halftone: true, categories } } } : {}) } },
+    ]);
+    const index = buildLinkedReferenceIndex([{ modelId: "arch", version: "arch-v2", label: "Architect", elements: [
+      { globalId: "here", ifcClass: "IfcWallStandardCase", name: "Partition", box: [0, 0, 0, 5000, 140, 3000] },
+    ] }]);
+    const at = { x: 1500, y: 170 };
+    const snapped = (m: ModelState) => {
+      const view = m.elements.plan;
+      if (view?.kind !== "view") throw new Error("expected plan");
+      return nearestPlacementFace(m, "L1", at, linkedSnapCandidates(index, { at, reachMm: 450, zMm: 1200 }), viewOnPaper(m, view, buildViewScene(m, "plan").frame));
+    };
+    expect(snapped(model())?.host.kind).toBe("linked_wall_face");
+    expect(snapped(model({ IFCDOOR: { visible: false } }))?.host.kind).toBe("linked_wall_face");
+    expect(snapped(model({ IFCWALL: { visible: false } }))).toBeNull();
+  });
+
   it("identifies wall-mountable parts and snaps plan placement flush to the wall finish face with wall_face host", () => {
     const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
     const sw = builtinPartType("builtin:switch-single-pole@1")!;
