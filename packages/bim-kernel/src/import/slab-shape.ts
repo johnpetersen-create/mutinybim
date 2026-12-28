@@ -37,7 +37,8 @@ export const SLAB_DRAWN_OFF_MM = 1;
 
 /**
  * How far the furthest of `positions` (x, y, z in turn, mm, in the part's own frame) moves when drawn: a mesh file keeps
- * them exactly, but it is drawn and read by the checks in single precision, which rounds a point 17 km out by up to 1 mm.
+ * them exactly, but it is drawn and read by the checks in single precision, which rounds a point by more than 1 mm from
+ * about 34 km out (2^25 mm).
  */
 export function slabDrawnOffMm(positions: readonly number[]): number {
   let worst = 0;
