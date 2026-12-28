@@ -270,3 +270,20 @@ it("requires the host's write authorization before the remap can be built or sav
   expect(denied.isError).toBe(true);
   expect(build).not.toHaveBeenCalled();
 });
+
+it("won't copy a part from or to a wall with a recess", () => {
+  const model = setup().read();
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  for (const id of ["lower-wall", "upper-wall"]) {
+    const wall = model.elements[id];
+    if (wall?.kind !== "wall") throw new Error(id);
+    const cut: ModelState = { ...model, elements: { ...model.elements, [id]: { ...wall, cuts } } };
+    const refused = withUpgradePolicy(() => true, () => planWallFacePartCopy(cut, selection));
+    if (refused.ok) throw new Error("copied");
+    expect(refused.error.message).toBe(`This copy can't check walls with a recess or another cut (${id}). Choose walls without one, or place the part on the other wall yourself.`);
+    expect(refused.error.elementIds).toEqual([id]);
+    const curtain = { ...cut, elements: { ...cut.elements, [id]: { ...wall, cuts, values: { ...wall.values, "architecture.wall_function": "CURTAIN" } } } };
+    const read = withUpgradePolicy(() => true, () => planWallFacePartCopy(curtain, selection));
+    expect(read.ok ? "" : read.error.message).not.toContain("recess");
+  }
+});

@@ -95,8 +95,8 @@ const AXES: ReadonlyArray<readonly [(e: SeamEdge) => number, number]> = [
 
 /** Which stretches of the solid's piece edges to draw: all of them, less the seams inside one flat face. */
 export function pieceEdgeStretches(solid: ElementSolid): PieceEdgeStretches {
-  // Runs and fittings, and bodies made of separate things (`drawsJoints`), draw their joints.
-  if (solid.role === "mep" || solid.joints || solid.pieces.length < 2) return EVERY_EDGE;
+  // Runs and fittings, and bodies made of separate things (`drawsJoints`), draw their joints. A body with its own lines draws those.
+  if (solid.role === "mep" || solid.joints || solid.outline || solid.pieces.length < 2) return EVERY_EDGE;
   const byFinish = new Map<string, Member[]>();
   let stride = 0;
   solid.pieces.forEach((piece, index) => {
