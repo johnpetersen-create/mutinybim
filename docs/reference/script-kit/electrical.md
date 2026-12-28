@@ -24,6 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
+- [`electrical.setBranchWire`](#electricalsetbranchwire): Set a single-set branch wire size for voltage drop.
 - [`electrical.boxFill`](#electricalboxfill): Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition).
 - [`electrical.supplyFromHost`](#electricalsupplyfromhost): Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`).
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch.
@@ -689,6 +690,44 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
     electrical.enablePhotometricOverlay(ctx, plan, { mode: "egress", showContours: true, showGridValues: true });
+  },
+});
+```
+
+</details>
+
+## electrical.setBranchWire
+
+Set a single-set branch wire size for voltage drop. Keeps the breaker, sizes the equipment grounding conductor by NEC 250.122(B) from the breaker minimum and preserves a larger ground. For an existing circuit include its link, panel and members in reads. Give necEdition or also read determinations and views for the code basis. Check installation conditions separately. To return to breaker defaults, clear conductors with edit_service_link.
+
+```ts
+setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult
+```
+
+Topics: branch wire, voltage drop, upsize wire, equipment ground, grounding conductor, EGC, panel schedule wire, manual wire override, NEC 250.122(B)
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Show a larger branch conductor and matching equipment ground for voltage drop." },
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Annex", elevation: units.ft(0) });
+    const at = (x: number) => ({ x: units.ft(x), y: units.ft(0) });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2), mark: "LP" });
+    const outlet = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: at(100) });
+    const linkId = ctx.id("branch");
+    ctx.edit({ type: "create_service_link", linkId, sourceId: panel.id, positions: [1], members: [{ elementId: outlet.id, connector: "power" }], electrical: { ratingA: 20 } });
+    // A design choice for the example. Check the actual voltage drop separately.
+    const result = electrical.setBranchWire(ctx, { linkId, phaseSize: "10", necEdition: "2020" });
+    ctx.report("20 A branch with #10 copper and #10 equipment ground", result);
+    ctx.label("Upsize branch wire and equipment ground for voltage drop");
   },
 });
 ```

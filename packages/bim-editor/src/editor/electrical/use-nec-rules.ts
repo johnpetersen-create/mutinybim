@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { NEC_EDITIONS, noTablesForCode, notTheRecordedCode, recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from '@permitzip/bim-calc'
+import { NEC_EDITIONS, noTablesForCode, notTheRecordedCode, recordedCodeOutsideNec, recordedCodeWords, resolveNecEdition, type NecEdition, type NecEditionYear } from '@permitzip/bim-calc'
 import { necElectricalRules, connectedLoadsOnly, ElectricalLoadEngine, type ElectricalRules, type ModelElectricalCodeContext } from '@permitzip/bim-pack-electrical/host'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
@@ -84,8 +84,11 @@ export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId:
   return useMemo(() => {
     // Code Study rows omit the project's place. It can rule out a mismatched adoption but cannot choose an edition on its own here.
     const projectAdoption = adoption && jurisdiction ? { ...adoption, jurisdiction } : adoption
-    const resolved = resolveNecEdition({ ...(picked ? { necEdition: picked } : {}), projectAdoption })
-    const outsideNec = projectAdoption ? recordedCodeOutsideNec(projectAdoption) : modelOutsideNec
+    const project = resolveNecEdition({ projectAdoption })
+    const resolved = picked ? resolveNecEdition({ necEdition: picked }) : project
+    // An unsupported NEC year is still an adoption. Keep it distinct from
+    // no record so a wire edit cannot fall back to an older panel schedule.
+    const outsideNec = projectAdoption ? recordedCodeOutsideNec(projectAdoption) ?? (project.ok ? null : recordedCodeWords(projectAdoption)) : modelOutsideNec
     const rules: ElectricalRules = resolved.ok ? necElectricalRules(resolved.edition) : connectedLoadsOnly(outsideNec)
     const source = picked ? 'picked' : resolved.ok ? 'project' : 'none'
     const label = resolved.ok

@@ -79,7 +79,7 @@ export * from "./commands/batch";
 export * from "./schedules/schedule";
 export { phaseMembership } from "./schedules/phase";
 export * from "./schedules/definition";
-export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter } from "./schedules/filter-list";
+export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter, scheduleExclusions } from "./schedules/filter-list";
 // The schedule engine is on `@permitzip/bim-kernel/schedules` (round 13): schedules open on demand, so the first download leaves it out.
 export * from "./schedules/paper";
 export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidth, scheduleViewColumns, type ScheduleViewColumn } from "./schedules/view";

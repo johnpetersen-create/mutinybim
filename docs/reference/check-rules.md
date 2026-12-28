@@ -363,6 +363,7 @@ Built in.
 | `connector-service-mismatch` | warning | 1 | `default`, `issue` | none | A part joined to a part on another system (supply joined to return) |
 | `drain-over-drainage-units` | error | 1 | `default`, `issue` | none | A drawn drain carrying more drainage units than the firm's table allows at its size and slope |
 | `sewer-walk` | error | 1 | `default`, `issue` | none | A drawn drain that can't reach the sewer connection by gravity, or needs a backwater valve on the way |
+| `water-straight-drop` | info | 1 | `default`, `issue` | none | An open domestic water drop turns under its own main |
 
 ## Parameters
 

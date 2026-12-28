@@ -16,7 +16,10 @@ import {
   builtinPartType,
   executeCommand,
   isPumpedSegment,
+  localBounds,
   resolveConnectors,
+  resolveGeometry,
+  resolveSymbol,
   validateModel,
   withUpgradePolicy,
   type ModelState,
@@ -267,6 +270,29 @@ describe("horizontal dampers across air systems", () => {
     expect(types[0]).toBe("mutiny.damper.volume." + (shape === "round" ? "r152" : "305x203"));
     expect(types[1]).not.toBe(types[0]);
     expect(types.slice(2)).toEqual(types.slice(0, 2));
+    expect(validateModel(model)).toEqual([]);
+  });
+
+  test("rectangular damper ports and plan diagonal follow the edited body length", async () => {
+    const { model } = await runAndApply(baseModel(), mixedRuns(false));
+    const part = model.elements["vd-0-part"];
+    if (part?.kind !== "part") throw new Error("Missing damper");
+    const type = model.elements[part.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing damper type");
+    const longer = { ...type.definition, typeValues: { ...type.definition.typeValues, length: 300 } };
+    const bounds = localBounds(resolveGeometry(longer));
+    expect([bounds.min[0], bounds.max[0]]).toEqual([-150, 150]);
+    expect(resolveConnectors(longer).map((c) => c.position[0])).toEqual([-150, 150]);
+    expect(resolveSymbol(longer)).toMatchObject([
+      { kind: "rect", size: { x: 300 } },
+      { kind: "line", from: { x: -150 }, to: { x: 150 } },
+    ]);
+  });
+
+  test("a shared rectangular damper length cannot change under connected ducts", async () => {
+    const { model } = await runAndApply(baseModel(), mixedRuns(false));
+    const edit = executeCommand(model, { type: "set_parameters", id: "vd-0-part", scope: "type", values: { length: 300 } });
+    expect(edit).toMatchObject({ ok: false, error: { code: "disconnected" } });
     expect(validateModel(model)).toEqual([]);
   });
 

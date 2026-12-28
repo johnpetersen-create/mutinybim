@@ -46,7 +46,7 @@ export async function runRemote(command: string, p: Parsed, io: MutinyIo, print:
     info: ["model", "branch"], check: ["model", "branch"],
     query: ["model", "branch", "kind", "level", "ids", "limit"],
     run: ["model", "branch", "main", "apply", "values"],
-    export: ["model", "branch", "out", "name", "time", "schema"],
+    export: ["model", "branch", "out", "name", "time", "schema", "base", "base-placement", "keep-original"],
     render: ["model", "branch", "out", "dpi"],
   };
   const allowed = ["server", "native", "json", ...(options[action || command] ?? [])];

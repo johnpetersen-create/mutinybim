@@ -7,6 +7,7 @@
  */
 import {
   SCHEDULES_LIST_FILTERS_FEATURE,
+  scheduleExclusions,
   commandSchema,
   executeCommand,
   withUpgradePolicy,
@@ -41,6 +42,15 @@ describe("schedule filters with a list of values", () => {
   const all = marks([]);
   const [first, second] = [...new Set(all)];
   if (!first || !second) throw new Error("The demo model needs two different terminal marks");
+
+  it("excludes every batch without exceeding the saved filter limit", () => {
+    const filler = Array.from({ length: 99 }, (_, i) => "absent-" + i);
+    const filters = scheduleExclusions("mark", [...filler, first, second, first]);
+    expect(filters.map(f => f.value.length)).toEqual([100, 1]);
+    expect(marks(filters)).toEqual(marks([{ path: "mark", op: "not_in", value: [first, second] }]));
+    expect(save(model, filters).ok).toBe(true);
+    expect(scheduleExclusions("mark", [])).toEqual([]);
+  });
 
   it("in keeps what separate equals filters keep between them; not_in keeps the rest", () => {
     const either = [...marks([{ path: "mark", op: "equals", value: first }]), ...marks([{ path: "mark", op: "equals", value: second }])];

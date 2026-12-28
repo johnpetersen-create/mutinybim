@@ -4967,7 +4967,7 @@ function ruleFrom(reads: SheetReads): SheetRule {
   const { includeMarkups, owned, levels, levelIds, drawnPlanViews, offLevel, referenced, plans, cuts, marks } = reads;
   const charts = reads.charts.map(chartReadsChange);
   const onShownLevel = (el: BimElement): boolean => {
-    const { level } = el.partition ?? DEFAULT_PARTITION;
+    const { level } = partitionOf(el);
     if (levels.has(level) || offLevel?.(el)) return true;
     // A room is stored under no level and names its own. A zone or a riser names none, so it can be on any.
     if (level !== GLOBAL_LEVEL) return false;

@@ -2,6 +2,7 @@
 /** @jest-environment node */
 import { necEdition, PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { disconnectStarter, electricalDiagramGraph, panelSchedule, proposeFeederType } from "@permitzip/bim-pack-electrical";
+import { ELECTRICAL_SCRIPT_READS } from "../src/script-reads";
 import { Building, distributionType } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function board(b: Building, id: string, voltage: number, label = "", wires = 3, phases: "1" | "3" = "3") {
@@ -41,6 +42,20 @@ describe("distribution voltage identification", () => {
     const b = new Building();
     board(b, "SW", volts, label, wires, phases);
     expect(panelSchedule(b.head.elements, "SW")).toBeNull();
+  });
+
+  it("checks the branch output system before applying the low-voltage wire tables", () => {
+    const b = new Building();
+    board(b, "SW-A", 4160, "4160 V 3P 3W");
+    b.place("tx", "transformer");
+    const read = ELECTRICAL_SCRIPT_READS.find(row => row.id === "electrical.branch_wire");
+    const branch = (sourceId: string) => {
+      const linkId = "branch-" + sourceId;
+      b.ok({ type: "create_service_link", sourceId, linkId, members: [], ...(sourceId === "tx" ? {} : { positions: [1, 3, 5] }), electrical: { ratingA: 20 } });
+      return read?.run(b.head, { linkId, phaseSize: "10", necEdition: "2023" });
+    };
+    expect(branch("SW-A")).toMatchObject({ refused: expect.stringContaining("1000 V") });
+    expect(branch("tx")).toMatchObject({ conductors: { phaseSize: "10", groundSize: "10" } });
   });
 
   it("refuses low-voltage sizing before calculating a conductor or breaker", () => {
