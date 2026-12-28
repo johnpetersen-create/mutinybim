@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { exportIfc } from "./export";
 import { isProductClass, readIfcStepSource, schemaEntity, type IfcReadOptions } from "./import/read-products";
@@ -405,7 +405,8 @@ export function exportIfcOntoBase(input: IfcBaseExportInput): IfcBaseExportResul
 }
 
 function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResult {
-  const { model, base, placement } = input;
+  const { base, placement } = input;
+  const model = withoutIfcImports(input.model);
   const own = Object.values(model.elements).filter((el) => /^imp\.[^.]+\./.test(el.id));
   const keys = new Set(own.map((el) => el.id.split(".")[1]));
   const sources = new Set(own.flatMap((el) => provenance(fields(el)).source ?? []));

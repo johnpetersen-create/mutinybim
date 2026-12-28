@@ -136,6 +136,14 @@ describe("modelDiffCountsByKind (#2274 change summary counts)", () => {
     expect(quantityChangeOf(model, ["w1"])).toEqual({ present: [], missing: ["w1"], lines: [], elementCounts: [] });
   });
 
+  it("leaves out the record of an IFC import, which the comparison itself still shows", () => {
+    const before = { w1: rec("w1", "wall"), i1: rec("i1", "ifc_import"), i2: rec("i2", "ifc_import", { label: "A" }) };
+    const after = { w1: rec("w1", "wall"), w2: rec("w2", "wall"), i2: rec("i2", "ifc_import", { label: "B" }), i3: rec("i3", "ifc_import") };
+    const summary = compareModelSnapshots(before, after);
+    expect(summary.added.map((r) => r.kind)).toEqual(["ifc_import", "wall"]);
+    expect(modelDiffCountsByKind(summary)).toEqual([{ kind: "wall", added: 1, modified: 0, removed: 0 }]);
+  });
+
   it("gives no rows when nothing changed", () => {
     const same = { w1: rec("w1", "wall") };
     expect(modelDiffCountsByKind(compareModelSnapshots(same, same))).toEqual([]);

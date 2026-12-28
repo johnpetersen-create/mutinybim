@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { z } from "zod";
-import { readIfcSource, type IfcReadOptions } from "@permitzip/bim-ifc";
+import { readIfcFile, type IfcReadOptions } from "@permitzip/bim-ifc";
 import type { ImportSource } from "@permitzip/bim-kernel";
 
 /**
@@ -50,7 +50,7 @@ export async function fetchAndRead(input: ConvertInput, fetchImpl: typeof fetch 
   if (hash !== input.sha256) throw new ConvertRefusal("The linked model's file isn't the version that was linked (its fingerprint differs). Reload the page and try again.");
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (!/^\s*ISO-10303-21;/.test(text)) throw new ConvertRefusal("The linked model's file isn't an IFC file this can read (it doesn't start like one). Export it from its program as IFC, then link it again.");
-  return readIfcSource(text, input.read);
+  return readIfcFile(text, `sha384:${createHash("sha384").update(bytes).digest("hex")}`, input.read);
 }
 
 export interface RunningConvert {
