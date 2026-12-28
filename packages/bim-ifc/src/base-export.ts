@@ -554,7 +554,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen)
     const other = moves.get(id);
     if (!other) moves.set(id, { move, el });
     else if (!equal(other.move, move) && !(other.move && move && shiftedBy(other.move, move, { x: 0, y: 0 }))) {
-      refused.push({ object: words(el), why: "the file has it as one object, and its pieces moved apart in the model" });
+      refused.push({ object: words(el), why: `the file has it as one object, and its pieces moved apart in the model: ${String(other.el.id)} and ${String(el.id)}` });
     }
   };
   const byId = new Map<string, BaseMove | null>();
@@ -832,12 +832,13 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen)
   // A product without a body, such as a historical opening, can still be in the file. Its GlobalId must
   // name exactly one parsed root. A comment or a property set bearing the same text cannot stand in for it.
   const inFile = new Set<string>();
+  const records = new Map<string, number>();
   if (notAgain.length > 0) {
-    const seen = new Set<string>();
     for (const { id, globalId, type } of rootedEntities(file)) {
-      if (seen.has(globalId)) inFile.delete(globalId);
+      const had = records.get(globalId) ?? 0;
+      if (had > 0) inFile.delete(globalId);
       else if (products.has(globalId) || ((file.entities.get(id)?.args.length ?? 0) >= 7 && isProductClass(schemaEntity(type)))) inFile.add(globalId);
-      seen.add(globalId);
+      records.set(globalId, had + 1);
     }
   }
   for (const el of notAgain) {
@@ -848,8 +849,11 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen)
     // The importer can stop making something, or make it otherwise. The object has to be untouched, in the file, and on its storey.
     const kept = ids.length > 0 ? asLanded(el) && then?.assignedThen(el) !== false && ids.every((id) => inFile.has(id)) && (el.kind === "opening" || levelAtStorey(record) !== null) : unmarked(el);
     const edited = ids.length > 0 && provenance(record).ifcSetsOf !== undefined && !markFits(el) && !assignedOnly(el) ? ", and it is no longer as it was imported: it was moved or edited here" : "";
+    const off = ids.find((id) => !inFile.has(id));
+    const named = off === undefined ? 0 : records.get(off) ?? 0;
+    const unnamed = off === undefined ? "" : `, and ${named === 0 ? "nothing in the file has its GlobalId" : named === 1 ? "what has its GlobalId in the file isn't an object" : `${named} records of the file have its GlobalId`}`;
     const placed = ids.length > 0 && assignedOnly(el) ? `, and apart from ${assigned(record)} it is as it was imported` : "";
-    (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${chosen(el) && `: ${chosen(el)}`}${edited}${placed}` });
+    (kept ? unsure : refused).push({ object: words(record), why: `reading this file again doesn't give this object${chosen(el) && `: ${chosen(el)}`}${unnamed}${edited}${placed}` });
     if (edited) editedHere.push(record);
     if (kept) for (const id of ids) {
       claim(id, el.kind === "opening" ? byId.get(el.hostId) ?? null : null, record);

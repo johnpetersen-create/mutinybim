@@ -120,14 +120,14 @@ describe("nothing changed", () => {
   });
 
   it.each([
-    ["missing", "IFCUNITASSIGNMENT(())"],
-    ["ambiguous", "IFCUNITASSIGNMENT((#1,#810003));\n#810003=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)"],
-    ["cyclic", "IFCUNITASSIGNMENT((#810003));\n#810003=IFCCONVERSIONBASEDUNIT(#1,.LENGTHUNIT.,'ODD',#810004);\n#810004=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),#810003)"],
-  ])("leaves bytes alone but refuses movement when the project length unit is %s", (_reason, unit) => {
+    ["missing", "IFCUNITASSIGNMENT(())", "it has no length unit"],
+    ["ambiguous", "IFCUNITASSIGNMENT((#1,#810003));\n#810003=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)", "it has 2 length units"],
+    ["cyclic", "IFCUNITASSIGNMENT((#810003));\n#810003=IFCCONVERSIONBASEDUNIT(#1,.LENGTHUNIT.,'ODD',#810004);\n#810004=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),#810003)", "doesn't say how long it is"],
+  ])("leaves bytes alone but refuses movement when the project length unit is %s", (_reason, unit, why) => {
     const text = scene("m").replace(/IFCUNITASSIGNMENT\(\(#\d+\)\)/, unit);
     const m = imported(text);
     expect(textFrom(back(m, text))).toBe(text);
-    expect(refusal(move(m, byName(m, text, "Table"), 300, 0), text)).toMatch(/length unit/i);
+    expect(refusal(move(m, byName(m, text, "Table"), 300, 0), text)).toContain(why);
   });
 
   it("counts a move there and back as nothing", () => {
@@ -1113,7 +1113,7 @@ describe("a file another version of MutinyBIM imported", () => {
     const withHole = (globalId = names(text).get("Storefront")) => by({ ...now, elements: { ...now.elements, [hole]: record(globalId) } }, (e) => e);
     it("does not let a historical opening overwrite an independent table move", () => {
       const m = withHole(names(text).get("Table"));
-      expect(keepRefusal(move(m, objectOf(m, "Table"), 300, 0))).toContain("its pieces moved apart");
+      expect(keepRefusal(move(m, objectOf(m, "Table"), 300, 0))).toMatch(/its pieces moved apart in the model: imp\.v1\.\S+ and imp\.v1\.\S+/);
     });
 
     it("requires a historical opening to name one real product, not a comment or an ambiguous id", () => {
@@ -1124,9 +1124,9 @@ describe("a file another version of MutinyBIM imported", () => {
         const original = marked("#810001=" + opening.replace("IFCOPENINGELEMENT", type));
         expect(textFrom(keep(withHole(id), original))).toBe(original);
       }
-      expect(keepRefusal(withHole(id), marked("/* #810001=" + opening + " */"))).toContain(hole);
-      expect(keepRefusal(withHole(id), marked("#810001=" + opening + "\n#810002=" + opening))).toContain(hole);
-      expect(keepRefusal(withHole(id), marked("#810001=IFCGROUP('" + id + "',$,'Group',$,$);"))).toContain(hole);
+      expect(keepRefusal(withHole(id), marked("/* #810001=" + opening + " */"))).toMatch(/imp\.v1\.hole.*nothing in the file has its GlobalId/);
+      expect(keepRefusal(withHole(id), marked("#810001=" + opening + "\n#810002=" + opening))).toMatch(/imp\.v1\.hole.*2 records of the file have its GlobalId/);
+      expect(keepRefusal(withHole(id), marked("#810001=IFCGROUP('" + id + "',$,'Group',$,$);"))).toMatch(/imp\.v1\.hole.*what has its GlobalId in the file isn't an object/);
     });
 
     it("one it made then and doesn't now: needs the option, and an edit to it stops", () => {
