@@ -53,6 +53,7 @@ import {
   viewDisciplineChoices,
   type QuickProps,
 } from './ViewPropertyFields'
+import { heldByTemplate } from './template-lock'
 import { TemplateLockNotice, ViewTemplateSection, type ManageTemplateRequest } from './ViewTemplateSection'
 import { LinkedModelDisplayFields } from '../linked-display/LinkedModelDisplayControls'
 import { makeLinkedDisplay } from '../linked-display/use-linked-display'
@@ -202,7 +203,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
   const locked = resolvedTemplate.lockedGroups
   const disabledHint = canEdit ? undefined : blockedReason
   const lockHint = (group: ViewTemplateLockKey) =>
-    locked.has(group) && boundTemplate ? `Controlled by view template "${boundTemplate.name}". Edit template or detach to change here.` : disabledHint
+    locked.has(group) && boundTemplate ? heldByTemplate(boundTemplate.name) : disabledHint
   const send = (patch: ViewPropsPatch, label: string): string | null =>
     submit({ type: 'set_view_properties', viewId: view.id, props: patch, ...(view.viewType === 'schedule' ? { keepViewportCenter: true } : {}) }, label)
   const set = (patch: ViewPropsPatch, label: string) => setError(send(patch, label))

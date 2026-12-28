@@ -1883,7 +1883,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "civil-detention-closure",
     title: "Detention volume closure",
-    builds: "Runs a synthetic bounded detention basin and an undersized storage table through the actual Civil calculation. Reports the signed residual and a clear refusal instead of inventing overflow. Changes nothing.",
+    builds: "Runs a synthetic bounded detention basin and an undersized storage table through the actual Civil calculation. Reports the signed residual and a clear refusal instead of inventing overflow, plus a shifted circular chamber numerical control. Changes nothing.",
     topics: ["civil", "detention", "stormwater", "volume balance", "modified puls", "storage capacity"],
   },
   {

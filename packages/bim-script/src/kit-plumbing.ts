@@ -894,6 +894,8 @@ export interface ManageStackResult {
   readonly action: ManageStackSpec["action"];
   readonly stackIds?: readonly string[];
   readonly stacks?: readonly unknown[];
+  /** `list`: named stacks whose pipe was deleted or redrawn (`stack_id`, `number`, `pipe_id`, `lost`). Each keeps its number until `edit` gives it a `pipeId` again or `delete` removes its name. */
+  readonly lost?: readonly { readonly stack_id: string; readonly number: string; readonly name?: string; readonly pipe_id: string; readonly lost: string }[];
   readonly baseClearanceDiameters?: number | null;
 }
 
@@ -2426,13 +2428,17 @@ export const plumbing = {
    * Manages vertical plumbing stacks: name/create stacks (`name_stacks`), edit or
    * re-assign a stack's number/name/systemCode/serves/pipe (`edit_stack`), delete stack
    * names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`),
-   * or list stacks via `bim_plumbing_catalog`.
+   * or list stacks via `bim_plumbing_catalog`. `list` also returns `lost`: named
+   * stacks whose pipe was deleted or redrawn, which keep their number until
+   * `edit` points them at a pipe again or `delete` removes the name.
    */
   manageStack(ctx: ScriptContext, spec: ManageStackSpec): ManageStackResult {
     switch (spec.action) {
       case "list": {
-        const catalog = ctx.read<{ readonly stacks?: readonly unknown[] }>("bim_plumbing_catalog", {});
-        return { action: "list", stacks: catalog.stacks ?? [] };
+        const catalog = ctx.read<{ readonly stacks?: readonly unknown[]; readonly stacks_lost_rows?: ManageStackResult["lost"]; readonly stacks_incomplete?: string }>("bim_plumbing_catalog", {});
+        if (catalog.stacks_incomplete) throw new ScriptRunError(catalog.stacks_incomplete);
+        // A named stack whose pipe is gone isn't in `stacks` but still holds its number: list it so the script can re-point it (#1121).
+        return { action: "list", stacks: catalog.stacks ?? [], ...(catalog.stacks_lost_rows?.length ? { lost: catalog.stacks_lost_rows } : {}) };
       }
       case "name":
       case "create": {

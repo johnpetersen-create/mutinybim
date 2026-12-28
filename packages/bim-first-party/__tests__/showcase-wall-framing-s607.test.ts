@@ -5,11 +5,11 @@
  */
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { resolveViewProps, sheetProof, visibleViewLevelElements, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { cutList, FRAMING_KEYS, WALL_FRAMING_ERRORS_RULE_ID, WALL_FRAMING_REVIEW_RULE_ID, wallFramingOf } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { WALL_FRAMING_GROUP, WALL_FRAMING_IDS, WALL_FRAMING_SHEET } from "../src/seed/showcase-wall-framing";
+import { WALL_FRAMING_GROUP, WALL_FRAMING_IDS, WALL_FRAMING_SHEET, WALL_FRAMING_TEMPLATE, WALL_FRAMING_VIEWS } from "../src/seed/showcase-wall-framing";
 
 const model = createShowcaseDemoModel("showcase-s607");
 
@@ -92,6 +92,19 @@ describe("Showcase S-607: wood wall framing", () => {
       const listed = [...(rows.rowElementIds?.flat() ?? []), ...rows.rowKeys.map(String)].join(" ");
       expect(listed).not.toContain(id);
     }
+  });
+
+  it("the second 3D view follows a template that hides the walls and openings and leaves their framing", () => {
+    const shown = (viewId: string) => {
+      const view = model.elements[viewId];
+      if (view?.kind !== "view") throw new Error(`${viewId} missing`);
+      const ids = new Set<string>(withModelStatePacks(model, () => visibleViewLevelElements(model, view)).map((el) => el.id));
+      return { template: resolveViewProps(model.elements, view).template?.id, ids };
+    };
+    const [whole, bare] = [shown(WALL_FRAMING_VIEWS.threeD), shown(WALL_FRAMING_VIEWS.bare)];
+    expect([whole.template, bare.template]).toEqual([undefined, WALL_FRAMING_TEMPLATE]);
+    for (const id of [...WALL_FRAMING_IDS.walls, WALL_FRAMING_IDS.door, WALL_FRAMING_IDS.window]) expect([id, whole.ids.has(id), bare.ids.has(id)]).toEqual([id, true, false]);
+    for (const id of WALL_FRAMING_IDS.framing) expect([id, bare.ids.has(id)]).toEqual([id, true]);
   });
 
   it("prints with nothing overlapping or cut off", () => {

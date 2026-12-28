@@ -599,10 +599,17 @@ describe("the model's own records the file has something for", () => {
       expect(said(swapped)).toContain(`What differs: Level "Dachgeschoss" is named "Erdgeschoss" in the file; Level "Erdgeschoss" is named "Dachgeschoss" in the file. ${ifChanged}`);
     });
 
-    it("a level given the name of another storey of the file", () => {
-      for (const host of [levels(["L1", "Erdgeschoss", 0], ["L2", "Dachgeschoss", 2700]), MODEL]) {
-        expect(said(run(imported(german, undefined, host), rename("L1", "Dachgeschoss")))).toContain(`What differs: Level "Dachgeschoss" is named "Erdgeschoss" in the file. ${ifChanged}`);
-      }
+    it.each([
+      ["a host level", levels(["L1", "Erdgeschoss", 0], ["L2", "Dachgeschoss", 2700])],
+      ["an imported level", MODEL],
+    ] as const)("refuses a rename that duplicates %s and diagnoses an older file that already has the conflict", (_kind, host) => {
+      const m = imported(german, undefined, host);
+      const change = withUpgradePolicy(() => true, () => executeCommand(m, rename("L1", "Dachgeschoss")));
+      expect(change).toMatchObject({ ok: false, error: { code: "already_exists", message: "There is already a level named Dachgeschoss" } });
+      // The rename guard sees unpartitioned levels now. A saved model can
+      // still contain the old collision, so exercise export independently.
+      const legacy = patchOf(m, "L1", { name: "Dachgeschoss" });
+      expect(said(legacy)).toContain(`What differs: Level "Dachgeschoss" is named "Erdgeschoss" in the file. ${ifChanged}`);
     });
 
     it("a level given another storey's name, beside levels that had names of their own before the import: names it alone, and undoing that works", () => {

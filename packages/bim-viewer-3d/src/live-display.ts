@@ -5,10 +5,30 @@
  * category switched off is not drawn or picked; one set to halftone draws
  * see-through.
  */
-import { phaseStandingOf, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, viewElementDisplay, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type PhaseStanding, type ViewElement } from "@permitzip/bim-kernel";
+import { phaseStandingOf, isPlannedDate, leftOutOfDisciplineView, planViewRangeExcludes, plannedPhaseAt, plannedStateResolver, resolveViewProps, viewElementDisplay, type BimElement, type DisplayContext, type ElementDisplay, type ModelState, type PhaseStanding, type ViewElement } from "@permitzip/bim-kernel";
 
 /** The open view, as far as its Visibility/Graphics switches go. */
 export type CategoryView = Pick<ViewElement, "props"> & { readonly id?: string; readonly viewType?: ViewElement["viewType"] };
+
+/** Each view as its template last left it, for as long as both are the same records. */
+const templatedViews = new WeakMap<CategoryView, { readonly template: BimElement | undefined; readonly view: CategoryView }>();
+
+/**
+ * The view with its view template applied, as its printed drawing reads it. The live model reads this, never the stored
+ * view's own settings. The same view and template give the same object: each element's look is remembered by the view's
+ * settings object (`elementLook`), so a new one per draw would work every look out again.
+ */
+export function templatedView(model: Pick<ModelState, "elements">, view: CategoryView | null): CategoryView | null {
+  const id = view?.props?.viewTemplateId;
+  if (!view || !id) return view;
+  const template = model.elements[id];
+  const known = templatedViews.get(view);
+  if (known && known.template === template) return known.view;
+  const resolved = resolveViewProps(model.elements, view);
+  const shown = resolved.template ? { ...view, props: resolved.props } : view;
+  templatedViews.set(view, { template, view: shown });
+  return shown;
+}
 
 const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false };
 
@@ -35,6 +55,7 @@ export function liveStandingOf(model: ModelState, ctx: DisplayContext | null): P
  * start later hides and work under way draws halftone. Follow the latest
  * linked phase only when explicitly selected for this playback session.
  *
+ * `view` is the open view with its template applied (`templatedView`).
  * A view drawn for one discipline fades the others, as its sheet does.
  * `walking`: someone stands in the building, so nothing around them fades for
  * that. A view that wants something see-through in a walk too says so with a
@@ -61,11 +82,14 @@ export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, vie
  * In plan, the live model leaves out what the plan's printed drawing leaves
  * out, by the same tests: work wholly above the view's top or below its
  * bottom, and a roof above its cut (`planViewRangeExcludes`), and, on a plan drawn for one discipline,
- * other disciplines' runs (`leftOutOfDisciplineView`). Null outside plan, or
- * when the view leaves nothing out.
+ * other disciplines' runs (`leftOutOfDisciplineView`). Null outside plan, for
+ * a non-plan view (drawn before the viewer leaves plan), or when the view leaves
+ * nothing out.
  */
 export function liveViewRangeExcludes(model: ModelState, view: CategoryView | null, planMode: boolean): ((el: BimElement) => boolean) | null {
   if (!planMode || !view?.props) return null;
+  // During a transition the camera can still be in plan mode for a non-plan view.
+  if (view.viewType !== undefined && view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return null;
   const range = planViewRangeExcludes(model, { viewType: view.viewType === "ceiling_plan" ? "ceiling_plan" : "floor_plan", props: view.props });
   if (!view.props.discipline) return range;
   return (el) => leftOutOfDisciplineView(view, el) || (range?.(el) ?? false);

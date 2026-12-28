@@ -10,7 +10,7 @@
 import { buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type Command, type ElementId, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { evaluateMultiZoneSystemFromModel, renderPressurizationTable, renderVentilationTable } from "@permitzip/bim-pack-mechanical";
 import { createShowcaseDemoModel } from "../src/seed";
-import { SCHOOL_VENTILATION as S, schoolVentilationStudy } from "../src/seed/showcase-school-ventilation";
+import { SCHOOL_VENTILATION as S, schoolDuctedExhaustStudy, schoolVentilationStudy } from "../src/seed/showcase-school-ventilation";
 
 function run(model: ModelState, commands: readonly Command[]): ModelState {
   let state = model;
@@ -127,6 +127,21 @@ describe("Showcase M-306 school ventilation by space use", () => {
   describe("the study, drawn in a copy", () => {
     const { asDrawn, fanRaised } = schoolVentilationStudy(model, run);
     const unit = S.unitId as ElementId;
+
+    it("withholds both grilles' exhaust when the roof fan discharge is capped or reserved for later", () => {
+      const ducted = schoolDuctedExhaustStudy(asDrawn, run);
+      const check = (m: ModelState) => evaluateMultiZoneSystemFromModel(m.elements, unit, { standard: "imc" }).recirculation;
+      const before = check(ducted);
+      expect(before).toMatchObject({ status: "within", groups: [{ exhaustCfm: 900, returnedCfm: 600 }] });
+      for (const status of ["capped", "future"] as const) {
+        const change = { type: "set_parameters", id: "m306-ef-s2", scope: "instance" } as const;
+        const closed = run(ducted, [{ ...change, connectorDispositions: { discharge: { status } } }]);
+        // With no outlet, all 1,500 cfm of the art room's supply can return (20.3% of 7,400 cfm).
+        expect(check(closed)).toMatchObject({ status: "over", groups: [{ exhaustCfm: 0, returnedCfm: 1500 }] });
+        const restored = run(closed, [{ ...change, connectorDispositions: { discharge: null } }]);
+        expect(check(restored)).toEqual(before);
+      }
+    });
 
     it("pins each room's use from the library", () => {
       const useOf = (id: string) => {

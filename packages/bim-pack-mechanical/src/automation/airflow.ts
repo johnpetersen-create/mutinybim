@@ -125,7 +125,13 @@ function traceTerminals(elements: ModelState["elements"], part: PartInstance, de
   const direction = kind === "supply_air" || discharge ? "out" : "in";
   const visited = new Set<string>();
   const terminals = new Map<ElementId, PartInstance>();
-  const pending = def.connectors.filter(c => matches(c) && c.flowDirection === direction).map(c => partNode(part.id, c.id));
+  const pending = def.connectors.filter(c => {
+    if (!matches(c) || c.flowDirection !== direction) return false;
+    if (!discharge || part.links?.[c.id]) return true;
+    // Only a free discharge can vent directly. The fan's own setting takes precedence over its type.
+    const placed = part.connectorDispositions?.[c.id];
+    return placed ? placed.status !== "open_as_designed" : !c.openAsDesigned;
+  }).map(c => partNode(part.id, c.id));
   let complete = pending.length > 0;
   while (pending.length) {
     const node = pending.pop();
@@ -228,10 +234,10 @@ function traceExhaust(elements: ModelState["elements"], fanId: string) {
   const def = type.definition;
   const inlet = traceTerminals(elements, part, def, "exhaust_air", reads);
   const { outlets, connectedCfm } = terminalFlows(elements, inlet);
-  // Integral roof fans can have only an intake, or an outlet that is open as designed. Follow any other discharge to its end.
-  const discharge = def.connectors.some(c => c.domain === "duct" && c.systemKind === "exhaust_air" && c.flowDirection === "out" && !(c.openAsDesigned && !part.links?.[c.id]))
-    ? traceTerminals(elements, part, def, "exhaust_air", reads, true) : null;
-  return { reads, outlets, connectedCfm: discharge && (!discharge.complete || !discharge.terminals.size) ? null : connectedCfm };
+  // Integral roof fans may have no discharge duct to trace. Any duct that leaves the fan must reach a hood.
+  const discharge = traceTerminals(elements, part, def, "exhaust_air", reads, true);
+  const complete = discharge.visited.size === 0 || (discharge.complete && discharge.terminals.size > 0);
+  return { reads, outlets, connectedCfm: complete ? connectedCfm : null };
 }
 
 export interface SupplyOutlets {
