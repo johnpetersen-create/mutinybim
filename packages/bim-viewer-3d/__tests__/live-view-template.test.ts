@@ -42,7 +42,7 @@ const BARE = (() => {
   return { ...model, elements } as unknown as ModelState;
 })();
 
-type ViewType = "three_d" | "floor_plan";
+type ViewType = "three_d" | "floor_plan" | "section" | "elevation";
 const viewOf = (props: object, viewType: ViewType = "three_d") => ({ id: "v", kind: "view", name: "V", viewType, cropMin: corner(-9000, -9000), cropMax: corner(9000, 9000), props: { cropView: false, ...(viewType === "floor_plan" ? { level: "Level 1" } : {}), ...props } }) as unknown as ViewElement;
 const templated = (props: object = {}, viewType?: ViewType) => viewOf({ ...props, viewTemplateId: "vt" }, viewType);
 /** The building with its open view and, when given, the template the view may follow. */
@@ -162,6 +162,20 @@ test.each([
   viewer.setCategoryView(view);
   viewer.setAuthored(model);
   viewer.setMode("3d");
+  expect(hidden()).toEqual([]);
+  expect(faded()).toEqual(expect.arrayContaining(runs));
+});
+
+test.each(["section", "elevation"] as const)("opening a %s from plan fades other trades before a second draw", (type) => {
+  const view = templated({}, type);
+  const model = withTemplate(view, ["discipline"], { discipline: "structure" });
+  const runs = [...ducts(model, "low"), ...ducts(model, "high")];
+  expect(runs).toHaveLength(2);
+  const plan = { ...view, id: "plan", viewType: "floor_plan" } as ViewElement;
+  const { viewer, hidden, faded } = opened(model, plan);
+  expect(hidden()).toEqual(expect.arrayContaining(runs));
+  viewer.setCategoryView(view);
+  viewer.setAuthored(model);
   expect(hidden()).toEqual([]);
   expect(faded()).toEqual(expect.arrayContaining(runs));
 });
