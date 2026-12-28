@@ -431,7 +431,7 @@ it("measures the layers behind a recess whole, and says which layer the recess i
     }));
     const wall = Object.values(model.elements).find((el) => el.kind === "wall");
     if (wall?.kind !== "wall") throw new Error("no wall");
-    // No command cuts a recess yet, so the wall is given one.
+    // Put on the wall as it is stored: only what the barriers read matters here.
     const cuts = depthIn === null ? [] : [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 500, topMm: 1500, depthMm: depthIn * 25.4 } as const];
     const solution = barriersOf({ ...model, elements: { ...model.elements, [wall.id]: { ...wall, cuts } } });
     return Object.fromEntries(solution.pieces.map((s) => [s.label, s.problem ?? Math.round(s.panels.reduce((sum, panel) => sum + panel.areaMm2, 0) / 1000)]));
