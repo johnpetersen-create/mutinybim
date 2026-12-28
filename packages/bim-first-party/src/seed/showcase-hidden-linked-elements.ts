@@ -140,9 +140,9 @@ export function showcaseHiddenLinkedElementsSheet(): Command[] {
         { runs: [{ text: `Script: documents.hideLinkedElements(ctx, view, { link: "${HIDDEN_LINKED_SHOWCASE_LINK}", globalIds: ["${HIDDEN_LINKED_SHOWCASE_GLOBAL_ID}"] }); documents.showLinkedElements brings it back. See the hide-linked-elements example.` }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g918-linked-walls-both", sheetId: SHEET, viewId: BOTH, center: { x: 94, y: 118 }, scale: 110 },
-    { type: "place_viewport", viewportId: "vp-g918-linked-wall-hidden", sheetId: SHEET, viewId: ONE_HIDDEN, center: { x: 258, y: 118 }, scale: 110 },
-    { type: "place_viewport", viewportId: "vp-g918-linked-walls-table", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 222 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g918-wall-category-table", sheetId: SHEET, viewId: COVERS, center: { x: 180, y: 254 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g918-linked-walls-both", sheetId: SHEET, viewId: BOTH, center: { x: 94, y: 98 }, scale: 110 },
+    { type: "place_viewport", viewportId: "vp-g918-linked-wall-hidden", sheetId: SHEET, viewId: ONE_HIDDEN, center: { x: 258, y: 98 }, scale: 110 },
+    { type: "place_viewport", viewportId: "vp-g918-linked-walls-table", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 194 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g918-wall-category-table", sheetId: SHEET, viewId: COVERS, center: { x: 180, y: 239 }, title: "none" },
   ];
 }
