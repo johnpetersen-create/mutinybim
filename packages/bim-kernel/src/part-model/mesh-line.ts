@@ -162,7 +162,7 @@ export function placedMeshLine(def: PartTypeDefinition, part: Pick<PartInstance,
   }
   const key = `${part.mount ?? ""}|${part.rotationDeg}|${part.position.x}|${part.position.y}|${baseZ}`;
   let byPlace = placedReaders.get(mesh);
-  if (!byPlace) placedReaders.set(mesh, (byPlace = new Map()));
+  if (!byPlace) placedReaders.set(mesh, (byPlace = new Map<string, MeshLineReader>()));
   const known = byPlace.get(key);
   if (known) {
     // Used again: last to go.
