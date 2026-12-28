@@ -23,6 +23,8 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   }
+  // An open select scrolls to its choice, which jsdom doesn't do.
+  Element.prototype.scrollIntoView ??= () => {}
 })
 
 function displayOf(stored: ReferenceDisplay | undefined, discipline = 'mep', surface: '3d' | 'drawing' = '3d') {
