@@ -28,11 +28,11 @@ if (typeof globalThis.PointerEvent === 'undefined') {
   ;(globalThis as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent = MouseEvent
 }
 
-function setupDemoLayer(viewId: 'v-e101' | 'v-e102' | 'v-e103' = 'v-e102', chamfered = false) {
+function setupDemoLayer(viewId: 'v-e101' | 'v-e102' | 'v-e103' = 'v-e102', graphics?: CircuitGraphicsProps) {
   let model = createElectricalDemoModel()
-  if (chamfered) {
+  if (graphics) {
     const result = withUpgradePolicy(() => true, () => executeCommand(model, {
-      type: 'set_view_properties', viewId, props: { circuitGraphics: { style: 'chamfered', chamferRadiusMm: 1.5, switchLegs: false } },
+      type: 'set_view_properties', viewId, props: { circuitGraphics: graphics },
     }))
     if (!result.ok) throw new Error(result.error.message)
     model = result.model
@@ -102,12 +102,12 @@ function setupDemoLayer(viewId: 'v-e101' | 'v-e102' | 'v-e103' = 'v-e102', chamf
   const hit = screen.getByTestId('model-drawing-hit')
   // jsdom lacks setPointerCapture on SVG elements.
   Object.defineProperty(hit, 'setPointerCapture', { value: () => {}, configurable: true })
-  return { ...view, hit, model, vop, joins, homeRuns, submitted, selected, hints, onSelectWire }
+  return { ...view, hit, model, vop, joins, homeRuns, submitted, selected, hints, onSelectWire, shown, toPaper }
 }
 
 describe('ModelDrawingLayer electrical wire and home-run interactions inside rooms', () => {
   it('selects a chamfered wire for Properties by click or context menu without pinning its path', () => {
-    const { hit, joins, onSelectWire, submitted } = setupDemoLayer('v-e103', true)
+    const { hit, joins, onSelectWire, submitted } = setupDemoLayer('v-e103', { style: 'chamfered', chamferRadiusMm: 1.5, switchLegs: false })
     const wire = joins.find((j) => j.linkId === 'ckt-hp-1' && j.a === 'lt-t2' && j.b === 'lt-t3')!
     const first = wire.points[0]!, last = wire.points[wire.points.length - 1]!
     const click = { button: 0, pointerId: 1, clientX: (first.x + last.x) / 2, clientY: (first.y + last.y) / 2 }
@@ -192,6 +192,31 @@ describe('ModelDrawingLayer electrical wire and home-run interactions inside roo
     fireEvent.pointerUp(hit, { button: 0, pointerId: 3, clientX: lbl.x, clientY: lbl.y - 8 })
     expect(submitted).toHaveLength(2)
     expect(submitted[1]?.label).toBe('move home run label')
+  })
+
+  it('keeps the previewed arrow tip when bending an automatic curved home run', () => {
+    const { hit, model, vop, shown, toPaper, homeRuns, submitted } = setupDemoLayer('v-e103', { curvedHomeRuns: true, hints: { 'ckt-hp-1': { homeRun: { note: 'via relay' } } } })
+    const run = homeRuns.find(h => h.linkId === 'ckt-hp-1')!
+    expect(run.pathPaper.length).toBeGreaterThan(2)
+    const start = { button: 0, pointerId: 1, clientX: run.midPaper.x, clientY: run.midPaper.y }
+    const end = { ...start, clientX: start.clientX - 4 }
+    fireEvent.pointerDown(hit, start)
+    fireEvent.pointerMove(hit, end)
+    fireEvent.pointerUp(hit, end)
+    const edit = submitted[0]
+    if (edit?.label !== 'curve home run arrow') throw new Error('Expected a shaft drag')
+    const result = withUpgradePolicy(() => true, () => executeCommand(model, edit.command))
+    if (!result.ok) throw new Error(result.error.message)
+    const view = result.model.elements[vop.view.id]
+    if (view?.kind !== 'view') throw new Error('Missing plan')
+    const updated = circuitHomeRunsOnPaper(result.model, view, shown, vop.frame.scale, toPaper).find(h => h.linkId === run.linkId)!
+    // Manual offsets are stored relative to the device in whole millimetres.
+    expect(updated.tipModel).toEqual({
+      x: run.anchorModel.x + Math.round(run.tipModel.x - run.anchorModel.x),
+      y: run.anchorModel.y + Math.round(run.tipModel.y - run.anchorModel.y),
+    })
+    expect(updated.label).toContain('VIA RELAY')
+    expect(updated.pathPaper).not.toEqual(run.pathPaper)
   })
 
   it('still selects a foreground device when clicking directly on its symbol', () => {

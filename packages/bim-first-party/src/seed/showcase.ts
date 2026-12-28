@@ -5451,8 +5451,15 @@ function buildShowcase(modelId: string): ModelState {
           style: "chamfered", chamferRadiusMm: 1.5, hashMarksOn: "home_runs_and_switch_legs", showCircuits: true, switchLegs: true,
           // Keep the feeds between wall stations. Dashed legs serve switched fixtures.
           showSwitchedFixturePower: false,
+          curvedHomeRuns: true,
           // F1-9 to F1-8 has room for a wider bend. Adjacent wires inherit the plan radius.
-          hints: { "switch:sw-a1": { chamferRadiiMm: { "lt-15|lt-18": 3 } } },
+          hints: {
+            "switch:sw-a1": { chamferRadiiMm: { "lt-15|lt-18": 3 } },
+            // Keep these three labels clear of nearby lights and switch tags.
+            "ckt-hp-ltg2": { homeRun: { tipOffset: { x: -1380, y: 690 }, bendOffset: { x: -860, y: 100 }, labelOffset: { x: 0, y: 64 } } },
+            "ckt-lp-240v": { homeRun: { tipOffset: { x: -1200, y: -210 }, bendOffset: { x: -690, y: -360 }, labelOffset: { x: 0, y: 64 } } },
+            "ckt-lp-track": { homeRun: { tipOffset: { x: 310, y: 1300 }, bendOffset: { x: 455, y: 520 }, labelOffset: { x: 0, y: 64 } } },
+          },
         },
       },
     },

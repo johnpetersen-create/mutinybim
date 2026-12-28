@@ -6,10 +6,11 @@ export default defineScript({
   kind: "layout",
   reads: { kinds: ["view"] },
   parameters: {
+    curvedHomeRuns: { type: "boolean", label: "Curved home runs", default: true },
     showCircuits: { type: "boolean", label: "Branch power lines", default: true },
     showSwitchedFixturePower: { type: "boolean", label: "Power lines to switched lights", default: true },
   },
-  run(ctx, { showCircuits, showSwitchedFixturePower }) {
+  run(ctx, { curvedHomeRuns, showCircuits, showSwitchedFixturePower }) {
     const plan = "view-elec-ctrl";
     if (!ctx.model.find(plan)) {
       ctx.report("No edits", "Open Showcase to try the lighting controls on E-102.");
@@ -20,7 +21,7 @@ export default defineScript({
       : showSwitchedFixturePower ? "Show power lines to switched lights" : "Show only switch legs at switched lights";
     ctx.note({ publicNote: label });
     documents.setCircuitGraphics(ctx, plan, {
-      showCircuits, homeRuns: true, switchLegs: true, showSwitchedFixturePower,
+      showCircuits, homeRuns: true, curvedHomeRuns, switchLegs: true, showSwitchedFixturePower,
     });
     ctx.label(label);
   },

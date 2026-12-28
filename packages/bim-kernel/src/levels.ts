@@ -28,6 +28,21 @@ export function normalizeLevelName(name: string): string {
 
 type LevelSource = Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>;
 
+/**
+ * Without the old copies. An import used to store its levels without a partition, where a sync didn't see them and
+ * added a second level for the same storey. That second level is the one kept in step since, so the older one stays out
+ * of the way: its height may be long out of date. A level without a partition and without such a stand-in stays.
+ */
+export function withoutOldCopies(levels: Level[]): Level[] {
+  const standIns = levels.filter((l) => l.partition);
+  if (standIns.length === 0 || standIns.length === levels.length) return levels;
+  const storeyKey = (l: Level) => l.source && JSON.stringify([l.source.referenceId, l.source.storeyId]);
+  const storeys = new Set(standIns.map(storeyKey));
+  // The name as it may be used once: ignoring case only, so "Level 01" is no stand-in for "Level 1".
+  const names = new Set(standIns.map((l) => l.name.toLowerCase()));
+  return levels.filter((l) => l.partition || !(names.has(l.name.toLowerCase()) || (l.source && storeys.has(storeyKey(l)))));
+}
+
 /** Per elements record (one per revision, as the partition index is keyed): its levels, found once. */
 const levelsByElements = new WeakMap<object, readonly Level[]>();
 
@@ -44,7 +59,7 @@ export function modelLevels(model: LevelSource): Level[] {
   let levels = levelsByElements.get(elements);
   if (!levels) {
     const all = model.connections ? partitionMembers({ elements, connections: model.connections }, (p) => p.level === GLOBAL_LEVEL) : elementValues(elements);
-    levels = all.filter((el): el is Level => el.kind === "level");
+    levels = withoutOldCopies(all.filter((el): el is Level => el.kind === "level"));
     levelsByElements.set(elements, levels);
   }
   return [...levels];
