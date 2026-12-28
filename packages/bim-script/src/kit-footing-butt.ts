@@ -103,7 +103,7 @@ export function buttFooting(ctx: ScriptContext, spec: ButtFootingSpec): ButtFoot
   const all = [...new Set([...(prior.kind === "ok" ? prior.butts.pads : []), ...targets])];
   const members = [strip, ...all.map((id) => footingOf(ctx, id, fail))];
   const elements = readableFor(ctx, members);
-  const trial = footingButt(elements as never, strip, { pads: all, tolMm });
+  const trial = footingButt(elements, strip, { pads: all, tolMm });
   if (!trial) return fail(`${label(strip)} has no usable outline or thickness, so there is nothing to butt.`);
   for (const bad of trial.inactive) if (targets.includes(bad.id)) fail(`${label(ctx.model.get(bad.id) as BimElement)} can't be butted to ${label(strip)}: ${bad.reason}.`);
   for (const id of targets) if (!trial.active.includes(id)) fail(`${label(ctx.model.get(id) as BimElement)} doesn't overlap ${label(strip)}, so there is nothing to butt. Move the footings to meet first.`);

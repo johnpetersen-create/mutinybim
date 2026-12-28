@@ -55,7 +55,8 @@ function toWire(m: LlmMessage, ctx: AdapterContext): Json[] {
   const msg: Json = { role: "assistant", content: text || (calls.length ? null : "") };
   const reasoning = m.parts.filter((p) => p.type === "reasoning");
   for (const r of reasoning) {
-    if (r.opaque && echo.has(r.opaque.kind as never)) msg[r.opaque.kind] = r.opaque.data;
+    const kind = ctx.profile.reasoning.echo.find((sent) => sent === r.opaque?.kind);
+    if (r.opaque && kind) msg[kind] = r.opaque.data;
   }
   const reasoningText = reasoning.map((r) => r.text).join("");
   if (echo.has("reasoning_content") && reasoningText) msg.reasoning_content = reasoningText;

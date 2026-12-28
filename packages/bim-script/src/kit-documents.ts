@@ -313,8 +313,14 @@ import {
   ScheduleDefinitionError,
   scheduleAggregation,
   storedScheduleFields,
+  stageScheduleCsvFill,
+  SCHEDULE_CSV_MAX_COLUMNS,
+  ScheduleCsvError,
+  type ScheduleCsvFillSpec,
+  type ScheduleCsvReceipt,
   type ActivityStageMap,
-  type ColumnValues,
+  beginScheduleEdits,
+  scheduleCellAt,
   type NativeStageDateRebaseReview,
   type RowSet,
   type ScheduleReads,
@@ -322,6 +328,7 @@ import {
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
+export type { ScheduleCsvCell, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
 export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -355,6 +362,7 @@ import { layoutPoints, layoutPointsForExport, type LayoutPointRow, type LayoutPo
 
 export type { KeynoteConsistencyOptions, KeynoteConsistencyReport, SheetKeynoteLocation } from "./keynote-consistency";
 import { isModel3dTarget, pictureMeasures, resolveModel3dTarget, view3dForAnnotation, type BodySpot, type Model3dTarget, type ModelPoint3 } from "./view3d-targets";
+import { recordEvidenceRows, type RecordEvidenceList } from "@permitzip/bim-kernel";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { conflictOf, conflictQuestionText, conflictRefs, conflictTable, type ConflictSpec, type ConflictTable } from "./conflicts";
 export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from "./conflicts";
@@ -364,7 +372,7 @@ import { underlayControlReview, type UnderlayControlReview, type UnderlayControl
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
-import { billOfMaterialsSchedule } from "./kit-bill-of-materials";
+import { billOfMaterialsSchedule, longLeadTimelineSchedule } from "./kit-bill-of-materials";
 import { spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
 import { commissioningChecklistBlock, commissioningChecklistRead } from "./kit-commissioning";
@@ -505,6 +513,8 @@ export interface ScheduleCellEditResult {
   readonly scopes: readonly ("instance" | "type")[];
   /** What the editor would ask before a grouped or type edit, e.g. "Changes 2 of 3 items on this row. 1 is locked and stays as it is." */
   readonly confirm: readonly string[];
+  /** With pasted CSV text: every data line's status (applied, not_selected, blank_key, duplicate_key, no_row, several_rows, invalid, nothing_to_apply), its cells as supplied with the prior value, and the mapping used. */
+  readonly csv?: ScheduleCsvReceipt;
 }
 
 export interface ScheduleRowsOptions {
@@ -2471,19 +2481,6 @@ function refuseScheduleCategory(category: unknown): void {
   throw new ScriptRunError(`documents.schedule ${what}${instead} category takes: ${SCHEDULE_CATEGORIES.join(", ")}.`);
 }
 
-function cellAt(values: ColumnValues | undefined, i: number): number | string | boolean | null {
-  if (!values) return null;
-  if (values.type === "quantity") {
-    const v = values.values[i];
-    return v === undefined || Number.isNaN(v) ? null : v;
-  }
-  if (values.type === "boolean") {
-    const v = values.values[i] ?? -1;
-    return v === -1 ? null : v === 1;
-  }
-  return values.values[i] ?? null;
-}
-
 function rowsOut(
   name: string,
   set: RowSet,
@@ -2523,7 +2520,7 @@ function rowsOut(
         displayEntries.push([c.id, SCHEDULE_VARIES_TEXT]);
         continue;
       }
-      const raw = cellAt(set.values.get(c.id), i);
+      const raw = scheduleCellAt(set.values.get(c.id), i);
       cellsEntries.push([c.id, rawDifferences?.has(c.id) ? SCHEDULE_VARIES_TEXT : unitMode === "display" ? scheduleColumnDisplayValue(c, colDef, profile, raw) : raw]);
       displayEntries.push([c.id, formatSchedulePaperCell(c, colDef, profile, raw)]);
     }
@@ -2557,6 +2554,48 @@ function rowsOut(
     displayTotals: Object.fromEntries(displayTotalsEntries),
     totalRows: set.window?.totalRows ?? set.rowCount,
   };
+}
+
+// A writer can accept a cell's shape but refuse its stored value at edit time.
+// If the script catches that refusal, keep neither queued nor working edits.
+function applyScheduleCells(ctx: ScriptContext, commands: readonly Command[]): void {
+  if (!commands.length) return;
+  withWorkingEdits(ctx, "documents.editScheduleCells", () => {
+    for (const command of commands) ctx.edit(command);
+  });
+}
+
+const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match: true, columns: true, apply: true });
+const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
+const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
+
+/**
+ * Pasted CSV text into a schedule's own editable columns (documents.editScheduleCells with
+ * `{ csv, match, columns, apply }`): every line gets a status, and only the chosen lines that
+ * match one row and read cleanly write, through the same column writers as a typed cell edit.
+ * The text is read strictly and never evaluated.
+ */
+function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvFillSpec): ScheduleCellEditResult {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError("Give a list of cell edits or a CSV fill.");
+  assertKnownOptions(spec, CSV_FILL_OPTIONS, "documents.editScheduleCells CSV");
+  if (spec.match && typeof spec.match === "object") assertKnownOptions(spec.match, CSV_MATCH_OPTIONS, "documents.editScheduleCells match");
+  if (isReadonlyArray(spec.columns) && spec.columns.length <= SCHEDULE_CSV_MAX_COLUMNS) for (const map of spec.columns) {
+    if (map && typeof map === "object") assertKnownOptions(map, CSV_COLUMN_OPTIONS, "documents.editScheduleCells column");
+  }
+  const staged = onWorking(ctx, "documents.editScheduleCells", (model) => {
+    const view = viewIn(model, schedule, "schedule view");
+    if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+    const def = storedDefinition(view);
+    if (def.source.kind === "static") throw new ScriptRunError(`${view.name} is a static table: its cells are typed in, not read from elements. A CSV fills a schedule of elements.`);
+    try {
+      return stageScheduleCsvFill(openRows(model, def, view.id, sliceOf(ctx)), spec);
+    } catch (error) {
+      if (error instanceof ScheduleCsvError) throw new ScriptRunError(error.message);
+      throw error;
+    }
+  });
+  applyScheduleCells(ctx, staged.commands);
+  return { edited: staged.receipt.counts.applied, affectedElementIds: staged.affectedElementIds, scopes: staged.commands.length ? ["instance"] : [], confirm: [], csv: staged.receipt };
 }
 
 function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
@@ -2603,8 +2642,14 @@ function openRows(model: ModelState, def: ScheduleDefinitionV2, viewId: string, 
  * the whole model a script and the sheet read the same value; on part of it, a stack's fixture units
  * (or any value walked over the model) come out smaller with no sign they are, so refuse instead.
  */
-export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "reads">, name: string, reads: ScheduleReads | undefined, what: "Schedule" | "Chart" = "Schedule"): string | null {
-  if (!reads || slice.complete || slice.reads.all) return null;
+export function scheduleReadIssue(slice: Pick<ModelSlice, "complete" | "areaOnly" | "reads">, name: string, reads: ScheduleReads | undefined, what: "Schedule" | "Chart" = "Schedule"): string | null {
+  if (!reads) return null;
+  // A host may load every record within a level or zone. Even reads.all then
+  // cannot establish that a key occurs on only one row of the full schedule.
+  if (slice.areaOnly && (reads.whole || reads.connections || reads.kinds.length)) {
+    return `${what} "${name}" needs records beyond this area. Run without a level or zone filter.`;
+  }
+  if (slice.complete || slice.reads.all) return null;
   const why = `so its values could differ from what the sheet prints`;
   if (reads.whole) return `${what} "${name}" reads the whole model, and this script's reads bring only part of it, ${why}. Set reads: { all: true } and run the script again.`;
   const missing = reads.kinds.filter((kind) => !sliceHoldsAll(slice, kind));
@@ -3419,6 +3464,8 @@ export const documents = {
   },
   /** Creates a live bill of materials schedule: one row per part type, linked cut sheets, LONG LEAD against `longLeadOver`. */
   billOfMaterialsSchedule,
+  /** Creates a live long-lead timeline schedule: long-lead types by 4D stage, with NEED BY (stage start) and ORDER BY dates. */
+  longLeadTimelineSchedule,
   /** One sheet per prefab pipe spool, each printing its cut list, fittings and joints live; optionally a spool schedule sheet. */
   spoolSheets,
   /** Creates a live asset register schedule: one row per placed part, MISSING for each value the model doesn't hold, gaps totalled. */
@@ -3496,7 +3543,7 @@ export const documents = {
   titleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDefinition {
     return buildTitleBlockDefinition(spec);
   },
-  /** Visible title block guides in paper mm. Hidden sheets have no snap targets. */
+  /** Visible guides in paper mm, including clear column edges for details and schedules. Hidden sheets have no snap targets. */
   alignmentGuides(ctx: ScriptContext, sheet: string): AlignmentGrid | null {
     return onWorking(ctx, "documents.alignmentGuides", model => sheetAlignmentGuides(resolveSheetElement(ctx, model, sheet)));
   },
@@ -3598,7 +3645,7 @@ export const documents = {
     });
     const record = { ...(spec.notation ? { notation: spec.notation } : {}), ...(spec.references ? { references } : {}) };
     if (Object.keys(record).length === 0) throw new ScriptRunError("documents.structuralAnnotation: give a notation, references, or both.");
-    ctx.edit({ type: "set_view_properties", viewId, props: { structuralAnnotation: record } } as never);
+    ctx.edit({ type: "set_view_properties", viewId, props: { structuralAnnotation: record } });
   },
   /**
    * How a plan prints its grid heads (`view.props.gridHeads`). New plans jog overlapping bubbles apart in the
@@ -4531,8 +4578,12 @@ export const documents = {
    * supporting type-scoped `part_type` `typeParams` columns and grouped
    * (`itemize: false`) rows. Type edits affect all instances, including locked ones. An instance
    * write updates only unlocked items on the selected row in one script edit.
+   * Or pass pasted CSV text, `{ csv, match, columns, apply }`: lines match rows by
+   * a key column, quantities need a unit (`unit` or `unitFrom`), a blank cell is
+   * left alone, and only the listed lines write. `result.csv` has every line's status.
    */
-  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[]): ScheduleCellEditResult {
+  editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvFillSpec): ScheduleCellEditResult {
+    if (!isReadonlyArray(edits)) return scheduleCellsFromCsv(ctx, schedule, edits);
     if (edits.length === 0) throw new ScriptRunError("editScheduleCells requires at least one cell edit.");
     const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
       const view = viewIn(model, schedule, "schedule view");
@@ -4546,11 +4597,13 @@ export const documents = {
       const affected = new Set<string>();
       const scopes = new Set<"instance" | "type">();
       const confirm: string[] = [];
+      const planCell = beginScheduleEdits(session);
       for (const e of edits) {
+        if (!e || typeof e.row !== "string" || typeof e.column !== "string" || e.value === undefined) throw new ScriptRunError("Each schedule cell edit needs a row key, a column and a value.");
         const col = columns.find((c) => c.id === e.column) ?? columns.find((c) => c.heading.toLowerCase() === e.column.toLowerCase());
         if (!col) throw new ScriptRunError(`No column "${e.column}" in schedule "${view.name}".`);
         const raw = typeof e.value === "object" && e.value !== null && "value" in e.value ? e.value.value : e.value;
-        const plan = session.planEdit({ rowKey: e.row, columnId: col.id, value: raw });
+        const plan = planCell({ rowKey: e.row, columnId: col.id, value: raw });
         if (!plan.ok) throw new ScriptRunError(plan.reason);
         commands.push(...plan.commands);
         for (const id of plan.affectedElementIds) affected.add(id);
@@ -4559,7 +4612,7 @@ export const documents = {
       }
       return { commands, affectedElementIds: [...affected], scopes: [...scopes], confirm };
     });
-    for (const cmd of planned.commands) ctx.edit(cmd);
+    applyScheduleCells(ctx, planned.commands);
     return { edited: edits.length, affectedElementIds: planned.affectedElementIds, scopes: planned.scopes, confirm: planned.confirm };
   },
   /** Link cited activities to native stages in a planned-only report. Incomplete model slices never return stage totals. */
@@ -5008,6 +5061,26 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Open the saved question and its selected decisions before reviewing evidence.");
     return clarificationEvidenceReview(sliceAsModel(slice), spec);
+  },
+  /**
+   * List every document anchor one record cites, in record order, each beside the value it supports
+   * (`key = value unit`), with its digest and the place in words (`Page 2`, `Clearances!B3`). Sources that disagree
+   * stay on separate rows. Reads the script's model as it is now, so a decision recorded earlier in the same run is
+   * listed. Opens no file and checks no bytes. Refuses an unknown or deleted id and an element that is not a record.
+   */
+  recordEvidence(ctx: ScriptContext, recordId: string): RecordEvidenceList {
+    if (typeof recordId !== "string" || !recordId.trim()) throw new ScriptRunError('Name the record: documents.recordEvidence(ctx, "det-g019-clearance").');
+    return onWorking(ctx, "documents.recordEvidence", (model) => {
+      const slice = sliceOf(ctx);
+      if (!Object.hasOwn(model.elements, recordId) && slice && (!slice.complete || slice.areaOnly)) {
+        throw new ScriptRunError(`No record "${recordId}" in what this script reads. Check the id, or add its kind (such as "determination") to reads.kinds.`);
+      }
+      try {
+        return recordEvidenceRows(model, recordId);
+      } catch (err) {
+        throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+      }
+    });
   },
   /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. */
   applyDecisionTemplate(
@@ -5552,9 +5625,9 @@ export const documents = {
       }
       const out = detailUpdateCommand(model, viewId, definition, { idPrefix: ctx.id("upd"), replaceLocalChanges: opts?.replaceLocalChanges === true, source: { ...source, placedDigest: detailDrawingDigest(definition) } });
       if (!out.ok) throw new ScriptRunError(out.message);
-      return out.command.commands as readonly Record<string, unknown>[];
+      return out.command.commands;
     });
-    for (const step of planned) ctx.edit(step as never);
+    for (const step of planned) ctx.edit(step);
     return { itemCount: definition.items.length };
   },
   /** Lists available specification sheets, live discipline legends, and 2D detail assemblies from the built-in library and active packs. */

@@ -599,6 +599,14 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
         offCampus.push(wall.id);
       }
     }
+    // A-1170's two walls share a footprint northeast of the campus.
+    // Only the Level 1 source wall is in range of the plan vertically.
+    const copySource = showcase.elements["a1170-w-1c-north"];
+    if (copySource?.kind !== "wall" || copySource.groupId !== "group-a1170-wall-copy") throw new Error("Missing A-1170 source wall");
+    expect(levelOf(showcase.elements, copySource)?.id).toBe("L1");
+    expect(Math.min(copySource.start.x, copySource.end.x) - copySource.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+    expect(Math.min(copySource.start.y, copySource.end.y) - copySource.thickness / 2).toBeGreaterThan(extents.max.y + searchRadiusMm);
+    offCampus.push(copySource.id);
     // G-443's walk game and G-448's chase are each played in a shell north of the plan, and G-447's powered room and G-460’s door frame and G-461’s three walk study walls stand further north.
     // A-1260's walls read from a vector PDF stand at (-240 m, 600 m), north and west of the plan.
     for (const [groupId, count] of [["group-g443-walk-game", 1], ["group-g447-powered-room", 4], ["group-g448-chase-game", 2], ["group-g455-door-hardware", 1], ["group-a1260-plan-read", 11], ["group-g460-hollow-metal", 1], ["group-g461-inside", 3]] as const) {

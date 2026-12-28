@@ -204,6 +204,15 @@ it("a ceiling's stated thickness limits travel above it; an unstated one keeps t
   expect(isMoveAnswerCurrent(check(57), check(300))).toBe(false);
 });
 
+it("one millimetre before slide contact is clear, but the touching endpoint is excluded", async () => {
+  const clear = await run(bay(0), true, 1139), contact = await run(bay(0), true, 1140);
+  expect(clear.state).toBe("clear");
+  expect(clear.prefix).toMatchObject({ distanceMm: 1139, includesLimit: true });
+  expect(contact.state).toBe("blocked");
+  expect(contact.firstContactMm).toBeCloseTo(1140, 8);
+  expect(contact.prefix).toMatchObject({ distanceMm: 1140, includesLimit: false, limits: [{ kind: "witness", obstacleId: "post" }] });
+});
+
 it("prefix names earlier and later uncertainty and never marks a touching endpoint clear", () => {
   const m=bay(0);
   const bound=(id:string,x:number)=>({id,revision:"r1",bound:{min:{x,y:285,z:125},max:{x:x+20,y:315,z:175}}});

@@ -6928,7 +6928,14 @@ export interface ScheduleRow { readonly key: string; readonly element: string; r
 export interface ScheduleRowsOptions { readonly offset?: number; readonly limit?: number; readonly units?: "si" | "display" }
 export interface ScheduleRows { readonly name: string; readonly columns: readonly { readonly id: string; readonly heading: string; readonly valueType: string; readonly quantityKind?: string; readonly unit?: string }[]; readonly rows: readonly ScheduleRow[]; readonly totals: Readonly<Record<string, number | null>>; readonly displayTotals: Readonly<Record<string, string>>; readonly totalRows: number }
 export interface ScheduleCellEditSpec { readonly row: string; readonly column: string; readonly value: number | string | boolean | Measure | null }
-export interface ScheduleCellEditResult { readonly edited: number; readonly affectedElementIds: readonly string[]; readonly scopes: readonly ("instance" | "type")[]; readonly confirm: readonly string[] }
+export interface ScheduleCsvColumnMap { readonly csv: string; readonly column: string; readonly unit?: string; readonly unitFrom?: string }
+/** Pasted CSV (at most 256 KB, 2000 lines; read strictly, never evaluated). apply: file line numbers, the heading is line 1. */
+export interface ScheduleCsvFillSpec { readonly csv: string; readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvColumnMap[]; readonly apply: readonly number[] }
+export type ScheduleCsvLineStatus = "applied" | "not_selected" | "blank_key" | "duplicate_key" | "no_row" | "several_rows" | "invalid" | "nothing_to_apply";
+export interface ScheduleCsvCell { readonly column: string; readonly supplied: string; readonly unit: string | null; readonly priorValue?: number | string | boolean | null; readonly value?: number | string | boolean; readonly status: "applies" | "blank" | "invalid"; readonly reason?: string }
+export interface ScheduleCsvLine { readonly line: number; readonly key: string; readonly status: ScheduleCsvLineStatus; readonly row?: string; readonly cells: readonly ScheduleCsvCell[]; readonly reason?: string }
+export interface ScheduleCsvReceipt { readonly basis: "supplied"; readonly mapping: { readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvColumnMap[]; readonly selectedLines: readonly number[] }; readonly counts: Readonly<Record<ScheduleCsvLineStatus, number>>; readonly lines: readonly ScheduleCsvLine[] }
+export interface ScheduleCellEditResult { readonly edited: number; readonly affectedElementIds: readonly string[]; readonly scopes: readonly ("instance" | "type")[]; readonly confirm: readonly string[]; readonly csv?: ScheduleCsvReceipt }
 export interface CalendarSource { readonly documentId: string; readonly revision: string; readonly locator: string }
 export type CalendarWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export interface BusinessCalendar {
@@ -7969,6 +7976,7 @@ export interface CopyTargetSpec {
   readonly dzMm?: number | Measure;
 }
 export interface CopyToLevelsSpec {
+  /** Parts, runs, fittings, ceilings, and straight walls with the doors and windows chosen in them, all on one level. A door or window goes with its wall. */
   readonly ids?: readonly string[]; readonly prefixes?: readonly string[]; readonly levels: readonly (string | CopyTargetSpec)[];
   readonly fromToken?: string; readonly marks?: "clear" | "renumber";
   /** "coincident": join each open copied port to the one compatible, unjoined part connector at the same place on its level. Include "part" in reads.kinds. */
@@ -7979,16 +7987,24 @@ export interface CopyRejoined {
   readonly copyId: string; readonly port: string; readonly sourceId: string; readonly wasLinkedTo: { readonly elementId: string; readonly port: string };
   readonly to: { readonly elementId: string; readonly port: string }; readonly by: "linkTo" | "coincident";
 }
-export interface CopyDetached { readonly copyId: string; readonly field: "host" | "planeId" | "spaceId" | "supportedRunId"; readonly was: string }
+export interface CopyDetached { readonly copyId: string; readonly field: "host" | "planeId" | "spaceId" | "supportedRunId" | "straightSlider" | "endAttachment"; readonly was: string }
+/** A door or window copied with its wall: station along the wall and sill, mm. */
+export interface CopiedOpening { readonly sourceId: string; readonly copyId: string; readonly hostId: string; readonly openingType: string; readonly stationMm: number; readonly sillMm: number }
+/** What a copied wall or opening leaves behind, and why. */
+export interface CopyLeftBehind { readonly id: string; readonly kind: "unselected_opening" | "wall_mounted_part" | "drawing_tag" | "group"; readonly sourceId: string; readonly reason: string }
 export interface LevelCopyResult {
   readonly level: string; readonly levelName: string; readonly ids: Readonly<Record<string, string>>;
   readonly openEnds: readonly CopyOpenEnd[]; readonly rejoined: readonly CopyRejoined[]; readonly detached: readonly CopyDetached[];
   /** mm higher (+) or lower (−) than the source (0 without dzMm); plumb pieces that stretched to reach it. */
   readonly dzMm: number; readonly stretched: readonly string[];
+  /** Doors and windows copied with their walls on this level. */
+  readonly openings: readonly CopiedOpening[];
 }
 export interface CopyToLevelsResult {
   readonly sourceLevel: string; readonly sourceLevelName: string; readonly copies: readonly LevelCopyResult[];
   readonly copied: number; readonly openEnds: number; readonly rejoined: number;
+  /** Openings not chosen, parts mounted on a copied wall, drawing tags and groups: the same on every target. */
+  readonly leftBehind: readonly CopyLeftBehind[];
 }
 /** A linked wall, door or window, or room as ctx.model.linkedWalls(), linkedOpenings() and linkedSpaces() return them (model mm). Only these fields are read. */
 export interface ThermalShellWallInput { readonly linkedModelId?: string; readonly globalId: string; readonly start: { readonly x: number; readonly y: number }; readonly end: { readonly x: number; readonly y: number }; readonly thicknessMm: number; readonly baseMm: number; readonly topMm: number }
@@ -9677,6 +9693,33 @@ export interface HeldTrackInput {
 export type HeldTrackCheck =
   | { readonly ok: true; readonly verdict: "met" | "short" | "not proven"; readonly checkedRange: readonly [number, number] | null }
   | { readonly ok: false; readonly reason: string };
+export interface ScissorLiftSectionRect {
+  readonly id: string;
+  /** Exact authored centre and positive half extents, [x,z], metres. */
+  readonly centerM: readonly [number, number];
+  readonly halfM: readonly [number, number];
+}
+export interface ScissorLiftInput {
+  readonly stages: number;
+  readonly armLengthM: number;
+  readonly baseHeightM: number;
+  readonly deckOffsetM: number;
+  readonly atM: number;
+  /** Whole closed angle interval, strictly above flat and below vertical. No chronological prefix claim. */
+  readonly angleRad: readonly [number, number];
+  readonly ram: {
+    readonly baseM: readonly [number, number];
+    readonly alongM: number;
+    readonly offM: number;
+    readonly lengthM: readonly [number, number];
+  };
+  /** Deck-local and world-ground section rectangles, respectively. Both empty asks ram-only. */
+  readonly deck: readonly ScissorLiftSectionRect[];
+  readonly obstacles: readonly ScissorLiftSectionRect[];
+}
+export type DeclaredGraphCheck =
+  | { readonly status: "ok"; readonly verdict: "clear" | "blocked" | "not_proven"; readonly stop: string | null; readonly failure: string | null }
+  | { readonly status: "rejected"; readonly reason: string };
 export interface LoadHandoverInput {
   readonly domain: readonly [number, number];
   readonly loadN: readonly [number, number];
@@ -10770,6 +10813,15 @@ export interface ClarificationEvidenceReview {
   readonly differences: readonly { readonly leftId: string; readonly rightId: string; readonly kind: "disagreement" | "units_uncomparable" }[];
   readonly sourceBytes: "not_opened"; readonly signatures: "not_checked";
 }
+export interface RecordEvidenceRow {
+  readonly n: number; readonly from: "input" | "record"; readonly inputKey?: string; readonly supports?: string;
+  readonly assetRef: string; readonly digest: string; readonly reading: "direct" | "ocr_pending";
+  readonly where: string; readonly locator: DocumentEvidenceAnchor["locator"];
+}
+export interface RecordEvidenceList {
+  readonly recordId: string; readonly kind: string; readonly version: number; readonly status?: string;
+  readonly rows: readonly RecordEvidenceRow[]; readonly unreadable: number; readonly sourceBytes: "not_opened";
+}
 export interface ConflictSource { readonly source: string; readonly says: string }
 export interface ConflictSpec {
   readonly id?: string; readonly number?: string; readonly about: string;
@@ -11291,7 +11343,7 @@ export interface PlacedSheetImage { readonly id: string; readonly widthMm: numbe
 export interface PictureInfo { readonly mime: "image/png" | "image/jpeg"; readonly widthPx: number; readonly heightPx: number; readonly bytes: number }
 export interface TitleBlockDefinitionSpec {
   readonly borderStyles?: Partial<Record<"left" | "top" | "right" | "bottom" | "strip", "solid" | "dashed" | "hidden">>;
-  readonly alignmentGuides?: { columns: number; rows: number; centerlines: boolean };
+  readonly alignmentGuides?: { columns: number; rows: number; centerlines: boolean; headerOffsetMm?: number };
   readonly paperName?: string; readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength }; readonly paperMm?: { readonly x: number; readonly y: number };
   readonly margins?: { readonly top?: TitleBlockLength; readonly right?: TitleBlockLength; readonly bottom?: TitleBlockLength; readonly left?: TitleBlockLength };
   readonly orientation?: "right" | "bottom"; readonly stripWidth?: TitleBlockLength; readonly stripWidthMm?: number; readonly stripHeight?: TitleBlockLength; readonly stripHeightMm?: number;
@@ -14079,6 +14131,36 @@ export interface CivilSiteConstraintsReport {
 export interface CivilYieldSource { readonly source: string; readonly verified?: boolean }
 /** A stated control: its value, or \`none: true\` when the code has no such control. */
 export type CivilYieldControl<T> = (CivilYieldSource & { readonly value: T }) | (CivilYieldSource & { readonly none: true });
+/** civil.reviewCadastralParcel: one parcel file in the saved site's projected CRS. */
+export interface CivilCadastralParcelSpec {
+  /** One GeoJSON Polygon (with a crs member) or one WKT POLYGON. One ring, no holes, at most 1 MiB and 1000 corners. */
+  readonly text: string;
+  /** Its ending says the format: .geojson, .json or .wkt. */
+  readonly fileName: string;
+  /** An EPSG code (EPSG:2283, its URN or OGC URI). Must be the saved site's CRS. */
+  readonly crsCode: string;
+  readonly compareZoneId?: string;
+  /** Default 10 mm. */
+  readonly tolerance?: Measure | number;
+  /** Propose one civil.parcel zone on this level, saved only when the run is applied. */
+  readonly keepOnLevel?: string;
+  readonly zoneId?: string;
+  readonly zoneName?: string;
+  /** Optional sha384: or sha512: digest recorded for the file. */
+  readonly digest?: string;
+}
+export interface CivilCadastralParcel {
+  readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: "m" | "ft" | "ftUS"; readonly gridScaleFactor: number;
+  readonly fileName: string; readonly digest?: string;
+  readonly vertices: number; readonly areaM2: number; readonly perimeterM: number;
+  /** The file's grid positions, mm. */
+  readonly grid: readonly { readonly easting: number; readonly northing: number }[];
+  /** Model plan corners, mm. */
+  readonly model: readonly { readonly x: number; readonly y: number }[];
+  readonly comparison?: { readonly zoneId: string; readonly toleranceMm: number; readonly maxGapMm: number; readonly class: "within_tolerance" | "outside_tolerance" };
+  readonly proposedZone: { readonly type: "create_zone"; readonly zoneId: string; readonly name: string; readonly purpose: "civil.parcel"; readonly outline: { readonly levelId: string; readonly outline: readonly { readonly x: number; readonly y: number }[] } } | null;
+  readonly note: string;
+}
 export interface CivilYieldStudySpec {
   readonly display: "imperial" | "metric";
   /** Each control is needed; a missing one gives not_checked naming it. */
@@ -14851,6 +14933,18 @@ export interface BillOfMaterialsRow {
 export interface BillOfMaterialsProblem { readonly typeId: string; readonly message: string }
 /** notSelected: type ids with no manufacturer. problems: stored values not used (a lead time with no source). */
 export interface BillOfMaterials { readonly rows: readonly BillOfMaterialsRow[]; readonly notSelected: readonly string[]; readonly longLeadOverWeeks: number | null; readonly problems: readonly BillOfMaterialsProblem[] }
+/** schedule.longLeadTimeline options. longLeadOver is required (no default threshold). on: a status date YYYY-MM-DD for daysToOrder and late; absent, neither is worked out. */
+export interface LongLeadTimelineReadOptions { readonly longLeadOver: { readonly weeks: number }; readonly families?: readonly string[]; readonly on?: string }
+/** Why a long-lead type has no dates: no_stage (no placed part is in a 4D stage), stage_undated (its stages have no planned start). */
+export type LongLeadUndated = "no_stage" | "stage_undated";
+/** One long-lead type on the timeline. stage: the dated stage with the earliest planned start holding one of its parts. needBy: that start. orderBy: needBy less the lead time in weeks. All YYYY-MM-DD. */
+export interface LongLeadTimelineRow {
+  readonly typeId: string; readonly label: string; readonly product: string; readonly leadTime: BillLeadTime; readonly partIds: readonly string[];
+  readonly stage: { readonly id: string; readonly name: string } | null; readonly needBy: string | null; readonly orderBy: string | null;
+  readonly undated: LongLeadUndated | null; readonly partsWithoutDate: readonly string[]; readonly daysToOrder: number | null; readonly late: boolean;
+}
+/** rows: dated ones first, earliest orderBy first, then undated ones by label. problems: stored lead times with no source. */
+export interface LongLeadTimeline { readonly rows: readonly LongLeadTimelineRow[]; readonly longLeadOverWeeks: number; readonly statusDate: string | null; readonly problems: readonly BillOfMaterialsProblem[] }
 /** An element's installed status (#2291). not_started: nothing recorded (or nothing by the day read). */
 export type InstallStatus = "not_started" | "installed" | "inspected";
 /** schedule.setInstallStatus. on: YYYY-MM-DD, required for installed and inspected, left out for not_started. replace: change a step already recorded, or go back to not started. */

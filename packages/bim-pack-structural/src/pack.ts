@@ -230,7 +230,7 @@ const FOOTING_BUTT_INACTIVE_RULE: RuleDef = {
       ctx.emit({ rule: "struct.footing_butt_inactive", severity: "warning", elementIds: [el.id], at, message: `The strip's butt-to list can't be used: ${stated.reason}. It is drawn and counted whole.`.slice(0, 220) });
       return;
     }
-    const butt = footingButt(ctx.model.elements as never, el);
+    const butt = footingButt(ctx.model.elements, el);
     const label = (id: string) => { const e = ctx.model.elements[id as keyof typeof ctx.model.elements]; const m = e && "values" in e ? (e.values as Record<string, unknown> | undefined)?.mark : undefined; return typeof m === "string" && m ? m : id; };
     const reasons = butt ? butt.inactive.map((i) => `${label(i.id)}: ${i.reason}`) : [`it can't be worked out (no outline, thickness or level for the strip)`];
     if (butt && butt.active.length === 0 && reasons.length === 0) reasons.push("the pads no longer overlap the strip");

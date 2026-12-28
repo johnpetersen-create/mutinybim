@@ -185,9 +185,11 @@ files in the UI packages and web client.
 
 Narrow nullable values before use. Check replies, files and parsed JSON with a
 schema before treating them as a domain type (see "Data from outside" in
-[AGENTS.md](AGENTS.md)) and avoid double casts through `unknown`. ESLint records existing
-exceptions in `eslint-suppressions.json` by file and rule. The two cast checks
-share one count. New paths start at zero, including renamed files.
+[AGENTS.md](AGENTS.md)). Avoid double casts through `unknown`, and casts to
+`never`, which fits any type. ESLint records existing exceptions in
+`eslint-suppressions.json` by file and rule. The two casts that
+`no-restricted-syntax` refuses share one count. New files start at zero. A file
+that Git sees as renamed keeps its count.
 When you remove a violation, run
 `npx eslint packages services apps --prune-suppressions` and commit the
 decrease. CI rejects increases even if you regenerate the file. Only the pull

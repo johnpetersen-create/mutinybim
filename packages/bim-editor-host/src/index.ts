@@ -133,6 +133,8 @@ export interface EditorPreferenceState<T extends Record<string, EditorPreference
   readonly values: T;
   /** False until the stored values have answered: a first-use hint waits for this, so it never flashes for someone who has seen it. */
   readonly loaded: boolean;
+  /** The store answered but the preferences were unavailable, rather than unset. */
+  readonly readUnavailable?: boolean;
   /** Rejects when it could not be saved; the caller says so. */
   set<K extends keyof T & string>(key: K, value: T[K]): Promise<void>;
 }
@@ -174,6 +176,13 @@ export interface EditorHostCapabilities {
   readonly requireWriteGrant?: boolean;
   /** True only when the host exposes the local dev proposal queue endpoint (/api/dev/proposals). */
   readonly devProposalQueue?: boolean;
+  /**
+   * Where a person's private "reviewed up to here" marker is kept: this tab, this browser, or the
+   * signed-in account. Omit when the host can't tell people apart; the marker is then not offered.
+   */
+  readonly reviewerProgress?: "tab" | "browser" | "account";
+  /** Omit when all model scopes can use the account store. Other scopes stay tab-only. */
+  readonly accountReviewModelId?: string;
   /** Plain name of the host, in messages ("this computer", the embedding app's name). */
   readonly hostName: string;
   /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */

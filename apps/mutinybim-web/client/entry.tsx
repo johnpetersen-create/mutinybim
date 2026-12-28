@@ -37,6 +37,7 @@ import { assistantConnected } from './assistant-connected'
 import { hostedPullRequests, hostedResponsibilities } from './merges'
 import { hostedGuestLink } from './guest-links'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
+import { hostedReviewPreferences } from './review-preferences'
 
 interface PageData {
   readonly modelId: string
@@ -149,7 +150,10 @@ const host = {
     ...(!data.mergeReviews ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
   },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
-  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
+  preferences: hostedReviewPreferences(localHost.preferences, {
+    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
+  }),
+  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'account' as const, accountReviewModelId: data.modelId },
 }
 
 /** The theme choice is kept in the account, so the model list and the editor agree. */

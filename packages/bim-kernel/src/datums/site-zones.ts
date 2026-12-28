@@ -10,6 +10,9 @@ import { selfIntersects, spaceLabel, spaceOutlines } from "../spaces/space-geome
 import type { Space, Zone } from "../spaces/types";
 import { zoneBoundsOf } from "../spaces/zone-bounds";
 import { elementsOfKind } from "../store";
+import { constructionStages, isConstructionStage } from "../construction/members";
+import { datesOf, isPlannedDate } from "../construction/stage-dates";
+import { addCalendarDays } from "../construction/gantt-cpm";
 import type { BimElement, Level, ModelState, Vec2 } from "../types";
 
 /**
@@ -27,6 +30,12 @@ import type { BimElement, Level, ModelState, Vec2 } from "../types";
  * system can tell floors apart; every boundary element on one level makes one
  * feature).
  *
+ * A zone's time window is either its own dates or a construction stage's
+ * (`site_safety.stage`): the crane swing is in force while steel goes up, and
+ * moves when the stage's planned dates move. `siteZoneSeries` steps through
+ * the days the zones in force change, for a tracking system that loads one
+ * file per period.
+ *
  * Nothing marked is dropped quietly: an element whose outline, level or
  * window can't be read is named in `skipped` with the reason.
  */
@@ -37,6 +46,13 @@ export const SITE_ZONE_KEY = "site_safety.zone";
 export const SITE_ZONE_FROM_KEY = "site_safety.from";
 /** Optional end of the zone's time window: an ISO 8601 date or date-time, after the start. */
 export const SITE_ZONE_TO_KEY = "site_safety.to";
+
+/**
+ * Optional construction stage id: the zone is in force from the stage's
+ * planned start to its planned finish, read again each time, so it follows
+ * the 4D schedule. Not together with `site_safety.from` / `site_safety.to`.
+ */
+export const SITE_ZONE_STAGE_KEY = "site_safety.stage";
 
 export const SITE_ZONE_KINDS = ["restricted", "hazard", "muster", "level_boundary"] as const;
 export type SiteZoneKind = (typeof SITE_ZONE_KINDS)[number];
@@ -53,6 +69,12 @@ export interface SiteZoneWindow {
   readonly to?: string;
 }
 
+/** The construction stage a zone's window follows. */
+export interface SiteZoneStage {
+  readonly id: string;
+  readonly name: string;
+}
+
 /** One zone: its outlines in model millimetres (counter-clockwise, not closed) and its floor range, project elevations in mm. */
 export interface SiteZoneFeature {
   /** Unique in the read: the element id, `<zone>@<level>` for a zone of spaces on more than one level, `level-boundary:<level>` for a boundary. */
@@ -66,6 +88,8 @@ export interface SiteZoneFeature {
   /** Null when nothing above closes the range (the top storey with no level over it). */
   readonly topMm: number | null;
   readonly window?: SiteZoneWindow;
+  /** Set when the window is a construction stage's planned dates (`site_safety.stage`). */
+  readonly stage?: SiteZoneStage;
   readonly sourceIds: readonly string[];
 }
 
@@ -75,6 +99,7 @@ export const siteZoneFeatureSchema: z.ZodType<SiteZoneFeature> = z.looseObject({
   polygons: z.array(z.array(zonePoint).max(MAX_SITE_ZONE_VERTICES + 1)),
   bottomMm: z.number(), topMm: z.number().nullable(), sourceIds: z.array(z.string()),
   window: z.looseObject({ from: z.string().optional(), to: z.string().optional() }).optional(),
+  stage: z.looseObject({ id: z.string().min(1), name: z.string() }).optional(),
 });
 
 export interface SiteZonesRead {
@@ -102,7 +127,12 @@ export function siteZoneWindowProblems(w: { readonly from?: unknown; readonly to
   const ok = (v: unknown) => typeof v === "string" && DATE_RE.test(v) && isoDateOf(v.slice(0, 10)) !== null && Number.isFinite(Date.parse(v));
   if (w.from !== undefined && !ok(w.from)) out.push(`its window start ${JSON.stringify(w.from)} isn't an ISO 8601 date (2027-03-01 or 2027-03-01T07:00Z)`);
   if (w.to !== undefined && !ok(w.to)) out.push(`its window end ${JSON.stringify(w.to)} isn't an ISO 8601 date (2027-03-01 or 2027-03-01T07:00Z)`);
-  if (!out.length && typeof w.from === "string" && typeof w.to === "string" && Date.parse(w.to) <= Date.parse(w.from)) out.push(`its window ends (${w.to}) before it starts (${w.from})`);
+  if (!out.length && typeof w.from === "string" && typeof w.to === "string") {
+    // Both endpoints are inclusive for calendar days. Equal timestamps,
+    // however, still describe an empty interval.
+    const oneDay = w.from === w.to && isPlannedDate(w.from);
+    if (!oneDay && Date.parse(w.to) <= Date.parse(w.from)) out.push(`its window ends (${w.to}) before it starts (${w.from})`);
+  }
   return out;
 }
 
@@ -139,10 +169,25 @@ export function siteZoneCentre(feature: Pick<SiteZoneFeature, "polygons">): Vec2
   return siteZoneCentroid(best);
 }
 
-function windowOf(el: BimElement): { readonly window?: SiteZoneWindow; readonly problem?: string } {
+/** A construction stage's planned dates as a zone window, or why they can't be one. */
+export function siteZoneStageWindow(elements: ModelState["elements"], stageId: unknown): { readonly window: SiteZoneWindow; readonly stage: SiteZoneStage } | { readonly problem: string } {
+  if (typeof stageId !== "string" || !stageId.trim()) return { problem: `its ${SITE_ZONE_STAGE_KEY} ${JSON.stringify(stageId)} isn't a construction stage id` };
+  const el = elements[stageId];
+  if (!isConstructionStage(el)) return { problem: `its construction stage ${stageId} is gone` };
+  const dates = datesOf(el);
+  if (!dates) return { problem: `its construction stage ${el.stage.name} has no planned start and finish` };
+  return { window: { from: dates.start, to: dates.finish }, stage: { id: el.id, name: el.stage.name } };
+}
+
+function windowOf(elements: ModelState["elements"], el: BimElement): { readonly window?: SiteZoneWindow; readonly stage?: SiteZoneStage; readonly problem?: string } {
   const values = "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
   const from = values?.[SITE_ZONE_FROM_KEY];
   const to = values?.[SITE_ZONE_TO_KEY];
+  const stageId = values?.[SITE_ZONE_STAGE_KEY];
+  if (stageId !== undefined) {
+    if (from !== undefined || to !== undefined) return { problem: `it has both its own window and ${SITE_ZONE_STAGE_KEY}; keep one` };
+    return siteZoneStageWindow(elements, stageId);
+  }
   if (from === undefined && to === undefined) return {};
   const problems = siteZoneWindowProblems({ from, to });
   if (problems.length) return { problem: problems.join("; ") };
@@ -187,7 +232,7 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
   const tops = new Map<string, number | null>();
   const skipped: string[] = [];
   const features: SiteZoneFeature[] = [];
-  const boundaries = new Map<string, { level: Level; polygons: Vec2[][]; sourceIds: string[]; windows: SiteZoneWindow[] }>();
+  const boundaries = new Map<string, { level: Level; polygons: Vec2[][]; sourceIds: string[]; windows: SiteZoneWindow[]; stages: (string | undefined)[]; stage?: SiteZoneStage }>();
   const topOf = (level: Level) => {
     if (!tops.has(level.id)) tops.set(level.id, nextStoryLevel(levels, level.elevationMm, 1)?.elevationMm ?? null);
     return tops.get(level.id) ?? null;
@@ -275,7 +320,7 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
       skipped.push(`${label}: ${problems.length ? problems.join("; ") : "it has nothing to export"}. Nothing was exported for it.`);
       continue;
     }
-    const win = windowOf(el);
+    const win = windowOf(elements, el);
     if (win.problem) {
       skipped.push(`${label}: ${win.problem}. Nothing was exported for it.`);
       continue;
@@ -285,10 +330,12 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
 
     if (mark === "level_boundary") {
       for (const p of kept) {
-        const entry = boundaries.get(p.level.id) ?? { level: p.level, polygons: [], sourceIds: [], windows: [] };
+        const entry = boundaries.get(p.level.id) ?? { level: p.level, polygons: [], sourceIds: [], windows: [], stages: [] };
         entry.polygons.push(...p.polygons);
         entry.sourceIds.push(el.id);
         if (win.window) entry.windows.push(win.window);
+        entry.stages.push(win.stage?.id);
+        if (win.stage) entry.stage = win.stage;
         boundaries.set(p.level.id, entry);
       }
       continue;
@@ -306,6 +353,7 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
         bottomMm: p.level.elevationMm + bottomOffset,
         topMm: topOffset !== undefined ? p.level.elevationMm + topOffset : levelTop,
         ...(win.window ? { window: win.window } : {}),
+        ...(win.stage ? { stage: win.stage } : {}),
         sourceIds: [el.id],
       });
     }
@@ -325,6 +373,7 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
       bottomMm: b.level.elevationMm,
       topMm: topOf(b.level),
       ...(sameWindow && b.windows[0] ? { window: b.windows[0] } : {}),
+      ...(sameWindow && b.stage && b.stages.every((id) => id === b.stage?.id) ? { stage: b.stage } : {}),
       sourceIds: b.sourceIds,
     });
   }
@@ -361,4 +410,96 @@ export function siteZoneProblems(features: readonly SiteZoneFeature[]): string[]
     }
   }
   return out;
+}
+
+// ---- Series: the zones in force period by period ----
+
+/** At most this many periods in one series. */
+export const MAX_SITE_ZONE_PERIODS = 400;
+
+/** A stretch of days over which the same zones are in force and the same construction stages are planned on site. */
+export interface SiteZonePeriod {
+  /** First day, YYYY-MM-DD; null for the opening period, before anything planned starts or stops. */
+  readonly from: string | null;
+  /** Last day, YYYY-MM-DD; null for the closing period, which runs on. */
+  readonly until: string | null;
+  /** Construction stages (not milestones) planned on site on every day of the period (planned start to planned finish), in schedule order. */
+  readonly stages: readonly SiteZoneStage[];
+  /** The ids of the features in force on every day of the period, in the read's order. */
+  readonly featureIds: readonly string[];
+}
+
+export interface SiteZoneSeriesRange {
+  /** First day to cover, YYYY-MM-DD. Omitted: from the start, with an opening period. */
+  readonly from?: string;
+  /** Last day to cover, YYYY-MM-DD. Omitted: the closing period runs on. */
+  readonly to?: string;
+}
+
+const dayOf = (v: string | undefined) => (v === undefined ? undefined : v.slice(0, 10));
+
+/** True when the feature's window covers the day (YYYY-MM-DD). A window of date-times covers each day it touches. */
+export function siteZoneInForce(f: Pick<SiteZoneFeature, "window">, day: string): boolean {
+  const from = dayOf(f.window?.from);
+  const to = dayOf(f.window?.to);
+  return (from === undefined || from <= day) && (to === undefined || day <= to);
+}
+
+/**
+ * The zones in force period by period: a new period starts every day a zone's
+ * window opens or a day after it closes, and every day a construction stage is
+ * planned to start or a day after it is planned to finish. Each period lists
+ * the stages planned on site and the features in force throughout, so a
+ * tracking system can load one zone file per period. Back-to-back periods with
+ * the same zones and stages are joined. Planned dates only: it never says what
+ * was built.
+ */
+export function siteZoneSeries(model: Pick<ModelState, "elements">, features: readonly SiteZoneFeature[], range: SiteZoneSeriesRange = {}): SiteZonePeriod[] {
+  for (const [k, v] of [["from", range.from], ["to", range.to]] as const) {
+    if (v !== undefined && (typeof v !== "string" || !isPlannedDate(v))) throw new Error(`The series ${k} date ${JSON.stringify(v)} isn't a date. Write it as YYYY-MM-DD, for example 2027-03-15.`);
+  }
+  if (range.from !== undefined && range.to !== undefined && range.to < range.from) throw new Error(`The series ends (${range.to}) before it starts (${range.from}).`);
+  // A milestone is a date, not work on site: it starts no period of its own.
+  const stages = constructionStages(model.elements).flatMap((s) => {
+    if (s.stage.kind === "milestone") return [];
+    const d = datesOf(s);
+    return d ? [{ id: s.id, name: s.stage.name, start: d.start, finish: d.finish }] : [];
+  });
+  const points = new Set<string>();
+  const add = (day: string | undefined, after = false) => {
+    if (day === undefined || !isPlannedDate(day)) return;
+    points.add(after ? addCalendarDays(day, 1) : day);
+  };
+  for (const f of features) {
+    add(dayOf(f.window?.from));
+    add(dayOf(f.window?.to), true);
+  }
+  for (const s of stages) {
+    add(s.start);
+    add(s.finish, true);
+  }
+  const starts = [...points].filter((d) => (range.from === undefined || d > range.from) && (range.to === undefined || d <= range.to)).sort();
+  const opening = range.from ?? null;
+  if (opening === null && starts.length === 0 && range.to === undefined) return [];
+  const periodStarts: (string | null)[] = [opening, ...starts];
+  const out: SiteZonePeriod[] = [];
+  for (const [i, from] of periodStarts.entries()) {
+    const next = periodStarts[i + 1];
+    const until = next ? addCalendarDays(next, -1) : (range.to ?? null);
+    const day = from ?? until;
+    if (day === null) continue;
+    const onSite = stages.filter((s) => s.start <= day && day <= s.finish).map((s) => ({ id: s.id, name: s.name }));
+    const featureIds = features.filter((f) => siteZoneInForce(f, day)).map((f) => f.id);
+    const last = out[out.length - 1];
+    if (last && same(last.featureIds, featureIds) && same(last.stages.map((s) => s.id), onSite.map((s) => s.id))) {
+      out[out.length - 1] = { ...last, until };
+      continue;
+    }
+    out.push({ from, until, stages: onSite, featureIds });
+  }
+  return out;
+}
+
+function same(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }

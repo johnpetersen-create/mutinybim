@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, orderedPartSections, paramValue, type BimElement, type ElementId, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, orderedPartSections, paramValue, type ParamValue, type BimElement, type ElementId, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { measure, type Measure, type Quantity } from "@permitzip/bim-units";
 import {
   coolingCapacityAt,
@@ -141,7 +141,7 @@ export interface UnitOperationInput {
   readonly unitId: ElementId;
   readonly unitMark: string;
   readonly def: PartTypeDefinition;
-  readonly values: Readonly<Record<string, unknown>>;
+  readonly values: Readonly<Record<string, ParamValue>>;
   /** Read already by the caller, or read here. */
   readonly data?: HvacProductData;
   /** The heating the unit's connections state, when its data does not. */
@@ -172,7 +172,7 @@ const wholeCount = (...values: unknown[]): number | null => {
 /** Reads everything about how one unit runs. */
 export function readUnitOperation(input: UnitOperationInput): UnitOperation {
   const { elements, unitId, unitMark: mark, def, run } = input;
-  const param = (name: string): unknown => paramValue(def, input.values as never, name);
+  const param = (name: string): unknown => paramValue(def, input.values, name);
   const sections = unitSections(def);
   const data = input.data ?? readHvacProductData({ def, values: input.values, sections: orderedPartSections(def.sections) });
   const gaps: UnitOperatingGap[] = [];
@@ -181,7 +181,7 @@ export function readUnitOperation(input: UnitOperationInput): UnitOperation {
   const unusable = (id: string, source: UnitValueSource, message: string, recordIds: readonly ElementId[] = []): void => void gaps.push({ id, status: "unusable", source, message, recordIds });
 
   // ---------------------------------------------------------------- modes
-  const read = readCoolingCapacityTables({ def, values: input.values as never });
+  const read = readCoolingCapacityTables({ def, values: input.values });
   const tables = read.tables;
   if (read.issues[0] !== undefined) unusable("cooling_capacity_table", "unit", `The cooling capacity table can't be used: ${read.issues[0]}.`);
   const hasOutdoorConnection = def.connectors.some((c) => /outside_air|outdoor_air/.test(String(c.systemKind ?? "").toLowerCase()));

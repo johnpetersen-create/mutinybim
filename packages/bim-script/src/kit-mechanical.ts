@@ -2898,7 +2898,7 @@ export const mechanical = {
         if (target.existing) {
           // Already holds this estimate: nothing to write, and the other rooms still save.
           if (roomLoadIsSaved(target.existing, { values, source, note })) continue;
-          ctx.edit({ type: "edit_load_point", loadId: target.id, basis: "calc", source, values, note, ...(target.replaces ? { replaceSavedLoads: true } : {}) } as never);
+          ctx.edit({ type: "edit_load_point", loadId: target.id, basis: "calc", source, values, note, ...(target.replaces ? { replaceSavedLoads: true } : {}) });
           appliedLoadPoints += 1;
         } else {
           toCreate.push({
@@ -2914,7 +2914,7 @@ export const mechanical = {
         }
       }
       if (toCreate.length > 0) {
-        ctx.edit({ type: "create_load", loads: toCreate } as never);
+        ctx.edit({ type: "create_load", loads: toCreate });
         appliedLoadPoints += toCreate.length;
       }
       // In the preview even when the script never reads the result.

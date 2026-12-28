@@ -676,7 +676,7 @@ export function TitleBlockGraphicDialog({
                       }} />
                     <p className="text-xs text-muted-foreground">Leave blank to hide. Guides appear where the offset fits inside a row.</p>
                   </Field>
-                  <p className="text-xs text-muted-foreground">Show guides in each sheet’s properties to snap to them. They never print.</p>
+                  <p className="text-xs text-muted-foreground">Four columns on ARCH D show 7″ of clear width per column when space allows. Turn on guides in sheet properties to snap to them. They never print.</p>
                 </fieldset>
                 <div className="grid grid-cols-2 gap-2">
                   <Field>

@@ -5247,6 +5247,73 @@ export default defineScript({
 });
 ```
 
+## Copy a wall with its door and window to another level
+
+Draws a 24 ft wall on Level 1 with a door and two windows, then copies the wall, the door and the first window to Level 2 in one edit with building.copyToLevels: the copy keeps the wall's plan line, type and height above its level, each opening keeps its station along the wall and its sill, ids and marks follow the level token (w-1c-north-1 to w-2c-north-1, 1C-D1 to 2C-D1), and leftBehind names the second window, left out on purpose.
+
+Run it: `npm run example -- copy-wall-to-typical-floor`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/copy-wall-to-typical-floor.ts`](../../packages/bim-script/examples/copy-wall-to-typical-floor.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Typical floors for walls (#2325): copy one straight wall, its door and one
+ * of its two windows from Level 1 to Level 2 in one edit with
+ * `building.copyToLevels`.
+ *
+ * Demonstrates:
+ * - a wall and the openings named beside it in `ids` copying together: the
+ *   copy keeps the wall's plan line, type, thickness and height above its own
+ *   level;
+ * - each chosen door or window keeping its station along the wall and its
+ *   sill (`copies[0].openings`);
+ * - ids following the level token (`w-1c-north-1` → `w-2c-north-1`) and marks
+ *   renumbered the same way (`1C-D1` → `2C-D1`);
+ * - `leftBehind` listing what stays with the source and why: here the second
+ *   window, left out on purpose.
+ *
+ * Refused in words: a wall that isn't straight or has an attached top, a wall
+ * or opening with a phase or construction stage, a linked copy, a door or
+ * window without its wall, and a wall already on the same line upstairs.
+ *
+ * Run it: `npm run example -- copy-wall-to-typical-floor`.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// An isolated demonstration area, away from the building and other Showcase units.
+const at = (x: number, y: number) => ({ x: ft(1300 + x), y: ft(1300 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "element_type", "drawing_item"] },
+  parameters: {},
+  notes: { publicNote: "Copy wall 1C-N with its door and first window to Level 2; the second window stays on Level 1." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+
+    // 1. On Level 1: a 24 ft wall with a door and two windows.
+    const wall = building.wall(ctx, { id: "w-1c-north", level: l1, from: at(0, 0), to: at(24, 0), thickness: units.in(8), height: ft(10), label: "1C-N" });
+    const door = building.door(ctx, { id: "d-1c-1", wall, along: ft(4), width: units.in(36), height: units.in(84), mark: "1C-D1" });
+    const window = building.window(ctx, { id: "win-1c-1", wall, along: ft(12), width: units.in(48), height: units.in(48), sill: ft(3), mark: "1C-W1" });
+    building.window(ctx, { id: "win-1c-2", wall, along: ft(20), width: units.in(36), height: units.in(48), sill: ft(3), mark: "1C-W2" });
+
+    // 2. Copy the wall, the door and the first window to Level 2. The second window is left out on purpose.
+    const copy = building.copyToLevels(ctx, { ids: [wall, door, window], levels: [l2], fromToken: "1c", marks: "renumber" });
+    const up = copy.copies[0];
+
+    ctx.report("copied", {
+      from: copy.sourceLevelName,
+      to: up?.levelName,
+      ids: up?.ids,
+      openings: up?.openings.map((o) => `${o.copyId} in ${o.hostId}: station ${o.stationMm} mm, sill ${o.sillMm} mm`),
+    });
+    ctx.report("left behind", copy.leftBehind.map((l) => `${l.id} (${l.kind}): ${l.reason}`));
+    ctx.label(`Copied wall 1C-N with ${up?.openings.length ?? 0} openings to ${up?.levelName ?? "Level 2"}; left ${copy.leftBehind.length} behind`);
+  },
+});
+```
+
 ## Check area by level
 
 Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.
@@ -10344,6 +10411,88 @@ export default defineScript({
 });
 ```
 
+## Schedule cells from a pasted CSV
+
+Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.
+
+Run it: `npm run example -- schedule-csv-handoff`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-csv-handoff.ts`](../../packages/bim-script/examples/schedule-csv-handoff.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Fill schedule cells from a pasted CSV, matched by mark (#2320).
+ *
+ * A supplier's follow-up list arrives as a spreadsheet. Paste it as text
+ * (scripts can't read files) and give documents.editScheduleCells:
+ *
+ * - `match`: the CSV heading that holds each line's key and the schedule
+ *   column it must equal exactly.
+ * - `columns`: CSV heading → schedule column. A length needs a unit, from
+ *   `unit` or from another CSV column per line (`unitFrom`). A bare number
+ *   is refused, never assumed.
+ * - `apply`: the lines to write, by line number in the file (the heading is
+ *   line 1). Every other line is only reported.
+ *
+ * `result.csv.lines` says what each line did: applied, not_selected,
+ * blank_key, duplicate_key, no_row, several_rows, invalid or
+ * nothing_to_apply. The text is read strictly and never run as a formula.
+ *
+ * On Showcase it fills sheet G-467's schedule, where the first CSV left
+ * CSV-2's length blank and CSV-4 on two lines. On a new model it first places
+ * four markers and their schedule.
+ * Run it: `npm run example -- schedule-csv-handoff --showcase`.
+ */
+import { building, defineScript, documents, parts, units } from "@permitzip/bim-script";
+
+const SHOWCASE_SCHEDULE = "view-sched-g467-csv-fill";
+
+/** The supplier's follow-up: two lines chosen, the third only reported. */
+const csv = [
+  "Mark,Length,Unit,Note",
+  "CSV-2,1.8,m,Measured on second visit",
+  "CSV-4,126,in,Duplicate resolved",
+  "CSV-1,9,m,Not chosen",
+].join("\n");
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark. Values are supplied, not measured." });
+    let schedule = SHOWCASE_SCHEDULE;
+    if (!ctx.model.find(SHOWCASE_SCHEDULE)) {
+      // A new model: four proof markers with a run length and a note, listed by mark.
+      const marker = parts.part("CSV fill equipment marker", { type: "CSV equipment marker", category: "generic" });
+      marker.box({ length: units.mm(600), width: units.mm(600), height: units.mm(200) });
+      marker.instanceParam("run_length", { label: "Run length", kind: "length", min: 0 });
+      marker.instanceParam("supplier_note", { label: "Supplier note", kind: "text" });
+      const typeId = "example.csv-fill.marker";
+      ctx.edit({ type: "save_part_types", label: "CSV equipment marker", types: [{ typeId, definition: marker.build() }] });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      ["csv-1", "csv-2", "csv-3", "csv-4"].forEach((partId, i) => ctx.edit({
+        // Kernel commands take plain millimetres.
+        type: "place_part", partId, typeId, levelId: level, position: { x: 3_000 + i * 3_000, y: 3_000 }, mark: partId.toUpperCase(),
+      }));
+      schedule = documents.schedule(ctx, {
+        id: "sched-csv-fill-markers", name: "Equipment From The Supplier's CSV",
+        classes: ["gen.generic_model"], columns: ["mark", "run_length", "supplier_note"],
+        filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
+      });
+    }
+    const result = documents.editScheduleCells(ctx, schedule, {
+      csv,
+      match: { csv: "Mark", column: "mark" },
+      columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+      apply: [2, 3],
+    });
+    ctx.report("Lines", result.csv?.lines.map((l) => `${l.line} ${l.key}: ${l.status}`));
+    ctx.report("Counts", result.csv?.counts);
+    ctx.label(`${result.edited} CSV lines filled from the supplier's list`);
+  },
+});
+```
+
 ## Live drawing index by discipline
 
 A cover sheet with a live list of the model's sheets, in the order the set prints (`set_order`), under a heading for each discipline. The titles and numbers line up on the left (`align` on a column, or the `align_column` step on a schedule that exists); a column without it prints centered. The setting works on every schedule.
@@ -13516,6 +13665,44 @@ export default defineScript({
       const { witness } = await checks.heldTrack(slot);
       const { check } = await checks.heldTrack(slot, { witness });
       ctx.report("Slot half-length " + slotHalfLengthMm + " mm", check.ok ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+## Check a scissor lift through its full angle range
+
+Replays the three declarations printed on G-446. A 200 mm minimum ram length works. A 400 mm minimum fails between the endpoints. A beam moved over the platform blocks the deck. These synthetic sections do not measure the playable lift or certify capacity.
+
+Run it: `npm run example -- check-scissor-lift`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-scissor-lift.ts`](../../packages/bim-script/examples/check-scissor-lift.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** A synthetic section on G-446. These checks do not measure the playable lift. */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check the platform and ram of a declared scissor lift." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const rad = (degrees: number) => units.in_(units.of("angle", degrees, "deg"), "rad");
+    // With a 400 mm minimum the ram fits at both endpoints but is too short near 45 degrees.
+    for (const [label, minLength, beamX] of [
+      ["200 mm minimum", 0.2, 0.8],
+      ["400 mm minimum", 0.4, 0.8],
+      ["Beam over deck", 0.2, 0.2],
+    ] as const) {
+      const input = {
+        stages: 1, armLengthM: 1, baseHeightM: 0, deckOffsetM: 0, atM: 0, angleRad: [rad(20), rad(70)],
+        ram: { baseM: [0.5, 0.5], alongM: 1, offM: 0, lengthM: [minLength, 1] },
+        deck: [{ id: "deck", centerM: [0, 0], halfM: [0.5, 0.05] }],
+        obstacles: [{ id: "beam", centerM: [beamX, 0.8], halfM: [0.1, 0.05] }],
+      } as const;
+      const { witness } = await checks.scissorLift(input);
+      const { check } = await checks.scissorLift(input, { witness });
+      ctx.report(label, check.status === "ok" ? check.verdict : check.reason);
     }
   },
 });
@@ -19491,7 +19678,7 @@ export default defineScript({
 
 ## Use a four-column title block grid
 
-Places a two-column note using nonprinting alignment guides.
+Aligns a two-column note to the margins of 7-inch clear columns on ARCH D.
 
 Run it: `npm run example -- sheet-guides`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-guides.ts`](../../packages/bim-script/examples/sheet-guides.ts).
 
@@ -19507,15 +19694,19 @@ export default defineScript({
     const titleBlockRow = documents.titleBlockDefinition({
       // Permanent printed rules are independent of the nonprinting guide grid.
       borderStyles: { left: "dashed", top: "hidden", right: "hidden", bottom: "hidden", strip: "dashed" },
-      alignmentGuides: { columns: 4, rows: 3, centerlines: true },
+      alignmentGuides: { columns: 4, rows: 3, centerlines: true, headerOffsetMm: 12 },
       slots: [{ kind: "revisions" }, { kind: "sheet_id", heightMm: 30, titleCapMm: 3, numberCapMm: 9 }],
     });
     const sheet = documents.sheet(ctx, { number: "G-GRID", name: "Layout", titleBlockRow, showAlignmentGuides: true });
     const grid = documents.alignmentGuides(ctx, sheet);
     if (!grid) throw new Error("Show alignment guides on the sheet.");
-    const x = grid.columns[1]!;
-    drafting.note(ctx, { view: sheet, at: { x: mm(x), y: mm(grid.rows[1]!) }, width: mm(grid.columns[3]! - x), text: "TWO COLUMN NOTE" });
+    const first = grid.clearColumns[1];
+    const last = grid.clearColumns[2];
+    if (!first || !last) throw new Error("Use a four-column ARCH D sheet with room for margins.");
+    const x = first.left;
+    drafting.note(ctx, { view: sheet, at: { x: mm(x), y: mm(grid.rows[1]!) }, width: mm(last.right - x), text: "TWO COLUMN NOTE" });
     ctx.report("Column boundaries", grid.columns);
+    ctx.report("Clear columns (mm)", grid.clearColumns);
     ctx.note({ publicNote: "Demonstrate the sheet layout on a synthetic example." });
     ctx.label("Place a note across two columns");
   },
@@ -21090,6 +21281,69 @@ export default defineScript({
     ctx.report("Not selected", bom.notSelected);
 
     const view = documents.billOfMaterialsSchedule(ctx, { name: "Bill of materials", longLeadOver: { weeks: 12 } });
+    ctx.report("Schedule", view);
+  },
+});
+```
+
+## Long-lead timeline against the 4D stages
+
+Places three switchboards and a generic fan, adds an early power stage and a later fit-out stage with planned starts, puts one switchboard in each, stores the switchboard's lead time with its source, then reads when it must be ordered against the stage that first needs it (checked against a status date) and creates a live long-lead timeline schedule.
+
+Run it: `npm run example -- long-lead-timeline`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/long-lead-timeline.ts`](../../packages/bim-script/examples/long-lead-timeline.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A long-lead timeline against the 4D construction stages. Three switchboards
+ * and a generic fan are placed. An early power stage starts on 4 January 2027
+ * and a fit-out stage on 1 March 2027; one switchboard goes in the early
+ * stage, two in fit-out, and the fan in none. A person enters the
+ * switchboard's lead time with where the figure came from (a synthetic
+ * quote). The read sets the switchboard against the stage that first needs
+ * it, the early stage, and says it must be ordered 30 weeks before that
+ * start. Checked against a status date the script gives, it reports the days
+ * left. The fan has no lead time, so it is not long-lead and is not listed;
+ * nothing is guessed and the clock is never read. A live schedule prints the
+ * same dates.
+ */
+import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "submittal", "construction_stage"] },
+  parameters: {},
+  notes: { publicNote: "Worked example: a long-lead type set against the 4D stage that first needs it, with its order-by date." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+
+    const board = parts.part("Switchboard", { category: "electrical_equipment", type: "800 A, synthetic" });
+    board.box({ length: units.mm(1500), width: units.mm(600), height: units.mm(2200) });
+    board.param("manufacturer", { label: "Manufacturer", value: "Example Electric" });
+    board.param("model_number", { label: "Model / series", value: "SB-800" });
+    const fan = parts.part("Exhaust fan", { category: "mechanical_equipment", type: "Generic, 500 cfm" });
+    fan.box({ length: units.mm(600), width: units.mm(600), height: units.mm(400) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.switchboard", definition: board.build() }, { typeId: "example.exhaust-fan", definition: fan.build() }] });
+
+    const sb1 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(0), y: units.mm(0) }, mark: "SB-1" });
+    const sb2 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(3000), y: units.mm(0) }, mark: "SB-2" });
+    const sb3 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(6000), y: units.mm(0) }, mark: "SB-3" });
+    equipment.place(ctx, { level, type: "example.exhaust-fan", at: { x: units.mm(0), y: units.mm(4000) }, mark: "EF-1" });
+
+    schedule.addStage(ctx, { name: "Example early power", plannedStart: "2027-01-04", plannedFinish: "2027-02-26", elementIds: [sb1.id] });
+    schedule.addStage(ctx, { name: "Example fit-out", plannedStart: "2027-03-01", plannedFinish: "2027-06-30", elementIds: [sb2.id, sb3.id] });
+
+    // Entered by a person, with its source. No source: refused.
+    parts.setLeadTime(ctx, "example.switchboard", { weeks: 30, source: "Synthetic quote Q-200 (example)", basis: "selected" });
+
+    // The status date comes from the script, never the clock.
+    const timeline = schedule.longLeadTimeline(ctx, { longLeadOver: { weeks: 12 }, on: "2026-05-01" });
+    ctx.report(
+      "Long-lead timeline",
+      timeline.rows.map((r) => ({ type: r.label, leadTimeWeeks: r.leadTime.weeks, stage: r.stage?.name ?? null, needBy: r.needBy, orderBy: r.orderBy, daysToOrder: r.daysToOrder, late: r.late, undated: r.undated })),
+    );
+
+    const view = documents.longLeadTimelineSchedule(ctx, { name: "Long-lead timeline", longLeadOver: { weeks: 12 } });
     ctx.report("Schedule", view);
   },
 });
@@ -30832,6 +31086,100 @@ export default defineScript({
 });
 ```
 
+## Parcel B-1 from a survey file (C-133)
+
+Reads a made-up surveyor's WKT file for Parcel B-1 in the saved EPSG:2283 grid, places it through the site frame with its 0.99995 grid scale, and finds its north-east corner 6 mm from the drawn parcel, inside the 10 mm tolerance. Reads only.
+
+Run it: `npm run example -- showcase-cadastral-parcel --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/showcase-cadastral-parcel.ts`](../../packages/bim-script/examples/showcase-cadastral-parcel.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Parcel B-1 from a made-up surveyor's WKT file, read on the Showcase (sheet C-133).
+ *
+ * The file gives the parcel in the site's saved grid: EPSG:2283, US survey
+ * feet, grid scale 0.99995. The read places it through the site frame and
+ * compares it with the parcel C-100 draws. Its north-east corner is 0.02 ft
+ * east of the drawn one: a real gap, inside the 10 mm tolerance. Reads only.
+ * Run: npm run example -- showcase-cadastral-parcel --showcase
+ */
+import { civil, defineScript, units } from "@permitzip/bim-script";
+
+const TEXT = "POLYGON ((-43.997712 -35.998128, 255.986688 -35.998128, 256.006688 103.994592, -43.997712 103.994592, -43.997712 -35.998128))";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    // Without the Showcase's drawn parcel there is nothing to compare: say so and stop.
+    if (!ctx.model.ofKind("zone").some((z) => z.id === "civil-parcel-1")) {
+      ctx.report("C-133 parcel review", "No Parcel B-1 here. Run this on the Showcase.");
+      return;
+    }
+    const review = await civil.reviewCadastralParcel(ctx, {
+      text: TEXT, fileName: "parcel-b1-survey.wkt", crsCode: "EPSG:2283",
+      compareZoneId: "civil-parcel-1", tolerance: units.mm(10),
+    });
+    ctx.report("C-133 parcel review", {
+      vertices: review.vertices, areaM2: review.areaM2, perimeterM: review.perimeterM,
+      gridScaleFactor: review.gridScaleFactor, comparison: review.comparison, proposedZone: review.proposedZone,
+    });
+    ctx.label(`Parcel B-1 survey file: ${review.comparison?.maxGapMm} mm from the drawn parcel`);
+  },
+});
+```
+
+## Bring a parcel boundary from a survey file
+
+Sets a made-up base point and NAD83 State Plane CRS in US survey feet, reads a 100 ft by 60 ft parcel from WKT after checking its recorded SHA-512, and proposes it as one civil.parcel zone, saved only when the run is applied.
+
+Run it: `npm run example -- cadastral-parcel`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cadastral-parcel.ts`](../../packages/bim-script/examples/cadastral-parcel.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Bring a parcel boundary from a survey file into the model.
+ *
+ * The script sets a made-up project base point and a projected CRS (NAD83
+ * State Plane, US survey feet), then reads a 100 ft by 60 ft parcel given as
+ * WKT in that CRS. The file must be in the site's CRS: nothing is
+ * reprojected or fetched. An optional SHA-512 recorded when the file came in
+ * is checked first. The review reports the corners, area and perimeter, and
+ * proposes keeping the parcel as one civil.parcel zone: a normal edit, saved
+ * only when the person applies the run.
+ * npm run example -- cadastral-parcel
+ */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+/** US survey feet in millimetres. */
+const FTUS = 1_200_000 / 3937;
+const PARCEL = "POLYGON ((1500010 2000020, 1500110 2000020, 1500110 2000080, 1500010 2000080, 1500010 2000020))";
+/** Recorded when the file was received. A changed file is refused. */
+const PARCEL_DIGEST = "sha512:ff7c01540dbc4c68afd0d5dde967fe29f00e9b91d5ab32246cc073fe26306eebf8f252958ba8672b62d0c9f48c03f1f1f2054aea66c86419fc80e6a5e42cf2ab";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // The parcel's grid positions are near this made-up base point.
+    ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 1_500_000 * FTUS, northSouth: 2_000_000 * FTUS, elevation: 0 } });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = await civil.reviewCadastralParcel(ctx, {
+      text: PARCEL, fileName: "SYN-0001.wkt", crsCode: "EPSG:2283", digest: PARCEL_DIGEST,
+      keepOnLevel: level, zoneId: "parcel-syn-0001", zoneName: "Parcel SYN-0001 (survey file)",
+    });
+    ctx.report("Cadastral parcel", {
+      vertices: review.vertices, areaM2: review.areaM2, perimeterM: review.perimeterM,
+      planCornersMm: review.model, proposedZone: review.proposedZone?.zoneId ?? null, note: review.note,
+    });
+    ctx.label(`Parcel SYN-0001: ${review.areaM2} m², proposed as a parcel zone`);
+  },
+});
+```
+
 ## Site yield study on Parcel B-1 (C-118)
 
 Works the most floor area, units and stalls Parcel B-1's zoning envelope allows from stated controls, names the binding control, and shows a missing input stopping the study. Reads only.
@@ -37918,7 +38266,7 @@ export default defineScript({
 
 ## Find low spots in a yard and measure trapped water
 
-Compares identical bowls without an inlet, with a known bottom inlet rim, and with an unknown rim on Showcase C-110. Reports proven pockets with their spill point, depth, area and volume; unknowns with reasons. Changes nothing by default; show_overlay previews turning on the selected live plan graphics.
+Compares four bowls on Showcase C-110. The first three show how inlet evidence changes ponding. The fourth lists the first basin ID and every covering basin ID beside a single pocket volume. Reports unknowns with reasons. The script changes nothing by default. Set show_overlay to preview the live plans.
 
 Run it: `npm run example -- civil-ponding --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/civil-ponding.ts`](../../packages/bim-script/examples/civil-ponding.ts).
 
@@ -37934,11 +38282,14 @@ export default defineScript({
     const report = civil.gradingDiagnostics(ctx) as {
       ponding: { surfaceId: string; result: {
         status: string; reason?: string; thresholdMm: number;
-        pockets: { classification: string; depthMm: number; areaMm2: number; volumeMm3: number; spillPoint: unknown; unknownReasons?: readonly string[] }[];
+        pockets: { classification: string; depthMm: number; areaMm2: number; volumeMm3: number; spillPoint: unknown; unknownReasons?: readonly string[]; basinId?: string; coveringBasinIds?: readonly string[] }[];
       } }[];
     };
     // The full footprints and outlet paths can exceed the report size limit.
-    for (const id of ["gs-c110-yard", "gs-c110-open", "gs-c110-unknown"]) {
+    for (const [id, title] of [
+      ["gs-c110-yard", "No inlet on C-110"], ["gs-c110-open", "Known inlet rim on C-110"],
+      ["gs-c110-unknown", "Unknown inlet rim on C-110"], ["gs-c110-shared", "Two covering basins on C-110"],
+    ] as const) {
       const result = report.ponding.find(item => item.surfaceId === id)?.result;
       if (!result) {
         ctx.report("Missing yard", { surfaceId: id, status: "not-proven", reason: "Open the Showcase model with sheet C-110." });
@@ -37947,9 +38298,13 @@ export default defineScript({
       const { status, reason, thresholdMm } = result;
       const viewId = "view-" + id;
       if (show_overlay && ctx.model.find(viewId)) civil.setSitePlanGraphics(ctx, viewId, { mode: "grading", pondingSurfaceId: id });
-      const pockets = result.pockets.map(({ classification, depthMm, areaMm2, volumeMm3, spillPoint, unknownReasons }) =>
-        classification === "not-proven" ? { classification, unknownReasons } : { classification, depthMm, areaMm2, volumeMm3, spillPoint });
-      ctx.report(id === "gs-c110-yard" ? "No inlet on C-110" : id === "gs-c110-open" ? "Known inlet rim on C-110" : "Unknown inlet rim on C-110", {
+      const pockets = result.pockets.map(({ classification, depthMm, areaMm2, volumeMm3, spillPoint, unknownReasons, basinId, coveringBasinIds }) =>
+        classification === "not-proven" ? { classification, unknownReasons } : {
+          classification, depthMm, areaMm2, volumeMm3, spillPoint,
+          // The first match is kept for older readers. This is still one pocket, even when several basins cover it.
+          ...(basinId ? { basinId } : {}), ...(coveringBasinIds ? { coveringBasinIds } : {}),
+        });
+      ctx.report(title, {
         surfaceId: id, status, thresholdMm, ...(reason ? { reason } : {}), pockets,
       });
     }
@@ -51940,6 +52295,64 @@ export default defineScript({
     ctx.report("Exact drawing and cell evidence", ctx.decisions.storybook({ key: common.key, includeEvidence: true, limit: 6 }).entries);
     ctx.report("OCR awaiting review", ctx.decisions.storybook({ key: common.key, pendingEvidenceOnly: true, limit: 6 }).entries);
     ctx.label("Pin synthetic drawing evidence and queue the unchecked OCR reading");
+  },
+});
+```
+
+## Every page and cell a decision cites
+
+Records a synthetic clearance decision once, citing a drawing page region and two schedule cells that disagree, then lists every citation in record order beside the value it supports, with its digest and place. Opens no file.
+
+Run it: `npm run example -- record-evidence`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/record-evidence.ts`](../../packages/bim-script/examples/record-evidence.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * List every page and cell one decision cites, beside the value each supports.
+ *
+ * Records a synthetic clearance decision once (like the one Showcase sheet G-019 lists) with three cited inputs: a
+ * region on page 2 of a drawing, and two schedule cells that disagree (900 mm in B2, 925 mm in B3). Then
+ * `documents.recordEvidence` lists the citations in record order. Each keeps its own row: nothing is merged and
+ * nothing picks which source is right. It opens no file. Run it again and it records nothing, only lists.
+ *
+ * Both originals are in packages/bim-script/examples/fixtures. The new schedule is pinned by SHA-384.
+ *
+ * Run it: `npm run example -- record-evidence`.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+const ID = "det-record-evidence-example";
+const drawing = { assetRef: "g19-synthetic-drawing.pdf", digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35" } as const;
+const schedule = {
+  assetRef: "g19-synthetic-clearance-schedule.csv",
+  digest: "sha384:b5f91f51b4a9d1876c6d4c4bd533a36d0867304719b26ea4eba3a532ffd22020c202a2bbb38f45506b0847a9b98dae2f",
+} as const;
+const cell = (range: string) => ({ ...schedule, reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range } } as const);
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { kinds: ["determination"] },
+  notes: { publicNote: "Record a synthetic clearance decision that cites a drawing page and two schedule cells, then list its sources." },
+  run(ctx) {
+    if (!ctx.model.find(ID)) {
+      ctx.edit({
+        type: "record_determination", determinationId: ID, subject: { kind: "model" },
+        key: "demo.record_evidence_clearance", title: "Synthetic clearance, with its sources", value: 950, unit: "mm",
+        inputs: [
+          { key: "drawing.clearance", value: 950, unit: "mm", evidence: { ...drawing, reading: "direct", locator: { kind: "pdf_page", page: 2, region: { left: 0.1, top: 0.2, right: 0.7, bottom: 0.32 } } } },
+          { key: "schedule.clearance", value: 900, unit: "mm", evidence: cell("B2") },
+          { key: "schedule.clearance", value: 925, unit: "mm", evidence: cell("B3") },
+        ],
+        evidence: [{ ...drawing, reading: "direct", locator: { kind: "pdf_page", page: 2 } }],
+        reasoning: "Synthetic example: took the dimension read on the drawing and kept both schedule cells, which disagree, as separate inputs.",
+        decidedBy: "Example script", confidence: "medium",
+      });
+    }
+    const cited = documents.recordEvidence(ctx, ID);
+    ctx.report("Every source the decision cites", cited.rows.map((r) => ({ n: r.n, supports: r.supports, where: r.where, assetRef: r.assetRef, digest: r.digest })));
+    ctx.report("Files opened", cited.sourceBytes);
+    ctx.label("List every page and cell a synthetic clearance decision cites");
   },
 });
 ```

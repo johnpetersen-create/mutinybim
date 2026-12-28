@@ -21,7 +21,7 @@ import { STAGE_MEMBERSHIP_SHEET_ID, stageMembershipIdsFromOptions, stageMembersh
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptStageAtRow } from "./slice";
-import { billOfMaterialsRead } from "./kit-bill-of-materials";
+import { billOfMaterialsRead, longLeadTimelineRead } from "./kit-bill-of-materials";
 import { assetRegisterRead } from "./kit-asset-register";
 import { installStatusKit } from "./kit-install-status";
 import { onWorking, sliceOf, workingSlice } from "./working";
@@ -266,6 +266,14 @@ export const schedule = {
    * `parts.setLeadTime`. `longLeadOver: { weeks }` flags a type whose stored lead time, with its source, is over it.
    */
   billOfMaterials: billOfMaterialsRead,
+
+  /**
+   * Long-lead timeline: each long-lead type (stored lead time over `longLeadOver: { weeks }`) against the 4D
+   * stage that first needs it. `needBy` is that stage's planned start; `orderBy` is `needBy` less the lead
+   * time. A type in no stage, or only in stages with no planned start, gets no dates (`undated` says why).
+   * With `on` (YYYY-MM-DD) each dated row also has `daysToOrder` and `late`; the clock is never read.
+   */
+  longLeadTimeline: longLeadTimelineRead,
 
   /**
    * Asset register for handover: one row per placed part the filter takes (`categories`, `families`,

@@ -1183,7 +1183,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (unit?.type !== "IFCDERIVEDUNIT") return true;
     const dims = dimensionsOf(file, unit);
     const want = isUnitCode(code) ? UNITS[code].dimension : null;
-    return dims !== null && want !== null && IFC_DIMENSION_ORDER.every((d, i) => (want[d] ?? 0) === dims[i]) && Object.entries(want).every(([d, power]) => power === 0 || IFC_DIMENSION_ORDER.includes(d as never));
+    return dims !== null && want !== null && IFC_DIMENSION_ORDER.every((d, i) => (want[d] ?? 0) === dims[i]) && Object.entries(want).every(([d, power]) => power === 0 || IFC_DIMENSION_ORDER.some((known) => known === d));
   };
   /**
    * The temperature unit a value is in: the one it names, else the project's, else kelvin (IFC's own). Its units differ

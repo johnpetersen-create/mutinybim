@@ -128,6 +128,7 @@ import {
   sliceBranchContext,
   withBranchRouting,
 } from "../branches";
+import type { Extra } from "../caller";
 import { libraryPartTypesFor } from "./library-parts";
 import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
 import { confirmedExportModel, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
@@ -1144,7 +1145,7 @@ function linkedSliceCoverage(available: readonly LinkedSurfaceSource[] | undefin
 
 /** A missing review store leaves waiting status unknown. The branch list and access checks stay authoritative. */
 async function waitingProposals(helpers: ScriptToolHelpers, extra: unknown, projectId: string, session: AgentSession, branches: readonly BranchRef[]) {
-  const actions = await helpers.branches?.(extra as never, projectId);
+  const actions = await helpers.branches?.(extra as Extra, projectId);
   try {
     return await actions?.proposals?.({ session, branches });
   } catch {
@@ -2122,7 +2123,7 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
   const current = session.branch();
   if (!current || !session.branchesAvailable()) return [];
   try {
-    const [log, list] = await Promise.all([session.request({ type: "history_log", limit: 200, includeBranches: true }), listSessionBranches(session as never)]);
+    const [log, list] = await Promise.all([session.request({ type: "history_log", limit: 200, includeBranches: true }), listSessionBranches(session)]);
     if (log.type !== "history_log_result") return [];
     const ids = new Set((log.branchCommits[current.branchId] ?? []).map((c) => c.mergedFromBranchId).filter((id): id is string => id !== undefined && id !== current.branchId));
     return [...ids].map((id) => list.find((b) => b.branchId === id)?.name ?? id);
@@ -2133,7 +2134,7 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
 
 /** The host's plan for a proposal from the target's branch (nothing saved), or null for a host that plans none. */
 async function planBranchProposal(helpers: ScriptToolHelpers, extra: unknown, projectId: string, target: ModelArgs, pinSessionRevision = true): Promise<BranchProposalPlanResult | null> {
-  const actions = await helpers.branches?.(extra as never, projectId);
+  const actions = await helpers.branches?.(extra as Extra, projectId);
   const plan = actions?.planProposal?.bind(actions);
   if (!plan) return null;
   const planned = await duringBranchChecks(() => helpers.withModel(extra, target, (session) => plan({ session })));
@@ -4624,7 +4625,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               return json({ status: "refused", message: "Could not confirm publication. Read the review again before retrying." });
             }
           }
-          const branchActions = await helpers.branches(extra as never, normArgs.project_id);
+          const branchActions = await helpers.branches(extra as Extra, normArgs.project_id);
           const branchResult = await helpers.withModel(
             extra,
             { project_id: normArgs.project_id, model_id: normArgs.model_id, ...(normArgs.branch !== undefined ? { branch: normArgs.branch } : {}) },
