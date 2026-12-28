@@ -151,6 +151,9 @@ type CategoryChoice = 'follow' | 'halftone' | 'ink' | 'hidden'
 const CATEGORY_CHOICES: readonly CategoryChoice[] = ['follow', 'halftone', 'ink', 'hidden']
 const CATEGORY_CHOICE_LABEL: Record<CategoryChoice, string> = { follow: 'Like the model', halftone: 'Halftone', ink: 'Full colour', hidden: 'Hidden' }
 
+/** "Like the model" on a class set on its own puts it back to its category. */
+const EXCEPTION_CHOICE_LABEL: Record<CategoryChoice, string> = { ...CATEGORY_CHOICE_LABEL, follow: 'Like its category' }
+
 function categoryChoice(c: ReferenceCategoryDisplay | undefined): CategoryChoice {
   if (!c) return 'follow'
   if (c.visible === false) return 'hidden'
@@ -270,9 +273,11 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                       const id = `linked-cat-${r.id}-${c.category}`
                       // A class set on its own is an exception to its category, and reads as what really draws.
                       const covering = linkedCategoryOf(c.category)
-                      const inherited = covering === c.category ? undefined : stored?.categories?.[covering]?.visible
+                      const isException = covering !== c.category
+                      const inherited = isException ? stored?.categories?.[covering]?.visible : undefined
+                      const choiceLabel = isException ? EXCEPTION_CHOICE_LABEL : CATEGORY_CHOICE_LABEL
                       const category = storedCategoryDisplay(stored?.categories, c.category)
-                      // Shown inside a hidden category with no colour of its own: name the model's, so "Like the model" can still clear it.
+                      // Shown inside a hidden category with no colour of its own: name the model's, so "Like its category" can still clear it.
                       const choice = categoryChoice(inherited === false && category?.visible && category.halftone === undefined ? { halftone: resolved.halftone } : category)
                       const keepShown = (next: CategoryChoice): ReferenceCategoryDisplay | null => {
                         const style = categoryOverride(next)
@@ -280,6 +285,8 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                       }
                       const overhead = display.surface === '3d' && isOverheadReferenceCategory(c.category)
                       const showOverhead = overhead && category?.visible === true
+                      const lockedReason = inherited === undefined ? null : inherited ? `Follows ${linkedCategoryLabel(covering)}` : `On because ${linkedCategoryLabel(covering)} is Hidden`
+                      const reasonId = `${id}-overhead-reason`
                       return (
                         <Field key={c.category} orientation="horizontal" className="justify-between gap-2">
                           <FieldContent>
@@ -287,18 +294,19 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                               {c.label}
                             </FieldLabel>
                             {overhead && choice !== 'hidden' && (
-                              <FieldLabel className="text-xs font-normal">
-                                <Checkbox
-                                  checked={showOverhead}
-                                  disabled={!canEdit || inherited !== undefined}
-                                  aria-label={`Print overhead ${linkedCategoryNoun(c.category)} of ${r.label}`}
-                                  onCheckedChange={(checked) => {
-                                    const style = categoryOverride(choice)
-                                    display.setCategory(r.id, r.label, c.category, checked === true ? { ...style, visible: true } : style)
-                                  }}
-                                />
-                                Print overhead
-                              </FieldLabel>
+                              <>
+                                <FieldLabel className="text-xs font-normal">
+                                  <Checkbox
+                                    checked={showOverhead}
+                                    disabled={!canEdit || lockedReason !== null}
+                                    aria-describedby={lockedReason ? reasonId : undefined}
+                                    aria-label={`Print overhead ${linkedCategoryNoun(c.category)} of ${r.label}`}
+                                    onCheckedChange={(checked) => { display.setCategoryOverhead(r.id, r.label, c.category, checked === true) }}
+                                  />
+                                  Print overhead
+                                </FieldLabel>
+                                {lockedReason && <FieldDescription id={reasonId} className="text-xs">{lockedReason}</FieldDescription>}
+                              </>
                             )}
                           </FieldContent>
                           <Select
@@ -307,7 +315,8 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                             onValueChange={(value) => {
                               if (!isCategoryChoice(value) || value === choice) return
                               const style = keepShown(value)
-                              display.setCategory(r.id, r.label, c.category, showOverhead && inherited === undefined && value !== 'hidden' ? { ...style, visible: true } : style)
+                              const keepOverhead = showOverhead && inherited === undefined && value !== 'hidden' && !(isException && value === 'follow')
+                              display.setCategory(r.id, r.label, c.category, keepOverhead ? { ...style, visible: true } : style)
                             }}
                           >
                             <SelectTrigger id={id} size="sm" className="h-7 w-32 text-xs" aria-label={`${c.label} of ${r.label}`}>
@@ -317,7 +326,7 @@ export function LinkedModelDisplayFields({ display, references, canEdit, disable
                               <SelectGroup>
                                 {CATEGORY_CHOICES.map((k) => (
                                   <SelectItem key={k} value={k} className="text-xs">
-                                    {CATEGORY_CHOICE_LABEL[k]}
+                                    {choiceLabel[k]}
                                   </SelectItem>
                                 ))}
                               </SelectGroup>

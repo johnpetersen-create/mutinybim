@@ -13,6 +13,7 @@ import {
   resolveViewProps,
   withCategoriesShown,
   withCategoryDisplay,
+  withCategoryOverhead,
   withHiddenLinkedElements,
   withReferenceDisplay,
   workingViewOf,
@@ -59,6 +60,8 @@ export interface LinkedDisplay {
   readonly setTransparency: (referenceId: string, label: string, pct: number) => void
   readonly setVisible: (referenceId: string, label: string, visible: boolean) => void
   readonly setCategory: (referenceId: string, label: string, category: string, next: ReferenceCategoryDisplay | null) => DisplaySaveResult
+  /** 3D: print the category's overhead work, or don't. Its colour and the exceptions to it stay. */
+  readonly setCategoryOverhead: (referenceId: string, label: string, category: string, overhead: boolean) => DisplaySaveResult
   /** Show every hidden category again; a halftone or colour choice on one stays. */
   readonly showHiddenCategories: (referenceId: string, label: string) => DisplaySaveResult
   /** Drawings: the pen for the model's cut or beyond lines; null goes back to the drawing default. */
@@ -315,6 +318,7 @@ export function makeLinkedDisplay({ targetLabel, surface, stored, discipline, sa
     setTransparency: (id, label, pct) => save(id, { ...base(id), transparencyPct: Math.round(pct) }, `make ${label} ${Math.round(pct)}% see-through`),
     setVisible: (id, label, visible) => save(id, { ...base(id), visible }, `${visible ? 'show' : 'hide'} ${label}`),
     setCategory: (id, label, category, next) => save(id, withCategoryDisplay(base(id), category, next), `change how ${label} draws its ${linkedCategoryNoun(category)}`),
+    setCategoryOverhead: (id, label, category, overhead) => save(id, withCategoryOverhead(base(id), category, overhead), `${overhead ? 'print' : 'stop printing'} overhead ${linkedCategoryNoun(category)} of ${label}`),
     showHiddenCategories: (id, label) => save(id, withCategoriesShown(base(id)), `show every hidden category of ${label} in ${targetLabel}`),
     setPen: (id, label, kind, pen) => {
       const key = kind === 'cut' ? 'cutPen' : 'beyondPen'

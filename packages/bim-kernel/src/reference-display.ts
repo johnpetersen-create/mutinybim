@@ -295,6 +295,18 @@ export function withCategoryDisplay(display: ReferenceDisplay, category: string,
   return withCategories(display, categories);
 }
 
+/**
+ * One stored category asked to print overhead in 3D, or no longer. Unlike
+ * `withCategoryDisplay` this changes nothing else: its colour and every
+ * exception to it stay.
+ */
+export function withCategoryOverhead(display: ReferenceDisplay, category: string, overhead: boolean): ReferenceDisplay {
+  const { [category]: own, ...others } = display.categories ?? {};
+  const { visible: _old, ...style } = own ?? {};
+  const next: ReferenceCategoryDisplay = overhead ? { ...style, visible: true } : style;
+  return withCategories(display, Object.keys(next).length > 0 ? { ...others, [category]: next } : others);
+}
+
 function withCategories(display: ReferenceDisplay, categories: Record<string, ReferenceCategoryDisplay>): ReferenceDisplay {
   const { categories: _old, ...rest } = display;
   return Object.keys(categories).length > 0 ? { ...rest, categories } : rest;
