@@ -50,6 +50,7 @@ import { executeLoadPointCommand, isLoadPointCommand, loadPointCommandSchemas } 
 import { executeSpatialCommand, isSpatialCommand, spatialCommandSchemas } from "./commands/spatial";
 import { executeSpaceCommand, isSpaceCommand, spaceCommandSchemas } from "./spaces/commands";
 import { blockCommandSchemas, executeBlockCommand, isBlockCommand } from "./blocks/commands";
+import { copyPlainData } from "./plain-data";
 import { executeSheetMarkupCommand, isSheetMarkupCommand, sheetMarkupCommandSchemas } from "./annotation/markup-commands";
 import { executeQuestionCommand, isQuestionCommand, questionCommandSchemas } from "./questions/commands";
 import { executeSubmittalCommand, isSubmittalCommand, submittalCommandSchemas } from "./submittals/commands";
@@ -372,7 +373,14 @@ function routed<K extends z.ZodType>(kernel: K, kernelTypes: ReadonlySet<string>
       ctx.issues.push({ code: "custom", message: packNotLoadedMessage(owner), input: raw, path: ["type"] });
       return z.NEVER;
     }
-    const r = kernel.safeParse(raw);
+    // Validate before the union strips hidden fields. A lost filter on a clear
+    // deletes the entire sheet's markup. This route also parses raw batch steps.
+    const input = type === "clear_sheet_markups" ? copyPlainData(raw, () => z.NEVER) : raw;
+    if (input === z.NEVER) {
+      ctx.issues.push({ code: "custom", message: "Clear sheet markups requires plain data with no hidden fields.", input: raw });
+      return z.NEVER;
+    }
+    const r = kernel.safeParse(input);
     if (r.success) return r.data;
     for (const issue of r.error.issues) ctx.issues.push(rawIssue(issue));
     return z.NEVER;

@@ -23,7 +23,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`markups.resolve`](#markupsresolve): Marks one or more sheet review markups as resolved (hidden from active review views).
 - [`markups.setNote`](#markupssetnote): Writes the note on one or more sheet review markups (null removes it).
 - [`markups.reopen`](#markupsreopen): Reopens addressed or resolved sheet review markups back to open redline status.
-- [`markups.clear`](#markupsclear): Deletes sheet review markups on a sheet (optionally only those matching status).
+- [`markups.clear`](#markupsclear): Deletes review marks from one sheet.
 
 ## markups.orphaned
 
@@ -507,13 +507,15 @@ export default defineScript({
 
 ## markups.clear
 
-Deletes sheet review markups on a sheet (optionally only those matching status).
+Deletes review marks from one sheet. Use status to clear only open, addressed or resolved marks. Omitting the filter clears all three. Unknown options and invalid status values are refused.
 
 ```ts
 clear(ctx: ScriptContext, sheetRef: string, opts?: { status?: MarkupStatus }): void
 ```
 
 Topics: markups, clear markups, delete markups
+
+Search phrases: clear all markups, clear addressed markups, remove resolved markups, delete redlines
 
 <details><summary>Example script</summary>
 

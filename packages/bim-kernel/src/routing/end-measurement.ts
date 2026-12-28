@@ -32,6 +32,13 @@ export type RunEndMeasurement = Unavailable | {
   readonly distance: Quantity<"length">;
   readonly inPlan: Quantity<"length">;
   readonly elevationDifference: Quantity<"length">;
+  /**
+   * Angle between the directions from each chosen end into its own run, for two straight runs: 180 degrees across
+   * a gap between two runs on one line. Not a fitting angle. Null when either run is flexible or has no length;
+   * `noAngle` says which.
+   */
+  readonly angleIntoRuns: Quantity<"angle"> | null;
+  readonly noAngle?: "flexible_run" | "zero_length";
 };
 
 /** Straight point-to-point distance, not routed length, body clearance or a new dimension. */
@@ -43,10 +50,27 @@ export function measureRunEnds(elements: Elements, first: RunEndAnchor, second: 
   if (first.elementId === second.elementId && first.end === second.end) return { kind: "unavailable", reason: "same_anchor" };
   const distance = dist3(a.worldMm, b.worldMm);
   if (!Number.isFinite(distance)) return { kind: "unavailable", reason: "missing_position" };
+  const u = directionIntoRun(elements, first, a.worldMm);
+  const v = directionIntoRun(elements, second, b.worldMm);
+  const angle = typeof u === "string" || typeof v === "string" ? null : Math.acos(Math.min(1, Math.max(-1, u.x * v.x + u.y * v.y + u.z * v.z)));
+  const noAngle = typeof u === "string" ? u : typeof v === "string" ? v : undefined;
   return {
     kind: "measured",
     distance: qty("length", distance, "mm"),
     inPlan: qty("length", Math.hypot(a.worldMm.x - b.worldMm.x, a.worldMm.y - b.worldMm.y), "mm"),
     elevationDifference: qty("length", Math.abs(a.worldMm.z - b.worldMm.z), "mm"),
+    angleIntoRuns: angle === null ? null : qty("angle", (angle * 180) / Math.PI, "deg"),
+    ...(noAngle ? { noAngle } : {}),
   };
+}
+
+/** Unit direction from the chosen end toward the run's other end, both resolved the same way. */
+function directionIntoRun(elements: Elements, anchor: RunEndAnchor, from: RunPoint): RunPoint | "flexible_run" | "zero_length" {
+  const run = elements[anchor.elementId];
+  if (run?.kind === "run_segment" && run.flex) return "flexible_run";
+  const other = resolveRunEndAnchor(elements, { elementId: anchor.elementId, end: anchor.end === "start" ? "end" : "start" });
+  if (other.kind !== "point") return "zero_length";
+  const d = { x: other.worldMm.x - from.x, y: other.worldMm.y - from.y, z: other.worldMm.z - from.z };
+  const length = Math.hypot(d.x, d.y, d.z);
+  return length > 1e-9 && Number.isFinite(length) ? { x: d.x / length, y: d.y / length, z: d.z / length } : "zero_length";
 }

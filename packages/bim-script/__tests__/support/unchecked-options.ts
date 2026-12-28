@@ -56,7 +56,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   fireAlarm: `
     addCircuit`,
   markups: `
-    add arrow attachRevision callout clear cloud comment highlight list markAddressed renderAllMarkedSheets renderSheet resolve setRevisionStatus
+    add arrow attachRevision callout cloud comment highlight list markAddressed renderAllMarkedSheets renderSheet resolve setRevisionStatus
     sheetsWithMarkups`,
   mechanical: `
     airBalance connectDiffusers createSchematicView designDayLoads ductAcoustics energyCodeCheck envelopeSchedule fabricDuct fabricDuctOutlets

@@ -158,6 +158,16 @@ describe("associative dimensions", () => {
     expect(labels.find((p) => p.text === "H 2400")?.at.x).toBeCloseTo(modelToPaper(frame, { x: 2400, y: 1200 }).x);
   });
 
+  it("checks fixed angular arms on creation and edit, including after rounding to stored coordinates", () => {
+    const m = run(createDemoModel(), { type: "create_view", viewId: "det", name: "Detail", viewType: "detail" });
+    const add = { type: "add_drawing_item", itemId: "angle", ownerId: "det", shape: "dimension", dim: { kind: "angular", offsetMm: 12 } };
+    const vertex = { x: 0, y: 0 }, east = { x: 1000, y: 0 };
+    expect(refused(m, { ...add, points: [vertex, east, { x: 500, y: 0 }] })).toContain("point the same way");
+    const straight = run(m, { ...add, points: [vertex, east, { x: -500, y: 0 }] });
+    expect(refused(straight, { type: "update_drawing_item", itemId: "angle", points: [vertex, east, { x: 0, y: 0.00001 }] })).toContain("away from the vertex");
+    expect(straight.elements.angle).toMatchObject({ points: [vertex, east, { x: -500, y: 0 }] });
+  });
+
   it("chains: continuous measures each gap, baseline each from the first; angular and radial", () => {
     let m = createDemoModel();
     m = run(m, { type: "create_view", viewId: "det", name: "Detail", viewType: "detail" });
