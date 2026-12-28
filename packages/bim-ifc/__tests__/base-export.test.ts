@@ -105,9 +105,9 @@ describe("nothing changed", () => {
     expect(r.report).toMatchObject({ moved: [], missing: [], changedRecords: 0, addedRecords: 0, linked: 1 });
   });
 
-  it("moves a table by 1,000 mm in yards defined as three feet, independent of the file reader's unit lookup", () => {
+  it.each(["IFCLENGTHMEASURE", "IFCPOSITIVELENGTHMEASURE", "IFCNONNEGATIVELENGTHMEASURE"])("moves a table by 1,000 mm in yards defined as three feet with %s", (measure) => {
     const text = scene("ft").replace(/IFCUNITASSIGNMENT\(\(#(\d+)\)\);/,
-      "IFCUNITASSIGNMENT((#810002));\n#810001=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(3.),#$1);\n#810002=IFCCONVERSIONBASEDUNIT(#1,.LENGTHUNIT.,'YARD',#810001);");
+      `IFCUNITASSIGNMENT((#810002));\n#810001=IFCMEASUREWITHUNIT(${measure}(3.),#$1);\n#810002=IFCCONVERSIONBASEDUNIT(#1,.LENGTHUNIT.,'YARD',#810001);`);
     const tableX = (file: string) => {
       const step = readStep(file);
       const table = [...step.entities.values()].find(e => e.type === "IFCFURNISHINGELEMENT")!;
@@ -1113,6 +1113,10 @@ describe("a file another version of MutinyBIM imported", () => {
       const id = "0000000000000000000zzz";
       const opening = "IFCOPENINGELEMENT('" + id + "',$,'Opening',$,$,$,$,$,.OPENING.);";
       const marked = (body: string) => text.replace("DATA;", "DATA;\n" + body);
+      for (const type of ["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE"]) {
+        const original = marked("#810001=" + opening.replace("IFCOPENINGELEMENT", type));
+        expect(textFrom(keep(withHole(id), original))).toBe(original);
+      }
       expect(keepRefusal(withHole(id), marked("/* #810001=" + opening + " */"))).toContain(hole);
       expect(keepRefusal(withHole(id), marked("#810001=" + opening + "\n#810002=" + opening))).toContain(hole);
       expect(keepRefusal(withHole(id), marked("#810001=IFCGROUP('" + id + "',$,'Group',$,$);"))).toContain(hole);

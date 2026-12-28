@@ -68,6 +68,7 @@ const PLACEMENTS = new Set(["IFCLOCALPLACEMENT", "IFCGRIDPLACEMENT", "IFCLINEARP
 
 /** STEP's upper-case name as the schema spells it; IFC2X3 / IFC4 "standard case" subtypes read as their base entity. */
 export function schemaEntity(upper: string): string {
+  if (upper === "IFCOPENINGSTANDARDCASE") return "IfcOpeningElement";
   const base = upper.replace(/(STANDARDCASE|ELEMENTEDCASE)$/, "");
   const known = ifcEntityName(base);
   if (known) return known;
@@ -222,7 +223,7 @@ function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0, lengthOn
     const factor = measure ? value(measure.args[0]) : null;
     if (lengthOnly && (u.args[3]?.kind !== "ref" || measure?.type !== "IFCMEASUREWITHUNIT" ||
       measure.args[1]?.kind !== "ref" || measure.args[0]?.kind !== "typed" ||
-      !["IFCLENGTHMEASURE", "IFCPOSITIVELENGTHMEASURE"].includes(measure.args[0].type))) return null;
+      unitTypeOfMeasure(measure.args[0].type) !== "LENGTHUNIT")) return null;
     const base = measure ? siFactor(file, file.entities.get(refs(measure.args[1])[0] ?? -1), depth + 1, lengthOnly) : null;
     return typeof factor === "number" && factor > 0 && base !== null ? factor * base : null;
   }
