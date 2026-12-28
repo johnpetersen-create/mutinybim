@@ -314,6 +314,15 @@ describe("doors that were already in trouble", () => {
     expect(m.refused({ type: "move_wall", wallId: "w-4", delta: { x: 200, y: 0 } })).toMatch(/The hole around door D would run past the end of Wall w-1/);
   });
 
+  it("allows a slide at the start that leaves a pre-existing overrun at the far end unchanged", () => {
+    const m = room();
+    hosted(m, "d", "w-1", 5300);
+    m.head = { ...m.head, elements: { ...m.head.elements, d: { ...element(m.head, "d"), values: { "opening.cut_end_mm": 400 } } as unknown as BimElement } };
+    m.ok({ type: "move_wall", wallId: "w-4", delta: { x: 100, y: 0 } });
+    expect(door(m.head, "d")).toEqual({ offset: 5200, position: { x: 5300, y: 0 } });
+    expect(m.refused({ type: "move_wall", wallId: "w-2", delta: { x: -100, y: 0 } })).toMatch(/hole around door D/);
+  });
+
   it("refuses to write a locked door, naming the neighbour's move and the way round it", () => {
     const m = room();
     hosted(m, "d", "w-1", 3000);
@@ -466,4 +475,51 @@ describe("any other line that hosts openings", () => {
     expect((m.head.elements.f as unknown as Fence).start).toEqual({ x: 7000, y: 0 });
     expect(door(m.head, "gate")).toEqual({ offset: 2000, position: { x: 9000, y: 0 } });
   });
+});
+
+describe("hosted openings and locks when a wall moves", () => {
+  it.each([
+    ["a joined end turns", { type: "move_wall", wallId: "w-4", delta: { x: 300, y: 100 } }],
+    ["a neighbour's end is dragged", { type: "move_line_end", elementId: "w-2", end: "start", to: { x: 6000, y: 500 } }],
+    ["both ends follow", { type: "move_elements", ids: ["w-2", "w-4"], delta: { x: 300, y: 0 } }],
+    ["the host itself moves", { type: "move_wall", wallId: "w-1", delta: { x: 0, y: 300 }, disjoin: true }],
+  ])("refuses before a locked window moves when %s", (_how, command) => {
+    const m = room();
+    hosted(m, "win", "w-1", 3000, { openingType: "window", size: { widthMm: 600, heightMm: 1200 } });
+    m.ok({ type: "lock_elements", elementIds: ["win"], state: "issued", reason: "frame installed" });
+    const before = m.head;
+    expect(m.refused(command)).toMatch(/Window WIN is locked as issued work .*frame installed/);
+    expect(m.head).toBe(before);
+  });
+
+  it("keeps a category-locked door still, and moving just the far end remains undoable", () => {
+    const m = room();
+    hosted(m, "d", "w-1", 3000);
+    m.ok({ type: "lock_category", category: "doors_windows", locked: true });
+    const original = element(m.head, "d");
+    expect(m.refused({ type: "move_wall", wallId: "w-2", delta: { x: 100, y: 200 } })).toMatch(/locked category/);
+    const change = m.ok({ type: "move_wall", wallId: "w-2", delta: { x: 100, y: 0 } });
+    m.ok({ type: "undo", revision: change.revision });
+    expect(element(m.head, "d")).toEqual(original);
+  });
+
+  it("keeps an off-axis fill, its rough cut and links through a joint move and undo", () => {
+    const m = room();
+    const values = { "opening.cut_start_mm": 100, "opening.cut_end_mm": 150, "opening.fill_offset_mm": 25 };
+    hosted(m, "d", "w-1", 3000.25, { values });
+    const before = element(m.head, "d");
+    const change = m.ok({ type: "move_wall", wallId: "w-4", delta: { x: 1000, y: 0 } });
+    expect(element(m.head, "d")).toMatchObject({ id: before.id, mark: "D", hostId: "w-1", values, offset: 2000.25, position: { x: 3000.25, y: 25 } });
+    expect(m.refused({ type: "move_wall", wallId: "w-2", delta: { x: -2500, y: 0 } })).toMatch(/hole around door D/);
+    m.ok({ type: "undo", revision: change.revision });
+    expect(element(m.head, "d")).toMatchObject({ id: before.id, mark: "D", hostId: "w-1", values, offset: 3000.25, position: { x: 3000.25, y: 25 } });
+  });
+});
+
+it("refuses a turned joint that would clip only the extended cut at the far jamb", () => {
+  const m = room();
+  hosted(m, "d", "w-1", 3000, { values: { "opening.cut_end_mm": 150 } });
+  const before = m.head;
+  expect(m.refused({ type: "move_wall", wallId: "w-2", delta: { x: -2500, y: 100 } })).toMatch(/hole around door D/);
+  expect(m.head).toBe(before);
 });

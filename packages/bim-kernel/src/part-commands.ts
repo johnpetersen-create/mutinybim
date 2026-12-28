@@ -12,6 +12,7 @@ import { round, roundVec } from "./geometry";
 import { TrackedReader, openingPosition, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
+import { checkHostedMotion } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
 import { hasOpeningCut, openingCutOf, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
@@ -737,6 +738,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   refuseOverlappingHoles(p.working, movedOpenings);
   // Walls (any joined line) carry the ends joined to them, so corners and tees stay closed.
   if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, p.working, p.touched, authored, new Map(ids.map((id) => [id as string, d] as const)));
+  checkHostedMotion(reader, p.working, p.touched);
   // A plumb piece outside the selection that a move up or down shortened must stay at least its shortest straight piece.
   if (dz !== 0 && runIds.length > 0) refuseShrunkPieces(model, p.working, p.touched, new Set<string>(ids));
   return finish(reader, p.working, p.touched, authored, fieldIntents(authored));

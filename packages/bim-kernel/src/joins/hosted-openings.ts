@@ -1,10 +1,10 @@
 import { refuse, type AuthoredWrite } from "../command-core";
 import { lockedRefusal } from "../elements/lock-words";
-import { round } from "../geometry";
-import { openingHoleSpan } from "../hosting/rows";
+import { cross, dot, length, round, sub, unit } from "../geometry";
+import { hostLineOf, openingHoleSpan } from "../hosting/rows";
 import { kindRowOf } from "../kinds/rows";
 import type { TrackedReader } from "../model";
-import { lockRefusal } from "../organization/rules";
+import { lockRefusal, organizationLocksForWrite, organizationLockWords } from "../organization/rules";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, type BimElement, type ElementId, type Opening } from "../types";
 import { slidLines } from "./slid-lines";
@@ -79,6 +79,51 @@ export function keepOpeningsInPlace(
       const at = written.get(o.id);
       if (at === undefined) authored.push(write);
       else authored[at] = write;
+    }
+  }
+}
+
+/**
+ * Check the final line, including a wall that turned or translated. Even when
+ * an opening keeps its offset, its fill can move and its cut can lose room.
+ * A derived position is written after the normal lock check in finish.
+ */
+export function checkHostedMotion(reader: TrackedReader, working: Record<string, BimElement>, touched: Iterable<ElementId>): void {
+  const base = reader.model.elements;
+  for (const id of touched) {
+    const before = base[id];
+    const host = working[id];
+    if (!before || !host || before === host) continue;
+    const from = hostLineOf(before, base);
+    const to = from && hostLineOf(host, working);
+    if (!from || !to) continue;
+    const oldLine = sub(from.end, from.start);
+    const newLine = sub(to.end, to.start);
+    const span = length(newLine);
+    const shorter = span < length(oldLine);
+    const moved = from.start.x !== to.start.x || from.start.y !== to.start.y ||
+      Math.abs(cross(unit(oldLine), unit(newLine))) > 1e-12 || dot(oldLine, newLine) <= 0;
+    if (!moved && !shorter) continue;
+    // Leave a refusal on the wall itself to finish, before checking its openings.
+    if (lockedRefusal(before) || lockRefusal(reader.model, working, [id])) return;
+    for (const raw of hostedIds(base, id)) {
+      const o = working[raw];
+      if (o?.kind !== "opening" || o.hostId !== id) continue;
+      reader.get(o.id);
+      if (moved && base[raw] === o) {
+        const lock = organizationLocksForWrite(base, [o.id])[0];
+        const why = lockedRefusal(o) ?? (lock && organizationLockWords(lock));
+        if (why) refuse("locked", `Moving ${lineNameOf(host)} would move ${openingNameOf(o)}. ${why}`, [o.id, id]);
+      }
+      if (shorter && o.offset + o.width / 2 <= span) {
+        const beyond = openingHoleSpan(o, working).b - span;
+        if (beyond <= 0.5) continue;
+        // A slide at the start need not worsen an existing overrun at the far jamb.
+        const prior = base[raw];
+        const was = prior?.kind === "opening" ? openingHoleSpan(prior, base).b - length(oldLine) : 0;
+        if (was > 0.5 && beyond <= was + ROUNDING_MM) continue;
+        refuse("invalid_value", `The hole around ${openingNameOf(o)} would run past the end of ${lineNameOf(host)}; move it less far or move the opening first`, [id, o.id]);
+      }
     }
   }
 }
