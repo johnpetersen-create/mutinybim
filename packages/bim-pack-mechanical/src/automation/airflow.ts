@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  connectorRoleOf, elementsOfKind, isLiveElement, leafSpaceIndex, linksOf, orderedPartSections, partNode, runNeighbours,
+  connectorRoleOf, elementsOfKind, isLiveElement, leafSpaceIndex, runNodeConnected, orderedPartSections, partNode, runNeighbours,
   spaceAreaM2, spaceAt, zoneSpaceIds, zonesServedBy,
   type ElementId, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition, type ServiceLink,
 } from "@permitzip/bim-kernel";
@@ -128,15 +128,7 @@ function traceTerminals(elements: ModelState["elements"], part: PartInstance, de
       complete = false;
       continue;
     }
-    // A port left pointing at a disconnected peer is not a physical path. Inspect only the
-    // current connector on equipment so an unrelated service cannot spoil this balance.
-    for (const [port, link] of linksOf(el)) {
-      if (el.kind === "part" && port !== node.slice(hash + 1)) continue;
-      const peer = elements[link.elementId];
-      if (!peer || !linksOf(peer).some(([id, back]) => id === link.port && back.elementId === el.id && back.port === port)) {
-        complete = false;
-      }
-    }
+    if (!runNodeConnected(elements, node)) complete = false;
     if (el.kind === "run_segment" || el.kind === "run_fitting") {
       reads.add(el.systemId);
       const system = elements[el.systemId];
@@ -173,7 +165,7 @@ function traceTerminals(elements: ModelState["elements"], part: PartInstance, de
       continue;
     }
     const neighbours = runNeighbours(elements, node);
-    if (!neighbours.length || (el.kind === "run_segment" && (!el.links.start || !el.links.end))) complete = false;
+    if (!neighbours.length) complete = false;
     pending.push(...neighbours);
   }
   return { kind, visited, terminals, complete };

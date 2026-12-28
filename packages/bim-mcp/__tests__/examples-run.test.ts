@@ -1673,6 +1673,12 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("check-steer-slew tells the four declared cases apart without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["check-steer-slew"] ?? "", { repoRoot: REPO_ROOT });
+    expect(result.steps).toBe(0);
+    expect(result.report?.map((row) => row.value)).toEqual(["clear", "blocked", "not proven", "clear"]);
+  }, 120_000);
+
   it("check-held-track distinguishes the two declared cases without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["check-held-track"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -2229,6 +2235,52 @@ describe("examples: every showcase script runs through the core tools", () => {
     const report = Object.fromEntries(rows.map((r) => [r.label, r.value])) as Record<string, Array<{ list: string; code: string; from: string }>>;
     expect(report["Showcase wh-1"]).toEqual(expect.arrayContaining([expect.objectContaining({ list: "firm:csi_2018", code: "22 30 00", from: "instance" })]));
     expect(report["Showcase rtu-1"]).toEqual(expect.arrayContaining([expect.objectContaining({ list: "firm:csi_2018", code: "23 74 00", from: "instance" })]));
+  }, 120_000);
+
+  it("ifc-import-checks compares the five imported objects on Showcase G-934 with what their file says, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-import-checks"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    const id = (g: string) => `imp.showcase-ifc-checks.${g}`;
+    expect(report["Object checks"]).toEqual([
+      { element: id("0cHeCkWaLlOnE0dQX3x8v1"), checks: ["class: preserved", "storey: not_carried"] },
+      { element: id("0cHeCkWaLlTwIcE0dQX3x2"), checks: ["class: changed", "storey: unread"] },
+      { element: id("0cHeCkFlOoRsLaB0dQX3x3"), checks: ["class: preserved", "storey: not_carried", "slab_bottom: preserved", "slab_thickness: preserved"] },
+      { element: id("0cHeCkSuNkEnSlAb0dQX34"), checks: ["class: preserved", "storey: not_carried", "slab_bottom: preserved", "slab_thickness: preserved"] },
+      { element: id("0cHeCkDuCtSuPpLy0dQX35"), checks: ["class: preserved", "storey: not_carried", "system: preserved"] },
+    ]);
+    expect(report["Not kept as the file says"]).toContainEqual({ element: id("0cHeCkWaLlTwIcE0dQX3x2"), field: "class", status: "changed", file: "IfcWallStandardCase", landed: "IfcWall" });
+  }, 120_000);
+
+  it("ifc.importChecks reports a moved slab as changed, checks a run's system it didn't name, and refuses a drawn element and a bad value", async () => {
+    const source = `import { defineScript, ifc } from "@permitzip/bim-script";
+const SLAB = "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3";
+const DUCT = "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "w-l1-core"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const slab = ifc.importChecks(ctx, SLAB, { entity: "IfcSlab", slabBottomMm: -150, slabThicknessMm: 200 });
+    ctx.report("Slab", slab.checks.map((c) => [c.field, c.status, c.file, c.landed]));
+    const refusal = (f: () => unknown) => { try { f(); return null; } catch (e) { return e instanceof Error ? e.message : String(e); } };
+    ctx.report("Drawn", refusal(() => ifc.importChecks(ctx, "w-l1-core", { entity: "IfcWall" })));
+    ctx.report("System", ifc.importChecks(ctx, DUCT, { systemId: "0cHeCkSuPpLyAiRdQX3x81" }).checks.find((c) => c.field === "system")?.status ?? null);
+    ctx.report("Bad value", refusal(() => ifc.importChecks(ctx, SLAB, { slabBottomMm: "low" as unknown as number })));
+  },
+});`;
+    const result = await runExample(source, { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Slab"]).toEqual([
+      ["class", "preserved", "IfcSlab", "IfcSlab"],
+      ["storey", "unread", null, null],
+      ["slab_bottom", "changed", -150, -200],
+      ["slab_thickness", "preserved", 200, 200],
+    ]);
+    expect(report["Drawn"]).toMatch(/was drawn here/);
+    // The duct's system isn't named in reads; the run still reads it, so the check is made, not misread as not carried.
+    expect(report["System"]).toBe("preserved");
+    expect(report["Bad value"]).toMatch(/slabBottomMm must be a number of mm or null/);
   }, 120_000);
 
   it("element-checks-listed lists the check on each beam, one met and one not, though neither is in a room", async () => {

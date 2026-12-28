@@ -264,6 +264,7 @@ import { roomTrimNote } from "./showcase-room-trim";
 import { showcaseTrimStock } from "./showcase-trim-stock";
 import { showcaseExpansionTank } from "./showcase-expansion-tank";
 import { showcaseRoofDrainage } from "./showcase-roof-drainage";
+import { showcaseSteerSlewSheet } from "./showcase-steer-slew";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseDrawingIndex } from "./showcase-drawing-index";
 import { showcaseApplianceVent } from "./showcase-appliance-vent";
@@ -352,6 +353,7 @@ import { showcaseTileLayout } from "./showcase-tile-layout";
 import { showcaseCountertops } from "./showcase-countertop";
 import { showcaseCompartments } from "./showcase-compartments";
 import { showcaseFurnitureList } from "./showcase-furniture-list";
+import { showcaseRoomProgramSheet } from "./showcase-room-program";
 import { showcaseProjectMaterials, showcaseProjectMaterialsSheet } from "./showcase-project-materials";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
 import { showcaseDisciplineLabelsRoom, showcaseDisciplineLabelsSheet } from "./showcase-discipline-plan-labels";
@@ -367,12 +369,14 @@ import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
 import { showcaseScanToWallsSheet } from "./showcase-scan";
 import { showcaseIfcRooms, showcaseIfcRoomsSheet } from "./showcase-ifc-rooms";
 import { showcaseIfcClassificationSheet } from "./showcase-ifc-classification";
+import { IFC_IMPORT_CHECKS_SYSTEM_ID, showcaseIfcImportChecks, showcaseIfcImportChecksSheet } from "./showcase-ifc-import-checks";
 import { showcaseHiddenLinkedElementsSheet } from "./showcase-hidden-linked-elements";
 import { showcaseLocalLinkedObjectsSheet } from "./showcase-local-linked-objects";
 import { showcaseLinkedPropertiesAdviceSheet } from "./showcase-linked-properties-advice";
 import { showcaseLayoutPointsSheet } from "./showcase-layout-points";
 import { showcaseDaylightStudySheet } from "./showcase-daylight-study";
 import { showcaseFpMinimum } from "./showcase-fp-minimum";
+import { showcaseWetNetwork, showcaseWetSheet } from "./showcase-fp-wet";
 import { showcaseSiteSafetyZones } from "./showcase-site-safety-zones";
 import { showcaseSiteSafetySeries } from "./showcase-site-safety-series";
 import { showcaseSimilarSpacesSheet } from "./showcase-similar-spaces";
@@ -638,6 +642,8 @@ const STANDALONE_AIR_SYSTEMS = [
   SHORT_LEG_OA_SYSTEM,
   SHORT_LEG_SA_SYSTEM,
   IFC_FITTINGS_SYSTEM_ID,
+  // G-934's imported duct.
+  IFC_IMPORT_CHECKS_SYSTEM_ID,
   // G-939's two trunks with wrapped conical takeoffs.
   IFC_TAP_INSULATION_SYSTEM,
   // M-720's imported duct and flex.
@@ -2217,9 +2223,13 @@ function buildShowcase(modelId: string): ModelState {
         } },
         { typeId: "showcase-hinge-stop-type", definition: {
           familyName: "Showcase Hinge Stop", typeName: "600 x 300 x 1200", category: "generic",
-          typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+          typeParams: [], typeValues: {}, connectors: [],
+          instanceParams: [
+            { name: "symbol_width", label: "Plan symbol width", kind: "length", unit: "mm", default: 600, min: 100, max: 1800 },
+            { name: "symbol_depth", label: "Plan symbol depth", kind: "length", unit: "mm", default: 300, min: 100, max: 1800 },
+          ],
           geometry: [{ kind: "box", center: [0, 0, 600], size: [600, 300, 1200] }],
-          symbol: [{ kind: "rect", center: [0, 0], size: [600, 300] }],
+          symbol: [{ kind: "rect", center: [0, 0], size: [{ param: "symbol_width" }, { param: "symbol_depth" }] }],
           tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase-1" },
         } },
         ...[rg, eg, swb, hpnl, xfmr, lpnl, discFused, discNf30, rec, gfci, quad, floorRec, floorQuad, nema620, twistLock, hardwired, sw1, sw3, swD, occ, exit, linearPendant, exitCombo, waterMeter, rpz, expTank, recircPump, floorCo, vtr, roofDrain, manhole, gasMeter, gasReg, sedimentTrap, whGasTankless, condNeutralizer].map((t) => ({
@@ -9205,6 +9215,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePlugCheckSheet());
   // G-460: a pressed-steel door frame and its leaf from one set of inputs: the door in its wall, the frame taken apart, and the flat steel to cut.
   m = runCmds(m, showcaseHollowMetalSheet());
+  // G-474: a loader that folds at its hinge where it stands, beside things it clears, hits, or only touches.
+  m = runCmds(m, showcaseSteerSlewSheet());
   // G-459: two of the same rooftop unit behind a screen, one with room to open its panels and one without.
   m = runCmds(m, showcaseServiceSheet());
   // G-462: that same roof, a ladder to fetch, stand against it and climb, and more to bring up than one person carries at once.
@@ -9573,6 +9585,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFurniturePlans());
   // A-1158: placed furniture against a made-up list.
   m = runCmds(m, showcaseFurnitureList());
+  // A-1165: the Level 1 rooms against a made-up brief, for which rooms connect and for counts and areas.
+  m = runCmds(m, showcaseRoomProgramSheet());
   // A-1106: the finish each wall shows office 219, measured with and without openings.
   m = runCmds(m, showcaseWallFinishViews());
   m = runCmds(m, showcaseWallFinishNote(m));
@@ -10081,6 +10095,9 @@ function buildShowcase(modelId: string): ModelState {
       partType: hingeDoorType },
     { type: "place_part", partId: "showcase-hinge-stop", typeId: "showcase-hinge-stop-type", levelId: "L1",
       position: pt(hingeDoorAt.x + 500, hingeDoorAt.y + 500), mark: "HD-1 Stop", discipline: "architecture" },
+    { type: "create_view", viewId: "view-hinge-stop", name: "Plan symbols — HD-1 Stop", viewType: "floor_plan",
+      crop: { min: pt(hingeDoorAt.x - 1600, hingeDoorAt.y - 1000), max: pt(hingeDoorAt.x + 2600, hingeDoorAt.y + 2000) },
+      props: { level: "Level 1", scale: 12, viewTemplateId: "vt-arch-plan" } },
   ]);
 
   // Sheet C-001: the georeferenced aerial (USDA NAIP, public domain) as a halftone underlay under the
@@ -10550,6 +10567,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(ifcRooms.model, showcaseIfcRoomsSheet(ifcRooms.model, ifcRooms.notes));
   // Sheet G-933 (#2145): the classification codes the data hall stores, and what an IFC export writes for them.
   m = runCmds(m, showcaseIfcClassificationSheet(m));
+  // Sheet G-934 (#2339): the import report checks whether each object kept its IFC class, storey and system, and a plain slab its bottom and thickness.
+  const ifcChecks = showcaseIfcImportChecks(m);
+  m = runCmds(ifcChecks.model, showcaseIfcImportChecksSheet(ifcChecks.model, ifcChecks.rows));
   // Sheet M-720 (#2332): a flex duct written to IFC with its centreline as an Axis comes back as an editable flex run joined to its duct.
   m = showcaseIfcFlex(m);
   m = runCmds(m, showcaseIfcFlexSheet(m));
@@ -10795,6 +10815,8 @@ function buildShowcase(modelId: string): ModelState {
   // A-1125 (#2292): Level 1's rooms in a live daylight study, with the rooms it can't study and why.
   m = runCmds(m, showcaseDaylightStudySheet());
   m = runCmds(m, showcaseFpMinimum());
+  m = runCmds(m, showcaseWetNetwork());
+  m = runCmds(m, showcaseWetSheet(m));
   // G-469 (#2340): Built in and Demolished in reviewed on a mixed selection (the Group assignment review walls and Level 1), nothing applied.
   m = runCmds(m, showcaseBulkPhaseReview(m));
   // G-985 (#2294): an as-built record set of A-101 and A-106, checked live against how they print. Late, so the record is of the finished sheets.

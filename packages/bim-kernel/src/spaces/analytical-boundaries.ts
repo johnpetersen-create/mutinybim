@@ -1617,6 +1617,39 @@ export function partitionOpposingFaces(a: readonly Vec3[], b: readonly Vec3[]) {
   return { first: side(restA, false), second: side(restB, true), separationMm: offset, areaM2 };
 }
 
+/** Physical boundaries between two spaces. A single host can carry several
+ * rooms on either side, so a face's midpoint adjacency cannot identify the
+ * common span. Pair opposing faces on the same host and intersect their cuts. */
+export function sharedSpaceBoundaries(elements: Elements, a: SpaceAnalyticalBoundaries, b: SpaceAnalyticalBoundaries) {
+  const grouped = new Map<ElementId, AnalyticalSurface[]>();
+  for (const face of b.surfaces) {
+    const id = face.sourceElementId;
+    if (!id) continue;
+    const group = grouped.get(id) ?? [];
+    group.push(face);
+    grouped.set(id, group);
+  }
+  const boundaries: { hostId: ElementId; kind: "wall" | "space_separator"; areaM2: number; openings: AnalyticalSubSurface[] }[] = [];
+  for (const face of a.surfaces) {
+    const id = face.sourceElementId;
+    if (!id) continue;
+    const host = elements[id];
+    if (host?.kind !== "wall" && host?.kind !== "space_separator") continue;
+    for (const other of grouped.get(id) ?? []) {
+      const overlap = partitionOpposingFaces(face.verticesMm, other.verticesMm);
+      if (!overlap) continue;
+      // A storefront can leave several distinct rectangles of the same opening.
+      const opposite = new Map(other.subSurfaces.map((sub) => [subSurfaceKey(sub), sub]));
+      const openings = face.subSurfaces.filter((sub) => {
+        const back = opposite.get(subSurfaceKey(sub));
+        return back && back.elementId === sub.elementId && partitionOpposingFaces(sub.verticesMm, back.verticesMm) !== null;
+      });
+      boundaries.push({ hostId: id, kind: host.kind, areaM2: overlap.areaM2, openings });
+    }
+  }
+  return boundaries;
+}
+
 /**
  * Compare outward-facing 3D polygons in a shared local frame. A separation
  * along the normal (e.g. a wall's thickness) is independent of alignment in

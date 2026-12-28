@@ -14,6 +14,7 @@ import {
   paramValue,
   partNode,
   performanceCurveIssues,
+  placementOf,
   pointInPolygon,
   runNeighbours,
   spaceLabel,
@@ -1004,20 +1005,27 @@ function findSpaceContainingPart(
   // Explicit space_id parameter wins. A room split into sub-rooms is in the energy model as its
   // sub-rooms: a unit naming it goes to the sub-room it sits in.
   const explicitSpace = part.values["space_id"] ?? part.values["thermal.space_id"] ?? part.values["mechanical.space_id"];
+  const placement = placementOf(part);
+  const hint = placement.state === "planned" ? placement.spaceHint : undefined;
+  const spaceId = typeof explicitSpace === "string" && model.elements[explicitSpace]?.kind === "space"
+    ? asElementId(explicitSpace)
+    : hint;
   let within: ReadonlySet<ElementId> | undefined;
-  if (typeof explicitSpace === "string" && model.elements[explicitSpace]?.kind === "space") {
-    const leaves = leavesOf(explicitSpace as ElementId);
+  if (spaceId !== undefined) {
+    const leaves = leavesOf(spaceId);
     const [only] = leaves;
     if (only !== undefined && leaves.length === 1) return only;
     within = new Set(leaves);
   }
+  // A planned part has no point to resolve a split room or guess a missing one.
+  if (placement.state === "planned") return undefined;
 
   for (const sp of spaces) {
     if (within && !within.has(sp.id)) continue;
-    if (sp.levelId && part.levelId && sp.levelId !== part.levelId) continue;
+    if (sp.levelId && placement.levelId && sp.levelId !== placement.levelId) continue;
     const outlines = spaceOutlinesBySpaceId.get(sp.id) ?? [];
     for (const poly of outlines) {
-      if (poly.length >= 3 && pointInPolygon(part.position, poly)) {
+      if (poly.length >= 3 && pointInPolygon(placement.position, poly)) {
         return sp.id;
       }
     }
@@ -1676,8 +1684,16 @@ export function compileHvacTopologyToEpJson(
       assumedByLocation.push(`${rp.part.mark || rp.part.id} (${zoneNames.join(", ")})`);
     }
   };
-  const inScope = (rp: Pick<ResolvedPart, "part">): boolean =>
-    scope.levelId === undefined || rp.part.levelId === undefined || rp.part.levelId === scope.levelId;
+  const inScope = ({ part }: Pick<ResolvedPart, "part">): boolean => {
+    if (scope.levelId === undefined) return true;
+    const placement = placementOf(part);
+    if (placement.state === "placed") return placement.levelId === scope.levelId;
+    // plan_part may store the lowest level even when the assigned room is upstairs.
+    const id = findSpaceContainingPart(model, part, allSpaces, spaceOutlinesBySpaceId, leavesOf);
+    const room = id === undefined ? undefined : model.elements[id];
+    const level = room?.kind === "space" ? room.levelId ?? placement.levelHint : placement.levelHint;
+    return level === scope.levelId;
+  };
   const NO_EXPORTED_TARGET = "its service connections or assigned zones reach no thermal zone in this export. Check missing targets and the selected level";
   const recordUnmapped = (rp: ResolvedPart, kind: HvacTopologyEquipmentSummary["kind"], reason: string, detail: EquipmentDetail = {}): void => {
     // A level can contain only the exhaust side of a served zone. Keep
@@ -1845,9 +1861,11 @@ export function compileHvacTopologyToEpJson(
       const runs = runBy(stat, rp.part.id);
       return [{ ...stat, zone, via: runs.get(rp.part.id), runsOther: runs.size > 0 && !runs.has(rp.part.id) }];
     });
+    // A room assignment is usable for simulation before the sensor has a physical location.
+    const controlMark = (t: PlacedStat) => placementOf(t.part).state === "planned" ? `${t.mark} (planned, room assigned)` : t.mark;
     const named = (list: readonly PlacedStat[]): string => {
       const kinds = [...new Set(list.map((t) => t.what))];
-      const marks = list.map((t) => t.mark).join(", ");
+      const marks = list.map(controlMark).join(", ");
       return kinds.length === 1 ? `${kinds.join("")}${list.length > 1 ? "s" : ""} ${marks}` : `sensors ${marks}`;
     };
     // Wired to the unit's own controller comes before sharing a panel with it.
@@ -1868,12 +1886,12 @@ export function compileHvacTopologyToEpJson(
       const thermostats = free.filter((t) => t.what === "thermostat");
       const lone = thermostats.length > 0 ? thermostats : free;
       const [sensor] = lone;
-      if (sensor && lone.length === 1) return { zone: sensor.zone, basis: "thermostat", detail: `${named(lone)} is in it` };
+      if (sensor && lone.length === 1) return { zone: sensor.zone, basis: "thermostat", detail: placementOf(sensor.part).state === "planned" ? `${named(lone)} is assigned to it` : `${named(lone)} is in it` };
     }
     // Sensors in several rooms are linked to it: only those rooms can run it.
     const among = linkedZones.length > 0 ? linkedZones : servedZones;
-    const ofRooms = linkedZones.length > 0 ? ` of the ${linkedZones.length} rooms with linked sensors (${linked.map((t) => t.mark).join(", ")})` : "";
-    const noSensor = linkedZones.length > 0 ? "" : inRooms.length === 0 ? "no thermostat or room temperature sensor modelled in its rooms" : `${named(inRooms)} ${inRooms.length === 1 ? "is" : "are"} in its rooms but not linked to it`;
+    const ofRooms = linkedZones.length > 0 ? ` of the ${linkedZones.length} rooms with linked sensors (${linked.map(controlMark).join(", ")})` : "";
+    const noSensor = linkedZones.length > 0 ? "" : inRooms.length === 0 ? "no thermostat or room temperature sensor modelled in its rooms" : `${named(inRooms)} ${inRooms.length === 1 ? "is" : "are"}${inRooms.some(t => placementOf(t.part).state === "planned") ? " assigned to" : " in"} its rooms but not linked to it`;
     const because = (...reasons: readonly string[]): string => reasons.filter(Boolean).map((r) => `; ${r}`).join("");
     const byArea = (a: HvacTopologyZoneInput, b: HvacTopologyZoneInput): number => (b.floorAreaM2 ?? 0) - (a.floorAreaM2 ?? 0) || byLex(a.zoneName, b.zoneName);
     const loads = among.flatMap((z) => {

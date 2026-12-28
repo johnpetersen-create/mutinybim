@@ -1,12 +1,19 @@
+import { elementClass } from "../categories/element";
+import { levelCandidates, ownLevelId } from "../fields/providers/level-room";
+import { isIfcGuid } from "../ifc-ids";
 import { hostVoidRow } from "../hosting/contract";
 import { hostLineOf } from "../hosting/rows";
+import { withModelStatePacks } from "../packs/scope";
+import { flatSlabTopOffsetMm, slabIsSloped } from "../placement/slab-top";
 import { wallBaseAtMm } from "../placement/surface-bind";
+import { activeClassRegistry } from "../registry";
 import type { FieldDef } from "../registry/types";
 import { elementLevel } from "../surfaces/faces";
 import type { BimElement, ModelState, Opening } from "../types";
 import { rectangleAxis, straightPieceAxis, verticalPrism } from "./shape";
-import type { ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportProduct } from "./types";
-import { evidenceText } from "./object-evidence";
+import type { IfcImportPlan, ImportFieldCheck, ImportFieldProbe, ImportFieldValue, ImportObjectCheckField, ImportObjectCheckProbe, ImportObjectEvidenceRow, ImportProduct } from "./types";
+import { isLiveElement } from "../store";
+import { ambiguousImportSourceIds, evidenceText } from "./object-evidence";
 
 /** Comparisons are opt-in and limited to fields with a corresponding source read and a known native field. */
 export function wallFieldProbes(product: ImportProduct, fields: readonly FieldDef[]): ImportFieldProbe[] {
@@ -69,6 +76,160 @@ export function openingFieldProbes(product: ImportProduct): ImportFieldProbe[] {
   ];
 }
 
+type ObjectCheckProbe = ImportFieldProbe & ImportObjectCheckProbe;
+export type ImportObjectCheck = ImportFieldCheck & { readonly field: ImportObjectCheckField };
+
+export const isObjectCheckProbe = (probe: ImportFieldProbe): probe is ObjectCheckProbe => probe.kind === "object-check";
+
+/**
+ * What a file says about one object, for the object checks (#2339): its IFC entity, the storey of one explicit
+ * containment, the one system it is assigned to directly, and a plain slab's bottom and thickness (mm, proposal
+ * coordinates). Absent or null: the file didn't say it unambiguously, and that check stays unread.
+ */
+export interface ImportObjectSourceReads {
+  readonly entity?: string | null;
+  readonly storeyId?: string | null;
+  readonly systemId?: string | null;
+  readonly slabBottomMm?: number | null;
+  readonly slabThicknessMm?: number | null;
+}
+
+/** The source reads of one product, taken from the file independently of the rule's choices; never guessed from height or name. */
+export function importObjectSourceReads(product: ImportProduct): ImportObjectSourceReads {
+  const [solid] = product.geometry.extrusions;
+  // One upright prism with a flat base and no cuts. A sloped, holed or cut body says nothing about one bottom or depth.
+  const prism = product.measuredSlabBody && solid && !solid.circle && !solid.outerBound &&
+    !solid.holes?.length && !solid.topCuts?.length && !solid.footCuts?.length && !product.openings && !product.features?.length &&
+    Math.hypot(solid.along.x, solid.along.y) <= 1e-6 && solid.base.every((p) => Math.abs(p.z - (solid.base[0]?.z ?? NaN)) <= 1e-6)
+    ? verticalPrism(product.geometry) : null;
+  return {
+    entity: product.writtenEntity ?? product.entity, storeyId: product.verifiedStoreyId ?? null, systemId: product.verifiedSystemId ?? null,
+    slabBottomMm: prism ? prism.bottom : null, slabThicknessMm: prism ? prism.top - prism.bottom : null,
+  };
+}
+
+/**
+ * Probes for the checks that apply to a landed record of `kind`: class and storey always, the system for a run or
+ * fitting, bottom and thickness for a slab. `referenceId`: the linked model, for the storey a level carries;
+ * `sourceVersion`: the version the run and its system must both have come from.
+ */
+export function objectCheckProbesOf(reads: ImportObjectSourceReads, kind: BimElement["kind"], referenceId: string, sourceVersion: string): ObjectCheckProbe[] {
+  const probe = (field: ImportObjectCheckField, label: string, sourceField: string, sourceValue: ImportFieldValue | null): ObjectCheckProbe =>
+    ({ kind: "object-check", field, label, sourceField, sourceValue, referenceId, sourceVersion });
+  const length = (value: number | null | undefined) => (typeof value === "number" ? finiteLengthValue(value) : null);
+  const out = [
+    probe("class", "IFC class", "Entity of the IFC object, compared to the landed class's registered IFC entity", ifcEntityValue(reads.entity ?? undefined)),
+    probe("storey", "Building storey", "Storey GlobalId from one explicit IFC containment relationship", globalIdValue(reads.storeyId ?? undefined)),
+  ];
+  if (kind === "run_segment" || kind === "run_fitting") {
+    out.push(probe("system", "Distribution system", "System GlobalId from one direct IFC group assignment", globalIdValue(reads.systemId ?? undefined)));
+  }
+  if (kind === "slab") {
+    out.push(
+      probe("slab_bottom", "Slab bottom elevation", "Bottom of one directly read upright IFC slab prism in proposal coordinates", length(reads.slabBottomMm)),
+      probe("slab_thickness", "Slab thickness", "Depth of one directly read upright IFC slab prism", length(reads.slabThicknessMm)),
+    );
+  }
+  return out;
+}
+
+export function objectCheckProbes(product: ImportProduct, kind: BimElement["kind"], referenceId: string, sourceVersion: string): ObjectCheckProbe[] {
+  return objectCheckProbesOf(importObjectSourceReads(product), kind, referenceId, sourceVersion);
+}
+
+/**
+ * Compare stated source reads to one landed record: the receipt's comparison, for a reader that has the file's
+ * values but not the proposal's receipt. The linked model and source version are the record's own provenance.
+ */
+export function checkImportedObject(reads: ImportObjectSourceReads, landed: BimElement, model: ModelState): ImportObjectCheck[] | undefined {
+  const provenance = "provenance" in landed ? landed.provenance : undefined;
+  return checkImportObjects(objectCheckProbesOf(reads, landed.kind, provenance?.ifcReferenceId ?? "", provenance?.source ?? ""), landed, model);
+}
+
+/** Compare object-check probes to the actual landed record and its model. A missing record produces no conclusion. */
+export function checkImportObjects(probes: readonly ObjectCheckProbe[], landed: BimElement | undefined, model: ModelState): ImportObjectCheck[] | undefined {
+  if (!landed || ("deleted" in landed && landed.deleted) || probes.length === 0) return undefined;
+  return withModelStatePacks(model, () => probes.map((probe) => {
+    const { field, label, sourceField, sourceValue } = probe;
+    const branchValue = landedObjectValue(probe, landed, model);
+    return { field, label, sourceField, sourceValue, branchValue, outcome: outcomeOf(sourceValue, branchValue) };
+  }));
+}
+
+/**
+ * The object checks for every sampled converted row of `plan`, against `model` with the plan landed: the same
+ * comparison a finished proposal's receipt makes, for a caller that lands the plan itself.
+ */
+export function importObjectCheckRows(plan: IfcImportPlan, model: ModelState, ambiguousIds?: ReadonlySet<string>): Extract<ImportObjectEvidenceRow, { outcome: "converted" }>[] {
+  if (!plan.objectEvidence || !plan.fieldProbes) return [];
+  const ambiguous = ambiguousIds ?? ambiguousImportSourceIds(model.elements, plan.report.source.id);
+  return plan.objectEvidence.rows.flatMap((row) => {
+    if (row.outcome !== "converted" || row.ambiguousSource || ambiguous.has(row.sourceId)) return [];
+    const probes = plan.fieldProbes?.get(row.elementId)?.filter(isObjectCheckProbe) ?? [];
+    // An aggregate can map a child to its parent's record. Never repeat the
+    // parent's evidence as proof of the child, or compare a reused record id.
+    const landed = model.elements[row.elementId];
+    const source = landed && "provenance" in landed ? landed.provenance : undefined;
+    if (!source || source.ifcGlobalId !== row.sourceId || source.source !== plan.report.source.id || source.ifcReferenceId !== probes[0]?.referenceId) return [];
+    const objectChecks = checkImportObjects(probes, landed, model);
+    return objectChecks ? [{ ...row, objectChecks }] : [];
+  });
+}
+
+/** Display picks the last matching level name. A receipt needs one live level,
+ * and a missing explicit placement must never fall back to a different level. */
+function checkedLevel(elements: ModelState["elements"], landed: BimElement) {
+  const record = landed.kind === "opening" && !ownLevelId(landed) ? elements[landed.hostId] : landed;
+  if (!isLiveElement(record)) return null;
+  const id = ownLevelId(record);
+  if (id) {
+    const level = elements[id];
+    return level?.kind === "level" && isLiveElement(level) ? level : null;
+  }
+  const matches = levelCandidates(elements, record.partition?.level ?? "").filter(isLiveElement);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function landedObjectValue(probe: ObjectCheckProbe, landed: BimElement, model: ModelState): ImportFieldValue | null {
+  switch (probe.field) {
+    case "class": {
+      const classId = elementClass(model.elements, landed);
+      return ifcEntityValue(classId ? activeClassRegistry().getClass(classId)?.ifc?.entity : undefined);
+    }
+    case "storey": {
+      // A level carries a storey's GlobalId only when it was made from (or synced to) that storey of this linked model.
+      // A match by name or height alone is not one, and a person's choice (`linkedStoreys`) names the storey, not its id.
+      const level = checkedLevel(model.elements, landed);
+      if (!probe.referenceId || !level) return null;
+      return globalIdValue(level.source?.referenceId === probe.referenceId ? level.source.storeyId : undefined);
+    }
+    case "system": {
+      if ((landed.kind !== "run_segment" && landed.kind !== "run_fitting") || !probe.sourceVersion) return null;
+      const system = landed.systemId ? model.elements[landed.systemId] : undefined;
+      return landed.provenance?.source === probe.sourceVersion && system?.kind === "mep_system" && isLiveElement(system) &&
+        system.provenance?.source === probe.sourceVersion && system.provenance.ifcReferenceId === landed.provenance.ifcReferenceId
+        ? globalIdValue(system.provenance.ifcGlobalId) : null;
+    }
+    case "slab_thickness":
+      return landed.kind === "slab" ? finiteLengthValue(landed.thickness) : null;
+    case "slab_bottom": {
+      if (landed.kind !== "slab" || slabIsSloped(landed)) return null;
+      const level = checkedLevel(model.elements, landed);
+      return level ? finiteLengthValue(level.elevationMm + flatSlabTopOffsetMm(landed) - landed.thickness) : null;
+    }
+  }
+}
+
+function outcomeOf(source: ImportFieldValue | null, branch: ImportFieldValue | null): ImportFieldCheck["outcome"] {
+  return source === null ? "unread"
+    : branch === null ? "not-carried"
+    : source.kind === branch.kind && source.value === branch.value ? "preserved" : "changed";
+}
+
+function ifcEntityValue(value: string | undefined): ImportFieldValue | null {
+  return value && /^Ifc[A-Za-z0-9]{1,92}$/.test(value) ? { kind: "ifc-entity", value } : null;
+}
+
 /** Compare to the actual landed record. Missing or later-deleted records produce no conclusion. */
 export function checkImportFields(probes: readonly ImportFieldProbe[], landed: BimElement | undefined, elements?: ModelState["elements"]): ImportFieldCheck[] | undefined {
   if (!landed || (landed.kind !== "wall" && landed.kind !== "opening")) return undefined;
@@ -92,10 +253,7 @@ export function checkImportFields(probes: readonly ImportFieldProbe[], landed: B
         ? globalIdValue(host.provenance.ifcGlobalId)
         : null;
     } else return [];
-    const outcome = sourceValue === null ? "unread"
-      : branchValue === null ? "not-carried"
-      : sourceValue.kind === branchValue.kind && sourceValue.value === branchValue.value ? "preserved" : "changed";
-    return [{ label, sourceField, sourceValue, branchValue, outcome }];
+    return [{ label, sourceField, sourceValue, branchValue, outcome: outcomeOf(sourceValue, branchValue) }];
   });
   return verified.length > 0 ? verified : undefined;
 }
@@ -131,5 +289,5 @@ function finiteLengthValue(value: number): ImportFieldValue | null {
 }
 
 function globalIdValue(value: string | undefined): ImportFieldValue | null {
-  return value && /^[0-3][0-9A-Za-z_$]{21}$/.test(value) ? { kind: "global-id", value } : null;
+  return isIfcGuid(value) ? { kind: "global-id", value } : null;
 }

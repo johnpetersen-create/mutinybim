@@ -20,12 +20,14 @@ import {
   modelToPaperPoint,
   viewOnPaper,
   withUpgradePolicy,
+  type Command,
   type ModelState,
   type RunSegment,
   type Vec2,
   type ViewElement,
   type ViewOnPaper,
 } from '@permitzip/bim-kernel'
+import { twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { TYPES } from '../../bim-kernel/__tests__/fixtures/electrical-building'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
@@ -546,4 +548,63 @@ describe('OsnapMarker glyphs & ModelDrawingLayer rAF routing hover + 2-click Tri
       'trim/extend runs to corner',
     )
   })
+})
+
+it('requires a fresh right press when a model revision remounts the symbol grips after Escape', () => {
+  const log = twoLevels('symbol-revision')
+  log.ok({ type: 'create_view', viewId: 'plan', name: 'Plan', viewType: 'floor_plan', props: { level: 'L1', scale: 50 } })
+  log.ok({
+    type: 'place_part', partId: 'stop', typeId: 'type', levelId: 'L1', position: { x: 0, y: 0 }, mark: 'A',
+    partType: {
+      familyName: 'Stop', typeName: 'Sample', category: 'generic', typeParams: [], typeValues: {}, connectors: [],
+      instanceParams: [
+        { name: 'w', label: 'Width', kind: 'length', default: 400 },
+        { name: 'd', label: 'Depth', kind: 'length', default: 200 },
+      ],
+      symbol: [{ kind: 'rect', center: [0, 0], size: [{ param: 'w' }, { param: 'd' }] }],
+      geometry: [{ kind: 'box', center: [0, 0, 500], size: [600, 300, 1000] }],
+      tagFields: ['mark'], source: { kind: 'script' },
+    },
+  })
+  const submit = jest.fn((command: Command) => {
+    log.ok({ ...command })
+    return null
+  })
+  const bridge = makeBridge({ selectedIds: ['stop'], submit })
+  const draw = () => {
+    const plan = log.head.elements.plan
+    const { frame } = buildViewScene(log.head, 'plan')
+    if (plan?.kind !== 'view' || !frame) throw new Error('Missing plan')
+    const view = viewOnPaper(log.head, plan, frame)
+    return <svg><ModelDrawingLayer model={log.head} view={view} bridge={bridge} paperOf={() => null} paperMmPerPx={0.1} /></svg>
+  }
+  const grip = () => {
+    const circle = screen.getByTestId('plan-symbol-resize').querySelector('circle')
+    if (!circle) throw new Error('Missing grip')
+    return circle
+  }
+  const { rerender } = render(draw())
+  const first = grip()
+  fireEvent.mouseDown(first, { button: 2, buttons: 2 })
+  fireEvent.wheel(first, { buttons: 2, deltaY: -100 })
+  expect(screen.getByText(/Plan only/)).toBeInTheDocument()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  log.ok({ type: 'create_level', levelId: 'L3', name: 'Level 3', elevationMm: 8000 })
+  const count = log.log.length
+  rerender(draw())
+  const next = grip()
+  expect(next).not.toBe(first)
+  fireEvent.wheel(next, { buttons: 2, deltaY: -100 })
+  fireEvent.mouseUp(window, { button: 2 })
+  expect(submit).not.toHaveBeenCalled()
+  expect(log.log).toHaveLength(count)
+
+  fireEvent.mouseDown(next, { button: 2, buttons: 2 })
+  fireEvent.wheel(next, { buttons: 2, deltaY: -100 })
+  fireEvent.mouseUp(window, { button: 2 })
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(log.log).toHaveLength(count + 1)
+  expect(log.head.elements.stop).toMatchObject({ values: { w: expect.closeTo(440), d: expect.closeTo(220) } })
+  log.ok({ type: 'undo', revision: log.head.revision })
+  expect(log.head.elements.stop).toHaveProperty('values', {})
 })

@@ -649,6 +649,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.max(leaf.start.x, leaf.end.x) + leaf.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
       offCampus.push(leaf.id);
     }
+    // The two G-934 imported walls are west of the survey, including both faces.
+    for (const id of ["imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2"]) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall" || wall.groupId !== "group-g934-ifc-import-checks") throw new Error(`Missing G-934 wall ${id}`);
+      expect(Math.max(wall.start.x, wall.end.x) + wall.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // G-451's door stands in its own two walls, drawn twice, far north of the building.
     for (const id of ["hinge", "strike", "hinge-stopped", "strike-stopped"].map((name) => `showcase-moves-wall-${name}`)) {
       const wall = showcase.elements[id];

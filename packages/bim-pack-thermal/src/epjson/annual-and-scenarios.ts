@@ -149,7 +149,7 @@ function finiteNum(v: unknown, fallback = 0): number {
   return fallback;
 }
 
-// The selected facility meters report consumption. Signed net export is a different meter.
+// Monthly site totals and facility meters report consumption. Signed net export is a different meter.
 function isConsumption(value: number): boolean {
   return Number.isFinite(value) && value >= 0;
 }
@@ -493,13 +493,12 @@ function hasAnnualReading(summary: Record<string, unknown>, categories: ReturnTy
     : summary.totalSiteKbtu;
   if (reported(site)) return true;
   // A blank or invalid primary field must not hide a measured alternate.
-  // Only demand and comfort hours require nonnegative readings here.
   if ([
     summary.unmetHeatingHours, summary.timeSetpointNotMetHeatingHours,
     summary.unmetCoolingHours, summary.timeSetpointNotMetCoolingHours,
     summary.peakDemandKw, summary.peakElectricDemandKw,
   ].some((raw) => finiteNum(raw, Number.NaN) >= 0)) return true;
-  if (Array.isArray(summary.monthlyKwh) && summary.monthlyKwh.slice(0, 12).some(reported)) return true;
+  if (Array.isArray(summary.monthlyKwh) && summary.monthlyKwh.slice(0, 12).some((raw) => isConsumption(finiteNum(raw, NaN)))) return true;
   const eu = summary.endUses;
   return isPlainRecord(eu) && [
     eu.electricityTotalKwh ?? eu.electricity,
@@ -604,7 +603,7 @@ export function parseAnnualEnergyResults(
     if (Array.isArray(summaryJson.monthlyKwh)) {
       for (let i = 0; i < Math.min(12, summaryJson.monthlyKwh.length); i += 1) {
         const val = finiteNum(summaryJson.monthlyKwh[i], NaN);
-        if (!Number.isFinite(val)) continue;
+        if (!isConsumption(val)) continue;
         monthly[i] = val;
         summaryMonths.add(i);
       }

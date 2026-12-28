@@ -13778,6 +13778,47 @@ export default defineScript({
 });
 ```
 
+## Steer an articulated loader where it stands
+
+Replays the four declarations drawn on G-474. An open yard and a post just past the bumper are clear. A post in the turn is hit. A block that touches the body's side is not proven. Checks declared outlines only and changes nothing.
+
+Run it: `npm run example -- check-steer-slew`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-steer-slew.ts`](../../packages/bim-script/examples/check-steer-slew.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The declared outlines on G-474: a loader that folds at its hinge with its front axle still. No actual vehicle or site is measured. */
+import { checks, defineScript, type SteerSlewInput } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check a loader that steers where it stands." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const loader: SteerSlewInput = {
+      axleSpanMm: 500, frontBody: [0, 1600, -50, 50], rearBody: [-850, 0, -50, 50],
+      hingeLimitRad: 0.61, legs: [{ toRad: Math.PI / 6, durationS: 2 }, { toRad: 0, durationS: 2 }], obstacles: [],
+    };
+    const cases: readonly (readonly [string, SteerSlewInput])[] = [
+      ["Open yard", loader],
+      ["Post in the turn", { ...loader, obstacles: [{ id: "post", rect: [954.316, 974.316, 254.754, 274.754] }] }],
+      // The block's side lies exactly on the body's side.
+      ["Block against the side", { ...loader, legs: [{ toRad: 0, durationS: 2 }], obstacles: [{ id: "block", rect: [980, 1010, 50, 70] }] }],
+      // 1.25 mm clear at the closest corner.
+      ["Plate past the bumper", {
+        axleSpanMm: 500, frontBody: [0, 1000, -50, 50], rearBody: [-500, 0, -10, 10],
+        hingeLimitRad: 0.2, legs: [{ toRad: 0.1, durationS: 1 }], obstacles: [{ id: "plate", rect: [503.12695378575745, 504, -100, 100] }],
+      }],
+    ];
+    for (const [name, input] of cases) {
+      const { witness } = await checks.steerSlew(input);
+      const { check } = await checks.steerSlew(input, { witness });
+      ctx.report(name, check.ok ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
 ## Check a spring return and its crank pin
 
 On G-454, compare two proposed spring-return mechanisms for a lever. Reports the difference between a closed slot and one too short to hold its pin. Changes nothing.
@@ -22718,6 +22759,134 @@ export default defineScript({
 
     const sheet = documents.sheet(ctx, { number: params.sheet, name: "COUNTERTOPS", discipline: "architecture" });
     documents.placeCalcBlock(ctx, sheet, "architecture.countertops", { x: mm(20), y: mm(20) }, { title: "SAMPLE COUNTERTOP", options: { ids: top, maxReachMm: 150, minStripMm: 75 } });
+  },
+});
+```
+
+## Check which rooms connect against a brief
+
+Three sample rooms in a row with a door in one shared wall and only a window in the other, checked for two required links and one prohibited link. With showcase on, it checks the Level 1 rooms on A-1165 and edits nothing.
+
+Run it: `npm run example -- space-adjacency`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/space-adjacency.ts`](../../packages/bim-script/examples/space-adjacency.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check which rooms connect, against a made-up brief.
+ *
+ * By default it draws three sample rooms in a row on their own level: a door
+ * in the wall between the first two, and only a window in the wall between
+ * the second and third. It then checks two required links (one met, one
+ * blocked by the wall with no door) and one prohibited link.
+ *
+ * With `showcase` on, it edits nothing and checks the Level 1 rooms on the
+ * Showcase as sheet A-1165 does.
+ *
+ * Run: npm run example -- space-adjacency
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space", "wall", "opening", "space_separator", "ceiling", "slab", "roof"] },
+  parameters: { showcase: { type: "boolean", label: "Check the Showcase Level 1 rooms (A-1165) and edit nothing", default: false } },
+  run(ctx, { showcase }) {
+    if (showcase) {
+      ctx.report("Level 1 adjacency (A-1165)", building.spaceAdjacency(ctx, [
+        { a: "sp-103", b: "sp-104", relation: "required" },
+        { a: "sp-101", b: "sp-102", relation: "required" },
+        { a: "sp-104", b: "sp-105", relation: "preferred" },
+        { a: "sp-101", b: "sp-103", relation: "prohibited" },
+      ]));
+      return;
+    }
+    ctx.note({ publicNote: "Draw three sample rooms on their own level to show which rooms connect." });
+    const level = building.level(ctx, { name: "Adjacency sample", elevation: units.mm(0) });
+    // Clear of anything else in the model.
+    const p = (x: number, y: number) => ({ x: units.mm(900_000 + x), y: units.mm(900_000 + y) });
+    const size = { level, height: units.mm(3000) };
+    building.walls(ctx, { ...size, thickness: units.mm(200), closed: true, points: [p(0, 0), p(9000, 0), p(9000, 4000), p(0, 4000)] });
+    const first = building.walls(ctx, { ...size, thickness: units.mm(100), points: [p(3000, 0), p(3000, 4000)] });
+    const second = building.walls(ctx, { ...size, thickness: units.mm(100), points: [p(6000, 0), p(6000, 4000)] });
+    const reception = building.spaceInWalls(ctx, { level, inside: p(1500, 2000), number: "S1", name: "Reception" });
+    const office = building.spaceInWalls(ctx, { level, inside: p(4500, 2000), number: "S2", name: "Office" });
+    const store = building.spaceInWalls(ctx, { level, inside: p(7500, 2000), number: "S3", name: "Store" });
+    building.door(ctx, { wall: first.element(1), along: units.mm(2000), width: units.mm(900), height: units.mm(2100) });
+    // A window is no way through: the office and the store share a wall but do not connect.
+    building.window(ctx, { wall: second.element(1), along: units.mm(2000), width: units.mm(1200), height: units.mm(1000), sill: units.mm(1000) });
+    ctx.label("Draw three sample rooms and check which ones connect");
+    ctx.report("Sample adjacency", building.spaceAdjacency(ctx, [
+      { a: reception, b: office, relation: "required" },
+      { a: office, b: store, relation: "required" },
+      { a: reception, b: store, relation: "prohibited" },
+    ]));
+  },
+});
+```
+
+## Compare rooms with a brief's counts and areas
+
+Four sample rooms, one with no use set, compared with a brief of offices and a meeting room by count and area per room. With showcase on, it compares the Level 1 rooms on A-1165 and edits nothing.
+
+Run it: `npm run example -- room-program`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/room-program.ts`](../../packages/bim-script/examples/room-program.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare rooms with a brief's counts and areas.
+ *
+ * By default it draws four sample rooms on their own level (two offices, a
+ * meeting room and a room with no use set) and compares them with a made-up
+ * brief that asks for three offices of 18 m² and one meeting room of 15 m².
+ * The room with no use can't be counted, so each count stays null rather
+ * than looking complete. The report gives each room's area against its target.
+ *
+ * With `showcase` on, it edits nothing and compares the Level 1 rooms on the
+ * Showcase with the brief on sheet A-1165.
+ *
+ * Run: npm run example -- room-program
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const uses = (useId: string) => ({ libraryId: "builtin:space-uses", useId });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space"] },
+  parameters: { showcase: { type: "boolean", label: "Compare the Showcase Level 1 rooms (A-1165) and edit nothing", default: false } },
+  run(ctx, { showcase }) {
+    if (showcase) {
+      ctx.report("Level 1 program (A-1165)", building.roomProgramComparison(ctx, {
+        name: "Level 1 brief (made up)",
+        targets: [
+          { use: uses("office_space"), requiredCount: 3, targetAreaPerSpace: units.of("area", 40, "m2") },
+          { use: uses("toilet_public"), requiredCount: 2, targetAreaPerSpace: units.of("area", 12, "m2") },
+          { use: uses("storage"), requiredCount: 1, targetAreaPerSpace: units.of("area", 30, "m2") },
+        ],
+        actualSpaceIds: ["sp-101", "sp-102", "sp-103", "sp-104", "sp-105"],
+      }));
+      return;
+    }
+    ctx.note({ publicNote: "Draw four sample rooms on their own level to compare them with a made-up brief." });
+    const level = building.level(ctx, { name: "Program sample", elevation: units.m(0) });
+    // Clear of anything else in the model.
+    const p = (x: number, y: number) => ({ x: units.m(950 + x), y: units.m(950 + y) });
+    const rect = (x0: number, x1: number, y1: number) => [p(x0, 0), p(x1, 0), p(x1, y1), p(x0, y1)];
+    const spaces = [
+      building.space(ctx, { level, number: "P1", name: "Office", use: "office_space", outline: rect(0, 5, 4) }),
+      building.space(ctx, { level, number: "P2", name: "Office", use: "office_space", outline: rect(5, 9, 4) }),
+      building.space(ctx, { level, number: "P3", name: "Meeting", use: "conference_meeting", outline: rect(9, 13, 3) }),
+      building.space(ctx, { level, number: "P4", name: "Office?", outline: rect(13, 17, 3) }),
+    ];
+    ctx.label("Draw four sample rooms and compare them with a brief");
+    ctx.report("Sample program", building.roomProgramComparison(ctx, {
+      name: "Sample brief (made up)",
+      targets: [
+        { use: uses("office_space"), requiredCount: 3, targetAreaPerSpace: units.of("area", 18, "m2") },
+        { use: uses("conference_meeting"), requiredCount: 1, targetAreaPerSpace: units.of("area", 15, "m2") },
+      ],
+      actualSpaceIds: spaces,
+    }));
   },
 });
 ```
@@ -39418,6 +39587,51 @@ export default defineScript({
 });
 ```
 
+## Connected wet sprinkler tree
+
+Connects two rated sprinklers through a hosted tee and reports synthetic flow, entry pressure and the governing outlet with plumbing.wetTree. See Showcase FP-602. Tee losses omitted.
+
+Run it: `npm run example -- fp-wet-tree`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fp-wet-tree.ts`](../../packages/bim-script/examples/fp-wet-tree.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Build a connected synthetic wet tree and read its current working snapshot. */
+import { building, defineScript, parts, plumbing, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name:"Level 1", elevation:units.mm(0) });
+    const system = {id:"ex-fp-tree",name:"Synthetic wet tree",kind:"fire_protection_wet"} as const;
+    const pipe = {type:"route_run",levelId,domain:"pipe",system,elevationMm:2500,
+      size:{shape:"pipe",nominalMm:25.4,material:"black_steel",spec:"sch40"}} as const;
+    const x = 301000, y = 269000;
+    ctx.edit({...pipe,idPrefix:"wet-main",points:[{x,y},{x:x+5000,y}]});
+    ctx.edit({...pipe,idPrefix:"wet-arm",points:[{x:x+3000,y},{x:x+3000,y:y+2000}],
+      from:{kind:"run_branch",segmentId:"wet-main-s1"}});
+    ctx.edit({type:"set_system_design",systemId:system.id,design:{pipe:{hazenC:120,frictionMethod:"hazen_williams"}}});
+    for (const arm of [false,true]) {
+      const id = arm ? "wet-B" : "wet-A";
+      const head = parts.part("Synthetic sprinkler",{category:"pipe_accessory",type:id});
+      head.cylinder({diameter:units.mm(40),height:units.mm(50)});
+      head.connectorAt({id:"inlet",label:"Inlet",domain:"pipe",systemKind:system.kind,shape:"round",diameter:units.in(1),
+        at:[units.mm(0),units.mm(0),units.mm(50)],facing:arm ? [0,-1,0] : [-1,0,0],flowDirection:"in",role:"load"});
+      const partType = parts.fpDeviceType(head.build(),"sprinkler",
+        units.of("k_factor",5.6,"gpm/psi^0.5"),units.of("pressure",arm ? 10 : 7,"psi"));
+      ctx.edit({type:"place_part",partId:id,typeId:id+"-type",mark:id,partType,levelId,
+        position:arm ? {x:x+3000,y:y+2000} : {x:x+5000,y},offsetMm:2450,discipline:"fire_protection"});
+      ctx.edit({type:"connect_runs",a:{elementId:arm ? "wet-arm-s1" : "wet-main-s1",port:"end"},b:{elementId:id,port:"inlet"}});
+    }
+    const result = plumbing.wetTree(ctx,system.id);
+    ctx.report("Wet tree", {totalGpm:result.totalGpm,entryPsi:result.entryPsi,
+      governing:result.audit.criticalPaths.map(h=>h.headId),receipt:result.receipt});
+    ctx.note({publicNote:"Synthetic working snapshot. Tee losses omitted. No supply or compliance assessment."});
+  },
+});
+```
+
 ## Fuel gas (hybrid 2 psi / 7 in. w.c.)
 
 A commercial kitchen and mechanical room supplied at 2 psi natural gas through a line pressure regulator to 7 in. w.c. appliances, with shutoff valve, drip leg, combustion exhaust/intake venting, IFGC 2021 zone-by-zone gas sizing, and a plan, live riser diagram, and gas schedules on sheet P-401.
@@ -48433,6 +48647,77 @@ export default defineScript({
     }
     ctx.report("Room bodies", bodies.map((b) => ({ room: b.roomId, floorOffsetMm: b.floorOffsetMm, heightMm: b.heightMm })));
     ctx.report("Rooms below their level", bodies.filter((b) => b.floorOffsetMm < 0).map((b) => b.roomId));
+  },
+});
+```
+
+## Check that objects brought in from an IFC file kept their class, storey and system
+
+Compares the five imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct keeps its system. Makes no edits.
+
+Run it: `npm run example -- ifc-import-checks --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-import-checks.ts`](../../packages/bim-script/examples/ifc-import-checks.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-checks --showcase
+ *
+ * Checks whether objects brought in from an IFC file kept what the file
+ * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
+ * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ *
+ * `ifc.importChecks(ctx, id, file)` compares what you say the file states
+ * (its IFC entity, the storey of one explicit containment, the one system
+ * it is assigned to directly, a flat slab's bottom and thickness in mm)
+ * with the landed record. Each check comes back `preserved`, `changed`,
+ * `unread` (you left it out: the file doesn't say it unambiguously) or
+ * `not_carried` (a level matched to the storey only by name and height
+ * carries no storey). It compares one record; it doesn't check a whole
+ * file. On an empty model the objects aren't there, so the script reports
+ * that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
+const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+// What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
+const FILE = [
+  { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
+  { id: "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2", file: { entity: "IfcWallStandardCase" } },
+  { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
+  { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
+  { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
+      "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
+      "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+    ],
+    levels: true,
+  },
+  parameters: {},
+  run(ctx) {
+    const present = FILE.filter(({ id }) => ctx.model.find(id));
+    if (present.length === 0) {
+      ctx.report("No imported objects", "This model has no G-934 import check objects. Run with --showcase.");
+      return;
+    }
+    if (present.length !== FILE.length) {
+      ctx.report("Missing G-934 objects", FILE.filter(({ id }) => !ctx.model.find(id)).map(({ id }) => id));
+    }
+    const results = present.map(({ id, file }) => ifc.importChecks(ctx, id, file));
+    ctx.report("Object checks", results.map((r) => ({
+      element: r.elementId,
+      checks: r.checks.map((c) => `${c.field}: ${c.status}`),
+    })));
+    ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
+      .filter((c) => c.status === "changed" || c.status === "not_carried")
+      .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
   },
 });
 ```

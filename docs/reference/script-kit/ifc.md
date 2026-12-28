@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.fittingInsulation`](#ifcfittinginsulation): How an IFC export writes each fitting's insulation: `shell` is `radius_elbow` (a smooth radius duct elbow's one continuous tube) or `conical_tap` (a conical tap on a flat face of a bare rectangular trunk, the cone and its collar offset square to their own surfaces between the tap's own trim planes); null when the file keeps the covering's thickness and material with no shape, and `reason` then says why in the words the export's warning for that fitting ends with ("the trunk wrap is exported without a cutout for this tap", "the layer would fold over the inside of this bend", …).
 - [`ifc.flex`](#ifcflex): A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open).
 - [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
+- [`ifc.importChecks`](#ifcimportchecks): Whether an element brought in from an IFC file kept what the file says of it.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
 
 ## ifc.importChoices
@@ -536,6 +537,87 @@ export default defineScript({
       });
       ctx.report(label, { ...run, standing: review.standing });
     }
+  },
+});
+```
+
+</details>
+
+## ifc.importChecks
+
+Whether an element brought in from an IFC file kept what the file says of it. Pass what the file states (`{ entity, storeyId, systemId, slabBottomMm, slabThicknessMm }`; leave out anything it doesn't say unambiguously). Returns `{ elementId, ifcGlobalId, checks }`, each check `{ field, label, status, file, landed, sourceField }` with status `preserved`, `changed`, `unread` or `not_carried`. Class is checked against the landed class's registered IFC entity; storey only against a level made from that storey (a level matched by name or height carries none); system for a pipe or duct run or fitting; bottom and thickness for a flat slab. Compares one record, not a whole file. Read the level (`levels: true`) and a run's system.
+
+```ts
+importChecks(ctx: ScriptContext, elementId: string, file: IfcImportFileReads): IfcImportChecksRead
+```
+
+Topics: ifc, import, import report, receipt, fidelity, class, storey, system, slab, IfcBuildingStorey, IfcDistributionSystem, round trip
+
+Search phrases: did the import keep the IFC class, check the storey of an imported object, is the imported duct still in its system, import report object checks, slab bottom after IFC import
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-checks --showcase
+ *
+ * Checks whether objects brought in from an IFC file kept what the file
+ * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
+ * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ *
+ * `ifc.importChecks(ctx, id, file)` compares what you say the file states
+ * (its IFC entity, the storey of one explicit containment, the one system
+ * it is assigned to directly, a flat slab's bottom and thickness in mm)
+ * with the landed record. Each check comes back `preserved`, `changed`,
+ * `unread` (you left it out: the file doesn't say it unambiguously) or
+ * `not_carried` (a level matched to the storey only by name and height
+ * carries no storey). It compares one record; it doesn't check a whole
+ * file. On an empty model the objects aren't there, so the script reports
+ * that and stops. Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
+const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+// What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
+const FILE = [
+  { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
+  { id: "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2", file: { entity: "IfcWallStandardCase" } },
+  { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
+  { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
+  { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
+      "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
+      "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+    ],
+    levels: true,
+  },
+  parameters: {},
+  run(ctx) {
+    const present = FILE.filter(({ id }) => ctx.model.find(id));
+    if (present.length === 0) {
+      ctx.report("No imported objects", "This model has no G-934 import check objects. Run with --showcase.");
+      return;
+    }
+    if (present.length !== FILE.length) {
+      ctx.report("Missing G-934 objects", FILE.filter(({ id }) => !ctx.model.find(id)).map(({ id }) => id));
+    }
+    const results = present.map(({ id, file }) => ifc.importChecks(ctx, id, file));
+    ctx.report("Object checks", results.map((r) => ({
+      element: r.elementId,
+      checks: r.checks.map((c) => `${c.field}: ${c.status}`),
+    })));
+    ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
+      .filter((c) => c.status === "changed" || c.status === "not_carried")
+      .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
   },
 });
 ```

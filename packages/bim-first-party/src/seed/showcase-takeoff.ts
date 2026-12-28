@@ -83,6 +83,7 @@ import { MASSING_OPTIONS } from "./showcase-massing-options";
 import { OWN_SECTION_GROUP } from "./showcase-own-sections";
 import { SHOWCASE_STEEL_GROUP } from "./showcase-steel-connectivity";
 import { EXCLUDE_SECONDARY_GIRDER } from "./showcase-secondary-girder";
+import { IFC_IMPORT_CHECKS_SHOWCASE_GROUP } from "./showcase-ifc-import-checks";
 import { EXCLUDE_GENERIC_IMPORT_STUDY } from "./showcase-generic-import-category";
 import { BUILDING_STARTER_GROUP } from "./showcase-building-starter";
 import { PLAN_READ_GROUP } from "./showcase-plan-read";
@@ -174,6 +175,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     FOOTING_STEP_GROUP,
     EXCLUDE_ANCHORAGE.value,
     EXCLUDE_GENERIC_IMPORT_STUDY.value,
+    IFC_IMPORT_CHECKS_SHOWCASE_GROUP,
     EXCLUDE_RENOVATION_PHASES.value,
     EXCLUDE_STOREFRONT.value,
     PLAN_READ_GROUP,
