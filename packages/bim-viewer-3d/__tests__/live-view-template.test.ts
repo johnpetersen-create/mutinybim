@@ -68,8 +68,9 @@ function opened(model: ModelState, view: ViewElement) {
   const inside = viewer as unknown as Inside;
   const planTexts = jest.spyOn(inside, "drawPlanTexts");
   viewer.setCategoryView(view);
-  viewer.setAuthored(model);
+  // Plan mode first: the view range and other trades' runs are worked out when the model is drawn, and changing mode draws nothing again.
   if (view.viewType === "floor_plan") viewer.setMode("plan", livePlanCutMm(model, view, 0));
+  viewer.setAuthored(model);
   const hidden = () => [...inside.hiddenElements].sort();
   /** Who is drawn see-through. */
   const faded = () => {
