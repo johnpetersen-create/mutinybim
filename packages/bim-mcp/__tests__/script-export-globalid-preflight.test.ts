@@ -13,8 +13,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "@permitzip/bim-ifc";
-import { asElementId, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc } from "@permitzip/bim-ifc";
+import { IfcText } from "../../bim-ifc/__tests__/i9-fixtures";
+import { MeshCache } from "@permitzip/bim-geometry";
+import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
+import { made, reed } from "../../bim-kernel/__tests__/fixtures/reed";
+import { asElementId, executeCommand, landImport, meshFileBodies, meshFileRecord, setPartMeshProvider, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { LOCAL_PROJECT_ID, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import type { ScriptExportRequest } from "@permitzip/bim-script";
@@ -122,6 +126,103 @@ describe("a chosen slab whose generated GlobalId an import already holds", () =>
     const [file] = await exportScriptRequests(clash, [NATIVE], { project: { id: "other-project" } });
     expect(file?.fileName).toMatch(/\.ifc$/);
     await expect(exportScriptRequests(clash, [NATIVE], { project: { id: LOCAL_PROJECT_ID } })).rejects.toThrow(/imported-slab.*Nothing was written\./);
+  }, 120_000);
+
+  it("reports the products the local export project can write, including a project-specific GlobalId clash", async () => {
+    const count = (id: string) => exportIfc({ model: clash, project: { id, name: "" }, timeStamp: "2026-12-28T00:00:00Z" }).report.counts.elements;
+    expect(count(clash.modelId)).toBe(count(LOCAL_PROJECT_ID) + 1);
+    const answer = await call("bim_run_script", { model_id: "clash", script: {
+      reads: { all: true },
+      source: [
+        'import { defineScript, ifc } from "@permitzip/bim-script";',
+        'export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {',
+        '  ctx.report("elements", ifc.exportReport(ctx).counts.elements);',
+        '} });',
+      ].join("\n"),
+    } });
+    expect(answer.report).toContainEqual({ label: "elements", value: count(LOCAL_PROJECT_ID) });
+  }, 120_000);
+
+  it("uses only this model's loaded mesh bodies in the isolated IFC report", async () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const points = f.add("IFCCARTESIANPOINTLIST3D", "((0.,0.,0.),(1000.,0.,0.),(1000.,800.,0.),(0.,800.,0.),(500.,400.,1200.)),$");
+    const mesh = f.add("IFCTRIANGULATEDFACESET", `#${points},$,.T.,((1,3,2),(1,4,3),(1,2,5),(2,3,5),(3,4,5),(4,1,5)),$`);
+    f.product("Level 1", "IFCBUILDINGELEMENTPROXY", "Pyramid", [0, 0, 0], f.body([mesh], "Body", "Tessellation"), "$");
+    const host = starterModel("pyramid");
+    const plan = importIfc(f.text(), { model: host, sourceId: "v1", sourceKey: "mesh", referenceId: "ref", label: "Pyramid", disciplines: ["architecture"], meshFiles: true });
+    const { model } = withUpgradePolicy(() => true, () => landImport(host, plan.records));
+    const part = Object.values(model.elements).find((e) => e.kind === "part");
+    if (!part) throw new Error("Expected imported pyramid");
+    const release = meshFileBodies.open(model.modelId);
+    try {
+      for (const [digest, bytes] of plan.meshFiles ?? []) expect(meshFileBodies.add(model.modelId, digest, bytes)).toBeNull();
+      const out = exportIfc({ model, project: { id: LOCAL_PROJECT_ID, name: "" }, timeStamp: "2026-12-28T00:00:00Z" });
+      expect(out.text).toContain("IFCTRIANGULATEDFACESET");
+      for (const modelId of [model.modelId, "other-model"]) {
+        await models.seed({ ...model, modelId });
+        const answer = await call("bim_run_script", { model_id: modelId, script: {
+          reads: { all: true },
+          source: [
+            'import { defineScript, ifc } from "@permitzip/bim-script";',
+            'export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {',
+            `  ctx.report("loaded", ifc.mesh(ctx, ${JSON.stringify(part.id)})?.loaded);`,
+            '  ctx.report("warnings", ifc.exportReport(ctx).warnings);',
+            '} });',
+          ].join("\n"),
+        } });
+        expect(answer.report).toContainEqual({ label: "loaded", value: modelId === model.modelId });
+        if (modelId === model.modelId) expect(answer.report).toContainEqual({ label: "warnings", value: out.report.warnings });
+      }
+    } finally {
+      release();
+    }
+  }, 120_000);
+
+  it("matches the host IFC warnings for Reed with and without a loaded surface", async () => {
+    const host = starterModel("reed");
+    const file = made();
+    const record = meshFileRecord(file.info);
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    const release = meshFileBodies.open(host.modelId);
+    try {
+      expect(meshFileBodies.add(host.modelId, file.info.digest, file.bytes)).toBeNull();
+      const placed = withUpgradePolicy(() => true, () => executeCommand({
+        ...host, elements: { ...host.elements, [record.id]: record },
+      }, {
+        type: "place_part", partId: "reed-1", typeId: "reed-type", partType: reed(file),
+        levelId: "level-1", position: { x: 5000, y: 3000 }, mark: "Reed",
+      }));
+      if (!placed.ok) throw new Error(placed.error.message);
+      const { model } = placed;
+      const out = exportIfc({ model, project: { id: LOCAL_PROJECT_ID, name: "" }, timeStamp: "2026-12-28T00:00:00Z" });
+      expect(out.text).toContain("IFCTRIANGULATEDFACESET");
+      expect(out.report.warnings.join(" ")).not.toContain("no body");
+      const calls = exporterCalls;
+      const check = (modelId: string) => call("bim_run_script", { model_id: modelId, script: {
+        reads: { all: true },
+        source: [
+          'import { defineScript, ifc } from "@permitzip/bim-script";',
+          'export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {',
+          '  ctx.report("warnings", ifc.exportReport(ctx).warnings);',
+          '} });',
+        ].join("\n"),
+      } });
+      // The same records with no loaded surface really do write a warning.
+      const unavailable = { ...model, modelId: "reed-without-file" };
+      await models.seed(unavailable);
+      const missing = await check(unavailable.modelId);
+      expect(missing.report).toContainEqual({ label: "warnings", value: expect.arrayContaining([expect.stringMatching(/reed-1.*no body/i)]) });
+      await models.seed(model);
+      const answer = await check(model.modelId);
+      expect(answer.report).toContainEqual({ label: "warnings", value: out.report.warnings });
+      expect(missing.apply_with).toBeUndefined();
+      expect(answer.apply_with).toBeUndefined();
+      expect(exporterCalls).toBe(calls);
+    } finally {
+      release();
+      setPartMeshProvider(null);
+    }
   }, 120_000);
 
   it("still exports the whole model", async () => {

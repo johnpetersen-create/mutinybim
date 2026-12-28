@@ -3,6 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { asElementId, type Command, type ModelState, type Wall } from "@permitzip/bim-kernel";
 import { defineScript, RUNNER_CONTRACT, runScript, type ScriptRunRequest } from "@permitzip/bim-script";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src";
@@ -44,8 +45,26 @@ const wallEdit = { type: "set_element_thickness", elementIds: ["wall"], thicknes
 const sillEdit = { type: "set_element_values", elementIds: ["window-type"], values: { "opening.sill_mm": 0 } } as const;
 const levelEdit = { type: "update_level", levelId: "L1", elevationMm: 300 } as const;
 
-async function preview(edit: typeof wallEdit | typeof sillEdit | typeof levelEdit, options: { grade?: boolean; offAreaWindow?: boolean; withRoof?: boolean } = {}) {
-  const model = site(!!options.grade, options.withRoof);
+const finishEdit = (pattern: string) => ({
+  type: "save_catalog_entry", entry: { type: "material", id: "project.finish", name: "Finish", category: "finish", color: "#cccccc", pattern },
+}) as const;
+
+/** The same site with a recess in its wall, which is only cut while the wall's project finish isn't glass. No command writes a recess yet. */
+function recessedSite(pattern: string, finishOn: "wall" | "type", withRoof?: boolean): ModelState {
+  const log = twoLevels("scoped-terrain-junctions");
+  log.head = site(false, withRoof);
+  log.ok(finishEdit(pattern));
+  if (finishOn === "type") log.ok({ type: "create_element_type", typeId: "wall-type", name: "Wall", forKinds: ["wall"], values: { "material.id": "project.finish" } });
+  const wall: Wall = {
+    ...(log.head.elements.wall as Wall),
+    cuts: [{ id: "niche", kind: "recess", face: "left", fromMm: 500, toMm: 1500, bottomMm: 0, topMm: 1000, depthMm: 50 }],
+    ...(finishOn === "type" ? { typeId: asElementId("wall-type") } : { values: { "material.id": "project.finish" } }),
+  };
+  return { ...log.head, elements: { ...log.head.elements, wall } };
+}
+
+async function preview(edit: typeof wallEdit | typeof sillEdit | typeof levelEdit | ReturnType<typeof finishEdit>, options: { grade?: boolean; offAreaWindow?: boolean; withRoof?: boolean; model?: ModelState } = {}) {
+  const model = options.model ?? site(!!options.grade, options.withRoof);
   const models = startInMemoryModelServer();
   const window = model.elements.window!;
   const elements = options.offAreaWindow ? {
@@ -56,7 +75,7 @@ async function preview(edit: typeof wallEdit | typeof sillEdit | typeof levelEdi
   const source = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {},
   run(ctx) { ctx.edit(${JSON.stringify(edit)}); } });`;
-  const script = defineScript({ kind: "layout", reads, parameters: {}, run(ctx) { ctx.edit(edit); } });
+  const script = defineScript({ kind: "layout", reads, parameters: {}, run(ctx) { ctx.edit(edit as Command); } });
   const run = async (request: ScriptRunRequest) => ({ ok: true as const, output: await runScript(script, request), ms: 1, bytes: 100 });
   const host = createLocalHost({ server: models, repoRoot: process.cwd(), runner: { id: "terrain", limits: RUNNER_CONTRACT, run } });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS });
@@ -114,4 +133,12 @@ it("reports the wall above the terrain when only its level moves", async () => {
 
 it("follows a contact's wall to its roof on a third storey when checking another level", async () => {
   expect(await preview(sillEdit, { withRoof: true })).toMatchObject({ total: 1, findings: [{ rule: "civil.terrain_wall_contact" }] });
+});
+
+it.each([["wall", false], ["type", false], ["wall", true]] as const)("follows a recessed wall when only its project finish changes (finish on the %s, roof on a third storey: %s)", async (finishOn, withRoof) => {
+  const recess = { rule: "civil.terrain_wall_contact", subject: "recess/niche/500/1500" };
+  expect(await preview(finishEdit("concrete"), { withRoof, model: recessedSite("glass", finishOn, withRoof) })).toMatchObject({ total: 1, findings: [recess] });
+  expect(await preview(finishEdit("glass"), { withRoof, model: recessedSite("concrete", finishOn, withRoof) })).toMatchObject({ total: 0 });
+  // An edit to the wall itself never takes a glazed wall for a solid one, whatever the script reads.
+  if (!withRoof) expect(await preview(wallEdit, { model: recessedSite("glass", finishOn) })).toMatchObject({ total: 0 });
 });

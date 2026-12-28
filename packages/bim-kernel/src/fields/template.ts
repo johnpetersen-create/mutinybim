@@ -92,13 +92,21 @@ function parse(text: string): ParsedTemplate {
   return { ok: true, parts: stack[0] as TemplatePart[], fields };
 }
 
+/** Value offsets in the filled text, so callers can account for clipping without matching by value. */
+export interface TemplateFieldSpan {
+  readonly path: string;
+  readonly start: number;
+  readonly end: number;
+}
+
 /**
  * Fill a parsed template. `value` answers one field path ("" when it has
  * none). Returns the text, whether any field had a value (a template with no
  * fields counts as having one), and the paths that had no value and no
- * fallback.
+ * fallback. If supplied, `printed` records only fields whose values survived
+ * optional groups, excluding literal fallback text.
  */
-export function fillTemplate(parts: readonly TemplatePart[], value: (path: string) => string): { readonly text: string; readonly any: boolean; readonly missing: readonly string[] } {
+export function fillTemplate(parts: readonly TemplatePart[], value: (path: string) => string, printed?: TemplateFieldSpan[]): { readonly text: string; readonly any: boolean; readonly missing: readonly string[] } {
   let text = "";
   let any = false;
   let dropGlued = false;
@@ -110,6 +118,7 @@ export function fillTemplate(parts: readonly TemplatePart[], value: (path: strin
     } else if (p.kind === "field") {
       const v = value(p.path);
       if (v) {
+        printed?.push({ path: p.path, start: text.length, end: text.length + v.length });
         any = true;
         text += v;
         dropGlued = false;
@@ -121,7 +130,7 @@ export function fillTemplate(parts: readonly TemplatePart[], value: (path: strin
         dropGlued = true;
       }
     } else {
-      const inner = fillGroup(p.parts, value, missing);
+      const inner = fillGroup(p.parts, value, missing, text.length, printed);
       if (inner !== null) {
         text += inner.text;
         if (inner.fields > 0) any = true;
@@ -137,21 +146,25 @@ function hasFields(parts: readonly TemplatePart[]): boolean {
 }
 
 /** A group prints only when every field directly inside it has a value (or a fallback); nested groups decide for themselves. */
-function fillGroup(parts: readonly TemplatePart[], value: (path: string) => string, missing: string[]): { text: string; fields: number } | null {
+function fillGroup(parts: readonly TemplatePart[], value: (path: string) => string, missing: string[], offset: number, printed?: TemplateFieldSpan[]): { text: string; fields: number } | null {
+  const start = printed?.length ?? 0;
   let text = "";
   let fields = 0;
   for (const p of parts) {
     if (p.kind === "text") text += p.text;
     else if (p.kind === "field") {
-      const v = value(p.path) || (p.fallback ?? "");
+      const raw = value(p.path);
+      if (raw) printed?.push({ path: p.path, start: offset + text.length, end: offset + text.length + raw.length });
+      const v = raw || (p.fallback ?? "");
       if (!v) {
         missing.push(p.path);
+        if (printed) printed.length = start;
         return null;
       }
       fields += 1;
       text += v;
     } else {
-      const inner = fillGroup(p.parts, value, missing);
+      const inner = fillGroup(p.parts, value, missing, offset + text.length, printed);
       if (inner) {
         text += inner.text;
         fields += inner.fields;

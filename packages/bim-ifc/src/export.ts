@@ -154,7 +154,7 @@ import { putParameterKey } from "./parameter-keys";
 import { baseQuantities } from "./base-quantities";
 import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
-import { isElementEntity, isFeatureElementEntity, ownAttributes, predefinedTypes, statedEnumMembers, turnedOperation, type StatedEnumAttribute } from "./schema-ifc4x3";
+import { ifcEntityName, isElementEntity, isFeatureElementEntity, ownAttributes, predefinedTypes, statedEnumMembers, turnedOperation, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { str255 } from "./labels";
 import { isIfc4Terrain, IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
@@ -258,11 +258,64 @@ export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA> {
    * profile stops at any warning): sets kept from imported files.
    */
   readonly notes?: readonly string[];
+  /**
+   * By IFC class, sorted: each building element written as a product of that class, and how many of them carry a
+   * property set or a quantity set of their own. Sets on the element's type aren't counted. Elements whose writer
+   * failed are not in it.
+   */
+  readonly coverage: Readonly<Record<string, IfcClassCoverage>>;
   /** The GlobalId each exported model record got, by its id. */
   readonly globalIds: Readonly<Record<string, string>>;
   readonly recordEvidence?: ExportRecordEvidence;
   /** With `include4d`: what the work schedule in the file holds, and the stages and links it could not write in full. */
   readonly workSchedule?: IfcWorkScheduleReport;
+}
+
+/** One IFC class in `IfcExportReport.coverage`. */
+export interface IfcClassCoverage {
+  readonly elements: number;
+  readonly withPropertySet: number;
+  readonly withQuantitySet: number;
+}
+
+/** Count actual occurrences and direct set attachments on the final graph. This includes generated
+ * products, omits dropped records, and sees only sets that survived unit and value conversion.
+ * Shared and type sets count once in the file. Only direct relationships contribute to coverage. */
+function writtenCoverage(g: StepGraph) {
+  const properties = new Set<number>();
+  const quantities = new Set<number>();
+  const products = new Map<number, string>();
+  g.each(({ type }, handle) => {
+    if (!type) throw new Error(`STEP handle #${handle} was reserved and never written`);
+    if (type === "IFCPROPERTYSET") properties.add(handle);
+    else if (type === "IFCELEMENTQUANTITY") quantities.add(handle);
+    else if (isElementEntity(type) && !isFeatureElementEntity(type)) {
+      const name = ifcEntityName(type);
+      if (name) products.set(handle, name);
+    }
+  });
+  const withPropertySet = new Set<number>();
+  const withQuantitySet = new Set<number>();
+  g.each(({ type, attrs }) => {
+    if (type !== "IFCRELDEFINESBYPROPERTIES") return;
+    const targets = attrs[4], set = attrs[5];
+    if (!targets || !("list" in targets) || !set || !("ref" in set)) return;
+    const marked = properties.has(set.ref) ? withPropertySet : quantities.has(set.ref) ? withQuantitySet : null;
+    if (!marked) return;
+    for (const target of targets.list) if (target && "ref" in target) marked.add(target.ref);
+  });
+  const rows = new Map<string, { elements: number; withPropertySet: number; withQuantitySet: number }>();
+  for (const [handle, name] of products) {
+    const row = rows.get(name) ?? { elements: 0, withPropertySet: 0, withQuantitySet: 0 };
+    row.elements++;
+    if (withPropertySet.has(handle)) row.withPropertySet++;
+    if (withQuantitySet.has(handle)) row.withQuantitySet++;
+    rows.set(name, row);
+  }
+  return {
+    coverage: Object.fromEntries([...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    propertySets: properties.size, quantitySets: quantities.size,
+  };
 }
 
 export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
@@ -958,9 +1011,16 @@ function recordCatalogue(bag: PropertyBag, profile: NonNullable<ReturnType<typeo
   bag.set("MutinyBIM_Placement", { kind: "number", name: "DrawnSectionArea", value: (sectionProperties(profile.outline).areaMm2 - voidArea) / 1e6, unit: "m2" });
 }
 
+/** Build and check the same graph as a whole-model download. Skip only formatting
+ * the completed graph as STEP lines and allocating the UTF-8 download buffer. */
+export function reportIfc(opts: IfcExportOptions): Pick<IfcExportResult, "report"> {
+  return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC_SCHEMA, undefined, "report"));
+}
+
+function writeIfc(opts: IfcExportOptions, schema: typeof IFC_SCHEMA, pass: undefined, output: "report"): Pick<IfcExportResult, "report">;
 function writeIfc(opts: IfcExportOptions, schema: typeof IFC_SCHEMA, pass: IdentityPass): IdentityPlan;
 function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass?: SelectionPass): IfcExportResult<Schema>;
-function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass?: SelectionPass | IdentityPass): IfcExportResult<Schema> | IdentityPlan {
+function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass?: SelectionPass | IdentityPass, output?: "report"): IfcExportResult<Schema> | IdentityPlan | Pick<IfcExportResult<Schema>, "report"> {
   const { model } = opts;
   const records = pass?.mode === "selection" ? pass.records : undefined;
   const plan = pass?.mode === "selection" ? pass.plan : undefined;
@@ -1332,8 +1392,6 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const setGuid = derivedIfcGuid(ns, `set:${key}:${w.key}`);
       g.add("IFCRELDEFINESBYPROPERTIES", [str(guids.rel("IfcRelDefinesByProperties", [objectGuid, setGuid])), $, $, $, list([objectRef]), w.ref]);
     }
-    counts.propertySets += bag.propertySetCount;
-    counts.quantitySets += bag.quantitySetCount;
     if (element && guids.byRecord[key] === objectGuid && ("classification" in element || "typeId" in element)) classificationOwners.set(key, objectRef);
     return written;
   };
@@ -1548,10 +1606,6 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (existing) return existing;
     const guid = guids.derived(`type:${key}`);
     const sets = bag && !bag.empty ? writeSets(g, units, bag, (n) => guids.derived(`set:type:${key}:${n}`)) : [];
-    if (bag) {
-      counts.propertySets += bag.psets.size;
-      counts.quantitySets += bag.qtos.size;
-    }
     const own = ownAttributes(entity);
     const tail = own.map((a): StepValue => {
       if (a === "PredefinedType") return en(predefinedType);
@@ -2857,7 +2911,6 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const written = writeSets(g, units, bag, () => guid)[0];
       if (!written) return;
       portSets.set(key, (shared = { ref: written.ref, guid, ports: [] }));
-      counts.propertySets++;
     }
     shared.ports.push(port);
   };
@@ -3409,6 +3462,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   for (const [id, reason] of shapelessInsulation) {
     if (guids.byRecord[id] !== undefined) warn(`${id}: its fitting insulation is in the file with its thickness but no shape: ${reason}.`);
   }
+  const { coverage, propertySets, quantitySets } = writtenCoverage(g);
+  counts.propertySets = propertySets;
+  counts.quantitySets = quantitySets;
   const header = {
     description: [schema === IFC4_ARCHITECTURE_SCHEMA ? "MutinyBIM bounded IFC4 subset" : "ViewDefinition [ReferenceView]"],
     implementationLevel: "2;1",
@@ -3422,15 +3478,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     schemas: [schema],
   };
   if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureGraph(model, g, warnings, guids.byRecord, header);
-  const text = serializeStep(header, g);
-  return {
-    text,
-    bytes: new TextEncoder().encode(text),
-    report: {
-      schema, counts, byEntity, skipped, warnings, globalIds: guids.byRecord,
-      ...(keptSetsOutOfProfile > 0 ? { notes: [`${keptSetsOutOfProfile === 1 ? "1 set" : `${keptSetsOutOfProfile} sets`} kept from imported IFC files left out: the IFC4 architecture profile writes the model's own fields only. Export IFC4X3_ADD2 to keep them.`] } : {}),
-      ...(evidenceIds ? { recordEvidence: recordEvidence(model, evidenceIds, guids.byRecord, leftOut, records !== undefined) } : {}),
-      ...(workSchedule ? { workSchedule } : {}),
-    },
+  const report: IfcExportReport<Schema> = {
+    schema, counts, byEntity, skipped, warnings, coverage, globalIds: guids.byRecord,
+    ...(keptSetsOutOfProfile > 0 ? { notes: [`${keptSetsOutOfProfile === 1 ? "1 set" : `${keptSetsOutOfProfile} sets`} kept from imported IFC files left out: the IFC4 architecture profile writes the model's own fields only. Export IFC4X3_ADD2 to keep them.`] } : {}),
+    ...(evidenceIds ? { recordEvidence: recordEvidence(model, evidenceIds, guids.byRecord, leftOut, records !== undefined) } : {}),
+    ...(workSchedule ? { workSchedule } : {}),
   };
+  if (output === "report") return { report };
+  const text = serializeStep(header, g);
+  return { text, bytes: new TextEncoder().encode(text), report };
 }

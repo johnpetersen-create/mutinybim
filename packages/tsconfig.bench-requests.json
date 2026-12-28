@@ -1,0 +1,6 @@
+{
+  "//": "The scripts of MutinyBench's request set. They share a header of helpers, and few use all of it, so unused names are allowed.",
+  "extends": "./tsconfig.bim.json",
+  "compilerOptions": { "noUnusedLocals": false, "noUnusedParameters": false },
+  "include": ["bim-bench/requests/**/*.ts"]
+}

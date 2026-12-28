@@ -14,7 +14,7 @@
 import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, hostVoidsOf, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost, PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
-import { runScript, sliceModel } from "@permitzip/bim-script";
+import { defineScript, ifc, runScript, sliceModel } from "@permitzip/bim-script";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -74,6 +74,10 @@ describe("i9-import-on-branch", () => {
     const archSource = source();
     const sourceWall = archSource.products.find((product) => product.name === "Wall A");
     expect(wall).toMatchObject({ outcome: "converted", sourceId: sourceWall?.sourceId, entity: "IfcWall", classLabel: "Walls" });
+    expect(wall?.outcome === "converted" && wall.objectChecks).toMatchObject([
+      { field: "class", outcome: "preserved", sourceValue: { value: "IfcWall" } },
+      { field: "storey", outcome: "not-carried", branchValue: null },
+    ]);
     expect(wall?.outcome === "converted" && head?.elements[wall.elementId]).toMatchObject({ kind: "wall", provenance: { ifcGlobalId: sourceWall?.sourceId } });
     expect(byName.get("B1")).toMatchObject({ outcome: "converted", entity: "IfcBeam" });
     expect(byName.get("Storefront")).toMatchObject({ outcome: "unreadable", entity: "IfcCurtainWall", sourceId: expect.stringMatching(/^[0-9A-Za-z_$]{22}$/), reason: expect.stringMatching(/no shape of its own/) });
@@ -84,6 +88,41 @@ describe("i9-import-on-branch", () => {
     expect(after.revision).toBe(before.revision);
     expect(Object.keys(after.elements).some((id) => id.startsWith("imp."))).toBe(false);
     expect(result.branch).toMatchObject({ baseModelId: "site-1", name: "Proposal: Main St shell", createdBy: rao.id, state: "open" });
+  });
+
+  it("reads the landed wall in a script against the same plain IFC values without editing the proposal", async () => {
+    const host = await InMemoryBranchHost.start(main());
+    const file = source();
+    const result = await landImportOnBranch(depsFor(host), { main: await host.main.store.head(), source: file,
+      referenceId: "ref-arch", sourceKey: "v1", branchName: "Read the object", actor: rao });
+    if (result.status !== "done") throw new Error("No proposal");
+    const row = result.report.objectEvidence?.rows.find((r) => r.name === "Wall A");
+    const product = file.products.find((r) => r.name === "Wall A");
+    const branch = await host.open(result.branch.modelId);
+    if (!branch || !product?.verifiedStoreyId || row?.outcome !== "converted") throw new Error("Wall A did not land");
+    const head = await branch.store.head();
+    const id = row.elementId;
+    const run = async (given: Parameters<typeof ifc.importChecks>[2]) => {
+      const script = defineScript({
+        kind: "layout", reads: { ids: [id], levels: true }, parameters: {},
+        run(ctx) {
+          const read = ifc.importChecks(ctx, id, given);
+          ctx.report("Checks", read.checks.map((c) => [c.field, c.status, c.file, c.landed]));
+        },
+      });
+      return runScript(script, {
+        slice: sliceModel(head, script.manifest.reads, [], [...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()]),
+        values: {}, scriptHash: "sha256:import-object-checks",
+      });
+    };
+    const report = await run({ entity: "IfcWall", storeyId: product.verifiedStoreyId });
+    expect(report.report?.[0]?.value).toEqual([
+      ["class", "preserved", "IfcWall", "IfcWall"],
+      ["storey", "not_carried", product.verifiedStoreyId, null],
+    ]);
+    await expect(run({ storyId: product.verifiedStoreyId } as never)).rejects.toThrow(/storyId.*storeyId/);
+    await expect(run([] as never)).rejects.toThrow(/needs what the file says/);
+    expect((await branch.store.head()).revision).toBe(head.revision);
   });
 
   it("marks a duplicate converted source id even when the colliding unreadable object is beyond the receipt sample", async () => {
@@ -105,6 +144,7 @@ describe("i9-import-on-branch", () => {
     if (result.status !== "done") throw new Error(`expected done, got ${result.status}`);
     expect(result.report.objectEvidence?.rows.find((row) => row.sourceId === productId))
       .toMatchObject({ outcome: "converted", ambiguousSource: true });
+    expect(result.report.objectEvidence?.rows.find((row) => row.sourceId === productId)).not.toHaveProperty("objectChecks");
   });
 
   it("Cancel between chunks closes the half-made branch and leaves Main alone", async () => {

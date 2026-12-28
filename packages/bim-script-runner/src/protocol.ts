@@ -46,6 +46,10 @@ export interface ScriptRunnerRequestFile {
     readonly scriptHash: string;
     readonly values: Readonly<Record<string, string | number | boolean>>;
     readonly slice: unknown;
+    /** Picture-free geometry, by original surface id and its own checked file digest. */
+    readonly modelSurfaces?: readonly (readonly [original: string, digest: string, bytes: string])[];
+    /** Authorized IFC solid bodies for the runner, separate from script-visible data. */
+    readonly modelMeshes?: readonly (readonly [digest: string, bytes: string])[];
   };
 }
 

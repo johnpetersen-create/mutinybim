@@ -652,6 +652,12 @@ export class GeometryReader {
     return items.length === 1 && this.readsRectangularSolid(items[0]);
   }
 
+  /** Evidence only: one direct extrusion of a rectangle or a closed straight-edged polygon, with no frame or profile read by fallback. */
+  readsPrismaticBody(t: StepToken | undefined): boolean {
+    const items = this.bodyItems(t);
+    return items.length === 1 && this.readsStraightProfile(items[0], "polygon");
+  }
+
   readsCircularBody(t: StepToken | undefined): boolean {
     const items = this.bodyItems(t);
     const profile = items.length === 1 ? this.extrusionProfile(items[0]) : null;

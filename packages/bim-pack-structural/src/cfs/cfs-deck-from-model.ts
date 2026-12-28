@@ -110,7 +110,28 @@ export function braceSpacing(inches: number, units?: UnitSystem): string {
   return units === "metric" ? stockThickness(inches * IN, units) : `${inches} in`;
 }
 
-function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: UnitSystem | undefined): CfsDeckRead {
+type DeckGeometry = Pick<CfsDeckRead, "members" | "saved" | "duplicateOf">;
+const drawings = new WeakMap<BimElement, { elements: Elements; geometry: DeckGeometry }>();
+
+/** Draw the same layout without solving loads, connections and rolling checks
+ * for an IFC export or a plan. Never use this partial read for engineering. */
+export function cfsDeckDrawing(elements: Elements, el: BimElement): readonly CfsDeckMember[] {
+  const kind = cfsDeckKind(el);
+  if (!kind) return [];
+  const full = memo.get(el);
+  let hit = drawings.get(el);
+  if (!hit || hit.elements !== elements) {
+    const geometry = full?.elements === elements && full.units === undefined ? full.read : compute(elements, el, kind, undefined, "geometry");
+    hit = { elements, geometry };
+    drawings.set(el, hit);
+  }
+  const { saved, duplicateOf, members } = hit.geometry;
+  return saved || duplicateOf ? [] : members;
+}
+
+function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: UnitSystem | undefined): CfsDeckRead;
+function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: undefined, scope: "geometry"): DeckGeometry;
+function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: UnitSystem | undefined, scope?: "geometry"): CfsDeckRead | DeckGeometry {
   const { settings, problems } = readCfsDeckSettings(el);
   const code = cfsCodeRecord(elements);
   const findings: FramingFinding[] = problems.map((p, i) => error("bad-setting", `A stored steel framing setting can't be read: ${p}.`, { subject: String(i) }));
@@ -171,6 +192,7 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
   if (twins.length > 1) findings.push({ code: "framed-twice", severity: "warning", message: `The ${kind} ${hostId} also has steel framing sets ${twins.slice(1).join(", ")}, which frame nothing. Delete them.` });
   const { members } = laid;
 
+  if (scope === "geometry") return { members, saved: base.saved, duplicateOf: base.duplicateOf };
   const parts = settings.saved ? savedDeckStatus(elements, el, host, members) : null;
   const stale = settings.saved !== null && (settings.saved.signature !== laid.signature || settings.saved.count !== members.length || !!parts?.changed);
   const mismatch = "Saved steel parts are missing or differ from the framing. Check the full model and framing inputs before saving again.";

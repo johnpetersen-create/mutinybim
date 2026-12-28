@@ -94,6 +94,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.daylight`](#buildingdaylight): A daylight study of rooms, typed: per room the mean and minimum daylight factor (meanDf, minDf as fractions, 0.02 = 2 %) under a CIE overcast sky, the illuminance on a workplane grid (mean, minimum, maximum and every point as measures), and shareAboveThreshold: the share of grid points at or above a threshold you supply (threshold: { daylightFactor } or { illuminance }; no rating-scheme threshold is built in). sky: "overcast" (default) or { kind: "sunny", at: "2027-03-21T12:00" }, the sun placed from the site's location at that local standard time (sky.sun gives altitude and azimuth).
 - [`building.countertop`](#buildingcountertop): Draws a countertop or vanity top with its cutouts and returns its id.
 - [`building.countertopReport`](#buildingcountertopreport): Reads each countertop (building.countertop) as it stands now: net and gross area in m2, volume, outer and cutout edge lengths, the casework whose top meets its underside, how much of it has no casework under it and how far its furthest spot reaches, each cutout's size, its narrowest strip and the elements standing in it, and what stands on top. problems names a top with nothing under it, an empty cutout, something running into the top where there is no cutout, a missing material, and, if you give maxReach or minStrip, a longer reach or a thinner strip.
+- [`building.spaceAdjacency`](#buildingspaceadjacency): Read only.
+- [`building.roomProgramComparison`](#buildingroomprogramcomparison): Read only.
 - [`building.furnitureList`](#buildingfurniturelist): Counts the furniture and casework placed in the model by mark, name, size and product, with their ids and rooms, and says what doesn't add up. problems names pieces with no mark or product, pieces in no room, one mark on different pieces, two marks on the same piece, and two pieces on one spot.
 - [`building.compartment`](#buildingcompartment): Names a fire compartment (a fire area, or a smoke one) and puts the rooms you list in it.
 - [`building.compartmentReport`](#buildingcompartmentreport): Reads each compartment (building.compartment, or a fire area drawn as an outline) as the model stands: its rooms, every wall round it with its length, fire rating, where the rating comes from, what is beyond it, and how far its top stops below the floor above, and each door, window and hole in those walls with its own rating.
@@ -3916,6 +3918,154 @@ export default defineScript({
 
     const sheet = documents.sheet(ctx, { number: params.sheet, name: "COUNTERTOPS", discipline: "architecture" });
     documents.placeCalcBlock(ctx, sheet, "architecture.countertops", { x: mm(20), y: mm(20) }, { title: "SAMPLE COUNTERTOP", options: { ids: top, maxReachMm: 150, minStripMm: 75 } });
+  },
+});
+```
+
+</details>
+
+## building.spaceAdjacency
+
+Read only. For 1 to 64 named pairs of spaces { a, b, relation }, with relation "required", "preferred" or "prohibited", says what lies between them on plan (nothing, a wall, or a room separator line) and lists the doors and empty openings from the floor up in a shared wall. Windows and small or high openings such as duct holes don't count, and a shared wall alone is not a connection. A room separator counts as a connection. Each pair gets outcome met, not_met or violated, and a blocker in words when it fails, naming the wall. Built on the analytical space boundaries (building.spaceBoundaries). Read levels and the kinds space, wall, opening, space_separator, ceiling, slab and roof (or reads.all); otherwise, or for a space with no closed outline, the report is not_checked with the reason, never a guess. A modeled connection is not an egress or passability finding.
+
+```ts
+spaceAdjacency(ctx: ScriptContext, pairs: readonly SpaceAdjacencyPair[]): SpaceAdjacencyReport
+```
+
+Topics: adjacency, space adjacency, room relationships, door between rooms, shared wall, required, preferred, prohibited, brief, program, A-1165
+
+Search phrases: do these rooms connect, check required adjacencies, which rooms must not open onto each other, is there a door between two rooms
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check which rooms connect, against a made-up brief.
+ *
+ * By default it draws three sample rooms in a row on their own level: a door
+ * in the wall between the first two, and only a window in the wall between
+ * the second and third. It then checks two required links (one met, one
+ * blocked by the wall with no door) and one prohibited link.
+ *
+ * With `showcase` on, it edits nothing and checks the Level 1 rooms on the
+ * Showcase as sheet A-1165 does.
+ *
+ * Run: npm run example -- space-adjacency
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space", "wall", "opening", "space_separator", "ceiling", "slab", "roof"] },
+  parameters: { showcase: { type: "boolean", label: "Check the Showcase Level 1 rooms (A-1165) and edit nothing", default: false } },
+  run(ctx, { showcase }) {
+    if (showcase) {
+      ctx.report("Level 1 adjacency (A-1165)", building.spaceAdjacency(ctx, [
+        { a: "sp-103", b: "sp-104", relation: "required" },
+        { a: "sp-101", b: "sp-102", relation: "required" },
+        { a: "sp-104", b: "sp-105", relation: "preferred" },
+        { a: "sp-101", b: "sp-103", relation: "prohibited" },
+      ]));
+      return;
+    }
+    ctx.note({ publicNote: "Draw three sample rooms on their own level to show which rooms connect." });
+    const level = building.level(ctx, { name: "Adjacency sample", elevation: units.mm(0) });
+    // Clear of anything else in the model.
+    const p = (x: number, y: number) => ({ x: units.mm(900_000 + x), y: units.mm(900_000 + y) });
+    const size = { level, height: units.mm(3000) };
+    building.walls(ctx, { ...size, thickness: units.mm(200), closed: true, points: [p(0, 0), p(9000, 0), p(9000, 4000), p(0, 4000)] });
+    const first = building.walls(ctx, { ...size, thickness: units.mm(100), points: [p(3000, 0), p(3000, 4000)] });
+    const second = building.walls(ctx, { ...size, thickness: units.mm(100), points: [p(6000, 0), p(6000, 4000)] });
+    const reception = building.spaceInWalls(ctx, { level, inside: p(1500, 2000), number: "S1", name: "Reception" });
+    const office = building.spaceInWalls(ctx, { level, inside: p(4500, 2000), number: "S2", name: "Office" });
+    const store = building.spaceInWalls(ctx, { level, inside: p(7500, 2000), number: "S3", name: "Store" });
+    building.door(ctx, { wall: first.element(1), along: units.mm(2000), width: units.mm(900), height: units.mm(2100) });
+    // A window is no way through: the office and the store share a wall but do not connect.
+    building.window(ctx, { wall: second.element(1), along: units.mm(2000), width: units.mm(1200), height: units.mm(1000), sill: units.mm(1000) });
+    ctx.label("Draw three sample rooms and check which ones connect");
+    ctx.report("Sample adjacency", building.spaceAdjacency(ctx, [
+      { a: reception, b: office, relation: "required" },
+      { a: office, b: store, relation: "required" },
+      { a: reception, b: store, relation: "prohibited" },
+    ]));
+  },
+});
+```
+
+</details>
+
+## building.roomProgramComparison
+
+Read only. Compares a named brief of up to 16 targets { use: { libraryId, useId }, requiredCount?, targetAreaPerSpace? } with up to 64 supplied space IDs. Matches by space use (library and ID), never by room name. Each row counts and measures the supplied spaces of that use and gives the count difference; each space is measured (with its area against the target), outside_program, or not_checked with a reason (unread, not_a_space, no_use, unplaced, unreviewed_detection, open_boundary, unsupported_bounds, invalid_outline). A row's actualCount is null when a space not checked could change it, so a partial count never looks complete. Only the supplied spaces are counted, not the whole model. Space uses from the built-in catalog have libraryId "builtin:space-uses".
+
+```ts
+roomProgramComparison(ctx: ScriptContext, spec: RoomProgramSpec): RoomProgramComparison
+```
+
+Topics: room program, space program, brief, room counts, target area, planned versus modeled, space use, A-1165
+
+Search phrases: compare rooms with the brief, check the room program, how many offices does the brief need, room areas against targets
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare rooms with a brief's counts and areas.
+ *
+ * By default it draws four sample rooms on their own level (two offices, a
+ * meeting room and a room with no use set) and compares them with a made-up
+ * brief that asks for three offices of 18 m² and one meeting room of 15 m².
+ * The room with no use can't be counted, so each count stays null rather
+ * than looking complete. The report gives each room's area against its target.
+ *
+ * With `showcase` on, it edits nothing and compares the Level 1 rooms on the
+ * Showcase with the brief on sheet A-1165.
+ *
+ * Run: npm run example -- room-program
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const uses = (useId: string) => ({ libraryId: "builtin:space-uses", useId });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["space"] },
+  parameters: { showcase: { type: "boolean", label: "Compare the Showcase Level 1 rooms (A-1165) and edit nothing", default: false } },
+  run(ctx, { showcase }) {
+    if (showcase) {
+      ctx.report("Level 1 program (A-1165)", building.roomProgramComparison(ctx, {
+        name: "Level 1 brief (made up)",
+        targets: [
+          { use: uses("office_space"), requiredCount: 3, targetAreaPerSpace: units.of("area", 40, "m2") },
+          { use: uses("toilet_public"), requiredCount: 2, targetAreaPerSpace: units.of("area", 12, "m2") },
+          { use: uses("storage"), requiredCount: 1, targetAreaPerSpace: units.of("area", 30, "m2") },
+        ],
+        actualSpaceIds: ["sp-101", "sp-102", "sp-103", "sp-104", "sp-105"],
+      }));
+      return;
+    }
+    ctx.note({ publicNote: "Draw four sample rooms on their own level to compare them with a made-up brief." });
+    const level = building.level(ctx, { name: "Program sample", elevation: units.m(0) });
+    // Clear of anything else in the model.
+    const p = (x: number, y: number) => ({ x: units.m(950 + x), y: units.m(950 + y) });
+    const rect = (x0: number, x1: number, y1: number) => [p(x0, 0), p(x1, 0), p(x1, y1), p(x0, y1)];
+    const spaces = [
+      building.space(ctx, { level, number: "P1", name: "Office", use: "office_space", outline: rect(0, 5, 4) }),
+      building.space(ctx, { level, number: "P2", name: "Office", use: "office_space", outline: rect(5, 9, 4) }),
+      building.space(ctx, { level, number: "P3", name: "Meeting", use: "conference_meeting", outline: rect(9, 13, 3) }),
+      building.space(ctx, { level, number: "P4", name: "Office?", outline: rect(13, 17, 3) }),
+    ];
+    ctx.label("Draw four sample rooms and compare them with a brief");
+    ctx.report("Sample program", building.roomProgramComparison(ctx, {
+      name: "Sample brief (made up)",
+      targets: [
+        { use: uses("office_space"), requiredCount: 3, targetAreaPerSpace: units.of("area", 18, "m2") },
+        { use: uses("conference_meeting"), requiredCount: 1, targetAreaPerSpace: units.of("area", 15, "m2") },
+      ],
+      actualSpaceIds: spaces,
+    }));
   },
 });
 ```

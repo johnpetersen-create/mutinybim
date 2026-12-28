@@ -11,6 +11,11 @@
  */
 import { scriptDefaultExport } from "@permitzip/bim-library";
 import * as kit from "@permitzip/bim-script";
+// The IFC writer registers on the kernel's export point as it loads, so `ifc.exportReport` in a script reads the same
+// writer a host's export runs. It loads with the kit (before any request), not per run.
+import "@permitzip/bim-ifc";
+import { addImportedBodyFallback, isStoredFile, meshFileBodies, meshFileDigestsOf, readSkinFile, shapeFileDigestsIn, type SkinFile } from "@permitzip/bim-kernel";
+import { z } from "zod";
 import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { answerOnce, scriptErrorWords, scriptLineOf } from "./answer-once";
@@ -57,6 +62,29 @@ async function runOnce(raw: string): Promise<ChildLine> {
   if (typeof source !== "string" || typeof scriptHash !== "string") throw new Error("The run request needs source and scriptHash.");
   const parsedSlice = kit.modelSliceSchema.safeParse(slice);
   if (!parsedSlice.success) throw new Error(`The run request's slice isn't a model slice: ${parsedSlice.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
+  const surfaces = new Map<string, SkinFile>();
+  if ("modelMeshes" in request || "modelSurfaces" in request) {
+    const model = parsedSlice.data as kit.ModelSlice;
+    if (!model.complete || model.areaOnly) throw new Error("Mesh files require the complete model.");
+    const names = new Set(meshFileDigestsOf(model.elements));
+    const files = z.array(z.tuple([z.string(), z.string()])).parse("modelMeshes" in request ? request.modelMeshes : []);
+    for (const [digest, bytes] of files) {
+      if (!names.delete(digest)) throw new Error("Unexpected or duplicate mesh file.");
+      const problem = meshFileBodies.add(model.modelId, digest, Buffer.from(bytes, "base64"));
+      if (problem || !meshFileBodies.exactMesh(model.modelId, digest)) throw new Error("Invalid model mesh file.");
+    }
+    if ("modelSurfaces" in request) {
+      const used = new Set(Object.values(model.elements).flatMap((el) => el.kind === "part_type" ? shapeFileDigestsIn(el.definition) : []));
+      for (const [original, digest, encoded] of z.array(z.tuple([z.string(), z.string(), z.string()])).parse(request.modelSurfaces)) {
+        if (!names.delete(original) || !used.has(original)) throw new Error("Unexpected or duplicate model surface.");
+        const bytes = Buffer.from(encoded, "base64");
+        if (!await isStoredFile(digest, bytes)) throw new Error("Invalid surface digest.");
+        const file = readSkinFile(digest, bytes);
+        if (typeof file === "string" || file.pictures.length) throw new Error("Invalid surface geometry.");
+        surfaces.set(original, file);
+      }
+    }
+  }
   const addOns = parsedSlice.data.addOns;
   // The add-ons load only for a run whose slice names them: a run with none starts without their code in the heap the cap limits, and an opt-in add-on loads only when the slice pins it.
   const packs = addOns ? await (await import("./addons")).installRunAddOns(addOns) : undefined;
@@ -79,8 +107,14 @@ async function runOnce(raw: string): Promise<ChildLine> {
   }
   // What this machine carries (ids and versions only; nothing loads): a refused add-on switch says it can be switched on outside the script only for these.
   const carriedAddOns = OPT_IN_ADDONS.map(({ id, version }) => ({ id, version }));
-  const output = await kit.runScript(definition, { slice: parsedSlice.data as kit.ModelSlice, values: resolved, scriptHash, ...(packs ? { packs } : {}), carriedAddOns });
-  return { ok: true, output, manifest: definition.manifest };
+  // One process serves one script. Keep the projection out of the persisted file store.
+  const release = surfaces.size ? addImportedBodyFallback({ body: () => null, skin: (digest) => surfaces.get(digest) ?? null }) : undefined;
+  try {
+    const output = await kit.runScript(definition, { slice: parsedSlice.data as kit.ModelSlice, values: resolved, scriptHash, ...(packs ? { packs } : {}), carriedAddOns });
+    return { ok: true, output, manifest: definition.manifest };
+  } finally {
+    release?.();
+  }
 }
 
 /** A stopped run's line, with the kernel's details when it refused an edit. */

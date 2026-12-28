@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, DEFAULT_SETTINGS, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, projectMaterialRecordId, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { bindModelPacks, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { qty } from "@permitzip/bim-units";
 import { CREATE_FEATURE_LINE } from "../src/feature-lines";
 import { gradingSurfaceRecord, type TinFace, type TinVertex } from "../src/surfaces";
 import { CREATE_TERRAIN_WALL_CONTACT, type TerrainWallContact } from "../src/terrain-wall-intent";
 import {
-  evaluateTerrainWallContact, TERRAIN_WALL_CONTACT_RULE, TERRAIN_WALL_GRADE_RULE, terrainWallFindings,
+  evaluateTerrainWallContact, TERRAIN_WALL_CONTACT_RULE, TERRAIN_WALL_GRADE_RULE, terrainWallFindings, terrainWallReadIssue, WALL_TERRAIN_RULES,
 } from "../src/wall-terrain-checks";
 import { CIVIL_SET, commit } from "./fixtures/synthetic-site";
 
@@ -225,4 +225,119 @@ test("a full-length oblique contact checks the fraction beyond the rounded end o
   expect(result[0]?.span).toMatchObject({ kind: "below-wall", distanceMm: 100 });
   expect(result[0]?.span?.fromMm).toBeCloseTo(last, 5);
   expect(result[0]?.span?.toMm).toBeCloseTo(length, 5);
+});
+
+test("a recess at the terrain edge's elevation is named and left out: terrain is only measured to the face", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])), { to: at(3000) });
+  const cut = (face: "left" | "right", fromMm: number, bottomMm = 0): ModelState => {
+    const wall = saved.elements.wall;
+    if (wall?.kind !== "wall") throw new Error("no wall");
+    const cuts = [{ id: "r", kind: "recess", face, fromMm, toMm: fromMm + 1000, bottomMm, topMm: bottomMm + 1000, depthMm: 50 }] as const;
+    return { ...saved, elements: { ...saved.elements, wall: { ...wall, cuts } } };
+  };
+  const named = findings(cut("left", 2500));
+  expect(named).toHaveLength(1);
+  expect(named[0]!.message).toContain("A recess in the wall face");
+  expect(named[0]!.message).toMatch(/2.500 mm–3.000 mm/);
+  expect(findings(cut("right", 2500))).toEqual([]);
+  expect(findings(cut("left", 3500))).toEqual([]);
+  // The wall stands at 1000 and the terrain at 1100, so a recess from 500 up is clear of it.
+  expect(findings(cut("left", 2500, 500))).toEqual([]);
+
+  // Two can share an id, and both are named.
+  const both = cut("left", 500);
+  const wall = both.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const twin = { ...wall, cuts: [...wall.cuts!, { ...wall.cuts![0]!, fromMm: 2000, toMm: 2500 }] };
+  expect(findings({ ...both, elements: { ...both.elements, wall: twin } })).toHaveLength(2);
+});
+
+test.each([false, true])("lint keeps both clipped spans when recesses share a name and start (longer first: %s)", longerFirst => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])), { from: at(1000), to: at(3000) });
+  const wall = saved.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const short = { id: "r", kind: "recess", face: "left", fromMm: 500, toMm: 1500, bottomMm: 0, topMm: 1000, depthMm: 50 } as const;
+  const long = { ...short, fromMm: 750, toMm: 2500 };
+  const cuts = longerFirst ? [long, short] : [short, long];
+  const result = findings({ ...saved, elements: { ...saved.elements, wall: { ...wall, cuts } } });
+  expect(result.map(f => f.subject).sort()).toEqual(["recess/r/1000/1500", "recess/r/1000/2500"]);
+  expect(result.map(f => f.at.x_ft * 304.8).sort((a, b) => a - b)).toEqual([expect.closeTo(1250), expect.closeTo(1750)]);
+  for (const finding of result) expect(finding.elementIds).toEqual(["c", "tin", "wall"]);
+});
+
+test("a setback at recess height marks the clipped midpoint on a sloping wall base", () => {
+  const saved = bind(site(surface([[0, 6000, 150, 1500, 1500]])), { from: at(1000), to: at(3000) });
+  const wall = saved.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 500, toMm: 2500, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  const bodyProfile = [{ atMm: 0, baseMm: 0, topMm: 3000 }, { atMm: 6000, baseMm: 600, topMm: 3600 }];
+  const model = { ...saved, elements: { ...saved.elements, wall: { ...wall, bodyProfile, cuts } } };
+  const raw = withPackSet(CIVIL_SET, () => evaluateTerrainWallContact(model, { ...contact, from: at(1000), to: at(3000) }, 12.7));
+  expect(raw.find(f => f.subject.startsWith("recess/"))?.span).toEqual({
+    kind: "recess", cutId: "r", fromMm: 1000, toMm: 2500, stationMm: 1750, distanceMm: null, elevationMm: null,
+  });
+  const result = findings(model).find(f => f.subject?.startsWith("recess/"));
+  // At 1750 mm along the clipped face the base has risen 175 mm above the 1000 mm level.
+  expect(result?.at).toMatchObject({ level: "Ground", x_ft: expect.closeTo(1750 / 304.8), y_ft: expect.closeTo(100 / 304.8), z_ft: expect.closeTo(1175 / 304.8) });
+  expect(result?.message).toContain("at the terrain edge's elevation");
+  expect(result?.message).not.toContain("meets");
+});
+
+test("a real door with the same id as a recess measurement keeps its own terrain finding", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])));
+  const door = commit(saved, { type: "create_hosted", kind: "opening", hostId: "wall", side: 1,
+    elementId: "recess/0", openingType: "door", s: 2200, size: { widthMm: 900, heightMm: 2100 } });
+  const wall = door.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 500, toMm: 1500, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  const result = findings({ ...door, elements: { ...door.elements, wall: { ...wall, cuts } } });
+  expect(result).toHaveLength(2);
+  expect(result).toContainEqual(expect.objectContaining({ subject: "opening/recess/0/1750", elementIds: ["c", "recess/0", "tin", "wall"] }));
+  expect(result.filter(f => f.message.includes("A recess in the wall face"))).toHaveLength(1);
+});
+
+test("a recessed wall is read again when its type becomes a curtain wall", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])));
+  const wall = saved.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  const type = (value: string) => ({ id: "t", version: 1, authoredRev: {}, kind: "element_type", name: "T", forKinds: ["wall"], values: { "architecture.wall_function": value } }) as unknown as BimElement;
+  const solid: ModelState = { ...saved, elements: { ...saved.elements, wall: { ...wall, cuts, typeId: asElementId("t") }, t: type("EXTERIOR") } };
+  expect(findings(solid)).toHaveLength(1);
+  expect(WALL_TERRAIN_RULES[0]!.dependencyIds!(solid, solid.elements.c!)).toContain("t");
+  expect(terrainWallReadIssue({ ...solid, elements: { ...solid.elements, t: undefined } } as unknown as ModelState, contact, { holdsAll: (kind) => kind !== "element_type" })).toContain('wall type "t"');
+  expect(findings({ ...solid, elements: { ...solid.elements, t: type("CURTAIN") } })).toEqual([]);
+});
+
+test("a recessed wall's project materials are named as inputs, its own and its type's, and a plain wall names nothing new", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])));
+  const wall = saved.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
+  const type = { id: "t", version: 1, authoredRev: {}, kind: "element_type", name: "T", forKinds: ["wall"], values: { "material.id": "project.shared" } } as unknown as BimElement;
+  const named = (over: Partial<typeof wall>) => {
+    const model: ModelState = { ...saved, elements: { ...saved.elements, wall: { ...wall, ...over }, t: type } };
+    const [first, ...rest] = WALL_TERRAIN_RULES.map((rule) => rule.dependencyIds!(model, model.elements.c!));
+    for (const other of rest) expect(other).toEqual(first);
+    // Nobody can add a material that was deleted, so a partial read is never refused for one.
+    expect(terrainWallReadIssue(model, contact, { holdsAll: (kind) => kind !== "service_catalog" })).toBeNull();
+    return first;
+  };
+  const plain = ["wall", "tin", "L1"];
+  const own = { "material.id": " Project.Own " };
+  expect(named({})).toEqual(plain);
+  expect(named({ typeId: asElementId("t"), values: own })).toEqual(plain);
+  expect(named({ cuts: [], typeId: asElementId("t"), values: own })).toEqual(plain);
+  expect(named({ cuts })).toEqual(plain);
+  expect(named({ cuts, values: { "material.id": "concrete" } })).toEqual(plain);
+  expect(named({ cuts, values: own })).toEqual([...plain, projectMaterialRecordId("project.own")]);
+  expect(named({ cuts, typeId: asElementId("t"), values: own })).toEqual([...plain, "t", projectMaterialRecordId("project.own"), projectMaterialRecordId("project.shared")]);
+});
+
+test("an empty cut list does not require a type outside the script's read", () => {
+  const saved = bind(site(surface([[0, 6000, 100, 1100, 1100]])));
+  const wall = saved.elements.wall;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  const model = { ...saved, elements: { ...saved.elements, wall: { ...wall, cuts: [], typeId: asElementId("unread") } } };
+  expect(terrainWallReadIssue(model, contact, { holdsAll: (kind) => kind !== "element_type" })).toBeNull();
 });

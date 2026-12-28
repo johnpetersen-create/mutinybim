@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { meshFileBodies, meshFileDigestsOf, shapeFileDigestsIn, skinGeometryFile } from "@permitzip/bim-kernel";
 import { type PackSet } from "@permitzip/bim-kernel/packs";
 import { DISCOVERY_CAPS, DISCOVERY_LIMIT, type RunnerLimits, type DiscoveryRequest, type ScriptRunRequest, ScriptOutputError, parseScriptOutput, scriptRefusalSchema, type ScriptRunResult } from "@permitzip/bim-script";
 import { scriptManifestSchema } from "@permitzip/bim-library";
@@ -46,7 +47,38 @@ export function requestFileFor(request: ScriptRunRequest | DiscoveryRequest, lim
     return { v: 1, limits: discoveryLimits(limits), run: { discover, offset, addOns } };
   }
   const { source, scriptHash, values, slice } = request;
-  return { v: 1, limits, run: { source, scriptHash, values, slice } };
+  const run = { source, scriptHash, values, slice };
+  if (!slice.complete || slice.areaOnly) return { v: 1, limits, run };
+  // Only geometry in this complete, authorized slice. Leave room for base64,
+  // decoded triangles and the writer. Never forward original skin or picture files.
+  const modelMeshes: [string, string][] = [];
+  const modelSurfaces: [string, string, string][] = [];
+  let used: Set<string> | undefined;
+  const exportUnavailableSurfaces: string[] = [];
+  let remaining = limits.memoryMb * 1024 * 1024 / 8;
+  for (const digest of meshFileDigestsOf(slice.elements)) {
+    const skin = meshFileBodies.skin(slice.modelId, digest);
+    if (skin) {
+      used ??= new Set(Object.values(slice.elements).flatMap((el) => el.kind === "part_type" ? shapeFileDigestsIn(el.definition) : []));
+      const geometry = used.has(digest) ? skinGeometryFile(skin) : null;
+      if (!geometry || typeof geometry === "string") {
+        exportUnavailableSurfaces.push(digest);
+        continue;
+      }
+      remaining -= geometry.bytes.byteLength;
+      if (remaining < 0) return { v: 1, limits, run: { ...run, slice: { ...slice, exportMeshLimit: true } } };
+      modelSurfaces.push([digest, geometry.info.digest, Buffer.from(geometry.bytes).toString("base64")]);
+      continue;
+    }
+    if (!meshFileBodies.exactMesh(slice.modelId, digest)) continue;
+    const file = meshFileBodies.file(slice.modelId, digest);
+    if (!file) continue;
+    remaining -= file.byteLength;
+    if (remaining < 0) return { v: 1, limits, run: { ...run, slice: { ...slice, exportMeshLimit: true } } };
+    modelMeshes.push([digest, Buffer.from(file).toString("base64")]);
+  }
+  const authorized = exportUnavailableSurfaces.length ? { ...run, slice: { ...slice, exportUnavailableSurfaces } } : run;
+  return { v: 1, limits, run: { ...authorized, ...(modelMeshes.length ? { modelMeshes } : {}), ...(modelSurfaces.length ? { modelSurfaces } : {}) } };
 }
 
 /** Only a bounded JSON page can come back from a discovery job. */

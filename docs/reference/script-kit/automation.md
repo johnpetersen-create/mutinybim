@@ -7,7 +7,7 @@ Building automation and HVAC controls. Review rooftop unit points, assign I/O an
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`automation.drawings`](#automationdrawings): Preview five live Building Automation sheets for one rooftop unit.
-- [`automation.review`](#automationreview): Trace connected supply outlets and return grilles by level in airflow.
+- [`automation.review`](#automationreview): Check the rooftop sensor assignment. `confirmed` is true only when the sensor is placed in its assigned room and the unit serves that room.
 - [`automation.configure`](#automationconfigure): Preview a rooftop unit's control assignments using its linked controller. changes.channels sets controller terminals and changes.bacnet.instances sets object instances (0 to 4194302), each by a control point's mark or id; both are saved on the control points themselves, so the drawings, the points list and the BACnet list show the same ones.
 - [`automation.simulate`](#automationsimulate): Run a built-in RTU sequence scenario offline using an ID from automation.review(ctx, spec).operation.tests.
 
@@ -63,13 +63,15 @@ export default defineScript({
 
 ## automation.review
 
-Trace connected supply outlets and return grilles by level in airflow. Review integration.fanProof, exhaust airflow, DDC and equipment responsibilities, wired I/O and BACnet point ownership with CSV. `operation` is the offline simulation's own case, for automation.simulate; the unit's sequence, alarms and field tests are in sequence.review. No device access.
+Check the rooftop sensor assignment. `confirmed` is true only when the sensor is placed in its assigned room and the unit serves that room. Trace supply outlets and return grilles by level in airflow. Review integration.fanProof, exhaust airflow, DDC and equipment responsibilities, wired I/O and BACnet point ownership with CSV. `operation` is the offline simulation's own case, for automation.simulate; the unit's sequence, alarms and field tests are in sequence.review. No device access.
 
 ```ts
 review(ctx: ScriptContext, spec: RtuReviewSpec): RtuReview
 ```
 
 Topics: building automation, BAS, HVAC controls, DDC, RTU, points list, fan proof, mechanical.rtu_controls, commissioning, CSV, BACnet points, point mapping, sequence of operations, alarm matrix, trends, trend logs
+
+Search phrases: rooftop sensor assignment
 
 <details><summary>Example script</summary>
 

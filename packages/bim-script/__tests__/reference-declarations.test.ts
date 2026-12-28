@@ -9,6 +9,8 @@ import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { kitExampleSource } from "../src/example-source";
 import { DEFAULT_SETTINGS, PART_HOSTING_MODES, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
+// Hosts load the IFC writer onto the kernel's export point; ifc.exportReport's example reads it.
+import "@permitzip/bim-ifc";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { typeCheck } from "./support/type-check";
 

@@ -657,12 +657,22 @@ export const partTypeDefinitionSchema = z.object({
 });
 export type PartTypeDefinition = z.infer<typeof partTypeDefinitionSchema>;
 
-/** For reading a stored definition (a firm part, a model's pinned type): the writer schema with any registry-shaped category kept (`readPartCategory`), and any mounting (`knownHostingMode`). */
+/** For stored library definitions: accept any registry-shaped category (`readPartCategory`) and any mounting (`knownHostingMode`). Read accumulated model types with `mergedPartTypeDefinitionSchema` instead. */
 export const storedPartTypeDefinitionSchema = partTypeDefinitionSchema.extend({
   hosting: z.string().optional(),
   category: z.custom<string>(isRegistryIdShape, { message: "a part category is a lower-case registry id (generic, plumbing_fixture, struct.connection_plate, …)" }),
 });
 export type StoredPartTypeDefinition = z.infer<typeof storedPartTypeDefinitionSchema>;
+
+/**
+ * For reading a definition a model already holds: the stored schema without the limit on how many parameters one save
+ * sends. Edits add to both lists without that limit: `save_part_types` keeps earlier instance parameters
+ * (`preserveInstanceParams`), and `set_parameters` adds type parameters. Everything else is checked as it is for a save.
+ */
+export const mergedPartTypeDefinitionSchema = storedPartTypeDefinitionSchema.extend({
+  typeParams: z.array(paramDefSchema),
+  instanceParams: z.array(paramDefSchema),
+});
 
 /** For listing a library's parts: the writer schema, except that a part whose mounting a newer version wrote is still read, with that mounting as saved. Ask `knownHostingMode` or `partHosting` what it means. */
 export const readablePartTypeDefinitionSchema = partTypeDefinitionSchema.extend({

@@ -363,6 +363,14 @@ export interface ImportProduct {
   readonly measuredOpeningPlacement?: true;
   /** Object evidence only. The reader verified a single direct rectangle extrusion, including its body and profile frames. */
   readonly measuredOpeningBody?: true;
+  /** Receipt only. The occurrence as written, when the conversion uses a base entity or a more specific type. */
+  readonly writtenEntity?: string;
+  /** Object evidence only. A slab whose world placement and one direct, upright, straight-edged prism the reader read without fallback. */
+  readonly measuredSlabBody?: true;
+  /** Object evidence only. The storey (GlobalId) of one explicit, unambiguous containment relationship. Absent: none, several or indirect. */
+  readonly verifiedStoreyId?: string;
+  /** Object evidence only. The one distribution system (GlobalId) the file assigns it to directly. Absent: none, several or unresolved. */
+  readonly verifiedSystemId?: string;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /**
@@ -674,7 +682,8 @@ export type ImportFieldValue =
   | { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> }
   | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
   | { readonly kind: "boolean"; readonly value: boolean }
-  | { readonly kind: "global-id"; readonly value: string };
+  | { readonly kind: "global-id"; readonly value: string }
+  | { readonly kind: "ifc-entity"; readonly value: string };
 export interface ImportFieldCheck {
   readonly label: string;
   readonly sourceField: string;
@@ -691,7 +700,12 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
     | { readonly kind: "opening-centre"; readonly axis: "x" | "y" }
     | { readonly kind: "opening-bottom" }
     | { readonly kind: "opening-width-axis" }
+    | ImportObjectCheckProbe
   );
+
+/** Identity and slab checks for any converted object (#2339): its IFC class, storey, distribution system, and a plain slab's bottom and thickness. */
+export type ImportObjectCheckField = "class" | "storey" | "system" | "slab_bottom" | "slab_thickness";
+export type ImportObjectCheckProbe = { readonly kind: "object-check"; readonly field: ImportObjectCheckField; readonly referenceId: string; readonly sourceVersion: string };
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
   | {
@@ -702,6 +716,8 @@ export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIden
     readonly fieldChecks?: readonly ImportFieldCheck[];
     /** Separate from the original field checks so older report consumers may ignore angle values. */
     readonly openingGeometryChecks?: readonly ImportFieldCheck[];
+    /** Class, storey, system and slab checks (#2339). Separate, so older report consumers may ignore the new value kind. */
+    readonly objectChecks?: readonly (ImportFieldCheck & { readonly field: ImportObjectCheckField })[];
   }
   | { readonly outcome: "linked"; readonly reason: string }
 ));

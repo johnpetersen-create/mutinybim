@@ -1,3 +1,4 @@
+import { cellRange, type CellRange } from "../spaces/cell-range";
 import type { BimElement, Level, Wall } from "../types";
 import type { ImportProduct } from "./types";
 
@@ -92,13 +93,10 @@ export function hostFinder(
       if (!b) continue;
       const entry = { product, level: level(product) };
       // A frame can stand proud of the wall, even in the next cell.
-      const pad = ACROSS_TOLERANCE_MM;
-      const x0 = Math.floor((b.min.x - pad) / CELL_MM);
-      const x1 = Math.floor((b.max.x + pad) / CELL_MM);
-      const y0 = Math.floor((b.min.y - pad) / CELL_MM);
-      const y1 = Math.floor((b.max.y + pad) / CELL_MM);
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) {
-        wide.push(entry);
+      const { x0, x1, y0, y1, count } = cellsOf(b, ACROSS_TOLERANCE_MM);
+      if (count > MAX_CELLS) {
+        // One with both sides at infinity is nowhere in plan.
+        if (!Number.isNaN(x1 - x0 + (y1 - y0))) wide.push(entry);
         continue;
       }
       for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) {
@@ -113,13 +111,11 @@ export function hostFinder(
   /** Why a door or window that no wall holds stays linked when it stands in front of a wall on its level; null: it doesn't. */
   const inFrontOf = (opening: ImportProduct, b: Box, own: Level): { readonly reason: string } | null => {
     grid ??= build();
-    const x0 = Math.floor((b.min.x - CAVITY_SEARCH_MM) / CELL_MM);
-    const x1 = Math.floor((b.max.x + CAVITY_SEARCH_MM) / CELL_MM);
-    const y0 = Math.floor((b.min.y - CAVITY_SEARCH_MM) / CELL_MM);
-    const y1 = Math.floor((b.max.y + CAVITY_SEARCH_MM) / CELL_MM);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) return null;
+    const cells = cellsOf(b, CAVITY_SEARCH_MM);
+    if (!fewCells(cells)) return null;
     const near = new Set<WallEntry>(wide);
-    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) for (const e of grid.get(`${i},${j}`) ?? []) near.add(e);
+    for (const key of keysOf(cells)) for (const e of grid.get(key) ?? []) near.add(e);
+    for (const e of near) if (!isFiniteBox(e.product.geometry.bounds) && converted(e.product.sourceId)?.kind !== "wall") near.delete(e);
     const z = { min: b.min.z, max: b.max.z };
     const width = opening.overall.width ?? 0;
     const turn = turnOf(opening);
@@ -167,7 +163,8 @@ export function hostFinder(
         if (place) holds.push({ sourceId: product.sourceId, wall: record, place });
         continue;
       }
-      // A wall that stays linked: only its box is known.
+      // A wall that stays linked: only its box is known. One without real coordinates holds nothing.
+      if (!isFiniteBox(w)) continue;
       const t = ACROSS_TOLERANCE_MM;
       if (mid.x < w.min.x - t || mid.x > w.max.x + t || mid.y < w.min.y - t || mid.y > w.max.y + t) continue;
       const alongX = w.max.x - w.min.x >= w.max.y - w.min.y;
@@ -184,19 +181,18 @@ export function hostFinder(
   };
 }
 
-/** The doors and windows that give their size, filed by the plan cells their box (and the frame gap) touches. */
+/**
+ * The doors and windows that give their size, filed by the plan cells their box (and the frame gap) touches. One over
+ * more cells than `MAX_CELLS` is a broken shape, and left out: a real door's frame would pass for part of it.
+ */
 function sizedCells(openings: readonly ImportProduct[]): Map<string, ImportProduct[]> {
   const cells = new Map<string, ImportProduct[]>();
   for (const p of openings) {
     const b = p.geometry.bounds;
     if (!b || (p.overall.width === null && p.overall.height === null)) continue;
-    const x0 = Math.floor((b.min.x - FRAME_GAP_MM) / CELL_MM);
-    const x1 = Math.floor((b.max.x + FRAME_GAP_MM) / CELL_MM);
-    const y0 = Math.floor((b.min.y - FRAME_GAP_MM) / CELL_MM);
-    const y1 = Math.floor((b.max.y + FRAME_GAP_MM) / CELL_MM);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) continue;
-    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) {
-      const key = `${i},${j}`;
+    const range = cellsOf(b, FRAME_GAP_MM);
+    if (!fewCells(range)) continue;
+    for (const key of keysOf(range)) {
       const list = cells.get(key);
       if (list) list.push(p);
       else cells.set(key, [p]);
@@ -218,22 +214,39 @@ function partOfFrame(box: Box, cells: ReadonlyMap<string, readonly ImportProduct
       && (strip || holdsMiddle(o, box) || holdsMiddle(box, o));
   };
   // A jamb's edge can touch a padded frame in the cell next to the jamb's centre.
-  const x0 = Math.floor(box.min.x / CELL_MM);
-  const x1 = Math.floor(box.max.x / CELL_MM);
-  const y0 = Math.floor(box.min.y / CELL_MM);
-  const y1 = Math.floor(box.max.y / CELL_MM);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) {
+  const range = cellsOf(box, 0);
+  if (!fewCells(range)) {
     const x = Math.floor((box.min.x + box.max.x) / 2 / CELL_MM);
     const y = Math.floor((box.min.y + box.max.y) / 2 / CELL_MM);
     return cells.get(`${x},${y}`)?.some(touches) ?? false;
   }
-  for (let dx = 0; dx <= x1 - x0; dx++) for (let dy = 0; dy <= y1 - y0; dy++) {
-    if (cells.get(`${x0 + dx},${y0 + dy}`)?.some(touches)) return true;
-  }
+  for (const key of keysOf(range)) if (cells.get(key)?.some(touches)) return true;
   return false;
 }
 
 type Box = NonNullable<ImportProduct["geometry"]["bounds"]>;
+
+/** The plan cells within `marginMm` of a box. */
+function cellsOf(b: Box, marginMm: number): CellRange {
+  return cellRange({ minX: b.min.x, minY: b.min.y, maxX: b.max.x, maxY: b.max.y }, CELL_MM, marginMm);
+}
+
+function isFiniteBox(b: Box | null): boolean {
+  return b !== null && Number.isFinite(b.min.x) && Number.isFinite(b.min.y) && Number.isFinite(b.min.z) && Number.isFinite(b.max.x) && Number.isFinite(b.max.y) && Number.isFinite(b.max.z);
+}
+
+/** Whether a range is few enough cells to go through with `keysOf`, however far off they are. */
+function fewCells({ x0, x1, y0, y1, count }: CellRange): boolean {
+  return !((count === Infinity ? (x1 - x0 + 1) * (y1 - y0 + 1) : count) > MAX_CELLS);
+}
+
+/** The keys of those few cells, none at infinity. Counts steps, not cells: past the safe integers, adding 1 to a cell changes nothing. */
+function keysOf({ x0, x1, y0, y1 }: CellRange): string[] {
+  const keys: string[] = [];
+  if (!Number.isFinite(x1 - x0) || !Number.isFinite(y1 - y0)) return keys;
+  for (let dx = 0; dx <= x1 - x0; dx++) for (let dy = 0; dy <= y1 - y0; dy++) keys.push(`${x0 + dx},${y0 + dy}`);
+  return keys;
+}
 
 /** Whether the middle of `inner` is in `outer`, give or take the frame gap. */
 function holdsMiddle(outer: Box, inner: Box): boolean {
