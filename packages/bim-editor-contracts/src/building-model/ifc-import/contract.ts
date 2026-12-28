@@ -40,6 +40,8 @@ export const proposeStartBodySchema = z.object({
   reviewPipeSizesFromRun: groupsFromRun(MAX_PIPE_SIZE_GROUPS),
   /** One product for each pipe material the file names by a word this model doesn't know (`pipeMaterialReview`). */
   choosePipeMaterialsFromRun: groupsFromRun(MAX_PIPE_MATERIALS, materialGroupId),
+  /** Make a floor plan for each floor that gets something. Absent (an older page): none. */
+  floorPlans: z.boolean().optional(),
 })
 export type ProposeStartBody = z.infer<typeof proposeStartBodySchema>
 
@@ -101,6 +103,7 @@ export const importReportSchema = z.object({
   converted: z.number(),
   stayLinked: z.number(),
   levelsAdded: z.array(z.string()),
+  floorPlans: z.array(z.string()).optional(),
   classes: z.array(classLineSchema),
   notes: z.array(z.string()),
   summary: z.string(),
@@ -170,6 +173,8 @@ export const PROPOSE_WORDS = {
   title: (label: string) => `Propose changes to ${label}`,
   intro: "This opens a copy of this linked model as your own branch. Walls, doors, rooms, slabs, columns, beams, and the runs and parts an add-on can bring in become editable there; everything else keeps showing from the linked model. Main doesn't change.",
   agree: "I accept these terms",
+  floorPlans: "Make a floor plan for each floor",
+  floorPlansHint: "One for every floor that gets something and has no floor plan yet, showing every trade.",
   start: "Open as my branch",
   preview: "Preview what converts",
   previewAgain: "Preview again",

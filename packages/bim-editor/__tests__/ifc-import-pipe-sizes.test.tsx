@@ -54,7 +54,7 @@ it.each(['done', 'failed', 'cancelled'])('limits size retries to an explicit sel
   render(<MutinyThemeProvider><Subject /></MutinyThemeProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
   await screen.findByRole('region', { name: 'Pipe size review' }, { timeout: 8000 })
-  expect(start).toHaveBeenNthCalledWith(1, { projectId: 'p', referenceId: 'ref', body: { agreementVersion: 'v1', name: 'Water' } })
+  expect(start).toHaveBeenNthCalledWith(1, { projectId: 'p', referenceId: 'ref', body: { agreementVersion: 'v1', name: 'Water', floorPlans: true } })
   expect(screen.getAllByText(/Radius increases by 5.15–5.25 mm/)).toHaveLength(3)
   expect(screen.getByText('Showing 3 of 5 groups.')).toBeVisible()
   expect(screen.getByText('Selected for this proposal. 0 of 3 planned.')).toBeVisible()
@@ -82,6 +82,6 @@ it.each(['done', 'failed', 'cancelled'])('limits size retries to an explicit sel
   fireEvent.click(submit)
   await waitFor(() => expect(start).toHaveBeenNthCalledWith(2, {
     projectId: 'p', referenceId: 'ref',
-    body: { agreementVersion: 'v1', name: 'Water resize', reviewPipeSizesFromRun: { runId, groupIds: [group.id] } },
+    body: { agreementVersion: 'v1', name: 'Water resize', floorPlans: true, reviewPipeSizesFromRun: { runId, groupIds: [group.id] } },
   }))
 })

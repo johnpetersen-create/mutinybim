@@ -34,6 +34,7 @@ import { z } from "zod";
 import type { Sequencer } from "../sequencer";
 import { InMemoryBranchHost } from "./in-memory";
 import { thisServerReads } from "../upgrade-policy";
+import { landFloorPlans, withFloorPlans } from "./import-floor-plans";
 
 /**
  * Land a linked model's import on a new branch of Main (round 9 I9). The
@@ -72,6 +73,8 @@ export interface ImportLandInput extends ReviewedPipeGroups {
   readonly branchName: string;
   readonly actor: Actor;
   readonly chunkSize?: number;
+  /** Make a floor plan for each floor something landed on, as the branch's last revision. */
+  readonly floorPlans?: boolean;
   readonly isCancelled?: () => boolean | Promise<boolean>;
   readonly onProgress?: (p: { readonly landed: number; readonly total: number; readonly branch: BranchRef | null }) => void;
 }
@@ -248,7 +251,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
-  const report = withDropped(plan, dropped, lostLinks, needing);
+  let report = withDropped(plan, dropped, lostLinks, needing);
   let branchHead: ModelState | undefined;
   if (landed > 0 && (plan.fieldProbes || input.source.duplicateSourceIds)) {
     try {
@@ -258,6 +261,11 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       // The import succeeded. Only the optional field comparison can't be made.
       console.warn("[bim-sync/import-land] couldn't read the finished branch for field checks", { modelId: branch.modelId, error });
     }
+  }
+  if (input.floorPlans && landed > 0) {
+    const plans = await landFloorPlans(sequencer, { source: input.source, plan, gone: goneIds(dropped, lostLinks, needing), actor: input.actor, session });
+    report = withFloorPlans(report, plans);
+    revisions += plans.revisions;
   }
   // A stop can arrive while the final submission or the field check is in flight.
   if (await input.isCancelled?.()) {
@@ -283,7 +291,7 @@ export type ImportPreview =
  * branch, and there is none. `meshFiles`: whether the host keeps mesh files
  * (`ImportLandDeps.meshFiles`).
  */
-export async function previewImport(input: Omit<ImportLandInput, "branchName" | "onProgress"> & { readonly meshFiles: boolean }): Promise<ImportPreview> {
+export async function previewImport(input: Omit<ImportLandInput, "branchName" | "onProgress" | "floorPlans"> & { readonly meshFiles: boolean }): Promise<ImportPreview> {
   const { meshFiles, ...landing } = input;
   const scratch = await InMemoryBranchHost.start(input.main);
   const result = await landImportOnBranch({

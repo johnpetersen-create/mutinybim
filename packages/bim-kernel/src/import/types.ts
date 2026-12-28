@@ -789,6 +789,8 @@ export interface IfcImportReport {
   readonly stayLinked: number;
   /** New levels made for storeys no level matched. */
   readonly levelsAdded: readonly string[];
+  /** The floor plans made with it, by name. Absent: none were asked for. */
+  readonly floorPlans?: readonly string[];
   readonly classes: readonly ImportClassLine[];
   /** Joins between converted parts the file had and the model couldn't make, and other things to look at. */
   readonly notes: readonly string[];
