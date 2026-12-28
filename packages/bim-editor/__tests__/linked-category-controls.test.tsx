@@ -7,12 +7,14 @@
  * back where there are no view properties.
  */
 import '@testing-library/jest-dom'
+import { useState } from 'react'
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
-import { asElementId, type Command, type ReferenceCategoryDisplay, type ReferenceDisplay, type ViewElement } from '@permitzip/bim-kernel'
+import { asElementId, linkedContextSolids, type Command, type LinkedSurfaceElement, type LinkedSurfaceSource, type ReferenceCategoryDisplay, type ReferenceDisplay, type ViewElement } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { LinkedModelDisplayFields, LinkedModelDisplaySelect } from '../src/editor/linked-display/LinkedModelDisplayControls'
 import { linkedPickVisibility } from '../src/editor/linked-display/linked-pick-visibility'
 import { makeLinkedDisplay, useLinkedDisplay } from '../src/editor/linked-display/use-linked-display'
+import { twoLevels, type Log } from '../../bim-kernel/__tests__/a13a-fixtures'
 
 const LINK = 'link'
 const hidden = { visible: false } as const
@@ -250,6 +252,91 @@ describe("the linked model's card", () => {
     expect(card({ visible: true, halftone: true, categories: { IFCWALL: { halftone: false } } }).card.queryByTestId('linked-hidden-categories-note')).toBeNull()
     expect(card({ visible: true, halftone: true, categories: { IFCWALL: hidden } }, 'View only').card.getByTestId('linked-hidden-categories-show-all')).toBeDisabled()
   })
+})
+
+describe('Show all changes only what was hidden', () => {
+  const showAll = (categories: ReferenceDisplay['categories'], surface: '3d' | 'drawing') => {
+    const { display, saved } = displayOf({ visible: true, halftone: true, categories }, 'architecture', surface)
+    display.showHiddenCategories(LINK, 'Studio')
+    return saved[0]
+  }
+
+  it.each(['3d', 'drawing'] as const)('every other entry comes back as it was stored (%s)', (surface) => {
+    const others: ReferenceDisplay['categories'] = {
+      IFCPUMP: {}, IFCDOOR: { visible: true }, IFCDOORSTANDARDCASE: { visible: true }, IFCWINDOW: { visible: true, halftone: false },
+      IFCSLAB: { visible: true }, IFCSLABSTANDARDCASE: { visible: true }, IFCPLATESTANDARDCASE: { visible: true },
+    }
+    expect(showAll({ ...others, IFCWALL: hidden, IFCROOF: { visible: false, halftone: true } }, surface)).toEqual({ visible: true, halftone: true, categories: { ...others, IFCROOF: { halftone: true } } })
+  })
+})
+
+/** A view of a real model, its linked model's panel, and what the view prints. */
+function savedView(initial: ReferenceDisplay) {
+  const log: Log = twoLevels('linked-show-all')
+  log.ok({ type: 'create_3d_view', viewId: 'v3', name: '3D', lookFrom: 'south_west', cropBox: { center: { x: 0, y: 0, z: 5000 }, halfSize: { x: 9000, y: 9000, z: 5000 }, rotationDeg: 0 }, references: { [LINK]: initial } })
+  const view = () => {
+    const v = log.head.elements.v3
+    if (v?.kind !== 'view') throw new Error('expected the view')
+    return v
+  }
+  const stored = () => view().props?.references?.[LINK]
+  const at = (ifcClass: string, z0: number): LinkedSurfaceElement => ({ globalId: ifcClass, name: ifcClass, ifcClass, kind: 'other', box: [0, 0, z0, 1000, 200, z0 + 500] }) as LinkedSurfaceElement
+  const source = { linkId: LINK, modelId: 'studio.ifc', label: 'Studio', discipline: 'architecture', elements: [at('IfcWallStandardCase', 0), at('IfcSlab', 8000), at('IfcSlabStandardCase', 8000)] } as LinkedSurfaceSource
+  const printed = () => linkedContextSolids([source], view(), { min: { x: -9000, y: -9000, z: 0 }, max: { x: 9000, y: 9000, z: 10000 } }).map((x) => x.owner.slice(`linked:${LINK}:`.length))
+  let redraw = () => {}
+  function Panel() {
+    const [, bump] = useState(0)
+    redraw = () => bump((n) => n + 1)
+    const display = useLinkedDisplay({
+      viewer: null, references, openView: view(), views: [view()], userId: 'u', userName: 'U', canEdit: true, blockedReason: '', notify: jest.fn(),
+      submit: (command) => {
+        log.ok(command)
+        redraw()
+        return null
+      },
+    })
+    return (
+      <MutinyThemeProvider colorScheme="light">
+        <LinkedModelDisplayFields display={display} references={[{ id: LINK, label: 'Studio' }]} canEdit disabledHint={null} />
+      </MutinyThemeProvider>
+    )
+  }
+  const references = [{ id: LINK, discipline: 'architecture' }]
+  render(<Panel />)
+  fireEvent.click(screen.getByRole('button', { name: /By category/ }))
+  const undoLast = () => {
+    const revision = log.log.at(-1)?.revision
+    act(() => { log.ok({ type: 'undo', revision }); redraw() })
+  }
+  return { log, stored, printed, undoLast }
+}
+
+it('an overhead request on one class outlives Show all on another category, through every save and undo', async () => {
+  const v = savedView({ visible: true, halftone: true, categories: { IFCSLABSTANDARDCASE: { visible: true } } })
+  const tickFloors = () => { fireEvent.click(screen.getByRole('checkbox', { name: 'Print overhead floors of Studio' })) }
+  const steps: [string, () => void | Promise<void>, string[]][] = [
+    ['tick Print overhead on Floors', tickFloors, ['IfcWallStandardCase', 'IfcSlab', 'IfcSlabStandardCase']],
+    ['hide Walls', async () => {
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Walls of Studio' }), { key: 'ArrowDown' })
+      fireEvent.click(await screen.findByRole('option', { name: 'Hidden' }))
+    }, ['IfcSlab', 'IfcSlabStandardCase']],
+    ['Show all', () => { fireEvent.click(screen.getByTestId('linked-hidden-categories-show-all')) }, ['IfcWallStandardCase', 'IfcSlab', 'IfcSlabStandardCase']],
+    ['untick Print overhead on Floors', tickFloors, ['IfcWallStandardCase', 'IfcSlabStandardCase']],
+  ]
+  expect(v.printed()).toEqual(['IfcWallStandardCase', 'IfcSlabStandardCase'])
+  for (const [step, run, prints] of steps) {
+    const before = { stored: v.stored(), printed: v.printed() }
+    const saves = v.log.log.length
+    await run()
+    expect([step, v.log.log.length - saves]).toEqual([step, 1])
+    const after = { stored: v.stored(), printed: v.printed() }
+    expect([step, after.printed]).toEqual([step, prints])
+    v.undoLast()
+    expect([step, { stored: v.stored(), printed: v.printed() }]).toEqual([step, before])
+    v.undoLast() // Undoing the undo puts the step back.
+    expect([step, { stored: v.stored(), printed: v.printed() }]).toEqual([step, after])
+  }
+  expect(v.stored()).toEqual({ visible: true, halftone: true, categories: { IFCSLABSTANDARDCASE: { visible: true } } })
 })
 
 describe('right-click › Hide category', () => {

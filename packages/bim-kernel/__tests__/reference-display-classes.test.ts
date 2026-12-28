@@ -140,6 +140,24 @@ describe("a setting that changes nothing isn't a change", () => {
     const shown = withCategoriesShown(stored({ IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { visible: true }, IFCSLAB: { visible: true } }));
     expect(shown).toEqual(stored({ IFCSLAB: { visible: true } }));
   });
+
+  it("Show all leaves nothing of a hidden Walls and the walls shown inside it", () => {
+    const shown = withCategoriesShown(stored({ IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { visible: true } }));
+    expect(shown).toEqual({ visible: true, halftone: true });
+    expect(printed3d(shown, at("IfcWall"), at("IfcWallStandardCase"))).toEqual(["IfcWall", "IfcWallStandardCase"]);
+  });
+
+  it("Show all keeps an overhead request on a class inside hidden Floors", () => {
+    const shown = withCategoriesShown(stored({ IFCSLAB: { visible: false }, IFCSLABSTANDARDCASE: { visible: true } }));
+    expect(shown).toEqual(stored({ IFCSLABSTANDARDCASE: { visible: true } }));
+    expect(printed3d(shown, at("IfcSlab", 8000), at("IfcSlabStandardCase", 8000))).toEqual(["IfcSlabStandardCase"]);
+  });
+
+  it("Show all keeps the colour of walls shown inside hidden Walls", () => {
+    expect(withCategoriesShown(stored({ IFCWALL: { visible: false, halftone: true }, IFCWALLSTANDARDCASE: { visible: true, halftone: false } }))).toEqual(
+      stored({ IFCWALL: { halftone: true }, IFCWALLSTANDARDCASE: { visible: true, halftone: false } }),
+    );
+  });
 });
 
 describe("what stays as it was", () => {

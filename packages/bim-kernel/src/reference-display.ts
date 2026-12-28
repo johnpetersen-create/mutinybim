@@ -317,15 +317,25 @@ export function hiddenReferenceCategories(display: ReferenceDisplay | undefined)
   return Object.entries(display?.categories ?? {}).flatMap(([category, c]) => (c.visible === false ? [category] : []));
 }
 
-/** A stored display with every hidden category showing again; a halftone or colour choice on one stays, and what then changes nothing goes. */
+/**
+ * A stored display with every hidden category showing again; a colour choice
+ * on one stays. A plain show inside a category that was hidden goes with it,
+ * unless it also asks for overhead work. Every other entry stays as stored,
+ * even one that changes nothing now: it can matter again when its category changes.
+ */
 export function withCategoriesShown(display: ReferenceDisplay): ReferenceDisplay {
+  const stored = display.categories ?? {};
   const categories: Record<string, ReferenceCategoryDisplay> = {};
-  for (const [category, c] of Object.entries(display.categories ?? {})) {
-    if (c.visible !== false) categories[category] = c;
-    else if (c.halftone !== undefined) categories[category] = { halftone: c.halftone };
+  for (const [category, c] of Object.entries(stored)) {
+    if (c.visible === false) {
+      if (c.halftone !== undefined) categories[category] = { halftone: c.halftone };
+      continue;
+    }
+    const plainShow = c.visible === true && c.halftone === undefined;
+    if (plainShow && stored[linkedCategoryOf(category)]?.visible === false && !isOverheadReferenceCategory(category)) continue;
+    categories[category] = c;
   }
-  const changed = new Set(changedReferenceCategories({ ...display, categories }, "3d"));
-  return withCategories(display, Object.fromEntries(Object.entries(categories).filter(([category]) => changed.has(category))));
+  return withCategories(display, categories);
 }
 
 /** The IFC class a layer belongs to: a plan cut puts a wall's layer joints on `IFCWALL:LAYER_JOINT` and a ceiling's grid on `IFCCOVERING:GRID`. */
