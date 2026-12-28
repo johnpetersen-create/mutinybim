@@ -22,6 +22,7 @@ import {
   unitSystemOf,
   reviewRouteSelection,
   reviewPipeBody,
+  measureRunEnds,
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
@@ -51,7 +52,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
-import { onCompleteWorking, onWorking } from "./working";
+import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
+import { ScriptReadError } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
 import { resolveSheetElement } from "./sheet-reference";
@@ -175,6 +177,54 @@ export interface RunSectionRead {
   readonly widthAxis: { readonly x: number; readonly y: number; readonly z: number };
   /** Unit direction its height (depth) lies along, square to the width and to the piece. */
   readonly heightAxis: { readonly x: number; readonly y: number; readonly z: number };
+}
+
+/** One chosen end of a straight run piece (`routes.measureEnds`). */
+export interface RunEndPick {
+  readonly segment: string;
+  readonly end: "start" | "end";
+}
+
+/** Why `routes.measureEnds` gives no number. */
+export type RunEndNotMeasuredReason = "missing_run" | "not_run" | "missing_level" | "missing_position" | "same_anchor" | "script_has_edits";
+
+/**
+ * `routes.measureEnds`: the straight 3D distance between two run ends, its length in plan and the height between
+ * them, each end at its own level's height. `angle` is between the directions from each end into its own run, for
+ * two straight runs only; `noAngle` says why it is absent. Centreline numbers, not clearance or length along a run.
+ */
+export type RunEndMeasure =
+  | {
+    readonly status: "measured";
+    readonly distance: Measure;
+    readonly planLength: Measure;
+    readonly heightDifference: Measure;
+    readonly angle?: Measure;
+    readonly noAngle?: "flexible_run" | "zero_length";
+  }
+  | { readonly status: "not_measured"; readonly reason: RunEndNotMeasuredReason; readonly message: string };
+
+const RUN_END_NOT_MEASURED: Record<RunEndNotMeasuredReason, string> = {
+  missing_run: "A chosen run isn't in the model.",
+  not_run: "A chosen element isn't a straight run piece.",
+  missing_level: "A chosen run's level is missing or has no elevation, so its end has no height.",
+  missing_position: "A chosen run end has no usable position.",
+  same_anchor: "Both picks are the same end of the same run. Choose two different ends.",
+  script_has_edits: "This script has already staged edits. Measure before editing, or apply and run again: the number is for the saved model.",
+};
+const RUN_END_MEASURE_OPTIONS = knownOptionKeys<{ readonly from: RunEndPick; readonly to: RunEndPick }>({ from: true, to: true });
+const RUN_END_PICK_OPTIONS = knownOptionKeys<RunEndPick>({ segment: true, end: true });
+
+/** A partial read must name both runs, so a run left out never reads as missing. Each run brings its own level. */
+function requireRunEndReads(ctx: ScriptContext, picks: readonly RunEndPick[]): void {
+  const slice = sliceOf(ctx);
+  if (!slice || slice.complete) return;
+  const { reads } = slice;
+  for (const { segment } of picks) {
+    const named = reads.all || reads.kinds?.includes("run_segment") || (Array.isArray(reads.ids) && reads.ids.includes(segment));
+    if (!named) throw new ScriptReadError(`routes.measureEnds reads ${segment}, which this script's reads don't name. Add "${segment}" to reads.ids, or "run_segment" to reads.kinds.`);
+    if (slice.areaOnly && !Object.hasOwn(slice.elements, segment)) throw new ScriptReadError(`routes.measureEnds: ${segment} is outside the level or zone this run loaded. Run again without it.`);
+  }
 }
 
 export interface RouteHandle {
@@ -686,6 +736,42 @@ export const routes = {
   serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown {
     const link = serviceLink(ctx, linkId);
     return linkAdapterId(link) === adapter ? linkDesign(link, adapter) : undefined;
+  },
+  /**
+   * The straight 3D distance between two chosen run ends, its length in plan
+   * and the height between them, each end at its own level's height, as the
+   * editor's "Measure between run ends in 3D" shows it. For two straight runs,
+   * also the angle between the directions from each end into its run. Reads
+   * the saved model: after this script stages an edit it answers
+   * `not_measured` (`script_has_edits`). Missing runs, levels and positions are
+   * reasons too, never a guessed number. Edits nothing.
+   */
+  measureEnds(ctx: ScriptContext, spec: { readonly from: RunEndPick; readonly to: RunEndPick }): RunEndMeasure {
+    assertKnownOptions(spec, RUN_END_MEASURE_OPTIONS, "routes.measureEnds");
+    const picks = [spec.from, spec.to].map((pick, i) => {
+      const where = `routes.measureEnds.${i === 0 ? "from" : "to"}`;
+      if (!pick || typeof pick !== "object") throw new ScriptRunError(`${where} is { segment, end }.`);
+      assertKnownOptions(pick, RUN_END_PICK_OPTIONS, where);
+      if (typeof pick.segment !== "string" || pick.segment === "") throw new ScriptRunError(`${where}.segment is a run piece's id.`);
+      if (pick.end !== "start" && pick.end !== "end") throw new ScriptRunError(`${where}.end is "start" or "end".`);
+      return pick;
+    });
+    const [from, to] = picks as [RunEndPick, RunEndPick];
+    const notMeasured = (reason: RunEndNotMeasuredReason): RunEndMeasure => ({ status: "not_measured", reason, message: RUN_END_NOT_MEASURED[reason] });
+    return onUneditedInput(ctx, "routes.measureEnds", (model) => {
+      if (!model) return notMeasured("script_has_edits");
+      requireRunEndReads(ctx, picks);
+      const r = measureRunEnds(model.elements, { elementId: from.segment, end: from.end }, { elementId: to.segment, end: to.end });
+      if (r.kind === "unavailable") return notMeasured(r.reason);
+      return {
+        status: "measured",
+        distance: { kind: "length", value: Number(r.distance) },
+        planLength: { kind: "length", value: Number(r.inPlan) },
+        heightDifference: { kind: "length", value: Number(r.elevationDifference) },
+        ...(r.angleIntoRuns !== null ? { angle: { kind: "angle", value: Number(r.angleIntoRuns) } } : {}),
+        ...(r.noAngle ? { noAngle: r.noAngle } : {}),
+      };
+    });
   },
   /** Review the selected graph and its system’s drawing and review disciplines without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {

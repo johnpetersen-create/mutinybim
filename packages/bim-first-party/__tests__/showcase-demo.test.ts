@@ -1884,6 +1884,7 @@ describe("createShowcaseDemoModel", () => {
       "P-117",
       "P-118",
       "P-119",
+      "P-120",
       "P-131",
       "P-132",
       "P-133",
@@ -2621,6 +2622,10 @@ describe("createShowcaseDemoModel", () => {
         // One short sanitary branch, its tags and the preview note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p117-pipe-grade")).toBe(true);
         expect(scene.primitives.length).toBeGreaterThan(50);
+      } else if (sh.number === "P-120") {
+        // Two short runs, their tags, one angular dimension and the measurement note: a sparse sheet on purpose.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-p120-run-ends")).toBe(true);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("45°");
       } else if (sh.number === "P-118") {
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("CW-118");
         expect(sheetProof(model, sh.id).findings).toEqual([]);

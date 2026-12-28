@@ -6,6 +6,7 @@ import { documentIndex, executeDocumentEdit } from "../commands/views";
 import { DOCUMENT_FIELDS } from "../document-fields";
 import { sheetPaperSize, type DrawingItem } from "../documents";
 import { peerReads } from "../elements/feature";
+import { copyPlainData } from "../plain-data";
 import { roundVec } from "../geometry";
 import type { TrackedReader } from "../model";
 import { asElementId, type ModelState } from "../types";
@@ -54,6 +55,13 @@ const addMarkupSpecInput = z
   })
   .strict();
 
+const clearSheetMarkupsSchema = z.strictObject({
+  type: z.literal("clear_sheet_markups"),
+  sheetId: id,
+  /** Only remove markups matching these statuses. Omit to remove all marks on this sheet. */
+  statuses: z.array(z.enum(MARKUP_STATUSES)).min(1).max(3).optional(),
+});
+
 export const sheetMarkupCommandSchemas = [
   z.object({
     type: z.literal("add_sheet_markup"),
@@ -80,12 +88,7 @@ export const sheetMarkupCommandSchemas = [
     revision: markupRevisionSpecSchema.nullable().optional(),
     revisionStatus: z.enum(MARKUP_REVISION_STATUSES).nullable().optional(),
   }),
-  z.object({
-    type: z.literal("clear_sheet_markups"),
-    sheetId: id,
-    /** Only remove markups matching these statuses; absent removes all markups on the sheet. */
-    statuses: z.array(z.enum(MARKUP_STATUSES)).min(1).max(3).optional(),
-  }),
+  clearSheetMarkupsSchema,
 ] as const satisfies readonly z.ZodObject[];
 
 export type SheetMarkupCommand = z.infer<(typeof sheetMarkupCommandSchemas)[number]>;
@@ -225,11 +228,20 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
         return;
       }
       case "clear_sheet_markups": {
-        checkPeerSupport([command.sheetId]);
-        const sheet = reader.find(asElementId(command.sheetId));
-        if (!sheet || ("deleted" in sheet && sheet.deleted)) refuse("element_not_found", "The sheet no longer exists.", [asElementId(command.sheetId)]);
+        // A typed caller can pass a variable with extra keys directly to executeCommand.
+        // Never let a misspelled status filter become a whole-sheet deletion.
+        // A schema only sees enumerable names. Reject hidden filters and accessors
+        // before parsing, and use the inspected values throughout the edit.
+        const plain = copyPlainData(command, () => refuse("invalid_value", "Clear sheet markups requires a plain command with no hidden fields."));
+        const checked = clearSheetMarkupsSchema.safeParse(plain);
+        if (!checked.success || (checked.data.statuses === undefined && "statuses" in plain)) {
+          refuse("invalid_value", "Use statuses to clear selected markup statuses, or omit the filter to clear the sheet.");
+        }
+        checkPeerSupport([checked.data.sheetId]);
+        const sheet = reader.find(asElementId(checked.data.sheetId));
+        if (!sheet || ("deleted" in sheet && sheet.deleted)) refuse("element_not_found", "The sheet no longer exists.", [asElementId(checked.data.sheetId)]);
         if (sheet.kind !== "sheet") refuse("wrong_kind", "Only sheets hold review markups.", [sheet.id]);
-        const allowed = command.statuses ? new Set(command.statuses) : null;
+        const allowed = checked.data.statuses ? new Set(checked.data.statuses) : null;
         const markups = documentIndex(model).markupsBySheet.get(sheet.id) ?? [];
         for (const item of markups) {
           if (item.deleted || item.shape !== "markup" || !item.markup) continue;

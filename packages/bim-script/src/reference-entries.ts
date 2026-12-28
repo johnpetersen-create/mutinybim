@@ -1359,6 +1359,13 @@ export default defineScript({
     topics: ["service link", "feeder", "circuit", "conduit", "raceway", "read", "assigned", "realizedBy"],
   },
   {
+    name: "routes.measureEnds",
+    summary: "Measure between two chosen run ends, as the editor's 3D run-end measurement does: the straight 3D distance, its length in plan and the height between them, each end at its own level's height. For two straight runs it also gives the angle between the directions from each end into its run (180° across a gap on one line); a flexible run or a run with no length gives no angle and says why in noAngle. A missing run, a missing level, the same end picked twice, or edits this script has already staged give status \"not_measured\" with a reason and a message, never a guessed number. Reads the saved model; a partial read must name both runs (each brings its level). Centreline numbers only: not clearance, not length along a run. Edits nothing.",
+    signature: "measureEnds(ctx: ScriptContext, spec: { from: { segment: string; end: \"start\" | \"end\" }; to: { segment: string; end: \"start\" | \"end\" } }): RunEndMeasure",
+    example: kitExampleSource("run-end-measure"),
+    topics: ["routing", "measure", "run ends", "pipe ends", "gap", "offset", "riser offset", "distance", "plan length", "height difference", "angle", "centreline", "centerline"],
+  },
+  {
     name: "routes.reviewSelection",
     summary: "Review native route connections. The system reports its drawing discipline (discipline) and review trade (reviewDiscipline). Each member keeps its stored trade, which can differ on older models. Report sizes, fitting families, disjoint components, intentionally open ports and missing inputs. Each segment’s axisLength follows its 3D centreline in metres, including the stored curve of a flex duct. This does not claim clearance, ratings, fabrication or valid export.",
     signature: "reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview",
@@ -5121,10 +5128,11 @@ export default defineScript({
   },
   {
     name: "markups.clear",
-    summary: "Deletes sheet review markups on a sheet (optionally only those matching status).",
+    summary: "Deletes review marks from one sheet. Use status to clear only open, addressed or resolved marks. Omitting the filter clears all three. Unknown options and invalid status values are refused.",
     signature: "clear(ctx: ScriptContext, sheetRef: string, opts?: { status?: MarkupStatus }): void",
     example: layout(`    const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });\n    markups.add(ctx, sh, { points: [{ x: 140, y: 140 }, { x: 260, y: 140 }] });\n    markups.clear(ctx, sh, { status: "open" });`),
     topics: ["markups", "clear markups", "delete markups"],
+    searchPhrases: ["clear all markups", "clear addressed markups", "remove resolved markups", "delete redlines"],
   },
   {
     name: "ctx.editSteps",
@@ -6556,10 +6564,10 @@ export default defineScript({
   },
   {
     name: "drafting.dimension",
-    summary: "Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: \"baseline\"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: \"mm\", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured.",
-    signature: "dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: \"continuous\" | \"baseline\"; offset?: Measure; kind?: \"linear\" | \"aligned\"; direction?: \"horizontal\" | \"vertical\"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string",
+    summary: "Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: \"baseline\"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: \"mm\", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured. `kind: \"angular\"` with `points: [vertex, onFirstArm, onSecondArm]` prints the angle between the two arms (at most 180°), its arc `offset` from the vertex on paper; it takes no chain or direction (example run-end-measure).",
+    signature: "dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: \"continuous\" | \"baseline\"; offset?: Measure; kind?: \"linear\" | \"aligned\" | \"angular\"; direction?: \"horizontal\" | \"vertical\"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string",
     example: layout(`    const detail = drafting.view(ctx, { name: "Clearance Detail", scale: 16 });\n    drafting.rect(ctx, { view: detail, at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(14), lineStyle: "wide" });\n    drafting.dimension(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(0), y: units.in(14) }, offset: units.in(0.4), suffix: " MIN." });`),
-    topics: ["dimension", "detail dimension", "chain dimension", "clearance dimension", "linear dimension", "continuous dimension", "baseline dimension", "dimension string", "multi-point dimension"],
+    topics: ["dimension", "detail dimension", "chain dimension", "clearance dimension", "linear dimension", "continuous dimension", "baseline dimension", "dimension string", "multi-point dimension", "angular dimension", "angle dimension", "plan angle"],
   },
   {
     name: "drafting.modify",

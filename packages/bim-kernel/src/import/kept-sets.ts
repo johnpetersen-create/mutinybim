@@ -172,8 +172,9 @@ export function keptSetsFingerprint(el: BimElement, cuts: readonly unknown[] = [
 }
 
 /**
- * The element without the group, phases and construction stage it is assigned to. They say nothing of its shape, and no
- * import has any when it stamps an element: it is given its group and phase after, and its stage only by a person.
+ * The element without the group, phases and construction stage it is assigned to. They say nothing of its shape, so
+ * every stamp leaves them out: that of an import (`withKeptSets`), also when its rule gave the element one, and that
+ * of a level rename.
  */
 export function withoutGroupPhasesAndStage(el: BimElement): BimElement {
   const staged: BimElement & { readonly constructionStageId?: string } = el;
@@ -189,7 +190,9 @@ export function withoutGroupPhasesAndStage(el: BimElement): BimElement {
  * `keptSetsCurrent`.
  */
 export function keptQuantitiesHold(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
-  return keptSetsCurrent(withoutGroupPhasesAndStage(el), elements);
+  // A stamp from before stamps left those out can hold what an import rule gave the element. It fits only while they are
+  // as they were, or once a level rename has renewed it.
+  return keptSetsCurrent(withoutGroupPhasesAndStage(el), elements) || keptSetsCurrent(el, elements);
 }
 
 /** The kept-set list an element stores, shared sets by reference. */
@@ -228,9 +231,9 @@ export function keptSetsOf(el: BimElement | undefined, elements?: Readonly<Recor
 }
 
 /**
- * Whether the element's own fields, and the openings cut in it, are what they were when it landed. `elements` is the
- * model the element is in. The strict check, for telling an element nobody changed: its group, phases and construction
- * stage count, also a group or phase it was given on landing. It doesn't see its lock, how settled its values are
+ * Whether the element's own fields, and the openings cut in it, are what its stamp says. `elements` is the model the
+ * element is in. The strict check, for telling an element nobody changed: its group, phases and construction stage
+ * count, also ones it was given on landing or by its import rule. It doesn't see its lock, how settled its values are
  * (`valueBasis`), its provenance, a rename of its level, what in an opening doesn't shape the hole (its phase, its mark),
  * or a change that was put back. To know whether its kept quantities still describe it, ask `keptQuantitiesHold`.
  */
@@ -243,13 +246,14 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
 /**
  * The record with the file's sets kept on it (shared ones by reference), stamped with its fingerprint and that of
  * the openings it hosts among `records` (the import's own records). The fingerprint is of the record as it lands,
- * without what a plan keeps on a fitting for a retry. When conversion itself changed the source
- * shape, retain the source data for inspection without certifying it describes the converted geometry.
+ * without what a plan keeps on a fitting for a retry, or a group, phase or construction stage its rule gave it. When
+ * conversion itself changed the source shape, retain the source data for inspection without certifying it describes
+ * the converted geometry.
  */
 export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = [], sourceShapeChanged = false): T {
   if (!sets || sets.length === 0 || !("provenance" in el) || !el.provenance) return el;
   const { ifcSetsOf: _previous, ...provenance } = el.provenance;
-  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(landingRecord(el), hostedCuts(records, el.id)) };
+  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), hostedCuts(records, el.id)) };
   return { ...el, provenance: { ...provenance, ifcSets: sets, ...stamp } };
 }
 
