@@ -1,4 +1,5 @@
 import type { ViewCategory } from "../documents";
+import { replacedInLinks, type ReplacedBySource, type ReplacedLink } from "../import/replaced-links";
 import { linkedCategoryOf } from "../ifc-display-class";
 import { isOverheadReferenceCategory, resolveReferenceDisplay, storedCategoryDisplay } from "../reference-display";
 import type { LinkedSurfaceElement, LinkedSurfaceSource } from "../surfaces/surfaces-at";
@@ -22,7 +23,8 @@ import { BUILDING_ROLE, hull2, type ElementSolid, type Piece } from "./solids";
  * Each linked model follows the view's
  * linked-model display (`view.props.references`): hidden models, hidden
  * IFC categories and elements the view hides one by one (by GlobalId) are
- * skipped.
+ * skipped. So is the linked copy of an element the model has converted
+ * (`import/replaced-links.ts`): ours prints, not both.
  */
 
 /** IFC classes that are never context: volumes, voids and drafting. */
@@ -58,11 +60,18 @@ export function linkedContextOwner(source: LinkedSurfaceSource, el: LinkedSurfac
   return `linked:${source.linkId ?? source.modelId}:${el.globalId}`;
 }
 
+/** What a conversion can name this link by. A host that gives no version uses the model id for it. */
+function linkNames(source: LinkedSurfaceSource): ReplacedLink {
+  const shown = source.versionId ?? source.modelId;
+  return { referenceId: source.linkId ?? source.modelId, versionIds: [shown, ...(source.versionIds ?? [])] };
+}
+
 /**
  * The linked elements a 3D view shows inside `bounds` (world mm, the view's
  * crop box as an axis-aligned box), as solids for `projectSolidInBox`.
+ * `replaced`: what the model has converted, left out of the link it came from.
  */
-export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], view: Pick<ViewElement, "props">, bounds: Aabb3): ElementSolid[] {
+export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], view: Pick<ViewElement, "props">, bounds: Aabb3, replaced?: ReplacedBySource): ElementSolid[] {
   const out: ElementSolid[] = [];
   const midZ = (bounds.min.z + bounds.max.z) / 2;
   // Legacy model-id settings only identify a placement when the model occurs
@@ -70,8 +79,11 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
   const keys = new Set(sources.map(s => s.linkId ?? s.modelId));
   const counts = new Map<string, number>();
   for (const { modelId } of sources) counts.set(modelId, (counts.get(modelId) ?? 0) + 1);
-  for (const source of sources) {
+  const links = sources.map(linkNames);
+  const convertedIn = replaced ? replacedInLinks(replaced, links) : null;
+  for (const [i, source] of sources.entries()) {
     const key = source.linkId ?? source.modelId;
+    const converted = links[i] && convertedIn?.get(links[i]);
     const uniqueAlias = counts.get(source.modelId) === 1 && !keys.has(source.modelId);
     const stored = view.props?.references?.[key] ?? (uniqueAlias ? view.props?.references?.[source.modelId] : undefined);
     const shown = resolveReferenceDisplay(stored, "drawing", source.discipline ?? "other");
@@ -82,7 +94,7 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
       const rawClass = el.ifcClass.toUpperCase();
       const ifcClass = linkedCategoryOf(rawClass);
       if (NEVER.has(ifcClass)) continue;
-      if (hiddenOnes?.has(el.globalId)) continue;
+      if (hiddenOnes?.has(el.globalId) || converted?.has(el.globalId)) continue;
       if (shown.categories[rawClass]?.visible === false) continue;
       const [x0, y0, z0, x1, y1, z1] = el.box;
       if (![x0, y0, z0, x1, y1, z1].every(Number.isFinite)) continue;

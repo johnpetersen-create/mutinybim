@@ -122,6 +122,8 @@ export interface LinkedSurfaceSource {
   readonly linkId?: string;
   /** The version of the linked file read here: what an import of it records as its `source`. Absent: `modelId`, where a host uses that for the version. */
   readonly versionId?: string;
+  /** Every version of the link, the one read here among them: an element converted from an older one still belongs to this link. Absent: only the version read here is known. */
+  readonly versionIds?: readonly string[];
   readonly modelId: string;
   readonly label: string;
   readonly elements: readonly LinkedSurfaceElement[];
