@@ -44,6 +44,54 @@ describe("what the file says about holes, parts and placements (moves given by G
     expect(Object.keys(went(text, moveFile(text, { "Door 1": by(100), Table: by(100) }).text)).sort()).toEqual(["Door 1", "Opening", "Table"]);
   });
 
+  function shared(kind: "opening" | "port", reverse: boolean) {
+    return single((t, _k, ids) => {
+      const placement = t.place(null, t.axis3([3500, 2700, 800]));
+      const child = kind === "opening"
+        ? t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Shared',$,$,#${placement},$,$,.OPENING.`)
+        : t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'Shared',$,$,#${placement},$,.SINK.,.DUCT.,.SUPPLYAIR.`);
+      const owners = [ids.table!, ids.diffuser!];
+      for (const owner of reverse ? owners.reverse() : owners) {
+        if (kind === "opening") t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${owner},#${child}`);
+        else if (owner === ids.table) t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${child},#${owner}`);
+        else t.add("IFCRELNESTS", `${t.guid()},$,$,$,#${owner},(#${child})`);
+      }
+    });
+  }
+
+  describe.each(["opening", "port"] as const)("a shared %s", (kind) => {
+    it.each([false, true])("refuses incompatible owner transforms, including a stationary owner (reversed: %s)", (reverse) => {
+      const text = shared(kind, reverse);
+      const move = (moves: Record<string, BaseMove>) => moveFile(text, moves, ["Shared"]);
+      expect(() => move({ Table: by(300) })).toThrow(/owners/);
+      expect(() => move({ Diffuser: by(300) })).toThrow(/owners/);
+      expect(() => move({ Table: by(300), Diffuser: by(100) })).toThrow(/owners/);
+      expect(() => move({ Table: by(300), Diffuser: { ...by(300), turnDeg: 20 } })).toThrow(/owners/);
+    });
+
+    it.each([false, true])("applies one agreed move and preserves unmoved bytes (reversed: %s)", (reverse) => {
+      const text = shared(kind, reverse);
+      expect(moveFile(text, {}, ["Shared"])).toMatchObject({ text, changedRecords: 0, addedRecords: 0 });
+      const after = moveFile(text, { Table: by(300, -40), Diffuser: by(300, -40) }, ["Shared"]).text;
+      expect(went(text, after)).toEqual({ Table: [300, -40, 0, 0, 0], Diffuser: [300, -40, 0, 0, 0], Shared: [300, -40, 0, 0, 0] });
+      for (const line of linesOf(text).filter(l => l.includes("'Shared'") || l.includes("'Wall B'") || l.includes("IFCREL"))) expect(after).toContain(line);
+    });
+  });
+
+  it("resolves a dependent's owner before comparing its other owner, regardless of relation order", () => {
+    const text = single((t, _k, ids) => {
+      const hole = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Cut',$,$,#${t.place(null, t.axis3([100, 0, 0]))},$,$,.OPENING.`);
+      const port = t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'Port',$,$,#${t.place(null, t.axis3([110, 0, 0]))},$,.SINK.,.DUCT.,.SUPPLYAIR.`);
+      t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${hole},(#${port})`);
+      t.add("IFCRELNESTS", `${t.guid()},$,$,$,#${ids.diffuser},(#${port})`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${ids.table},#${hole}`);
+    });
+    const linked = ["Cut", "Port"];
+    expect(() => moveFile(text, { Table: by(100) }, linked)).toThrow(/owners/);
+    const after = moveFile(text, { Table: by(100), Diffuser: by(100) }, linked);
+    expect(Object.keys(went(text, after.text)).sort()).toEqual(["Cut", "Diffuser", "Port", "Table"]);
+  });
+
   it("a part moved out of a whole that has a hole of its own, and one that has none", () => {
     const part = (hole: boolean) => single((t, _k, ids) => {
       t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${ids.front},(#${ids.table})`);

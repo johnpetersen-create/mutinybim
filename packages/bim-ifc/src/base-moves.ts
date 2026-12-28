@@ -143,7 +143,39 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
     else if (e.type === "IFCRELNESTS" || e.type === "IFCRELAGGREGATES") for (const whole of a) for (const part of b) (file.entities.get(part)?.type === "IFCDISTRIBUTIONPORT" ? ports : wholes).push([whole, part]);
   }
 
-  // A hole goes with the door or window in it, else with its element.
+  // A model-held opening has its own placement. Otherwise it follows its
+  // filler, or each host when unfilled. Ports follow their owners too.
+  const followers = new Map<number, number[]>();
+  function follows(owner: number, child: number): void {
+    const children = followers.get(owner);
+    if (children) children.push(child);
+    else followers.set(owner, [child]);
+  }
+  for (const [host, hole] of features) if (!held(hole)) follows(fillers.get(hole)?.[0] ?? host, hole);
+  for (const [owner, port] of ports) follows(owner, port);
+
+  // Propagate once per record, even for nested owners. Check every edge
+  // afterwards, when an owner with no move really does mean identity.
+  const queue = [...motion.keys()];
+  const carriedBy = new Map<number, number>();
+  for (const owner of queue) {
+    for (const child of followers.get(owner) ?? []) {
+      if (moved(child)) continue;
+      motion.set(child, at(owner));
+      carriedBy.set(child, owner);
+      queue.push(child);
+    }
+  }
+  for (const [owner, children] of followers) {
+    for (const child of children) {
+      if (same(at(owner), at(child))) continue;
+      const other = carriedBy.get(child);
+      refuse("An opening, feature or port and its owners disagree about where it should go.",
+        [child, "conflicting placements"], [owner, moved(owner) ? "owner moved differently" : "owner stayed"],
+        ...(other === undefined ? [] : [[other, "other owner moved"] as [number, string]]));
+    }
+  }
+
   const holed = new Set<number>();
   for (const [host, hole] of features) {
     holed.add(host);
@@ -152,15 +184,11 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
       if (moved(host) && !held(door)) refuse("A moved wall holds a door or window that isn't in the model, so where it belongs now can't be known.", [host, "moved"], [door, "in it, and not in the model"]);
       if (moved(host) && !moved(door)) refuse("A wall moved and a door or window in its hole didn't.", [host, "moved"], [door, "stayed"]);
     }
-    const first = inIt[0];
-    const goes = held(hole) || first === undefined ? (held(hole) ? at(hole) : at(host)) : at(first);
-    for (const door of inIt) if (!same(at(door), goes)) refuse("Objects that share one hole moved differently.", [hole, "the hole"], [door, "in it"]);
-    if (goes !== IDENTITY) motion.set(hole, goes);
+    for (const door of inIt) if (!same(at(door), at(hole))) refuse("Objects that share one hole moved differently.", [hole, "the hole"], [door, "in it"]);
     for (const door of inIt) slid.delete(door);
     slid.delete(hole);
   }
   for (const id of slid) refuse("A door or window slid along its wall, but the file has no separate hole for it: the hole is part of the wall's own shape.", [id, "slid"]);
-  for (const [el, port] of ports) if (moved(el)) motion.set(port, at(el));
   for (const [whole, part] of wholes) {
     if (same(at(whole), at(part)) || (!moved(whole) && !holed.has(whole))) continue;
     refuse("An object and a part of it can't be moved apart: the whole's openings also cut its parts.", [whole, moved(whole) ? "moved" : "stayed"], [part, moved(part) ? "moved" : held(part) ? "stayed" : "its part, not in the model"]);
