@@ -16,6 +16,11 @@ export const RECESS_MIN_WALL_MM = 5;
 const RECESS_MIN_SIZE_MM = 1;
 /** A recess this close to an edge of the wall runs to it, mm. Stored wall ends are rounded, so a slanted wall is a hair longer or shorter than asked. */
 const RECESS_SNAP_MM = 0.05;
+/**
+ * Backs this close share a boundary where a wall's outline is looked for, mm. The search takes points within a
+ * hair of each other as one, and a slice about that thin gains or loses lines. The body keeps every back.
+ */
+export const OUTLINE_SAME_BACK_MM = 0.05;
 /** Most cuts one wall keeps. */
 export const WALL_CUTS_MAX = 64;
 
@@ -124,18 +129,22 @@ export function recessProfile(r: CutRecess): readonly Vec2[] {
   return [{ x: r.a, y: r.lo }, { x: r.b, y: r.lo }, { x: r.b, y: r.hi }, { x: r.a, y: r.hi }];
 }
 
-/** The wall in layers from its right face to its left, split at the back of each recess. Null when it has none to cut. */
-export function wallDepthLayers(elements: Elements, wall: Wall): readonly DepthLayer[] | null {
+/**
+ * The wall in layers from its right face to its left, split at the back of each recess. Null when it has none to cut.
+ * `sameBackMm` is only for finding lines: it moves a back by up to that much.
+ */
+export function wallDepthLayers(elements: Elements, wall: Wall, sameBackMm = 0): readonly DepthLayer[] | null {
   const { recesses } = wallCutsOf(elements, wall);
   if (recesses.length === 0) return null;
   const half = wall.thickness / 2;
   const backs = recesses.map((r) => r.side * (half - r.depthMm));
   // Only identical back planes share a boundary. A nearby plane may belong
   // to a different part of the wall and mustn't change this recess's depth.
-  const at = [...new Set([-half, ...backs, half])].sort((p, q) => p - q);
+  const at: number[] = [];
+  for (const y of [-half, ...backs, half].sort((p, q) => p - q)) if (at.length === 0 || y - (at[at.length - 1] as number) > sameBackMm) at.push(y);
   return at.slice(1).map((to, i) => {
     const from = at[i] as number;
-    return { from, to, recesses: recesses.filter((r) => r.side === 1 ? from >= half - r.depthMm : to <= r.depthMm - half) };
+    return { from, to, recesses: recesses.filter((r) => r.side === 1 ? from >= half - r.depthMm - sameBackMm : to <= r.depthMm - half) };
   });
 }
 
