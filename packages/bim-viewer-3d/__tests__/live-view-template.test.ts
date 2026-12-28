@@ -66,7 +66,8 @@ function opened(model: ModelState, view: ViewElement) {
     drawPlanTexts(texts: readonly unknown[], scale: number, elevationMm: number): void;
   };
   const inside = viewer as unknown as Inside;
-  const planTexts = jest.spyOn(inside, "drawPlanTexts");
+  // jsdom has no 2D canvas to paint the plan's words on.
+  const planTexts = jest.spyOn(inside, "drawPlanTexts").mockImplementation(() => {});
   viewer.setCategoryView(view);
   // Plan mode first: the view range and other trades' runs are worked out when the model is drawn, and changing mode draws nothing again.
   if (view.viewType === "floor_plan") viewer.setMode("plan", livePlanCutMm(model, view, 0));
@@ -145,8 +146,27 @@ test("a game's own view follows its template too", () => {
   expect(hidden()).toEqual(["wall"]);
 });
 
+const ducts = (model: ModelState, prefix: string) => Object.keys(model.elements).filter((id) => id.startsWith(`${prefix}-`)).sort();
+
+test.each([
+  ["its template's", templated(), ["discipline"]],
+  ["its own", viewOf({ discipline: "structure" }), null],
+] as const)("a 3D view opened from a live plan fades other trades' runs, by %s discipline", (_whose, view, locks) => {
+  const model = withTemplate(view, locks, { discipline: "structure" });
+  const runs = [...ducts(model, "low"), ...ducts(model, "high")];
+  expect(runs).toHaveLength(2);
+  const plan = { ...view, id: "plan", viewType: "floor_plan" } as ViewElement;
+  const { viewer, hidden, faded } = opened(model, plan);
+  expect(hidden()).toEqual(expect.arrayContaining(runs));
+  // The editor draws the 3D view before it leaves plan mode, and leaving draws nothing again.
+  viewer.setCategoryView(view);
+  viewer.setAuthored(model);
+  viewer.setMode("3d");
+  expect(hidden()).toEqual([]);
+  expect(faded()).toEqual(expect.arrayContaining(runs));
+});
+
 describe("a live plan follows its template", () => {
-  const ducts = (model: ModelState, prefix: string) => Object.keys(model.elements).filter((id) => id.startsWith(`${prefix}-`)).sort();
   /** What the plan hides, and that it is what its printed drawing leaves out. */
   const hiddenAsPrinted = (model: ModelState, view: ViewElement) => {
     const hides = opened(model, view).hidden();
