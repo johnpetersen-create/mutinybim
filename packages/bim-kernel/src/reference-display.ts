@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LINE_WEIGHTS, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplay } from "./documents";
+import { classesCoveredBy, linkedCategoryOf } from "./ifc-display-class";
 import type { ReferenceStroke, SheetReference, Tone } from "./drawing/sheet";
 import type { ReferenceLayer } from "./reference";
 import type { ViewElement } from "./types";
@@ -36,9 +37,9 @@ export const linkedGlobalIdSchema = z.string().min(1).max(64).regex(/^[\x21-\x7e
 
 const OVERHEAD_CATEGORIES = new Set(["IFCSLAB", "IFCROOF", "IFCCOVERING", "IFCPLATE"]);
 
-/** Base IFC categories that need an explicit opt-in above a printed 3D crop's midpoint. */
-export function isOverheadReferenceCategory(category: string): boolean {
-  return OVERHEAD_CATEGORIES.has(category);
+/** IFC classes that need an explicit opt-in above a printed 3D crop's midpoint. */
+export function isOverheadReferenceCategory(ifcClass: string): boolean {
+  return OVERHEAD_CATEGORIES.has(linkedCategoryOf(ifcClass));
 }
 
 /** What a view stores for one linked model (`set_view_properties`, `create_3d_view`). */
@@ -90,6 +91,11 @@ export interface ResolvedReferenceDisplay {
   /** 0–90. Always 0 on a drawing surface (paper has no transparency). */
   readonly transparencyPct: number;
   readonly underlay: boolean;
+  /**
+   * By exact IFC class, for looking up what an element is drawn as. A stored
+   * category also has an entry for each class it covers, so this is neither
+   * what the view stores nor a count of what it changed: read `ReferenceDisplay.categories` for those.
+   */
   readonly categories: Readonly<Record<string, ResolvedCategoryDisplay>>;
   /** Pens the view sets for the model's cut and beyond linework; null keeps the background's own. */
   readonly cutPen: LineWeight | null;
@@ -145,6 +151,11 @@ function globalIdList(ids: Iterable<string>): string[] {
   return [...new Set([...ids].map((id) => id.trim()).filter((id) => id.length > 0))].sort();
 }
 
+/** What a view draws for a linked model it stores nothing about, as a display to change one thing in. */
+export function defaultReferenceDisplay(surface: ReferenceSurface, discipline: LinkedModelDiscipline): ReferenceDisplay {
+  return { visible: true, halftone: resolveReferenceDisplay(undefined, surface, discipline).halftone };
+}
+
 /**
  * A stored display with linked elements hidden (`hide: true`) or shown again
  * (`hide: false`; `"all"` shows every one). With nothing stored yet the
@@ -157,7 +168,7 @@ export function withHiddenLinkedElements(
   hide: boolean,
   defaults: { readonly surface: ReferenceSurface; readonly discipline: LinkedModelDiscipline },
 ): ReferenceDisplay {
-  const base: ReferenceDisplay = stored ?? { visible: true, halftone: resolveReferenceDisplay(undefined, defaults.surface, defaults.discipline).halftone };
+  const base: ReferenceDisplay = stored ?? defaultReferenceDisplay(defaults.surface, defaults.discipline);
   const current = new Set(base.hiddenElements ?? []);
   if (globalIds === "all") current.clear();
   else for (const id of globalIds) {
@@ -185,6 +196,21 @@ function clampPct(pct: number): number {
   return Math.min(MAX_REFERENCE_TRANSPARENCY_PCT, Math.max(0, Math.round(pct)));
 }
 
+/**
+ * What a view stores for one exact IFC class (upper case): the class's own
+ * entry, and its category's for whatever that entry leaves unsaid. So "Walls:
+ * Hidden" hides a standard-case wall unless that class is set to show, and an
+ * exception about colour alone doesn't bring it back. Undefined when neither is stored.
+ */
+export function storedCategoryDisplay(categories: ReferenceDisplay["categories"], ifcClass: string): ReferenceCategoryDisplay | undefined {
+  const own = categories?.[ifcClass];
+  const category = categories?.[linkedCategoryOf(ifcClass)];
+  if (!own || !category || own === category) return own ?? category;
+  const visible = own.visible ?? category.visible;
+  const halftone = own.halftone ?? category.halftone;
+  return { ...(visible === undefined ? {} : { visible }), ...(halftone === undefined ? {} : { halftone }) };
+}
+
 /** Resolve a stored display (or none) for one surface. */
 export function resolveReferenceDisplay(stored: ReferenceDisplay | undefined, surface: ReferenceSurface, discipline: LinkedModelDiscipline): ResolvedReferenceDisplay {
   const visible = stored?.visible ?? true;
@@ -198,8 +224,11 @@ export function resolveReferenceDisplay(stored: ReferenceDisplay | undefined, su
     if (underlay) transparencyPct = Math.max(transparencyPct, UNDERLAY_MIN_TRANSPARENCY_PCT);
   }
   const categories: Record<string, ResolvedCategoryDisplay> = {};
-  for (const [category, c] of Object.entries(stored?.categories ?? {})) {
-    categories[category] = { visible: c.visible ?? true, halftone: (c.halftone ?? halftone) || underlay };
+  for (const category of Object.keys(stored?.categories ?? {})) {
+    for (const ifcClass of [category, ...classesCoveredBy(category)]) {
+      const c = storedCategoryDisplay(stored?.categories, ifcClass);
+      categories[ifcClass] = { visible: c?.visible ?? true, halftone: (c?.halftone ?? halftone) || underlay };
+    }
   }
   return { visible, halftone, transparencyPct, underlay, categories, cutPen: stored?.cutPen ?? null, beyondPen: stored?.beyondPen ?? null, hiddenElements: globalIdList(stored?.hiddenElements ?? []) };
 }
@@ -236,13 +265,37 @@ export function withReferenceDisplay(current: Readonly<Record<string, ReferenceD
   return out;
 }
 
-/** One category's override merged into a stored display (null clears the override). */
+/**
+ * One category's override merged into a stored display (null clears the
+ * override). It speaks for every class the category covers, so exceptions
+ * stored for those go: "Walls: Like the model" leaves no wall hidden.
+ */
 export function withCategoryDisplay(display: ReferenceDisplay, category: string, next: ReferenceCategoryDisplay | null): ReferenceDisplay {
   const categories: Record<string, ReferenceCategoryDisplay> = { ...(display.categories ?? {}) };
+  for (const ifcClass of classesCoveredBy(category)) delete categories[ifcClass];
   if (next === null) delete categories[category];
   else categories[category] = next;
+  return withCategories(display, categories);
+}
+
+function withCategories(display: ReferenceDisplay, categories: Record<string, ReferenceCategoryDisplay>): ReferenceDisplay {
   const { categories: _old, ...rest } = display;
   return Object.keys(categories).length > 0 ? { ...rest, categories } : rest;
+}
+
+/** The categories a stored display hides, as stored (not the classes they cover). */
+export function hiddenReferenceCategories(display: ReferenceDisplay | undefined): string[] {
+  return Object.entries(display?.categories ?? {}).flatMap(([category, c]) => (c.visible === false ? [category] : []));
+}
+
+/** A stored display with every hidden category showing again; a halftone or colour choice on one stays. */
+export function withCategoriesShown(display: ReferenceDisplay): ReferenceDisplay {
+  const categories: Record<string, ReferenceCategoryDisplay> = {};
+  for (const [category, c] of Object.entries(display.categories ?? {})) {
+    if (c.visible !== false) categories[category] = c;
+    else if (c.halftone !== undefined) categories[category] = { halftone: c.halftone };
+  }
+  return withCategories(display, categories);
 }
 
 const UNDERLAY_TONE: Tone = "screened";

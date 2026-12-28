@@ -112,7 +112,10 @@ describe("reference tone from the view's display", () => {
     const t = referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, categories: { IFCDOOR: { visible: false }, IFCWALL: { halftone: false } } }, "3d", "architecture"));
     expect(t.overrides).toEqual([
       { category: "IFCDOOR", visible: false, overlay: "halftone" },
+      { category: "IFCDOORSTANDARDCASE", visible: false, overlay: "halftone" },
       { category: "IFCWALL", visible: true, overlay: "original" },
+      { category: "IFCWALLSTANDARDCASE", visible: true, overlay: "original" },
+      { category: "IFCWALLELEMENTEDCASE", visible: true, overlay: "original" },
     ]);
   });
 

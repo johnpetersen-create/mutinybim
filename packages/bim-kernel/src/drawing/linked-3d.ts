@@ -1,5 +1,6 @@
 import type { ViewCategory } from "../documents";
-import { isOverheadReferenceCategory, resolveReferenceDisplay } from "../reference-display";
+import { linkedCategoryOf } from "../ifc-display-class";
+import { isOverheadReferenceCategory, resolveReferenceDisplay, storedCategoryDisplay } from "../reference-display";
 import type { LinkedSurfaceElement, LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { p3 } from "../routing/geometry";
 import type { Vec2, ViewElement } from "../types";
@@ -28,13 +29,6 @@ import { BUILDING_ROLE, hull2, type ElementSolid, type Piece } from "./solids";
 const NEVER = new Set(["IFCSPACE", "IFCZONE", "IFCOPENINGELEMENT", "IFCANNOTATION", "IFCGRID", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCVIRTUALELEMENT", "IFCSPATIALZONE"]);
 /** Linked elements one view can draw, so a whole building can't stall a print. */
 export const MAX_LINKED_CONTEXT_ELEMENTS = 6000;
-
-function classOf(upper: string): string {
-  // Exporters can represent a slab as one solid or as an assembly of parts.
-  if (upper.endsWith("STANDARDCASE")) return upper.slice(0, -"STANDARDCASE".length);
-  if (upper.endsWith("ELEMENTEDCASE")) return upper.slice(0, -"ELEMENTEDCASE".length);
-  return upper;
-}
 
 function categoryOf(ifcClass: string): ViewCategory {
   if (ifcClass === "IFCDOOR" || ifcClass === "IFCWINDOW") return "doors_windows";
@@ -86,10 +80,10 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
     for (const el of source.elements) {
       if (out.length >= MAX_LINKED_CONTEXT_ELEMENTS) return out;
       const rawClass = el.ifcClass.toUpperCase();
-      const ifcClass = classOf(rawClass);
+      const ifcClass = linkedCategoryOf(rawClass);
       if (NEVER.has(ifcClass)) continue;
       if (hiddenOnes?.has(el.globalId)) continue;
-      if (shown.categories[ifcClass]?.visible === false || shown.categories[rawClass]?.visible === false) continue;
+      if (shown.categories[rawClass]?.visible === false) continue;
       const [x0, y0, z0, x1, y1, z1] = el.box;
       if (![x0, y0, z0, x1, y1, z1].every(Number.isFinite)) continue;
       // Cheap reject: nothing of it reaches the box.
@@ -97,8 +91,7 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
       if (z0 > midZ && isOverheadReferenceCategory(ifcClass)) {
         // Resolved visibility also defaults to true for a colour-only override.
         // Only a stored request to show this category lifts the overhead filter.
-        const categories = stored?.categories;
-        if (categories?.[ifcClass]?.visible !== true && categories?.[rawClass]?.visible !== true) continue;
+        if (storedCategoryDisplay(stored?.categories, rawClass)?.visible !== true) continue;
       }
       if (z1 - z0 < 1) continue;
       out.push({ owner: linkedContextOwner(source, el), category: categoryOf(ifcClass), role: BUILDING_ROLE, pieces: [prismPiece(outlineOf(el), z0, z1)] });
