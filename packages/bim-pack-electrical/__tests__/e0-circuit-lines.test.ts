@@ -9,7 +9,8 @@
  * corner per line against what is already drawn, step a parallel run beside
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
-import { builtinPartType, drawPartSymbol, type PartLabelBox, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
+import { builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { circuitGraphicsSchema, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -308,6 +309,58 @@ describe("power and switched lighting on the same plan", () => {
       shown.set(id, { ...control, values: { ...control.values, control_type: "0-10v" } });
     }
     expect(render(false).filter(g => g.kind === "switch_leg")).toEqual([]);
+  });
+
+  function keypadPlan(familyName = "Scene keypad", role = "", protocol = "low_voltage") {
+    const base = row(true);
+    const elements = { ...base.elements };
+    const t = elements["builtin:switch-dimmer@1"];
+    if (t?.kind !== "part_type") throw new Error("missing control type");
+    elements[t.id] = { ...t, definition: { ...t.definition, familyName, hosting: "wall_face",
+      typeValues: { ...t.definition.typeValues, device_role: role } } };
+    for (const id of ["sw", "sw2", "f1", "f2", "f3"]) {
+      const p = elements[id];
+      if (p?.kind !== "part") throw new Error(id);
+      const leg = id === "sw2" || id === "f3" ? "21b" : "21a";
+      // The kit writes both leg and protocol to controllers AND loads. Both
+      // per-type instance parameters and pack values must work on one branch.
+      elements[id] = { ...p, mark: id, values: id === "sw2" || id === "f3"
+        ? { "electrical.switch_leg": leg, "electrical.control_type": protocol }
+        : { switch_leg: leg, control_type: protocol } };
+    }
+    return { ...base, elements };
+  }
+
+  it("draws solid power to wall keypads and separate low-voltage legs to each zone", () => {
+    const m = keypadPlan();
+    const shown = shownParts(m);
+    const draw = (settings: CircuitGraphicsProps = {}) => deriveCircuitGraphics(m,
+      { ...view(m), props: { ...view(m).props, circuitGraphics: { style: "chamfered", ...settings } } }, shown, SCALE);
+    const [feed, ...legs] = draw();
+    expect(feed?.joins).toEqual([["sw", "sw2"]]);
+    expect(feed?.homeRun?.memberId).toBe("sw");
+    expect(legs.map(g => g.joins)).toEqual([[["sw", "f1"], ["f1", "f2"]], [["sw2", "f3"]]]);
+    for (const leg of legs) expect(leg).toMatchObject({ kind: "switch_leg", lowVoltage: true, dashed: true });
+    expect(draw({ showSwitchedFixturePower: true })[0]?.joins).toHaveLength(4);
+    shown.delete("sw");
+    expect(new Set(draw()[0]?.joins.flat())).toEqual(new Set(["sw2", "f1", "f2"]));
+  });
+
+  it("counts custom controls as controllers in both lighting forms and diagrams", () => {
+    const m = keypadPlan("Programmable station", "lighting_control");
+    const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(form.grid.rows.map(row => row.slice(2, 5))).toEqual([["sw", "f1, f2", "Low Voltage"], ["sw2", "f3", "Low Voltage"]]);
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect(diagram.roots.flatMap(r => r.children.map(z => z.elementId))).toEqual(["sw", "sw2"]);
+    expect(deriveCircuitGraphics(m, view(m), shownParts(m), SCALE)[0]?.joins).toEqual([["sw", "sw2"]]);
+  });
+
+  it("does not promote a controlled receptacle, keypad without a protocol or access device", () => {
+    for (const m of [keypadPlan("Controlled receptacle"), keypadPlan("Keypad", "", ""), keypadPlan("Keypad", "access_control")]) {
+      const feed = deriveCircuitGraphics(m, view(m), shownParts(m), SCALE);
+      expect(feed).toHaveLength(1);
+      expect(feed[0]?.joins).toHaveLength(4);
+    }
   });
 
   it("preserves other loads, power-only views, number tags and a manually pinned home run", () => {

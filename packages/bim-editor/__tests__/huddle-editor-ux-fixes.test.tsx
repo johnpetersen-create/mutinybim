@@ -119,6 +119,38 @@ beforeAll(() => {
   }
 })
 
+it('keeps the sheet readable on hover while preserving the view name and in-place editing', () => {
+  const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const submit = jest.fn(() => null)
+  render(
+    <EditorHostProvider host={host}>
+      <TooltipProvider>
+        <DrawingCanvas
+          target={{ kind: 'sheet', sheetId: 's-1' }}
+          model={planAndSheetModel()}
+          sheetTitle={{ projectName: 'Drawing set', projectNumber: '001', firmName: 'Test' }}
+          canEdit
+          blockedReason=""
+          submit={submit}
+          onOpenView={jest.fn()}
+        />
+      </TooltipProvider>
+    </EditorHostProvider>,
+  )
+  const hit = screen.getByTestId('viewport-hit-Level 1 Plan')
+  fireEvent.pointerEnter(hit)
+  expect(hit.querySelector('title')).toBeNull()
+  expect(hit).not.toHaveAttribute('title')
+  expect(hit).toHaveAccessibleName('Level 1 Plan')
+  expect(hit).toHaveAttribute('aria-description', 'Double-click to edit it on the sheet.')
+  fireEvent.doubleClick(hit)
+  expect(screen.getByLabelText('Editing Level 1 Plan on the sheet')).toBeInTheDocument()
+  expect(screen.queryByTestId('viewport-hit-Level 1 Plan')).not.toBeInTheDocument()
+  fireEvent.doubleClick(screen.getByTestId('sheet-dim'))
+  expect(screen.getByTestId('viewport-hit-Level 1 Plan')).toHaveAccessibleName('Level 1 Plan')
+  expect(submit).not.toHaveBeenCalled()
+})
+
 describe('Issue #393: Arrow-key nudging of selected model elements in 2D drawings', () => {
   it('only offers paging keys on idle sheets, including read-only ones', () => {
     const model = planAndSheetModel()

@@ -1,5 +1,5 @@
-import type { BimElement, PartInstance } from "@permitzip/bim-kernel";
-import { readControlProtocol } from "./values";
+import { paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { CONTROL_ZONE_PROTOCOLS, readControlProtocol, readSwitchLeg } from "./values";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -10,8 +10,23 @@ export interface SwitchGroup {
   readonly split: boolean;
 }
 
-export function isLowVoltageControl(part: PartInstance): boolean {
-  const proto = readControlProtocol(part);
+/** A protocol and leg are shared by controllers and loads. Prefer the same
+ * explicit device role as the lighting-control class. Older keypad families
+ * without a role need both a zone and a recognized wiring protocol. */
+export function isLightingController(part: PartInstance, type: PartTypeElement | null): boolean {
+  if (type?.definition.category !== "electrical_device") return false;
+  const role = paramValue(type.definition, part.values, "device_role");
+  if (typeof role === "string" && role.trim()) return role.trim() === "lighting_control";
+  const family = type.definition.familyName;
+  if (/(switch|dimmer|sensor|photocell|time clock|relay pack)/i.test(family)) return true;
+  if (!/\bkeypad\b/i.test(family) || !readSwitchLeg(part)) return false;
+  const protocol = readControlProtocol(part, type);
+  return CONTROL_ZONE_PROTOCOLS.some(p => p === protocol);
+}
+
+export function isLowVoltageControl(elements: Elements, part: PartInstance): boolean {
+  const type = elements[part.typeId];
+  const proto = readControlProtocol(part, type?.kind === "part_type" ? type : null);
   return proto === "0-10v" || proto === "dali" || proto === "low_voltage";
 }
 
@@ -46,7 +61,7 @@ export function switchGroups(elements: Elements, controllers: PartInstance[], lo
   // A separately powered sensor can signal one lighting branch. Only infer
   // this when there is a controls-only feed and a loads-only feed. Cropping
   // two independent groups must never make them look like this case.
-  const separateSignal = groups.size === 2 && controllers.every(isLowVoltageControl)
+  const separateSignal = groups.size === 2 && controllers.every(part => isLowVoltageControl(elements, part))
     && [...groups.values()].some(g => g.ctrls.length && !g.loads.length)
     && [...groups.values()].some(g => g.loads.length && !g.ctrls.length)
     && ![...groups.keys()].some(hasHiddenPeer);
