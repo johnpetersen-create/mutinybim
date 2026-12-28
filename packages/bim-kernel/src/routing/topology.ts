@@ -2,6 +2,7 @@ import { loadPointAt } from "../load-points/model";
 import type { ValidationCoverage } from "../validate";
 import type { BimElement, ElementId } from "../types";
 import { isPlumbRiserSegment, linksOf } from "./geometry";
+import { collectRiserSpine } from "./run-direction";
 import { RUN_FACE_PORT, TAP_FITTING, type PortRef, type RunFitting, type RunSegment } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -498,29 +499,7 @@ export function collectRiserElements(elements: Elements, seed: ElementId): Riser
   const first = plumbSeed(elements, seed);
   if (!first) return { elementIds: [], segmentIds: [], fittingIds: [], takeoffIds: [], stubIds: [], connectedTakeoffIds: [], position: null };
 
-  const segments = new Map<ElementId, RunSegment>([[first.id, first]]);
-  const inline = new Set<ElementId>();
-  const queue: RunSegment[] = [first];
-  const joinPlumb = (ref: PortRef | undefined, via?: ElementId): void => {
-    const next = ref ? elements[ref.elementId] : undefined;
-    if (next?.kind !== "run_segment" || !isPlumbRiserSegment(next)) return;
-    if (via) inline.add(via);
-    if (segments.has(next.id)) return;
-    segments.set(next.id, next);
-    queue.push(next);
-  };
-  while (queue.length > 0) {
-    const seg = queue.shift() as RunSegment;
-    for (const [, link] of linksOf(seg)) {
-      const other = elements[link.elementId];
-      if (other?.kind === "run_segment") joinPlumb(link);
-      else if (other?.kind === "run_fitting" && !other.host && other.ports.length === 2) {
-        // In line only when the piece past it is plumb too (an elbow at the foot is not).
-        joinPlumb(other.ports.find((p) => p.id !== link.port)?.link, other.id);
-      }
-    }
-  }
-
+  const { segments, inline } = collectRiserSpine(elements, first);
   const riser = new Set<ElementId>([...segments.keys(), ...inline]);
   const takeoffIds: ElementId[] = [];
   const stubIds: ElementId[] = [];

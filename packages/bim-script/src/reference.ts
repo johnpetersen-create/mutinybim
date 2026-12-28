@@ -6251,7 +6251,7 @@ export interface PathOfTravelSpec { readonly level: string; readonly from: reado
 export interface PathOfTravelNarrowest { readonly width: Measure; readonly at: PlanPoint; readonly between: readonly [string | null, string | null] }
 /** reached: fits, checked exactly. no_route: starts inside something (exact). not_found: none found at the grid step (not a proof). not_checked: outside the area searched, or inside the outline of something in approximate. */
 export interface PathOfTravelRoute { readonly from: string; readonly status: "reached" | "no_route" | "not_found" | "not_checked"; readonly clear: boolean; readonly message: string;
-  readonly to?: string; readonly length?: Measure; readonly withinLimit?: boolean; readonly points?: readonly PlanPoint[]; readonly startMoved?: Measure;
+  readonly to?: string; readonly length?: Measure; readonly withinLimit?: boolean; readonly points?: readonly PlanPoint[]; readonly startMoved?: Measure; readonly targetMoved?: Measure;
   /** A lower bound of half the route width plus 300 mm when no outline is in range. */
   readonly minClearance?: Measure; readonly minClearanceIsLowerBound?: boolean;
   readonly through?: readonly string[]; readonly narrowest?: PathOfTravelNarrowest | null; readonly inside?: string }
@@ -6826,8 +6826,10 @@ export interface CalcIssue {
   readonly cite: readonly { readonly source: "code" | "design_criteria" | "method"; readonly code: string; readonly edition: string | null; readonly clause: string; readonly detail?: string; readonly text: string }[];
   readonly elementIds?: readonly string[];
 }
-/** A calculation's answer: its values, and what it flagged. */
-export interface CalcRun { readonly calc: { readonly id: string; readonly title: string }; readonly values: readonly CalcValue[]; readonly issues: readonly CalcIssue[] }
+/** An intermediate calculation with the same source citations as findings. */
+export interface CalcStep { readonly label: string; readonly detail: string; readonly cite: CalcIssue["cite"] }
+/** A calculation's values, supporting steps and findings. */
+export interface CalcRun { readonly calc: { readonly id: string; readonly title: string }; readonly values: readonly CalcValue[]; readonly steps: readonly CalcStep[]; readonly issues: readonly CalcIssue[] }
 export type ScheduleCategory = "mechanical_equipment" | "air_terminal" | "duct_accessory" | "pipe_accessory" | "plumbing_fixture" | "electrical_equipment" | "electrical_device" | "lighting_fixture" | "generic" | "sheet_list" | "duct" | "pipe";
 export type TagTemplate = NonNullable<Extract<EditCommand, { type: "add_drawing_item" }>["tag"]>["template"];
 export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_space" }>["spaces"][number]["use"]>;
@@ -10026,6 +10028,12 @@ export interface RoutedTensionMember {
   readonly capN: number;
   readonly mode: "taut" | "declared-slack";
   readonly slackLimitM?: number;
+}
+/** Synthetic fixed-profile deck/lip and anchor discharge; angles in degrees, forces N. */
+export interface DockLevellerFixture {
+  liftDeg: number; springNmRad: readonly [number, number]; pivotMu: readonly [number, number];
+  lipWeightN: readonly [number, number]; camThroughDeg: number; anchorChartEnd: number;
+  footLimitN: number; deckSeatLimitN: number; lipSeatLimitN: number; camLimitN: number; depth: number;
 }
 export interface RoutedTensionFixture { graph: CordJointGraph; members: readonly RoutedTensionMember[] }
 export interface UseCheckSpec {

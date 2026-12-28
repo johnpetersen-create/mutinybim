@@ -9,10 +9,11 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, executeCommand, lengthText, segmentOutlineDistance, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { building, defineScript, runScript, sliceModel, units, type PathOfTravelResult, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { building, defineScript, runScript, sliceModel, units, type PathOfTravelResult, type PathOfTravelPhaseCheck, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
 import { measureIn } from "@permitzip/bim-units";
 import pathOfTravelExample from "../examples/path-of-travel";
+import endpointExample from "../examples/path-of-travel-endpoints";
 
 installFirstPartyAddOns();
 
@@ -236,4 +237,19 @@ describe("building.pathOfTravel", () => {
     });
     await expect(run(model, partial)).rejects.toThrow(/reads: \{ all: true \}/);
   });
+});
+
+
+it("reports the selected requested target and keeps phase checkpoints and doors fixed", async () => {
+  const out = await run(empty(), endpointExample);
+  const near = report<PathOfTravelResult["routes"][number]>(out, "Vicinity route");
+  const exact = report<PathOfTravelResult["routes"][number]>(out, "Exact route");
+  expect(near).toMatchObject({ status: "reached", clear: true, to: "Near wall", targetMoved: { kind: "length", value: 0.3758 }, startMoved: { kind: "length", value: 0 } });
+  expect(exact).toMatchObject({ status: "reached", clear: true, to: "Exact point", targetMoved: { kind: "length", value: 0 } });
+  const fixed = report<PathOfTravelPhaseCheck>(out, "Fixed phase checkpoint");
+  expect(fixed).toMatchObject({ phaseId: "phase-new", verdict: "not_proven", result: { routes: [{ status: "reached", clear: false, targetMoved: { kind: "length", value: 0.3758 } }] } });
+  expect(report<PathOfTravelResult["routes"][number]>(out, "Fixed door")).toMatchObject({ status: "reached", clear: true, to: "D1", through: ["D1"], targetMoved: { kind: "length", value: 0 } });
+  const blocked = report<PathOfTravelResult["routes"][number]>(out, "Blocked door");
+  expect(blocked).toMatchObject({ status: "not_found", clear: false });
+  expect(blocked.targetMoved).toBeUndefined();
 });

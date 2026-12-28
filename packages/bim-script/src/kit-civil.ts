@@ -1626,7 +1626,7 @@ export const civil = {
     });
   },
 
-  /** Runs TR-55 CN runoff and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). */
+  /** Runs TR-55 CN runoff and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). Returns a failed run if the routing step leaves the modeled storage range. */
   detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult {
     return ctx.calc({
       calc: "civil.detention_routing",

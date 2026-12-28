@@ -163,6 +163,8 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
     });
   }
   const lines: string[] = [];
+  const reachedTargets = study.routes.flatMap((r) => r.status === "reached" ? [r.targetMovedMm] : []);
+  const targetShift = reachedTargets.length ? ` Reached door target shift: max ${Math.round(Math.max(...reachedTargets))} mm.` : "";
   study.routes.forEach((r, i) => {
     if (r.status === "reached") {
       const [start, ...rest] = r.route;
@@ -187,7 +189,7 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-a1099-path-of-travel", ownerId: PATH_OF_TRAVEL_SHEET, at: { x: 240, y: 34 }, width: 108, textSize: 2.2,
       paragraphs: [
         { runs: [{ text: "PATH OF TRAVEL: LEVEL 1 ROOMS TO D101, D105 AND D107", bold: true }] },
-        { runs: [{ text: `Study inputs: ${WIDTH} mm route, ${DOOR_WIDTH} mm in doorways. Obstacles checked from 50 mm to 2 m above the floor. Widths sampled outside doorways.` }] },
+        { runs: [{ text: `Study inputs: ${WIDTH} mm route, ${DOOR_WIDTH} mm in doorways. Obstacles checked from 50 mm to 2 m above the floor. Widths sampled outside doorways.${targetShift}` }] },
         ...(study.unread.length ? [{ runs: [{ text: `Incomplete check. Review ${study.unread.slice(0, 3).join(", ")}${study.unread.length > 3 ? " and " + (study.unread.length - 3) + " more" : ""} before relying on these routes.`, bold: true }] }] : []),
         ...lines.map((text) => ({ runs: [{ text }] })),
         ...study.obstructed.map((d) => ({ runs: [{ text: `In doorway ${study.exits[d.opening] ?? d.opening}: ${d.by.map((id) => nameOf(model, id)).join(", ")}.`, bold: true }] })),

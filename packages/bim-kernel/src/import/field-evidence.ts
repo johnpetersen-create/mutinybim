@@ -176,17 +176,27 @@ export function importObjectCheckRows(plan: IfcImportPlan, model: ModelState, am
   });
 }
 
+/** A receipt and a partial reader must follow the same placement. A missing
+ * host in a slice is different from a record with no explicit level. */
+export function importLevelSource(elements: ModelState["elements"], landed: BimElement) {
+  const hostId = landed.kind === "opening" && !ownLevelId(landed) ? landed.hostId : undefined;
+  const record = hostId === undefined ? landed : elements[hostId];
+  if (!record) return { kind: "missing-host", hostId } as const;
+  if (!isLiveElement(record)) return { kind: "deleted" } as const;
+  const id = ownLevelId(record);
+  return id ? { kind: "id", id } as const : { kind: "name", name: record.partition?.level ?? "" } as const;
+}
+
 /** Display picks the last matching level name. A receipt needs one live level,
  * and a missing explicit placement must never fall back to a different level. */
 function checkedLevel(elements: ModelState["elements"], landed: BimElement) {
-  const record = landed.kind === "opening" && !ownLevelId(landed) ? elements[landed.hostId] : landed;
-  if (!isLiveElement(record)) return null;
-  const id = ownLevelId(record);
-  if (id) {
-    const level = elements[id];
+  const source = importLevelSource(elements, landed);
+  if (source.kind === "id") {
+    const level = elements[source.id];
     return level?.kind === "level" && isLiveElement(level) ? level : null;
   }
-  const matches = levelCandidates(elements, record.partition?.level ?? "").filter(isLiveElement);
+  if (source.kind !== "name") return null;
+  const matches = levelCandidates(elements, source.name).filter(isLiveElement);
   return matches.length === 1 ? matches[0] : null;
 }
 

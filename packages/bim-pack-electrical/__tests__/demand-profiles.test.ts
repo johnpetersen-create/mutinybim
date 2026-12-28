@@ -1230,7 +1230,7 @@ describe("load evidence in printed demand schedules", () => {
     expect(inventory()).toMatchObject({ complete: true, recordedVa: 0, links: [{ connected_load_va: 0 }] });
     b.place("unknown", "receptacle", { voltage: 120 });
     b.ok({ type: "add_link_members", linkId: "spare", members: [{ elementId: "unknown" }] });
-    expect(inventory()).toEqual({ nodeId: "l1", complete: false, recordedVa: 0, links: [{ linkId: "spare", connected_load_complete: false, unquantified_loads: 1, connected_load: expect.any(String) }] });
+    expect(inventory()).toEqual({ nodeId: "l1", complete: false, recordedVa: 0, links: [{ linkId: "spare", connected_load_complete: false, unquantified_loads: 1, connected_load: expect.any(String) }], missing: [{ linkId: "spare", elementIds: ["unknown"], message: "L1-17: unknown has no load to count" }, { linkId: "f-h1", elementIds: ["h1"], message: "MDP-1,3,5: H1 has no circuits and no assigned load" }] });
     expect(ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.loads")!.run(b.head, { panel: "L1" })).toHaveProperty("refused");
     b.ok({ type: "set_parameters", id: "unknown", scope: "instance", values: { load_va: 0 } });
     expect(inventory()).toMatchObject({ complete: true, recordedVa: 0, links: [{ connected_load_va: 0 }] });

@@ -28,6 +28,15 @@ type Elements = Readonly<Record<string, BimElement>>;
  * runs once per node per model state.
  */
 
+/** One place where load evidence is missing: the circuit or feeder it is missing from, and what lacks it. */
+export interface MissingLoad {
+  readonly linkId: ElementId;
+  /** The devices or the fed equipment to give a load. Empty when a feeder serves nothing. */
+  readonly elementIds: readonly ElementId[];
+  /** "P9-1: U-1 has no load to count". */
+  readonly message: string;
+}
+
 export interface LinkLoad {
   readonly linkId: ElementId;
   /** "L1-1,3" or "MDP to H1". */
@@ -45,6 +54,8 @@ export interface LinkLoad {
   readonly inventory: Inventory;
   /** Recorded inventory is a subtotal. An active member, branch or downstream feeder lacks load evidence. */
   readonly incomplete?: true;
+  /** Where that evidence is missing, here or anywhere below (absent: nowhere). */
+  readonly missing?: readonly MissingLoad[];
   /** Branch circuits: each member's load. Feeders: none (the fed node has its own report). */
   readonly members: readonly MemberLoad[];
   /** Feeders: the node fed. */
@@ -294,7 +305,8 @@ export class ElectricalLoadEngine {
       // Keep checking any actual downstream members, even on a retired board.
       const retired = fedPart?.kind === "part" && isDemolished(elements, fedPart);
       const incomplete = !fed || incompleteLoad(fed, !retired);
-      return { ...base, ...(incomplete ? { incomplete: true } : {}), phases, inventory: carried, members: [], feeds: m ? m.elementId : null, refusals: why && m ? [{ elementId: m.elementId, message: why }] : [], ...(typical.count > 1 ? { typicalCount: typical.count } : {}) };
+      const missing = incomplete ? missingBelow(base, m?.elementId ?? null, fed) : [];
+      return { ...base, ...(incomplete ? { incomplete: true, missing } : {}), phases, inventory: carried, members: [], feeds: m ? m.elementId : null, refusals: why && m ? [{ elementId: m.elementId, message: why }] : [], ...(typical.count > 1 ? { typicalCount: typical.count } : {}) };
     }
     const memberLoads: MemberLoad[] = [];
     const parts: Inventory[] = [];
@@ -359,7 +371,8 @@ export class ElectricalLoadEngine {
     // load evidence, including an explicit zero for a passive rail.
     const direct = memberLoads.filter((m) => m.throughHost === undefined);
     const incomplete = direct.length !== link.members.length || memberLoads.some((m) => !m.demolished && m.from === "none");
-    return { ...base, ...(incomplete ? { incomplete: true } : {}), phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
+    const missing = incomplete ? missingOnBranch(base, link, memberLoads) : [];
+    return { ...base, ...(incomplete ? { incomplete: true, missing } : {}), phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
   }
 
   /** The panel-schedule numbers at a node, its supply, capacity chain and findings. */
@@ -543,6 +556,47 @@ function incompleteLoad(node: Pick<NodeLoads, "links"> & { readonly estimates?: 
   return (fed && !node.links.length && !node.estimates) || node.links.some((link) => link.incomplete);
 }
 
+/** What a branch circuit lacks: devices with no load, or members this model (or slice of it) doesn't hold. */
+function missingOnBranch(base: Pick<LinkLoad, "linkId" | "name">, link: ServiceLink, members: readonly MemberLoad[]): readonly MissingLoad[] {
+  const unloaded = members.filter((m) => !m.demolished && m.from === "none");
+  const held = new Set<string>(members.map((m) => m.elementId));
+  const absent = link.members.filter((m) => !held.has(m.elementId));
+  return [
+    ...(unloaded.length > 0 ? [{ linkId: base.linkId, elementIds: unloaded.map((m) => m.elementId as ElementId), message: `${base.name}: ${namesOf(unloaded)} ${unloaded.length === 1 ? "has" : "have"} no load to count` }] : []),
+    ...(absent.length > 0 ? [{ linkId: base.linkId, elementIds: absent.map((m) => m.elementId), message: `${base.name}: ${absent.length === 1 ? "a device it serves isn't" : `${absent.length} devices it serves aren't`} in this read of the model` }] : []),
+  ];
+}
+
+/** What a feeder lacks: whatever its circuits below lack, else the fed equipment itself has nothing recorded. */
+function missingBelow(base: Pick<LinkLoad, "linkId" | "name">, fedId: ElementId | null, fed: NodeLoads | null): readonly MissingLoad[] {
+  const below = fed?.links.flatMap((l) => l.missing ?? []) ?? [];
+  if (below.length > 0) return below;
+  const why = fed ? `${fed.info.name} has no circuits and no assigned load` : fedId ? "the equipment it feeds isn't in this read of the model" : "it feeds nothing";
+  return [{ linkId: base.linkId, elementIds: fedId ? [fedId] : [], message: `${base.name}: ${why}` }];
+}
+
+/** The first few names, then a count, so a long list stays one line. */
+function namesOf(members: readonly { readonly name: string }[]): string {
+  const shown = members.slice(0, 3).map((m) => m.name).join(", ");
+  return members.length > 3 ? `${shown} and ${members.length - 3} more` : shown;
+}
+
+/** The first gap in words and how many more there are ("P9-1: U-1 has no load to count, and 2 more"); empty when nothing is missing. */
+export function missingLoadText(missing: readonly MissingLoad[] | undefined): string {
+  const [first] = missing ?? [];
+  if (!first || !missing) return "";
+  return `${first.message}${missing.length > 1 ? `, and ${missing.length - 1} more` : ""}`;
+}
+
+/** Everything missing here and on the supply, each place once. */
+function missingFor(loads: NodeLoads, s: Supply | null, up: ElectricalNodeReport | null): readonly MissingLoad[] {
+  const here = loads.links.flatMap((l) => l.missing ?? []);
+  const own = here.length === 0 && s && incompleteLoad(loads, true) ? missingBelow({ linkId: s.supply.linkId, name: s.supply.name }, loads.nodeId, loads) : here;
+  // Each circuit carries its full list of gaps. Sibling panels may share a label and identical device marks.
+  const seen = new Set(own.map((m) => m.linkId));
+  return [...own, ...(up?.capacity.missing ?? []).filter((m) => !seen.has(m.linkId))];
+}
+
 /** A sibling may affect capacity, but its loads are not part of this total. */
 export function hasIncompleteLoad(report: ElectricalNodeReport): boolean {
   return incompleteLoad(report, report.supplyFrom !== null);
@@ -551,6 +605,8 @@ export function hasIncompleteLoad(report: ElectricalNodeReport): boolean {
 export interface CapacityResult {
   /** Missing load evidence here or on a supplying board prevents a spare-capacity estimate. */
   readonly incomplete?: true;
+  /** Where the evidence is missing: on this board's circuits, below them, or elsewhere on its supply. */
+  readonly missing?: readonly MissingLoad[];
   readonly limitA: number | null;
   readonly limitedBy: CapacityLimit | null;
   readonly limits: readonly CapacityLimit[];
@@ -806,9 +862,17 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
       }
     }
   }
+  // A feeder to equipment with nothing recorded reads as 0 VA. Say so once, on the board that feeds it.
+  for (const l of loads.links) {
+    for (const gap of l.missing ?? []) {
+      // Below another board, that board reports it. A device with no load has its own line under this one.
+      if (gap.linkId !== l.linkId || l.members.some((m) => gap.elementIds.some((id) => id === m.elementId))) continue;
+      out.push({ kind: "no_load", severity: "warning", message: `${gap.message}, so its load is unknown, not zero. Spare capacity on this supply is withheld until it is recorded`, elementIds: [...gap.elementIds, gap.linkId] });
+    }
+  }
   const unloaded = loads.links.flatMap((l) => l.members.filter((m) => m.from === "none" && !m.demolished).map((m) => ({ m, l })));
   if (unloaded.length > 0) {
-    out.push({ kind: "no_load", severity: "info", message: `${unloaded.length === 1 ? `${unloaded[0]?.m.name} on ${unloaded[0]?.l.name} has` : `${unloaded.length} loads on ${info.name}'s circuits have`} no load to count: give the connector a design load, or set load_va (or watts, or MCA)`, elementIds: unloaded.map((u) => u.m.elementId as ElementId) });
+    out.push({ kind: "no_load", severity: "warning", message: `${unloaded.length === 1 ? `${unloaded[0]?.m.name} on ${unloaded[0]?.l.name} has` : `${unloaded.length} loads on ${info.name}'s circuits have`} no load to count: give the connector a design load, or set load_va (or watts, or MCA)`, elementIds: unloaded.map((u) => u.m.elementId as ElementId) });
   }
   return out;
 }
@@ -851,9 +915,10 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
   // An upstream unknown can affect siblings without changing their own demand.
   // Keep physical limits for overload checks but never advertise their spare amps.
   const incomplete = up?.capacity.incomplete || incompleteLoad(loads, s !== null);
+  const missing = incomplete ? missingFor(loads, s, up) : [];
   const capacity: CapacityResult = incomplete ? {
-    ...physical, incomplete: true, limitA: null, limitedBy: null, headroomA: null,
-    reason: "Verify the missing loads on this board or its supply before using spare capacity",
+    ...physical, incomplete: true, missing, limitA: null, limitedBy: null, headroomA: null,
+    reason: ["Verify the missing loads on this board or its supply before using spare capacity", ...(missing.length > 0 ? [missingLoadText(missing)] : [])].join(". "),
   } : physical;
   const supply = s?.supply ?? null;
   const report: ElectricalNodeReport = {

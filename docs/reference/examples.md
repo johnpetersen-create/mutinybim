@@ -13850,6 +13850,40 @@ export default defineScript({
 });
 ```
 
+## Check dock leveller support transfer
+
+Replay the three declared cases on G-478. Compare both seats, a lower lip seat limit and an incomplete cam range. Equipment ratings are separate.
+
+Run it: `npm run example -- check-dock-leveller`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-dock-leveller.ts`](../../packages/bim-script/examples/check-dock-leveller.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Separate synthetic support-transfer study shown as recorded reports on G-478.
+ * It does not derive equipment ratings or capacity from the visual dock asset. */
+import { checks, defineScript, type DockLevellerFixture } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare declared dock leveller support transfers." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const fixture: DockLevellerFixture = {
+      liftDeg: 12, springNmRad: [1100, 1130], pivotMu: [.1, .2], lipWeightN: [400, 404],
+      camThroughDeg: 16, anchorChartEnd: 2, footLimitN: 700, deckSeatLimitN: 910,
+      lipSeatLimitN: 230, camLimitN: 550, depth: 6,
+    };
+    const good = await checks.dockLeveller(fixture);
+    const replay = await checks.dockLeveller(fixture, { receipt: good.receipt });
+    const short = await checks.dockLeveller({ ...fixture, lipSeatLimitN: 155 });
+    const unknown = await checks.dockLeveller({ ...fixture, camThroughDeg: 8 });
+    ctx.report("Both seats", { verdict: replay.verdict, reason: replay.reason });
+    ctx.report("Lip limit", { verdict: short.verdict, reason: short.reason });
+    ctx.report("Cam ends", { verdict: unknown.verdict, reason: unknown.reason });
+  },
+});
+```
+
 ## Check a scissor lift through its full angle range
 
 Replays the three declarations printed on G-446. A 200 mm minimum ram length works. A 400 mm minimum fails between the endpoints. A beam moved over the platform blocks the deck. These synthetic sections do not measure the playable lift or certify capacity.
@@ -31953,6 +31987,45 @@ export default defineScript({
       qa: { ok: qa.ok, items: qa.itemCount, notes: qa.noteCount, dims: qa.dimCount, issues: qa.issues },
     });
     ctx.label("Precast DT-to-IT ledge bearing detail on S-505");
+  },
+});
+```
+
+## Detention volume closure
+
+Runs a synthetic bounded detention basin and an undersized storage table through the actual Civil calculation. Reports the signed residual and a clear refusal instead of inventing overflow. Changes nothing.
+
+Run it: `npm run example -- civil-detention-closure`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-detention-closure.ts`](../../packages/bim-script/examples/civil-detention-closure.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Compare two synthetic detention routing inputs through the registered calculation.
+// No modeled water, construction, or site design changes.
+import { civil, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.detention_routing"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Detention volume closure and unsupported storage range");
+    const common = { area: 2.5, rainfallIn: 4.5, curveNumber: 86, tcMin: 15 };
+    const bounded = civil.detentionRouting(ctx, {
+      ...common,
+      basin: { kind: "pond", stages: [{ stage_ft: 90, area_ft2: 4000 }, { stage_ft: 92, area_ft2: 6500 }, { stage_ft: 94, area_ft2: 9500 }, { stage_ft: 96, area_ft2: 13000 }] },
+      outlets: [{ kind: "orifice_circular", invert_ft: 90, diameter_ft: 0.75 }, { kind: "weir_rectangular", crest_ft: 94.5, length_ft: 6 }],
+    });
+    const unsupported = civil.detentionRouting(ctx, {
+      ...common,
+      basin: { kind: "pond", stages: [{ stage_ft: 0, area_ft2: 1 }, { stage_ft: 1, area_ft2: 1 }] },
+      outlets: [{ kind: "weir_rectangular", crest_ft: 2, length_ft: 1 }],
+    });
+    ctx.report("Modeled storage range", bounded.ok
+      ? { ok: true, values: bounded.run.values, steps: bounded.run.steps }
+      : { ok: false, reason: bounded.reason });
+    ctx.report("Insufficient modeled storage", unsupported.ok
+      ? { ok: true, values: unsupported.run.values }
+      : { ok: false, reason: unsupported.reason });
   },
 });
 ```
@@ -53298,6 +53371,40 @@ export default defineScript({
       seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
       narrowest: text(r.narrowest?.width), between: r.narrowest?.between.join(" | "), through: r.through?.join(", "),
     })));
+  },
+});
+```
+
+## Check whether a reached route reaches its requested point
+
+Builds a wall and reports a relocated plan target, an exact target, a fixed-phase checkpoint refusal, a fixed door and an obstructed door. The displacement is measured to the actual selected destination. A layout check, not a code determination.
+
+Run it: `npm run example -- path-of-travel-endpoints`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/path-of-travel-endpoints.ts`](../../packages/bim-script/examples/path-of-travel-endpoints.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Check whether a reached route actually reaches its requested point." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const level = building.level(ctx, { name: "Endpoint example", elevation: mm(0) });
+    const walls = building.walls(ctx, { level, points: [at(3150, -2000), at(3150, 2000)], thickness: mm(300), height: mm(3000) });
+    const base = { level, width: mm(800), grid: mm(50), area: { min: at(-1000, -2000), max: at(4000, 2000) } };
+    const from = { at: at(0, 0), label: "Start" };
+    const near = { at: at(2950, 0), label: "Near wall" };
+    const exact = { at: at(2450, 0), label: "Exact point" };
+    ctx.report("Vicinity route", building.pathOfTravel(ctx, { ...base, from: [from], to: [{ at: at(3150, 0), label: "Inside wall" }, near] }).routes[0]);
+    ctx.report("Exact route", building.pathOfTravel(ctx, { ...base, from: [from], to: [exact] }).routes[0]);
+    ctx.report("Fixed phase checkpoint", building.pathOfTravelInPhases(ctx, { ...base, from, to: near, phaseIds: ["phase-new"] }).phases[0]);
+    building.door(ctx, { wall: walls.element(1), along: mm(2000), width: mm(914), height: mm(2134), mark: "D1" });
+    ctx.report("Fixed door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"] }).routes[0]);
+    ctx.report("Blocked door", building.pathOfTravel(ctx, { ...base, from: [from], to: ["D1"], keepOut: [{ label: "Obstruction", outline: [at(3075, -100), at(3225, -100), at(3225, 100), at(3075, 100)] }] }).routes[0]);
   },
 });
 ```

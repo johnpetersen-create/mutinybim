@@ -60,6 +60,14 @@ export type Quantity<K extends Kind> = number & { readonly [kindBrand]: K };
  */
 export type InUnit<U extends UnitCode> = number & { readonly [unitBrand]: U };
 
+/** A numeric field stored in a fixed, non-SI unit. Plain wire numbers and
+ * readings tagged with that unit fit. Convert a coherent quantity with
+ * `to(quantity, unit)` before passing it to the field. */
+export type UnitInput<U extends UnitCode> = number & {
+  readonly [kindBrand]?: never;
+  readonly [unitBrand]?: U;
+};
+
 /** For a numeric API with a documented unit. JSON numbers keep their declared
  * meaning, while an existing quantity must match the kind and a tagged reading
  * must already be in the specified unit. Use only with the coherent SI unit. */
