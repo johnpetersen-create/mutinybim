@@ -3499,6 +3499,9 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("FHWA HEC-22 INLET CAPACITY CURVE");
         expect(plainSvg).toContain("STORMWATER DETENTION ROUTING");
         expect(plainSvg).toContain("VOLUME RESIDUAL");
+        expect(plainSvg).toContain("NEAR-DRY CHAMBER TEST");
+        expect(plainSvg).toContain("PEAK STORAGE 10.653");
+        expect(plainSvg).toContain("PEAK FLOW 0.000132");
         expect(plainSvg).toContain("TEST BASIN: REFUSED AT");
         expect(plainSvg).toContain("CAPACITY EXCEEDED");
         // The 10-year storm holds the rainfall table's 5-minute, 1-, 2- and 24-hour depths, and the pond gets the last.
@@ -4078,6 +4081,7 @@ describe("createShowcaseDemoModel", () => {
       "vt-plumb-dwv",
       "vt-plumb-gas",
       "vt-plumb-water",
+      "vt-struct-framing-3d",
     ]);
     const mechPlan = model.elements["view-mech-l1"];
     expect(mechPlan?.kind).toBe("view");

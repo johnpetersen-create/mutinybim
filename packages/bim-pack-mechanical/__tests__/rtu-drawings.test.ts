@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { diagramItemsOf, executeCommand, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { diagramItemsOf, executeCommand, sheetProof, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { planRtuDrawings, POINT, reviewRtu, sequenceProgramOf } from "../src";
 import { RTU_GRAPHS } from "../src/automation/drawings";
 
@@ -51,6 +51,21 @@ it("prints connected exhaust on BA-101 but retains the design case when the disc
   delete roof["ba201-exhaust-s1"];
   expect(displayed({ ...initial, elements: roof }, 201)).toBe("MISSING");
   expect(displayed({ ...initial, elements: roof })).toBe("300");
+});
+
+it("uses a fan's own open discharge only when no duct leaves it", () => {
+  const marked = withUpgradePolicy(() => true, () => executeCommand(initial, {
+    type: "set_parameters", id: "ef-1", scope: "instance", connectorDispositions: { discharge: { status: "open_as_designed" } },
+  }));
+  if (!marked.ok) throw Error(marked.error.message);
+  const read = (model: ModelState) => reviewRtu(model.elements, "rtu-1")?.integration.exhaustCfm;
+  // A duct still attached to the fan must reach the hood.
+  const broken = executeCommand(marked.model, { type: "disconnect_run", elementId: "gv-1", port: "throat" });
+  if (!broken.ok) throw Error(broken.error.message);
+  expect(read(broken.model)).toBeNull();
+  const direct = executeCommand(broken.model, { type: "disconnect_run", elementId: "ef-1", port: "discharge" });
+  if (!direct.ok) throw Error(direct.error.message);
+  expect(read(direct.model)).toBeCloseTo(300);
 });
 
 it("shows wired terminals on the control flow sheet while BACnet addressing is open", () => {

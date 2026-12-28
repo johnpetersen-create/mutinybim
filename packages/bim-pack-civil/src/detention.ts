@@ -326,8 +326,17 @@ function circularSegmentArea(diameterFt: number, depthFt: number): number {
   if (depthFt <= 0) return 0;
   const r = diameterFt / 2;
   if (depthFt >= diameterFt) return Math.PI * r * r;
-  const h = r - depthFt;
-  return r * r * Math.acos(Math.max(-1, Math.min(1, h / r))) - h * Math.sqrt(Math.max(0, 2 * r * depthFt - depthFt * depthFt));
+  // Near the invert, acos(1 - h/r) and the chord term lose nearly all
+  // significant digits to cancellation. Evaluate the half-angle directly
+  // from the depth ratio and use the Taylor series of theta - sin(2 theta)/2.
+  const capDepth = Math.min(depthFt, diameterFt - depthFt);
+  const theta = 2 * Math.asin(Math.sqrt(capDepth / diameterFt));
+  const theta2 = theta * theta;
+  const angleArea = theta < 0.1
+    ? (2 / 3) * theta * theta2 * (1 + theta2 * (-1 / 5 + theta2 * (2 / 105 - theta2 / 945)))
+    : theta - Math.sin(2 * theta) / 2;
+  const capArea = r * r * angleArea;
+  return depthFt <= r ? capArea : Math.PI * r * r - capArea;
 }
 
 /** Builds a monotonic stage-storage table (`{ stageFt, storageFt3 }[]`) for a pond, chamber vault, or custom table. */
@@ -425,7 +434,7 @@ export function evaluateOutletDischargeCfs(outlet: OutletStructureSpec, stageFt:
     const d = outlet.diameterFt;
     const depth = stageFt - outlet.invertFt;
     if (depth < d) {
-      // Partially submerged orifice: wetted segment area with centroid head.
+      // Partially submerged orifice: wetted segment area with the existing midpoint-head approximation.
       const area = circularSegmentArea(d, depth);
       const head = Math.max(0, depth / 2);
       return cd * area * Math.sqrt(2 * GRAVITY_FPS2 * head);
@@ -1018,7 +1027,7 @@ export const DETENTION_ROUTING_EXAMPLE: z.input<typeof detentionRoutingInput> = 
 
 export const DETENTION_ROUTING_CALC = defineCalc({
   id: "civil.detention_routing",
-  version: "1.1.0",
+  version: "1.1.1",
   domain: "civil",
   title: "TR-55 runoff and Modified Puls detention routing",
   summary:

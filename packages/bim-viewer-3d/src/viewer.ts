@@ -42,7 +42,7 @@ import {
   detectCameraInteriorEnclosure,
   type CameraEnclosureState,
 } from "./enclosed-interior";
-import { liveDisplayOf, liveStandingOf, liveViewRangeExcludes, type CategoryView } from "./live-display";
+import { liveDisplayOf, liveStandingOf, liveViewRangeExcludes, templatedView, type CategoryView } from "./live-display";
 import { livePlanSymbols, symbolPositions, type LivePlanText } from "./live-plan-graphics";
 import { withCrowns } from "./crowns";
 import { buildVectorUnderlayBatches, mountVectorUnderlays } from "./vector-underlays";
@@ -2169,7 +2169,7 @@ export class ModelViewer3D {
   private resolveDisplay(view: ModelState): Map<string, "halftone" | "dashed"> {
     const tones = new Map<string, "halftone" | "dashed">();
     const hidden = new Set<string>();
-    const shown = this.worn?.view ?? this.categoryView;
+    const shown = templatedView(view, this.worn?.view ?? this.categoryView);
     const resolve = liveDisplayOf(view, this.worn?.context ?? this.displayContext, shown, this.drawsWalk);
     this.drewWalk = this.drawsWalk;
     // The plan shows what its sheet shows: the same view range test.
@@ -2201,8 +2201,8 @@ export class ModelViewer3D {
    */
   private drawForWalk(): void {
     const { lastAuthored } = this;
-    const shown = this.worn?.view ?? this.categoryView;
-    if (this.disposed || !lastAuthored || !shown?.props?.discipline || this.drewWalk === this.drawsWalk) return;
+    if (this.disposed || !lastAuthored || this.drewWalk === this.drawsWalk) return;
+    if (!templatedView(lastAuthored.view, this.worn?.view ?? this.categoryView)?.props?.discipline) return;
     this.setAuthored(lastAuthored.accepted, lastAuthored.view);
   }
 
@@ -3968,7 +3968,8 @@ export class ModelViewer3D {
     this.renderer.domElement.dataset.planSymbols = "0";
     this.renderer.domElement.dataset.planTexts = "";
     if (this.mode !== "plan" || !this.cutPlane || !this.lastAuthored) return;
-    const props = this.categoryView?.props;
+    const view = templatedView(this.lastAuthored.view, this.categoryView);
+    const props = view?.props;
     const symbols = livePlanSymbols(this.lastAuthored.view, {
       levelId: props?.level ?? "",
       scale: props?.scale ?? DEFAULT_PLAN_SYMBOL_SCALE,
@@ -3976,7 +3977,7 @@ export class ModelViewer3D {
       levels: this.authoredLevels,
       hasBody: (id) => this.solidsById.has(id),
       hidden: (id) => this.hiddenElements.has(id),
-      ...(this.categoryView ? { view: this.categoryView } : {}),
+      ...(view ? { view } : {}),
     });
     const elevationMm = this.cutPlane.constant / MM - PLAN_SYMBOL_BELOW_CUT_MM;
     this.drawPlanTexts(symbols.texts, props?.scale ?? DEFAULT_PLAN_SYMBOL_SCALE, elevationMm);
