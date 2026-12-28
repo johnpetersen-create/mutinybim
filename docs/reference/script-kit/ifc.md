@@ -195,7 +195,7 @@ export default defineScript({
 
 ## ifc.mesh
 
-The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws). Parts of one shape share one file. Such a part can be moved, copied, deleted and scheduled; `shapeEditable` is always false. Null for any other element. Read-only.
+The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws). Parts of one shape share one file. Such a part can be moved, copied, deleted and scheduled; `shapeEditable` is always false. An IFC slab with slanted edges, which no slab or roof here holds, comes in this way too and exports as an IfcSlab again. Null for any other element. Read-only.
 
 ```ts
 mesh(ctx: ScriptContext, elementId: string): IfcMeshRead | null
@@ -203,7 +203,7 @@ mesh(ctx: ScriptContext, elementId: string): IfcMeshRead | null
 
 Topics: ifc, import, imported, mesh, mesh file, triangulated face set, faceted brep, tessellation, volume, surface area, digest, free-form
 
-Search phrases: imported mesh object, what mesh file does this part use, volume of an imported mesh, triangle count of an imported object, object imported as triangles, IFC faceted brep imported as a part
+Search phrases: imported mesh object, what mesh file does this part use, volume of an imported mesh, triangle count of an imported object, object imported as triangles, IFC faceted brep imported as a part, volume of an imported sloped roof slab
 
 <details><summary>Example script</summary>
 

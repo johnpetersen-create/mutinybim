@@ -17,7 +17,8 @@ import {
 /**
  * G-921: objects whose shape is a free-form mesh in their IFC file come in as native parts, each shape kept exactly
  * as a mesh file beside the model. Two planters (a tapered box, given as triangles) share one file; a faceted
- * boulder has its own. They can be moved, copied, deleted and scheduled; their shape can't be edited. The sheet shows
+ * boulder has its own. A roof plate, an IfcSlab whose hip and eave edges are cut on a slant so no slab or roof record
+ * holds it, comes in the same way and is written back as an IfcSlab. They can be moved, copied, deleted and scheduled; their shape can't be edited. The sheet shows
  * them in plan and in section, drawn from their files, and a table read from the mesh file records (the same data
  * `ifc.mesh` gives a script).
  *
@@ -53,7 +54,7 @@ const L_PLATE_TYPE: PartTypeDefinition = {
   symbol: [primitivePlanSymbol(IFC_MESH_L_PLATE)],
   source: { kind: "builtin", libraryVersion: "1" },
 };
-export const IFC_MESH_PART_IDS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003"] as const;
+export const IFC_MESH_PART_IDS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003", "imp.showcase-mesh.3mEsH0RoofPlate0000004"] as const;
 
 type V = readonly [number, number, number];
 
@@ -80,9 +81,16 @@ function boulder(): number[] {
   return triangleCoordinates(c, tris);
 }
 
+/** A piece of roof plate 1890 × 1470 mm in plan, rising 1 in 1.4, 200 mm thick plumb: its hip edge and its eave cut on a slant. */
+function roofPlate(): number[] {
+  const c: V[] = [[-900, -700, 0], [900, -700, 0], [300, 700, 1000], [-900, 700, 1000], [-900, -770, 150], [990, -770, 150], [360, 700, 1200], [-900, 700, 1200]];
+  const tris = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+  return tris.flatMap((t) => t.flatMap((i) => [...(c[i] ?? [])]));
+}
+
 const pt = (x: number, y: number, z: number): ImportPoint => ({ x, y, z });
 
-function product(sourceId: string, name: string, tag: string, at: readonly [number, number], turnDeg: number, triangles: number[]): ImportProduct {
+function product(sourceId: string, name: string, tag: string, at: readonly [number, number], turnDeg: number, triangles: number[], as: Partial<ImportProduct> = {}): ImportProduct {
   const a = (turnDeg * Math.PI) / 180;
   const xs = triangles.filter((_, i) => i % 3 === 0), ys = triangles.filter((_, i) => i % 3 === 1), zs = triangles.filter((_, i) => i % 3 === 2);
   const local = { min: pt(Math.min(...xs), Math.min(...ys), Math.min(...zs)), max: pt(Math.max(...xs), Math.max(...ys), Math.max(...zs)) };
@@ -108,13 +116,14 @@ function product(sourceId: string, name: string, tag: string, at: readonly [numb
     overall: { width: null, height: null },
     material: null,
     ports: [],
+    ...as,
   };
 }
 
-/** The Showcase with the three objects landed as the importer lands them, their mesh files kept in this process. */
+/** The Showcase with the four objects landed as the importer lands them, their mesh files kept in this process. */
 export function showcaseIfcMeshParts(model: ModelState): ModelState {
   const sourceIdOf = (partId: string) => partId.slice(`imp.${SOURCE_KEY}.`.length);
-  const [planterA, planterB, boulderA] = IFC_MESH_PART_IDS;
+  const [planterA, planterB, boulderA, roofPlateA] = IFC_MESH_PART_IDS;
   const source = {
     id: "showcase-ifc-mesh", label: "Site objects from another tool", disciplines: ["architecture"],
     storeys: [{ sourceId: "showcase-mesh-level-1", name: "Level 1", elevationMm: 0 }], groups: [], unreadable: [],
@@ -122,6 +131,7 @@ export function showcaseIfcMeshParts(model: ModelState): ModelState {
       product(sourceIdOf(planterA), "Planter", "PL-1", [IFC_MESH_X0, IFC_MESH_Y0], 0, planter()),
       product(sourceIdOf(planterB), "Planter", "PL-2", [IFC_MESH_X0 + 2500, IFC_MESH_Y0], 45, planter()),
       product(sourceIdOf(boulderA), "Faceted boulder", "BL-1", [IFC_MESH_X0 + 5000, IFC_MESH_Y0], 30, boulder()),
+      product(sourceIdOf(roofPlateA), "Roof plate", "RP-1", [IFC_MESH_X0 + 7800, IFC_MESH_Y0], 90, roofPlate(), { entity: "IfcSlab", predefinedType: "ROOF", partExportClass: { occurrence: "ROOF", type: "ROOF" } }),
     ],
   };
   const plan = planIfcImport(source, { model, referenceId: "showcase-ifc-mesh", sourceKey: SOURCE_KEY, meshFiles: true });
@@ -183,20 +193,20 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
     },
     // West of the planters and the section's start: the L in plan, its inside corner open.
     ...(levelId ? [{ type: "place_part", partId: IFC_MESH_L_PLATE_ID, typeId: "g921-l-plate-type", partType: L_PLATE_TYPE, levelId, position: { x: IFC_MESH_X0 - 4900, y: IFC_MESH_Y0 - 1100 }, mark: "SP-1" } as Command] : []),
-    // The three objects in plan and in a section through them, drawn from their mesh files.
+    // The four objects in plan and in a section through them, drawn from their mesh files.
     {
       type: "create_view", viewId: PLAN, name: "Imported meshes plan", viewType: "floor_plan",
-      crop: { min: { x: IFC_MESH_X0 - 5000, y: IFC_MESH_Y0 - 1500 }, max: { x: IFC_MESH_X0 + 6000, y: IFC_MESH_Y0 + 1500 } },
-      props: { level: "Level 1", scale: 48, discipline: "architecture" },
+      crop: { min: { x: IFC_MESH_X0 - 5000, y: IFC_MESH_Y0 - 1500 }, max: { x: IFC_MESH_X0 + 9200, y: IFC_MESH_Y0 + 1500 } },
+      props: { level: "Level 1", scale: 64, discipline: "architecture" },
     },
     {
       type: "create_view", viewId: SECTION, name: "Section through the imported meshes", viewType: "section",
-      crop: { min: { x: 0, y: -200 }, max: { x: 8500, y: 1500 } },
+      crop: { min: { x: 0, y: -200 }, max: { x: 11900, y: 1500 } },
       props: {
-        // 3/16" = 1'-0": the section runs past the boulder so its level mark is clear of it, and still fits the sheet.
+        // 3/16" = 1'-0": the section runs past the roof plate so its level mark is clear of it, and still fits the sheet.
         scale: 64, discipline: "architecture",
-        // West to east through the middle of all three, looking north.
-        section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 7500, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
+        // West to east through the middle of all four, looking north.
+        section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 10900, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
       },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-921", name: "IMPORTED MESHES", discipline: "general", group: "General", sortOrder: 921, titleBlock: "ansi_b_mutinybim" },
@@ -204,13 +214,13 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-g921-ifc-mesh", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "OBJECTS SHAPED BY A MESH IN THEIR IFC FILE: NATIVE PARTS, EACH SHAPE KEPT EXACTLY AS A MESH FILE.", bold: true }] },
-        { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back." }] },
+        { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back. RP-1 is an IFC slab with slanted edges, which no slab or roof here holds: it is a generic model here, and an IFC slab again on export." }] },
         { runs: [{ text: "SP-1 is an L-shaped plate on a slope: its plan keeps the L's inside corner open." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
     // Its crop reaches 4 m further west, for SP-1 clear of the section mark: moved west by half of that on paper, its east edge stays where it was.
-    { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 198.33, y: 185 } },
+    { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 208.8, y: 185 } },
     { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 75 } },
   ];
 }
