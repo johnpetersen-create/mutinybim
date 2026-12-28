@@ -360,7 +360,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
- * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
+ * - `annotations`: `hideDeviceMarks`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
 export const VIEW_TEMPLATE_LOCK_KEYS = [
@@ -381,7 +381,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
+  annotations: ["hideDeviceMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
@@ -436,6 +436,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "hiddenElementIds",
   "halftoneElementIds",
   "detailSource",
+  "showClearanceOutlines",
   "showClearanceLabels",
   "hideDeviceMarks",
   "gridHeads",
@@ -712,7 +713,9 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly halftoneElementIds?: readonly string[];
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
-  /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Absent: on. */
+  /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
+  readonly showClearanceOutlines?: boolean;
+  /** Show text inside visible part clearance zones. Absent: on. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;

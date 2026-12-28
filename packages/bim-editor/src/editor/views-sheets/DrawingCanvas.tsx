@@ -4186,6 +4186,7 @@ function ViewportFrame({
         <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeOpacity={0.45} strokeWidth={0.3} strokeDasharray="2 1" pointerEvents="none" data-testid={`crop-boundary-${view.name}`} />
       ))}
       {!dimmed && <AnnotationCropRegion rect={rect} props={view.props} testId={`annotation-crop-${view.name}`} />}
+      {/* An SVG title on this full-frame target would pop up over the drawing. */}
       {!isActive && (
         <rect
           x={rect.min.x}
@@ -4201,13 +4202,17 @@ function ViewportFrame({
           onDoubleClick={onActivate}
           data-viewport-id={viewport.id}
           data-testid={`viewport-hit-${view.name}`}
-        >
-          <title>{view.props?.formSchedule
-            ? `${view.name}. Double-click to open the schedule.`
-            : doubleClickOpensView(view)
-              ? view.viewType === 'chart' ? `${view.name}. Double-click to open the chart.` : `${view.name}. Double-click a cell to edit it. Drag a column edge to resize it.`
-              : `${view.name}. Double-click to edit it on the sheet.`}</title>
-        </rect>
+          aria-label={view.name}
+          aria-description={
+            view.props?.formSchedule
+              ? 'Double-click to open the schedule.'
+              : view.viewType === 'chart'
+                ? 'Double-click to open the chart.'
+                : view.viewType === 'schedule'
+                  ? 'Double-click a cell to edit it. Drag a column edge to resize it.'
+                  : 'Double-click to edit it on the sheet.'
+          }
+        />
       )}
       {isActive && <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeWidth={0.6} pointerEvents="none" />}
       {(selected || isActive) && !dimmed && <CropBoxGrips rect={rect} dragging={Boolean(framing)} canEdit={canEdit} blockedReason={blockedReason} testId={`viewport-grips-${view.name}`} onGrab={onGrab} />}

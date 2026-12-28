@@ -412,11 +412,20 @@ describe('ViewPropertiesPanel View Templates UI (#671)', () => {
     expect(screen.queryByTestId('vp-lock-notice-detail_level')).not.toBeInTheDocument()
     expect(screen.queryByTestId('vp-lock-notice-annotations')).not.toBeInTheDocument()
 
+    const outlines = screen.getByTestId('vp-clearance-outlines')
+    expect(outlines).toBeChecked()
+    fireEvent.click(outlines)
+    await waitFor(() => expect(screen.getByTestId('vp-clearance-labels')).toBeDisabled())
+    expect((getModel().elements['v-plan-1'] as ViewElement).props?.showClearanceOutlines).toBe(false)
+    fireEvent.click(outlines)
+    await waitFor(() => expect(screen.getByTestId('vp-clearance-labels')).toBeChecked())
+
     // Switch directly to Elec — Power Plan (locks discipline + annotations only)
     await selectTemplateOption('vp-view-template-vt-elec')
     await waitFor(() => {
       expect(screen.getByTestId('vp-template-lock-badge-annotations')).toBeInTheDocument()
     })
+    expect(screen.getByTestId('vp-clearance-outlines')).toBeDisabled()
     expect(screen.getByTestId('vp-clearance-labels')).toBeDisabled()
     expect(screen.getByTestId('vp-hide-device-marks')).toBeDisabled()
     expect(screen.getByTestId('vp-top-ref')).toBeEnabled()

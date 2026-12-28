@@ -130,15 +130,16 @@ describe("bim-script view detail level and system graphics configuration", () =>
     expect(view.props?.hiddenDraftingCategories).toEqual(["tags"]);
   });
 
-  it("planView and viewTemplate store hideDrafting", async () => {
+  it("plans and templates store drafting and clearance visibility independently", async () => {
     const script = defineScript({
       kind: "layout",
       reads: { levels: true, kinds: ["view", "view_template"] },
       parameters: {},
       run(ctx) {
-        documents.planView(ctx, { id: "v-made", level: "lvl-1", name: "Level 1 overall", discipline: "electrical", hideDrafting: ["tags"] });
-        documents.ceilingView(ctx, { id: "v-rcp", level: "lvl-1", name: "Level 1 ceiling", hideDrafting: ["tags"] });
-        documents.viewTemplate(ctx, { id: "vt-tags", name: "Overall tags off", locks: ["category_overrides"], hideDrafting: ["tags"] });
+        documents.planView(ctx, { id: "v-made", level: "lvl-1", name: "Level 1 overall", discipline: "electrical", showClearanceOutlines: false, hideDrafting: ["tags"] });
+        documents.ceilingView(ctx, { id: "v-rcp", level: "lvl-1", name: "Level 1 ceiling", showClearanceLabels: false, showClearanceOutlines: true, hideDrafting: ["tags"] });
+        documents.setView(ctx, "v-rcp", { showClearanceOutlines: false });
+        documents.viewTemplate(ctx, { id: "vt-tags", name: "Overall tags off", locks: ["category_overrides", "annotations"], showClearanceOutlines: false, hideDrafting: ["tags"] });
       },
     });
     let model: ModelState = { modelId: "vdg-plan", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -173,7 +174,10 @@ describe("bim-script view detail level and system graphics configuration", () =>
     for (const cmd of out.batches) model = commitWith(cmd);
     expect((model.elements["v-made"] as ViewElement).props?.hiddenDraftingCategories).toEqual(["tags"]);
     expect((model.elements["v-rcp"] as ViewElement).props?.hiddenDraftingCategories).toEqual(["tags"]);
+    expect((model.elements["v-made"] as ViewElement).props?.showClearanceOutlines).toBe(false);
+    expect((model.elements["v-rcp"] as ViewElement).props).toMatchObject({ showClearanceOutlines: false, showClearanceLabels: false });
     const template = model.elements["vt-tags"];
+    expect(template?.kind === "view_template" && template.props.showClearanceOutlines).toBe(false);
     expect(template?.kind === "view_template" ? template.props.hiddenDraftingCategories : undefined).toEqual(["tags"]);
   });
 });

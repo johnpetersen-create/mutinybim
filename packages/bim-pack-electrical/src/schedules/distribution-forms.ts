@@ -11,6 +11,7 @@ import { modelCodeOutsideNec } from "../connections/recorded-code";
 import { electricalEngineForNode, electricalNodeDisplayReport } from "../fields/rules-registry";
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
+import { isLightingController } from "../controls/switch-groups";
 import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
 
 const { COLLATOR, cell, empty, headerOf, listForm, options, partOf, titleOf, typeOf } = formScheduleSupport;
@@ -351,10 +352,9 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     const cat = t.definition.category;
     if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
     const leg = readSwitchLeg(el);
-    const isCtrl = cat === "electrical_device" && /(switch|dimmer|sensor|photocell|time clock|relay pack)/i.test(t.definition.familyName);
     if (leg) {
       const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
-      if (isCtrl) bucket.controllers.push(el);
+      if (isLightingController(el, t)) bucket.controllers.push(el);
       else bucket.loads.push(el);
       byLeg.set(leg, bucket);
     } else if (cat === "lighting_fixture") {

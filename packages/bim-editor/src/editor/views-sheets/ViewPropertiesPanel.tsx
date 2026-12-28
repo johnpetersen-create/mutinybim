@@ -264,6 +264,8 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
         { id: 'vp-photometrics', defaultCollapsed: !showPhotometricsSection },
         { id: 'vp-structural', defaultCollapsed: !showStructuralSection },
       )
+    } else if (view.viewType === 'section' || view.viewType === 'elevation') {
+      sections.push({ id: 'vp-annotations', defaultCollapsed: true })
     }
     if (view.viewType !== 'detail') {
       sections.push(
@@ -573,14 +575,14 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
         </>
       )}
 
-      {isPlan && (
+      {(isPlan || view.viewType === 'section' || view.viewType === 'elevation') && (
         <>
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-annotations" defaultCollapsed title="Annotations & clearances" meta={locked.has('annotations') ? 'Template' : undefined}>
             {locked.has('annotations') && boundTemplate && (
               <TemplateLockNotice template={boundTemplate} group="annotations" canEdit={canEdit} onEditLocks={() => openManageTemplate('annotations')} onDetach={() => applyTemplate(null)} />
             )}
-            <AnnotationsFields props={props} canEdit={canEdit && !locked.has('annotations')} setQuick={setQuick} />
+            <AnnotationsFields showDeviceMarks={isPlan} props={props} canEdit={canEdit && !locked.has('annotations')} setQuick={setQuick} />
           </LayoutSection>
         </>
       )}
