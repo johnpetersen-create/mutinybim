@@ -13,7 +13,7 @@ import { isFramedWall } from "./framed-wall";
 /** The shallowest recess, and the least wall left behind one, mm. Drawings match lines to 4 mm, so less could be drawn wrong. */
 export const RECESS_MIN_DEPTH_MM = 5;
 export const RECESS_MIN_WALL_MM = 5;
-const RECESS_MIN_SIZE_MM = 1;
+export const RECESS_MIN_SIZE_MM = 1;
 /** A recess this close to an edge of the wall runs to it, mm. Stored wall ends are rounded, so a slanted wall is a hair longer or shorter than asked. */
 const RECESS_SNAP_MM = 0.05;
 /**
@@ -66,7 +66,7 @@ const NO_CUTS: WallCutsRead = Object.freeze({ recesses: Object.freeze([]), unfit
 // A known but shallow recess leaves the wall whole. Missing data cannot
 // establish that, so check every dimension before testing whether it fits.
 // Only the two ends along the wall can be left out: the recess runs to that end. A null or a text is a damaged number.
-function isRecess(cut: WallCut): cut is WallRecess {
+export function isRecess(cut: WallCut): cut is WallRecess {
   const end = (mm: unknown): boolean => mm === undefined || Number.isFinite(mm);
   return cut.kind === "recess" && "face" in cut && (cut.face === "left" || cut.face === "right") &&
     "bottomMm" in cut && "topMm" in cut && "depthMm" in cut && [cut.bottomMm, cut.topMm, cut.depthMm].every(Number.isFinite) &&
@@ -75,6 +75,11 @@ function isRecess(cut: WallCut): cut is WallRecess {
 
 /** A stored list can hold anything. */
 export const isCut = (cut: unknown): cut is WallCut => typeof cut === "object" && cut !== null && "id" in cut && typeof cut.id === "string" && cut.id.length > 0 && "kind" in cut && typeof cut.kind === "string" && cut.kind.length > 0;
+
+/** The cuts stored on a wall that can be told apart, in order. The list can hold anything: a neighbour of one may be null. */
+export function storedCuts(wall: Wall): readonly WallCut[] {
+  return Array.isArray(wall.cuts) ? wall.cuts.filter(isCut) : [];
+}
 
 export function wallCutsOf(elements: Elements, wall: Wall): WallCutsRead {
   const cuts: unknown = wall.cuts;

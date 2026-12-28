@@ -16,6 +16,7 @@ import { carryRevision } from "./revision-carry";
 import { draftElements } from "./store";
 import { serviceFingerprint } from "./connections/links";
 import { authoredShapeField, kindFieldValue, storedField } from "./kinds";
+import { storedCuts } from "./hosting/wall-cuts";
 import { connectorEndsTable } from "./kinds/ends";
 import type { BimElement, Connection, ElementId, ModelSettings, ModelState, Profile, RunSize, Vec2 } from "./types";
 import type { SharedCoordinates, SitePoint } from "./site";
@@ -137,6 +138,7 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
   if (el.kind === "opening" && (field === "width" || field === "height")) return el[field];
+  if (el.kind === "wall" && field.startsWith("cuts.")) return canonicalJson(storedCuts(el).find((cut) => cut.id === field.slice("cuts.".length)) ?? null);
   if (field.startsWith("values.")) return valuesField(storedValues(el), field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {
