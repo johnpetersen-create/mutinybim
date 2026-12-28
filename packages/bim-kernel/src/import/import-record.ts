@@ -154,8 +154,9 @@ export interface IfcImportSummary {
   readonly schema: string;
   /** Where the link sat, mm and degrees; null: where the file has it. */
   readonly placement: { readonly dx: number; readonly dy: number; readonly dz: number; readonly rotationDeg: number } | null;
-  readonly storeys: readonly IfcImportStorey[];
-  /** How many of the import's objects are still in the model. */
+  /** Null: not known, because the record had no room for the whole list (`leftOut`). */
+  readonly storeys: readonly IfcImportStorey[] | null;
+  /** How many objects imported under this import's key are still in the model: two imports of a file under one key both count them all. */
   readonly objects: number;
 }
 
@@ -171,7 +172,7 @@ export function ifcImportSummaries(elements: Readonly<Record<string, BimElement>
   }
   return imports.map((i) => ({
     id: i.id, label: i.label, referenceId: i.provenance.ifcReferenceId, digest: i.file.digest, schema: i.file.schema, placement: i.file.placement ?? null,
-    storeys: [
+    storeys: i.leftOut?.some((list) => list === "storeys" || list === "storeysUnknown") ? null : [
       ...Object.entries(i.storeys ?? {}).map(([ifcGlobalId, levelId]): IfcImportStorey => {
         const level = elements[levelId];
         return level?.kind === "level" && live(level) ? { ifcGlobalId, levelId, levelName: level.name, state: "here" } : { ifcGlobalId, levelId, levelName: null, state: "gone" };

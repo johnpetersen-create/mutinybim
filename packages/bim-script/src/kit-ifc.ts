@@ -31,10 +31,11 @@ export interface IfcImportRead extends Omit<IfcImportSummary, "objects" | "store
   /**
    * The level each storey of the file went on. `state` is "here" with the level's name now, "gone" when the level was
    * deleted since, "not read" when the script doesn't read the levels (`reads.levels`), and "not known" when the import
-   * couldn't tell which level it was (then `levelId` is null).
+   * couldn't tell which level it was (then `levelId` is null). The whole list is null when it isn't known: the import had
+   * too much to keep and left it out.
    */
-  readonly storeys: readonly (Omit<IfcImportStorey, "state"> & { readonly state: IfcImportStorey["state"] | "not read" })[];
-  /** How many of its objects are still in the model; null when the script doesn't read the whole model (`reads.all`). */
+  readonly storeys: readonly (Omit<IfcImportStorey, "state"> & { readonly state: IfcImportStorey["state"] | "not read" })[] | null;
+  /** How many objects imported under its key are still in the model (two imports of a file under one key both count them all); null when the script doesn't read the whole model (`reads.all`). */
   readonly objects: number | null;
 }
 
@@ -490,7 +491,7 @@ export const ifc = {
     const whole = !slice || slice.complete || slice.reads.all === true;
     return onWorking(ctx, "ifc.imports", (model) => ifcImportSummaries(model.elements).map((i) => ({
       ...i,
-      storeys: i.storeys.map((s) => (s.state === "gone" && !levelsRead ? { ...s, state: "not read" as const } : s)),
+      storeys: i.storeys?.map((s) => (s.state === "gone" && !levelsRead ? { ...s, state: "not read" as const } : s)) ?? null,
       objects: whole ? i.objects : null,
     })));
   },

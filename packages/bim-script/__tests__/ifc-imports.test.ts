@@ -49,3 +49,23 @@ it("tells a level the script didn't read from one that is gone", async () => {
   expect(await level(gone, { kinds: ["ifc_import"], levels: true })).toEqual([{ ...at, levelName: null, state: "gone" }]);
   expect(await level(gone, { all: true })).toEqual([{ ...at, levelName: null, state: "gone" }]);
 });
+
+it("gives null for the storeys when the import had no room to keep them, never an empty list", async () => {
+  const model = imported();
+  const elements = Object.fromEntries(Object.entries(model.elements).map(([id, el]) => {
+    if (String(el.kind) !== "ifc_import") return [id, el];
+    const { storeys: _left, ...others } = el as unknown as Record<string, unknown>;
+    return [id, { ...others, leftOut: ["storeys"] }];
+  })) as unknown as ModelState["elements"];
+  expect((await read({ ...model, elements }, { all: true }))[0]?.storeys).toBeNull();
+});
+
+it("counts by the import's key, so two imports under one key report the same objects", async () => {
+  const model = imported();
+  const record = Object.values(model.elements).find((el) => String(el.kind) === "ifc_import");
+  if (!record) throw new Error("no record");
+  const wall = { id: "imp.v1.wall", kind: "wall", version: 0, authoredRev: {}, provenance: { ifcGlobalId: "3vB2YO$MX4xv5uCqZZG05x" } };
+  const twin = { ...record, id: `${record.id}0` };
+  const both = { ...model, elements: { ...model.elements, [twin.id]: twin, [wall.id]: wall } } as unknown as ModelState;
+  expect((await read(both, { all: true })).map((i) => i.objects)).toEqual([1, 1]);
+});

@@ -11,7 +11,7 @@ import {
   DEFAULT_SETTINGS, IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, asElementId, canonicalJson, executeCommand, hostedOpenings, ifcImportOf, ifcImportRecord, ifcImportSummaries, ifcImportsOf, importFingerprint, isOrganized, landImport, landImportChunk,
   partitionOf, planIfcImport, withUpgradePolicy, type BimElement, type Command, type IfcImportRecordInput, type ModelState,
 } from "@permitzip/bim-kernel";
-import { exportIfc, exportIfcOntoBase, readIfcFile, readIfcSource, type BasePlacement } from "../src";
+import { exportIfc, exportIfc4Architecture, exportIfcOntoBase, readIfcFile, readIfcSource, type BasePlacement } from "../src";
 import { bytesOfText } from "../src/step-patch";
 import { LINK, scene } from "./base-fixtures";
 import { IfcText, hostModel } from "./i9-fixtures";
@@ -235,7 +235,7 @@ describe("the level each storey went on", () => {
     expect(read?.storeys).toEqual({ [one.sourceId]: "L1" });
     expect(read?.storeysUnknown).toEqual([two.sourceId, three.sourceId]);
     const [said] = ifcImportSummaries({ ...landed.elements, ...(record ? { [record.id]: record } : {}) });
-    expect(said?.storeys.map((s) => [s.levelId, s.levelName, s.state])).toEqual([["L1", "Level 1", "here"], [null, null, "not known"], [null, null, "not known"]]);
+    expect(said?.storeys?.map((s) => [s.levelId, s.levelName, s.state])).toEqual([["L1", "Level 1", "here"], [null, null, "not known"], [null, null, "not known"]]);
   });
 });
 
@@ -268,9 +268,23 @@ describe("the summary for a table or a script", () => {
     if (!wall || !L1) throw new Error("no wall or level");
     const [after, same] = ifcImportSummaries({ ...both.elements, [wall.id]: { ...wall, deleted: true } as BimElement, L1: { ...L1, name: "Ground" } as BimElement });
     expect([after?.objects, same?.objects]).toEqual([own("one").length - 1, own("two").length]);
-    expect(after?.storeys.find((s) => s.levelId === "L1")?.levelName).toBe("Ground");
+    expect(after?.storeys?.find((s) => s.levelId === "L1")?.levelName).toBe("Ground");
     const [gone] = ifcImportSummaries({ ...both.elements, L1: { ...L1, deleted: true } as BimElement });
-    expect(gone?.storeys.find((s) => s.levelId === "L1")).toMatchObject({ levelName: null, state: "gone" });
+    expect(gone?.storeys?.find((s) => s.levelId === "L1")).toMatchObject({ levelName: null, state: "gone" });
+  });
+});
+
+describe("an IFC4 export", () => {
+  it("writes the same file with the record as without it", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.wall("Level 1", "A", [0, 0], 5000, 200, 3000);
+    t.wall("Level 1", "B", [0, 4000], 5000, 200, 3000);
+    const { model, stored } = importInto(hostModel(), t.text());
+    const { [stored.id]: _record, ...rest } = model.elements;
+    const write = (m: ModelState) => exportIfc4Architecture({ model: m, project: { id: "8a0c1d2e-3f40-4a5b-9c6d-7e8f90a1b2c3", name: "Demo" }, timeStamp: "2026-12-23T00:00:00Z" }).text;
+    expect(Object.keys(rest)).toHaveLength(Object.keys(model.elements).length - 1);
+    expect(write(model)).toBe(write({ ...model, elements: rest }));
   });
 });
 
@@ -295,6 +309,13 @@ describe("the record's size", () => {
     const { read, stored } = importInto(hostModel(), scene(), "v1", LINK, { maxBytes: 1 });
     expect(read.leftOut).toEqual(expect.arrayContaining(["met", "made"]));
     for (const list of read.leftOut ?? []) expect(Object.keys(read)).not.toContain(list);
+    // The storeys went too, so they aren't known: an empty list would say the file had none.
+    expect(read.leftOut).toContain("storeys");
+    expect(ifcImportSummaries({ [stored.id]: stored })[0]?.storeys).toBeNull();
+    for (const [leftOut, storeys] of [[["storeysUnknown"], null], [["met"], []]] as const) {
+      const { storeys: _s, ...others } = stored as unknown as Record<string, unknown>;
+      expect(ifcImportSummaries({ [stored.id]: { ...others, leftOut } as unknown as BimElement })[0]?.storeys).toEqual(storeys);
+    }
     expect(read.file).toEqual({ digest: sha384(scene()), schema: "IFC4", placement: LINK });
     expect(size(stored)).toBeLessThan(1000);
   });
