@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   REFERENCE_PRESET_LABEL,
+  defaultReferenceDisplay,
   referenceDisplayPreset,
   referencePresetDisplay,
   withPens,
@@ -125,9 +126,9 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
       const base = rawStored(id)
       const pending = pendingVisible[`${targetKey}:${id}`]
       if (pending === undefined) return base
-      return { ...(base ?? referencePresetDisplay('halftone')), visible: pending }
+      return { ...(base ?? defaultReferenceDisplay(surface, discipline(id))), visible: pending }
     },
-    [rawStored, pendingVisible, targetKey],
+    [rawStored, pendingVisible, targetKey, surface, discipline],
   )
 
   // Clear optimistic pending overrides once resolved model state matches (or when switching views).
@@ -287,7 +288,7 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
 }
 
 export function linkedDisplayEntry(stored: ReferenceDisplay | undefined, surface: ReferenceSurface, discipline: LinkedModelDiscipline): LinkedDisplayEntry {
-  return { stored, resolved: resolveReferenceDisplay(stored, surface, discipline), preset: referenceDisplayPreset(stored) }
+  return { stored, resolved: resolveReferenceDisplay(stored, surface, discipline), preset: referenceDisplayPreset(stored ?? defaultReferenceDisplay(surface, discipline)) }
 }
 
 interface MakeArgs {
@@ -300,12 +301,13 @@ interface MakeArgs {
 
 /** The panel controls over any store of linked model display (the canvas hook, or a view's properties). */
 export function makeLinkedDisplay({ targetLabel, surface, stored, discipline, save }: MakeArgs): LinkedDisplay {
-  const base = (id: string): ReferenceDisplay => stored(id) ?? referencePresetDisplay('halftone')
+  // A change starts from what the view already draws, so changing one thing changes nothing else.
+  const base = (id: string): ReferenceDisplay => stored(id) ?? defaultReferenceDisplay(surface, discipline(id))
   return {
     targetLabel,
     surface,
     entry: (id) => linkedDisplayEntry(stored(id), surface, discipline(id)),
-    setPreset: (id, label, preset) => save(id, withPens(referencePresetDisplay(preset), stored(id)), `show ${label} ${REFERENCE_PRESET_LABEL[preset].toLowerCase()}`),
+    setPreset: (id, label, preset) => save(id, withPens({ ...referencePresetDisplay(preset), ...(preset === 'hidden' ? { halftone: base(id).halftone } : {}) }, stored(id)), `show ${label} ${REFERENCE_PRESET_LABEL[preset].toLowerCase()}`),
     setTransparency: (id, label, pct) => save(id, { ...base(id), transparencyPct: Math.round(pct) }, `make ${label} ${Math.round(pct)}% see-through`),
     setVisible: (id, label, visible) => save(id, { ...base(id), visible }, `${visible ? 'show' : 'hide'} ${label}`),
     setCategory: (id, label, category, next) => save(id, withCategoryDisplay(base(id), category, next), `change how ${label} draws its ${categoryNoun(category)}`),
