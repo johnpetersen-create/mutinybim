@@ -57,6 +57,17 @@ describe(RULE, () => {
     expect(hit?.at.level).toBe("Level 1");
   });
 
+  it("reports each same-face pair once, with both cut ids and only the actual wall selected", () => {
+    const hits = check(model([NICHE, { ...NICHE, id: "second" }, { ...NICHE, id: "third" }]).head);
+    expect(hits).toHaveLength(3);
+    expect(hits.every((hit) => hit.elementIds.length === 1 && hit.elementIds[0] === "w")).toBe(true);
+    expect(hits.map((hit) => hit.message)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/Recess niche in .* overlaps recess second on the same face/),
+      expect.stringMatching(/Recess niche in .* overlaps recess third on the same face/),
+      expect.stringMatching(/Recess second in .* overlaps recess third on the same face/),
+    ]));
+  });
+
   it("puts the finding at the recess", () => {
     expect(check(model([NICHE], tee(1500)).head)[0]?.at).toMatchObject({ x_ft: 4.92126, y_ft: 0, z_ft: 3.28084 });
   });

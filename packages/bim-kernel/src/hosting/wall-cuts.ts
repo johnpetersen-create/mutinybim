@@ -97,6 +97,16 @@ export function wallCutsOf(elements: Elements, wall: Wall): WallCutsRead {
   return { recesses, unfit };
 }
 
+/** Does a band, in level heights, actually meet the wall? A vertical step alone has no area to cut. */
+export function intersectsWallProfile(wall: Wall, a: number, b: number, bottomMm: number, topMm: number): boolean {
+  if (!wallBodyProfile(wall)) return bottomMm < wall.height && topMm > 0;
+  const stretch = wallProfileStretch(wall, a, b, wall.height);
+  return stretch.some((p, i) => {
+    const q = stretch[i + 1];
+    return q && q.atMm > p.atMm && Math.max(p.topMm, q.topMm) > bottomMm && Math.min(p.baseMm, q.baseMm) < topMm;
+  });
+}
+
 function fitted(wall: Wall, cut: WallRecess, length: number, base: number, top: number, before: readonly CutRecess[]): CutRecess | UnfitCut["reason"] {
   if (wall.placement?.kind === "path") return "not_straight";
   const { face, bottomMm, topMm, depthMm } = cut;
@@ -113,16 +123,7 @@ function fitted(wall: Wall, cut: WallRecess, length: number, base: number, top: 
     a, b, lo: Math.max(base - footMm, bottomMm + up), hi: Math.min(top - footMm, topMm + up),
   };
   if (!(box.b - box.a >= RECESS_MIN_SIZE_MM && box.hi - box.lo >= RECESS_MIN_SIZE_MM)) return "outside_wall";
-  if (wallBodyProfile(wall)) {
-    // A higher stretch elsewhere cannot back this recess. Test each sloping run separately:
-    // a vertical step between two runs above and below the recess has no area to cut.
-    const stretch = wallProfileStretch(wall, a, b, wall.height);
-    const intersects = stretch.some((p, i) => {
-      const q = stretch[i + 1];
-      return q && q.atMm > p.atMm && Math.max(p.topMm, q.topMm) > footMm + box.lo && Math.min(p.baseMm, q.baseMm) < footMm + box.hi;
-    });
-    if (!intersects) return "outside_wall";
-  }
+  if (!intersectsWallProfile(wall, a, b, footMm + box.lo, footMm + box.hi)) return "outside_wall";
   // Back to back with one on the other face, both take from the same wall.
   const behind = before.filter((o) => o.side !== box.side && o.a < box.b && o.b > box.a && o.footMm + o.lo < footMm + box.hi && o.footMm + o.hi > footMm + box.lo);
   const deepest = behind.reduce((max, o) => Math.max(max, o.depthMm), 0);

@@ -59,6 +59,36 @@ const door = (s: number, id = "d", extra: Record<string, unknown> = {}) => ({ ty
 const drag = (end: "start" | "end", to: Vec2, more: Record<string, unknown> = {}) => ({ type: "move_line_end", elementId: "w-1", end, to, ...more });
 const place = (start: Vec2, end: Vec2) => ({ type: "set_element_placement", elementId: "w-1", placement: { kind: "line", levelId: "L1", start, end, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom" } });
 
+describe("two recesses on a turning wall", () => {
+  const turn = drag("end", { x: 6000, y: 4500 }, { disjoin: true });
+  const second = { id: "second", fromMm: 1900, toMm: 2700 };
+  it("names both same-face recesses after the turn and clears the overlap on undo", () => {
+    const m = room([recess(), recess(second)]);
+    const before = m.head;
+    const cs = m.ok(turn);
+    // Projecting their centres along (0.8, 0.6) keeps both widths and leaves an 80 mm overlap.
+    expect(cutAt(m)).toEqual([[720, 1520], [1440, 2240]]);
+    expect(said(cs, before, m)).toEqual(["Recess r in Wall w-1 now overlaps recess second on the same face"]);
+    expect(recessProblems(m.head.elements, wallOf(m.head))).toMatchObject([{ problem: "recess", cutId: "r", otherCutId: "second" }]);
+    m.ok({ type: "undo", revision: cs.revision });
+    expect(cutAt(m)).toEqual([[1000, 1800], [1900, 2700]]);
+    expect(recessProblems(m.head.elements, wallOf(m.head))).toEqual([]);
+  });
+
+  it("leaves touching edges, touching heights and separated faces clear", () => {
+    for (const other of [
+      recess({ ...second, fromMm: 2000, toMm: 2800 }),
+      recess({ ...second, bottomMm: 1500, topMm: 2000 }),
+      recess({ ...second, face: "right", depthMm: 50 }),
+    ]) {
+      const m = room([recess(), other]);
+      const before = m.head;
+      expect(said(m.ok(turn), before, m)).toEqual([]);
+      expect(recessProblems(m.head.elements, wallOf(m.head))).toEqual([]);
+    }
+  });
+});
+
 describe("a recess when its wall's end slides", () => {
   it("replays an older change as it was saved, without shifting the recess again", () => {
     const m = room();

@@ -7,7 +7,7 @@ import { wallBaseAtMm, wallBodyProfile, wallProfileCoversBand, wallProfileStretc
 import { hostedIds } from "../qto/hosted";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, ModelState, Wall, WallRecess } from "../types";
-import { isCut, recessProfile, WALL_CUTS_MAX, wallCutsOf, type CutRecess, type UnfitCut, type WallCutsRead } from "./wall-cuts";
+import { intersectsWallProfile, isCut, recessProfile, WALL_CUTS_MAX, wallCutsOf, type CutRecess, type UnfitCut, type WallCutsRead } from "./wall-cuts";
 import { hostVoidsOf } from "./voids";
 
 /** What is wrong with a wall's recesses, for the model check, and what an edit did to them, for its answer. */
@@ -41,6 +41,24 @@ function cutOff(wall: Wall, r: CutRecess): boolean {
   if (!stored) return false;
   if (r.a - (stored.fromMm ?? r.a) > TOUCHING_MM || (stored.toMm ?? r.b) - r.b > TOUCHING_MM || stored.topMm - stored.bottomMm - (r.hi - r.lo) > TOUCHING_MM) return true;
   return wallBodyProfile(wall) !== null && !wallProfileCoversBand(wallProfileStretch(wall, r.a, r.b, wall.height), r.footMm + r.lo, r.footMm + r.hi);
+}
+
+/** Each same-face pair once, comparing absolute heights even on a sloping foot. */
+function overlappingRecesses(wall: Wall, { recesses }: WallCutsRead): ReadonlyMap<string, readonly [string, string]> {
+  const pairs = new Map<string, readonly [string, string]>();
+  for (const [i, first] of recesses.entries()) {
+    for (let j = i + 1; j < recesses.length; j++) {
+      const second = recesses[j];
+      if (!second || first.side !== second.side) continue;
+      const a = Math.max(first.a, second.a), b = Math.min(first.b, second.b);
+      const lo = Math.max(first.footMm + first.lo, second.footMm + second.lo);
+      const hi = Math.min(first.footMm + first.hi, second.footMm + second.hi);
+      if (b - a <= TOUCHING_MM || hi - lo <= TOUCHING_MM || !intersectsWallProfile(wall, a, b, lo, hi)) continue;
+      const ids: readonly [string, string] = first.id < second.id ? [first.id, second.id] : [second.id, first.id];
+      pairs.set(JSON.stringify(ids), ids);
+    }
+  }
+  return pairs;
 }
 
 interface OpeningOverlap {
@@ -96,7 +114,9 @@ export function wallsMeetingRecess(elements: Elements, wall: Wall): ReadonlyArra
 export interface RecessProblem {
   /** Null for a cut that can't be read. */
   readonly cutId: string | null;
-  readonly problem: "not_cut" | "cut_off" | "opening" | "wall";
+  readonly problem: "not_cut" | "cut_off" | "opening" | "wall" | "recess";
+  /** A second cut is local to this wall, not another element in the model. */
+  readonly otherCutId?: string;
   /** Follows "Recess <id>". */
   readonly words: string;
   /** The opening or wall in its way. */
@@ -109,6 +129,9 @@ export function recessProblems(elements: Elements, wall: Wall): readonly RecessP
   return [
     ...read.unfit.map((u): RecessProblem => ({ cutId: u.id, problem: "not_cut", words: `isn't cut, because ${WHY[u.reason]}` })),
     ...read.recesses.filter((r) => cutOff(wall, r)).map((r): RecessProblem => ({ cutId: r.id, problem: "cut_off", words: "runs past the edge of the wall, so only part of it is cut" })),
+    ...[...overlappingRecesses(wall, read).values()].map(([cutId, otherCutId]): RecessProblem => ({
+      cutId, otherCutId, problem: "recess", words: `overlaps recess ${otherCutId} on the same face`,
+    })),
     ...[...openingOverlaps(elements, wall, read).values()].map(({ recess, openingId }): RecessProblem => {
       const o = elements[openingId];
       return { cutId: recess.id, problem: "opening", otherId: openingId, words: `overlaps ${o?.kind === "opening" ? openingNameOf(o) : openingId}` };
@@ -187,6 +210,13 @@ export function recessNotes(before: ModelState, after: ModelState, changedIds: r
       const prior = cutBefore.get(r.id);
       if (prior && old?.kind === "wall" && cutOff(wall, r) && !cutOff(old, prior)) notes.push(`Recess ${r.id} in ${name} now runs past the edge of the wall, so only part of it is cut`);
       if (uncutBefore.has(r.id)) notes.push(`Recess ${r.id} in ${name} is cut again`);
+    }
+    const pairs = overlappingRecesses(wall, now);
+    if (pairs.size) {
+      const prior = old?.kind === "wall" ? overlappingRecesses(old, was) : null;
+      for (const [key, [first, second]] of pairs) {
+        if (!prior?.has(key)) notes.push(`Recess ${first} in ${name} now overlaps recess ${second} on the same face`);
+      }
     }
     const overlaps = openingOverlaps(after.elements, wall, now);
     if (overlaps.size === 0) continue;
