@@ -121,10 +121,11 @@ describe("a linked file with only services", () => {
 
 describe("a linked file whose shapes can't all be compared", () => {
   it.each<[string, ServicesIfcOptions, object]>([
-    ["faces cut back by an opening", { bodies: ["opening-cut"] }, { samples: 1, bodyChecks: 0 }],
+    ["faces cut back by an opening, beside a duct", { bodies: ["opening-cut", "extruded"] }, { samples: 2, bodyChecks: 1, bodiesInPlace: 1 }],
     ["a plain copy and a mirrored one", { bodies: ["plain-and-mirrored"] }, { samples: 2, bodyChecks: 1, bodiesInPlace: 1 }],
     ["a plain copy and a stretched one", { bodies: ["plain-and-stretched"] }, { samples: 2, bodyChecks: 1, bodiesInPlace: 1 }],
     ["a copy mirrored by its Axis3 alone", { bodies: ["flipped-copy"] }, { samples: 1, bodyChecks: 0 }],
+    ["a shape copied deeper than it is followed", { bodies: ["deep-copy"] }, { samples: 2, bodyChecks: 1, bodiesInPlace: 1 }],
     ["two solids joined", { bodies: ["union"] }, { samples: 1, bodyChecks: 0 }],
   ])("draws it, and counts nothing it can't compare as checked: %s", (_, opts, checked) => {
     const { plan, frame } = cut(opts);
@@ -132,9 +133,29 @@ describe("a linked file whose shapes can't all be compared", () => {
     expect(frame.derivation).toMatchObject(checked);
   });
 
-  it("still refuses faces cut back by an opening when the reader moved them", () => {
+  it("needs another shape beside faces cut back by an opening, and refuses them moved", () => {
+    expect(refusal({ bodies: ["opening-cut"] }).message).toMatch(/None of the 1 cut shapes/);
+    // What is left of the shape could slide 1 m along and still be inside it.
+    shiftMeshes(1);
+    expect(refusal({ bodies: ["opening-cut"] }).message).toMatch(/None of the 1 cut shapes/);
+    jest.restoreAllMocks();
     shiftMeshes(-0.01);
-    expect(refusal({ bodies: ["opening-cut"] }).reason).toBe("moved");
+    expect(refusal({ bodies: ["opening-cut"] }).message).toMatch(/Only 0 of 1 shapes/);
+  });
+
+  it.each([30, 45, 80, 90])("counts a copy the reader skews as out of place: turned %s degrees by Axis1 alone", (turnDeg) => {
+    expect(refusal({ bodies: ["half-turned-copy"], turnDeg }).reason).toBe("moved");
+    const good = Array.from({ length: 20 }, () => "extruded" as const);
+    open({ bodies: [...good, "half-turned-copy"], turnDeg }, (id) => expect(deriveModelFrame(api, id).derivation).toMatchObject({ bodyChecks: 21, bodiesInPlace: 20 }));
+  });
+
+  it("counts a copy stretched by Scale2 at its written size", () => {
+    expect(cut({ bodies: ["stretched-copy"] })).toMatchObject({ plan: { bounds: BOX }, frame: { derivation: { samples: 1, bodyChecks: 0 } } });
+  });
+
+  it.each([null, "", "Facetation"])("compares a copy whose representation isn't called Body: %s", (identifier) => {
+    expect(cut({ identifier, bodies: ["scaled-copy"] })).toMatchObject({ plan: { bounds: BOX }, frame: { derivation: { bodyChecks: 1, bodiesInPlace: 1 } } });
+    expect(refusal({ identifier, unit: "MILLIMETRE", projectUnits: false }).reason).toBe("wrong scale");
   });
 
   it("draws a solid pushed along a slope, and refuses it moved within the slope's own box", () => {
@@ -143,8 +164,12 @@ describe("a linked file whose shapes can't all be compared", () => {
     expect(refusal({ bodies: ["tilted"] }).reason).toBe("moved");
   });
 
-  it.each<ServicesBody>(["extruded", "faceted", "unmeasured", "flipped-copy", "dense"])("refuses %s drawn at the wrong size because the project leaves its units out", (body) => {
+  it.each<ServicesBody>(["extruded", "faceted", "unmeasured", "dense"])("refuses %s drawn at the wrong size because the project leaves its units out", (body) => {
     expect(refusal({ unit: "MILLIMETRE", projectUnits: false, bodies: [body], triangles: 5000 }).reason).toBe("wrong scale");
+  });
+
+  it.each(["MILLIMETRE", "FOOT"] as const)("refuses copies alone at the wrong size: %s", (unit) => {
+    expect(refusal({ unit, projectUnits: false, bodies: ["flipped-copy", "flipped-copy"] }).message).toMatch(/Only 0 of 2 shapes/);
   });
 
   it("refuses a shape it can't measure when the reader turned it", () => {
@@ -167,6 +192,17 @@ describe("a linked file the reader can't place", () => {
     expect(refusal({ bodies: Array.from({ length: 200 }, () => "extruded" as const), onGrid: 1 }).reason).toBe("grid placement");
   });
 
+  it.each(["IFCPOLYLINE", "IFCINDEXEDPOLYCURVE", "IFCGRADIENTCURVE"] as const)("draws something placed along an %s where the file puts it", (along) => {
+    const { min, max } = cut({ along }).plan.bounds;
+    // The curve starts at 10, 20 m and the duct stands 30 m along it.
+    expect([min.x, max.x, min.y, max.y]).toEqual([40_000, 44_000, 20_000, 20_400]);
+  });
+
+  it.each(["IFCLINE", "IFCOFFSETCURVEBYDISTANCES"] as const)("refuses any file with something placed along an %s, sampled or not", (along) => {
+    expect(refusal({ along }).reason).toBe("linear placement");
+    expect(refusal({ along, bodies: Array.from({ length: 200 }, () => "extruded" as const) }).reason).toBe("linear placement");
+  });
+
   it.each(["HECTOMETRE", "DECAMETRE", "MICROMETRE", "NANOMETRE"] as const)("refuses a length unit it doesn't know: %s", (unit) => {
     expect(() => cut({ unit })).toThrow(`Unsupported length unit ${unit}`);
     expect(() => open({ unit }, (id) => listStoreys(api, id, IDENTITY4))).toThrow(`Unsupported length unit ${unit}`);
@@ -183,6 +219,12 @@ describe("a linked file the reader puts in the wrong place", () => {
   it.each(measured.flatMap((body) => [0.01, -0.01, 1].map((by) => [body, by] as const)))("refuses %s moved by %s m", (body, by) => {
     shiftMeshes(by);
     expect(refusal({ bodies: [body] }).reason).toBe("moved");
+  });
+
+  it.each([0.01, 1, 100])("refuses faces in many strips moved by %s m", (by) => {
+    expect(cut({ bodies: ["dense-faces"], triangles: 600 })).toMatchObject({ plan: { bounds: BOX }, frame: { derivation: { bodyChecks: 1, bodiesInPlace: 1 } } });
+    shiftMeshes(by);
+    expect(refusal({ bodies: ["dense-faces"], triangles: 600 }).message).toMatch(/Only 0 of 1 shapes/);
   });
 
   it.each(measured)("refuses %s opened with recentring on", (body) => {

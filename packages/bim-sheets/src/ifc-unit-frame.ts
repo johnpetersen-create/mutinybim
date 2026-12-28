@@ -45,7 +45,9 @@ export type IfcFrameReason =
   /** The reader's meshes are not where the file's own points say. */
   | "moved"
   /** Something is placed on a grid, which the reader ignores: it would land at the origin. */
-  | "grid placement";
+  | "grid placement"
+  /** Something is placed along a kind of curve the reader isn't known to follow: it can land at the curve's start. */
+  | "linear placement";
 
 /** The reader's meshes can't be placed with certainty, so nothing of the file is drawn. */
 export class IfcFrameError extends Error {
@@ -67,6 +69,10 @@ const COMPARED_TRIANGLES = 2000;
 /** Once this many triangles are loaded, a few shapes are enough. */
 const LOADED_TRIANGLES = 1_000_000;
 const ENOUGH_BODIES = 10;
+/** Placements along a curve read before giving up on the file. */
+const LINEAR_PLACEMENTS = 10_000;
+/** Curves the reader is shown to place things along correctly. It leaves them at the start of a line or an offset curve. */
+const FOLLOWED_CURVES = new Set(["IFCPOLYLINE", "IFCINDEXEDPOLYCURVE", "IFCGRADIENTCURVE"]);
 /** How far a mesh may sit from the file's own points, metres. */
 const IN_PLACE = 0.005;
 
@@ -75,7 +81,7 @@ const NOT_SAMPLED = new Set(["IFCDISTRIBUTIONPORT", "IFCOPENINGELEMENT", "IFCANN
 
 /**
  * "size" and "turned": the mesh is not at the file's scale or in its direction.
- * "unsure": inside its solid, but cut on both sides of some direction, so it could have moved within it.
+ * "unsure": inside its solid, but cut back, so it could have moved within it.
  */
 type BodyVerdict = "in place" | "moved" | "turned" | "size" | "unsure" | "not comparable";
 
@@ -103,6 +109,9 @@ export function unitFrame(api: IfcApi, modelId: number, unit: { readonly metres:
   // The reader's own matrix for these is wrong, so no sampled shape would show it.
   if (count(api, modelId, WebIFC.IFCGRIDPLACEMENT) > 0) {
     throw new IfcFrameError("grid placement", "The file places objects on a grid, which can't be read: they would be drawn at the origin");
+  }
+  if (!followsCurves(api, modelId)) {
+    throw new IfcFrameError("linear placement", "The file places objects along a kind of curve that can't be read: they would be drawn at its start");
   }
   const u = unit.metres;
   const meshToIfcMetres = multiply(scaleMat(u), invertAffine([u, 0, 0, 0, 0, 0, -u, 0, 0, u, 0, 0, 0, 0, 0, 1]));
@@ -136,6 +145,15 @@ export function unitFrame(api: IfcApi, modelId: number, unit: { readonly metres:
   };
 }
 
+function followsCurves(api: IfcApi, modelId: number): boolean {
+  const placements = idsOf(api, modelId, WebIFC.IFCLINEARPLACEMENT);
+  const next = (id: number | undefined, key: string) => (id === undefined ? undefined : refOf(field(line(api, modelId, id), key)));
+  return placements.length <= LINEAR_PLACEMENTS && placements.every((id) => {
+    const curve = next(next(next(id, "RelativePlacement"), "Location"), "BasisCurve");
+    return curve !== undefined && FOLLOWED_CURVES.has(typeName(api, modelId, curve));
+  });
+}
+
 /** A verdict per shape looked at. `unread`: there are shapes, or may be, that it could not get to. */
 function sampleBodies(api: IfcApi, modelId: number, meshToIfcMetres: Mat4, unitMetres: number): { verdicts: BodyVerdict[]; unread: boolean } {
   const verdicts: BodyVerdict[] = [];
@@ -167,7 +185,7 @@ function sampleBodies(api: IfcApi, modelId: number, meshToIfcMetres: Mat4, unitM
       for (const pg of placedGeometries(api, modelId, id)) {
         if (verdicts.length >= CHECKED_BODIES) break;
         if (bodies.mesh(pg.item).triangles === 0) continue;
-        parts ??= bodies.partsOf(items);
+        parts ??= bodies.partsOf(items.size > 0 ? items : everyItem(api, modelId, product));
         verdicts.push(verdictOf(bodies, pg.item, world, multiply(meshToIfcMetres, pg.flat), parts));
       }
     }
@@ -180,8 +198,14 @@ function sampleBodies(api: IfcApi, modelId: number, meshToIfcMetres: Mat4, unitM
 /** One shape can be placed several times in one object: any of the places it could be will do. */
 function verdictOf(bodies: BodyReader, item: number, world: Mat4, toMetres: Mat4, parts: ReturnType<BodyReader["partsOf"]>): BodyVerdict {
   const places = parts.list.filter((p) => p.item === item);
-  if (places.length === 0) return parts.all && !sameSize(world, toMetres) ? "size" : "not comparable";
-  if (!places.some((p) => sameSize(multiply(world, p.at), toMetres, p.mapped))) return parts.all ? "size" : "not comparable";
+  // With no place to go by, or some left out, it can't be told.
+  if (places.length === 0) return "not comparable";
+  if (!places.some((p) => sameSize(multiply(world, p.at), toMetres, p.mapped))) {
+    if (!parts.all) return "not comparable";
+    // The reader misreads some copies, so one of those is evidence like any other; a wrong unit gets them all.
+    return places.every((p) => p.mapped) ? "turned" : "size";
+  }
+  if (parts.all && skewed(toMetres) && !places.some((p) => skewed(multiply(world, p.at)))) return "turned";
   const own = bodies.position(item);
   const facing = places.filter((p) => {
     const at = multiply(world, p.at);
@@ -223,12 +247,12 @@ function bodyInPlace(bodies: BodyReader, item: number, authored: Mat4, toMetres:
     for (let i = 0; i + 5 < vertices.length && !found; i += 6) {
       found = ((vertices[i] ?? 0) - x) ** 2 + ((vertices[i + 1] ?? 0) - y) ** 2 + ((vertices[i + 2] ?? 0) - z) ** 2 <= near;
     }
-    if (!found && missesLeft-- === 0) return cutBack(written.all, vertices, authored, toMetres) ? "not comparable" : "moved";
+    if (!found && missesLeft-- === 0) return cutBack(bodies.allPoints(item), vertices, authored, toMetres) ? "unsure" : "moved";
   }
   return "in place";
 }
 
-/** An opening takes away written corners but adds nothing outside them; a shifted mesh sticks out. */
+/** An opening takes away written corners but adds nothing outside them; a shifted mesh sticks out, unless it is much smaller. */
 function cutBack(written: readonly Vec3[], vertices: Float32Array, authored: Mat4, toMetres: Mat4): boolean {
   if (written.length === 0) return true;
   const whole = boundsOf(written);
@@ -282,7 +306,8 @@ class BodyReader {
   private readonly meshes = new Map<number, BodyMesh>();
   private readonly parts = new Map<number, { list: Part[]; all: boolean }>();
   private readonly solids = new Map<number, { extrusion?: Extrusion } | null>();
-  private readonly written = new Map<number, { few: Vec3[]; all: Vec3[] } | null>();
+  private readonly written = new Map<number, WrittenPoints | null>();
+  private readonly corners = new Map<number, Vec3[]>();
 
   constructor(private readonly api: IfcApi, private readonly modelId: number) {}
 
@@ -361,12 +386,16 @@ class BodyReader {
     });
   }
 
-  /** The points a faceted or triangulated shape is written with: up to a dozen from across it, and all of them when that is cheap. */
-  writtenPoints(item: number): { few: Vec3[]; all: Vec3[] } | null {
+  /** The points a faceted or triangulated shape is written with. */
+  writtenPoints(item: number): WrittenPoints | null {
     return once(this.written, item, () => {
       const read = writtenPoints(this.api, this.modelId, item);
-      return read.few.length > 0 ? read : null;
+      return read && read.few.length > 0 ? read : null;
     });
+  }
+
+  allPoints(item: number): Vec3[] {
+    return once(this.corners, item, () => this.writtenPoints(item)?.all() ?? []);
   }
 }
 
@@ -414,10 +443,17 @@ function volume(m: Mat4): number {
   return a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
 }
 
+/** Whether a matrix leans or flattens a square shape. */
+function skewed(m: Mat4): boolean {
+  const [x, y, z] = [0, 4, 8].map((c) => [m[c] ?? 0, m[c + 1] ?? 0, m[c + 2] ?? 0] as const);
+  const lean = (a: Vec3 = [0, 0, 0], b: Vec3 = [0, 0, 0]) => Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b));
+  return ![lean(x, y), lean(y, z), lean(z, x)].every((l) => l < 1e-6);
+}
+
 /** Copies get room for the ways a reader can take left-out axes; a wrong length unit is out by far more. */
 function sameSize(authored: Mat4, mesh: Mat4, copy = false): boolean {
   const ratio = Math.cbrt(Math.abs(volume(mesh)) / Math.abs(volume(authored)));
-  return copy ? !(ratio > 1.5 || ratio < 1 / 1.5) : Math.abs(ratio - 1) < 1e-6;
+  return copy ? ratio > 1 / 1.5 && ratio < 1.5 : Math.abs(ratio - 1) < 1e-6;
 }
 
 function sameDirection(authored: Mat4, mesh: Mat4): boolean {
@@ -485,13 +521,18 @@ function profileBounds(api: IfcApi, modelId: number, id: number | undefined): Pr
 
 const few = <T>(all: readonly T[], n: number): T[] => all.filter((_, i) => i % Math.max(1, Math.ceil(all.length / n)) === 0);
 
-function writtenPoints(api: IfcApi, modelId: number, item: number): { few: Vec3[]; all: Vec3[] } {
-  const none = { few: [], all: [] };
+/** Up to a dozen points from across a shape, and all of them, which cost more to read. */
+interface WrittenPoints {
+  readonly few: readonly Vec3[];
+  readonly all: () => Vec3[];
+}
+
+function writtenPoints(api: IfcApi, modelId: number, item: number): WrittenPoints | null {
   const type = typeName(api, modelId, item);
   if (type === "IFCTRIANGULATEDFACESET" || type === "IFCPOLYGONALFACESET") {
     const shape = line(api, modelId, item);
     const list = refOf(field(shape, "Coordinates"));
-    if (list === undefined || listOf(field(shape, "PnIndex")).length > 0) return none;
+    if (list === undefined || listOf(field(shape, "PnIndex")).length > 0) return null;
     const coords = listOf(field(line(api, modelId, list), "CoordList"));
     const corners = type === "IFCTRIANGULATEDFACESET"
       ? few(listOf(field(shape, "CoordIndex")), 12).map((t) => listOf(t)[0])
@@ -500,9 +541,9 @@ function writtenPoints(api: IfcApi, modelId: number, item: number): { few: Vec3[
       const [x, y, z] = listOf(raw).map(numberOf);
       return x === undefined || y === undefined || z === undefined ? [] : [[x, y, z]];
     };
-    return { few: corners.flatMap((corner) => written(coords[(numberOf(corner) ?? 0) - 1])), all: coords.flatMap(written) };
+    return { few: corners.flatMap((corner) => written(coords[(numberOf(corner) ?? 0) - 1])), all: () => coords.flatMap(written) };
   }
-  if (!["IFCFACETEDBREP", "IFCFACETEDBREPWITHVOIDS", "IFCCLOSEDSHELL", "IFCOPENSHELL", "IFCCONNECTEDFACESET"].includes(type)) return none;
+  if (!["IFCFACETEDBREP", "IFCFACETEDBREPWITHVOIDS", "IFCCLOSEDSHELL", "IFCOPENSHELL", "IFCCONNECTEDFACESET"].includes(type)) return null;
   const shell = type.startsWith("IFCFACETEDBREP") ? refOf(field(line(api, modelId, item), "Outer")) : item;
   const faces = shell === undefined ? [] : refs(field(line(api, modelId, shell), "CfsFaces"));
   const cornersOf = (face: number): Vec3[] => {
@@ -512,10 +553,7 @@ function writtenPoints(api: IfcApi, modelId: number, item: number): { few: Vec3[
     if (loop === undefined || typeName(api, modelId, loop) !== "IFCPOLYLOOP") return [];
     return refs(field(line(api, modelId, loop), "Polygon")).map((p) => point(api, modelId, p));
   };
-  // Each face costs several lines to read, so all of them only for a small shape.
-  if (faces.length > 60) return { few: few(faces, 12).flatMap((face) => cornersOf(face).slice(0, 1)), all: [] };
-  const corners = new Map(faces.map((face) => [face, cornersOf(face)]));
-  return { few: few(faces, 12).flatMap((face) => corners.get(face)?.slice(0, 1) ?? []), all: [...corners.values()].flat() };
+  return { few: few(faces, 12).flatMap((face) => cornersOf(face).slice(0, 1)), all: () => faces.flatMap(cornersOf) };
 }
 
 /** One object's first meshes: the drawn shape each came from, and its matrix. */
@@ -529,6 +567,13 @@ function placedGeometries(api: IfcApi, modelId: number, id: number): { item: num
   } finally {
     free(geometries);
   }
+}
+
+/** Every item an object is drawn with, for one that names no Body. */
+function everyItem(api: IfcApi, modelId: number, product: unknown): number[] {
+  const shape = refOf(field(product, "Representation"));
+  if (shape === undefined) return [];
+  return refs(field(line(api, modelId, shape), "Representations")).flatMap((rep) => refs(field(line(api, modelId, rep), "Items")));
 }
 
 const refs = (value: unknown): number[] => (Array.isArray(value) ? value : [value]).flatMap((v) => refOf(v) ?? []);
