@@ -4,7 +4,7 @@
  * `exportIfcOntoBase`: a material the file no longer leads to, and an original whose objects were raised after the import.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { MESH_FILE_KIND, executeCommand, landImport, meshFileBodies, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { MESH_FILE_KIND, executeCommand, landImport, meshFileBodies, withUpgradePolicy, type BimElement, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
 import type { BasePlacement } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
@@ -54,6 +54,13 @@ function byName(m: ModelState, text: string, name: string): BimElement {
   const el = Object.values(m.elements).find((e) => rec(e).provenance?.ifcGlobalId === names(text).get(name));
   if (!el) throw new Error(`no ${name}`);
   return el;
+}
+/** The first door along Wall A. A door and its hole share a name, so its name doesn't find it. */
+function doorOf(m: ModelState, text: string): BimElement & { readonly kind: "opening" } {
+  const host = byName(m, text, "Wall A").id;
+  const [door] = Object.values(m.elements).flatMap((e) => (e.kind === "opening" && e.hostId === host ? [e] : [])).sort((a, b) => a.offset - b.offset);
+  if (!door) throw new Error("no door");
+  return door;
 }
 /** The object as another importer would have left it, with that importer's mark. */
 function as(m: ModelState, el: BimElement, fields: object): ModelState {
@@ -409,5 +416,100 @@ describe("an object shaped by a mesh file", () => {
     expect(back(moved, text).report.moved.map((o) => o.name)).toEqual(["Pyramid"]);
     expect(refusal({ ...moved, elements: { ...moved.elements, copy: { ...pyramid, id: "copy" } as BimElement } }, text)).toContain("a copy (copy)");
     expect(meshFileBodies.counts).toEqual(before);
+  });
+});
+
+describe("a group, phase or stage an import rule gave, taken off since", () => {
+  const text = scene("mm", (t, _k, ids) => t.pset("Pset_Own", [ids.door!], { Kind: "x" }));
+  const plain = imported(text);
+  const objects: Readonly<Record<string, BimElement>> = { "Wall B": byName(plain, text, "Wall B"), IfcDoor: doorOf(plain, text), Table: byName(plain, text, "Table") };
+  /** The file imported while a rule gives these objects a field. The rule still does when it is exported. */
+  const ruled = (to: readonly string[], given: Record<string, string>): ModelState => {
+    const ids = new Set<unknown>(to.map((name) => objects[name]?.id));
+    mockMade = (el) => (ids.has(el.id) ? { ...el, ...given } : el);
+    return imported(text);
+  };
+  const without = (m: ModelState, el: BimElement, field: string): ModelState => ({ ...m, elements: { ...m.elements, [el.id]: { ...el, [field]: undefined } as BimElement } });
+
+  it.each([
+    ["phaseDemolished", { phaseDemolished: "phase-new" }, (id: string) => ({ type: "undemolish_elements", ids: [id] })],
+    ["constructionStageId", { constructionStageId: "st-1" }, (id: string) => ({ type: "set_construction_stage", elementIds: [id], stageId: null })],
+  ])("%s, by its command: stops and is named", (field, given, command) => {
+    const m = ruled(["Wall B"], given);
+    expect(textOfBytes(back(m, text).bytes)).toBe(text);
+    const wall = byName(m, text, "Wall B");
+    const undone = run(m, command(wall.id));
+    expect(rec(undone.elements[wall.id]!)[field]).toBeUndefined();
+    expect(keptSetsCurrent(undone.elements[wall.id]!, undone.elements)).toBe(true);
+    for (const keep of [false, true]) expect(refusal(undone, text, keep)).toMatch(new RegExp(`Wall B.*changed: ${field}`));
+  });
+
+  it.each(["groupId", "phaseCreated", "phaseDemolished", "constructionStageId"])("%s gone from a wall, a door or an object without property sets: stops and is named", (field) => {
+    const m = ruled(Object.keys(objects), { [field]: "given" });
+    for (const [name, { id }] of Object.entries(objects)) expect(refusal(without(m, m.elements[id]!, field), text, true)).toMatch(new RegExp(`${name}.*changed: ${field}`));
+  });
+
+  it("on an object an older version read otherwise: stops and is named, and isn't called moved", () => {
+    const m = ruled(["Wall B"], { phaseDemolished: "phase-new" });
+    const wall = byName(m, text, "Wall B");
+    const older = as(m, wall, { phaseDemolished: undefined, mark: "Old" });
+    const said = refusal(older, text, true);
+    expect(said).toMatch(/Wall B.*differs from the file in: .*phaseDemolished.*apart from phaseDemolished it is as it was imported/);
+    expect(said).not.toContain("no longer as it was imported");
+  });
+});
+
+describe("an object without property sets, up to a rounding away from where the file has it", () => {
+  const text = scene("mm", (t) => {
+    t.wall("Level 1", "Plain wall", [0, 20000], 4000, 200, 3000);
+  });
+  const now = imported(text);
+  const put = (m: ModelState, el: BimElement, fields: object): ModelState => ({ ...m, elements: { ...m.elements, [el.id]: { ...el, ...fields } as BimElement } });
+  const nudge = (m: ModelState, el: BimElement, x: number): ModelState => run(m, { type: "move_elements", ids: [el.id], delta: { x, y: 0 } });
+  /** A wall whose two ends were rounded apart from each other, in every field that has them. */
+  const ends = (wall: BimElement, x: number): object => {
+    const off = (v: unknown, by: number): object => ({ ...(v as Vec2), x: (v as Vec2).x + by });
+    const { start, end, placement } = rec(wall);
+    const line = placement as Rec | undefined;
+    return { start: off(start, x), end: off(end, -x), ...(line?.start && line.end ? { placement: { ...line, start: off(line.start, x), end: off(line.end, -x) } } : {}) };
+  };
+  const table = byName(now, text, "Table");
+  const plain = byName(now, text, "Plain wall");
+  const door = doorOf(now, text);
+
+  it.each([
+    ["Table", nudge(now, table, 0.05)],
+    ["Plain wall", nudge(now, plain, 0.05)],
+    ["Plain wall", put(now, plain, ends(plain, 0.05))],
+    ["door", put(now, door, { offset: door.offset + 0.05 })],
+  ] as [string, ModelState][])("%s: needs the option, then keeps the file's place and is named", (name, m) => {
+    for (const el of [table, plain, door]) expect(rec(el).provenance?.ifcSetsOf).toBeUndefined();
+    expect(refusal(m, text)).toMatch(/1 difference from the original file can't be told from an edit/);
+    const { bytes, report } = back(m, text, true);
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report.moved).toEqual([]);
+    expect(report.keptOriginal).toEqual([expect.stringMatching(/within 0.1 mm of the file's place/)]);
+    if (name !== "door") expect(report.keptOriginal[0]).toContain(`"${name}"`);
+  });
+
+  it("several objects that far off: the option keeps the file as it is", () => {
+    const off = put(nudge(now, table, 0.05), plain, ends(plain, -0.05));
+    expect(textOfBytes(back(off, text, true).bytes)).toBe(text);
+  });
+
+  it("a door that near goes with its moved wall, and one a thousandth off needs no option", () => {
+    const wall = byName(now, text, "Wall A");
+    const moved = nudge(now, wall, 100);
+    const held = moved.elements[door.id]!;
+    const r = back(put(moved, held, { offset: door.offset + 0.05 }), text, true).report;
+    expect(r.keptOriginal).toHaveLength(1);
+    expect(r.moved).toEqual(back(moved, text).report.moved);
+    expect(back(put(moved, held, { offset: door.offset + 0.001 }), text).report.keptOriginal).toEqual([]);
+  });
+
+  it("further than that it is a move, and an object with property sets moved that little is one too", () => {
+    expect(back(nudge(now, table, 0.2), text).report.moved.map((o) => o.name)).toEqual(["Table"]);
+    const wall = byName(now, text, "Wall B");
+    expect(back(nudge(now, wall, 0.05), text).report.moved.map((o) => o.name)).toEqual(["Wall B"]);
   });
 });

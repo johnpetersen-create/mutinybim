@@ -178,6 +178,12 @@ function moveOf(now: Fields, was: Fields, changed: readonly string[]): BaseMove 
   return { by: { ...d, z }, turnDeg, about: turnDeg === 0 ? { x: 0, y: 0 } : from };
 }
 
+/** Whether only the place differs, and by no more than an import has rounded one. An opening's is its offset along its wall. */
+const roundingApart = (now: Fields, was: Fields, changed: readonly string[]): boolean =>
+  changed.length > 0 && changed.every((k) => (was.kind === "opening" && k === "offset") || k === "offsetMm"
+    ? Math.abs(tidy(Number(now[k]) - Number(was[k]))) <= IMPORT_ROUNDING_MM
+    : WHERE.has(k) && shiftedBy(now[k], was[k], { x: 0, y: 0 }, IMPORT_ROUNDING_MM));
+
 const provenance = (el: Fields): Fields => fields(el.provenance);
 const gone = (el: BimElement | undefined): boolean => !el || ("deleted" in el && el.deleted === true);
 const globalIdsOf = (el: Fields): string[] => {
@@ -291,6 +297,9 @@ function reusedOff(imported: readonly BimElement[], alone: ModelState, again: Mo
 
 /** The fields that say where an object is. */
 const WHERE: ReadonlySet<string> = new Set(["start", "end", "position", "outline", "holes", "placement", "offset", "offsetMm", "rotationDeg", "levelId", "partition", "elevationMm", "hostId", "kind"]);
+
+/** What a person assigns an object to. No mark of an import holds them, so only comparing them shows an edit. */
+const ASSIGNED: readonly string[] = ["groupId", "phaseCreated", "phaseDemolished", "constructionStageId"];
 
 /** The records an import makes for its objects to use: they carry no mark of it, so an edit to one can't be told. */
 const UNMARKED: ReadonlySet<string> = new Set(["service_catalog", "part_type", "ifc_set", MESH_FILE_KIND]);
@@ -484,8 +493,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
    * one a person gave since from one the import gave.
    */
   const assignedOnly = (el: BimElement): boolean => !keptSetsCurrent(el, unslid) && keptSetsCurrent(withoutGroupPhasesAndStage(el), unslid);
-  /** Those an object has, by field. */
-  const assigned = (el: Fields): string => ["groupId", "phaseCreated", "phaseDemolished", "constructionStageId"].filter((key) => el[key] !== undefined).join(", ");
+  /** Those an object has, or that differ from what the file gives, by field. */
+  const assigned = (el: Fields, changed: readonly string[] = []): string => ASSIGNED.filter((key) => el[key] !== undefined || changed.includes(key)).join(", ");
   // A shared property set is compared on its own, so the objects that name it are read with the file's.
   const withSets = { ...model.elements, ...Object.fromEntries(wasMade.flatMap((el) => (String(el.kind) === "ifc_set" ? [[el.id, el] as const] : []))) };
   /** Whether the file still gives an object the same source and property sets. */
@@ -521,13 +530,17 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     const facts = changed.filter((k) => k !== "provenance");
     const marked = provenance(now).ifcSetsOf !== undefined;
     const same = changed.length > 0 && sameData(held, made);
-    const untouched = same && keptSetsCurrent(held, unslid) && inPlace(now, was, changed);
+    // The mark fits just as well once one of these is taken off, so it doesn't show that nobody did.
+    const reassigned = changed.some((k) => ASSIGNED.includes(k));
+    const fits = keptSetsCurrent(held, unslid);
+    const untouched = same && fits && !reassigned && inPlace(now, was, changed);
     if (!asImported && !untouched) {
-      // Its mark is there and no longer fits, so it was edited here, whatever the file gives for it now.
-      if (same && marked && facts.length > 0 && !keptSetsCurrent(held, unslid)) {
+      // Its mark is there and no longer fits, or can't show the edit, so it was edited here, whatever the file gives for it now.
+      if (same && marked && facts.length > 0 && (!fits || reassigned)) {
+        const only = fits || assignedOnly(held);
         const differs = `differs from the file in: ${whatChanged(now, was, facts)}`;
-        refused.push({ object: words(was), why: assignedOnly(held) ? `${differs}; apart from ${assigned(now)} it is as it was imported` : `no longer as it was imported; ${differs}` });
-        if (!assignedOnly(held)) editedHere.push(now);
+        refused.push({ object: words(was), why: only ? `${differs}; apart from ${assigned(now, changed)} it is as it was imported` : `no longer as it was imported; ${differs}` });
+        if (!only) editedHere.push(now);
         continue;
       }
       marksOff.push({ by: whatChanged(now, was, facts), sameData: same });
@@ -555,6 +568,14 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
       }
       if (was.kind === "opening") move = byId.get(String(was.hostId)) ?? null;
     } else if (was.kind === "opening" && changed.every((k) => k === "offset")) move = openingMove(now, was, fieldsOf(model.elements[String(was.hostId)] ?? held), byId.get(String(was.hostId)) ?? null);
+    // Without a mark, a place this near can be the import's rounding or a person's nudge.
+    const slid = was.kind !== "opening" || Math.abs(Number(now.offset) - Number(was.offset)) > ROUNDING_MM;
+    if (!marked && move !== null && slid && roundingApart(now, was, changed)) {
+      unsure.push({ object: words(was), why: `within ${IMPORT_ROUNDING_MM} mm of the file's place: rounded by the import, or moved here` });
+      for (const id of globalIdsOf(was)) unsureIds.add(id);
+      if (was.kind !== "opening") placeProved = true;
+      move = was.kind === "opening" ? byId.get(String(was.hostId)) ?? null : null;
+    }
     if (move === "changed") {
       if (JOINED.has(made.kind) && changed.every((k) => ["start", "end", "outline", "placement"].includes(k))) stretched += 1;
       const plainRecord = globalIdsOf(was).length === 0;
