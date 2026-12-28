@@ -4308,10 +4308,10 @@ export default defineScript({
   },
   {
     name: "documents.setCircuitGraphics",
-    summary: "By default, switch legs serve lights with a visible wall control on the same branch. Solid lines connect switches and unswitched loads. Use `showSwitchedFixturePower: true` to draw both lines to switched lights. Use `showCircuits: false, homeRuns: true` for home runs without branch lines or numbers. Sets style, leg letters and ANSI/NECA 100 wire hash marks (`home_runs`, `home_runs_and_switch_legs`, or `all_runs`) while keeping existing wire waypoints and home-run offsets intact. With `style: \"chamfered\"`, set `chamferRadiusMm` to a positive radius in paper mm for rounded wire corners. Short legs limit the radius. Pass null to restore automatic rounding.",
+    summary: "By default, switch legs serve lights with a visible wall control on the same branch. Solid lines connect switches and unswitched loads. Use `showSwitchedFixturePower: true` to draw both lines to switched lights. Use `showCircuits: false, homeRuns: true` for home runs without branch lines or numbers. New electrical plans without circuit settings use curved home runs. Set `curvedHomeRuns: true` on an existing plan for curved arrows with centered circuit labels or false for straight arrows. Manually routed arrows keep their shape. Sets style, leg letters and ANSI/NECA 100 wire hash marks (`home_runs`, `home_runs_and_switch_legs`, or `all_runs`) while keeping existing wire waypoints and home-run offsets intact. With `style: \"chamfered\"`, set `chamferRadiusMm` to a positive radius in paper mm for rounded wire corners. Short legs limit the radius. Pass null to restore automatic rounding.",
     signature: "setCircuitGraphics(ctx: ScriptContext, viewRef: string, settings: CircuitGraphicsSettingsSpec): void",
-    example: layout(`${WALLS}\n${PLAN}\n    documents.setCircuitGraphics(ctx, plan, { style: "chamfered", chamferRadiusMm: 1.5, showCircuits: true, showSwitchedFixturePower: false, homeRuns: true, switchLegs: true, switchLegLabels: true, hashMarks: "hots_neutral_ground", hashMarksOn: "home_runs_and_switch_legs" });`),
-    topics: ["circuit graphics", "wire style", "chamfered wire", "wire corner radius", "rounded wire corners", "hash marks", "tick marks", "switch legs", "home runs", "controls plan", "switched lighting", "branch power lines", "switched fixture power", "showSwitchedFixturePower", "home runs only"],
+    example: layout(`${WALLS}\n${PLAN}\n    documents.setCircuitGraphics(ctx, plan, { style: "chamfered", chamferRadiusMm: 1.5, showCircuits: true, showSwitchedFixturePower: false, homeRuns: true, curvedHomeRuns: true, switchLegs: true, switchLegLabels: true, hashMarks: "hots_neutral_ground", hashMarksOn: "home_runs_and_switch_legs" });`),
+    topics: ["circuit graphics", "wire style", "chamfered wire", "wire corner radius", "rounded wire corners", "hash marks", "tick marks", "switch legs", "home runs", "controls plan", "switched lighting", "branch power lines", "switched fixture power", "showSwitchedFixturePower", "home runs only", "curved home runs", "home run arrow", "circuit labels", "curvedHomeRuns"],
   },
   {
     name: "documents.setSwitchLegLabelOffset",
@@ -4525,6 +4525,13 @@ export default defineScript({
     signature: "steerSlew(input: SteerSlewInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: SteerSlewCheck }>",
     example: kitExampleSource("check-steer-slew"),
     topics: ["articulated steering", "hinge slew", "loader", "center pivot", "steer in place", "checks.steerSlew", "G-474"],
+  },
+  {
+    name: "checks.vehicleSteer",
+    summary: "Check a caller-declared planar vehicle program: all-wheel crab/steering, constant-articulation, differential drive or X-layout Mecanum. Use Measure lengths and linear velocities, angles in radians, durations in seconds and wheel rates in radians per second. Use { witness } to replay an independent receipt against the exact declaration; malformed or stale receipts are rejected, never solved again. Reports clearance of only listed rectangular bodies and static obstacles, a checked prefix and a separate minimum steady outer turning diameter requirement. Does not read the model, linked geometry or terrain; no height, traction, dynamic load, actuator transition or equipment safety claim. Changing articulation is not supported here.",
+    signature: "vehicleSteer(input: VehicleSteerInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: VehicleSteerWitnessCheck }>",
+    example: kitExampleSource("check-vehicle-steer"),
+    topics: ["vehicle steer", "crab steering", "articulated", "differential drive", "Mecanum", "turning circle", "swept path", "checks.vehicleSteer", "replay"],
   },
   {
     name: "checks.heldTrack",
@@ -4752,6 +4759,13 @@ export default defineScript({
     signature: "enablePhotometricOverlay(ctx: ScriptContext, viewRef: string, spec: PhotometricOverlaySpec): void",
     example: layout(`${WALLS}\n${PLAN}\n    electrical.enablePhotometricOverlay(ctx, plan, { mode: "egress", showContours: true, showGridValues: true });`),
     topics: ["photometric overlay", "iso-contours", "footcandle grid", "egress plan", "life safety plan"],
+  },
+  {
+    name: "electrical.setBranchWire",
+    summary: "Set a single-set branch wire size for voltage drop. Keeps the breaker, sizes the equipment grounding conductor by NEC 250.122(B) from the breaker minimum and preserves a larger ground. For an existing circuit include its link, panel and members in reads. Give necEdition or also read determinations and views for the code basis. Check installation conditions separately. To return to breaker defaults, clear conductors with edit_service_link.",
+    signature: 'setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult',
+    example: kitExampleSource("branch-wire"),
+    topics: ["branch wire", "voltage drop", "upsize wire", "equipment ground", "grounding conductor", "EGC", "panel schedule wire", "manual wire override", "NEC 250.122(B)"],
   },
   {
     name: "electrical.boxFill",
@@ -5787,7 +5801,7 @@ export default defineScript({
   },
   {
     name: "checks.rules",
-    summary: "List the check rules this model's add-ons provide: each rule's id (what onlyRules, skipRules and a finding's rule say), what it flags with its code clause, version, group (pack), source (kernel or add-on) and the rule sets that run it; its shipped severity (defaultSeverity) and the severity in force; whether it runs on this model (enabled); which stored layers changed it (setBy: firm, project); each declared parameter with its type, default, unit, range, description and the value in force; and limits, where the limits it checks against are set when they are not its own parameters (struct.beam_end_unsupported's seat settings are struct.bearing_length's). Narrow with search (every word must be in the id or title: 'vent', 'trap arm', 'IPC 912'), ruleset, pack, ids or changedOnly (only rules the model's stored settings change). Read-only. The settings are kept in the model (lint_settings catalog records) and changed with checks.configureRules; to stop one finding rather than a whole rule, accept that finding with a reason. Use it to find rule ids, then run a named few with checks.clashes(ctx, { onlyRules }) or checks.clashReport(ctx, { onlyRules }). The plumbing venting rules are trap-arm-length (IPC Table 909.1), trap-arm-fall (909.2), fixture-drain-vertical-before-vent (909.2 / 1002.1), wet-vent-order (912.2.1), wet-vent-connections (912.1), dry-vent-rise (905.4 / 905.5), vent-drain-back (905.2), air-admittance-valve-check (918.3.1 / 918.4 / 918.7), vent-header-sizing (904.5 / Table 906.1), beside unvented-fixture-trap, wet-vent-sizing, circuit-vent-check, island-vent-check and stack-vent-check. Their limits are the project's: plumbing.getCodeRules(ctx).venting and plumbing.configureCodeRules.",
+    summary: "Use the water-straight-drop example to check for an elbow below a water main. List the check rules this model's add-ons provide: each rule's id (what onlyRules, skipRules and a finding's rule say), what it flags with its code clause, version, group (pack), source (kernel or add-on) and the rule sets that run it; its shipped severity (defaultSeverity) and the severity in force; whether it runs on this model (enabled); which stored layers changed it (setBy: firm, project); each declared parameter with its type, default, unit, range, description and the value in force; and limits, where the limits it checks against are set when they are not its own parameters (struct.beam_end_unsupported's seat settings are struct.bearing_length's). Narrow with search (every word must be in the id or title: 'vent', 'trap arm', 'IPC 912'), ruleset, pack, ids or changedOnly (only rules the model's stored settings change). Read-only. The settings are kept in the model (lint_settings catalog records) and changed with checks.configureRules; to stop one finding rather than a whole rule, accept that finding with a reason. Use it to find rule ids, then run a named few with checks.clashes(ctx, { onlyRules }) or checks.clashReport(ctx, { onlyRules }). The plumbing venting rules are trap-arm-length (IPC Table 909.1), trap-arm-fall (909.2), fixture-drain-vertical-before-vent (909.2 / 1002.1), wet-vent-order (912.2.1), wet-vent-connections (912.1), dry-vent-rise (905.4 / 905.5), vent-drain-back (905.2), air-admittance-valve-check (918.3.1 / 918.4 / 918.7), vent-header-sizing (904.5 / Table 906.1), beside unvented-fixture-trap, wet-vent-sizing, circuit-vent-check, island-vent-check and stack-vent-check. Their limits are the project's: plumbing.getCodeRules(ctx).venting and plumbing.configureCodeRules.",
     signature: "rules(ctx: ScriptContext, spec?: CheckRulesSpec): readonly CheckRuleInfo[]",
     example: kitExampleSource("plumbing-venting-check"),
     topics: ["lint", "rules", "rule list", "lint rules", "list rules", "check rules", "rule severity", "rule parameters", "default rule set", "rule settings", "lint settings", "which rules run", "disabled rules", "firm standard", "project standard", "rule id", "named rules", "onlyRules", "code check", "plumbing lint", "venting", "vent", "trap arm", "trap to vent", "table 909.1", "wet vent", "dry vent", "air admittance valve", "aav", "vent header", "ipc 905", "ipc 909", "ipc 912", "ipc 918", "severity", "clause"],
@@ -7476,9 +7490,9 @@ export default defineScript({
   },
   {
     name: "civil.detentionRouting",
-    summary: "Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).",
+    summary: "Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`). Reports signed volume closure. Refuses a routing step outside modeled storage range; no emptying or overflow path is inferred.",
     signature: "detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult",
-    example: layout(`    const det = civil.detentionRouting(ctx, { area: 2.5, rainfallIn: 4.5, curveNumber: 85, tcMin: 15, basin: { kind: "pond", stages: [{ stage_ft: 90, area_ft2: 4000 }, { stage_ft: 94, area_ft2: 9000 }, { stage_ft: 96, area_ft2: 12000 }] }, outlets: [{ kind: "orifice_circular", invert_ft: 90, diameter_ft: 0.75 }, { kind: "weir_rectangular", crest_ft: 94.5, length_ft: 6 }] });\n    ctx.report("Detention routing", det);`, "{ levels: true }"),
+    example: kitExampleSource("civil-detention-closure"),
     topics: ["civil", "detention", "pond", "chamber", "tr-55", "curve number", "modified puls", "routing", "stormwater"],
   },
   {

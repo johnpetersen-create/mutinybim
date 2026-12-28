@@ -25,7 +25,7 @@ export function queryOptions(named: ReadonlyMap<string, string>) {
   return { ...(kinds ? { kinds } : {}), ...(ids ? { ids } : {}), ...(level ? { level } : {}), limit };
 }
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "no-mesh-files", "probe-opt-in-addons"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "links", "files", "member", "main", "native", "no-shapes", "no-mesh-files", "keep-original", "probe-opt-in-addons"]);
 
 export interface Parsed {
   readonly positional: readonly string[];

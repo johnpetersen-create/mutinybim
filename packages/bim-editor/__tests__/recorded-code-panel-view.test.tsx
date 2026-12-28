@@ -109,3 +109,13 @@ it('keeps the older words for the NEC and for no code at all', async () => {
   const none = renderHook(() => useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(recorded('NEC', '2023'))))
   expect(none.result.current.label).toBe('Connected loads only: no NEC edition is recorded in the Code Study. Pick one to see NEC demand.')
 })
+
+it('keeps an unsupported NEC year distinct from an absent Code Study', async () => {
+  const study = studyOf('NEC', '2017')
+  const { result } = renderHook(() => useNecRulesFrom(study, 'p1'))
+  await waitFor(() => expect(result.current.engine.rules.outsideNec).toBe('NEC 2017'))
+  expect(result.current.necEdition).toBeNull()
+  act(() => result.current.pick('2023'))
+  expect(result.current.edition).toBe('2023')
+  expect(result.current.label).toContain('NEC 2017')
+})

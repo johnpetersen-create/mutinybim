@@ -28,7 +28,7 @@ import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
 import { REFERENCE_MEASUREMENTS_FEATURE, UNDERLAYS_CAD_3D_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
-import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
+import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, VIEW_LINK_SWEEP_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
 
 /**
  * Wire protocol version and features (MIGRATION-PLAN §3, "Protocol").
@@ -367,6 +367,7 @@ export const PROTOCOL_FEATURES = {
   viewLinkRouting: VIEW_LINK_ROUTING_FEATURE,
   viewLinkCornerRadius: VIEW_LINK_CORNER_RADIUS_FEATURE,
   viewLinkLoadLines: VIEW_LINK_LOAD_LINES_FEATURE,
+  viewLinkSweep: VIEW_LINK_SWEEP_FEATURE,
   /** Structured text parameter values exceeding 400 characters (up to 65536) on fields that declare `maxLength`. */
   partsLongTextValues: PARTS_LONG_TEXT_VALUES_FEATURE,
   /** A part type with more than 24 physical connectors. */
@@ -603,6 +604,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.viewLinkRouting,
   PROTOCOL_FEATURES.viewLinkCornerRadius,
   PROTOCOL_FEATURES.viewLinkLoadLines,
+  PROTOCOL_FEATURES.viewLinkSweep,
   PROTOCOL_FEATURES.partsLongTextValues,
   PROTOCOL_FEATURES.partsExtendedConnectors,
   PROTOCOL_FEATURES.partsExtendedGeometry,
@@ -778,6 +780,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.viewLinkRouting,
   PROTOCOL_FEATURES.viewLinkCornerRadius,
   PROTOCOL_FEATURES.viewLinkLoadLines,
+  PROTOCOL_FEATURES.viewLinkSweep,
   PROTOCOL_FEATURES.partsLongTextValues,
   PROTOCOL_FEATURES.partsExtendedConnectors,
   PROTOCOL_FEATURES.partsExtendedGeometry,

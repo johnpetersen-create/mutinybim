@@ -1,4 +1,9 @@
 import {
+  peerReads,
+  VIEW_LINK_SWEEP_FEATURE,
+  rotatePlanVector,
+  siteOf,
+  viewRotationDeg,
   isWallFaceMountable,
   clipSegment,
   copyPoint,
@@ -89,6 +94,7 @@ export interface ResolvedCircuitGraphics {
   readonly showCircuits: boolean;
   readonly showSwitchedFixturePower: boolean;
   readonly homeRuns: boolean;
+  readonly curvedHomeRuns: boolean;
   readonly switchLegs: boolean;
   readonly switchLegLabels: boolean;
   readonly allCopies: boolean;
@@ -117,6 +123,7 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
     showCircuits: p.showCircuits ?? true,
     showSwitchedFixturePower: p.showSwitchedFixturePower === true,
     homeRuns: p.homeRuns ?? p.showCircuits ?? true,
+    curvedHomeRuns: p.curvedHomeRuns === true,
     switchLegs: p.switchLegs ?? true,
     switchLegLabels: p.switchLegLabels ?? true,
     allCopies: p.allCopies ?? false,
@@ -343,6 +350,7 @@ export function withCircuitHomeRun(view: ViewElement, linkId: string, homeRun: H
   const nextHr: HomeRunHint | undefined = homeRun
     ? {
         ...(homeRun.memberId !== undefined ? { memberId: homeRun.memberId } : {}),
+        ...(homeRun.note !== undefined ? { note: homeRun.note } : {}),
         ...(homeRun.tipOffset !== undefined ? { tipOffset: roundPt(homeRun.tipOffset) } : {}),
         ...(homeRun.bendOffset !== undefined ? { bendOffset: roundPt(homeRun.bendOffset) } : {}),
         ...(homeRun.labelOffset !== undefined ? { labelOffset: roundPt(homeRun.labelOffset) } : {}),
@@ -407,6 +415,8 @@ export interface CircuitGraphic {
     readonly memberId: string;
     readonly from: Vec2;
     readonly tip: Vec2;
+    /** Automatic sweep with a centered label beyond its arrowhead. */
+    readonly sweep?: boolean;
     /** Curved home-run shaft polyline in model mm (omitted when straight `[from, tip]`). */
     readonly path?: readonly Vec2[];
     readonly label: string;
@@ -1220,8 +1230,35 @@ export function upstreamLinkOfPart(model: Pick<ModelState, "elements">, partId: 
   return info ? distributionSupplyLink(model.elements, part, info) : null;
 }
 
+/** A paper-sized sweep starting at the actual symbol boundary. Mirror near a crop edge. */
+function sweptHomeRun(home: Node, scale: number, view: ViewElement, turn: number) {
+  const step = (origin: Vec2, x: number, y: number) => {
+    const d = rotatePlanVector({ x: x * scale, y: y * scale }, -turn);
+    return { x: origin.x + d.x, y: origin.y + d.y };
+  };
+  const sweep = (x: number, y: number) => {
+    const from = exitPoint(home.outline, home.point, step(home.point, x * 1e4, 0));
+    const tip = step(from, x * 2.35, y * 6.72);
+    const hrPath = [from, ...cubicPoints(from, step(from, x * 2.9, y * 0.65), step(from, x * 3.86, y * 4.1), tip, 16)];
+    return { from, tip, hrPath };
+  };
+  const fits = (p: Vec2) => p.x >= view.cropMin.x && p.x <= view.cropMax.x && p.y >= view.cropMin.y && p.y <= view.cropMax.y;
+  const first = sweep(-1, 1);
+  let visible: typeof first | undefined;
+  for (const y of [1, -1]) {
+    for (const x of [-1, 1]) {
+      const candidate = x === -1 && y === 1 ? first : sweep(x, y);
+      if (!fits(candidate.tip)) continue;
+      visible ??= candidate;
+      if (fits(step(candidate.tip, x * 5, y * 3.5))) return candidate;
+    }
+  }
+  // A narrow crop may fit the arrow but need an alternate label position.
+  return visible ?? first;
+}
+
 /** The circuit drawing for one link in model mm, or null when none of its members is shown. */
-function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, typ: boolean, drawn: DrawnRuns, detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic | null {
+function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, typ: boolean, drawn: DrawnRuns, detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic | null {
   const hint = settings.hints[link.id];
   const hrHint = hint?.homeRun;
   // A control on another branch (or outside the view) cannot replace a visible feed.
@@ -1290,7 +1327,10 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     let tip: Vec2;
     let hrPath: Vec2[];
     let from: Vec2;
-    if (hrHint?.tipOffset && dist({ x: 0, y: 0 }, hrHint.tipOffset) > 1) {
+    const autoCurve = settings.curvedHomeRuns && !hrHint?.tipOffset && !hrHint?.bendOffset;
+    if (autoCurve) {
+      ({ from, tip, hrPath } = sweptHomeRun(home, scale, view, viewRotationDeg(siteOf(model), view)));
+    } else if (hrHint?.tipOffset && dist({ x: 0, y: 0 }, hrHint.tipOffset) > 1) {
       tip = { x: home.point.x + hrHint.tipOffset.x, y: home.point.y + hrHint.tipOffset.y };
       if (hrHint.bendOffset) {
         const bend = { x: home.point.x + hrHint.bendOffset.x, y: home.point.y + hrHint.bendOffset.y };
@@ -1349,6 +1389,7 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     const labelAt = hrHint?.labelOffset ? { x: tip.x + hrHint.labelOffset.x, y: tip.y + hrHint.labelOffset.y } : undefined;
     homeRun = {
       memberId: home.id,
+      ...(autoCurve ? { sweep: true } : {}),
       from,
       tip,
       ...(hrPath.length > 2 ? { path: hrPath } : {}),
@@ -1612,7 +1653,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
       const groups = new Set(link.members.map((m) => model.elements[m.elementId]?.groupId));
       const only = groups.size === 1 ? [...groups][0] : undefined;
       const spec = only ? typicals.get(only) : undefined;
-      const g = linkGraphic(model, link, shown, settings, scale, spec !== undefined && !settings.allCopies, drawn, detail, symbolScale);
+      const g = linkGraphic(model, view, link, shown, settings, scale, spec !== undefined && !settings.allCopies, drawn, detail, symbolScale);
       if (!g) continue;
       if (!spec || !settings.allCopies) {
         out.push(g);
@@ -1871,6 +1912,8 @@ export interface CircuitHomeRunOnPaper {
   readonly fromPaper: Vec2;
   readonly tipPaper: Vec2;
   readonly tipModel: Vec2;
+  /** Dragging the shaft takes over the automatic sweep, including its tip. */
+  readonly sweep?: boolean;
   /** Current mid-shaft point on paper (for curving the home run). */
   readonly midPaper: Vec2;
   readonly pathPaper: readonly Vec2[];
@@ -1902,7 +1945,7 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
     const n = { x: -u.y, y: u.x };
     const text = textLook?.uppercase ? hr.label.toUpperCase() : hr.label;
     const w = Math.max(labelSize, text.length * labelSize * 0.62);
-    const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize)[0];
+    const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize, hr.sweep)[0];
     const rawLabelAt = hr.labelAt ? toPaper(hr.labelAt) : defaultPos.at;
     const anchor: TextAnchor = hr.labelAt ? "middle" : defaultPos.anchor;
     const labelBoxPaper = textBox(rawLabelAt, w + 0.8, labelSize + 0.6, anchor);
@@ -1922,6 +1965,7 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
       fromPaper,
       tipPaper,
       tipModel: hr.tip,
+      ...(hr.sweep ? { sweep: true } : {}),
       midPaper: mid,
       pathPaper,
       label: text,
@@ -2083,13 +2127,15 @@ interface LabelSpot {
  * The first one clear of other text wins, so "L1-1" never prints over the
  * panel's own "P1".
  */
-function homeRunLabel(from: Vec2, tip: Vec2, u: Vec2, n: Vec2, w: number, labelSize = LABEL_MM): readonly [LabelSpot, ...LabelSpot[]] {
+function homeRunLabel(from: Vec2, tip: Vec2, u: Vec2, n: Vec2, w: number, labelSize = LABEL_MM, sweep = false): readonly [LabelSpot, ...LabelSpot[]] {
   const anchor: TextAnchor = u.x >= -1e-9 ? "start" : "end";
   const mid = lerp(from, tip, 0.5);
   const side = labelSize * 0.9;
   const beside = (p: Vec2, s: number) => ({ x: p.x + n.x * s * (side + Math.abs(n.x) * w * 0.5), y: p.y + n.y * s * side + labelSize * 0.35 });
   return [
-    { at: { x: tip.x + u.x * 1.2 + (anchor === "start" ? 0.6 : -0.6), y: tip.y + u.y * 1.2 + labelSize * 0.35 }, anchor },
+    sweep
+      ? { at: { x: tip.x, y: tip.y + (tip.y < from.y ? -0.95 : labelSize + 0.95) }, anchor: "middle" }
+      : { at: { x: tip.x + u.x * 1.2 + (anchor === "start" ? 0.6 : -0.6), y: tip.y + u.y * 1.2 + labelSize * 0.35 }, anchor },
     { at: beside(mid, -1), anchor: "middle" },
     { at: beside(mid, 1), anchor: "middle" },
     { at: beside(tip, -1), anchor: "middle" },
@@ -2132,6 +2178,8 @@ export function drawCircuitGraphics(ctx: CircuitDrawContext, model: ModelState, 
  * symbol masks and avoids every placed part mark.
  */
 export const CIRCUIT_GRAPHICS_ROW: ViewGraphicsRow = {
+  newViewHints: ({ viewType, discipline }) =>
+    (viewType === "floor_plan" || viewType === "ceiling_plan") && discipline === "electrical" && peerReads(VIEW_LINK_SWEEP_FEATURE) ? { curvedHomeRuns: true } : null,
   id: "circuit_lines",
   label: "Circuit lines",
   hintsKey: "circuitGraphics",
@@ -2270,7 +2318,7 @@ function drawCircuitGraphicsInk(
                 taken.push(textBox(at, w, labelSize, "middle"));
               }
             } else {
-              const candidates = homeRunLabel(from, tip, u, n, w, labelSize);
+              const candidates = homeRunLabel(from, tip, u, n, w, labelSize, source.homeRun.sweep);
               const label = candidates.find((c) => fits(c.at, w, c.anchor, labelSize) && !taken.some((t) => boxesMeet(t, textBox(c.at, w, labelSize, c.anchor))));
               const [fallback] = candidates;
               const place = label ?? (fits(fallback.at, w, fallback.anchor, labelSize) ? fallback : null);

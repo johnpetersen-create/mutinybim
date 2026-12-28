@@ -64,7 +64,13 @@ export function submitWireHomeRun(
       ? { ...existing, memberId: homeRun.memberId, tipOffset: { x: at.x - anchor.x, y: at.y - anchor.y } }
       : part === 'label'
         ? { ...existing, memberId: homeRun.memberId, labelOffset: { x: at.x - homeRun.tipModel.x, y: at.y - homeRun.tipModel.y } }
-        : { ...existing, memberId: homeRun.memberId, bendOffset: { x: at.x - anchor.x, y: at.y - anchor.y } }
+        : {
+            ...existing,
+            memberId: homeRun.memberId,
+            // A bend replaces the automatic sweep. Keep its tip where the drag preview drew it.
+            ...(homeRun.sweep ? { tipOffset: { x: homeRun.tipModel.x - anchor.x, y: homeRun.tipModel.y - anchor.y } } : {}),
+            bendOffset: { x: at.x - anchor.x, y: at.y - anchor.y },
+          }
   return bridge.submit(
     { type: 'set_view_properties', viewId: view.view.id, props: { circuitGraphics: withCircuitHomeRun(view.view, homeRun.linkId, nextHr) } },
     part === 'tip' ? 'move home run arrow' : part === 'label' ? 'move home run label' : 'curve home run arrow',

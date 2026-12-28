@@ -130,6 +130,7 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
         {([
           ['showCircuits', resolved.style === 'numbers' ? 'Circuit numbers' : 'Branch power lines', 'branch circuit graphics', 'Turn off to hide solid branch lines or circuit numbers. Home runs and switch legs have separate controls.', resolved.showCircuits],
           ['homeRuns', 'Home runs', 'home runs', 'An arrow and source tag (L1-1) at the switch or other branch device. Drag its tip, shaft or label to adjust.', resolved.homeRuns],
+          ['curvedHomeRuns', 'Curved home runs', 'curved home runs', 'Sweep from the device to a centered circuit label. Arrows you positioned by hand keep their shape.', resolved.curvedHomeRuns],
           ['switchLegs', 'Switch legs & controls', 'switch legs', 'Dashed legs can follow phase-dimmed power. Dash-dot lines show 0–10 V or network control groups. Route signal wiring separately per the driver and controller diagrams.', resolved.switchLegs],
           ['showSwitchedFixturePower', 'Power lines to switched lights', 'power lines to switched lights', 'Also draw solid lines to lights with a switch on the same circuit. Applies when branch power lines and switch legs are on in Arcs, Chamfered or Square.', resolved.showSwitchedFixturePower],
           ['switchLegLabels', 'Switch-leg letters (a, b)', 'switch-leg letters', 'Lowercase ANSI/NECA 100 switch-leg designations beside switches and controlled fixtures. Drag any letter on the plan to move it.', resolved.switchLegLabels],
@@ -139,7 +140,7 @@ export function CircuitGraphicsFields({ view, canEdit, disabledHint, set }: Prop
             <Checkbox
               id={`vp-circuit-${key}`}
               checked={checked}
-              disabled={!canEdit || off || (key === 'showSwitchedFixturePower' && (!resolved.showCircuits || !resolved.switchLegs || resolved.style === 'numbers'))}
+              disabled={!canEdit || off || (key === 'curvedHomeRuns' && !resolved.homeRuns) || (key === 'showSwitchedFixturePower' && (!resolved.showCircuits || !resolved.switchLegs || resolved.style === 'numbers'))}
               onCheckedChange={(v) => change(
                 key === 'showCircuits' ? { showCircuits: v === true, homeRuns: resolved.homeRuns } : { [key]: v === true },
                 `${v === true ? 'show' : 'hide'} ${what}`,

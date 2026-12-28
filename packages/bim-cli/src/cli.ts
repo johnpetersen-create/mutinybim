@@ -93,6 +93,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
   export ifc <file> --out <file.ifc> [--schema IFC4X3_ADD2|IFC4] [--name <project name>] [--time <iso>]
+  export ifc <file> --base <original.ifc> --out <new.ifc> [--base-placement x,y,z,degrees] [--keep-original]
+                                                the imported file itself with moved objects moved; other changes stop it
   score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes]
                                                 how an IFC file comes in, per object: native, redrawn or linked and why, and how
                                                 far each native body is from the original (10 mm, 2%); exit 1 when worse than --against
@@ -510,7 +512,17 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     return 0;
   }
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
-  if (!remote) checkLocalExport(p, ["schema", "name", "time"]);
+  if (!remote) checkLocalExport(p, ["schema", "name", "time", "base", "base-placement", "keep-original"]);
+  if (p.named.has("base") || p.named.has("base-placement") || p.on.has("keep-original")) {
+    const { BaseExportRefusal, BaseExportUsage, exportOntoBase } = await import("./base-export");
+    try {
+      return await exportOntoBase(io, p, out, () => remote ?? readModel(io, file));
+    } catch (error) {
+      if (error instanceof BaseExportUsage) throw new UsageError(error.message);
+      if (error instanceof BaseExportRefusal) throw new Refusal(error.message);
+      throw error;
+    }
+  }
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");

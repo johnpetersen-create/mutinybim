@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { importIfc } from "@permitzip/bim-ifc";
-import { landImport } from "@permitzip/bim-kernel";
-import { hostModel } from "../../bim-ifc/__tests__/i9-fixtures";
+import { asElementId, landImport, type ModelState } from "@permitzip/bim-kernel";
+import { architectureAndStructure, hostModel } from "../../bim-ifc/__tests__/i9-fixtures";
 import { READ, segment, start } from "../../bim-ifc/__tests__/revit-mep-fixtures";
 import { defineScript, ifc, runScript, searchReference, sliceModel } from "../src";
 
@@ -46,4 +46,46 @@ it("reads only the requested pipe and returns detached decisions, even to local 
   await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "sha256:ifc-choices" });
   expect(checked).toBe(true);
   expect(first.provenance?.importChoices?.[0]?.product).toBe(group.product);
+});
+
+function importedObjects() {
+  const base = hostModel([]);
+  const plan = importIfc(architectureAndStructure().text, {
+    model: base, referenceId: "ref", sourceKey: "check", sourceId: "v1", label: "Object checks", disciplines: ["architecture", "structure"],
+  });
+  const { model } = landImport(base, plan.records);
+  const all = Object.values(model.elements);
+  const level = all.find((el) => el.kind === "level" && el.elevationMm === 0);
+  const slab = all.find((el) => el.kind === "slab");
+  const column = all.find((el) => el.kind === "column");
+  const door = all.find((el) => el.kind === "opening");
+  if (level?.kind !== "level" || !level.source || !slab || !column || door?.kind !== "opening") throw new Error("Missing imported objects");
+  const storeyId = level.source.storeyId;
+  const read = async (head: ModelState, id: string, extra: string[], levels = false) => {
+    const script = defineScript({
+      kind: "layout", reads: { ids: [id, ...extra], levels }, parameters: {},
+      run(ctx) {
+        const result = ifc.importChecks(ctx, id, { storeyId, slabBottomMm: -250 });
+        ctx.report("Checks", result.checks.map((c) => [c.field, c.status]));
+      },
+    });
+    const result = await runScript(script, { slice: sliceModel(head, script.manifest.reads), values: {}, scriptHash: "sha256:ifc-checks" });
+    return result.report?.[0]?.value;
+  };
+  return { model, level, slab, column, door, read };
+}
+
+it("ifc.importChecks requires all levels for a name but accepts an explicit level ID", async () => {
+  const { model, level, slab, column, read } = importedObjects();
+  const other = { ...level, id: asElementId("other-level"), elevationMm: 500 };
+  const both = { ...model, elements: { ...model.elements, [other.id]: other } };
+  await expect(read(both, slab.id, [level.id])).rejects.toThrow(/reads.levels/);
+  expect(await read(both, slab.id, [], true)).toContainEqual(["slab_bottom", "not_carried"]);
+  expect(await read(both, column.id, [level.id])).toContainEqual(["storey", "preserved"]);
+});
+
+it("ifc.importChecks requires the opening's host even when all levels were read", async () => {
+  const { model, door, read } = importedObjects();
+  await expect(read(model, door.id, [], true)).rejects.toThrow(/host wall/);
+  expect(await read(model, door.id, [door.hostId], true)).toContainEqual(["storey", "preserved"]);
 });

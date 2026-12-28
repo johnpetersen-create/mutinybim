@@ -106,8 +106,21 @@ export const GLOBAL_LEVEL = "*";
 export const DOCUMENT_ZONE = "documents";
 export const GLOBAL_PARTITION: Partition = { level: GLOBAL_LEVEL, zone: "*", discipline: "architecture" };
 
+/**
+ * Kinds that always belong to the whole model. A record of one stored without
+ * a partition (IFC and LandXML imports wrote their levels and part types so) is
+ * read as global, not as `DEFAULT_PARTITION`, so models saved with one need no
+ * rewrite.
+ */
+const WHOLE_MODEL_KINDS: ReadonlySet<string> = new Set(["level", "part_type"]);
+
+/** Whether a record states no partition and is global because of its kind. */
+export function isGlobalByKind(el: BimElement): boolean {
+  return !el.partition && WHOLE_MODEL_KINDS.has(el.kind);
+}
+
 export function partitionOf(el: BimElement): Partition {
-  return el.partition ?? DEFAULT_PARTITION;
+  return el.partition ?? (WHOLE_MODEL_KINDS.has(el.kind) ? GLOBAL_PARTITION : DEFAULT_PARTITION);
 }
 
 /** Stable string form, `level|zone|discipline`. Backends use it as a channel / row key. */

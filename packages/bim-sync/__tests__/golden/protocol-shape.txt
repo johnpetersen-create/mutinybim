@@ -179,6 +179,7 @@ viewChart = views:chart
 viewLinkCornerRadius = graphics:link_corner_radius
 viewLinkLoadLines = graphics:link_load_lines
 viewLinkRouting = graphics:link_routing
+viewLinkSweep = graphics:link_sweep
 viewPlacements = views:placements
 viewProfile = views:profile
 viewSchematicDetail = graphics:view_schematic_detail
@@ -278,6 +279,7 @@ graphics:category_overrides
 graphics:link_corner_radius
 graphics:link_load_lines
 graphics:link_routing
+graphics:link_sweep
 graphics:symbol_scale
 graphics:view_schematic_detail
 grids:arc
@@ -471,6 +473,7 @@ graphics:category_overrides
 graphics:link_corner_radius
 graphics:link_load_lines
 graphics:link_routing
+graphics:link_sweep
 graphics:symbol_scale
 graphics:view_schematic_detail
 grids:arc
