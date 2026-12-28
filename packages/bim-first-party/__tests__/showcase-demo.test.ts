@@ -3935,6 +3935,7 @@ describe("createShowcaseDemoModel", () => {
       "vt-plumb-dwv",
       "vt-plumb-gas",
       "vt-plumb-water",
+      "vt-struct-framing-3d",
     ]);
     const mechPlan = model.elements["view-mech-l1"];
     expect(mechPlan?.kind).toBe("view");

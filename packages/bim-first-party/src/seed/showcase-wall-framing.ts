@@ -7,7 +7,8 @@ import { FRAMING_KEYS, openingOverrideValues, WALL_FRAMING_CATEGORY, WALL_FRAMIN
  * S-607: wood wall framing worked out from the walls (structural.frameWall in a script). A 16 ft x 12 ft room of
  * 2x6 walls with a door and a window: each wall's framing set stores only the engineer's stated sizes, and its studs,
  * plates, kings, jacks, headers, sill and cripples are derived from the wall on every read, with the four corners
- * framed and the window's header and jacks set by an override. Plan, an elevation of the window wall, 3D. Nothing is
+ * framed and the window's header and jacks set by an override. Plan, an elevation of the window wall, 3D, and 3D again
+ * under a view template that hides the walls, on the sheet and in the live model alike. Nothing is
  * sized or checked for strength. Every value is invented; far from the campus and hidden elsewhere.
  */
 
@@ -20,7 +21,9 @@ const HEIGHT = 9 * FT;
 
 export const WALL_FRAMING_SHEET = "sheet-s607-wall-framing";
 export const WALL_FRAMING_GROUP = "group-s607-wall-framing";
-export const WALL_FRAMING_VIEWS = { plan: "view-s607-plan", elevation: "view-s607-north", threeD: "view-s607-3d" } as const;
+export const WALL_FRAMING_VIEWS = { plan: "view-s607-plan", elevation: "view-s607-north", threeD: "view-s607-3d", bare: "view-s607-3d-bare" } as const;
+/** The view template S-607's second 3D view follows: the framing without the walls around it. */
+export const WALL_FRAMING_TEMPLATE = "vt-struct-framing-3d";
 export const WALL_FRAMING_IDS = {
   walls: ["s607-w-south", "s607-w-east", "s607-w-north", "s607-w-west"],
   door: "s607-d1",
@@ -64,6 +67,7 @@ export function showcaseWallFraming(): readonly Command[] {
       },
     } as Command;
   });
+  const box = { center: { ...at(8, 6), z: 4.5 * FT }, halfSize: { x: 10 * FT, y: 8 * FT, z: 5 * FT }, rotationDeg: 0 };
   return [
     ...walls,
     { type: "create_hosted", elementId: ids.door, kind: "opening", openingType: "door", hostId: south, s: Math.round(4 * FT), side: 1, mark: "D1", size: { widthMm: Math.round(3 * FT), heightMm: Math.round(82 * IN) } },
@@ -78,11 +82,19 @@ export function showcaseWallFraming(): readonly Command[] {
       props: { ...show, discipline: "structure", scale: 24, section: { start: at(17, 11), end: at(-1, 11), depthMm: 2 * FT, direction: -1, referencingViewId: views.plan } },
     },
     { type: "create_view", viewId: views.threeD, name: "Wall Framing, 3D", viewType: "three_d", crop: { min: at(-2, -2), max: at(18, 14) }, props: { ...show, discipline: "structure", scale: 48 } },
-    { type: "set_3d_crop_box", viewId: views.threeD, box: { center: { ...at(8, 6), z: 4.5 * FT }, halfSize: { x: 10 * FT, y: 8 * FT, z: 5 * FT }, rotationDeg: 0 } },
+    { type: "set_3d_crop_box", viewId: views.threeD, box },
+    {
+      type: "create_view_template", viewTemplateId: WALL_FRAMING_TEMPLATE, name: "Struct — Framing 3D (Walls Hidden)",
+      description: "Structural 3D view of framing alone: walls, doors and windows hidden, other trades halftone.",
+      viewTypes: ["three_d"], locks: ["discipline", "category_overrides"], props: { discipline: "structure", hiddenCategories: ["walls", "doors_windows"] },
+    },
+    { type: "create_view", viewId: views.bare, name: "Wall Framing, 3D, Walls Hidden by Template", viewType: "three_d", crop: { min: at(-2, -2), max: at(18, 14) }, props: { ...show, scale: 48, viewTemplateId: WALL_FRAMING_TEMPLATE } },
+    { type: "set_3d_crop_box", viewId: views.bare, box },
     { type: "create_sheet", sheetId: WALL_FRAMING_SHEET, number: "S-607", name: "WOOD WALL FRAMING", discipline: "structure", group: "Structural", sortOrder: 366 },
     { type: "place_viewport", viewportId: "vp-s607-plan", sheetId: WALL_FRAMING_SHEET, viewId: views.plan, center: { x: 150, y: 140 } },
     { type: "place_viewport", viewportId: "vp-s607-north", sheetId: WALL_FRAMING_SHEET, viewId: views.elevation, center: { x: 430, y: 140 } },
     { type: "place_viewport", viewportId: "vp-s607-3d", sheetId: WALL_FRAMING_SHEET, viewId: views.threeD, center: { x: 170, y: 380 } },
+    { type: "place_viewport", viewportId: "vp-s607-3d-bare", sheetId: WALL_FRAMING_SHEET, viewId: views.bare, center: { x: 690, y: 140 } },
     {
       type: "create_text_note", itemId: "note-s607-basis", ownerId: WALL_FRAMING_SHEET, at: { x: 360, y: 330 }, width: 320, textSize: 2.6,
       paragraphs: [
@@ -91,6 +103,7 @@ export function showcaseWallFraming(): readonly Command[] {
         { runs: [{ text: "2. STUDS, PLATES, KINGS, JACKS, HEADERS, SILL AND CRIPPLES ARE DERIVED FROM THE WALL ON EVERY READ: MOVE THE WINDOW AND ITS FRAMING MOVES. THEY ARE CHECKED AGAINST SERVICES, AND STORED ONLY WHEN SAVED AS PARTS (structural.saveWallFraming)." }] },
         { runs: [{ text: "3. AT EACH CORNER ONE WALL RUNS THROUGH WITH A CORNER STUD AND THE OTHER BUTTS INTO IT, ITS UPPER TOP PLATE LAPPING OVER. W1 HAS A 2-2x12 HEADER AND TWO JACKS EACH SIDE BY AN OPENING OVERRIDE." }] },
         { runs: [{ text: "4. NOTHING IS SIZED OR CHECKED FOR STRENGTH. HEADER GEOMETRY IS REPORTED AS struct.wood_beam INPUTS FOR THE ENGINEER TO COMPLETE." }] },
+        { runs: [{ text: "5. THE 3D VIEW WITH NO WALLS FOLLOWS A VIEW TEMPLATE THAT HIDES THEM. OPENED LIVE, IT SHOWS THE SAME." }] },
         { runs: [{ text: "SYNTHETIC DEMONSTRATION VALUES ONLY." }] },
       ],
     },
