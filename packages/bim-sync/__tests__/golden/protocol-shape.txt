@@ -211,6 +211,7 @@ walkDrive = presence:walk_drive
 walkOrderedUses = presence:walk_ordered_uses
 walkRound = presence:walk_round
 walkUses = presence:walk_uses
+wallsCuts = walls:cuts
 wallsEndAttachment = walls:end_attachment
 wallsSurfaceBinding = walls:surface_binding
 wallsTopConstraint = walls:top_constraint
@@ -405,6 +406,7 @@ views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
@@ -602,6 +604,7 @@ views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint

@@ -255,6 +255,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_viewport_north_arrow`](#set_viewport_north_arrow) | kernel |
 | [`set_viewport_scale`](#set_viewport_scale) | kernel |
 | [`set_viewport_title`](#set_viewport_title) | kernel |
+| [`set_wall_cut`](#set_wall_cut) | kernel |
 | [`set_wall_end_attachment`](#set_wall_end_attachment) | kernel |
 | [`set_working_angle`](#set_working_angle) | kernel |
 | [`slide_branch`](#slide_branch) | kernel |
@@ -2212,6 +2213,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - titleOffsetMm?: { x: number; y: number }
 - titleRuleMm?: number | null
 - title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none"
+
+## set_wall_cut
+
+- wallId: string
+- cutId: string
+- cut: { kind: "recess"; face: "left"|"right"; fromMm?: number; toMm?: number; bottomMm: number; topMm: number; depthMm: number } | null
 
 ## set_wall_end_attachment
 

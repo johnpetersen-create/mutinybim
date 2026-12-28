@@ -3359,6 +3359,36 @@ export default defineScript({
     topics: ["round wall bore", "core drill wall", "opening", "sleeve", "penetration", "wall opening", "pipe through wall", "duct through wall", "louver opening", "wall cap", "opening too small", "beam pocket", "girder pocket", "architecture", "coordination"],
   },
   {
+    name: "building.wallRecess",
+    summary: "A recess: a box cut part way into one face of a wall, for a cabinet, a panel or a thinner stretch of wall (`building.wallOpening` is a hole right through). `face` is `\"left\"` or `\"right\"` looking from the wall's start to its end, `from` and `to` are along the wall from its start, `bottom` and `top` above its foot and `depth` in from the face. **To run a recess to the end of the wall, leave out `to` (or `from` for its start)**: it follows that end when the wall gets longer or shorter. **Give an `id` when the script may run again**: without one, every run adds another recess. An `id` the wall already has replaces that recess, so give all its numbers again. Plans, sections, elevations, 3D and the wall's `qto.volume` all read it; the wall's face area, line, thickness and rooms don't change. It stays beside the wall's doors when an end is dragged. Refused, with what to do: past the edge of the wall (under a sloped top or over a sloping foot, any part outside the wall there: the answer gives the height it can reach or has to start at), less than 5 mm deep or with less than 5 mm of wall left behind it, over a door, a window or another recess on the same face, where another wall meets that face, and in a curved or glazed wall. A later edit that stops it fitting is not refused: the answer says so, the recess is kept uncut, and `building.wallRecesses` and the `wall-recess-fit` check report it. The clash checks still take the wall as whole, so a cabinet standing in its recess is reported. The IFC export writes the wall whole and warns. Read `wall`, `opening` and `element_type`. Returns its id. Worked example `wall-cuts`.",
+    signature: "wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string",
+    example: layout(`${WALLS}
+    // The first wall runs east, so its left face is the north one: inside.
+    building.wallRecess(ctx, { wall: walls.element(1), face: "left", from: units.ft(8), to: units.ft(10), bottom: units.ft(3), top: units.ft(5.5), depth: units.in(5.5) });
+    // No \`to\`: it runs to the wall's end, wherever that goes.
+    building.wallRecess(ctx, { wall: walls.element(1), id: "shelves", face: "left", from: units.ft(26), bottom: units.ft(0), top: units.ft(7), depth: units.in(2) });`),
+    topics: ["recess", "wall recess", "niche", "alcove", "notch", "pocket", "cut into wall", "part way through wall", "recessed cabinet", "cabinet in wall", "recessed panel", "recessed panelboard", "hose cabinet", "fire extinguisher cabinet", "medicine cabinet", "thinner wall", "furred wall", "runs to the end of the wall", "set_wall_cut", "architecture"],
+  },
+  {
+    name: "building.removeWallRecess",
+    summary: "Remove one recess from a wall by its id: the wall is whole there again. One that is kept but not cut can be removed too. Refused when the wall has none by that id; the message lists the ids it has.",
+    signature: "removeWallRecess(ctx: ScriptContext, wall: string, id: string): void",
+    example: layout(`${WALLS}
+    const id = building.wallRecess(ctx, { wall: walls.element(1), face: "left", from: units.ft(8), to: units.ft(10), bottom: units.ft(3), top: units.ft(5), depth: units.in(4) });
+    building.removeWallRecess(ctx, walls.element(1), id);`),
+    topics: ["remove recess", "delete recess", "fill recess", "close niche", "wall recess", "architecture"],
+  },
+  {
+    name: "building.wallRecesses",
+    summary: "Read only. A wall's recesses as stored (`from` or `to` absent: it runs to that end), whether each is `cut` now, and `problems` in words: not cut and why (one with damaged numbers is only named there), cut off by the wall's edge, over a door, a window or another recess on the same face, or where another wall meets it. Also the wall's length, thickness and `volume` (its `qto.volume`, with openings and recesses out). Read `wall`, `opening` and `element_type`.",
+    signature: "wallRecesses(ctx: ScriptContext, wall: string): WallRecessesRead",
+    example: layout(`${WALLS}
+    building.wallRecess(ctx, { wall: walls.element(1), id: "cabinet", face: "left", from: units.ft(8), to: units.ft(10), bottom: units.ft(3), top: units.ft(5), depth: units.in(4) });
+    const read = building.wallRecesses(ctx, walls.element(1));
+    ctx.report("Recesses", { ids: read.recesses.map((r) => r.id), problems: read.problems, wallCuFt: units.in_(read.volume, "ft3") });`),
+    topics: ["list recesses", "read recess", "recess not cut", "why isn't the recess cut", "wall volume", "qto.volume", "wall recess", "niche", "architecture"],
+  },
+  {
     name: "building.window",
     summary: "A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`\"double_hung\"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.",
     signature: "window(ctx: ScriptContext, spec: WindowSpec): string",

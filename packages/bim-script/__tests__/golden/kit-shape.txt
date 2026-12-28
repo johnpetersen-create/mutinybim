@@ -202,6 +202,7 @@ building.rebarMat :: rebarMat(ctx: ScriptContext, spec: { readonly level: string
 building.redrawSpaceRegion :: redrawSpaceRegion(ctx: ScriptContext, input: SpaceRegionRedraw): SpaceRegionReview
 building.removeOpening :: removeOpening(ctx: ScriptContext, spec: RemoveOpeningSpec): string
 building.removeSlabEdge :: removeSlabEdge(ctx: ScriptContext, slabId: string, id: string): void
+building.removeWallRecess :: removeWallRecess(ctx: ScriptContext, wall: string, id: string): void
 building.renameFoundationType :: renameFoundationType(ctx: ScriptContext, typeId: string, mark: string): void
 building.resizeOpening :: resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void
 building.reviewHostedFinish :: reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult
@@ -279,6 +280,8 @@ building.unlock :: unlock(ctx: ScriptContext, elementIds: string | readonly stri
 building.wall :: wall(ctx: ScriptContext, spec: WallSpec): string
 building.wallGapRepairPreview :: wallGapRepairPreview(ctx: ScriptContext, spec: { level: string; inside: PlanPoint }): WallGapRepairPreview
 building.wallOpening :: wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string
+building.wallRecess :: wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string
+building.wallRecesses :: wallRecesses(ctx: ScriptContext, wall: string): WallRecessesRead
 building.wallSupport :: wallSupport(ctx: ScriptContext, wallId: string): SupportStatus
 building.walls :: walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle
 building.window :: window(ctx: ScriptContext, spec: WindowSpec): string
@@ -1533,6 +1536,7 @@ set_view_properties (kernel)
 set_viewport_north_arrow (kernel)
 set_viewport_scale (kernel)
 set_viewport_title (kernel)
+set_wall_cut (kernel)
 set_wall_end_attachment (kernel)
 set_working_angle (kernel)
 slide_branch (kernel)
