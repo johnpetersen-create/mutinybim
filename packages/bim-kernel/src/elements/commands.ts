@@ -1038,7 +1038,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     const reader = new TrackedReader(model);
     const working = draftElements(model.elements);
     const touched: ElementId[] = [];
-    const write = (el: CoreElement | ClassifiedElement | RunFitting, next: CoreElement | ClassifiedElement | RunFitting): void => {
+    const write = (el: BimElement, next: BimElement): void => {
       working[el.id] = next;
       touched.push(el.id);
     };
@@ -1333,8 +1333,10 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
               if (v === null) delete values[k];
               else values[k] = v;
             }
-            const next = Object.keys(values).length === 0 ? without(raw as never, "values") : { ...raw, values };
-            write(el as never, next as never);
+            const { values: _cleared, ...bare } = raw;
+            // Only ceilings and add-on records get here, and their values are optional.
+            const next = Object.keys(values).length === 0 ? (bare as BimElement) : { ...raw, values };
+            write(el, next);
             authorValues(el.id, effValues);
             continue;
           }
@@ -1461,7 +1463,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         if (command.placement !== null && !isCoreElement(raw)) {
           const moved = relocatedAddOnRecord(reader, raw, command.placement, command.heightMm);
           if (moved) {
-            write(raw as never, moved as never);
+            write(raw, moved);
             summary = `Placed ${command.elementId} again`;
             break;
           }

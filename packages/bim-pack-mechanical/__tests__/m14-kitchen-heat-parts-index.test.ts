@@ -123,6 +123,40 @@ describe("m14 kitchen heat reads the parts a space holds", () => {
     expect(kitchenAppliancesIn(elements, K104, fixedSpaceLocator({ spaceOf: { "fr-1": K104 } }))).toEqual([{ partId: "fr-1", mark: "FR-1", appliance: "Fryer", hooded: true }]);
   });
 
+  it.each([
+    ["not hooded", "under a hood"],
+    [" No Hood ", " UNDER HOOD "],
+  ])("uses the same hood labels for equipment and space heat (%s, %s)", (no, yes) => {
+    const { elements } = kitchen().head;
+    const rows = [["Fryer", no, 22000, 9000], ["Fryer", yes, 14500, 2100]];
+    for (const order of [rows, [...rows].reverse()]) {
+      const sources = { firm: [{ ...FIRM, rows: order }] };
+      expect(draftHeatGainCell("Fryer, hooded", sources)?.text).toBe("16,600 Btu/h");
+      expect(draftHeatGainCell("Fryer, not hooded", sources)?.text).toBe("31,000 Btu/h");
+      expect(draftHeatGainCell("Fryer", sources)?.text).toBe("Say hooded or not hooded");
+      expect(partHeatGainCell(elements, asElementId("fr-1"), sources)?.text).toBe("16,600 Btu/h (14,500 sensible, 2,100 latent)");
+      expect(spaceHeatGainNeed(elements, K104, sources)?.line).toBe("Kitchen heat 16,600 Btu/h (firm table)");
+    }
+  });
+
+  it("never uses an unhooded row for a hooded appliance, but allows an unspecified hood", () => {
+    const { elements } = kitchen().head;
+    const table = { ...FIRM, rows: [["Fryer", "not hooded", 22000, 9000]] };
+    expect(partHeatGainCell(elements, asElementId("fr-1"), { firm: [table] })?.text).toBe("No row in the table");
+    expect(draftHeatGainCell("Fryer, hooded", { firm: [table] })).toMatchObject({
+      text: "No row in the table", title: expect.stringContaining("Fryer, hooded"),
+    });
+    const hoodedOnly = { ...FIRM, rows: [["Fryer", "hooded", 14500, 2100]] };
+    expect(draftHeatGainCell("Fryer, no hood", { firm: [hoodedOnly] })).toMatchObject({
+      text: "No row in the table", title: expect.stringContaining("Fryer, not hooded"),
+    });
+    expect(draftHeatGainCell("Fryer, hooded, no hood", { firm: [table] })?.text).toBe("Say hooded or not hooded");
+    const fallback = { ...table, rows: [...table.rows, ["Fryer", null, 8000, 1000]] };
+    expect(partHeatGainCell(elements, asElementId("fr-1"), { firm: [fallback] })?.text).toContain("9,000 Btu/h");
+    expect(draftHeatGainCell("Fryer, hooded", { firm: [fallback] })?.text).toBe("9,000 Btu/h");
+    expect(draftHeatGainCell("Fryer, no hood", { firm: [fallback] })?.text).toBe("31,000 Btu/h");
+  });
+
   it("the equipment list's Heat gain cell, for a placed part and for a pasted row", () => {
     const m = kitchen();
     expect(partHeatGainCell(m.head.elements, asElementId("fr-1"), { firm: [FIRM] })).toEqual({ text: "16,600 Btu/h (14,500 sensible, 2,100 latent)", title: "Firm table 'Kitchen heat 2026', row Fryer, hooded" });

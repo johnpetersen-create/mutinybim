@@ -11,6 +11,9 @@
  *
  * Casts that claim nothing about the fields are fine: `unknown`,
  * `Record<string, unknown>` and `{ error?: unknown }`, with or without null.
+ *
+ * `no-cast-to-never` refuses `value as never`: never fits every type, so a wrong
+ * value still compiles wherever it is passed.
  */
 
 const PASS_THROUGH = new Set(["TSNonNullExpression", "ChainExpression", "TSSatisfiesExpression"]);
@@ -110,4 +113,19 @@ const noUncheckedJson = {
   },
 };
 
-export default { rules: { "no-unchecked-json": noUncheckedJson } };
+const noCastToNever = {
+  meta: {
+    type: "problem",
+    docs: { description: "No value is cast to never." },
+    schema: [],
+    messages: { never: "A value cast to never fits every type, so a wrong one still compiles. Fix the type it is passed to, or narrow the value." },
+  },
+  create(context) {
+    const check = (node) => {
+      if (node.typeAnnotation.type === "TSNeverKeyword") context.report({ node, messageId: "never" });
+    };
+    return { TSAsExpression: check, TSTypeAssertion: check };
+  },
+};
+
+export default { rules: { "no-unchecked-json": noUncheckedJson, "no-cast-to-never": noCastToNever } };

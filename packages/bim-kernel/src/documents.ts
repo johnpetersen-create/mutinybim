@@ -57,6 +57,8 @@ export const VIEW_PLACEMENTS_FEATURE = "views:placements";
 
 /** Peers that store and render station-elevation profile views with differential horizontal/vertical scales. */
 export const VIEW_PROFILE_FEATURE = "views:profile";
+/** Older profile readers require text in every band cell. */
+export const PROFILE_BAND_ELEVATION_FEATURE = "views:profile-band-elevation";
 
 /** A polyline series plotted on a profile view (existing grade, proposed grade, or overlay curve). */
 export interface ProfileSeries {
@@ -102,7 +104,11 @@ export interface ProfileCrossingMarker {
 /** One horizontal tabular data band printed beneath a profile view's station axis. */
 export interface ProfileBandRow {
   readonly label: string;
-  readonly values: readonly { readonly stationMm: number; readonly text: string }[];
+  /** Use an elevation for a measured ordinate so changing project units also updates the band. */
+  readonly values: readonly (
+    | { readonly stationMm: number; readonly text: string; readonly elevationMm?: never }
+    | { readonly stationMm: number; readonly elevationMm: number; readonly text?: never }
+  )[];
 }
 
 /** Configuration and plotted data for a station-elevation profile view with differential H:V scaling. */
@@ -285,6 +291,8 @@ export interface SectionCut {
   readonly splitGap?: boolean;
   /** Optional explicit source plan view id this section/elevation references back to (overrides automatic sheet lookup). */
   readonly referencingViewId?: string;
+  /** Show the mark only on its named source plan. Other visibility rules still apply. */
+  readonly markOnSourceOnly?: boolean;
   /** Optional discipline ids of plans on which this section/elevation mark should appear, a parent covering its children (absent, empty or `"all"`: all matching-level plans). */
   readonly showInDisciplines?: readonly string[];
 }

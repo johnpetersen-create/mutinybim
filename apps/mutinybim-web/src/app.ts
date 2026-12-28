@@ -48,7 +48,7 @@ import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, typ
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
 import type { OAuthProviderConfig, WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
-import { isColorScheme, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
+import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
 import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
@@ -355,16 +355,20 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(await readBody(req));
 }
 
-/** The `scheme` of a small JSON body (the editor's theme toggle), or null. */
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const text = await readBody(req);
   try {
-    const parsed: unknown = JSON.parse(text);
-    return typeof parsed === "object" && parsed !== null && "scheme" in parsed ? parsed.scheme : null;
-  } catch (err) {
-    console.error("[mutinybim-web] a JSON body didn't parse", { err });
+    return JSON.parse(text) as unknown;
+  } catch {
+    console.error("[mutinybim-web] a JSON body didn't parse");
     return null;
   }
+}
+
+/** The `scheme` of a small JSON body (the editor's theme toggle), or null. */
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const parsed = await readJsonBody(req);
+  return typeof parsed === "object" && parsed !== null && "scheme" in parsed ? parsed.scheme : null;
 }
 
 /** The path of the page a form was posted from, when it was this app. */
@@ -2866,6 +2870,34 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     if (user && method === "GET" && summaryRoute?.[1]) {
       const { model } = await reachableModel(user, summaryRoute[1]);
       return json(res, 200, await summaryOf(model.id));
+    }
+    const reviewMarkerRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/main-review-marker$/);
+    if (reviewMarkerRoute?.[1] && (method === "GET" || method === "POST")) {
+      if (!user) return json(res, 401, { error: "Sign in to see your personal review marker." });
+      // Another tab can change the session cookie while the editor is open.
+      // The page identity is a precondition only, never an authorization source.
+      if (req.headers["x-expected-user-id"] !== user.id) return json(res, 409, { error: "Your sign-in changed. Reload the editor." });
+      const { model } = await reachableModel(user, reviewMarkerRoute[1]);
+      const marker: unknown = method === "GET" ? await db.mainReviewMarker(user.id, model.id) : await readJsonBody(req);
+      if (!isMainReviewMarker(marker)) {
+        if (method === "POST") return json(res, 400, { error: "Choose an exact saved version of Main." });
+        return json(res, 200, { marker: null });
+      }
+      const checkpoint = marker;
+      if (!models.savedVersions) {
+        if (method === "POST") return json(res, 409, { error: "This host can't keep a private review marker." });
+        return json(res, 200, { marker: null });
+      }
+      const versions = await models.savedVersions(model.id);
+      // Opening a cold model may take long enough for sign-out or share revocation.
+      if ((await sessionUser(req))?.id !== user.id) return json(res, 401, { error: "Sign in again and reload the editor." });
+      await reachableModel(user, model.id);
+      if (!versions.some((version) => version.modelId === model.id && version.versionId === checkpoint.versionId && version.revision === checkpoint.revision)) {
+        if (method === "POST") return json(res, 409, { error: "The exact saved version is no longer available." });
+        return json(res, 200, { marker: null, missing: true });
+      }
+      if (method === "POST") await db.setMainReviewMarker(user.id, model.id, checkpoint);
+      return json(res, 200, { marker: { versionId: checkpoint.versionId, revision: checkpoint.revision } });
     }
     const buildingModel = pathname.match(/^\/api\/projects\/([^/]+)\/building-model$/);
     if (user && method === "GET" && buildingModel?.[1]) {

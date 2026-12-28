@@ -37,6 +37,8 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
+import { outlineEdges, type OutlineEdge } from "./outline-edges";
+import { wallCutsOf } from "../hosting/wall-cuts";
 import { modelInForce, withModelInForce } from "../packs/scope";
 import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
@@ -81,6 +83,8 @@ export interface ElementSolid {
   readonly mesh?: WorldMesh;
   /** Its pieces are separate things (`ObjectClass.drawsJoints`): keep the lines where two of them meet flush. */
   readonly joints?: boolean;
+  /** Its own lines, drawn instead of the pieces' edges: pieces that also meet in depth, as a wall with a recess is. */
+  readonly outline?: readonly OutlineEdge[];
   /** What the body says of its surface, for shaded drawings. Absent: its element's kind says. */
   readonly surface?: SurfacePiece;
   /**
@@ -399,7 +403,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       // A wall whose top or base follows a surface (or stands off its level) is drawn from its body profile: sloped under a pitched roof, stepped under two floors.
       const profile = wallBodyProfile(el);
       const blocks = hostSolidBlocks(model.elements, el, height, profile, standing);
-      return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces: blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)] };
+      const pieces = blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)];
+      return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces, ...(wallCutsOf(model.elements, el).recesses.length > 0 ? { outline: outlineEdges(pieces) } : {}) };
     }
     case "column": {
       // A column with its own section (an imported I or H) is that outline, upright over its span.

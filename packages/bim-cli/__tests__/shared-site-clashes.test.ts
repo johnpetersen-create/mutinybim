@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, asRevision, executeCommand, payloadDigest, withUpgradePolicy, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { compareSharedSiteClashes } from "@permitzip/bim-lint";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import { modelFileText } from "../src/model-file";
 
@@ -77,4 +78,16 @@ it("reopens two exact native snapshots and distinguishes shared-site overlap, ga
   disk.set("b.json", otherDatum);
   expect(await invoke()).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("do not match the selected source hash") });
   expect(await invoke(payloadDigest(otherDatum))).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("datums or units differ") });
+});
+
+it("reports a wall with a recess by its bounds, never as an exact body", () => {
+  const plain = model("architecture", 0, 0, 0, [wall("wall", { x: 0, y: 0 }, { x: 3000, y: 0 })]);
+  const other = model("structure", 0, 0, 0, [wall("wall", { x: 0, y: 150 }, { x: 3000, y: 150 })]);
+  const own = plain.elements.wall;
+  if (own?.kind !== "wall") throw new Error("no wall");
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 0, toMm: 3000, bottomMm: 0, topMm: 3000, depthMm: 60 }] as const;
+  const cut: ModelState = { ...plain, elements: { ...plain.elements, wall: { ...own, cuts } } };
+  const relation = (first: ModelState) => compareSharedSiteClashes(first, other, ["wall"], ["wall"], 100).candidates.map((c) => c.relation);
+  expect(relation(plain)).toEqual(["overlap"]);
+  expect(relation(cut)).toEqual(["possible_proximity"]);
 });

@@ -13,7 +13,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
     checkout close create discardChanges mergeInto questions rebase rebaseFromMain setApprovals undo`,
   building: `
     alignWall anchor annotateBeam annotateColumn buttFooting ceilingTileCenter columnHeadContact compareMaterialFlowAlternatives
-    compareWallAlternatives createPhase foundationType groupAssignmentReview hollowRectangle joinFootings layoutSpaceRegion
+    compareWallAlternatives createPhase foundationType hollowRectangle joinFootings layoutSpaceRegion
     levelAreaCoverage levelSyncPlan loadTemplate materialFlow moveWall moveWallEnd passageBottleneckEvidence placeTemplateLoads
     previewSpaceRejoin readCampusDisciplineHandoff readCampusFootprints redrawSpaceRegion reviewHostedFinish roomAssemblyProvenance scaffoldCampus
     setMullions setPhases setSection setSiteCrs setSiteLocation setSprinklered setWallSupport storeyWallFacePartCopy
@@ -27,7 +27,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   civil: `
     buildGradingSurface detentionRouting earthwork escTakeoff exportLandXml featureLine gradingDiagnostics hec22Hgl importLandXml
     importLandXmlPipeNetworks inletCapacity landscapeCompliance placeInletChart sanitaryHydraulics setZoningRequirements
-    siteCompliance siteConstraints siteStatistics siteZone spotElevation stormHydraulics stormNetwork sweptPath
+    siteCompliance siteConstraints siteStatistics siteZone spotElevation stormHydraulics stormNetwork
     terrainWallContact timeOfConcentration`,
   controls: `
     addPoints link pointsList setPoint starterPoints`,
@@ -56,7 +56,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   fireAlarm: `
     addCircuit`,
   markups: `
-    add arrow attachRevision callout clear cloud comment highlight list markAddressed renderAllMarkedSheets renderSheet resolve setRevisionStatus
+    add arrow attachRevision callout cloud comment highlight list markAddressed renderAllMarkedSheets renderSheet resolve setRevisionStatus
     sheetsWithMarkups`,
   mechanical: `
     airBalance connectDiffusers createSchematicView designDayLoads ductAcoustics energyCodeCheck envelopeSchedule fabricDuct fabricDuctOutlets

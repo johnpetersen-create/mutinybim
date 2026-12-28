@@ -24,6 +24,7 @@ import {
 import {
   ENGINEERING_SCALES,
   VIEW_PROFILE_FEATURE,
+  PROFILE_BAND_ELEVATION_FEATURE,
   dualScaleLabel,
   engineeringScaleLabel,
   scaleLabel,
@@ -199,7 +200,66 @@ describe("engineering and dual scale formatting", () => {
   });
 });
 
+it("converts measured profile bands with the axis and preserves literal data gaps", () => {
+  for (const stationStyle of ["metric", "us_feet"] as const) {
+    const spec = makeSampleProfileSpec({ stationStyle, bands: [{ label: "GRADE", values: [
+      { stationMm: 0, elevationMm: -3048 }, { stationMm: 100 * FT, text: "NO GROUND" },
+    ] }] });
+    const command = { type: "create_view", viewId: "vp", name: "Profile", viewType: "profile", props: { profile: spec } };
+    expect(commandSchema.safeParse(command).success).toBe(true);
+    const invalid = (value: unknown) => ({ ...command, props: { profile: { ...spec, bands: [{ label: "GRADE", values: [value] }] } } });
+    expect(commandSchema.safeParse(invalid({ stationMm: 0, elevationMm: 0, text: "both" })).success).toBe(false);
+    expect(commandSchema.safeParse(invalid({ stationMm: 0, elevationMm: Infinity })).success).toBe(false);
+    const metrics = profileLayoutMetrics(spec);
+    const labels = drawProfileView(spec, {
+      center: { x: 300, y: 200 }, size: { x: metrics.totalWidthMm, y: metrics.totalHeightMm }, scale: spec.horizontalScale,
+    }).flatMap((p) => p.kind === "text" ? [p.text] : []);
+    expect(labels).toContain(stationStyle === "metric" ? "-3.05" : "-10.00");
+    expect(labels).toContain("NO GROUND");
+  }
+});
+
 describe("profile view commands and VIEW_PROFILE_FEATURE gating", () => {
+  it("requires a separate peer capability only for measured cells on creation and update", () => {
+    const base = emptyModel("m-band");
+    const old = (f: string) => f === VIEW_PROFILE_FEATURE;
+    const current = (f: string) => old(f) || f === PROFILE_BAND_ELEVATION_FEATURE;
+    const text = makeSampleProfileSpec();
+    const measured = makeSampleProfileSpec({ bands: [{ label: "GRADE", values: [{ stationMm: 0, elevationMm: -3048 }] }] });
+    const create = (profile: ProfileViewSpec) => commandSchema.parse({
+      type: "create_view", viewId: "v-prof", name: "Grade", viewType: "profile", props: { profile },
+    });
+    const update = (profile: ProfileViewSpec) => commandSchema.parse({
+      type: "set_view_properties", viewId: "v-prof", props: { profile },
+    });
+    const live = withUpgradePolicy(current, () => run(base, create(measured)));
+    const before = live.elements["v-prof"];
+    if (before?.kind !== "view") throw new Error("Missing measured profile");
+    const copy = commandSchema.parse({ type: "duplicate_view", viewId: "v-prof", newViewId: "copy" });
+    const edit = commandSchema.parse({ type: "set_view_properties", viewId: "v-prof", props: { scale: 200 } });
+    const deleted = withUpgradePolicy(current, () => run(live, commandSchema.parse({ type: "delete_view", viewId: "v-prof" })));
+    const restore = commandSchema.parse({ type: "restore_document_elements", items: [
+      { elementId: "v-prof", before, expectedVersion: deleted.elements["v-prof"]?.version },
+    ] });
+    for (const [start, command] of [[live, copy], [deleted, restore]] as const) {
+      expect(withUpgradePolicy(old, () => executeCommand(start, command))).toMatchObject({
+        ok: false, error: { message: expect.stringMatching(/Measured profile elevations/) },
+      });
+      expect(withUpgradePolicy(current, () => executeCommand(start, command)).ok).toBe(true);
+    }
+    expect(withUpgradePolicy(old, () => executeCommand(live, edit)).ok).toBe(true);
+    const changed = makeSampleProfileSpec({ bands: [{ label: "GRADE", values: [{ stationMm: 0, elevationMm: -3000 }] }] });
+    expect(withUpgradePolicy(old, () => executeCommand(live, update(changed))).ok).toBe(false);
+    const model = withUpgradePolicy(old, () => run(base, create(text)));
+    expect(withUpgradePolicy(old, () => executeCommand(model, update({ ...text, verticalScale: 24 }))).ok).toBe(true);
+    for (const [start, command] of [[base, create(measured)], [model, update(measured)]] as const) {
+      const refusal = withUpgradePolicy(old, () => executeCommand(start, command));
+      expect(refusal.ok).toBe(false);
+      if (!refusal.ok) expect(refusal.error.message).toMatch(/Measured profile elevations/);
+      expect(withUpgradePolicy(current, () => executeCommand(start, command)).ok).toBe(true);
+    }
+  });
+
   it("refuses create_view and set_view_properties when peer lacks views:profile and succeeds when advertised", () => {
     const base = emptyModel("m-prof");
     const spec = makeSampleProfileSpec();

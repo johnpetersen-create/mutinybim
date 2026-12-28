@@ -72,6 +72,17 @@ export interface ChartDrawing {
   readonly notes: readonly string[];
 }
 
+const outside = (axis: ChartAxisScale, n: number) => n < axis.min - Math.abs(axis.min) * 1e-9 || n > axis.max + Math.abs(axis.max) * 1e-9;
+
+/** Inspect the plotted coordinates, after grouping, stacking and unit conversion.
+ * A refresh can then release just the fixed range that would hide new data. */
+export function chartAxisClipsData(drawing: ChartDrawing, key: "x" | "y"): boolean {
+  const axis = drawing[key];
+  const value = key === (drawing.barsLieDown ? "x" : "y");
+  return drawing.series.some(series => series.points.some(p => p !== null &&
+    (outside(axis, p[key]) || (value && p.from !== undefined && outside(axis, p.from)))));
+}
+
 export type ChartResult = { readonly drawing: ChartDrawing; readonly reads: ChartReads } | { readonly refused: string; readonly reads: ChartReads };
 
 /** Distinct series one chart tells apart in black and white. */
@@ -515,7 +526,6 @@ function drawFitted(def: ChartDefinition, layers: readonly LayerRows[], sources:
   const baseAxis = categories ? categoryAxis(baseSubject.label, [...categories.keys()]) : buildAxis(base, baseSubject, baseDef, baseExtent, model, baseMm);
   const valueAxis = buildAxis(value, valueSubject, valueDef, valueExtent, model, valueMm);
 
-  const outside = (axis: ChartAxisScale, n: number) => n < axis.min - Math.abs(axis.min) * 1e-9 || n > axis.max + Math.abs(axis.max) * 1e-9;
   const written = (s: RawSeries) => {
     const column = s.l.columns[value];
     const kind = valueSubject.kind;

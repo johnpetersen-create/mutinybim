@@ -66,14 +66,15 @@ import { keepFallbackLine, unresolvableTagStyleFields } from "../annotation/tag-
 import { DOCUMENTS_PRINT_CAPITALS_FEATURE, DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_SLAB_STYLES_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, VIEW_TITLE_TEXT_STYLE_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
-import { lockOf } from "../elements/read";
 import { partitionMembers } from "../partition";
 import { disciplineLabel, isRegisteredDiscipline } from "../disciplines/registry";
 import type { DisciplineDef } from "../disciplines/types";
 import { firstPartyPackName, isFirstPartyPackId } from "../packs/first-party/manifests";
 import { withModelStatePacks } from "../packs/scope";
 import { PACKS_OUTSIDE_PINS_FEATURE, isPackDigest } from "../packs/pin";
-import { lockRefusal } from "./rules";
+import { organizationLockWords, organizationLocksForWrite } from "./rules";
+import { recordPayloadKeyOf } from "../graph/record-bedrock";
+import { lockedRefusal } from "../elements/lock";
 import {
   PARAMETER_VALUE_TYPES,
   PROJECT_PARAMETER_KEY,
@@ -447,6 +448,10 @@ export { ORG_FIELDS, organizationFieldValue };
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+function noGroupOrPhase(el: BimElement): string {
+  return `A ${el.kind.replace(/_/g, " ")} has no group or phase. Select model elements such as walls or parts.`;
+}
+
 function uniqueName<E extends OrganizationEntry & { name: string }>(list: readonly Resolved<E>[], wanted: string, self: string | null, what: string): void {
   const clash = list.find((x) => x.id !== self && sameName(x.entry.name, wanted));
   if (clash) refuse("already_exists", `There is already a ${what} named "${clash.entry.name}". Pick another name.`, [asElementId(clash.id)]);
@@ -530,7 +535,7 @@ class Edit {
       seen.add(raw);
       const el = this.reader.find(asElementId(raw));
       if (!el || ("deleted" in el && el.deleted)) refuse("element_not_found", `${raw} no longer exists. Someone may have removed it; select again.`, [asElementId(raw)]);
-      if (!isOrganized(el)) refuse("wrong_kind", `A ${el.kind.replace(/_/g, " ")} has no group or phase; only model elements (ducts, pipes, parts, walls…) do.`, [el.id]);
+      if (!isOrganized(el)) refuse("wrong_kind", noGroupOrPhase(el), [el.id]);
       const next = change(el);
       if (!next || next === el) continue;
       this.write(next);
@@ -822,12 +827,15 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       case "set_element_phases": {
         if (command.phaseCreated !== undefined) livePhase(org, command.phaseCreated);
         if (command.phaseDemolished) livePhase(org, command.phaseDemolished);
+        const fields: ("phaseCreated" | "phaseDemolished")[] = [];
+        if (command.phaseCreated !== undefined) fields.push("phaseCreated");
+        if (command.phaseDemolished !== undefined) fields.push("phaseDemolished");
         const n = edit.members(command.ids, (el) => {
           const created = command.phaseCreated ?? phaseCreatedOf(org, el);
           const demolished = command.phaseDemolished === undefined ? phaseDemolishedOf(org, el) : command.phaseDemolished;
           checkPhaseOrder(org, el, created, demolished);
-          return withPhases(el, created, demolished);
-        }, ["phaseCreated", "phaseDemolished"]);
+          return withPhases(el, command.phaseCreated, command.phaseDemolished);
+        }, fields);
         return edit.done(n === 0 ? ["Nothing changed: the phases were already set"] : []);
       }
       case "demolish_elements": {
@@ -836,12 +844,12 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         const n = edit.members(command.ids, (el) => {
           const created = phaseCreatedOf(org, el);
           checkPhaseOrder(org, el, created, p.id);
-          return withPhases(el, created, p.id);
+          return withPhases(el, undefined, p.id);
         }, ["phaseDemolished"]);
         return edit.done([`${plural(n, "element")} demolished in "${p.entry.name}"`]);
       }
       case "undemolish_elements": {
-        const n = edit.members(command.ids, (el) => withPhases(el, phaseCreatedOf(org, el), null), ["phaseDemolished"]);
+        const n = edit.members(command.ids, (el) => withPhases(el, undefined, null), ["phaseDemolished"]);
         return edit.done([n === 0 ? "Nothing was demolished" : `${plural(n, "element")} no longer demolished`]);
       }
       case "create_phase_filter": {
@@ -1423,6 +1431,16 @@ function moveToGroup(el: BimElement, groupId: string): BimElement | null {
   return { ...el, groupId };
 }
 
+/** How one selected record fares in a bulk review: changed by the command, or left out and why. */
+export type BulkReviewStatus = "eligible" | "already_set" | "locked" | "unavailable" | "phase_order";
+
+/** One selected record in a bulk review; `reason` says in words why it is left out. */
+export interface BulkReviewRow {
+  readonly id: string;
+  readonly status: BulkReviewStatus;
+  readonly reason?: string;
+}
+
 export type GroupAssignmentReview =
   | {
       readonly ok: true;
@@ -1431,9 +1449,82 @@ export type GroupAssignmentReview =
       readonly unchanged: number;
       readonly unavailable: number;
       readonly locked: number;
+      /** Each selected record once, in selection order. */
+      readonly rows: readonly BulkReviewRow[];
       readonly command: Extract<OrganizationCommand, { type: "assign_elements_to_group" }> | null;
     }
   | { readonly ok: false; readonly message: string };
+
+/** Validate explicit ids without ever treating a string as an iterable selection. */
+function reviewSelection(selectedIds: readonly string[], field: string): Set<string> | { message: string } {
+  const invalid = { message: "Select a list of nonblank element ids." };
+  if (!Array.isArray(selectedIds)) return invalid;
+  const selection = new Set<string>();
+  for (let i = 0; i < selectedIds.length; i++) {
+    const value: unknown = selectedIds[i];
+    if (typeof value !== "string" || !value.trim() || value.length > ELEMENT_ID_MAX_LENGTH) return invalid;
+    selection.add(value);
+    if (selection.size > MAX_ORGANIZATION_IDS) return { message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change ${field} at once.` };
+  }
+  return selection;
+}
+
+type MemberIssue = { readonly status: "already_set" | "phase_order"; readonly reason: string };
+
+interface MemberReview {
+  readonly accepted: ElementId[];
+  readonly rows: BulkReviewRow[];
+  readonly count: (status: BulkReviewStatus) => number;
+}
+
+/**
+ * Sort a selection into records the command may change and records it must
+ * leave alone, with the reason for each. Uses the same element lock and
+ * group, category and element locks the command's own edit checks, so the
+ * command it builds is not refused for a lock.
+ */
+function reviewMembers(model: ModelState, selection: ReadonlySet<string>, issueFor: (el: BimElement) => MemberIssue | null): MemberReview {
+  const rows = new Map<string, BulkReviewRow>();
+  const changed: ElementId[] = [];
+  for (const id of selection) {
+    const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
+    if (!el || ("deleted" in el && el.deleted)) {
+      rows.set(id, { id, status: "unavailable", reason: `${id} no longer exists.` });
+      continue;
+    }
+    // Administrative and project records are not physical members, even when
+    // their wrapper has an id like a wall. Do not inspect their private payload.
+    if (el.kind === "service_catalog" || recordPayloadKeyOf(el.kind) !== null) {
+      rows.set(id, { id, status: "unavailable", reason: "Select a model element instead of a project record." });
+      continue;
+    }
+    if (!isOrganized(el)) {
+      rows.set(id, { id, status: "unavailable", reason: noGroupOrPhase(el) });
+      continue;
+    }
+    const issue = issueFor(el);
+    if (issue?.status === "already_set") {
+      rows.set(id, { id, ...issue });
+      continue;
+    }
+    // A lock is the first reason given: nothing else about a locked record can change.
+    const pinned = lockedRefusal(el);
+    if (pinned) {
+      rows.set(id, { id, status: "locked", reason: `${pinned}.` });
+      continue;
+    }
+    changed.push(el.id);
+    rows.set(id, issue ? { id, ...issue } : { id, status: "eligible" });
+  }
+  // The destination group was checked separately. These are all existing records.
+  for (const lock of organizationLocksForWrite(model.elements, changed)) rows.set(lock.elementId, { id: lock.elementId, status: "locked", reason: organizationLockWords(lock) });
+  const list = [...rows.values()];
+  return {
+    accepted: changed.filter((id) => rows.get(id)?.status === "eligible"),
+    rows: list,
+    count: (status) => list.reduce((n, r) => (r.status === status ? n + 1 : n), 0),
+  };
+}
 
 /** Review a single group change on explicit selected ids, without saving anything. */
 export function previewGroupAssignment(model: ModelState, selectedIds: readonly string[], groupId: string): GroupAssignmentReview {
@@ -1441,49 +1532,101 @@ export function previewGroupAssignment(model: ModelState, selectedIds: readonly 
     const org = organizationOf(model);
     const group = org.groupById.get(groupId);
     if (!group || group.entry.locked) return { ok: false, message: group ? `"${group.entry.name}" is locked. Choose an unlocked group.` : "That group is no longer available." };
-    const selection = new Set(selectedIds);
-    if (selection.size > MAX_ORGANIZATION_IDS) return { ok: false, message: `Select at most ${MAX_ORGANIZATION_IDS.toLocaleString("en-US")} elements to change their group at once.` };
-    const changed: ElementId[] = [];
-    const proposed: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
-    let unchanged = 0;
-    let unavailable = 0;
-    let pinned = 0;
-    for (const id of selection) {
-      const el = model.elements[id];
-      if (!el || !isOrganized(el) || ("deleted" in el && el.deleted)) {
-        unavailable++;
-        continue;
-      }
-      const next = groupIdOf(org, el) === groupId ? null : moveToGroup(el, groupId);
-      if (!next) unchanged++;
-      else if (lockOf(el) !== null) pinned++;
-      else {
-        proposed[id] = next;
-        changed.push(el.id);
-      }
-    }
-    // Same lock check as the authoritative edit, with only proposed member
-    // changes. It sees the source member's existing category and group.
-    const locked = new Set(lockRefusal(model, proposed, changed)?.elementIds);
-    const accepted = changed.filter((id) => !locked.has(id));
+    const selection = reviewSelection(selectedIds, "their group");
+    if ("message" in selection) return { ok: false, message: selection.message };
+    const review = reviewMembers(model, selection, (el) => groupIdOf(org, el) === groupId
+      ? { status: "already_set", reason: `It is already in "${group.entry.name}".` }
+      : null);
     return {
       ok: true,
       total: selection.size,
       groupName: group.entry.name,
-      unchanged,
-      unavailable,
-      locked: locked.size + pinned,
-      command: accepted.length ? { type: "assign_elements_to_group", groupId, ids: accepted } : null,
+      unchanged: review.count("already_set"),
+      unavailable: review.count("unavailable"),
+      locked: review.count("locked"),
+      rows: review.rows,
+      command: review.accepted.length ? { type: "assign_elements_to_group", groupId, ids: review.accepted } : null,
     };
   });
 }
 
-function withPhases(el: BimElement, created: string, demolished: string | null): BimElement | null {
-  const nowCreated = el.phaseCreated ?? DEFAULT_PHASE_ID;
-  const nowDemolished = el.phaseDemolished ?? null;
-  if (nowCreated === created && nowDemolished === demolished) return null;
-  const { phaseCreated: _c, phaseDemolished: _d, ...rest } = el;
-  return { ...rest, ...(created !== DEFAULT_PHASE_ID ? { phaseCreated: created } : {}), ...(demolished !== null ? { phaseDemolished: demolished } : {}) } as BimElement;
+/** Read-only review of one phase field (Built in or Demolished in) on a mixed selection. */
+export type PhaseFieldReview =
+  | {
+      readonly ok: true;
+      readonly total: number;
+      readonly field: "phaseCreated" | "phaseDemolished";
+      /** The phase's name, or "Not demolished" when clearing Demolished in. */
+      readonly phaseName: string;
+      readonly eligible: number;
+      readonly unchanged: number;
+      readonly unavailable: number;
+      readonly locked: number;
+      /** Left out because it would be demolished before it is created. */
+      readonly phaseOrder: number;
+      /** Each selected record once, in selection order. */
+      readonly rows: readonly BulkReviewRow[];
+      /** Sets only the reviewed field on the eligible records; null when none can change. */
+      readonly command: Extract<OrganizationCommand, { type: "set_element_phases" }> | null;
+    }
+  | { readonly ok: false; readonly message: string };
+
+/** Review setting only Built in on explicit selected ids, keeping each one's Demolished in. Changes nothing. */
+export function previewCreationPhase(model: ModelState, selectedIds: readonly string[], phaseId: string): PhaseFieldReview {
+  return withModelStatePacks(model, () => reviewPhaseField(model, organizationOf(model), selectedIds, "phaseCreated", phaseId));
+}
+
+/** Review setting (or, with null, clearing) only Demolished in on explicit selected ids, keeping each one's Built in. Changes nothing. */
+export function previewDemolitionPhase(model: ModelState, selectedIds: readonly string[], phaseId: string | null): PhaseFieldReview {
+  return withModelStatePacks(model, () => reviewPhaseField(model, organizationOf(model), selectedIds, "phaseDemolished", phaseId));
+}
+
+function reviewPhaseField(model: ModelState, org: Organization, selectedIds: readonly string[], field: "phaseCreated" | "phaseDemolished", phaseId: string | null): PhaseFieldReview {
+  if (phaseId === null && field === "phaseCreated") return { ok: false, message: "Every element is built in some phase. Choose a phase." };
+  if (phaseId !== null && !org.phaseIndex.has(phaseId)) return { ok: false, message: "That phase is no longer available." };
+  const words = field === "phaseCreated" ? "Built in" : "Demolished in";
+  const selection = reviewSelection(selectedIds, words);
+  if ("message" in selection) return { ok: false, message: selection.message };
+  const target = phaseId === null ? "Not demolished" : phaseName(org, phaseId);
+  const review = reviewMembers(model, selection, (el) => {
+    // The same values set_element_phases works out for each record.
+    const created = field === "phaseCreated" && phaseId !== null ? phaseId : phaseCreatedOf(org, el);
+    const demolished = field === "phaseDemolished" ? phaseId : phaseDemolishedOf(org, el);
+    const now = field === "phaseCreated" ? phaseCreatedOf(org, el) : phaseDemolishedOf(org, el);
+    if (now === phaseId) return { status: "already_set", reason: phaseId === null ? "It is not demolished." : `${words} is already "${target}".` };
+    const order = phaseOrderProblem(org, created, demolished);
+    return order ? { status: "phase_order", reason: order } : null;
+  });
+  return {
+    ok: true,
+    total: selection.size,
+    field,
+    phaseName: target,
+    eligible: review.accepted.length,
+    unchanged: review.count("already_set"),
+    unavailable: review.count("unavailable"),
+    locked: review.count("locked"),
+    phaseOrder: review.count("phase_order"),
+    rows: review.rows,
+    command: review.accepted.length ? { type: "set_element_phases", ids: review.accepted, ...(field === "phaseCreated" && phaseId !== null ? { phaseCreated: phaseId } : { phaseDemolished: phaseId }) } : null,
+  };
+}
+
+/** Only normalize a field the command sets. Omitted fields keep their exact stored value. */
+function withPhases(el: BimElement, created: string | undefined, demolished: string | null | undefined): BimElement | null {
+  const changeCreated = created !== undefined && (el.phaseCreated ?? DEFAULT_PHASE_ID) !== created;
+  const changeDemolished = demolished !== undefined && (el.phaseDemolished ?? null) !== demolished;
+  if (!changeCreated && !changeDemolished) return null;
+  const next = { ...el };
+  if (changeCreated) {
+    if (created === DEFAULT_PHASE_ID) delete next.phaseCreated;
+    else next.phaseCreated = created;
+  }
+  if (changeDemolished) {
+    if (demolished === null) delete next.phaseDemolished;
+    else next.phaseDemolished = demolished;
+  }
+  return next;
 }
 
 /** Moving a phase in time must not leave anything demolished before it is created. */

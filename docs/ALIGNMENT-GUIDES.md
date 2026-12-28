@@ -4,11 +4,29 @@ In a sheet’s title block properties, turn on **Show Alignment Guides**. Built-
 
 In the graphic title block inspector, choose **Layout & ink** to configure 1–24 columns and rows and include or omit centerlines. Apply a sheet copy or save the definition in the title block library for reuse. The grid fits inside the usable drawing area, leaving the title strip and the placement margins clear.
 
+## Align details and schedules on ARCH D
+
+On a 36 × 24 inch sheet with four columns, each pair of solid vertical guides marks **7 inches (177.8 mm) of clear width**. Snap the left or right edge of a detail or schedule to a solid line. For a wider item, use the left margin of the first column and the right margin of the last. Dragging keeps the item’s size.
+
+Each column splits its spare width equally between the two margins. On the built-in ARCH D block each margin is 8.225 mm. The dashed grid boundaries stay in place. If a custom title strip leaves too little space for margins, or the paper size or column count changes, only the regular grid appears.
+
+![Four pairs of solid margin guides on the ARCH D example](guide/images/arch-d-columns.png)
+
+On A-103, the room schedule below was dragged to the first solid guide. Its left edge snaps to the margin even though the schedule is wider than a single column.
+
+![Room schedule aligned to the first margin on A-103](guide/images/arch-d-schedule.png)
+
+## Place items and set header guides
+
 Set the header offset in paper millimeters to add short horizontal guides below the top of each row. Leave it blank to hide them. The offset must fit inside a row.
 
 Drag a detail or schedule onto the paper, or move a placed view or drawing item. Near a visible guide, the closest edge or center snaps independently in each direction. Hold Alt to bypass snapping. Use a viewport edge grip to span more than one column. Hiding guides leaves existing positions unchanged. Review markups have their own controls. Guides overlay the live sheet and never enter print or PDF output.
 
-Try **G-075** in Showcase. Run `npm run example -- sheet-guides` for a two-column note. Pass `alignmentGuides: { columns: 4, rows: 3, centerlines: true, headerOffsetMm: 12 }` to `documents.titleBlockDefinition`. Use `showAlignmentGuides` on `documents.sheet` or `documents.setSheet`. Read the visible boundaries, centers and header positions in paper millimeters with `documents.alignmentGuides(ctx, sheet)`. It returns `null` for hidden guides.
+Try **A-103** in Showcase for the ARCH D schedule sheet or **G-075** for the smaller ANSI B grid.
+
+## Use guides in a script
+
+Run `npm run example -- sheet-guides` for a two-column note. Pass `alignmentGuides: { columns: 4, rows: 3, centerlines: true, headerOffsetMm: 12 }` to `documents.titleBlockDefinition`. Use `showAlignmentGuides` on `documents.sheet` or `documents.setSheet`. Read the visible boundaries, centers and header positions in paper millimeters with `documents.alignmentGuides(ctx, sheet)`. Use `grid.clearColumns[i].left` and `.right` for the two inset edges in paper millimeters. The array is empty when there are no inset guides. The function returns `null` for hidden guides.
 
 ## Example on G-075
 

@@ -160,6 +160,14 @@ describe("a cut wall is drawn as one body", () => {
     expect(tallSlices(drawn(besideADoor()), 3000, 203)).toBe(0);
   });
 
+  it("a wall with a recess keeps it beside a door and a sleeve", () => {
+    const model = besideADoor(), whole = drawn(model);
+    // 1.0 × 1.5 m and 120 mm deep, clear of both openings. No command cuts one yet, so the wall is given it.
+    const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 4000, toMm: 5000, bottomMm: 600, topMm: 2100, depthMm: 120 }] as const;
+    const recessed: ModelState = { ...model, elements: { ...model.elements, w: { ...wallOf(model), cuts } } };
+    expect((volume(whole) - volume(drawn(recessed))) / 1e9).toBeCloseTo(1.0 * 1.5 * 0.12, 6);
+  });
+
   it("holds the volume worked out by hand", () => {
     // 6.0 × 3.0 m less a 0.9 × 2.1 m door and the 64 sides round a 203 mm circle, 200 mm thick.
     const circle = 64 * 0.1015 ** 2 * Math.tan(Math.PI / 64);

@@ -159,6 +159,8 @@ export interface BuildingModelRibbonContext {
   readonly drawingTool: DrawingTool
   readonly drawingTools: readonly DrawingTool[]
   /** Tag every untagged duct, pipe, terminal, fixture and piece of equipment in the open plan or section; null elsewhere. */
+  readonly drawingAliases?: Readonly<Record<string, string>>
+  readonly openShortcuts?: () => void
   readonly tagAll: { readonly run: () => void; readonly disabledReason: string | null } | null
   /** Insert a reusable discipline general-notes block onto the open sheet or view. */
   readonly placeStandardNotes?: { readonly run: (setId: string) => void; readonly disabledReason: string | null } | null

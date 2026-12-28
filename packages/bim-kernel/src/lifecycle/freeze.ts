@@ -8,11 +8,11 @@ import type { QuantityDeltaEvidence } from "../qto/delta";
 import { priceQuantityDeltas } from "../qto/delta-price";
 import { qtoGroupOf } from "../qto/group";
 import { measureElement } from "../qto/measure";
-import { elementEntries, elementValues } from "../store";
+import { elementEntries, elementValues, isLiveElement, recordsOfKinds } from "../store";
 import type { BimElement, ModelState } from "../types";
 import { currentStageOf } from "./current";
 import {
-  NOT_RECORDED_BASIS_KEY,
+  GATE_KIND, NOT_RECORDED_BASIS_KEY,
   isGateRecord,
   type GateBody,
   type GateElement,
@@ -195,8 +195,17 @@ export function freezeGate(model: ModelState, input: FreezeInput, set: PackSet =
 /** The model's gates, oldest revision first. */
 export function gatesOf(elements: Elements): GateElement[] {
   const out: GateElement[] = [];
-  for (const el of elementValues(elements)) if (isGateRecord(el)) out.push(el);
-  return out.sort((a, b) => a.gate.revision - b.gate.revision || a.id.localeCompare(b.id));
+  for (const el of recordsOfKinds(elements, [GATE_KIND])) {
+    if (isLiveElement(el) && isGateRecord(el)) out.push(el);
+  }
+  // A script can freeze several gates at one revision. Compare the instants,
+  // including UTC offsets, then record IDs. Unparseable legacy dates sort last.
+  const instant = (g: GateElement) => {
+    const ms = Date.parse(g.gate.frozenAt);
+    return Number.isFinite(ms) ? ms : Infinity;
+  };
+  return out.sort((a, b) => a.gate.revision - b.gate.revision || instant(a) - instant(b)
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 // ── estimate versus actual ─────────────────────────────────────────────────

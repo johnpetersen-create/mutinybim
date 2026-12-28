@@ -91,6 +91,18 @@ describe("the command handler table", () => {
       expect(calls).toEqual(["a2", "b"]);
     });
   });
+
+  it("checks every dependent write even when the check registers first", () => {
+    jest.isolateModules(() => {
+      const core = require("../command-core") as typeof import("../command-core");
+      const dependent = "dependent" as import("../types").ElementId;
+      const checked: string[] = [];
+      core.registerEditHook("guard", (_base, _working, ids) => checked.push(...ids), "check");
+      core.registerEditHook("follow", (_base, _working, ids) => ids.push(dependent));
+      core.runEditHooks({ elements: {}, connections: [] } as unknown as import("../types").ModelState, {}, []);
+      expect(checked).toEqual([dependent]);
+    });
+  });
 });
 
 describe("moved readers answer as before", () => {

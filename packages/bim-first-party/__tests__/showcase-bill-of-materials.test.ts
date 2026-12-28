@@ -41,8 +41,8 @@ describe("Showcase E-153: bill of materials by product type", () => {
     const generic = bill.rows.find((r) => r.family === "Rack distribution transformer")!;
     expect(generic.product).toBe("Generic, not selected");
     expect(bill.notSelected).toEqual([generic.typeId]);
-    // The CRAH units are offered in SUB-26-01.
-    expect(bill.rows.find((r) => r.family.startsWith("Computer room"))!.submittals.map((s) => s.id)).toEqual(["sub-campus-26-01"]);
+    // The CRAH bill also keeps the rejected coil option from revision 0 of SUB-26-02.
+    expect(bill.rows.find((r) => r.family.startsWith("Computer room"))!.submittals.map((s) => s.id)).toEqual(["sub-campus-26-01", "sub-campus-26-02-r0"]);
   });
 
   it("E-153 prints the live schedule with linked cut sheets and two LONG LEAD marks", () => {

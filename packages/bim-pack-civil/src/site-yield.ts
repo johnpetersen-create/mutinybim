@@ -78,6 +78,8 @@ const inputSchema = z.strictObject({
 });
 
 export type SiteYieldInput = z.input<typeof inputSchema>;
+/** The same fields with nothing checked yet, as a sheet block stores them. */
+export type UncheckedSiteYieldInput = { readonly [K in keyof SiteYieldInput]: unknown };
 export type SiteYieldControl = "far" | "height" | "coverage" | "setbacks";
 
 export interface SiteYieldStep {
@@ -180,6 +182,11 @@ export function findBuildable(model: ModelState, parcelOutline: readonly Vec2[],
 
 /** Works the yield study on a model. Pure: reads zones, writes nothing. */
 export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scope?: PackReadScope): SiteYieldResult | { readonly refused: string } {
+  return evaluateUncheckedSiteYield(model, input, scope);
+}
+
+/** `evaluateSiteYield` for input nothing has checked yet, from a script or a sheet. Refuses a wrong field by name. */
+export function evaluateUncheckedSiteYield(model: ModelState, input: unknown, scope?: PackReadScope): SiteYieldResult | { readonly refused: string } {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -354,6 +361,6 @@ export const CIVIL_SITE_YIELD_READ = {
   id: SITE_YIELD_READ_ID,
   label: "Work the most floor area and units a parcel's zoning envelope allows from stated controls",
   run(model: ModelState, input: unknown, scope?: PackReadScope) {
-    return evaluateSiteYield(model, input as SiteYieldInput, scope);
+    return evaluateUncheckedSiteYield(model, input, scope);
   },
 } satisfies PackReadDef;

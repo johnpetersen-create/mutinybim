@@ -35,13 +35,26 @@ export function showcaseCoolingHours(): readonly Command[] {
         layers: [{ id: "rooms", source: "load", mark: "line", fields: { x: "hour", y: "total", series: "room" } }],
       } },
     },
+    {
+      type: "create_view", viewId: "view-m322-annual", name: "Year above 76°F", viewType: "chart",
+      props: { discipline: "mechanical", chart: {
+        v: 1, space: "xy", size: { x: 340, y: 160 }, axes: { y: { unit: "%", min: 0, max: 100 } },
+        sources: [{ id: "annual", source: "thermal.annual_comfort", params: { limitF: 76, rooms: [
+          { id: "sp-103", label: "Reception", initialPercent: 12 },
+          { id: "sp-104", label: "Design studio", initialPercent: 7 },
+        ] } }],
+        layers: [{ id: "warm", source: "annual", mark: "bar", fields: { x: "room", y: "time" }, values: true }],
+      } },
+    },
+    { type: "place_viewport", viewportId: "vp-m322-annual", sheetId: COOLING_HOURS_SHEET, viewId: "view-m322-annual", center: { x: 600, y: 430 } },
     { type: "place_viewport", viewportId: "vp-m322-together", sheetId: COOLING_HOURS_SHEET, viewId: COOLING_HOURS_CHARTS.together, center: { x: 210, y: 180 } },
     { type: "place_viewport", viewportId: "vp-m322-rooms", sheetId: COOLING_HOURS_SHEET, viewId: COOLING_HOURS_CHARTS.rooms, center: { x: 605, y: 180 } },
     {
       type: "create_text_note", itemId: "note-m322", ownerId: COOLING_HOURS_SHEET, at: { x: 25, y: 335 }, width: 380,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: THE COOLING LOAD THROUGH A DESIGN DAY", bold: true }] },
-        { runs: [{ text: "Both charts are worked out from the model each time they are drawn. Move a wall, change a window or edit a schedule and they follow." }] },
+        { runs: [{ text: "The two hourly charts are worked out from the model each time they are drawn. Move a wall, change a window or edit a schedule and they follow." }] },
+        { runs: [{ text: "The annual chart starts with illustrative percentages. Save a full year of EnergyPlus results to replace them. See the annual-comfort-chart example." }] },
         { runs: [{ text: "Rooms peak at different hours, so the peak they reach together is lower than their own peaks added up." }] },
         { runs: [{ text: "This is the quick estimate behind M-301, without outdoor air or fan heat. Scripts make these with charts.create; see the cooling-load-chart example." }] },
       ],

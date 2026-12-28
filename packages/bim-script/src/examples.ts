@@ -169,6 +169,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "room-occupancy-basis", title: "Occupant counts beside the code table's",
     builds: "Draws three rooms on one rooftop unit: an office at the table's count, a classroom where the owner expects more people than the table, and a 5,000 sq ft gym where the owner limits classes to 12 people against the table's 35, each override with its source and justification. Reads both counts, the reason and what still needs approval with building.occupancy, then stores the gym's Ez for heating and the unit's occupant diversity with their reasons and reads the system outdoor air.",
     topics: ["occupancy", "occupant count", "occupant density", "table count", "owner count", "override", "justification", "approval", "IMC 403.3.1.1", "gym", "Ez", "occupant diversity", "outdoor air", "ventilation", "building.occupancy", "building.editSpace", "mechanical.setAirDistribution", "mechanical.setOccupantDiversity", "mechanical.ventilationMultiZone"] },
+  { name: "annual-comfort-chart", title: "EnergyPlus annual comfort chart",
+    builds: "Charts the percentage of the year each room spends above a temperature. A full-year thermal.runEnergyPlus with writeback refreshes the saved results. A design day leaves them alone.",
+    topics: ["annual comfort", "annual energy chart", "energyplus graph", "hours above temperature", "thermal.annual_comfort", "thermal.runEnergyPlus", "overheating", "charts.create"] },
   { name: "live-charts", title: "Charts that follow the model",
     builds: "Four rooms on two levels, a room schedule, a stacked bar chart of room area by level that reads the schedule (charts.create with charts.schedule), and a cooling load line with a capacity reference typed with charts.table, which prints TYPED VALUES. Places all three on G-101 and reads the drawn values back with charts.values.",
     topics: ["chart", "charts", "graph", "plot", "bar chart", "stacked bar", "line chart", "load profile", "reference line", "schedule chart", "typed table", "charts.create", "charts.schedule", "charts.table", "charts.values", "live chart"] },
@@ -247,12 +250,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "copy-to-typical-floors", title: "Copy a unit to typical floors",
     builds: "Copies unit 1B's supply trunk, its tapped branch, two diffusers and the bulkhead soffit from Level 1 to Levels 2 and 3 in one edit with building.copyToLevels: ids and marks follow the level token (sa-1b-* to sa-2b-*, 1B-SD-1 to 2B-SD-1), heights stay above each floor, links inside the unit are rewired to the copies and the trunk's start on the shared main comes back as an open end per floor.",
     topics: ["copy to levels", "copyToLevels", "copy_to_levels", "typical floor", "typical floors", "paste aligned", "paste aligned to selected levels", "copy ductwork", "copy to level", "repeat floor", "multi-story", "level token", "open ends", "soffit", "tap", "rewire links"] },
+  { name: "copy-wall-to-typical-floor", title: "Copy a wall with its door and window to another level",
+    builds: "Draws a 24 ft wall on Level 1 with a door and two windows, then copies the wall, the door and the first window to Level 2 in one edit with building.copyToLevels: the copy keeps the wall's plan line, type and height above its level, each opening keeps its station along the wall and its sill, ids and marks follow the level token (w-1c-north-1 to w-2c-north-1, 1C-D1 to 2C-D1), and leftBehind names the second window, left out on purpose.",
+    topics: ["copy wall", "copy walls", "copy wall to level", "copy wall with doors", "copy wall with windows", "copy doors and windows", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "station", "sill", "paste aligned"] },
   {
     name: "level-area-coverage",
     title: "Check area by level",
     builds: "Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.",
     topics: ["level area", "mezzanine", "setback", "basement", "floor coverage"],
   },
+  { name: "floor-room-coverage", title: "Check room coverage on slabs of any outline",
+    builds: "Reads unclaimed and overlapping room area on three sample slabs: an L-shaped slab less its stair opening (62 m² net, 4 m² unclaimed, 8 m² claimed twice, the notch room off the slab), a slab with a diagonal edge (92 m², 16 m² unclaimed, 2 m² claimed twice) and a slab sloped 3 in 4 (50 m² in plan, 62.5 m² on its face). With showcase on it reads the saved Level 2 slab, its openings and the four Level 2 spaces on G-468, without editing.",
+    topics: ["room coverage", "floor coverage", "unclaimed slab area", "room overlap", "slab openings", "L-shaped slab", "notched slab", "diagonal edge", "sloped slab", "surface area"] },
   { name: "branch-ifc-revisions", title: "Read IFC revisions on Main",
     builds: "Reports every hosted IFC revision, to pin an edit, clash report, sheet proof or sheet PDF on an open proposal with reads.linkedRevisions. Refresh on Main after any replacement or placement change.",
     topics: ["linkedRevisions", "branch", "linked IFC", "registration", "clashes", "branch sheet PDF", "IFC sheet background"] },
@@ -445,6 +454,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "grouped-row-locked-item", title: "Grouped schedule row with a locked item",
     builds: "Sets the zone note on a grouped (itemize: false) schedule row of three markers, one of them locked. documents.editScheduleCells changes the two unlocked markers, leaves the locked one as it is, and returns the confirm text \"Changes 2 of 3 items on this row. 1 is locked and stays as it is.\" On Showcase it edits sheet G-466's schedule; on a new model it builds the markers first.",
     topics: ["grouped schedule", "itemize false", "schedule edit", "editScheduleCells", "locked", "lock", "locked item", "skip locked", "set_element_locks", "partial edit", "confirm"] },
+  { name: "schedule-csv-handoff", title: "Schedule cells from a pasted CSV",
+    builds: "Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.",
+    topics: ["csv", "paste csv", "import values", "spreadsheet", "supplier list", "schedule edit", "editScheduleCells", "match by mark", "unitFrom", "line status", "fill schedule"] },
   { name: "drawing-index", title: "Live drawing index by discipline",
     builds: "A cover sheet with a live list of the model's sheets, in the order the set prints (`set_order`), under a heading for each discipline. The titles and numbers line up on the left (`align` on a column, or the `align_column` step on a schedule that exists); a column without it prints centered. The setting works on every schedule.",
     topics: ["drawing index", "sheet index", "sheet list", "list of drawings", "cover sheet", "doc.sheet", "set order", "set_order", "sheet order", "discipline headings", "sort sheets", "group by discipline", "align", "alignment", "left align", "right align", "centered", "align_column", "schedule column"] },
@@ -515,8 +527,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "site-vehicles", title: "Scissor lift, pickup and pallet jack to drive, and a dock leveler", builds: "A scissor lift whose driver rides the platform up with their hands on its controls and steps off onto a mezzanine, buttons that call it, a crew-cab pickup truck with a seat, a steering wheel, front wheels that steer and a tailgate, a hand pallet jack that is walked with, pumped up by its handle and lifts a loaded pallet, and a loading dock whose leveler rises, folds its lip out and settles on a truck. All of it stops short of people. Press W in 3D, walk up to the lift or the pickup and press E.", topics: ["vehicle", "drive", "pickup truck", "car", "steering wheel", "tailgate", "pallet jack", "hand truck", "pallet", "pump", "scissor lift", "aerial lift", "platform", "mezzanine", "dock leveler", "loading dock", "call button", "signal", "wheels", "steering", "hydraulic ram", "grips", "hands", "game", "walk", "play", "interactive parts", "joints", "closures", "loft", "pattern"] },
   { name: "work-big-machines", title: "Read how far four big machines go in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-454, reads both ends of every control on a hangar door, a counterweight bridge, a gantry crane and a luffing jib crane, and works out where each end puts the machine. Then opens and shuts the door, raises and lowers the bridge and pulls the gantry crane's levers, as a person walking would. Changes nothing.", topics: ["machine", "hangar door", "bascule bridge", "drawbridge", "counterweight", "gantry crane", "stationary controls", "jib crane", "crane", "hoist", "winch", "rope", "sheave", "reach", "luffing", "slew", "lever", "interactive parts", "game", "walk", "use.play", "G-454"] },
   { name: "after-hours-walk", title: "Look of a place: time of day, dark, fog, lamps, flashlight", builds: "One room with four lamps and two walks: an afternoon, and after hours with nearly no daylight, fog, warm dim lamps that dip now and then, and a flashlight the walker switches with 1. Each setting is a number to change.", topics: ["walk", "mood", "look", "darkness", "fog", "time of day", "lamp color", "exposure", "flicker", "flashlight", "atmosphere", "night", "game", "lighting"] },
+  { name: "check-articulated-yard", title: "Replay a changing-articulation yard vehicle beside two posts", fixture: "showcase", builds: "G-473 depicts the declared chassis rectangles and alternate posts. Independently checks a clear route and an interior rear-body strike even though both parked ends clear. Reports the actual checked prefix and contact, with separate steady turning requirement. Changes nothing.", topics: ["articulated loader", "unequal axle spans", "changing hinge", "yard vehicle", "turning circle", "checks.articulatedYard", "G-473"] },
   { name: "check-held-track", title: "Check a spring return and its crank pin", fixture: "showcase", builds: "On G-454, compare two proposed spring-return mechanisms for a lever. Reports the difference between a closed slot and one too short to hold its pin. Changes nothing.", topics: ["Scotch yoke", "held track", "crank pin", "slot fit", "spring torque", "checks.heldTrack", "G-454"] },
+  { name: "check-scissor-lift", title: "Check a scissor lift through its full angle range", builds: "Replays the three declarations printed on G-446. A 200 mm minimum ram length works. A 400 mm minimum fails between the endpoints. A beam moved over the platform blocks the deck. These synthetic sections do not measure the playable lift or certify capacity.", topics: ["scissor lift", "ram limits", "checks.scissorLift", "G-446"] },
+  { name: "check-moment-balance", title: "Check a spring against a deck opening moment", builds: "Replays the synthetic G-446 spring check. At 60 degrees a 110 N.m preload and 100 N.m per radian stiffness leave enough moment for a 5 N.m margin but too little for 6 N.m. No vehicle loads or moving hardware are inferred.", topics: ["moment balance", "spring", "checks.momentBalance", "G-446"] },
   { name: "check-loaded-handover", title: "Check a crate handover between two supports", fixture: "showcase", builds: "On G-456, compare declared handover times for the 400 kg CRATE-2. Reports positive overlap and then an instant change with no overlap. Changes nothing.", topics: ["loaded handover", "support overlap", "crate", "capacity", "checks.loadedHandover", "G-456"] },
+  { name: "check-trailer-hitch", title: "Check how far a trailer folds when it backs up", builds: "Replays the three declarations charted on G-477. Pulling forward stays within the limit. Backing up 12 m passes it, and pulling forward again doesn't undo that. Starting exactly at the limit is not proven. Checks the hitch angle only, not what the trailer sweeps, and changes nothing.", topics: ["trailer", "hitch angle", "jackknife", "reversing", "checks.trailerHitch", "G-477"] },
   { name: "check-driven-arm", title: "Replay a driven arm against its peg", fixture: "showcase", builds: "Reads the positions of ARM-A and PEG-A on G-451. Checks the declared stick box throughout the turn and replays the receipt against the same inputs. Changes nothing.", topics: ["driven motion", "arm", "peg", "checks.drivenMotion", "G-451"] },
   { name: "check-joint-path", title: "Move two arm joints together", fixture: "showcase", builds: "On Showcase sheet G-451, the boom and stick on ARM-A turn in opposite directions. Reports a proven collision with PEG-A and any gaps in model coverage. Changes nothing.", topics: ["joint path", "boom", "stick", "articulated arm", "self collision", "checks.move", "G-451"] },
   { name: "check-showcase-moves", title: "Check a forklift, a door and a truck in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-451, a forklift drives ahead under a rail, a door swings into a column and a truck turns left beside pallets. Reports a confirmed contact and how far each move is proven clear. Earlier obstacles may be unresolved. Changes nothing.", topics: ["forklift", "door swing", "tail swing", "clearance", "travel", "blocked", "what does it hit", "will it get there", "checks.move", "G-451"] },
@@ -656,10 +672,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["risk report", "design risk", "finding density", "heat map", "clashes by room", "open questions by room", "hot spots"],
   },
   {
+    name: "design-risk-changes",
+    title: "Where the latest changes landed, beside clashes and open questions",
+    builds: "Reads what changed between the saved versions named Issue 1 and Issue 2 with cost.versionDelta and passes it to checks.riskReport as changes: each changed element counted once in its room, else its level, beside the open clashes and questions there. Draws a plan for each affected level using current room outlines. If the saved versions cannot be read, explains why and draws a separate three-room sample with its own revision. Counts side by side, no score.",
+    topics: ["risk report", "where changes landed", "changes since last issue", "version delta by room", "saved version", "what changed", "design risk", "hot spots", "cost.versionDelta"],
+  },
+  {
     name: "finding-trace",
     title: "Trace a clash to its RFI and the determination answering it",
     builds: "A supply duct through a steel beam between two columns, an RFI on both linked to the clash, and a determination answering it. Reads the clash's standing, the RFI it links to and the determination with checks.findingLedger, then everything the RFI reached with documents.decisionReach.",
     topics: ["finding ledger", "decision reach", "clash decision", "feedback log", "rfi", "determination", "why is this duct here", "traceability"],
+  },
+  {
+    name: "gate-compare",
+    title: "Compare the design record with the as-built, gate to gate",
+    builds: "Reads two existing gates without freezing a stage or changing the project. Compares the design record and as-built on Showcase G-963, or the first and last gates in another model. Reports the quantity changes and the live block definition.",
+    topics: ["gate", "compare gates", "design record", "as built", "as-built", "frozen stage", "estimate versus actual", "quantities by basis", "traceability"],
   },
   {
     name: "check-rule-settings",
@@ -769,7 +797,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "sheet-guides",
     title: "Use a four-column title block grid",
-    builds: "Places a two-column note using nonprinting alignment guides.",
+    builds: "Aligns a two-column note to the margins of 7-inch clear columns on ARCH D.",
     topics: ["documents.alignmentGuides", "sheet guides", "column span"],
   },
   {
@@ -825,6 +853,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Preview audience-specific issue blockers",
     builds: "An unissued synthetic sheet with exact blocker locations, without exposing matched text or reading a file.",
     topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
+  },
+  {
+    name: "beam-sensor",
+    title: "Move a beam with a mounted sensor",
+    builds: "A sensor follows a straight beam in plan. Moving the sensor alone leaves the beam fixed.",
+    topics: ["onBeam", "followXY", "beam host", "beam mounted sensor", "follow beam", "beam station", "equipment.place"],
   },
   {
     name: "point-component-reader",
@@ -935,6 +969,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "schedule"],
   },
   {
+    name: "long-lead-timeline",
+    title: "Long-lead timeline against the 4D stages",
+    builds: "Places three switchboards and a generic fan, adds an early power stage and a later fit-out stage with planned starts, puts one switchboard in each, stores the switchboard's lead time with its source, then reads when it must be ordered against the stage that first needs it (checked against a status date) and creates a live long-lead timeline schedule.",
+    topics: ["long lead", "lead time", "order by", "need by", "4D", "construction stage", "procurement", "timeline", "schedule"],
+  },
+  {
     name: "spool-sheets",
     title: "Prefab pipe spool sheets with cut lengths",
     builds: "Routes a steel chilled water header with an elbow and a branch off a tee, proposes spools no longer than 32 ft that split at branches, stores them, reads each spool's cut list less fitting take-outs with its fittings and shop and field joints, and draws one live sheet per spool plus a spool schedule.",
@@ -1030,6 +1070,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "tile-layout", title: "Lay out floor tile", builds: "A small floor with a shaft and 600 x 300 mm tile laid on it from two starting points, with the whole and cut tiles, thin cuts, tiles and boxes for each, and the better one as a live block on a new sheet.", topics: ["tile layout", "cut tiles", "floor tile", "tile boxes", "waste", "setting out", "live block", "A-1141"] },
   { name: "countertop", title: "Draw a countertop with a sink cutout", builds: "Three base cabinets, a quartz top over them with a sink cutout, a report of the top before and after the sink goes in, and a live block that lists it on a new sheet.", topics: ["countertop", "sink cutout", "casework", "kitchen", "vanity top", "overhang", "live block", "A-1143"] },
   { name: "furniture-list", title: "Check a furniture schedule and a supplier's list against the model", builds: "A meeting room with a table, chairs, two cabinets and a furniture schedule. The check finds a missing chair, a doubled chair and a cabinet with no mark, then passes once they are fixed.", topics: ["furniture schedule", "casework schedule", "FF&E", "furniture count", "duplicate furniture", "live block", "A-1158"] },
+  { name: "submittal-coverage", title: "Check a submittal log against the design: what has a submittal, what doesn't, what is still open", builds: "Two fan coils, a pump and an exhaust fan, and a submittal with two revisions. The read finds the exhaust fan with no submittal, a resent fan coil pending again, a sent-back fan coil the resubmittal dropped, and an item naming a deleted type.", topics: ["submittal", "submittal log", "submittal coverage", "not submitted", "pending review", "resubmittal", "revise and resubmit", "construction admin", "M-154"] },
   { name: "fire-compartments", title: "Name fire compartments and check their walls", builds: "Three sample rooms in two named fire compartments, a report of their walls and doors against hours you give, before and after a door is rated, and a live block that lists them on a new sheet.", topics: ["fire compartment", "fire area", "fire rating", "rated wall", "rated door", "separation", "live block", "A-1156"] },
   {
     name: "layer-takeoff",
@@ -1062,11 +1103,24 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
   },
   {
+    name: "estimate-arithmetic",
+    title: "Check an estimate's own arithmetic",
+    builds: "Checks a synthetic bill of quantities before it is pinned: a transposed quantity × rate, a negative line not marked as a deduction, a subtotal passed as a line and a printed subtotal off by a typo. Reports only.",
+    topics: ["estimate", "bill of quantities", "arithmetic", "subtotal", "deduction", "cost"],
+  },
+  {
     name: "power-variant-paths",
     title: "Power variant paths",
     builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",
     fixture: "showcase",
     topics: ["compare declared grid and island source paths", "power variants", "grid", "island", "source path", "pinned source"],
+  },
+  {
+    name: "fire-evidence",
+    title: "Fire evidence for a handoff",
+    builds: "Lists the Showcase east parapet wall and its roof join for a fire engineer: ratings written in the model, the stated requirement and its pin, the declared assembly and its evidence. Nothing is edited; rows with gaps stay unverified.",
+    fixture: "showcase",
+    topics: ["fire evidence handoff for rated assemblies", "fire resistance", "assembly evidence", "missing evidence", "source pin"],
   },
   {
     name: "power-scenario",
@@ -1159,6 +1213,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
+    name: "bulk-phase-review",
+    title: "Bulk phase review",
+    builds: "Draws three walls and previews Built in and then Demolished in for them and a level, without applying either. Each record left out has a row with its reason: locked, already set, out of phase order, or a level that has no phase.",
+    topics: ["phase", "built in", "demolished in", "selection", "bulk edit", "lock", "phase order"],
   },
   {
     name: "zone-ceiling-evidence",
@@ -1255,6 +1315,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Compare design options against their saved base",
     builds: "Lists, per option branch, the chosen elements it added, removed and changed (by field group) against the saved revision it was branched from, and which named interface groups it touches. Options from another revision, saved again since, or not yours to read are reported, not compared. Replace the sample pins with your saved versions. Returns only a report.",
     topics: ["design options", "compare to base", "option branches", "saved base", "interface groups", "what changed", "G-978"],
+  },
+  {
+    name: "option-review-sheet",
+    title: "Draw one saved design option on a draft review sheet",
+    builds: "Draws a live Level 1 plan, south elevation, 3D view and reviewed-room schedule on a draft sheet. Set reads.stageAt.at to the saved version name or id. The note records the source at creation and names the save only when the branch still matches it. All sheets follow later edits. After saving again, update the version and choose a new sheet number. Issues, approves and merges nothing.",
+    topics: ["design options", "option review sheet", "option branches", "saved version", "draft note", "review sheet", "branches.current", "schedule.stageAt", "G-979"],
   },
   {
     name: "branch-messages",
@@ -1383,6 +1449,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Pipe grade with a fixed end",
     builds: "A level vent header in two pieces: the invert at both ends before and after a 1/4 in. per ft grade with the drainage end held, read with plumbing.previewPipeGrade, then the same grade made with routes.slope.",
     topics: ["plumbing", "pipe grade", "slope", "invert", "fixed end", "preview"],
+  },
+  {
+    name: "run-end-measure",
+    title: "Measure between run ends, and an angular plan dimension",
+    builds: "Two cold water runs at different heights that don't meet, one with a 45 degree offset: routes.measureEnds gives the 3D distance, plan length, height difference and angle between the two run ends from the saved model (and says not measured for runs the script only just drew), and drafting.dimension with kind \"angular\" dimensions the offset in plan. With showcase on, it measures the runs on Showcase P-120.",
+    topics: ["routing", "measure", "run ends", "pipe ends", "gap", "offset", "height difference", "angle", "angular dimension", "plan dimension", "plumbing"],
   },
   {
     name: "signed-drain-fall",
@@ -1803,6 +1875,19 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil.sweptPath", "vehicle swept path", "curb", "building.sweep", "site wall", "raised walk", "C-111"],
   },
   {
+    name: "showcase-cadastral-parcel",
+    title: "Parcel B-1 from a survey file (C-133)",
+    fixture: "showcase",
+    builds: "Reads a made-up surveyor's WKT file for Parcel B-1 in the saved EPSG:2283 grid, places it through the site frame with its 0.99995 grid scale, and finds its north-east corner 6 mm from the drawn parcel, inside the 10 mm tolerance. Reads only.",
+    topics: ["civil.reviewCadastralParcel", "cadastral", "parcel", "survey file", "wkt", "grid scale", "site coordinates", "C-133"],
+  },
+  {
+    name: "cadastral-parcel",
+    title: "Bring a parcel boundary from a survey file",
+    builds: "Sets a made-up base point and NAD83 State Plane CRS in US survey feet, reads a 100 ft by 60 ft parcel from WKT after checking its recorded SHA-512, and proposes it as one civil.parcel zone, saved only when the run is applied.",
+    topics: ["civil.reviewCadastralParcel", "cadastral", "parcel", "geojson", "wkt", "crs", "shared coordinates", "property line", "survey", "zone"],
+  },
+  {
     name: "site-yield-study",
     title: "Site yield study on Parcel B-1 (C-118)",
     fixture: "showcase",
@@ -1857,6 +1942,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Civil site constraints",
     builds: "Creates a synthetic terrain, parcel, phase limits, access and drainage lines, and a utility run. Checks exact native evidence against supplied criteria and reports missing external evidence separately.",
     topics: ["review pinned civil site constraints", "civil", "site constraints", "parcel", "phase", "access", "drainage", "utility cover", "datum", "evidence"],
+  },
+  {
+    name: "utility-ground-profile",
+    title: "Ground along a pipe, drawn as a profile",
+    builds: "Imports a sloped TIN with a 2 m strip missing and lays an 8\" sanitary pipe under it. Reads ground, crown and invert at 1 m stations with civil.utilityGroundProfile, then draws a profile view whose ground line breaks at the gap and whose data band prints NO GROUND there.",
+    topics: ["civil.utilityGroundProfile", "documents.profileView", "pipe profile", "ground along a pipe", "terrain stations", "invert", "crown", "cover", "terrain gap", "sanitary"],
   },
   {
     name: "terrain-wall-contact",
@@ -2144,7 +2235,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "civil-ponding",
     title: "Find low spots in a yard and measure trapped water",
     fixture: "showcase",
-    builds: "Compares identical bowls without an inlet, with a known bottom inlet rim, and with an unknown rim on Showcase C-110. Reports proven pockets with their spill point, depth, area and volume; unknowns with reasons. Changes nothing by default; show_overlay previews turning on the selected live plan graphics.",
+    builds: "Compares four bowls on Showcase C-110. The first three show how inlet evidence changes ponding. The fourth lists the first basin ID and every covering basin ID beside a single pocket volume. Reports unknowns with reasons. The script changes nothing by default. Set show_overlay to preview the live plans.",
     topics: ["civil", "grading", "yard drainage", "ponding", "depression depth", "low spots", "trapped water", "civil.gradingDiagnostics", "C-110"],
   },
   {
@@ -2164,6 +2255,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Minimum demand at a wet sprinkler outlet",
     builds: "Declares a synthetic sprinkler using metric K and pressure, connects it to a wet branch and places its live per-outlet schedule on FP-901. See Showcase FP-601 for unrated and suppression cases.",
     topics: ["fp_minimum_demand", "fire protection", "sprinkler", "K factor", "minimum pressure", "FP-601"],
+  },
+  {
+    name: "fp-wet-tree",
+    title: "Connected wet sprinkler tree",
+    builds: "Connects two rated sprinklers through a hosted tee and reports synthetic flow, entry pressure and the governing outlet with plumbing.wetTree. See Showcase FP-602. Tee losses omitted.",
+    topics: ["fire_protection.hydraulic_schedule", "plumbing.wetTree", "sprinkler", "hydraulic schedule", "FP-602"],
   },
   {
     name: "fuel-gas-hybrid-pressure",
@@ -2411,6 +2508,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["site safety", "safety zones", "restricted area", "exclusion zone", "hazard", "muster point", "assembly point", "level boundary", "worker tracking", "equipment tracking", "geofence", "geojson", "site-zones-geojson", "survey basis", "civil.safetyZones", "civil.markSafetyZone", "C-120"],
   },
   {
+    name: "site-safety-zone-series",
+    title: "Site safety zones period by period over the 4D schedule",
+    fixture: "showcase",
+    builds: "Steps through the 4D schedule and lists, period by period, the construction stages planned on site and the site safety zones in force (a zone with its own window, or one that follows a stage's planned dates), then writes the GeoJSON zone file for the period that holds a chosen day, in the saved survey system (C-129 on Showcase). A model with no survey basis gets the periods and what to set, with no file.",
+    topics: ["site safety", "safety zones", "4d", "4d schedule", "construction stage", "series", "period", "time window", "crane swing", "excavation", "worker tracking", "geofence", "geojson", "site-zones-geojson", "civil.safetyZoneSeries", "site_safety.stage", "C-129"],
+  },
+  {
     name: "questions-bcf",
     title: "Questions as a BCF 3.0 file",
     fixture: "showcase",
@@ -2449,6 +2553,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check records made it into an IFC file",
     builds: "Export the saved model as IFC 4.3 and get, for a wall, a grid line and a sheet, each one's GlobalId in the file or why it has none, in metadata.record_evidence.",
     topics: ["ifc", "export ifc", "record evidence", "recordEvidenceIds", "globalid", "ifc globalid", "which records exported", "coordination"],
+  },
+  {
+    name: "ifc-work-schedule",
+    title: "Construction stages in an IFC file as a work schedule",
+    builds: "Export the saved model as IFC 4.3 with include4d: one IfcWorkSchedule, an IfcTask per construction stage with its planned dates, the stage links as IfcRelSequence with their lag, and the elements built in each stage. The counts come back in metadata.counts.",
+    topics: ["ifc", "export ifc", "4d", "4d schedule", "include4d", "work schedule", "IfcWorkSchedule", "IfcTask", "IfcRelSequence", "construction stages", "gantt", "contractor", "sequence"],
   },
   {
     name: "fixture-symbols",
@@ -2685,6 +2795,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Structural keys: reactions, studs, moment ends, reference TOS",
     builds: "Two steel beams and a column on a framing plan with a reference top of steel. G-1 prints W18X35 (24) C=3/4\" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6\"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its section over its base plate and grade. A roof deck is named 1.5B 22 GA and runs left to right. Everything printed was entered; nothing is calculated.",
     topics: ["structural annotation", "compact beam key", "reaction", "stud count", "grade note", "moment connection", "moment triangle", "reference TOS", "top of steel", "relative offset", "base plate", "column annotation", "building.annotateBeam", "building.annotateColumn", "documents.structuralAnnotation", "struct.reaction_start", "struct.connection_start", "camber", "structure"],
+  },
+  {
+    name: "move-wall-beside-door",
+    title: "Move a wall next to a door",
+    fixture: "showcase",
+    builds: "Move the print room's west wall 150 mm. The south wall follows at the corner, and door D106 on A-101 stays where it is.",
+    topics: ["move wall", "joined walls", "corner", "door stays in place", "hosted door", "window", "moveWall"],
   },
   {
     name: "sleeve-openings",
@@ -3302,6 +3419,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
     topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
+  },
+  {
+    name: "record-evidence",
+    title: "Every page and cell a decision cites",
+    builds: "Records a synthetic clearance decision once, citing a drawing page region and two schedule cells that disagree, then lists every citation in record order beside the value it supports, with its digest and place. Opens no file.",
+    topics: ["document evidence", "citation", "source trace", "worksheet cell", "pdf page", "decision provenance", "disagreement"],
   },
   {
     name: "schedule-footer-notes",

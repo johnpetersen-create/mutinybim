@@ -1,4 +1,4 @@
-import { lengthText } from "@permitzip/bim-kernel";
+import { asElementId, lengthText } from "@permitzip/bim-kernel";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { querySurfaceElevation, type BimElement } from "@permitzip/bim-pack/runtime";
 import { CIVIL_CLASS } from "./ids";
@@ -104,7 +104,7 @@ export function rimGradeFindings(
     if (s.rim === null) continue;
     const rimMm = to(s.rim, "mm");
     for (const surface of proposed) {
-      const sample = querySurfaceElevation(elements, s.position.x, s.position.y, { elementId: surface.id as never });
+      const sample = querySurfaceElevation(elements, s.position.x, s.position.y, { elementId: asElementId(surface.id) });
       if (!sample) continue;
       const diffMm = rimMm - sample.elevationMm;
       if (Math.abs(diffMm) <= toleranceMm) break;

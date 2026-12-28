@@ -17,7 +17,7 @@ import { defineCalc, type CalcOutput, type CalcValue, type RuleContext, type Rul
 import { civilStationText } from "./stationing";
 import { GRADING_SURFACE_KIND } from "./surfaces";
 import {
-  evaluateSweptPathTerrain, SWEPT_PATH_TRACK_RATIO, sweptPathLimitsSchema, sweptPathTerrainSchema,
+  evaluateSweptPathTerrain, trackWidthMmOf, sweptPathLimitsSchema, sweptPathTerrainSchema,
   type SweptPathLimits, type SweptPathTerrainConflict,
 } from "./swept-path-terrain";
 import { decodeFeatureLineRecord, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
@@ -86,6 +86,8 @@ export interface DesignVehicleSpec extends SweptPathLimits {
   readonly name: string;
   /** Vehicle body width in feet. */
   readonly widthFt: number;
+  /** Wheel spacing across the vehicle, center to center, in feet. No more than the body width; defaults to 0.88 of it. */
+  readonly trackWidthFt?: number;
   /** Front-to-rear tractor axle wheelbase in feet. */
   readonly wheelbaseFt: number;
   /** Front overhang ahead of front steer axle in feet. */
@@ -106,6 +108,8 @@ export interface DesignVehicleSpec extends SweptPathLimits {
     readonly rearOverhangFt: number;
     /** Trailer body width in feet. */
     readonly widthFt: number;
+    /** Trailer wheel spacing in feet. Defaults to 0.88 of the trailer body width. */
+    readonly trackWidthFt?: number;
   };
 }
 
@@ -116,10 +120,15 @@ const dimensionFt = z.number().finite().min(0.1).max(100);
 const overhangFt = z.number().finite().min(0).max(100);
 const bodyDimensionsSchema = z.object({
   widthFt: dimensionFt,
+  trackWidthFt: dimensionFt.optional(),
   wheelbaseFt: dimensionFt,
   frontOverhangFt: overhangFt,
   rearOverhangFt: overhangFt,
 });
+// The obstacle and ground coverage checks follow the body outline, so the wheels must stay inside it.
+const wheelsInsideBody = (v: { readonly widthFt: number; readonly trackWidthFt?: number | undefined }) =>
+  v.trackWidthFt === undefined || v.trackWidthFt <= v.widthFt;
+const wheelsOutside = { path: ["trackWidthFt"], message: "Wheel spacing can't be more than the body width. Reduce trackWidthFt or increase widthFt." };
 const customVehicleSchema = sweptPathLimitsSchema.extend({
   ...bodyDimensionsSchema.shape,
   id: z.string().trim().min(1).max(120),
@@ -128,8 +137,8 @@ const customVehicleSchema = sweptPathLimitsSchema.extend({
   maxSteerAngleDeg: z.number().finite().min(3).max(80),
   trailer: bodyDimensionsSchema.extend({
     kingpinOffsetFt: z.number().finite().min(-100).max(100),
-  }).strict().optional(),
-}).strict();
+  }).strict().refine(wheelsInsideBody, wheelsOutside).optional(),
+}).strict().refine(wheelsInsideBody, wheelsOutside);
 
 const sweptPathVehicleInput = z.union([z.enum(DESIGN_VEHICLE_IDS), customVehicleSchema]);
 
@@ -376,7 +385,8 @@ export function solveVehicleSweptPath(
   const fohMm = vehicle.frontOverhangFt * MM_PER_FT;
   const rohMm = vehicle.rearOverhangFt * MM_PER_FT;
   const halfWMm = (vehicle.widthFt * MM_PER_FT) / 2;
-  const tireHalfWMm = halfWMm * SWEPT_PATH_TRACK_RATIO;
+  const tireHalfWMm = trackWidthMmOf(vehicle) / 2;
+  if (vehicle.trailer) trackWidthMmOf(vehicle.trailer);
   const maxSteerRad = vehicle.maxSteerAngleDeg * DEG;
   const theoreticalMinRadiusFt = vehicle.wheelbaseFt / Math.max(0.05, Math.tan(maxSteerRad));
 
@@ -879,6 +889,9 @@ const TERRAIN_CRITERIA: Citation = {
   text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Check the limits against the project's vehicle.",
 };
 
+const wheelSpacingText = (v: { readonly widthFt: number; readonly trackWidthFt?: number }): string =>
+  `wheel spacing ${Math.round(trackWidthMmOf(v) / MM_PER_FT * 100) / 100}'${v.trackWidthFt === undefined ? " assumed (0.88 of width)" : ""}`;
+
 function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string {
   if (c.kind === "ambiguous_surface") {
     return `Overlapping ground faces disagree at ${civilStationText(c.stationMm, units)} (${c.body}). Check the elevations on ${c.surfaceId}.`;
@@ -903,7 +916,7 @@ const ptFtSchema = z.object({ xFt: z.number().finite(), yFt: z.number().finite()
 export const sweptPathInput = z
   .object({
     vehicle: sweptPathVehicleInput.default("fire_apparatus").describe(
-      "Preset AASHTO/NFPA vehicle id or a custom vehicle: width and wheelbase 0.1–100 ft, overhangs 0–100 ft, steer 3–80°. Optional trailer needs complete dimensions plus signed kingpin offset ±100 ft. These are analysis bounds, not design criteria.",
+      "Preset AASHTO/NFPA vehicle id or a custom vehicle: width and wheelbase 0.1–100 ft, overhangs 0–100 ft, steer 3–80°. Optional trackWidthFt is the wheel spacing, center to center, up to the body width; it defaults to 0.88 of the body width. Optional trailer needs complete dimensions plus signed kingpin offset ±100 ft. These are analysis bounds, not design criteria.",
     ),
     featureLineId: z.string().min(1).max(120).optional().describe("Optional civil.feature_line id (role 'swept_path') to trace; if omitted, uses `centerlineFt` or the first swept_path feature line in the model."),
     centerlineFt: z.array(ptFtSchema).min(2).max(500).optional().describe("Optional explicit centerline polyline points in feet [{ xFt, yFt }]."),
@@ -916,7 +929,7 @@ export const sweptPathInput = z
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.4.1",
+  version: "1.5.0",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
@@ -1015,7 +1028,7 @@ export const SWEPT_PATH_CALC = defineCalc({
     const steps: CalcStep[] = [
       {
         label: "Design vehicle & kinematic integration",
-        detail: `${vehicleLabel} (W=${spec.widthFt}', WB=${spec.wheelbaseFt}', max steer ${spec.maxSteerAngleDeg}°, min R=${res.theoreticalMinRadiusFt}'): ${res.totalLengthFt} LF path, max steer used ${res.maxSteerAngleUsedDeg}°, min achieved R=${res.hasTurn ? `${res.minTurningRadiusFt}'` : "tangent"}.`,
+        detail: `${vehicleLabel} (W=${spec.widthFt}', ${wheelSpacingText(spec)}${spec.trailer ? `, trailer ${wheelSpacingText(spec.trailer)}` : ""}, WB=${spec.wheelbaseFt}', max steer ${spec.maxSteerAngleDeg}°, min R=${res.theoreticalMinRadiusFt}'): ${res.totalLengthFt} LF path, max steer used ${res.maxSteerAngleUsedDeg}°, min achieved R=${res.hasTurn ? `${res.minTurningRadiusFt}'` : "tangent"}.`,
         cite: [vehicleCite],
       },
       {

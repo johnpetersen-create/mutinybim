@@ -10,6 +10,7 @@ import { readHvacSystemResults, type HvacSystemResult } from "./hvac-readback";
 import { runSeries } from "./eso-series";
 import { readStagedUnitsResult, type StagedUnitsResult } from "./staged-unit-readback";
 import { readVentilationResult, type VentilationResult } from "./ventilation-readback";
+import { readComfort, type ComfortReading } from "../annual-comfort";
 import { readUnitAirStates, type UnitAirStatesResult } from "./unit-air-states";
 import { readIdealLoadsDesignDayPeaks } from "./ideal-loads-eso";
 import {
@@ -228,7 +229,7 @@ export function parseEnergyPlusSummaryOutput(
   summaryJson: unknown,
   tabularCsv?: string,
   variablesEso?: string,
-): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly unitAirStates: readonly UnitAirStatesResult[]; readonly ventilation?: VentilationResult; readonly stagedUnits?: StagedUnitsResult; readonly warnings: readonly string[] } {
+): { readonly annualComfort: readonly ComfortReading[]; readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly unitAirStates: readonly UnitAirStatesResult[]; readonly ventilation?: VentilationResult; readonly stagedUnits?: StagedUnitsResult; readonly warnings: readonly string[] } {
   const warnings: string[] = [];
   const zoneByUpper = new Map<string, { readonly spaceId: ElementId; readonly zoneName: string }>();
   for (const [zoneName, spaceId] of compiled.zoneNameToSpaceId.entries()) {
@@ -468,7 +469,8 @@ export function parseEnergyPlusSummaryOutput(
   const ventilation = readVentilationResult(compiled.ventilation, run);
   const stagedUnits = readStagedUnitsResult(compiled.stagedUnits, run);
   if (stagedUnits) warnings.push(...stagedUnits.notes);
-  return { spaces, hvacSystems, unitAirStates, ...(ventilation ? { ventilation } : {}), ...(stagedUnits ? { stagedUnits } : {}), warnings };
+  const annualComfort = readComfort(compiled.comfortRequests ?? [], tabularCsv, warnings);
+  return { annualComfort, spaces, hvacSystems, unitAirStates, ...(ventilation ? { ventilation } : {}), ...(stagedUnits ? { stagedUnits } : {}), warnings };
 }
 
 /**
@@ -596,6 +598,7 @@ export class WasmThermalSolver implements ThermalSolver {
         spaces: parsed.spaces,
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
         ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
+        ...(parsed.annualComfort.length ? { annualComfort: parsed.annualComfort } : {}),
         ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
         ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
         ...(parsed.stagedUnits ? { stagedUnits: parsed.stagedUnits } : {}),

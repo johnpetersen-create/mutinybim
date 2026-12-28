@@ -942,13 +942,13 @@ export default defineScript({
 
 ## drafting.dimension
 
-Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: "mm", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured.
+Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: "mm", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured. `kind: "angular"` with `points: [vertex, onFirstArm, onSecondArm]` prints the angle between the two arms (at most 180°), its arc `offset` from the vertex on paper; it takes no chain or direction (example run-end-measure).
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string
+dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned" | "angular"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string
 ```
 
-Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension, continuous dimension, baseline dimension, dimension string, multi-point dimension
+Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension, continuous dimension, baseline dimension, dimension string, multi-point dimension, angular dimension, angle dimension, plan angle
 
 <details><summary>Example script</summary>
 

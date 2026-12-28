@@ -66,11 +66,11 @@ export function shortDate(iso: string | undefined): string | null {
 }
 
 /** A value with its unit, for sentences ("150 L/s", "B", "yes"). */
-export function valueWords(value: number | string | boolean | null | undefined, unit?: string): string {
+export function valueWords(value: number | string | boolean | null | undefined, unit?: string, precision: "summary" | "exact" = "summary"): string {
   if (value === null || value === undefined) return "no value";
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "number") {
-    const n = Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(4)));
+    const n = precision === "exact" || Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(4)));
     return unit && unit !== "1" ? `${n} ${unit}` : n;
   }
   return value;

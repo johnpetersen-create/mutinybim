@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import {
-  asElementId, draftElements, elementsOfKind, finish, guard, isLiveElement, refuse,
+  asElementId, draftElements, elementsOfKind, finish, guard, isLiveElement, isPlaced, refuse,
   leafSpaceIndex, paramValue, spaceAt, TrackedReader, zoneSpaceIds, zonesServedBy, type BimElement, type ElementKindItem,
   type ModelElementBase, type ModelState, type PackCommandDef, type PartInstance,
 } from "@permitzip/bim-kernel";
@@ -123,6 +123,12 @@ export function exhaustFans(elements: Elements) {
   });
 }
 
+/** Unplaced parts retain placeholder coordinates and wiring, never a room. */
+export function placedSensorSpace(elements: Elements, part: BimElement | undefined) {
+  return part?.kind === "part" && isLiveElement(part) && isPlaced(part)
+    ? spaceAt(elements, part.levelId, part.position)?.id : undefined;
+}
+
 export function controlContext(elements: Elements, equipmentId: string) {
   const unit = device(elements, equipmentId);
   if (!unit || !unit.def.connectors.some(c => c.domain === "duct" && c.systemKind === "supply_air" && c.flowDirection === "out")) return null;
@@ -147,7 +153,7 @@ export function controlContext(elements: Elements, equipmentId: string) {
     ...s,
     measuresTemperature: s.def.sections?.some(sec => sec.role === "sensor" && sec.params?.zone_temperature === true),
     measuresCO2: s.def.sections?.some(sec => sec.role === "sensor" && sec.params?.zone_co2 === true),
-    spaceId: spaceAt(elements, s.part.levelId, s.part.position)?.id,
+    spaceId: placedSensorSpace(elements, s.part),
   })) : [];
   const zones = zonesServedBy(elements, unit.part.id).filter(isLiveElement);
   const leaves = leafSpaceIndex(elements);

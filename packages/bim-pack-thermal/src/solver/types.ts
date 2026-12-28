@@ -196,6 +196,8 @@ export function solveCompileOptions(request: ThermalSolveRequest): EpJsonCompile
 }
 
 export interface ThermalSolveResult {
+  readonly annualCharts?: ReturnType<typeof import("../annual-charts").readAnnualCharts>;
+  readonly annualComfort?: readonly import("../annual-comfort").ComfortReading[];
   readonly engine: string;
   readonly engineVersion: string;
   readonly status: "succeeded" | "failed";

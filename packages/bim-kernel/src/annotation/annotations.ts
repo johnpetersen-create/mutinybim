@@ -260,6 +260,20 @@ export function tagSpecNeedsMaskLeaderPeers(spec: TagSpec): boolean {
 }
 export const leaderSchema = z.object({ to: vec2, elbow: vec2.optional(), arrow: z.enum(LEADER_ARROWS).optional() }).strict();
 
+/** Fixed angular dimensions have one vertex and two distinct rays. Opposite rays measure 180 degrees. */
+export function angularDimensionProblem(spec: Pick<DimSpec, "direction" | "chain">, points: readonly Vec2[]): string | null {
+  const [vertex, a, b] = points;
+  if (points.length !== 3 || !vertex || !a || !b) return "an angular dimension takes `points: [vertex, onFirstArm, onSecondArm]`.";
+  if (spec.chain !== undefined || spec.direction !== undefined) return "an angular dimension has no `chain` or `direction`.";
+  const first = sub(a, vertex), second = sub(b, vertex);
+  const la = len(first), lb = len(second);
+  if (!(la > 1e-6) || !(lb > 1e-6)) return "each arm point of an angular dimension must be away from the vertex.";
+  const cross = first.x * second.y - first.y * second.x;
+  const dot = first.x * second.x + first.y * second.y;
+  if (Math.abs(cross) <= 1e-9 * la * lb && dot > 0) return "the two arms of an angular dimension point the same way, so there is no angle to show.";
+  return null;
+}
+
 /** How many stored points each dimension kind takes: [min, max]. */
 export function dimensionPointRange(spec: Pick<DimSpec, "kind" | "chain">): [number, number] {
   switch (spec.kind) {

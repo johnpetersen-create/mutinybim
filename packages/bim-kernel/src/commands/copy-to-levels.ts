@@ -5,6 +5,9 @@ import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from 
 import { CEILINGS_NOT_YET, ceilingsWritable } from "../ceilings/feature";
 import type { Ceiling } from "../ceilings/types";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { elementPlacementOf, knownOpenValue } from "../elements/read";
+import { packParameterByKey } from "../fields/pack-parameters";
+import { pathPieces } from "../placement/geometric-math";
 import { peerReads } from "../elements/feature";
 import { TrackedReader, type KernelErrorCode } from "../model";
 import { integrityPortsOf, jointIntegrityIssues, openPortIndex } from "../connections/integrity";
@@ -14,9 +17,15 @@ import { leavesStorey, levelsByHeight, portInfoIn } from "../routing/levels-acro
 import type { PortRef, RunFitting, RunSegment } from "../routing/types";
 import { linkProblem } from "../routing/validate";
 import { unlinkedCopyValues } from "../part-commands";
+import { DEFAULT_GROUP_ID, organizationOf } from "../organization/model";
 import { draftElements, elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Level, type ModelState, type PartInstance } from "../types";
+import type { LinePlacement } from "../placement/geometric";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { OPENING_SILL_KEY, openingSillMm } from "../hosting/rows";
+import { hostedIds } from "../qto/hosted";
+import type { Opening, Wall } from "../types";
+import { documentIndex } from "./views";
 
 /**
  * Copy to levels (#1275): copy placed parts, run segments, fittings (taps
@@ -38,10 +47,18 @@ import { ELEMENT_ID_MAX_LENGTH } from "../ids";
  *   part connections also require matching joint profiles and services.
  * - New ids are deterministic: the caller's `idMap`, or the source id with its
  *   level token replaced (`sa-1b-main` → `sa-2b-main`).
+ * - Walls and the doors and windows chosen in them (#2325): a straight wall of
+ *   one height keeps its plan line, type and height above its own level; each
+ *   chosen opening keeps its station along the wall and its sill. What stays
+ *   behind (openings not chosen, parts mounted on the wall, drawing tags,
+ *   groups) is listed in `leftBehind`.
  * - Refused, in words: an id that already exists, a target that is the source
  *   level, a kind it can't copy, a tap whose host isn't copied, and a run piece
  *   that leaves its storey on the source or a target level (a riser is one
- *   object through the floors; copying it would stack duplicates).
+ *   object through the floors; copying it would stack duplicates). For walls:
+ *   a wall that isn't straight or has a sloped or attached top or base, a wall
+ *   or opening with a phase or construction stage, a linked copy, an opening
+ *   whose wall isn't copied, and a wall already on the same line on a target.
  *
  * Every rule lives here, once: the script kit plans with `planCopyToLevels`
  * and applies the same command, so a preview and an apply can't disagree.
@@ -57,7 +74,7 @@ export const COPY_TO_LEVELS_MAX_TARGETS = 100;
 export const copyToLevelsSchema = z
   .object({
     type: z.literal("copy_to_levels"),
-    /** Parts, run segments, run fittings and ceilings, all on one level. */
+    /** Parts, run segments, run fittings, ceilings, walls and the doors and windows in them, all on one level. */
     ids: z.array(id).min(1).max(COPY_TO_LEVELS_MAX_IDS),
     targets: z
       .array(
@@ -115,8 +132,27 @@ export interface CopyRejoined {
 /** A reference a copy drops because it names something on the source level. */
 export interface CopyDetached {
   readonly copyId: string;
-  readonly field: "host" | "planeId" | "spaceId" | "supportedRunId" | "straightSlider";
+  readonly field: "host" | "planeId" | "spaceId" | "supportedRunId" | "straightSlider" | "endAttachment";
   readonly was: string;
+}
+
+/** Something tied to a copied wall or opening that the copy doesn't take, and why (#2325). */
+export interface CopyLeftBehind {
+  readonly id: string;
+  readonly kind: "unselected_opening" | "wall_mounted_part" | "drawing_tag" | "group";
+  /** The copied wall or opening it belongs to. */
+  readonly sourceId: string;
+  readonly reason: string;
+}
+
+/** A door or window copied with its wall: the station along the wall and the sill it keeps, mm. */
+export interface CopiedOpening {
+  readonly sourceId: string;
+  readonly copyId: string;
+  readonly hostId: string;
+  readonly openingType: string;
+  readonly stationMm: number;
+  readonly sillMm: number;
 }
 
 export interface LevelCopy {
@@ -129,19 +165,23 @@ export interface LevelCopy {
   /** Outside links joined to an element already on this level. */
   readonly rejoined: readonly CopyRejoined[];
   readonly detached: readonly CopyDetached[];
+  /** Doors and windows copied with their walls on this level. */
+  readonly openings: readonly CopiedOpening[];
 }
 
 export interface CopyToLevelsPlan {
   readonly sourceLevelId: string;
   readonly sourceLevelName: string;
   readonly copies: readonly LevelCopy[];
+  /** What the copied walls and openings leave behind on every target, the same for each. */
+  readonly leftBehind: readonly CopyLeftBehind[];
   /** Every new record, ready to store (version 0, no authored revisions). */
   readonly records: readonly BimElement[];
   /** Elements already on the target levels whose connectors now take a copied port (the rejoined ones), as they will be stored. */
   readonly joined: readonly BimElement[];
 }
 
-type Copyable = PartInstance | RunSegment | RunFitting | Ceiling;
+type Copyable = PartInstance | RunSegment | RunFitting | Ceiling | Wall | Opening;
 
 const TOKEN_EDGE = "[^A-Za-z0-9]";
 
@@ -166,6 +206,8 @@ export function replaceLevelToken(text: string, from: string, to: string): strin
 
 function labelOf(el: BimElement): string {
   if (el.kind === "part" && el.mark) return `${el.mark} (${el.id})`;
+  if (el.kind === "opening") return `${el.openingType.replace(/_/g, " ")} ${el.mark ? `${el.mark} (${el.id})` : el.id}`;
+  if (el.kind === "wall") return `wall ${el.id}`;
   if (el.kind === "run_fitting") return `${el.label || el.fittingType} ${el.id}`;
   return el.id;
 }
@@ -180,9 +222,92 @@ function copyable(el: BimElement): Copyable {
       return el;
     case "ceiling":
       return el;
+    case "wall":
+    case "opening":
+      notStaged(el);
+      if (el.kind === "wall") straightWall(el);
+      else if (!knownOpenValue(el)) refuse("wrong_kind", `${labelOf(el)} isn't a supported opening for copy to levels; choose only doors and windows in the copied walls`, [el.id]);
+      return el;
     default:
-      return refuse("wrong_kind", `${el.id} is a ${el.kind}; copy to levels takes placed parts, run segments, run fittings and ceilings or soffits`, [el.id]);
+      return refuse("wrong_kind", `${el.id} is a ${el.kind}; copy to levels takes placed parts, run segments, run fittings, ceilings or soffits, walls and the doors and windows in them`, [el.id]);
   }
+}
+
+/** A wall or opening that belongs to a phase, a construction stage or a linked model stays where it is (#2325). */
+function notStaged(el: Wall | Opening): void {
+  if (el.phaseCreated !== undefined || el.phaseDemolished !== undefined) refuse("invalid_value", `${labelOf(el)} has a phase; a typical floor repeats new work only. Clear its phase or draw it on the other level`, [el.id]);
+  if (el.constructionStageId !== undefined) refuse("invalid_value", `${labelOf(el)} is in construction stage ${el.constructionStageId}; clear its stage before copying it to other levels`, [el.id]);
+  if (el.provenance?.linkedCopy) refuse("invalid_value", `${labelOf(el)} is a linked copy kept in step with another model; copy the original in that model instead`, [el.id]);
+}
+
+/** Only a straight wall of one height copies: its line and height are all it needs on another level. */
+function straightWall(el: Wall): LinePlacement {
+  const p = el.placement;
+  if (p?.kind !== "line") return refuse("unsupported_geometry", `${labelOf(el)} has no straight line saved; only a straight wall copies to other levels`, [el.id]);
+  if (el.bodyProfile || p.startOffsetMm !== p.endOffsetMm || (p.rollDeg ?? 0) !== 0) refuse("unsupported_geometry", `${labelOf(el)} has a sloped or stepped base or top; only a straight wall of one height copies to other levels`, [el.id]);
+  if (p.topLevelId !== undefined || p.topOffsetMm !== undefined || p.topSurface || p.baseSurface) refuse("unsupported_geometry", `${labelOf(el)} has its top or base attached to a level or surface; detach it, or draw it on the other level`, [el.id]);
+  // A fixed support can be recorded only in a pack value, without a bound base.
+  // A storey copy cannot infer a new support. Ordinary text is never a reference.
+  const parameters = packParameterByKey();
+  for (const [key, value] of Object.entries(el.values ?? {})) {
+    const parameter = parameters.get(key);
+    if (parameter?.copyReference && typeof value === "string" && value.trim()) {
+      refuse("invalid_value", `${labelOf(el)} has a ${parameter.label} relationship (${value}); clear it before copying the wall to another level`, [el.id]);
+    }
+  }
+  return p;
+}
+
+/** The level a copyable element is on: its own, a wall's line placement, or an opening's wall. */
+export function copySourceLevelId(elements: Readonly<Record<string, BimElement>>, el: BimElement): string | null {
+  if (el.kind === "wall") return el.placement && "levelId" in el.placement ? el.placement.levelId : null;
+  if (el.kind === "opening") {
+    const host = elements[el.hostId];
+    return host?.kind === "wall" ? copySourceLevelId(elements, host) : null;
+  }
+  return "levelId" in el && typeof el.levelId === "string" ? el.levelId : null;
+}
+
+/** Tolerance for two wall lines being the same line, mm. */
+const SAME_LINE_MM = 1;
+
+/** Whether the straight segment lies on `wall`'s plan line and overlaps it by more than the tolerance. */
+function sharesLine(wall: Wall, start: Wall["start"], end: Wall["end"]): boolean {
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len <= SAME_LINE_MM) return false;
+  const along = (p: { x: number; y: number }) => ((p.x - wall.start.x) * dx + (p.y - wall.start.y) * dy) / len;
+  const across = (p: { x: number; y: number }) => Math.abs(((p.x - wall.start.x) * dy - (p.y - wall.start.y) * dx) / len);
+  if (across(start) > SAME_LINE_MM || across(end) > SAME_LINE_MM) return false;
+  const a = along(start);
+  const b = along(end);
+  return Math.min(len, Math.max(a, b)) - Math.max(0, Math.min(a, b)) > SAME_LINE_MM;
+}
+
+/** What the copied walls and openings leave behind (#2325): the same for every target. */
+function leftBehindOf(model: ModelState, sources: readonly Copyable[], inSet: ReadonlySet<string>): CopyLeftBehind[] {
+  const out: CopyLeftBehind[] = [];
+  const walls = sources.filter((el): el is Wall => el.kind === "wall");
+  if (walls.length === 0) return out;
+  const wallIds = new Set<string>(walls.map((w) => w.id));
+  for (const wall of walls) {
+    for (const id of hostedIds(model.elements, wall.id)) {
+      const el = model.elements[id];
+      if (el?.kind === "opening" && !inSet.has(id)) out.push({ id, kind: "unselected_opening", sourceId: wall.id, reason: `${labelOf(el)} wasn't chosen; it stays in ${wall.id} only` });
+    }
+  }
+  for (const part of elementsOfKind(model.elements, "part")) {
+    const host = part.host && "elementId" in part.host ? part.host.elementId : undefined;
+    if (host && wallIds.has(host) && !inSet.has(part.id)) out.push({ id: part.id, kind: "wall_mounted_part", sourceId: host, reason: `${labelOf(part)} is mounted on ${host}; place it on the copy separately` });
+  }
+  const docs = documentIndex(model);
+  for (const el of sources) {
+    if (el.kind !== "wall" && el.kind !== "opening") continue;
+    for (const tag of docs.tagsByElement.get(el.id) ?? []) out.push({ id: tag.id, kind: "drawing_tag", sourceId: el.id, reason: `Tag ${tag.id} labels ${el.id} in a drawing; tag the copy in that level's views` });
+    if (el.groupId && el.groupId !== DEFAULT_GROUP_ID) out.push({ id: el.groupId, kind: "group", sourceId: el.id, reason: `${el.id} is in group ${el.groupId}; the copy starts in General` });
+  }
+  return out;
 }
 
 /** A run piece whose height leaves its storey on `level`: a riser or drop between floors. */
@@ -205,9 +330,20 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
     seen.add(i);
   }
   const sources = ids.map((i) => copyable(reader.get(i)));
-  const sourceLevelId = sources[0]?.levelId ?? refuse("invalid_value", "Name at least one element to copy");
-  const off = sources.find((el) => el.levelId !== sourceLevelId);
-  if (off) refuse("invalid_value", `${labelOf(off)} is on ${off.levelId} and ${labelOf(sources[0] as BimElement)} is on ${sourceLevelId}; copy one level's elements at a time`, [off.id]);
+  const inSet = new Set<string>(ids);
+  // An opening goes with its wall; one copied without it has nothing to sit in.
+  for (const el of sources) {
+    if (el.kind !== "opening") continue;
+    // The preview and applied report both resolve an inherited sill from the live type.
+    if (el.typeId && el.values?.[OPENING_SILL_KEY] === undefined) reader.find(el.typeId);
+    const host = reader.find(el.hostId);
+    if (host?.kind !== "wall") refuse("wrong_kind", `${labelOf(el)} sits in ${el.hostId}, which isn't a wall; copy to levels takes doors and windows in walls`, [el.id]);
+    if (!inSet.has(el.hostId)) refuse("invalid_value", `${labelOf(el)} sits in ${el.hostId}, which isn't being copied; add its wall to the copy`, [el.id, el.hostId]);
+  }
+  const levelIdOf = (el: Copyable): string => copySourceLevelId(model.elements, el) ?? refuse("invalid_value", `${labelOf(el)} has no level saved; copy to levels needs to know which level it is on`, [el.id]);
+  const sourceLevelId = sources[0] ? levelIdOf(sources[0]) : refuse("invalid_value", "Name at least one element to copy");
+  const off = sources.find((el) => levelIdOf(el) !== sourceLevelId);
+  if (off) refuse("invalid_value", `${labelOf(off)} is on ${levelIdOf(off)} and ${labelOf(sources[0] as BimElement)} is on ${sourceLevelId}; copy one level's elements at a time`, [off.id]);
   const levelOfId = (lid: string, what: string): Level => {
     const el = reader.find(asElementId(lid));
     if (!el) return refuse("element_not_found", `${what} ${lid} isn't a level in this model`, [asElementId(lid)]);
@@ -217,7 +353,6 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
   const source = levelOfId(sourceLevelId, "The source level");
   const levels = levelsByHeight(model);
   const units = unitSystemOf(model);
-  const inSet = new Set<string>(ids);
 
   // Taps and other hosted fittings travel with their host; one copied without it has nothing to sit on.
   for (const el of sources) {
@@ -225,12 +360,12 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       refuse("invalid_value", `${labelOf(el)} is hosted on ${el.host.segmentId}, which isn't being copied; add its host segment to the copy`, [el.id, el.host.segmentId]);
     }
   }
-  const targetIds = new Set<string>();
+  const targetLevels = new Map<string, Level>();
   const targets = command.targets.map((t) => {
     const level = levelOfId(t.levelId, "Target level");
     if (level.id === source.id) refuse("invalid_value", `${level.name} is the level the elements are on; choose another level to copy them to`, [level.id]);
-    if (targetIds.has(level.id)) refuse("invalid_value", `${level.name} is listed twice; list each target level once`, [level.id]);
-    targetIds.add(level.id);
+    if (targetLevels.has(level.id)) refuse("invalid_value", `${level.name} is listed twice; list each target level once`, [level.id]);
+    targetLevels.set(level.id, level);
     return { t, level };
   });
 
@@ -244,6 +379,31 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       if (there) refuse("invalid_value", `${there.replace(level.name, `${level.name} once copied`)}. Leave it out, or copy it to levels with room for it`, [el.id]);
     }
   }
+
+  // A wall already on the same line on a target would stack two walls in one place.
+  const walls = sources.filter((el): el is Wall => el.kind === "wall");
+  if (walls.length > 0) {
+    for (const other of elementsOfKind(model.elements, "wall")) {
+      if (inSet.has(other.id)) continue;
+      // Older walls name their level in the partition and have no stored placement.
+      const on = other.placement
+        ? copySourceLevelId(model.elements, other)
+        : elementPlacementOf(model.elements, other)?.placement.levelId;
+      const target = on && targetLevels.get(on);
+      if (!target) continue;
+      // Compare the actual straight runs once per target wall. An arc's chord is not a wall.
+      const runs = other.placement?.kind === "path"
+        ? pathPieces(other.placement).filter((piece) => piece.kind === "line")
+        : [{ from: other.start, to: other.end }];
+      const hit = walls.find((w) => runs.some(({ from, to }) => sharesLine(w, from, to)));
+      if (hit) refuse("already_exists", `${labelOf(other)} is already on ${labelOf(hit)}'s line on ${target.name}; remove it or leave ${target.name} out`, [other.id, hit.id]);
+    }
+  }
+  const leftBehind = leftBehindOf(model, sources, inSet);
+  // An absent group is stamped with the active group at commit. Keep the
+  // promised General destination explicit when stamping would change it.
+  const wallGroup = walls.length && organizationOf(model).activeGroupId !== DEFAULT_GROUP_ID
+    ? { groupId: DEFAULT_GROUP_ID } : {};
 
   const allNew = new Set<string>();
   const records: BimElement[] = [];
@@ -267,6 +427,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
     }
     const openEnds: CopyOpenEnd[] = [];
     const detached: CopyDetached[] = [];
+    const openings: CopiedOpening[] = [];
     const rewire = (sourceId: string, port: string, link: PortRef | undefined): PortRef | undefined => {
       if (!link) return undefined;
       const to = map.get(link.elementId);
@@ -329,9 +490,43 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
           records.push({ ...rest, ...fresh } as Ceiling);
           break;
         }
+        case "wall": {
+          // Same plan line, type and height above its own level; the group, tags and outside end attachments stay behind.
+          const { provenance: _p, locked: _l, groupId: _g, endAttachments, placement, values, ...rest } = src;
+          const { mark: was, ...otherValues } = values ?? {};
+          const nextMark = typeof was === "string" ? mark(was) : "";
+          const nextValues = { ...otherValues, ...(nextMark ? { mark: nextMark } : {}) };
+          const ends: Partial<Record<"start" | "end", { wallId: ElementId; part: string }>> = {};
+          for (const [end, att] of Object.entries(endAttachments ?? {}) as ["start" | "end", { wallId: ElementId; part: string } | undefined][]) {
+            if (!att) continue;
+            const to = map.get(att.wallId);
+            if (to) ends[end] = { ...att, wallId: asElementId(to) };
+            else detached.push({ copyId: newId, field: "endAttachment", was: att.wallId });
+          }
+          records.push({
+            ...rest,
+            id: newId,
+            version: 0,
+            authoredRev: {},
+            ...partition(src),
+            ...wallGroup,
+            placement: { ...(placement as LinePlacement), levelId: level.id },
+            ...(Object.keys(nextValues).length > 0 ? { values: nextValues } : {}),
+            ...(Object.keys(ends).length > 0 ? { endAttachments: ends } : {}),
+          } as Wall);
+          break;
+        }
+        case "opening": {
+          // The same station along the copied wall and the same sill (instance or type value, both kept).
+          const { provenance: _p, locked: _l, groupId: _g, ...rest } = src;
+          const hostId = asElementId(map.get(src.hostId) as string);
+          records.push({ ...rest, id: newId, version: 0, authoredRev: {}, ...partition(src), ...wallGroup, hostId, mark: mark(src.mark) } as Opening);
+          openings.push({ sourceId: src.id, copyId: newId, hostId, openingType: src.openingType, stationMm: src.offset, sillMm: openingSillMm(src, model.elements) });
+          break;
+        }
       }
     }
-    if (!join) return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds, rejoined: [], detached };
+    if (!join) return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds, rejoined: [], detached, openings };
     const linkTo = t.linkTo ?? {};
     for (const [from, to] of Object.entries(linkTo)) {
       if (inSet.has(from)) refuse("invalid_value", `${from} is being copied, so its links go with the copy; linkTo names elements the copied set meets outside itself`, [asElementId(from)]);
@@ -340,9 +535,9 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       }
     }
     const { open, rejoined } = join(level, records, levelStart, openEnds, linkTo);
-    return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds: open, rejoined, detached };
+    return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds: open, rejoined, detached, openings };
   });
-  return { sourceLevelId: source.id, sourceLevelName: source.name, copies, records, joined: join ? join.joined() : [] };
+  return { sourceLevelId: source.id, sourceLevelName: source.name, copies, leftBehind, records, joined: join ? join.joined() : [] };
 }
 
 /** A connector, end or port on an element already on a target level that a copied port can meet. */
@@ -546,6 +741,7 @@ export function executeCopyToLevelsCommand(model: ModelState, command: CopyToLev
       `Copied ${per} element${per === 1 ? "" : "s"} from ${plan.sourceLevelName} to ${plan.copies.map((c) => c.levelName).join(", ")}`,
       ...(rejoined > 0 ? [`Rejoined ${rejoined} link${rejoined === 1 ? "" : "s"} to elements already on the target levels`] : []),
       ...(open > 0 ? [`${open} open end${open === 1 ? "" : "s"} where the originals connect to elements that weren't copied`] : []),
+      ...(plan.leftBehind.length > 0 ? [`Left ${plan.leftBehind.length} thing${plan.leftBehind.length === 1 ? "" : "s"} behind: ${plan.leftBehind.slice(0, 5).map((l) => l.id).join(", ")}${plan.leftBehind.length > 5 ? ", …" : ""}`] : []),
     ];
     const touched = [...plan.records, ...plan.joined].map((r) => r.id as ElementId);
     return finish(reader, working, touched, [], (): IntentPredicate[] => [], { summary });

@@ -103,6 +103,16 @@ it("a hole taller than the wall has no head, and one past the wall's end stops n
   expect(stoppedBy(pass(list, [5390, 6300]))).toEqual(["wall"]);
 });
 
+it("a recess beside a doorway counts as wall, and the doorway stays open", () => {
+  const cuts = [{ id: "r", kind: "recess", face: "right", fromMm: 2800, toMm: 4500, bottomMm: 0, topMm: 2500, depthMm: 100 }];
+  const list = [wall("wall", { cuts }), hole()];
+  expect(pass(list, [2001, 2999], [1, 2099]).state).toBe("clear");
+  // Into the open recess: not proven clear, and stopped at the wall's face as without it.
+  const answer = pass(list, [3500, 4000]);
+  expect(answer).toMatchObject({ state: "not-proven", contacts: [], unresolved: ["wall"] });
+  expect(answer.clearBeforeMm).toBeCloseTo(850, 2);
+});
+
 it("the wall's hole follows the cut, not the opening's own size (#1547)", () => {
   const cut = { "opening.cut_start_mm": 150, "opening.cut_end_mm": 50, "opening.cut_above_mm": 80 };
   const list = [wall(), hole("hole", {}, cut)];

@@ -13,6 +13,7 @@ import {
 import { layoutBasisOf, layoutPointFromSite } from "@permitzip/bim-kernel/formats";
 import { copyOfShowcase, showcaseInUnits } from "../src/seed";
 import { SITE_SAFETY_CRANE_ZONE, SITE_SAFETY_MUSTER_ZONE, SITE_SAFETY_ROOMS_ZONE, SITE_SAFETY_SHOWCASE_SHEET, SITE_SAFETY_SHOWCASE_VIEW } from "../src/seed/showcase-site-safety-zones";
+import { SITE_SAFETY_EXCAVATION_ZONE } from "../src/seed/showcase-site-safety-series";
 
 let model: ModelState;
 beforeAll(() => {
@@ -51,25 +52,27 @@ describe("Showcase C-120: site safety zones", () => {
     for (const w of ["CENTRE E", "Tower crane TC-1 swing", "Muster point", "Level 2 boundary", "EPSG:2283"]) expect(svg).toContain(w);
   });
 
-  it("lists two restricted zones, the stockpile hazard, the muster point and two level boundaries, as the zone file writes them", () => {
+  it("lists three restricted zones, the stockpile hazard, the muster point and two level boundaries, as the zone file writes them", () => {
     const rows = rowsOf(model);
     expect(rows.map((r) => [r.name, r.kind, r.level, r.outlines, r.window])).toEqual([
       ["Energised electrical rooms", "Restricted", "Level 1", "3", "ALWAYS"],
+      // C-129's excavation follows E&SC Stage 1: its window is the stage's planned dates.
+      ["Excavation E-1 edge", "Restricted", "Level 1", "1", "2026-04-01 to 2026-06-15"],
       ["Tower crane TC-1 swing", "Restricted", "Level 1", "1", "2027-03-01 to 2027-09-30"],
       ["Topsoil Stockpile (TS-SP)", "Hazard", "Level 1", "1", "ALWAYS"],
       ["Muster point M-1", "Muster point", "Level 1", "1", "ALWAYS"],
       ["Level 1 boundary", "Level boundary", "Level 1", "1", "ALWAYS"],
       ["Level 2 boundary", "Level boundary", "Level 2", "1", "ALWAYS"],
     ]);
-    expect(rows.map((r) => r.ids)).toEqual([[SITE_SAFETY_ROOMS_ZONE], [SITE_SAFETY_CRANE_ZONE], ["esc-stockpile-1"], [SITE_SAFETY_MUSTER_ZONE], ["slab-l1-main"], ["slab-l2-main"]]);
+    expect(rows.map((r) => r.ids)).toEqual([[SITE_SAFETY_ROOMS_ZONE], [SITE_SAFETY_EXCAVATION_ZONE], [SITE_SAFETY_CRANE_ZONE], ["esc-stockpile-1"], [SITE_SAFETY_MUSTER_ZONE], ["slab-l1-main"], ["slab-l2-main"]]);
     // Project zero is 102 ft NAVD88; Level 1 runs up to Level 2, past the ceiling datum. The crane's own top is 60 ft up.
     const US_FT = 1_200_000 / 3937;
     const usft = (mm: number) => ((102 * 304.8 + mm) / US_FT).toFixed(4);
     const elev = (id: string) => { const l = model.elements[id]; if (l?.kind !== "level") throw new Error(id); return l.elevationMm; };
-    expect(rows[3]).toMatchObject({ bottom: usft(0), top: usft(elev("L2")) });
     expect(rows[4]).toMatchObject({ bottom: usft(0), top: usft(elev("L2")) });
-    expect(rows[1]).toMatchObject({ bottom: usft(0), top: usft(Math.round(60 * 304.8)) });
-    expect(rows[5]).toMatchObject({ bottom: usft(elev("L2")), top: usft(elev("ROOF")) });
+    expect(rows[5]).toMatchObject({ bottom: usft(0), top: usft(elev("L2")) });
+    expect(rows[2]).toMatchObject({ bottom: usft(0), top: usft(Math.round(60 * 304.8)) });
+    expect(rows[6]).toMatchObject({ bottom: usft(elev("L2")), top: usft(elev("ROOF")) });
     // Each printed centre reads back to its zone's centre within 1 mm.
     const found = layoutBasisOf(model);
     if ("problem" in found) throw new Error(found.problem);

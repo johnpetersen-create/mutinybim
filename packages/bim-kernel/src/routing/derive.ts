@@ -680,15 +680,15 @@ export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly
 }
 
 /** A node-level walk alone cannot see a link pointing to the wrong port. */
-function returnsTo(elements: Readonly<Elements>, id: string, port: string, link: PortRef | undefined): boolean {
-  if (!link) return true;
+function returnsTo(elements: Readonly<Elements>, id: string, port: string, link: PortRef | undefined, requireLink: boolean): boolean {
+  if (!link) return !requireLink;
   const other = elements[link.elementId];
   if (!other) return false;
   const back = other.kind === "load_point" && link.port === "load" ? other.joinedTo : linkAt(other, link.port);
   return back?.elementId === id && back.port === port;
 }
 
-function readableRunNode(elements: Readonly<Elements>, node: Node): boolean {
+function readableRunNode(elements: Readonly<Elements>, node: Node, requireLinks = false): boolean {
   const hash = node.indexOf("#");
   if (hash >= 0) {
     const part = elements[node.slice(0, hash)];
@@ -696,18 +696,25 @@ function readableRunNode(elements: Readonly<Elements>, node: Node): boolean {
     const type = elements[part.typeId];
     const port = node.slice(hash + 1);
     return type?.kind === "part_type" && type.definition.connectors.some(c => c.id === port)
-      && returnsTo(elements, part.id, port, part.links?.[port]);
+      && returnsTo(elements, part.id, port, part.links?.[port], requireLinks);
   }
   const el = elements[node];
   if (el?.kind === "load_point") {
     const at = runEndOf(el);
-    return at ? !!elements[at.elementId] : returnsTo(elements, el.id, "load", el.joinedTo);
+    return at ? !!elements[at.elementId] : returnsTo(elements, el.id, "load", el.joinedTo, requireLinks);
   }
   if (el?.kind !== "run_segment" && el?.kind !== "run_fitting") return false;
   if (elements[el.systemId]?.kind !== "mep_system") return false;
   return el.kind === "run_segment"
-    ? returnsTo(elements, el.id, "start", el.links.start) && returnsTo(elements, el.id, "end", el.links.end)
-    : el.ports.every(p => returnsTo(elements, el.id, p.id, p.link));
+    ? returnsTo(elements, el.id, "start", el.links.start, requireLinks) && returnsTo(elements, el.id, "end", el.links.end, requireLinks)
+    : (!requireLinks || el.ports.length > 0) && el.ports.every(p => returnsTo(elements, el.id, p.id, p.link, requireLinks));
+}
+
+/** Is this run node fully connected? Segments and fittings need a return
+ * link on every port. Equipment is checked at the requested connector only.
+ * This is a local topology check, independent of the service or design flow. */
+export function runNodeConnected(elements: Readonly<Elements>, node: Node): boolean {
+  return readableRunNode(elements, node, true);
 }
 
 /** Walk once from a known root, including point loads and network coupling overrides. */

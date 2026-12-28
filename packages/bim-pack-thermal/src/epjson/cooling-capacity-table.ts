@@ -5,6 +5,7 @@ import {
   paramValue,
   performanceCurveIssues,
   type LookupPerformanceCurveND,
+  type ParamValue,
   type PartTypeDefinition,
   type PerformanceCurve,
 } from "@permitzip/bim-kernel";
@@ -318,12 +319,12 @@ export function buildCoolingCapacityTables(
 /** The tables on a part type: null when it has none, `issues` when what is there can't be used. */
 export function readCoolingCapacityTables(input: {
   readonly def: Pick<PartTypeDefinition, "curves" | "typeParams" | "typeValues" | "instanceParams">;
-  readonly values?: Readonly<Record<string, unknown>>;
+  readonly values?: Readonly<Record<string, ParamValue>>;
 }): { readonly tables: CoolingCapacityTables | null; readonly issues: readonly string[] } {
   const curves = input.def.curves ?? {};
   const has = (s: number, mode: CoolingMode): boolean => STORED.some((q) => curves[coolingCapacityCurveKey(s, q, mode)] !== undefined);
   const stagesWithData = Array.from({ length: MAX_COOLING_STAGES }, (_, i) => i + 1).filter((s) => has(s, "cooling") || DEHUMIDIFICATION_MODES.some((m) => has(s, m)));
-  const read = (name: string): unknown => paramValue(input.def as PartTypeDefinition, (input.values ?? {}) as never, name);
+  const read = (name: string): unknown => paramValue(input.def as PartTypeDefinition, input.values ?? {}, name);
   if (stagesWithData.length === 0) {
     const declared = read(COOLING_TABLE_SOURCE_PARAM) !== undefined || read(coolingStageAirflowParam(1)) !== undefined;
     return { tables: null, issues: declared ? ["Cooling capacity curves are missing from the part type. Restore the published table."] : [] };

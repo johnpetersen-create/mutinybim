@@ -26,6 +26,7 @@ import {
   detailComponent,
   detailComponents,
   detailContentBounds,
+  angularDimensionProblem,
   dimensionChainLimitProblem,
   documentIndex,
   layoutNote,
@@ -581,9 +582,10 @@ export interface DraftDimensionSpec extends DimensionTextSpec {
    * points draw one dimension unless a chain is named.
    */
   readonly chain?: "continuous" | "baseline";
-  /** Paper-space offset from measured points to the dimension line (default `units.in(0.35)`). */
+  /** Paper-space offset from measured points to the dimension line (default `units.in(0.35)`). For `angular`, the arc's radius on paper. */
   readonly offset?: Measure;
-  readonly kind?: "linear" | "aligned";
+  /** `angular`: `points` is the vertex, then a point on each arm; prints the angle between the arms (at most 180°). */
+  readonly kind?: "linear" | "aligned" | "angular";
   readonly prefix?: string;
   readonly suffix?: string;
   readonly textOverride?: string;
@@ -1639,10 +1641,16 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.dimension requires `from` and `to`, or `points` (>= 2 points).");
     }
+    if (spec.kind !== undefined && spec.kind !== "linear" && spec.kind !== "aligned" && spec.kind !== "angular") throw new ScriptRunError('drafting.dimension: kind is "linear", "aligned" or "angular".');
+    const angular = spec.kind === "angular";
+    if (angular) {
+      const problem = angularDimensionProblem(spec, pts);
+      if (problem) throw new ScriptRunError(`drafting.dimension: ${problem}`);
+    }
     const limit = dimensionChainLimitProblem(pts.length);
     if (limit) throw new ScriptRunError(`drafting.dimension: ${limit}`);
     if (spec.chain !== undefined && spec.chain !== "continuous" && spec.chain !== "baseline") throw new ScriptRunError('drafting.dimension: chain is "continuous" or "baseline".');
-    const chain = spec.chain ?? (pts.length > 2 ? "continuous" : undefined);
+    const chain = angular ? undefined : spec.chain ?? (pts.length > 2 ? "continuous" : undefined);
     const itemId = spec.id ?? ctx.id("dim");
     const dim: DimOf = {
       kind: spec.kind ?? "aligned",

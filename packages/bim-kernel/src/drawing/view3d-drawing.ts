@@ -2,7 +2,7 @@ import { clipPolygon3, mix, planeCrossing, segmentInterval3, side } from "../pol
 import type { SurfacePiece } from "../materials/surface";
 import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
-import { MIN_EDGE_MM, centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
+import { MIN_EDGE_MM, OUTLINE_PIECE, centroid, hullProj, outlineFacing, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
 import { evenOddStrips, meshCutLoops, meshCutSegments, triangleSurface, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
 import type { ElementSolid } from "./solids";
@@ -188,6 +188,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     nearest = Math.max(nearest, pa.near, pb.near);
     farthest = Math.min(farthest, pa.near, pb.near);
   };
+  for (const e of solid.outline ?? []) keep(e.a, e.b, OUTLINE_PIECE, outlineFacing(e.normals, proj));
   const stretches = pieceEdgeStretches(solid);
   solid.pieces.forEach((piece, pi) => {
     const n = piece.r0.length;
@@ -213,7 +214,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     const draw = (slot: number, a: RunPoint, b: RunPoint, facing2: "front" | "back") => {
       for (const [t0, t1] of stretches(pi, slot)) keep(mix(a, b, t0), mix(a, b, t1), pi, facing2);
     };
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n && !solid.outline; i++) {
       const j = (i + 1) % n;
       if (piece.edge0) draw(i, piece.r0[i] as RunPoint, piece.r0[j] as RunPoint, side2(i, n));
       if (piece.edge1) draw(n + i, piece.r1[i] as RunPoint, piece.r1[j] as RunPoint, side2(i, n + 1));

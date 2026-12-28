@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { readAnnualCharts } from "../annual-charts";
 import type { ElementId } from "@permitzip/bim-kernel";
 import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
 import { preflightEpJson } from "../epjson/schema-check";
@@ -148,6 +149,7 @@ export class HttpThermalSolver implements ThermalSolver {
         ...(epw !== undefined ? { epw } : {}),
         options: {
           designDayOnly: !weatherFileRun,
+          ...(weatherFileRun && compiled.chartPlan ? { annualProfiles: compiled.chartPlan.profiles, timeoutMs: this.timeoutMs } : {}),
           inputFingerprint,
           indoorCoolingTempC: request.indoorCoolingTempC,
           indoorHeatingTempC: request.indoorHeatingTempC,
@@ -247,6 +249,8 @@ export class HttpThermalSolver implements ThermalSolver {
       // can fill the host's warning limit, so insert an omission reason before them.
       const loadWarnings = parsed.warnings.slice(0, 1);
       const otherWarnings = [...parsed.warnings.slice(1), ...validation.warnings];
+      const annualCharts = weatherFileRun && compiled.chartPlan
+        ? readAnnualCharts(compiled.chartPlan, payload?.annualProfiles, loadWarnings) : [];
       const missingSeries = !variablesEso?.trim();
       for (const warning of remoteWarnings) {
         if (missingSeries && warning.includes("eplusout.eso")) loadWarnings.push(warning);
@@ -262,6 +266,8 @@ export class HttpThermalSolver implements ThermalSolver {
         ...(nativeReceipt ? { nativeDesignDayReceipt: nativeReceipt } : {}),
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
         ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
+        ...(annualCharts.length ? { annualCharts } : {}),
+        ...(parsed.annualComfort.length ? { annualComfort: parsed.annualComfort } : {}),
         ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
         ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
         ...(parsed.stagedUnits ? { stagedUnits: parsed.stagedUnits } : {}),

@@ -139,3 +139,27 @@ describe("equipment.place discipline", () => {
     expect(searchReference("part discipline", 3).map((hit) => hit.name)).toContain("equipment.place");
   });
 });
+
+it("places a beam-mounted device with a measured station and one-way plan following", async () => {
+  const m = runCmds({ modelId: "on-beam", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+    { type: "create_level", levelId: "L1", name: "Site", elevationMm: 0 },
+    { type: "create_element", kind: "beam", elementId: "rail", levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 1000, y: 0 } }, size: { widthMm: 100, depthMm: 200 } },
+    { type: "save_part_types", types: [{ typeId: "sample.probe", definition: box("Probe", "P", "electrical_device", [50, 50, 30]) }] },
+  ]);
+  const script = defineScript({
+    kind: "layout", reads: { levels: true, kinds: ["part", "part_type", "beam"] },
+    run(ctx) {
+      equipment.place(ctx, { level: "L1", type: "sample.probe", id: "sensor",
+        at: { x: units.mm(100), y: units.mm(75) }, onBeam: { beam: "rail", station: units.m(0.1), followXY: true } });
+    },
+  });
+  const res = await runScript(script, { slice: { ...sliceModel(m, script.manifest.reads), features: serverProtocol().features }, values: {}, scriptHash: "on-beam" });
+  if (res.kind !== "edits") throw new Error(JSON.stringify(res));
+  const placed = runCmds(m, res.batches);
+  expect(placed.elements.sensor).toMatchObject({ host: { kind: "element", elementId: "rail", stationMm: 100, followXY: true } });
+  expect(placed.elements.rail).toEqual(m.elements.rail);
+  const moved = runCmds(placed, [{ type: "move_elements", ids: ["rail"], delta: { x: 0, y: 50 } }]);
+  expect(moved.elements.sensor).toMatchObject({ position: { x: 100, y: 125 } });
+  expect(searchReference("followXY", 3).some(h => h.name === "equipment.place")).toBe(true);
+});

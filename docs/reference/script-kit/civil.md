@@ -7,8 +7,9 @@ Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constr
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`civil.importLandXml`](#civilimportlandxml): Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).
-- [`civil.safetyZones`](#civilsafetyzones): Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601).
-- [`civil.markSafetyZone`](#civilmarksafetyzone): Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and an optional time window `from` / `to` (ISO 8601 date or date-time, from before to).
+- [`civil.safetyZones`](#civilsafetyzones): Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`).
+- [`civil.safetyZoneSeries`](#civilsafetyzoneseries): The site safety zones in force period by period, as the 4D schedule plans them, for a tracking system that loads one zone file per period.
+- [`civil.markSafetyZone`](#civilmarksafetyzone): Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and either an optional time window `from` / `to` (ISO 8601 date or date-time, from before to) or a construction `stage` to follow (`site_safety.stage`: the zone is in force from the stage's planned start to its planned finish, and moves when they move; the stage needs both dates).
 - [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets.
 - [`civil.spotElevation`](#civilspotelevation): Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default).
 - [`civil.bucketCut`](#civilbucketcut): Cuts one bucket bite out of a proposed grading surface (`civil.bucket_cut`): a rectangle square to the model axes, tapering from its rim to `depth` at its centre, so it holds width × length × depth / 3.
@@ -27,6 +28,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
 - [`civil.stormNetwork`](#civilstormnetwork): Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
+- [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -56,6 +58,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.roadReport`](#civilroadreport): A road's strips from far left to far right, each with its length along its own middle, plan area and volume (null with no depth), and the height of every edge at the stations you ask for. problems lists strips that aren't drawn, gaps, overlaps, a profile that stops short, and materials or depths nobody gave.
 - [`civil.roadGround`](#civilroadground): A road against a grading surface: at each station the road's finished height, the ground, the cut and fill areas and how far each side slope runs, and the cut and fill volumes in all.
 - [`civil.gradeRoad`](#civilgraderoad): Make a proposed grading surface from a road: the underside of its layers, or its finished top, with side slopes out to the ground you name.
+- [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
 - [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.massingFit`](#civilmassingfit): Checks one massing option, the slabs in a group, against a parcel's zoning envelope, the same envelope civil.yieldStudy reads: every floor inside the setback zone, the top (lowest floor to highest slab) under the height cap, the footprint under the coverage cap and the gross area under the FAR cap.
@@ -99,7 +102,7 @@ export default defineScript({
 
 ## civil.safetyZones
 
-Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab; a level or zone filtered run is refused. See site-safety-zones.
+Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
 
 ```ts
 safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[] }): SafetyZoneSet
@@ -113,7 +116,7 @@ Topics: site safety, safety zones, restricted area, exclusion zone, hazard zone,
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab"] },
+  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] },
   parameters: {},
   run(ctx) {
     const zones = civil.safetyZones(ctx, { include: ["restricted", "muster"] });
@@ -125,15 +128,45 @@ export default defineScript({
 
 </details>
 
-## civil.markSafetyZone
+## civil.safetyZoneSeries
 
-Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and an optional time window `from` / `to` (ISO 8601 date or date-time, from before to). A different kind or window already stored is refused unless `replace: true`; a window left out keeps the one stored. Returns the ids it marked.
+The site safety zones in force period by period, as the 4D schedule plans them, for a tracking system that loads one zone file per period. A new period starts each day a zone's window opens or the day after it closes, and each day a construction stage (not a milestone) is planned to start or the day after it is planned to finish; back-to-back periods with the same zones and stages are joined. Each period gives `from` and `until` (YYYY-MM-DD; null for the opening period before anything starts or stops, and for the last one, which runs on), the construction `stages` planned on site on every day of it, and `items`, the zones in force (as civil.safetyZones returns them). A window of date-times covers each day it touches. A zone that follows a stage (civil.markSafetyZone with `stage`) takes the stage's planned dates, read again each run. `from` / `to` limit the series to a stretch of days; `include` and `levels` filter as in civil.safetyZones. `zones` is the whole read. Pass a period to documents.exportModel(ctx, { format: "site-zones-geojson", zones: period }) for that period's file (at most 6 files a run). Planned dates only, never what was built. Reads every level, site, zone, space, room, slab and construction stage. See site-safety-zone-series.
 
 ```ts
-markSafetyZone(ctx: ScriptContext, spec: { ids: readonly string[]; kind: "restricted" | "hazard" | "muster" | "level_boundary"; from?: string; to?: string; replace?: boolean }): readonly string[]
+safetyZoneSeries(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[]; from?: string; to?: string }): SafetyZoneSeries
 ```
 
-Topics: site safety, mark safety zone, restricted area, hazard zone, muster point, level boundary, time window, site_safety.zone, site logistics
+Topics: site safety, safety zones, 4d, construction stage, schedule, series, period, time window, crane swing, worker tracking, geofence, geojson, site-zones-geojson, site logistics, C-129
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "zone", "space", "room", "slab", "construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    const series = civil.safetyZoneSeries(ctx);
+    const periods = series.periods.length || !series.zones.items.length ? series.periods : [{ from: null, until: null, stages: [], items: series.zones.items }];
+    ctx.report("Zones by period", periods.map((p) => ({ from: p.from ?? "start", until: p.until ?? "on", stages: p.stages.map((s) => s.name), zones: p.items.map((z) => z.name) })));
+    const now = periods.find((p) => (p.from ?? "") <= "2026-05-01" && (p.until === null || "2026-05-01" <= p.until));
+    if (now && now.items.length && !series.zones.basisProblem) documents.exportModel(ctx, { format: "site-zones-geojson", zones: now, fileName: `site-zones-${now.from ?? "start"}.geojson` });
+  },
+});
+```
+
+</details>
+
+## civil.markSafetyZone
+
+Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and either an optional time window `from` / `to` (ISO 8601 date or date-time, from before to) or a construction `stage` to follow (`site_safety.stage`: the zone is in force from the stage's planned start to its planned finish, and moves when they move; the stage needs both dates). A different kind, window or stage already stored is refused unless `replace: true`, which also clears a window when the zone switches to a stage and the reverse; a window left out keeps the one stored. Returns the ids it marked.
+
+```ts
+markSafetyZone(ctx: ScriptContext, spec: { ids: readonly string[]; kind: "restricted" | "hazard" | "muster" | "level_boundary"; from?: string; to?: string; stage?: string; replace?: boolean }): readonly string[]
+```
+
+Topics: site safety, mark safety zone, restricted area, hazard zone, muster point, level boundary, time window, site_safety.zone, site_safety.stage, construction stage, site logistics
 
 <details><summary>Example script</summary>
 
@@ -683,6 +716,37 @@ export default defineScript({
   run(ctx) {
     const diag = civil.siteDiagnostics(ctx, { minCoverFt: 3 });
     ctx.report("Site diagnostics", diag);
+  },
+});
+```
+
+</details>
+
+## civil.utilityGroundProfile
+
+Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground. Recorded inverts at both ends win over the pipe's geometry. A pipe with one recorded invert, an unknown outside diameter, no level or a flex path is listed as not read, with the reason; it never guesses. At most 512 stations a call. Samples are not continuous ground and not a minimum-cover decision. Feed the stations to `documents.profileView`, starting a new ground series on `breakBefore` or after a missing station. A terrain gap can lie between two known stations. See the utility-ground-profile example.
+
+```ts
+utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): CivilUtilityGroundProfile
+```
+
+Topics: civil, utility, pipe, ground, terrain, profile, station, invert, crown, cover
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Profile datum", elevation: units.m(0) });
+    civil.importLandXml(ctx, { level, landXml: '<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces><Surface name="Existing Grade"><Definition surfType="TIN"><Pnts><P id="1">0 0 5</P><P id="2">2 0 5</P><P id="3">2 12 5.5</P><P id="4">0 12 5.5</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>' });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const p = civil.utilityGroundProfile(ctx, { surface: "gs-existing-grade", segments: [run.segment(1)], spacing: units.m(2) });
+    const pipe = p.segments[0];
+    if (pipe?.state === "read") ctx.report("Ground over SAN-1", { stations: pipe.samples.length, withGround: pipe.coverage.known, first: pipe.samples[0] });
   },
 });
 ```
@@ -1321,15 +1385,15 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. vehicle.trackWidthFt and vehicle.trailer.trackWidthFt set each wheel spacing independently. Omit either to assume 0.88 of that body width. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
 ```
 
-Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions, curb, obstacles
+Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions, curb, obstacles, track width, wheel spacing
 
-Search phrases: swept path terrain, vehicle hits a curb, swept path curb conflict, swept path obstacles, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
+Search phrases: swept path terrain, vehicle hits a curb, swept path curb conflict, swept path obstacles, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade, vehicle track width, truck wheel spacing
 
 <details><summary>Example script</summary>
 
@@ -1378,7 +1442,7 @@ export default defineScript({
     // This does not change the saved line or assign an engineering design limit.
     if (ctx.model.find("fl-c107-b")) {
       const vehicle = {
-        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, wheelbaseFt: 18,
+        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, trackWidthFt: 6.5, wheelbaseFt: 18,
         frontOverhangFt: 5, rearOverhangFt: 5, maxSteerAngleDeg: 33,
       };
       const result = civil.sweptPath(ctx, { vehicle, featureLineId: "fl-c107-b", terrain: ramp });
@@ -1386,10 +1450,29 @@ export default defineScript({
       const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
       // Identify the supplied vehicle here. The public CalcRun exposes values and issues.
       ctx.report("C-107 route B · custom yard truck", {
-        vehicleId: vehicle.id, vehicleSource: "custom", surfaceId: ramp.surfaceId,
+        vehicleId: vehicle.id, vehicleSource: "custom", trackWidthFt: vehicle.trackWidthFt, surfaceId: ramp.surfaceId,
         maxGradePct: ramp.maxGradePct, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
+      });
+    }
+
+    // Keep identical body and route; only wheel centres differ at the shoulder.
+    if (ctx.model.find("fl-c108-cross")) {
+      const vehicle = {
+        id: "cross-truck", name: "Synthetic SU-30 geometry", widthFt: 8, wheelbaseFt: 20,
+        frontOverhangFt: 4, rearOverhangFt: 6, maxSteerAngleDeg: 31.5,
+      };
+      const terrain = { surfaceId: "gs-c108-cross", maxCrossSlopePct: 3 };
+      const compare = (spec: typeof vehicle & { trackWidthFt?: number }) => {
+        const result = civil.sweptPath(ctx, { vehicle: spec, featureLineId: "fl-c108-cross", terrain });
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+        return { status: value("status"), firstConflictMm: value("terrain_first_conflict_mm") };
+      };
+      ctx.report("C-108 shoulder · measured wheel spacing", {
+        assumed: compare(vehicle),
+        measured: compare({ ...vehicle, trackWidthFt: 1800 / 304.8 }),
       });
     }
 
@@ -1844,6 +1927,66 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(97), y: mm(60) });
     // Live: moving the street or changing the ground redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.road_ground", { x: mm(182), y: mm(20) }, { subjectId: alignment, title: "BANK LANE CUT AND FILL", options: { ground, cutRun: slopes.cut, fillRun: slopes.fill, maxDistance: 20_000 } });
+  },
+});
+```
+
+</details>
+
+## civil.reviewCadastralParcel
+
+Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale. Grid distances are measured from the project base point, as in site zone GeoJSON exports. Reports corners, ground area, perimeter, grid and model coordinates, and with compareZoneId the farthest corner gap to a parcel already drawn against a tolerance (default 10 mm). Refuses another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member, more than one feature, holes, an open, repeated or self-crossing ring, and files over 1 MiB or 1000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone, saved only when the person applies the run; without it nothing is written. A reference, not a survey. Async: await it.
+
+```ts
+reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CivilCadastralParcel>
+```
+
+Topics: civil, cadastral, parcel, parcel boundary, property line, survey file, geojson, wkt, crs, epsg, state plane, grid scale, shared coordinates, site frame, civil.parcel, C-133
+
+Search phrases: import a parcel from geojson, bring a parcel boundary from a wkt file, read a survey parcel file, compare the survey parcel with the drawn parcel, cadastral parcel
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Bring a parcel boundary from a survey file into the model.
+ *
+ * The script sets a made-up project base point and a projected CRS (NAD83
+ * State Plane, US survey feet), then reads a 100 ft by 60 ft parcel given as
+ * WKT in that CRS. The file must be in the site's CRS: nothing is
+ * reprojected or fetched. An optional SHA-512 recorded when the file came in
+ * is checked first. The review reports the corners, area and perimeter, and
+ * proposes keeping the parcel as one civil.parcel zone: a normal edit, saved
+ * only when the person applies the run.
+ * npm run example -- cadastral-parcel
+ */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+/** US survey feet in millimetres. */
+const FTUS = 1_200_000 / 3937;
+const PARCEL = "POLYGON ((1500010 2000020, 1500110 2000020, 1500110 2000080, 1500010 2000080, 1500010 2000020))";
+/** Recorded when the file was received. A changed file is refused. */
+const PARCEL_DIGEST = "sha512:ff7c01540dbc4c68afd0d5dde967fe29f00e9b91d5ab32246cc073fe26306eebf8f252958ba8672b62d0c9f48c03f1f1f2054aea66c86419fc80e6a5e42cf2ab";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // The parcel's grid positions are near this made-up base point.
+    ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 1_500_000 * FTUS, northSouth: 2_000_000 * FTUS, elevation: 0 } });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = await civil.reviewCadastralParcel(ctx, {
+      text: PARCEL, fileName: "SYN-0001.wkt", crsCode: "EPSG:2283", digest: PARCEL_DIGEST,
+      keepOnLevel: level, zoneId: "parcel-syn-0001", zoneName: "Parcel SYN-0001 (survey file)",
+    });
+    ctx.report("Cadastral parcel", {
+      vertices: review.vertices, areaM2: review.areaM2, perimeterM: review.perimeterM,
+      planCornersMm: review.model, proposedZone: review.proposedZone?.zoneId ?? null, note: review.note,
+    });
+    ctx.label(`Parcel SYN-0001: ${review.areaM2} m², proposed as a parcel zone`);
   },
 });
 ```

@@ -1,12 +1,15 @@
 import { refuse, registerEditHook } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import { round } from "../geometry";
+import { BUILDING_FABRIC_DISCIPLINES } from "../registry/types";
 import { TrackedReader } from "../model";
 import { isUnitCodeOnly, PARAM_TEXT_DEFAULT_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, type ParamDef } from "../parts";
 import { carryConnectedRuns, RunPropagator } from "../routing/propagate";
 import type { RunPoint } from "../routing/types";
 import {
   lineHostTopMm,
+  isStraightBeamHost,
+  PARTS_BEAM_FOLLOW_XY_FEATURE,
   PARTS_LINE_HOST_FEATURE,
   PARTS_LINKED_WALL_FACE_FEATURE,
   PARTS_PART_HOST_FEATURE,
@@ -55,6 +58,12 @@ function checkUnits(base: Readonly<Record<string, BimElement>>, working: Readonl
   }
 }
 
+/** A plan attachment must not pull building fabric along with a device. */
+function canFollowBeam(part: PartInstance): boolean {
+  const discipline = part.partition?.discipline;
+  return !!discipline && !BUILDING_FABRIC_DISCIPLINES.some(id => id === discipline);
+}
+
 /**
  * A part standing on a line-placed element (a unit on a beam): the element
  * must exist and have a line, and the host is written only when the peers
@@ -64,10 +73,21 @@ function checkLineHosts(base: ModelState, working: Readonly<Record<string, BimEl
   if (decidingUndo()) return;
   for (const id of touchedIds) {
     const next = working[id];
-    if (next?.kind !== "part" || next.host?.kind !== "element") continue;
+    if (next?.kind !== "part") continue;
     const prior = base.elements[id];
     const was = prior?.kind === "part" ? prior.host : undefined;
-    if (was?.kind === "element" && was.elementId === next.host.elementId && was.stationMm === next.host.stationMm) continue;
+    const readsMount = (was?.kind === "element" && was.followXY !== undefined) || (next.host?.kind === "element" && next.host.followXY !== undefined);
+    if (readsMount && !peerReads(PARTS_BEAM_FOLLOW_XY_FEATURE)) {
+      refuse("invalid_value", "Following a beam in plan requires an updated server and clients.", [id]);
+    }
+    if (next.host?.kind !== "element") continue;
+    if (next.host.followXY && !canFollowBeam(next)) {
+      refuse("invalid_value", "A building fabric part cannot follow a beam. Turn off followXY.", [id]);
+    }
+    if (was?.kind === "element" && was.elementId === next.host.elementId && was.stationMm === next.host.stationMm && was.followXY === next.host.followXY) continue;
+    if (next.host.followXY && !isStraightBeamHost(working[next.host.elementId])) {
+      refuse("invalid_value", "A part can follow only a straight beam in plan. Choose a straight beam or turn off followXY.", [id]);
+    }
     const name = next.mark || "The part";
     if (lineHostTopMm({ ...base, elements: working }, next.host.elementId, next.host.stationMm) === null) refuse("element_not_found", `${name} can't stand on ${next.host.elementId}: it isn't a beam, wall, grid or component with a line in this model`, [id]);
     if (!peerReads(PARTS_LINE_HOST_FEATURE)) refuse("invalid_value", `${name} can't be saved standing on a beam yet: the model server this model is open on is an older version that stores only slab and roof hosts. Try again once the server is updated`, [id]);
@@ -365,6 +385,11 @@ function followPartHosts(base: ModelState, working: Record<string, BimElement>, 
     const carrier = mountCarrier(working[guest.host.elementId], guest.host.kind);
     if (!carrier) continue;
     if (guest.host.kind === "point_component" && !peerReads(PARTS_POINT_COMPONENT_HOST_FEATURE)) refuse("invalid_value", "Moving a mounted point component requires an updated server and clients.", [guest.id]);
+    // A guest translated together with the beam can already be in its final
+    // position. Check its eligibility before skipping that second move.
+    if (carrier.host?.kind === "element" && carrier.host.followXY && !canFollowBeam(guest)) {
+      refuse("anchored_would_move", `Detach ${guest.mark || guest.id} before moving its beam-mounted host. A building fabric part cannot follow the move.`, [guest.id, carrier.id]);
+    }
     const frame = partOnPartFrame(model, carrier, guest.host, guest.levelId);
     if (guest.position.x === frame.position.x && guest.position.y === frame.position.y && guest.rotationDeg === frame.rotationDeg && guest.offsetMm === frame.offsetMm) continue;
     if (guest.links && Object.keys(guest.links).length > 0) {

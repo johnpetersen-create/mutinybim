@@ -309,6 +309,11 @@ export interface ScriptToolHost {
   /** Reason this host cannot attach artifacts to the requested destination, before proposing an edit. */
   readonly exportDestinationIssue?: (args: { readonly project_id: string; readonly model_id?: string }) => string | undefined;
   /**
+   * The project ID `exportFiles` gives writers for this destination, so the check before approval works out the
+   * same generated IFC GlobalIds the file will have (#2786). Absent: the default exporter's, the model's own ID.
+   */
+  readonly exportProjectId?: (args: { readonly project_id: string; readonly model_id?: string }, model: ModelState) => string;
+  /**
    * Host-controlled opt-in: return true only when the host verified the caller
    * (and agent acting on their behalf) is authorized to read org/team-scoped
    * `privateNote` fields in script slices from the exact attached model.

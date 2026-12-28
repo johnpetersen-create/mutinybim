@@ -201,6 +201,10 @@ to 25 mm independently of lint session overrides. The existing
 A known inlet rim is an outlet elevation, not a hydraulic-capacity proof.
 Unknown rim, holes and ambiguous overlapping proposals do not silently
 become drains. A simple declared holed-free `civil.basin_base` footprint can
-record intended ponding; it does not approve that basin's design. Water
+record intended ponding; it does not approve that basin's design. The
+`basinId` is a representative (the first fully covering valid supplied outline;
+the native model reader supplies ID order). `coveringBasinIds` lists all
+fully covering design basin IDs in sorted distinct order. Multiple IDs are not
+exclusive storage ownership, and each physical pocket must be counted once. Water
 leaving the surface has no verified downstream path. Curbs, walls and other
 non-terrain solids, rainfall, capacities and infiltration are excluded.

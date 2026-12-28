@@ -1,5 +1,5 @@
 import type { PathPlacement } from "../placement/geometric";
-import type { BimElement, MaterialLayer } from "../types";
+import type { BimElement, MaterialLayer, Wall, WallRecess } from "../types";
 import { resolveViewProps, type ViewProps } from "../documents";
 import type { GroupEntry, OrganizationEntry, PhaseEntry, PhaseFilterEntry } from "../organization/model";
 import { modelLevels } from "../levels";
@@ -13,6 +13,7 @@ import { forkLoadOf } from "../part-model/load";
 import { isStudSpaceLayer } from "../elements/material-layers";
 import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
 import { usablesOf } from "../use/usable";
+import { wallCutsOf } from "../hosting/wall-cuts";
 import type { KindPlayFace, PlayContext } from "./face";
 import { playGame } from "./game";
 import { picturesLeft, playMaterial } from "./material";
@@ -62,6 +63,14 @@ function guestPath(p: PathPlacement): PathPlacement {
       : { kind: "line", to: point(s.to) }),
     ...(p.profile ? { profile: p.profile.map(({ stationMm, elevationMm }) => ({ stationMm, elevationMm })) } : {}),
   };
+}
+
+/** The recesses a wall is drawn with, as shapes. Anything else stored among its cuts stays behind, and so do their ids. */
+function playRecesses(wall: Wall, { elements }: PlayContext): Partial<Wall> {
+  if (!wall.cuts) return {};
+  return { cuts: wallCutsOf(elements, wall).recesses.map((r, i): WallRecess => ({
+    id: `recess-${i + 1}`, kind: "recess", face: r.side === 1 ? "left" : "right", fromMm: r.a, toMm: r.b, bottomMm: r.lo, topMm: r.hi, depthMm: r.depthMm,
+  })) };
 }
 
 /** How the view looks. What it hides one by one is gone through (`playView`). */
@@ -174,7 +183,7 @@ const playInsulation = (layer: RunInsulation | undefined) => layer
 export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>> = {
   ...Object.fromEntries([
     play("level", ["elevationMm", "buildingStory"], { shape: (level) => ({ name: level.id }) }),
-    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall" }) }),
+    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall, ctx) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall", ...playRecesses(wall, ctx) }) }),
     play("slab", ["outline", "thickness", "edgeThickenings", "placement"]),
     play("column", ["material", "position", "size", "height", "sectionOutline", "sectionHole", "placement"]),
     play("beam", ["start", "end", "widthMm", "depthMm", "depthMeasured", "sectionOutline", "sectionHole", "placement"], { shape: (beam) => ({ sectionName: beam.sectionName ? SECTION_NAME.exec(beam.sectionName)?.[0] ?? "" : "" }) }),

@@ -14,13 +14,14 @@ export interface VersionRowProps {
   readonly cantStartReason?: string | null
   /** Slot under the row (lane O: "What kind of change was this?"). */
   readonly renderExtra?: (entry: VersionEntry) => ReactNode
+  readonly anchorId?: string
 }
 
 const KIND_LABEL: Record<Exclude<VersionEntry['kind'], 'now'>, string> = { saved: 'Saved', issued: 'Issued set' }
 
-export function VersionRow({ entry, onNewBranch, cantStartReason, renderExtra }: VersionRowProps) {
+export function VersionRow({ entry, onNewBranch, cantStartReason, renderExtra, anchorId }: VersionRowProps) {
   return (
-    <Item variant="outline" size="sm" className="flex-wrap">
+    <Item variant="outline" size="sm" className="flex-wrap" {...(anchorId ? { id: anchorId, tabIndex: -1 } : {})}>
       <ItemContent>
         <ItemTitle>
           {entry.label}

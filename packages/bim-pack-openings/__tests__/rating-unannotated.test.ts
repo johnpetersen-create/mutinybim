@@ -114,8 +114,8 @@ describe("door handover records rating evidence and the supplied reading method 
   });
 
   it("keeps unreadable annotations held and will not produce a partial report for a missing door", () => {
-    const m = oneDoor({ "arch.fire_resistance": 1 }, "90 mins");
-    expect(report(m, [{ elementId: "D-1" }])).toMatchObject({ doors: [{ status: "held", rating: null, annotation: { raw: "90 mins" } }] });
+    const m = oneDoor({ "arch.fire_resistance": 1 }, "90 mn");
+    expect(report(m, [{ elementId: "D-1" }])).toMatchObject({ doors: [{ status: "held", rating: null, annotation: { raw: "90 mn" } }] });
     expect(report(m, [{ elementId: "D-1" }, { elementId: "MISSING" }])).toMatchObject({ refused: expect.stringContaining("MISSING") });
     expect(report(m, [{ elementId: "D-1" }, { elementId: "D-1", readBy: "visual" }])).toMatchObject({ refused: expect.stringContaining("more than once") });
   });

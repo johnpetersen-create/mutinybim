@@ -262,6 +262,8 @@ import { OrbitPointClicks } from './orbit-point'
 import { arrowsBelongTo, nudgeKeyAction, walkKeyAction, WALKING_HINT } from './walk-keys'
 import { PlusHandles, plusHandlesViewFor, type FaceHandle } from './PlusHandles'
 import { useCopyChord } from './copy-chord'
+import { ShortcutDialog } from './ShortcutDialog'
+import { useShortcutSettings } from './drawing-shortcuts'
 import { useTrimAlignChords } from './trim-align-chord'
 import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } from './layout/ResizableSideRail'
 import { isPlaneLockKey, isTurnKey } from './placement-keys'
@@ -1436,6 +1438,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       return 'The open model or branch changed. Close this draft and attach the selection again.'
     return checkAssistantSelection(receipt, assistantProjectId, shown)?.message ?? null
   }
+  const reviewChannelIsCurrent = useCallback((channel: BranchChannel, modelId: string) => {
+    const session = sessionRef.current
+    return socketLive && session?.syncChannel() === channel && session.confirmedModel()?.modelId === modelId
+  }, [socketLive])
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
@@ -2929,12 +2935,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         else requestDelete(toDelete.id)
         return
       }
-      // `T` starts the Text drafting tool on any open drawing or sheet (Annotate › Text › Text).
-      if (showDrawing && !scheduleGridOpen && canEdit && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 't' && drawingToolsRef.current.includes('text')) {
-        e.preventDefault()
-        setDrawingToolRef.current('text')
-        return
-      }
       // Drawings and open schedule grids handle their own keyboard navigation and Escape.
       if (showDrawing || scheduleGridOpen) return
       // Walking the 3D view with W A S D, E and Q (`walk-keys.ts`): the camera has those keys, and Esc leaves the walk before anything else.
@@ -3471,12 +3471,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     },
     [openKey, tool, chooseTool],
   )
-  const drawingToolsRef = useRef<readonly DrawingTool[]>(drawingTools)
-  const setDrawingToolRef = useRef<(next: DrawingTool) => void>(setDrawingTool)
-  useEffect(() => {
-    drawingToolsRef.current = drawingTools
-    setDrawingToolRef.current = setDrawingTool
-  }, [drawingTools, setDrawingTool])
   // Default `Select: Rooms` to locked (false) when entering sheet or enlarged MEP plan views so tags win clicks; user can re-enable in one click.
   const autoLockedRoomsKeysRef = useRef<Set<string>>(new Set())
   useEffect(() => {
@@ -3805,6 +3799,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       else setDrawingPick({ openKey, tool: 'select' })
     }
   }, [tool, spacesDrawing, ceilingTool.active, drawingTool, stopSpacesTool, stopCeilingTool, openKey])
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const { aliases } = useShortcutSettings(userId)
   const ribbonInput: Parameters<typeof buildingModelRibbon>[0] = {
     openManageMembers: host.data.modelMembers ? () => setMembersOpen(true) : undefined,
     signOut: onSignOut ? () => {
@@ -3884,6 +3880,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     lastDetailShape,
     draft,
     tagAll,
+    drawingAliases: aliases,
+    openShortcuts: () => setShortcutsOpen(true),
     placeStandardNotes,
     request: onPanelRequest,
     sectionDrawing: drawingSection,
@@ -5109,6 +5107,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 shownModel && (
             <div className="absolute inset-0">
               <DrawingCanvas
+                drawingAliases={scheduleGridOpen || shortcutsOpen ? undefined : aliases}
+                onTagAll={tagAll && !tagAll.disabledReason ? tagAll.run : undefined}
                 onSheetKey={sheetPager?.onKey}
                 onCreateSimilar={(id) => runCreateSimilar({ selected: shownModel.elements[id] ?? null, routeLike, placeLike: placeLikePart, onHint: setToolHint })}
                 onAutoMarkTagSimilarChange={(fn) => { autoMarkTagSimilarRef.current = fn }}
@@ -6236,6 +6236,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             stagesSupported: sessionRef.current?.serverFeatures()?.includes(CONSTRUCTION_STAGES_FEATURE) ?? false,
             confirmedHead: readConfirmedHead,
           } : undefined}
+          reviewChannelIsCurrent={reviewChannelIsCurrent}
         />
       ) : null}
       {historyDialog === 'responsibilities' && model ? (
@@ -6540,6 +6541,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           />
         )}
       </ModelFromStore>
+      {shortcutsOpen && <ShortcutDialog key={userId} userId={userId} close={() => setShortcutsOpen(false)} />}
       {printing && openSheet && (
         <PrintDialog sheet={openSheet} savedRevision={printing.savedRevision} pendingOnSheet={printing.pendingOnSheet} onCancel={() => setPrinting(null)} onPrint={print} />
       )}

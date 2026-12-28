@@ -1588,7 +1588,27 @@ const EAVE_TERMINATION_OPTIONS = new Set([
   ...knownOptionKeys<Extract<EaveDrainSpec["termination"], { kind: "open" }>>({ kind: true, drop: true }),
 ]);
 
+export interface WetTreeReport {
+  readonly systemId: string;
+  readonly modelId: string;
+  readonly revision: number;
+  readonly entryPsi: number;
+  readonly totalGpm: number;
+  readonly receipt: { readonly snapshotDigest: string; readonly studyDigest: string; readonly resultDigest: string };
+  readonly rows: readonly { readonly runId: string; readonly flowGpm: number; readonly outletPsi: number }[];
+  readonly audit: {
+    readonly criticalPaths: readonly { readonly headId: string; readonly sectionIds: readonly number[] }[];
+    readonly junctions: readonly { readonly id: string; readonly loss: string }[];
+  };
+}
+
 export const plumbing = {
+  /** Pin and evaluate this complete working snapshot, including pending script edits. */
+  wetTree(ctx: ScriptContext, systemId: string): WetTreeReport {
+    const study = ctx.read("fire_protection.hydraulic_pin", {systemId});
+    return ctx.read<WetTreeReport>("fire_protection.hydraulic_schedule", study);
+  },
+
   /** Preview a rectangular gutter and a straight gravity downpipe on one selected roof eave. */
   drainEave(ctx: ScriptContext, spec: EaveDrainSpec): EaveDrainResult {
     assertKnownOptions(spec, EAVE_DRAIN_OPTIONS, "plumbing.drainEave");
