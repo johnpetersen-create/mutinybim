@@ -282,6 +282,12 @@ it("won't copy a part from or to a wall with a recess", () => {
     if (refused.ok) throw new Error("copied");
     expect(refused.error.message).toBe(`This copy can't check walls with a recess or another cut (${id}). Choose walls without one, or place the part on the other wall yourself.`);
     expect(refused.error.elementIds).toEqual([id]);
+    const { depthMm: _depth, ...missing } = cuts[0];
+    const withCut = (item: typeof missing) => withUpgradePolicy(() => true, () =>
+      planWallFacePartCopy({ ...model, elements: { ...model.elements, [id]: { ...wall, cuts: [item] } } }, selection));
+    expect(withCut(missing)).toMatchObject({ ok: false, error: { code: "unsupported_geometry", elementIds: [id] } });
+    const shallow = { ...cuts[0], depthMm: 4 };
+    expect(withCut(shallow).ok).toBe(true);
     const curtain = { ...cut, elements: { ...cut.elements, [id]: { ...wall, cuts, values: { ...wall.values, "architecture.wall_function": "CURTAIN" } } } };
     const read = withUpgradePolicy(() => true, () => planWallFacePartCopy(curtain, selection));
     expect(read.ok ? "" : read.error.message).not.toContain("recess");

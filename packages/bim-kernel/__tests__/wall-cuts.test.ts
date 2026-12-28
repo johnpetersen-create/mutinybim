@@ -152,9 +152,18 @@ describe("which recesses are cut", () => {
     expect(reasons([recess("r", "left", [0, 1000], [0, 1000], 195)])).toEqual([]);
     expect(reasons([recess("r", "left", [0, 1000], [0, 1000], 4)])).toEqual(["too_small"]);
     expect(reasons([recess("r", "left", [1000, 0], [0, 1000], 50)])).toEqual(["too_small"]);
-    expect(reasons([recess("r", "left", [0, Number.NaN], [0, 1000], 50)])).toEqual(["too_small"]);
+    expect(reasons([recess("r", "left", [0, Number.NaN], [0, 1000], 50)])).toEqual(["unreadable"]);
     expect(reasons([{ id: "r", kind: "groove" }])).toEqual(["unknown_kind"]);
     expect(reasons(Array.from({ length: 65 }, (_, i) => recess(`r${i}`, "left", [i * 50, i * 50 + 40], [0, 1000], 50)))).toEqual(["too_many"]);
+  });
+
+  it("distinguishes a missing depth from a known shallow recess", () => {
+    const { depthMm: _depth, ...missing } = NICHE;
+    const bad = model({ cuts: [missing] });
+    expect(wallCutsOf(bad.elements, bad.wall).unfit).toEqual([{ id: "niche", reason: "unreadable" }]);
+    expect(cutWallReason(bad.elements, bad.wall)).toBe("unread");
+    const small = model({ cuts: [{ ...NICHE, depthMm: 4 }] });
+    expect(cutWallReason(small.elements, small.wall)).toBeNull();
   });
 
   it("back to back, the second is left out when no wall would stand between them", () => {
@@ -259,6 +268,20 @@ describe("the wall's body", () => {
     expect(solidAcross(wall, [])).toEqual([{ from: -100, to: 100 }]);
   });
 
+  it("keeps 5 mm between opposing cuts when an unrelated recess has a nearby back plane", () => {
+    const left = recess("A-left", "left", [500, 1500], [500, 1500], 100);
+    const right = recess("A-right", "right", [500, 1500], [500, 1500], 95);
+    const other = recess("B", "left", [2000, 3000], [500, 1500], 100.2);
+    for (const cuts of [[left, right], [left, right, other], [other, right, left]]) {
+      const m = model({ cuts });
+      const blocks = hostSolidBlocks(m.elements, m.wall, HEIGHT) ?? [];
+      expect(filled(blocks, { x: 1050, y: -0.1 }, 970)).toBe(1);
+      expect(filled(blocks, { x: 1050, y: 0.1 }, 970)).toBe(0);
+      expect(plan(m, 970).lines).toEqual(expect.arrayContaining([[500, -5, 1500, -5], [500, 0, 1500, 0]]));
+      expect(measuredValue(m.elements, "w", "qto.volume")).toBeCloseTo(4 * 2.7 * 0.2 - 0.195 - (cuts.includes(other) ? 0.1002 : 0), 9);
+    }
+  });
+
   it("holds less wall, by the size of the recess, and keeps its face area", () => {
     const measured = (f: Fixture, key = "qto.volume") => measuredValue(model(f).elements, "w", key);
     const plain = measured({});
@@ -336,7 +359,7 @@ describe("in the views", () => {
     const box = (id: string, face: "left" | "right", from: number, depthMm: number) => recess(id, face, [from, from + 800], [600, 1500], depthMm);
     const count = (angle: number, cuts: readonly WallCut[]) => { const m = model({ angle, cuts }); return elementSolid(m, m.wall, 0)?.outline?.length; };
     for (const angle of [0, ...ANGLES]) expect(count(angle, [box("r", "left", 500, 50), box("q", "right", 500, 50), box("s", "left", 2000, 100)])).toBe(12 * 4);
-    for (const depth of [100, 100.05, 100.1, 100.2, 100.3, 101]) {
+    for (const depth of [100, 100.001, 100.01, 100.05, 100.1, 100.2, 100.3, 101]) {
       const cuts = [box("r", "left", 500, 100), box("s", "left", 2000, depth)];
       expect({ depth, lines: count(0.5, cuts) }).toEqual({ depth, lines: 12 * 3 });
       expect(cutsOf({ cuts }).recesses.map((r) => r.depthMm)).toEqual([100, depth]);

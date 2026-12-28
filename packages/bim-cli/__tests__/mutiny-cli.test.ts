@@ -471,6 +471,11 @@ describe("mutiny export ifc and render sheet", () => {
     // The other schema would write the wall whole without a word.
     expect(refused.err).not.toContain("IFC4X3");
     expect((await write({ cuts: [{ id: "g", kind: "groove" }] })).err).toContain(`${wall.id} has a cut that can't be read`);
+    const { depthMm: _depth, ...missing } = recess;
+    const unread = await write({ cuts: [missing] });
+    expect(unread.code).toBe(1);
+    expect(unread.err).toContain(`${wall.id} has a cut that can't be read`);
+    expect((await write({ cuts: [{ ...recess, depthMm: 4 }] })).code).toBe(0);
     // A recess that doesn't meet the wall changes nothing.
     expect((await write({ cuts: [{ ...recess, bottomMm: 90000, topMm: 91000 }] })).code).toBe(0);
   });

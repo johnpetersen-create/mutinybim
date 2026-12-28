@@ -14,8 +14,8 @@ export interface OutlineEdge {
   readonly normals: readonly RunPoint[];
 }
 
-/** Points this close are one, mm. */
-const SAME_MM = 0.05;
+/** Round-off only. Sampling either side must stay within a 0.001 mm depth layer. */
+const SAME_MM = 0.0001;
 const PARALLEL = 0.9999;
 const CELL_MM = 10;
 /** Where along a stretch to look, until one is clear of every seam. */
