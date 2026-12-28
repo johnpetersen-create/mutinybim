@@ -30,7 +30,7 @@ import { fileStamp, ModelRecords, sameStamp, summarize, type ModelSummary, type 
 import { inMiB, ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "./open-models";
 import { adoptStarterTemplate } from "./starter-template";
 import { SummaryReader } from "./summary-reader";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
@@ -784,6 +784,11 @@ export class ModelStore {
   async changesSinceOn(baseModelId: string, modelId: string, revision: number) {
     const served = await (await this.host(baseModelId)).open(modelId);
     return served ? served.store.changesSince(revision) : null;
+  }
+
+  /** Main's saved versions, for checking a person's private review marker names one of them. */
+  async savedVersions(modelId: string): Promise<readonly SavedVersion[]> {
+    return (await this.host(modelId)).registry.versions(modelId);
   }
 
   /** Main, its branches and saved versions for one model, opened if it isn't already. */

@@ -364,6 +364,20 @@ head. If the history is unavailable, the panel says why instead of showing the
 live wall. View-only reviewers can use playback where the server supports
 revision history.
 
+**Your version catch-up.** Mark where you stopped reading. Open
+Manage › Versions on the Showcase and press **Mark revision N reviewed up to
+here** for the newest saved version. Save two more versions, then open
+Versions again: it says "2 newer versions since you last reviewed", and
+**Jump to earliest newer version** takes you to the first one you haven't
+seen. The marker is yours alone. It is not a model record, it is never
+shared, exported or shown to anyone else, and it does not change the model.
+Two named saves at one revision count separately, in save order. The local
+editor keeps the marker in this browser. The signed-in web app keeps it in
+your account for the main model, and checks you can open the model and that
+the version is one of its saved versions before it keeps it; on a branch or
+named copy it stays in the tab for now. If the marked version is gone,
+Versions asks you to mark a new one instead of guessing how much changed.
+
 ## Keys
 
 These are the keys the tooltips name.

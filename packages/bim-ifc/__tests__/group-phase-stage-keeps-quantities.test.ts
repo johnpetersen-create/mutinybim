@@ -6,7 +6,7 @@
  * check (`keptSetsCurrent`) still sees the change, and an object that was really edited stays edited. Synthetic STEP only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, IFC_IMPORT_RULE_POINT, executeCommand, keptQuantitiesHold, keptSetsCurrent, keptSetsFingerprint, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, IFC_IMPORT_RULE_POINT, OPENING_CUT_KEYS, executeCommand, keptQuantitiesHold, keptSetsCurrent, keptSetsFingerprint, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { defineScript, ifc, runScript, sliceModel } from "@permitzip/bim-script";
 import { exportIfc, importIfc } from "../src";
@@ -207,4 +207,12 @@ it("a script reads the same answer (ifc.keptSets)", async () => {
   expect(await read(filed)).toEqual([true]);
   expect(await read(run(filed, moved(filed)))).toEqual([false]);
   expect(keptQuantitiesHold(carrying(filed, "Qto_Wall"), filed.elements)).toBe(true);
+  // The door keeps its leaf dimensions but the rough opening cuts an extra 100 mm from the wall.
+  const door = carrying(filed, "Qto_Door");
+  const widen: Command = { type: "set_element_values", elementIds: [door.id], values: { [OPENING_CUT_KEYS.start]: 100 } };
+  const rename = renameLevel(filed, "Entry");
+  for (const m of [run(filed, widen, rename), run(filed, rename, widen)]) {
+    expect(await read(m)).toEqual([false]);
+    expect(written(m)).toEqual({ sets: ["Qto_Slab", "Qto_Pump"], width: false, edited: true });
+  }
 });

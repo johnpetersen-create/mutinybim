@@ -1,5 +1,5 @@
 import { registerRevisionCarry } from "../revision-carry";
-import { elementValues } from "../store";
+import { elementValues, isLiveElement } from "../store";
 import type { BimElement } from "../types";
 import type { ConstructionStageElement } from "../qto/types";
 import { constructionStageIdOf } from "../qto/group";
@@ -26,7 +26,7 @@ export interface StageMembers {
 const cache = new WeakMap<Elements, StageMembers>();
 
 export function isConstructionStage(el: BimElement | undefined): el is ConstructionStageElement {
-  return el?.kind === "construction_stage";
+  return isLiveElement(el) && el.kind === "construction_stage";
 }
 
 /** Pin the exact stage record, including its native authored version and schedule fields. */

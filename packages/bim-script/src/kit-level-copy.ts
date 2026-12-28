@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, executeCommand, planCopyToLevels, type Command, type CopyDetached, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
+import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, copySourceLevelId, executeCommand, planCopyToLevels, type Command, type CopiedOpening, type CopyDetached, type CopyLeftBehind, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
@@ -35,9 +35,13 @@ export interface CopyTargetSpec {
 }
 
 export interface CopyToLevelsSpec {
-  /** Parts, run segments, run fittings and ceilings or soffits, all on one level. A tap goes with its host segment. */
+  /**
+   * Parts, run segments, run fittings, ceilings or soffits, and straight walls with the doors and windows chosen in
+   * them (#2325), all on one level. A tap goes with its host segment; a door or window goes with its wall, and the
+   * wall's other openings, mounted parts, drawing tags and group stay behind (`leftBehind`).
+   */
   readonly ids?: readonly string[];
-  /** Also copy every part, run segment, run fitting and ceiling the script reads or made whose id starts with one of these (`"sa-1b-"`). Read those kinds. */
+  /** Also copy every part, run segment, run fitting, ceiling, wall and opening the script reads or made whose id starts with one of these (`"sa-1b-"`). Read those kinds. */
   readonly prefixes?: readonly string[];
   /** Target levels: an id or name, or `{ level, token?, idMap?, linkTo?, dzMm? }`. */
   readonly levels: readonly (string | CopyTargetSpec)[];
@@ -69,6 +73,8 @@ export interface LevelCopyResult {
   readonly dzMm: number;
   /** Copied plumb pieces that stayed and stretched with a `dzMm` (a riser rejoined to equipment on this level). */
   readonly stretched: readonly string[];
+  /** Doors and windows copied with their walls: each keeps its station along the wall and its sill, mm. */
+  readonly openings: readonly CopiedOpening[];
 }
 
 export interface CopyToLevelsResult {
@@ -81,9 +87,11 @@ export interface CopyToLevelsResult {
   readonly openEnds: number;
   /** Outside links rejoined, over every target. */
   readonly rejoined: number;
+  /** What the copied walls and openings leave behind, the same on every target: openings not chosen, parts mounted on a wall, drawing tags and groups, each with why. */
+  readonly leftBehind: readonly CopyLeftBehind[];
 }
 
-const COPYABLE_KINDS: ReadonlySet<string> = new Set(["part", "run_segment", "run_fitting", "ceiling"]);
+const COPYABLE_KINDS: ReadonlySet<string> = new Set(["part", "run_segment", "run_fitting", "ceiling", "wall", "opening"]);
 const COPY_OPTIONS = knownOptionKeys<CopyToLevelsSpec>({ ids: true, prefixes: true, levels: true, fromToken: true, marks: true, rejoin: true });
 const TARGET_OPTIONS = knownOptionKeys<CopyTargetSpec>({ level: true, token: true, idMap: true, linkTo: true, dzMm: true });
 const HEIGHT_KINDS: ReadonlySet<string> = new Set(["part", "run_segment", "run_fitting"]);
@@ -126,7 +134,9 @@ function derivedToken(fromToken: string, sourceName: string, targetName: string)
  * typical floors. Heights stay level-relative, links inside the set are
  * rewired to the copies, and links leaving it come back as open ends unless
  * a target's `linkTo` or `rejoin: "coincident"` joins them to the equipment
- * already on that level (#1372). The
+ * already on that level (#1372). A straight wall copies with the doors and
+ * windows chosen in it, each at its station and sill, and `leftBehind` lists
+ * what stays (#2325). The
  * kernel's `copy_to_levels` refuses, in words, an id that already exists,
  * the source level as a target and a riser that crosses a floor.
  */
@@ -145,14 +155,20 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
   const ids = [...new Set([...(spec.ids ?? []), ...picked])];
   if (ids.length === 0) {
     throw new ScriptRunError(prefixes.length > 0
-      ? `building.copyToLevels found nothing to copy starting with ${prefixes.map((p) => `"${p}"`).join(", ")}. Read the kinds to copy (reads.kinds: ["part", "run_segment", "run_fitting", "ceiling"]) or give ids.`
-      : "building.copyToLevels needs ids or prefixes: the parts, runs, fittings and ceilings to copy.");
+      ? `building.copyToLevels found nothing to copy starting with ${prefixes.map((p) => `"${p}"`).join(", ")}. Read the kinds to copy (reads.kinds: ["part", "run_segment", "run_fitting", "ceiling", "wall", "opening"]) or give ids.`
+      : "building.copyToLevels needs ids or prefixes: the parts, runs, fittings, ceilings, walls and openings to copy.");
   }
   if (!isReadonlyArray(spec.levels) || spec.levels.length === 0) throw new ScriptRunError("building.copyToLevels needs levels: the level ids or names to copy to.");
   const firstId = ids[0] as string;
   const source = onWorking(ctx, "building.copyToLevels", (model) => {
+    // A partial read can hide a conflicting target wall or omit items from leftBehind.
+    if (slice && ids.some((id) => model.elements[id]?.kind === "wall" || model.elements[id]?.kind === "opening")) {
+      if (slice.areaOnly) throw new ScriptReadError("building.copyToLevels needs all walls and related records. Run without a level or zone filter.");
+      const missing = ["wall", "opening", "part", "drawing_item"].filter((kind) => !sliceHoldsAll(slice, kind));
+      if (missing.length) throw new ScriptReadError(`building.copyToLevels needs all walls and related records to check the target and report what stays behind. Add ${missing.join(", ")} to reads.kinds.`);
+    }
     const el = model.elements[firstId];
-    const levelId = el && "levelId" in el && typeof el.levelId === "string" ? el.levelId : null;
+    const levelId = el ? copySourceLevelId(model.elements, el) : null;
     const level = levelId ? model.elements[levelId] : undefined;
     return level?.kind === "level" ? { id: level.id, name: level.name } : null;
   });
@@ -228,7 +244,7 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
         trial = result.model;
         moves.push(move.data);
       }
-      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched };
+      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings };
     });
   });
   ctx.edit(command);
@@ -240,5 +256,6 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
     copied: plan.records.length,
     openEnds: copies.reduce((n, c) => n + c.openEnds.length, 0),
     rejoined: copies.reduce((n, c) => n + c.rejoined.length, 0),
+    leftBehind: plan.leftBehind,
   };
 }

@@ -320,7 +320,7 @@ const typeField = (path: string, label: string, key: string | null, read: (t: Bi
   deps: READS,
   // A cell that is a stored text value edits that value on the type, so one undo restores it.
   writer: key === null ? { kind: "none", reason: "Read from the model: change the instances or the type's dimensions." } : { kind: "command", command: "set_element_values", argument: key, scope: "type" },
-  read: (el, ctx) => (isFoundationType(el) ? (read(el, ctx.elements, ctx.unitSystem ?? "imperial") as never) : null),
+  read: (el, ctx) => (isFoundationType(el) ? read(el, ctx.elements, ctx.unitSystem ?? "imperial") : null),
 });
 
 const lengthCell = (key: string) => (t: BimElement, _e: Elements, u: UnitSystem) => lengthOrNull(own(t, key), u);

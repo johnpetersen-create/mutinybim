@@ -85,3 +85,14 @@ test("a bounds-only read uses its own hull even on a warm revision grid", () => 
   expect(at(8000, 6000, { ...bounds, hull: [0, 0, 7000, 0, 7000, 4000, 0, 4000] }).floor).toBeNull();
   expect(at(8000, 6000, bounds).floor?.elevationMm).toBe(5200);
 });
+
+test("equal-length partial reads of one linked revision use their own bounds", () => {
+  const left: LinkedSurfaceElement = { ...deck, kind: "slab", globalId: "left", box: [0, 0, 100, 4000, 4000, 200], trianglesMm: undefined };
+  const right: LinkedSurfaceElement = { ...left, globalId: "right", box: [20000, 0, 250, 24000, 4000, 350] };
+  const ask = (element: LinkedSurfaceElement, x: number) => surfacesAt(model, { point: { x, y: 2000 }, elevationMm: 1000 }, [
+    { ...link(element), revision: "equal-partial", partlyRead: true, elements: [element] },
+  ]);
+  expect(ask(left, 2000)).toMatchObject({ floor: { elevationMm: 200, source: { globalId: "left" } } });
+  expect(ask(right, 22000)).toMatchObject({ floor: { elevationMm: 350, source: { globalId: "right" } } });
+  expect(ask(left, 2000)).toMatchObject({ floor: { elevationMm: 200, source: { globalId: "left" } } });
+});

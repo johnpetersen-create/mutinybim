@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { paramValue, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { paramValue, type ParamValue, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
 
 /**
@@ -135,7 +135,7 @@ export interface HvacProductData {
 
 export interface HvacProductDataInput {
   readonly def: PartTypeDefinition;
-  readonly values: Readonly<Record<string, unknown>>;
+  readonly values: Readonly<Record<string, ParamValue>>;
   readonly sections: readonly PartSection[];
 }
 
@@ -144,7 +144,7 @@ const rating = (name: string, v: unknown): number | undefined =>
 
 /** The part's own value of a parameter (instance, then type), then the first section that states it. */
 function readParam(input: HvacProductDataInput, name: string, sectionRole?: RegExp): Sourced<number> | undefined {
-  const own = rating(name, input.values[name]) ?? rating(name, paramValue(input.def, input.values as never, name));
+  const own = rating(name, input.values[name]) ?? rating(name, paramValue(input.def, input.values, name));
   if (own !== undefined) return { value: own, from: name };
   for (const sec of input.sections) {
     if (sectionRole && !sectionRole.test(`${sec.role} ${sec.name}`.toLowerCase())) continue;
@@ -200,7 +200,7 @@ function* accessoryPhrases(value: string) {
  * statement is undefined. Section data has priority.
  */
 function productEconomizer({ def, values }: HvacProductDataInput): Sourced<boolean> | undefined {
-  const stated = statedEconomizerType(paramValue(def, values as never, HVAC_RATING_PARAMS.economizer));
+  const stated = statedEconomizerType(paramValue(def, values, HVAC_RATING_PARAMS.economizer));
   if (stated !== undefined) return { value: stated === "air", from: "economizer parameter" };
   const denied = (key: string): Sourced<boolean> => ({ value: false, from: key === "description" ? "product description" : key });
   let evidence: string | undefined;
@@ -256,7 +256,7 @@ function heatingFromMedium(medium: string): HvacHeatingType | undefined {
  * from a placement mark: "PTAC-1" says nothing about the heat.
  */
 export function readHeatingType(input: HvacProductDataInput): Sourced<HvacHeatingType> | undefined {
-  const typed = textOf(paramValue(input.def, input.values as never, HVAC_RATING_PARAMS.heatingType) ?? input.values[HVAC_RATING_PARAMS.heatingType]);
+  const typed = textOf(paramValue(input.def, input.values, HVAC_RATING_PARAMS.heatingType) ?? input.values[HVAC_RATING_PARAMS.heatingType]);
   if ((HVAC_HEATING_TYPES as readonly string[]).includes(typed)) return { value: typed as HvacHeatingType, from: "heating_type parameter" };
   for (const sec of input.sections) {
     const roleText = `${sec.role} ${sec.name}`.toLowerCase();

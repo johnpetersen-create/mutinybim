@@ -823,6 +823,24 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  // #2330: a parcel file in the saved site grid, placed through the site frame.
+  it("showcase-cadastral-parcel reads Parcel B-1's survey file through the 0.99995 grid and finds it about 6 mm from the drawn parcel, without an edit", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["showcase-cadastral-parcel"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ label: "C-133 parcel review", value: {
+      vertices: 4, gridScaleFactor: 0.99995, proposedZone: null,
+      comparison: { zoneId: "civil-parcel-1", toleranceMm: 10, class: "within_tolerance", maxGapMm: expect.closeTo(5.9, 1) },
+    } }]);
+    expect(result.model.elements["sheet-c133"]).toMatchObject({ kind: "sheet", number: "C-133" });
+  }, 120_000);
+
+  it("cadastral-parcel lands the survey file as one civil.parcel zone only through the applied run", async () => {
+    const result = await run("cadastral-parcel");
+    const zones = ofKind(result.model, "zone");
+    expect(zones.map((z) => [z.id, field<string>(z, "purpose")])).toEqual([["parcel-syn-0001", "civil.parcel"]]);
+    expect(result.report?.[0]).toMatchObject({ label: "Cadastral parcel", value: { vertices: 4, perimeterM: 97.536, proposedZone: "parcel-syn-0001" } });
+  }, 120_000);
+
   it("site-yield-study works Parcel B-1's yield from stated controls without an edit, and stops on a missing input", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["site-yield-study"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

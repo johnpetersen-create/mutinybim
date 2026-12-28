@@ -91,6 +91,8 @@ export function sheetDrawingArea(sheet: Pick<Sheet, "props">): Rect {
 export interface AlignmentGrid {
   readonly columns: readonly number[];
   readonly rows: readonly number[];
+  /** Inset edges in paper mm, empty when the sheet has no column margins. */
+  readonly clearColumns: readonly { readonly left: number; readonly right: number }[];
   readonly columnCenters: readonly number[];
   readonly rowCenters: readonly number[];
   readonly headerRows: readonly number[];
@@ -106,12 +108,23 @@ export function sheetAlignmentGuides(sheet: Pick<Sheet, "props">): AlignmentGrid
     if (centers && !grid.centerlines) return [];
     return Array.from({ length: count + (centers ? 0 : 1) }, (_, i) => start + (i + (centers ? 0.5 : 0)) * (end - start) / count);
   }
+  // Preserve the full grid for multi-column spans. Center the usable width
+  // in each cell, including when the centerline itself is hidden.
+  const columns = axis(min.x, max.x, grid.columns, false);
+  const paper = sheetPaperSize(sheet);
+  const archD = PAPER_SIZES.arch_d_mutinybim;
+  const isArchD = Math.abs(paper.x - archD.x) < 0.01 && Math.abs(paper.y - archD.y) < 0.01;
+  const clearWidth = 7 * 25.4;
+  const inset = ((max.x - min.x) / grid.columns - clearWidth) / 2;
+  const clearColumns = isArchD && grid.columns === 4 && inset > 1e-6
+    ? columns.slice(0, -1).map(x => ({ left: x + inset, right: x + inset + clearWidth }))
+    : [];
   const rows = axis(min.y, max.y, grid.rows, false);
   const offset = grid.headerOffsetMm;
   // A short row never borrows the next row’s header when the paper changes.
   const headerRows = offset && offset < (max.y - min.y) / grid.rows ? rows.slice(0, -1).map(y => y + offset) : [];
   return {
-    columns: axis(min.x, max.x, grid.columns, false), rows, headerRows,
+    columns, clearColumns, rows, headerRows,
     columnCenters: axis(min.x, max.x, grid.columns, true), rowCenters: axis(min.y, max.y, grid.rows, true),
   };
 }
@@ -129,7 +142,11 @@ export function snapSheetDelta(grid: AlignmentGrid | null, box: Rect, delta: Vec
     }
     return Math.abs(best) <= reachMm ? d + best : d;
   }
-  return { x: snap("x", [...grid.columns, ...grid.columnCenters]), y: snap("y", [...grid.rows, ...grid.rowCenters, ...grid.headerRows]) };
+  const margins = grid.clearColumns.flatMap(({ left, right }) => [left, right]);
+  return {
+    x: snap("x", [...margins, ...grid.columns, ...grid.columnCenters]),
+    y: snap("y", [...grid.rows, ...grid.rowCenters, ...grid.headerRows]),
+  };
 }
 
 /** A viewport whose frame runs past its sheet's drawing area, in words an agent or a person can act on. */

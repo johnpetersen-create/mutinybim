@@ -59,3 +59,61 @@ describe("deterministic ponding witnesses", () => {
     }
   });
 });
+
+// Fully containing design outlines are evidence; the legacy basinId represents
+// the first supplied match, not exclusive ownership or a second storage credit.
+describe("declared basin coverage evidence", () => {
+  const box = (id: string, l: number, b: number, r: number, t: number) => ({
+    id, outline: [{ x: l, y: b }, { x: r, y: b }, { x: r, y: t }, { x: l, y: t }],
+  });
+  const small = box("rain-garden", 1950, 350, 3650, 1650);
+  const big = box("landscape-zone", 1800, 100, 3900, 1900);
+  const partial = box("short", 2001, 350, 3650, 1650);
+  function inspect(basins: PondingInput["basins"], rimMm: number | null = 0, reverse = false) {
+    const points = [200,200,200,200,200,200,0,100,0,200,200,200,200,200,200]
+      .map((z, i) => ({ x: i % 5 * 1000, y: Math.floor(i / 5) * 1000, z }));
+    const ring = [-6, -5, -4, 1, 6, 5, 4, -1];
+    const faces = [6, 8].flatMap(a => ring.map((b, i) => ({ a, b: a + b, c: a + ring[(i + 1) % 8]! })));
+    const result = analyzePonding({ points, faces: reverse ? faces.reverse().map(({ a, b, c }) => ({ a, b: c, c: b })) : faces,
+      inlets: [{ id: "A", x: 1000, y: 1000, rimMm }], basins: basins ?? [] });
+    expect(result.status).toBe("ok");
+    expect(result.pockets).toHaveLength(1);
+    // The unknown inlet can change the potential spill and therefore the
+    // unproven capacity. Only the known-rim case has this exact volume.
+    if (rimMm !== null) {
+      expect(result.pockets[0]!.areaMm2).toBeCloseTo(1250000, 5);
+      expect(result.pockets[0]!.volumeMm3).toBeCloseTo(125000000 / 3, 5);
+    }
+    return result.pockets[0]!;
+  }
+  it("lists all covering IDs in stable order, preserving the legacy representative", () => {
+    for (const reverse of [false, true]) for (const order of [[small, big], [big, small]]) {
+      expect(inspect(order, 0, reverse)).toMatchObject({ classification: "intended-basin", basinId: order[0]!.id,
+        coveringBasinIds: ["landscape-zone", "rain-garden"] });
+    }
+  });
+  it("identifies a single complete outline without adding a partial match", () => {
+    expect(inspect([partial, small])).toMatchObject({ classification: "intended-basin", basinId: small.id,
+      coveringBasinIds: [small.id] });
+    expect(inspect([partial]).classification).toBe("ponding");
+    expect(inspect([partial]).coveringBasinIds).toBeUndefined();
+  });
+  it("does not mistake the union of two partial outlines for one intended basin", () => {
+    const first = box("left", 1950, 350, 3000, 1650), second = box("right", 3000, 350, 3650, 1650);
+    const p = inspect([first, second]);
+    expect(p.classification).toBe("ponding");
+    expect(p.basinId).toBeUndefined();
+    expect(p.coveringBasinIds).toBeUndefined();
+  });
+  it("does not grant intent when the rim is missing, even with full cover", () => {
+    const site = box("whole-site", -1, -1, 4001, 2001);
+    const p = inspect([site], null);
+    expect(p.classification).toBe("not-proven");
+    expect(p.basinId).toBeUndefined();
+    expect(p.coveringBasinIds).toBeUndefined();
+  });
+  it("does not count a repeated covering ID as a second physical storage owner", () => {
+    expect(inspect([small, { ...big, id: small.id }])).toMatchObject({ classification: "intended-basin", basinId: small.id,
+      coveringBasinIds: [small.id] });
+  });
+});

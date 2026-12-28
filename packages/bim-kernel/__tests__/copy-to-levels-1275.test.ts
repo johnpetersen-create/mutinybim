@@ -218,7 +218,7 @@ describe("copy_to_levels (#1275)", () => {
     expect(refused(m, { type: "copy_to_levels", ids: ["sa-1b-trunk-s1"], fromToken: "1b", targets: [{ levelId: "L3", token: "3b" }, { levelId: "L4", token: "4b" }] })).toBe(`sa-1b-trunk-s1 reaches 10'-0" above Level 4 once copied, outside that storey. Leave it out, or copy it to levels with room for it`);
     expect(refused(m, copyCmd(ids, { fromToken: "9z" }))).toBe("Can't name sd-1b-1's copy on Level 2: \"9z\" isn't a token in it. Give its new id in the target's idMap");
     expect(refused(m, { type: "copy_to_levels", ids: ["sd-1b-1"], targets: [{ levelId: "L2" }] })).toBe("Can't name sd-1b-1's copy on Level 2: no idMap entry or level tokens were given. Give its new id in the target's idMap");
-    expect(refused(m, copyCmd(["L2"]))).toBe("L2 is a level; copy to levels takes placed parts, run segments, run fittings and ceilings or soffits");
+    expect(refused(m, copyCmd(["L2"]))).toBe("L2 is a level; copy to levels takes placed parts, run segments, run fittings, ceilings or soffits, walls and the doors and windows in them");
     expect(refused(m, copyCmd(["sd-1b-1", "sd-1b-1"]))).toBe("sd-1b-1 is listed twice; list each element once");
     // Nothing was written by any refusal.
     expect(Object.keys(m.elements).some((k) => /-[23]b-/.test(k))).toBe(false);

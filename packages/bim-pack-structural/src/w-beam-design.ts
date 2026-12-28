@@ -74,7 +74,7 @@ function syntheticDesignCatalogue() {
     if (!property) throw new Error(`Unknown synthetic steel property ${key}.`);
     const value = Number(raw);
     const metric = property.metric
-      ? convert(value, property.unit as never, property.metric.unit as never) / property.metric.scale
+      ? convert(value, property.unit, property.metric.unit) / property.metric.scale
       : convert(value, "plf", "N/m") / 9.80665;
     return [key, Number(metric.toPrecision(3)).toString()];
   }));

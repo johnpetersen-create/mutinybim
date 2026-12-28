@@ -20,7 +20,7 @@ export const ANTHROPIC_VERSION = "2023-06-01";
 const EPHEMERAL = { type: "ephemeral" } as const;
 
 function blocksOf(m: LlmMessage, ctx: AdapterContext): Json[] {
-  const echo = new Set(ctx.profile.reasoning.echo);
+  const echo = new Set<string>(ctx.profile.reasoning.echo);
   return m.parts.flatMap((p: Part): Json[] => {
     switch (p.type) {
       case "text": return p.text ? [{ type: "text", text: p.text }] : [];
@@ -28,7 +28,7 @@ function blocksOf(m: LlmMessage, ctx: AdapterContext): Json[] {
       case "file": return [{ type: "document", source: { type: "base64", media_type: p.mediaType, data: p.data } }];
       case "reasoning":
         // Only blocks this model wrote go back, and exactly as they came; shapeRequest already dropped the others.
-        return p.opaque && echo.has(p.opaque.kind as never) && isObject(p.opaque.data) ? [p.opaque.data] : [];
+        return p.opaque && echo.has(p.opaque.kind) && isObject(p.opaque.data) ? [p.opaque.data] : [];
       case "tool-call": return [{ type: "tool_use", id: p.id, name: p.name, input: isObject(p.input) ? p.input : {} }];
       case "tool-result": return [{ type: "tool_result", tool_use_id: p.callId, content: p.output, ...(p.isError ? { is_error: true } : {}) }];
     }

@@ -80,11 +80,24 @@ it("reads header positions on the working sheet and stops snapping when guides a
       const grid = documents.alignmentGuides(ctx, id);
       if (!grid) throw new Error("Expected visible guides");
       expect(grid.columnCenters).toEqual([]);
+      expect(grid.clearColumns).toHaveLength(4);
+      for (const { left, right } of grid.clearColumns) expect(right - left).toBeCloseTo(177.8, 6);
       expect(grid.headerRows).toEqual(grid.rows.slice(0, -1).map(y => y + 12));
       const [header] = grid.headerRows;
       if (header === undefined) throw new Error("Missing header");
       const point = { x: 50, y: header - 1 };
       expect(snapSheetDelta(grid, { min: point, max: point }, { x: 0, y: 0 }, 2).y).toBeCloseTo(1);
+      // A wider title strip or a different grid must not leave stale snap targets.
+      for (const [columns, stripWidthMm] of [[4, 200], [3, 90]] as const) {
+        const updated = documents.titleBlockDefinition({
+          stripWidthMm, alignmentGuides: { columns, rows: 2, centerlines: true },
+          slots: [{ kind: "revisions" }],
+        });
+        documents.setSheet(ctx, id, { titleBlockRow: updated });
+        const next = documents.alignmentGuides(ctx, id);
+        expect(next?.clearColumns).toEqual([]);
+        expect(next?.columns).toHaveLength(columns + 1);
+      }
       documents.setSheet(ctx, id, { showAlignmentGuides: false });
       expect(documents.alignmentGuides(ctx, id)).toBeNull();
     },

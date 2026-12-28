@@ -49,6 +49,18 @@ export interface ModelRow {
   readonly is_template: boolean;
 }
 
+export interface MainReviewMarker {
+  readonly versionId: string;
+  readonly revision: number;
+}
+
+export function isMainReviewMarker(value: unknown): value is MainReviewMarker {
+  if (!value || typeof value !== "object") return false;
+  const { versionId, revision } = value as Partial<MainReviewMarker>;
+  return typeof versionId === "string" && versionId.length > 0 && versionId.length <= 160 &&
+    typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0;
+}
+
 export type ShareRole = "view" | "edit";
 /** What a creation form asked for. A template form also says which model it copies and how much of it. */
 export type CreationStart = "blank" | "sample" | `${"template" | "setup" | "everything"}:${string}`;
@@ -267,6 +279,14 @@ CREATE TABLE IF NOT EXISTS models (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS main_review_markers (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL CHECK (length(version_id) BETWEEN 1 AND 160),
+  revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (user_id, model_id)
+);
+CREATE INDEX IF NOT EXISTS main_review_markers_model ON main_review_markers (model_id);
 CREATE INDEX IF NOT EXISTS models_owner ON models(owner_id, updated_at);
 CREATE TABLE IF NOT EXISTS agent_keys (
   id TEXT PRIMARY KEY,
@@ -429,6 +449,8 @@ export interface WebStore {
   userById(id: string): Promise<UserRow | null>;
   renameUser(id: string, displayName: string): Promise<void>;
   setColorScheme(id: string, scheme: ColorScheme): Promise<void>;
+  mainReviewMarker(userId: string, modelId: string): Promise<MainReviewMarker | null>;
+  setMainReviewMarker(userId: string, modelId: string, marker: MainReviewMarker): Promise<void>;
 
   userByIdentity(provider: string, subject: string): Promise<UserRow | null>;
   linkIdentity(provider: string, subject: string, userId: string): Promise<void>;
@@ -913,6 +935,15 @@ export function openDb(file: string): WebStore {
     },
     async setColorScheme(id, scheme) {
       db.prepare("UPDATE users SET color_scheme = ? WHERE id = ?").run(scheme, id);
+    },
+    async mainReviewMarker(userId, modelId) {
+      const marker = db.prepare("SELECT version_id AS versionId, revision FROM main_review_markers WHERE user_id = ? AND model_id = ?").get(userId, modelId);
+      return isMainReviewMarker(marker) ? { versionId: marker.versionId, revision: marker.revision } : null;
+    },
+    async setMainReviewMarker(userId, modelId, marker) {
+      db.prepare(`INSERT INTO main_review_markers (user_id, model_id, version_id, revision) VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id, model_id) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
+        .run(userId, modelId, marker.versionId, marker.revision);
     },
 
     async userByIdentity(provider, subject) {

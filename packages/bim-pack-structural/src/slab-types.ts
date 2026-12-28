@@ -195,9 +195,12 @@ export function isBareDeck(els: Elements, slab: Slab): boolean {
   return material === null || /steel|metal/i.test(material);
 }
 
+type AreaSlab = Slab & { readonly placement: Extract<NonNullable<Slab["placement"]>, { kind: "area" }> };
+const isAreaSlab = (slab: Slab): slab is AreaSlab => slab.placement?.kind === "area";
+
 /** The structural deck a record is, or null: a floor or roof deck placed as an area. */
-export function deckOf(el: BimElement | undefined): (Slab & { readonly placement: Extract<NonNullable<Slab["placement"]>, { kind: "area" }> }) | null {
-  return el?.kind === "slab" && (el.classId === "struct.roof_deck" || el.classId === "struct.floor_deck") && el.placement?.kind === "area" ? (el as never) : null;
+export function deckOf(el: BimElement | undefined): AreaSlab | null {
+  return el?.kind === "slab" && (el.classId === "struct.roof_deck" || el.classId === "struct.floor_deck") && isAreaSlab(el) ? el : null;
 }
 
 /**
