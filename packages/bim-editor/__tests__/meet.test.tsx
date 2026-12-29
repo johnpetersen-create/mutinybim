@@ -267,20 +267,41 @@ test('taking a guest out says the link lets nobody else in, and what to do about
   expect(invite.refresh).toHaveBeenCalledTimes(1)
 })
 
-test('asks how people are heard in plain words, with everyone at full volume chosen first', () => {
+function voicePanel(initial: Partial<RoomState> = {}) {
+  const retry = jest.fn()
   const chosen: boolean[] = []
   let now: RoomState = {
     you: 'blake', host: 'avery', startedAt: 1, people: people('avery', 'blake'), canEnd: false, muted: true, noVoice: null, direct: false,
-    fading: false, chat: [], asks: [], unheard: null, changes: [], soundBlocked: false, failed: [], notice: null, passing: null,
+    fading: false, chat: [], asks: [], unheard: null, changes: [], soundBlocked: false, failed: [], voiceHint: null, retrying: false, notice: null, passing: null, ...initial,
   }
   const listeners = new Set<() => void>()
   const room = {
     subscribe: (listen: () => void) => { listeners.add(listen); return () => listeners.delete(listen) },
-    snapshot: () => now,
+    snapshot: () => now, retry,
     fadeVoices: (fading: boolean) => { chosen.push(fading); now = { ...now, fading }; for (const listen of listeners) listen() },
   } as unknown as MeetRoom
   const meet: Meet = { available: true, people: 2, joining: false, room, walking: true, canStart: true, turnedAway: null, following: null, join: jest.fn(), follow: jest.fn(), stopFollowing: jest.fn(), askFrom: null, shown: {} }
   render(<TooltipProvider><MeetPanel meet={meet} room={room} link={() => ''} open onOpen={() => undefined} onClose={() => undefined} /></TooltipProvider>)
+  return { chosen, retry, update: (state: Partial<RoomState>) => act(() => {
+    now = { ...now, ...state }
+    for (const listen of listeners) listen()
+  }) }
+}
+
+test('shows the voice hint, accepts one retry and clears the action when the peer recovers', () => {
+  const { retry, update } = voicePanel({ failed: ['avery'], voiceHint: 'Check your network.' })
+  expect(screen.getByText('Check your network.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry voice' }))
+  expect(retry).toHaveBeenCalledTimes(1)
+  update({ retrying: true })
+  expect(screen.getByRole('button', { name: 'Checking voice…' })).toBeDisabled()
+  update({ retrying: false, failed: [], voiceHint: null })
+  expect(screen.queryByRole('button', { name: 'Retry voice' })).toBeNull()
+  expect(screen.queryByText('Check your network.')).toBeNull()
+})
+
+test('asks how people are heard in plain words, with everyone at full volume chosen first', () => {
+  const { chosen } = voicePanel()
   const choice = screen.getByRole('radiogroup', { name: 'How you hear people' })
   const full = within(choice).getByRole('radio', { name: 'Everyone at full volume' })
   const fade = within(choice).getByRole('radio', { name: 'Voices fade with distance' })

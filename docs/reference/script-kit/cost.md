@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`cost.procurementPlanDigest`](#costprocurementplandigest): Pin a separately retained procurement plan before reviewing it.
 - [`cost.reviewProcurement`](#costreviewprocurement): Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows.
+- [`cost.reviewMilestones`](#costreviewmilestones): Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }.
 - [`cost.reviewProcurementScopeSet`](#costreviewprocurementscopeset): Review retained procurement ledgers side by side.
 - [`cost.auditIntegrity`](#costauditintegrity): Compare the model with a pinned price in its original phase or across the whole job.
 - [`cost.captureBaseline`](#costcapturebaseline): Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff.
@@ -160,6 +161,65 @@ export default defineScript({
     const plan2 = { ...plan, id: "alternate-plan", budgetDigest: budget2.digest, estimateDigest: estimate2.digest };
     const other = cost.reviewProcurement(budget2, estimate2, { plan: plan2, digest: cost.procurementPlanDigest(plan2) });
     ctx.report("Independent purchase scopes", cost.reviewProcurementScopeSet([ledger, other]));
+  },
+});
+```
+
+</details>
+
+## cost.reviewMilestones
+
+Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }. Every document, decision and review is cited by id, revision and digest (sha384 or sha512 preferred). One row per milestone, first match wins: evidence_changed (an opts.observed digest for the same document revision differs from the pinned one), rejected, documents_missing (with the missing slots), awaiting_decision, accepted_evidence_recorded. shares says whether the shares add up to more than the whole scope. A document check, not a payment tool: every row says no invoice was created, no milestone was marked complete and no amount was worked out. Reads no model.
+
+```ts
+reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview
+```
+
+Topics: contract, milestone, delivery, commissioning, acceptance, advance, document register, evidence, cost, G-901
+
+Search phrases: which contract milestones have their documents, do we have the delivery letter and an accepted review, milestone document register, contract milestone evidence, payment milestone documents
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type MilestonePlan, type MilestoneRegister } from "@permitzip/bim-script";
+
+// Synthetic pins. A real register cites each document's sha384 or sha512 digest.
+const pin = (c: string) => "sha384:" + c.repeat(96);
+const cite = (id: string, c: string) => ({ id, revision: "A", digest: pin(c) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const plan: MilestonePlan = {
+      scopeId: "pump-supply",
+      contract: cite("CON-22-11", "0"),
+      milestones: [
+        { id: "Advance", trigger: "advance", shareBasisPoints: 1000, decision: cite("DEC-3", "1"), documents: ["advance bond"] },
+        { id: "Delivery", trigger: "delivery", shareBasisPoints: 6000, decision: cite("DEC-3", "1"), documents: ["delivery note", "test report"] },
+        { id: "Commissioning", trigger: "commissioning", shareBasisPoints: 2000, decision: cite("DEC-3", "1"), documents: ["commissioning sheet"] },
+        { id: "Acceptance", trigger: "acceptance", shareBasisPoints: 1000, decision: cite("DEC-3", "1"), documents: ["acceptance letter"] },
+      ],
+    };
+    const register: MilestoneRegister = {
+      entries: [
+        { milestoneId: "Advance", slot: "advance bond", document: cite("BOND-1", "2"), receivedOn: "2027-01-04",
+          review: { decision: "accepted", on: "2027-01-06", source: cite("RVW-1", "3") } },
+        { milestoneId: "Delivery", slot: "delivery note", document: cite("DN-1", "4"), receivedOn: "2027-03-10",
+          review: { decision: "accepted", on: "2027-03-11", source: cite("RVW-2", "5") } },
+        { milestoneId: "Commissioning", slot: "commissioning sheet", document: cite("CX-1", "6"), receivedOn: "2027-04-20",
+          review: { decision: "rejected", on: "2027-04-22", source: cite("RVW-3", "7") } },
+        { milestoneId: "Acceptance", slot: "acceptance letter", document: cite("ACC-1", "8"), receivedOn: "2027-05-02" },
+      ],
+    };
+    // The bond as the script read it today: a different digest from the one on record.
+    const read = cost.reviewMilestones(plan, register, { observed: [{ id: "BOND-1", revision: "A", digest: pin("9") }] });
+    ctx.report("Milestones", read.totals);
+    ctx.report("Rows", read.rows.map((r) => ({ id: r.id, trigger: r.trigger, status: r.status, missing: r.missing, invoiceCreated: r.invoiceCreated })));
+    ctx.report("Shares", read.shares.words);
   },
 });
 ```

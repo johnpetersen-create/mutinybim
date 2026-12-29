@@ -421,14 +421,24 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
   };
 }
 
-/** A mistake here costs meetings their relay, not the app: the start-up log names the setting, and people on open networks still connect. */
+/** Only an intentionally unconfigured host advertises direct guest voice. */
 function parseMeetingIce(env: NodeJS.ProcessEnv, origin: string): IceProvider | undefined {
+  const turn = Object.entries(env).some(([key, value]) => /^MUTINYBIM_WEB_(?:CF_)?TURN_/.test(key) && value?.trim());
+  if (!turn && /^\[\s*\]$/.test(env.MUTINYBIM_WEB_ICE_SERVERS?.trim() || "[]")) return undefined;
   try {
     return iceProvider(env, { prefix: "MUTINYBIM_WEB", ...(origin.startsWith("https://") ? { publicOrigin: origin } : {}) });
   } catch (err) {
     console.error("[mutinybim-web] meetings have no relay:", err instanceof Error ? err.message : "the settings can't be read");
-    return undefined;
+    // Keep the relay policy in force. An empty configured result is a temporary failure.
+    return async () => [];
   }
+}
+
+/** An empty success lets browsers expose their addresses to guests. Never send it on a provider outage. */
+export async function meetingRelayAnswer(provider: IceProvider | undefined, expiresAt: number) {
+  if (!provider) return { iceServers: [], expiresAt };
+  const iceServers = await provider(expiresAt);
+  return iceServers.length ? { iceServers, expiresAt } : null;
 }
 
 /** A machine of the app's own on the private network (render machine, script machine), as configured. */

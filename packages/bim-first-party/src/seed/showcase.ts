@@ -92,6 +92,7 @@ import { showcaseInstallSheet } from "./showcase-install-sheet";
 import { showcasePcfLineworkSheet } from "./showcase-pcf-linework";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
 import { showcaseBudgetReview } from "./showcase-budget-review";
+import { showcaseContractMilestonesSheet } from "./showcase-contract-milestones";
 import { showcaseEstimateArithmeticSheet } from "./showcase-estimate-arithmetic";
 import { sourceIntakeShowcaseCommands } from "./source-intake-showcase";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
@@ -99,6 +100,7 @@ import { PONDING_GROUP, showcasePonding } from "./showcase-ponding";
 import { showcaseSweptSolids } from "./showcase-swept-solids";
 import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseBucketCuts, showcaseBucketCutSheet, showcaseBucketGround } from "./showcase-bucket-cut";
+import { showcasePool } from "./showcase-pool";
 import { showcaseRoad } from "./showcase-road";
 import { showcaseRoadGrading } from "./showcase-road-grading";
 import { showcaseRoadJunction } from "./showcase-road-junction";
@@ -233,6 +235,7 @@ import { appendShowcaseStepSymbol } from "./showcase-step-symbol";
 import { FOOTING_STEP_GROUP, appendShowcaseFootingStep } from "./showcase-footing-step";
 import { showcaseAssetBasisPlate } from "./showcase-asset-basis";
 import { showcaseFireEvidencePlate } from "./showcase-fire-evidence";
+import { showcaseReferenceAreaPlate } from "./showcase-reference-area";
 import { showcaseLoadBasisTable } from "./showcase-load-basis";
 import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseSpaceRegionReview } from "./showcase-space-region";
@@ -356,13 +359,14 @@ import { EXCLUDE_RATING_SWAP, showcaseRatingCheckNote, showcaseRatingSwap } from
 import { showcaseLightingSheetCheck } from "./showcase-lighting-sheet-check";
 import { showcaseGroupedFindingsSheet } from "./showcase-grouped-findings";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
-import { showcaseFallHazardSheet } from "./showcase-fall-hazards";
+import { showcaseFallHazardSheet, showcaseFallHazardStages } from "./showcase-fall-hazards";
 import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
 import { MEDITERRANEAN_DRAIN_SYSTEM, showcaseMediterraneanFacade, showcaseMediterraneanFacadeDrain, showcaseMediterraneanFacadeSheet } from "./showcase-mediterranean-facade";
 import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
 import { showcaseLandscape, showcaseLandscapeSheet } from "./showcase-landscape";
 import { showcaseCatalogMatch } from "./showcase-catalog-match";
 import { showcaseLayerPackages } from "./showcase-layer-packages";
+import { showcaseRoomLayout } from "./showcase-room-layout";
 import { showcaseTileLayout } from "./showcase-tile-layout";
 import { showcaseCountertops } from "./showcase-countertop";
 import { showcaseCompartments } from "./showcase-compartments";
@@ -537,6 +541,7 @@ import { CLEANOUT_SYSTEMS, CLEANOUT_VENT_SYSTEM, showcaseCleanoutProposal, showc
 import { showcaseUtilityDemandSheet, showcaseUtilityDemandTemplates } from "./showcase-utility-demand";
 import { showcaseFixtureTagsSheet } from "./showcase-fixture-tags";
 import { showcaseFixtureSymbolsSheet } from "./showcase-fixture-symbols";
+import { showcaseVectorMarksSheet } from "./showcase-vector-marks";
 import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_GROUP, DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
 import { ROOFTOP_FOOTPRINT_IDS, showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
@@ -550,6 +555,7 @@ import { showcaseFloorCoverageSheet } from "./showcase-floor-coverage";
 import { showcaseBuildingStarter, showcaseBuildingStarterSheet } from "./showcase-building-starter";
 import { showcaseDesignOptionsSheet } from "./showcase-design-options";
 import { showcaseDesignValueSheet } from "./showcase-design-value";
+import { showcaseSeismicBaseShearSheet } from "./showcase-seismic-base-shear";
 import { showcaseMeasuredEnergySheet } from "./showcase-measured-energy";
 import { showcaseOptionVsBaseSheet } from "./showcase-option-vs-base";
 import { showcaseOptionReviewSheet } from "./showcase-option-review-sheet";
@@ -9068,11 +9074,14 @@ function buildShowcase(modelId: string): ModelState {
 
   m = showcaseAssetBasisPlate(m, runCmds);
   m = showcaseFireEvidencePlate(m, runCmds);
+  // G-929: an area recorded on a linked PDF page as two outlines less a shaft (#2344).
+  m = showcaseReferenceAreaPlate(m, runCmds);
   // G-942's second table (#2348): the electrical load basis for receptacle R-04, a pump with an unlinked schedule pin and an excluded future line.
   m = runCmds(m, showcaseLoadBasisTable(m));
   m = runCmds(m, [
     ...activityMapShowcaseCommands(m),
     ...showcaseBudgetReview(m),
+    ...showcaseContractMilestonesSheet(),
     soffitTakeoffStudy(),
     // On both campus plans the lawn wall displaces the automatic utility marks
     // onto the grid and lights. Keep the labels beside their parts with leaders.
@@ -9537,7 +9546,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBuildingCodeSheet(m));
   m = runCmds(m, showcaseGivenStair());
   m = runCmds(m, showcaseGivenStairSheet(m));
-  // A-1081: unguarded edges and openings of the Level 2 floor, terrace and east roof, against a supplied guard height and drop.
+  // A-1081: unguarded edges and openings of the Level 2 floor, terrace and east roof, against a supplied guard height and drop,
+  // with the terrace guard in a later construction stage than the floors, so its edges show as open only during construction.
+  m = runCmds(m, showcaseFallHazardStages());
   m = runCmds(m, showcaseFallHazardSheet(m));
   m = runCmds(m, showcaseDeckLoop());
   m = runCmds(m, showcaseDeckLoopSheet());
@@ -9558,6 +9569,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLayerPackages());
   // A-1152: which catalog record each of those materials is.
   m = runCmds(m, showcaseCatalogMatch());
+  // A-1154: does the design studio's furniture fit?
+  m = runCmds(m, showcaseRoomLayout());
   // C-124: a planted bed, counted and compared with its plant list.
   m = runCmds(m, showcasePlantList());
   // C-126: a pad sloped out to climbing ground.
@@ -9943,6 +9956,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFeatureLineExchange());
   // C-123: a street laid along one centreline.
   m = runCmds(m, showcaseRoad());
+  // C-136: a pool with its steps, finishes, coping and deck worked out from one definition.
+  m = runCmds(m, showcasePool());
   // C-114: made-up streets around the site from a map export, as reference linework with its source.
   m = runCmds(m, showcaseStreetReference());
   // C-131: a street graded into a slope.
@@ -10017,6 +10032,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDesignOptionsSheet());
   // G-977: a design value report, a live block reading what two recorded decisions changed each time it is drawn.
   m = runCmds(m, showcaseDesignValueSheet());
+  // S-701 (#2318): ASCE 7-22 equivalent lateral force base shear, a live block whose site and table values carry their sources.
+  m = runCmds(m, showcaseSeismicBaseShearSheet());
   // M-330: two synthetic utility years against the model's analytical estimate, month by month, as live blocks.
   m = runCmds(m, showcaseMeasuredEnergySheet());
   // G-978: design options against the base they start from, a live block that works each option on the model as it stands.
@@ -10062,6 +10079,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFixtureTagsSheet());
   // P-115: fixture and locker symbols read from a linked architectural sheet (plumbing.readFixtureSymbols).
   m = runCmds(m, showcaseFixtureSymbolsSheet());
+  // G-958 (#2356): is a mark on a linked vector PDF a copy of a chosen one (documents.reviewUnderlayVectorMarks)?
+  m = runCmds(m, showcaseVectorMarksSheet());
   // M-204 (#1251): a supply riser cut only at building stories, with a branch tapped 6" above the L1 Ceiling datum.
   m = runCmds(m, showcaseRiserDatumRuns(m));
   m = runCmds(m, showcaseRiserDatumSheet(m));

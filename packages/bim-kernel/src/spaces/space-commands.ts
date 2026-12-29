@@ -34,7 +34,7 @@ import { tableOccupants } from "./space-density";
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type OccupantsBasis, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type OccupantsBasis, type ReferenceMeasurement, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -50,7 +50,7 @@ import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "../placement/planned-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
-import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import { measureReferenceArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_MAX_RINGS, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -346,7 +346,12 @@ export const spaceCommandSchemas = [
     expectedMmPerUnit: z.number().finite().positive(),
     kind: z.enum(["count", "length", "area"]),
     pageSize: z.object({ x: z.number().finite().positive().max(1e9), y: z.number().finite().positive().max(1e9) }).strict(),
-    points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS),
+    /** The picked points. For an area, its outline; leave out when giving `outlines`. */
+    points: z.array(vec2).min(1).max(REFERENCE_MEASUREMENT_MAX_POINTS).optional(),
+    /** Area only: one area in several pieces, each a closed outline. In place of `points`. */
+    outlines: z.array(z.array(vec2).min(3).max(REFERENCE_MEASUREMENT_MAX_POINTS)).min(1).max(REFERENCE_AREA_MAX_RINGS).optional(),
+    /** Area only: holes cut out of the outlines, each wholly inside one outline. */
+    deductions: z.array(z.array(vec2).min(3).max(REFERENCE_MEASUREMENT_MAX_POINTS)).min(1).max(REFERENCE_AREA_MAX_RINGS).optional(),
   }).strict(),
   z.object({
     type: z.literal("review_reference_measurement"), underlayId: id, measurementId: id,
@@ -1443,11 +1448,29 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const prior = u.referenceMeasurements ?? [];
   if (prior.some((r) => r.id === c.measurementId)) refuse("already_exists", "This measurement was already recorded", [u.id]);
   if (prior.length >= REFERENCE_MEASUREMENT_MAX_ROWS) refuse("invalid_value", "This reference page already has the maximum number of measurement records", [u.id]);
-  const quantity = measureReferencePoints(c.kind, c.points, c.pageSize, u.calibration.mmPerUnit);
-  if (typeof quantity === "string") refuse("invalid_value", quantity, [u.id]);
+  if (c.points && c.outlines) refuse("invalid_value", "Give the area as points or as outlines, not both", [u.id]);
+  if (c.kind !== "area" && (c.outlines || c.deductions)) refuse("invalid_value", "Only an area can have several outlines or deductions", [u.id]);
+  if ((c.outlines || c.deductions) && !peerReadsServiceFeature(REFERENCE_AREA_DEDUCTIONS_FEATURE))
+    refuse("invalid_value", "This model server does not store areas with several outlines or deductions yet.", [u.id]);
+  const rings = c.outlines ?? (c.points ? [c.points] : []);
+  const first = rings[0];
+  if (!first) refuse("invalid_value", "Pick the points to measure on the page", [u.id]);
+  let measured: { readonly quantity: ReferenceMeasurement["quantity"]; readonly gross?: ReferenceMeasurement["quantity"]; readonly deducted?: ReferenceMeasurement["quantity"] };
+  if (c.kind === "area" && (rings.length > 1 || c.deductions)) {
+    const area = measureReferenceArea(rings, c.deductions ?? [], c.pageSize, u.calibration.mmPerUnit);
+    if (typeof area === "string") refuse("invalid_value", area, [u.id]);
+    measured = c.deductions ? area : { quantity: area.quantity };
+  } else {
+    const quantity = measureReferencePoints(c.kind, first, c.pageSize, u.calibration.mmPerUnit);
+    if (typeof quantity === "string") refuse("invalid_value", quantity, [u.id]);
+    measured = { quantity };
+  }
   put(e, { ...u, referenceMeasurements: [...prior, {
     id: c.measurementId, label: c.label, kind: c.kind, source: { ...source, format: "pdf", page: source.page, sourceDigest: c.expectedDigest },
-    calibration: u.calibration, pageSize: c.pageSize, points: c.points, quantity, review: "pending",
+    calibration: u.calibration, pageSize: c.pageSize, points: first,
+    ...(rings.length > 1 ? { otherOutlines: rings.slice(1) } : {}),
+    ...(c.deductions ? { deductions: c.deductions } : {}),
+    ...measured, review: "pending",
   }] });
   e.summary.push(`Recorded ${c.label} from ${source.name} for review. Model quantities didn't change`);
   return done(e);

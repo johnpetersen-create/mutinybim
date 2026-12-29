@@ -77,7 +77,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { lengthOptionIn } from "./length-option";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
@@ -91,9 +92,9 @@ export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
 export type { VehicleSteerInput } from "./kit-move";
-import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
-export type { ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
-export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import { blindShade, articulatedYard, heldTrack, loadedHandover, drivenMotion, move, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
+export type { FlexPaveInput, ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
+export type { FlexPaveCheck, ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
 export type { TrailerHitchCheck };
 export type { TrailerHitchInput } from "@permitzip/bim-moves";
@@ -110,6 +111,7 @@ import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./
 import { disciplinesInUseRead } from "./kit-disciplines";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { GroupedLintOptionsError, evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "@permitzip/bim-lint";
+import { clearanceEvidence as lintClearanceEvidence, type ClearanceEvidence as LintClearanceEvidence, type ClearanceEvidenceStatus } from "@permitzip/bim-lint";
 import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
 export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
 import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskChangeInput, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
@@ -1692,7 +1694,83 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
   });
 }
 
+/** `checks.clearanceEvidence`'s input (#2316). */
+export interface ClearanceEvidenceSpec {
+  /** The two elements, by id: two ducts, a duct and a slab, a pipe and a beam. */
+  readonly first: string;
+  readonly second: string;
+  /** The clearance between services the check would hold the pair to (default 1 in.). */
+  readonly softClearance?: Measure;
+  /** The clearance to architecture and structure (default 2 in.). */
+  readonly structureClearance?: Measure;
+}
+
+const CLEARANCE_EVIDENCE_OPTIONS = knownOptionKeys<ClearanceEvidenceSpec>({ first: true, second: true, softClearance: true, structureClearance: true });
+
+/** What one body of the pair was measured on (see `ClearanceEvidence.status`). */
+export interface ClearanceEvidenceBody {
+  readonly id: string;
+  readonly name: string;
+  /** "structure" (architecture, structure, roofs) or "service"; null when the body was not read. */
+  readonly role: "structure" | "service" | null;
+  /** exact: its solids are its surface. sampled: a round or oval section measured on corners on its curve. mesh: hulls of an imported mesh. envelope: an envelope round its lofts, which the real part stands inside. box: only its box. unread: not worked out. none: no body the check measures. */
+  readonly read: "exact" | "sampled" | "mesh" | "envelope" | "box" | "unread" | "none";
+  /** With `sampled`: how far its real surface can stand outside the corners. */
+  readonly facet?: Measure;
+}
+
+/** The numbers behind one pair's clearance. It tests nothing: compare `least` with `clearance` yourself. */
+export interface ClearanceEvidence {
+  readonly status: ClearanceEvidenceStatus;
+  readonly first: ClearanceEvidenceBody;
+  readonly second: ClearanceEvidenceBody;
+  /** The clearance the soft clash check holds this pair to; null when it was not measured. */
+  readonly clearance: Measure | null;
+  /** measured: the gap on the solids, the most the real gap can be. broad_phase_only: the gap between boxes or envelopes, the least it can be. */
+  readonly gap?: Measure;
+  /** measured: the least the real gap can be; equal to `gap` when both bodies are exact. */
+  readonly least?: Measure;
+  /** measured: how deep the solids overlap, when they do. */
+  readonly overlap?: Measure;
+  readonly note: string;
+}
+
+const evidenceLength = (mm: number): Measure => measure("length", mm, "mm");
+
+/** A clearance given as a length measure only, like `units.in(1)`: no bare number, no second unit label to misread. */
+function clearanceOptionMm(value: Measure | undefined, name: "softClearance" | "structureClearance"): number | undefined {
+  if (value === undefined) return undefined;
+  const what = `checks.clearanceEvidence: ${name}`;
+  if (!value || typeof value !== "object" || (value as { kind?: unknown }).kind !== "length") throw new ScriptBuildError(`${what} must be a length, like units.in(1).`);
+  let mm: number;
+  try {
+    mm = lengthOptionIn(value, "mm", what);
+  } catch (e) {
+    throw new ScriptBuildError(e instanceof Error ? e.message : String(e));
+  }
+  if (!(mm >= 0)) throw new ScriptBuildError(`${what} must be a length of 0 or more.`);
+  return mm;
+}
+
+function evidenceOf(e: LintClearanceEvidence): ClearanceEvidence {
+  const body = (b: LintClearanceEvidence["first"]): ClearanceEvidenceBody => {
+    const { facetMm, ...rest } = b;
+    return { ...rest, ...(facetMm !== undefined ? { facet: evidenceLength(facetMm) } : {}) };
+  };
+  return {
+    status: e.status,
+    first: body(e.first),
+    second: body(e.second),
+    clearance: e.clearanceMm === null ? null : evidenceLength(e.clearanceMm),
+    ...(e.gapMm !== undefined ? { gap: evidenceLength(e.gapMm) } : {}),
+    ...(e.leastMm !== undefined ? { least: evidenceLength(e.leastMm) } : {}),
+    ...(e.overlapMm !== undefined ? { overlap: evidenceLength(e.overlapMm) } : {}),
+    note: e.note,
+  };
+}
+
 export const checks = {
+  blindShade,
   /** Fire evidence for a handoff, one row per assembly. Read-only; never a pass. */
   assemblyFireEvidence,
   steerSlew,
@@ -1841,8 +1919,9 @@ export const checks = {
   /**
    * A fall-hazard design review: unguarded slab and roof edges and openings where the drop is more
    * than `minDrop` and nothing modelled reaches `guardHeight`, with parts near each run. Both are
-   * the person's to supply. Uses the guard rule's edge scan. Needs `reads: { all: true }`. Not a
-   * code compliance check or a safety certification.
+   * the person's to supply. Uses the guard rule's edge scan. With construction stages, each run
+   * and opening says whether it is open in the finished model or only until a later stage guards
+   * it (`timing`). Needs `reads: { all: true }`. Not a code compliance check or a safety certification.
    */
   fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport {
     assertFallHazardsSpec(spec);
@@ -1899,6 +1978,35 @@ export const checks = {
   /** Every matching finding (worst first): rule, elements, location and fix hint. Routed services are checked against native roof solids, including slopes. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     return runClashCheck(ctx, spec);
+  },
+  /**
+   * The numbers behind one pair's clearance (#2316), read the way the soft clash check reads it: what each body was
+   * measured on, the clearance the check holds the pair to, and the gap. `status`: `measured` on both bodies' solids;
+   * `broad_phase_only` when a body is known only by its box or by an envelope round its lofts (`gap` is then to that,
+   * the least the real gap can be); `unread` when a body's solid could not be worked out (not clear); `unsupported`
+   * when the check does not measure the pair (the same element, pieces joined end to end, phases that never stand
+   * together, an analytical stand-in, or an element with no body). A slab cut into pieces is measured as one slab.
+   * Give a clearance as a length, like `units.in(1)`. A round or oval section is measured on corners on its curve, so `least` can be under `gap`: the
+   * real gap is between them. It tests no clearance and changes nothing. Needs `reads: { all: true }`.
+   */
+  clearanceEvidence(ctx: ScriptContext, spec: ClearanceEvidenceSpec): ClearanceEvidence {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") throw new ScriptBuildError("checks.clearanceEvidence(ctx, spec) takes your script's ctx, then { first, second }.");
+    assertKnownOptions(spec, CLEARANCE_EVIDENCE_OPTIONS, "checks.clearanceEvidence");
+    for (const key of ["first", "second"] as const) {
+      if (typeof spec[key] !== "string" || !spec[key].trim()) throw new ScriptBuildError(`checks.clearanceEvidence needs ${key}: an element id.`);
+    }
+    const softClearanceMm = clearanceOptionMm(spec.softClearance, "softClearance");
+    const structureClearanceMm = clearanceOptionMm(spec.structureClearance, "structureClearance");
+    return onCompleteWorking(ctx, "checks.clearanceEvidence", (model) => {
+      for (const id of [spec.first, spec.second]) {
+        const el = model.elements[id];
+        if (!el || (el as { deleted?: boolean }).deleted) throw new ScriptBuildError(`checks.clearanceEvidence: no element ${id} in this model.`);
+      }
+      return evidenceOf(lintClearanceEvidence(model.elements, spec.first, spec.second, {
+        ...(softClearanceMm !== undefined ? { softClearanceMm } : {}),
+        ...(structureClearanceMm !== undefined ? { structureClearanceMm } : {}),
+      }));
+    });
   },
   /**
    * Beams, pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing

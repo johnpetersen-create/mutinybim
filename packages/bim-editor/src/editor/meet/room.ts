@@ -1,5 +1,5 @@
 import { voiceCertificate } from '@permitzip/bim-meetings/certificate'
-import { connections, type Mesh } from '@permitzip/bim-meetings/mesh'
+import { connections, hasTurn, type Mesh, type VoiceFailure } from '@permitzip/bim-meetings/mesh'
 import { watchTalking } from '@permitzip/bim-meetings/talking'
 import { canLockVoice, voiceLock, type VoiceLock } from '@permitzip/bim-meetings/voice-lock'
 import { IN_FULL, type VoicePlace } from '@permitzip/bim-meetings/voice-stage'
@@ -11,10 +11,17 @@ const CHAT_KEPT = 100
 const RELAY_EARLY_MS = 5 * 60_000
 /** An assistant that listens takes a request at once. Between two of its calls there can be a few seconds. */
 const NOBODY_LISTENS_MS = 20_000
-/** With none yet, ask again this soon. */
-const RELAY_AGAIN_MS = 60_000
+/** Leave room for manual retries in a guest link's 24 requests per ten minutes, shared by up to eight people. */
+const RELAY_AGAIN_MS = 5 * 60_000
 /** Several connections' worth of notes, for the second it takes the relay to answer. */
 const EARLY_NOTES = 200
+
+const VOICE_HINTS: Partial<Record<VoiceFailure, string>> = {
+  encryption: "This browser couldn't start encrypted voice. Update the browser and rejoin.",
+  signaling: 'No voice setup message arrived from the other browser. Ask that person to retry voice or rejoin.',
+  negotiation: "This browser couldn't set up the voice connection. Retry voice or update both browsers.",
+  relay: 'This browser found no relay address. Try another network or ask the host to check TURN access.',
+}
 
 export interface Relay {
   readonly iceServers: RTCIceServer[]
@@ -68,6 +75,8 @@ export interface RoomState {
   readonly soundBlocked: boolean
   /** People whose voice couldn't connect, for the retry button. */
   readonly failed: readonly string[]
+  readonly voiceHint: string | null
+  readonly retrying: boolean
   readonly notice: string | null
   /** Who just came or went. Gone after a few seconds. */
   readonly passing: string | null
@@ -91,6 +100,8 @@ export class MeetRoom {
   private lock: VoiceLock | null = null
   private state: RoomState | null = null
   private relay: RTCIceServer[] = []
+  private relayProblem = false
+  private fetching: Promise<void> | null = null
   /** The server said it has no relay. Until it has answered, nothing with a guest in it may connect directly. */
   private direct: boolean
   /** Connection notes with a guest that came before this browser knew how it may reach them. */
@@ -137,22 +148,38 @@ export class MeetRoom {
     await relay
   }
 
-  private async renewRelay(): Promise<void> {
-    if (!this.port.relay) return
+  private renewRelay(): Promise<void> {
+    return this.fetching ??= this.fetchRelay().finally(() => { this.fetching = null })
+  }
+
+  private async fetchRelay(): Promise<void> {
+    if (!this.port.relay || this.stopped.signal.aborted) return
     clearTimeout(this.relayTimer)
+    const request = new AbortController()
+    const cancel = () => request.abort()
+    const deadline = setTimeout(cancel, 8000)
+    this.stopped.signal.addEventListener('abort', cancel, { once: true })
     try {
-      const { iceServers, expiresAt } = await this.port.relay(this.stopped.signal)
+      const { iceServers, expiresAt } = await this.port.relay(request.signal)
       if (this.stopped.signal.aborted) return
+      // Never downgrade an existing relay policy on a partial refresh. Keep the last settings.
+      if (!hasTurn(iceServers) && (hasTurn(this.relay) || (!iceServers.length && this.relay.length))) throw new Error('Relay unavailable')
       this.relay = iceServers
       this.direct = iceServers.length === 0
+      this.relayProblem = !this.direct && !hasTurn(iceServers)
       this.mesh?.setIceServers(iceServers)
       if (this.state) this.setPeople(this.state.people)
-      for (const note of this.early.splice(0)) this.takeNote(note)
-      this.relayTimer = setTimeout(() => { void this.renewRelay() }, Math.max(60_000, expiresAt - Date.now() - RELAY_EARLY_MS))
-    } catch (err) {
+      if (!this.relayProblem) for (const note of this.early.splice(0)) this.takeNote(note)
+      const next = this.relayProblem ? RELAY_AGAIN_MS : Math.max(60_000, expiresAt - Date.now() - RELAY_EARLY_MS)
+      this.relayTimer = setTimeout(() => { void this.renewRelay() }, next)
+    } catch {
       if (this.stopped.signal.aborted) return
-      this.relayTimer = setTimeout(() => { void this.renewRelay() }, this.relay.length > 0 ? RELAY_EARLY_MS : RELAY_AGAIN_MS)
-      console.warn('[meeting] no relay, so voice only connects directly:', err instanceof Error ? err.message : err)
+      this.relayProblem = true
+      if (this.state) this.setPeople(this.state.people)
+      this.relayTimer = setTimeout(() => { void this.renewRelay() }, RELAY_AGAIN_MS)
+    } finally {
+      clearTimeout(deadline)
+      this.stopped.signal.removeEventListener('abort', cancel)
     }
   }
 
@@ -231,7 +258,7 @@ export class MeetRoom {
     this.closeMesh()
     this.state = {
       you: event.you, host: event.host, startedAt: event.startedAt, people: event.people, canEnd: event.canEnd,
-      muted: true, noVoice: null, direct: false, fading: previous?.fading ?? false, chat: previous?.chat ?? [], asks: [], unheard: previous?.unheard ?? null, changes: [], soundBlocked: false, failed: [], notice: null, passing: null,
+      muted: true, noVoice: null, direct: false, fading: previous?.fading ?? false, chat: previous?.chat ?? [], asks: [], unheard: previous?.unheard ?? null, changes: [], soundBlocked: false, failed: [], voiceHint: null, retrying: false, notice: null, passing: null,
     }
     this.sentFlags = JSON.stringify([true, false])
     const noVoice = this.startVoice(event)
@@ -252,7 +279,7 @@ export class MeetRoom {
     worker.addEventListener('error', () => {
       if (this.lock !== lock) return
       this.closeMesh()
-      this.change({ muted: true, noVoice: "Voice couldn't start. Reload the page to try again. Everything else in the meeting works." })
+      this.change({ muted: true, failed: [], voiceHint: null, retrying: false, noVoice: "Voice couldn't start. Reload the page to try again. Everything else in the meeting works." })
     })
     lock.setKey(event.voiceKey.epoch, event.voiceKey.key)
     this.lock = lock
@@ -270,9 +297,9 @@ export class MeetRoom {
   }
 
   private takeNote({ from, data }: Extract<MeetingEvent, { kind: 'signal' }>): void {
-    this.mesh?.receive({ sender: from, payload: data }).catch((err: unknown) => {
-      // The connection times out and retries by itself.
-      console.warn('[meeting] a connection note could not be used:', err instanceof Error ? err.message : err)
+    this.mesh?.receive({ sender: from, payload: data }).catch(() => {
+      // The connection times out and retries by itself. Browser errors can contain private addresses.
+      console.warn('[meeting] a connection note could not be used.')
     })
   }
 
@@ -282,7 +309,7 @@ export class MeetRoom {
 
   /** Nothing with a guest in it starts until the server has said whether it has a relay. */
   private waits(p: MeetingPerson | undefined): boolean {
-    return !this.direct && this.relay.length === 0 && this.withGuest(p)
+    return !this.direct && !hasTurn(this.relay) && this.withGuest(p)
   }
 
   /** Everyone at full volume, or each voice from where that person stands while people walk. */
@@ -309,7 +336,7 @@ export class MeetRoom {
     for (const p of others) this.mesh?.silence(p.id, p.muted)
     // Both ends of a connection with a guest in it keep to the relay, or one of them would still give the other's address away.
     this.mesh?.update(others.filter((p) => !this.waits(p)).map((p) => ({ ...p, relayOnly: !this.direct && this.withGuest(p) })))
-    this.change({ people, direct: this.direct && people.some((p) => p.guest) })
+    this.change({ people, ...this.failures(people), direct: this.direct && people.some((p) => p.guest) })
   }
 
   /** The connections or this person's own microphone changed. */
@@ -323,10 +350,25 @@ export class MeetRoom {
       this.talking = false
       this.stopTalkingWatch = mic ? watchTalking(mic, (talking) => { this.talking = talking; this.sendFlags() }) : undefined
     }
-    const failed = state.people.filter((p) => p.id !== state.you && mesh.state(p.id) === 'failed').map((p) => p.id)
-    // A page that was busy loading can answer after everyone gave up on it, and then all is well.
-    this.change({ muted: mesh.muted(), failed, ...(failed.length === 0 && state.notice === this.warned ? { notice: null } : {}) })
+    this.change({ muted: mesh.muted(), ...this.failures(state.people) })
     this.sendFlags()
+  }
+
+  private failures(people: readonly MeetingPerson[]): Partial<RoomState> {
+    const { mesh, state } = this
+    if (!mesh || !state) return {}
+    const failed = people.filter((p) => p.id !== state.you && (mesh.state(p.id) === 'failed' || (this.relayProblem && this.waits(p)))).map((p) => p.id)
+    const [first] = failed
+    if (first === undefined) return { failed, voiceHint: null, ...(state.notice === this.warned ? { notice: null } : {}) }
+    const cause = mesh.failure(first)
+    const guidance = cause && VOICE_HINTS[cause]
+    if (guidance) return { failed, voiceHint: guidance }
+    const voiceHint = this.relayProblem
+      ? 'Voice relay settings are unavailable. Retry voice or use chat.'
+      : hasTurn(this.relay)
+        ? 'Try switching between Wi-Fi and mobile data, then retry voice.'
+        : 'This server provided no voice relay. Try another network or ask the host to check the relay.'
+    return { failed, voiceHint }
   }
 
   private sendFlags(): void {
@@ -373,8 +415,16 @@ export class MeetRoom {
     this.mesh?.listen()
   }
 
-  retry(): void {
-    this.mesh?.retry()
+  async retry(): Promise<void> {
+    const mesh = this.mesh
+    if (!mesh || !this.state?.failed.length || this.state.retrying) return
+    this.change({ retrying: true })
+    try {
+      await this.renewRelay()
+      if (this.mesh === mesh) mesh.retry()
+    } finally {
+      if (this.mesh === mesh) this.change({ retrying: false })
+    }
   }
 
   /** The line to the model dropped. The server has let go of this person, so voice stops until they are back in. */
@@ -382,7 +432,7 @@ export class MeetRoom {
     if (!this.state) return
     this.speakAgain = this.mesh !== null && !this.mesh.muted()
     this.closeMesh()
-    this.change({ muted: true, failed: [], notice: 'The connection dropped. Coming back…' })
+    this.change({ muted: true, failed: [], voiceHint: null, retrying: false, notice: 'The connection dropped. Coming back…' })
   }
 
   /** Whether to start the meeting again after a dropped line: only when nobody else was in it to keep it going. */

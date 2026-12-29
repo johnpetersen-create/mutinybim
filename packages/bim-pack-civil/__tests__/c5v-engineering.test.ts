@@ -5,7 +5,7 @@
  * composite C, Manning full flow, stationing on an alignment with an arc,
  * and the two calcs.
  */
-import { qty, to } from "@permitzip/bim-units";
+import { qty, to, type Quantity } from "@permitzip/bim-units";
 import { asElementId } from "@permitzip/bim-kernel";
 import type { PathPlacement } from "@permitzip/bim-kernel/placement";
 import { compositeCoefficient, rationalRunoff, runoffCoefficientRow } from "../src/runoff";
@@ -41,6 +41,60 @@ describe("rational method Q = C·i·A", () => {
     ]);
     expect(c).toBeCloseTo(0.568163, 5);
     expect(runoffCoefficientRow("lawn_heavy_average")?.design).toBe(0.2);
+  });
+
+  it("rejects negative composite subareas even when the resulting C would be within 0–1", () => {
+    const area = (n: number) => qty("area", n, "m2");
+    expect(() => compositeCoefficient([{ c: 0.75, area: area(2) }, { c: 0.25, area: area(-1) }])).toThrow(/component area.*non-negative/);
+    expect(() => compositeCoefficient([{ c: 0.5, area: area(3) }, { c: 0.25, area: area(-1) }])).toThrow(/component area.*non-negative/);
+    expect(() => compositeCoefficient([{ c: 0.5, area: area(-1) }])).toThrow(RangeError);
+    expect(() => compositeCoefficient([{ c: 0.4, area: area(1) }, { c: 0.4, area: area(-1) }])).toThrow(RangeError);
+  });
+
+  it("rejects non-finite composite areas and totals, including overflow after unit conversion", () => {
+    for (const area of [
+      qty("area", Number.MAX_VALUE, "ha"),
+      qty("area", -Number.MAX_VALUE, "ha"),
+      NaN as Quantity<"area">,
+      Infinity as Quantity<"area">,
+      -Infinity as Quantity<"area">,
+      "2" as unknown as Quantity<"area">,
+    ]) {
+      expect(() => compositeCoefficient([{ c: 0.5, area }])).toThrow(/component area.*finite/);
+    }
+    const large = qty("area", Number.MAX_VALUE, "m2");
+    expect(compositeCoefficient([{ c: 0.5, area: large }])).toBe(0.5);
+    expect(() => compositeCoefficient([{ c: 0.5, area: large }, { c: 0.5, area: large }])).toThrow(/composite area totals.*finite/);
+    expect(() => compositeCoefficient([{ c: 1, area: large }, { c: 1, area: large }])).toThrow(/composite area totals.*finite/);
+  });
+
+  it("weights the same component area it checked even when the source changes", () => {
+    let reads = 0;
+    const component = { c: 0.25, get area() { return qty("area", ++reads <= 2 ? 1 : -1, "m2"); } };
+    // (0.5 × 3 + 0.25 × 1) / 4. Using −1 after validation would give 0.625.
+    expect(compositeCoefficient([{ c: 0.5, area: qty("area", 3, "m2") }, component])).toBe(0.4375);
+    expect(reads).toBe(1);
+  });
+
+  it("uses the checked runoff coefficient without reading it again", () => {
+    let reads = 0;
+    const component = { area: qty("area", 1, "m2"), get c() { return ++reads === 1 ? 0.25 : 2; } };
+    expect(compositeCoefficient([component])).toBe(0.25);
+    expect(reads).toBe(1);
+  });
+
+  it("retains zero areas, null empty totals and positive weighted runoff", () => {
+    const area = (n: number) => qty("area", n, "m2");
+    expect(compositeCoefficient([])).toBeNull();
+    expect(compositeCoefficient([{ c: 0.4, area: area(0) }, { c: 0.6, area: area(0) }])).toBeNull();
+    expect(compositeCoefficient([{ c: 0.25, area: area(0) }, { c: 0.75, area: area(4) }])).toBe(0.75);
+    const c = compositeCoefficient([{ c: 0.25, area: area(2) }, { c: 0.75, area: area(2) }]);
+    expect(c).toBe(0.5);
+    if (c === null) throw new Error("Expected positive composite area");
+    const intensity = qty("rainfall_intensity", 36, "mm/h");
+    expect(to(rationalRunoff(c, intensity, area(4)), "m3/s")).toBeCloseTo(0.00002, 15);
+    expect(() => rationalRunoff(c, intensity, area(-1))).toThrow(/negative/);
+    expect(() => compositeCoefficient([{ c: 1.1, area: area(1) }])).toThrow(/between 0 and 1/);
   });
 });
 

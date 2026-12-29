@@ -1,5 +1,5 @@
 import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest, type ModelState } from "@permitzip/bim-kernel";
-import type { ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -514,4 +514,82 @@ export async function timedVehiclePair(input: TimedVehiclePairSpec, replay?: { w
   }
   const body = { schema: timedPairSchema, request, answer };
   return { witness: { ...body, digest: timedPairDigest(body) }, check: { ok: true, answer } };
+}
+
+/** Caller-declared flex section. Blind drivers are dimensionless; shade
+ * drivers and all physical lengths are typed measures. No model read. */
+type FlexMeasureSpan = readonly [Measure, Measure];
+type FlexMeasureBox = readonly [FlexMeasureSpan, FlexMeasureSpan];
+type FlexPaveBase = {
+  readonly obstacles: readonly FlexMeasureBox[];
+  readonly folds: number;
+  readonly layer: Measure;
+  readonly foldReach: Measure;
+  readonly deployed: Measure;
+  readonly halfDepth: Measure;
+  readonly allowance: Measure;
+  readonly heightLimit: Measure;
+  readonly maxDepth: number;
+};
+export type FlexPaveInput = FlexPaveBase & (
+  | { readonly kind: "blind"; readonly driver: FlexBox }
+  | { readonly kind: "shade"; readonly driver: FlexMeasureBox }
+);
+const invalidFlex = (): never => { throw new ScriptBuildError("Give checks.blindShade plain records with typed length measures."); };
+function flexFields(input: unknown, keys: readonly string[]): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).length !== keys.length || !keys.every(key => Object.hasOwn(input, key))) return invalidFlex();
+  return input as Record<string, unknown>;
+}
+function flexLength(input: unknown): number {
+  const q = flexFields(input, ["kind", "value"]);
+  if (q.kind !== "length" || typeof q.value !== "number" || !Number.isFinite(q.value)) return invalidFlex();
+  return mm({ kind: "length", value: q.value });
+}
+function flexNumber(input: unknown): number {
+  return typeof input === "number" && Number.isFinite(input) ? input : invalidFlex();
+}
+function flexBox(input: unknown, convert: (value: unknown) => number): FlexBox {
+  if (!Array.isArray(input) || input.length !== 2) return invalidFlex();
+  const range = (v: unknown): readonly [number, number] => {
+    if (!Array.isArray(v) || v.length !== 2) return invalidFlex();
+    return [convert(v[0]), convert(v[1])];
+  };
+  return [range(input[0]), range(input[1])];
+}
+/** Normalize to the unchanged engine declaration on a synchronous plain copy,
+ * before the import, replay binding or solve. */
+function flexDeclaration(input: unknown): NativeFlexPaveInput {
+  const d = flexFields(input, ["kind", "driver", "obstacles", "folds", "layer", "foldReach", "deployed", "halfDepth", "allowance", "heightLimit", "maxDepth"]);
+  if ((d.kind !== "blind" && d.kind !== "shade") || !Array.isArray(d.obstacles)) return invalidFlex();
+  return {
+    kind: d.kind, driver: flexBox(d.driver, d.kind === "blind" ? flexNumber : flexLength),
+    obstacles: d.obstacles.map(v => flexBox(v, flexLength)), folds: flexNumber(d.folds),
+    layer: flexLength(d.layer), foldReach: flexLength(d.foldReach), deployed: flexLength(d.deployed),
+    halfDepth: flexLength(d.halfDepth), allowance: flexLength(d.allowance),
+    heightLimit: flexLength(d.heightLimit), maxDepth: flexNumber(d.maxDepth),
+  };
+}
+
+/** An independent replay of the current declaration, never recomputed. */
+export async function blindShade(input: FlexPaveInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: FlexPaveCheck }> {
+  const reject = { witness: null, check: { ok: false, reason: "shape" } } as const;
+  const limits = { depth: 64, entries: 50_000, characters: 2_000_000 };
+  let declaration: NativeFlexPaveInput, saved: unknown;
+  try {
+    declaration = flexDeclaration(copyPlainData(input, invalidFlex, limits));
+    const envelope = replay === undefined ? undefined : copyPlainData(replay, invalidFlex, limits);
+    const field = replayField(envelope, "witness");
+    if (field === null) return reject;
+    if (field) {
+      flexFields(envelope, ["witness"]);
+      saved = field.value;
+    }
+  } catch { return reject; }
+  const { proveFlexPave, checkDeclaredFlexPaveWitness } = await import("@permitzip/bim-moves");
+  try {
+    const witness = replay === undefined ? proveFlexPave(declaration) : saved;
+    const check = checkDeclaredFlexPaveWitness(witness, declaration);
+    return { witness: check.ok ? witness : null, check };
+  } catch { return reject; }
 }

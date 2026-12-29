@@ -302,6 +302,30 @@ it("hides the selected piece of a batch without scanning the others", () => {
   expect(shown()).toEqual([true, true, true]);
 });
 
+it("lays tints over authored geometry only while enabled and reuses the unchanged mesh", async () => {
+  const viewer = authoredViewerStub();
+  const scene = new THREE.Scene();
+  Object.assign(viewer, { scene });
+  viewer.setAuthored(model);
+  expect(scene.children).toHaveLength(0);
+  viewer.setElementTints([{ color: "#253f90", ids: [part.id] }]);
+  expect((await viewer.tintedElements()).get("#253f90")?.has(part.id)).toBe(true);
+  const body = scene.getObjectByName("element-tint-0")?.children[0];
+  expect(body).toBeInstanceOf(THREE.Mesh);
+  viewer.setAuthored(model);
+  await viewer.tintedElements();
+  expect(scene.getObjectByName("element-tint-0")?.children[0]).toBe(body);
+  const group = elementSolids(part, DEFAULT_ELEVATIONS, model)[0]!.group;
+  viewer.setGroupVisible(group, false);
+  expect((await viewer.tintedElements()).get("#253f90")?.size).toBe(0);
+  viewer.setGroupVisible(group, true);
+  expect((await viewer.tintedElements()).get("#253f90")?.has(part.id)).toBe(true);
+  viewer.setElementTints(null);
+  viewer.setAuthored(model);
+  expect(scene.children).toHaveLength(0);
+  expect((await viewer.tintedElements()).size).toBe(0);
+});
+
 it("rebuilds the selected-id preview index when authored solids redraw", () => {
   const viewer = authoredViewerStub();
   const nativeRoot = (viewer as unknown as { nativeRoot: THREE.Group }).nativeRoot;

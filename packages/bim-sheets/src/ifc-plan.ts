@@ -12,6 +12,8 @@
  *   - link placement (IFC -> host IFC, metres) is applied once, last.
  * No recentering: models open with COORDINATE_TO_ORIGIN false and the
  * derivation refuses a translation in the mesh normalisation.
+ *   - a file with no object that measurement can use is placed from its length
+ *     unit instead, then checked against its own shapes (ifc-unit-frame.ts).
  */
 import { createHash } from "node:crypto";
 import * as WebIFC from "web-ifc";
@@ -47,30 +49,18 @@ import {
   type Mat4,
   type Vec3,
 } from "./plan-geometry";
+import { basis, direction, directBodyItems, enumToken, field, type IfcApi, line, listOf, numberOf, placement3d, point, refOf, stringOf, typeName } from "./ifc-lines";
+import { IfcFrameError, type IfcFrameReason, type IfcModelFrame, unitFrame } from "./ifc-unit-frame";
 import { LinkedHiddenLines, closedLoops, facingOutline3d, normalZ, symbolDepth } from "./linked-hidden-lines";
 
-export type IfcApi = WebIFC.IfcAPI;
 export { fromRowMajor, IDENTITY4 } from "./plan-geometry";
+export { IfcFrameError, type IfcFrameReason, type IfcModelFrame, type IfcApi };
 
 /** Element types sampled to measure web-ifc's mesh normalisation (unmapped bodies first). */
 const FRAME_SAMPLE_TYPES = [WebIFC.IFCWALL, WebIFC.IFCSLAB, WebIFC.IFCPIPESEGMENT, WebIFC.IFCDUCTSEGMENT, WebIFC.IFCCOLUMN];
 
-export interface IfcModelFrame {
-  /** Metres per project length unit, from IfcUnitAssignment. */
-  readonly lengthUnitMetres: number;
-  readonly lengthUnitName: string;
-  /** web-ifc mesh world (metres, Y-up) -> IFC project space (metres, Z-up). */
-  readonly meshToIfcMetres: Mat4;
-  readonly derivation: {
-    readonly samples: number;
-    readonly agreeing: number;
-    /** Extrusions whose authored origin was checked against their mapped-back mesh. */
-    readonly originChecks: number;
-    readonly originsContained: number;
-    /** Uniform scale found in web-ifc's normalisation; must equal lengthUnitMetres. */
-    readonly meshScale: number;
-  };
-}
+/** Reasons that say today's measurement had nothing sound to go on, not that anything is wrong. */
+const UNSETTLED: ReadonlySet<IfcFrameReason> = new Set<IfcFrameReason>(["no geometry", "no extrusion origins", "origins outside meshes"]);
 
 export interface StoreyLevel {
   readonly name: string;
@@ -148,50 +138,6 @@ export interface PlanCutResult {
 // ---------------------------------------------------------------------------
 // Typed access to web-ifc lines (GetLine returns untyped objects).
 
-function field(line: unknown, key: string): unknown {
-  if (typeof line !== "object" || line === null || !(key in line)) return undefined;
-  return Reflect.get(line, key);
-}
-
-function refOf(value: unknown): number | undefined {
-  const v = field(value, "value");
-  return field(value, "type") === 5 && typeof v === "number" ? v : undefined;
-}
-
-function numberOf(value: unknown): number | undefined {
-  if (typeof value === "number") return value;
-  const v = field(value, "value");
-  if (typeof v === "number") return v;
-  const rep = field(value, "_representationValue");
-  if (typeof rep === "number") return rep;
-  const internal = field(value, "_internalValue");
-  if (typeof internal === "string") {
-    const n = Number(internal);
-    return Number.isFinite(n) ? n : undefined;
-  }
-  return undefined;
-}
-
-function stringOf(value: unknown): string | undefined {
-  const v = field(value, "value");
-  return typeof v === "string" && v.trim() ? v.trim() : undefined;
-}
-
-function listOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function line(api: IfcApi, modelId: number, id: number): unknown {
-  const l: unknown = api.GetLine(modelId, id);
-  return l;
-}
-
-function typeName(api: IfcApi, modelId: number, id: number): string {
-  const code: unknown = api.GetLineType(modelId, id);
-  if (typeof code !== "number" || !Number.isInteger(code)) throw new Error(`Invalid IFC type code for line #${id}.`);
-  return api.GetNameFromTypeCode(code).toUpperCase();
-}
-
 /**
  * The express ids a view hides one by one: each GlobalId's element and the
  * parts it is made of (IfcRelAggregates, nested). Null when it hides none, so
@@ -230,6 +176,12 @@ export function skippedExpressIds(api: IfcApi, modelId: number, globalIds: reado
 const SI_PREFIX: Record<string, number> = { MILLI: 1e-3, CENTI: 1e-2, DECI: 1e-1, KILO: 1e3 };
 
 export function lengthUnit(api: IfcApi, modelId: number): { metres: number; name: string } {
+  const unit = writtenLengthUnit(api, modelId);
+  if (!Number.isFinite(unit.metres) || unit.metres <= 0) throw new Error(`Unsupported length unit ${unit.name}`);
+  return unit;
+}
+
+function writtenLengthUnit(api: IfcApi, modelId: number): { metres: number; name: string } {
   const assignments = api.GetLineIDsWithType(modelId, WebIFC.IFCUNITASSIGNMENT);
   if (assignments.size() !== 1) throw new Error(`Expected one IfcUnitAssignment, found ${assignments.size()}`);
   const ua = line(api, modelId, assignments.get(0));
@@ -285,23 +237,6 @@ function planeAngleUnitRadians(api: IfcApi, modelId: number): number {
   return 1;
 }
 
-function directBodyItems(api: IfcApi, modelId: number, product: unknown): Set<number> {
-  const result = new Set<number>();
-  const shape = refOf(field(product, "Representation"));
-  if (shape === undefined) return result;
-  for (const r of listOf(field(line(api, modelId, shape), "Representations"))) {
-    const id = refOf(r);
-    if (id === undefined) continue;
-    const rep = line(api, modelId, id);
-    if (stringOf(field(rep, "RepresentationIdentifier"))?.toLowerCase() !== "body") continue;
-    for (const item of listOf(field(rep, "Items"))) {
-      const entity = refOf(item);
-      if (entity !== undefined) result.add(entity);
-    }
-  }
-  return result;
-}
-
 /**
  * Measure web-ifc's mesh normalisation N (raw IFC units, Z-up -> metres, Y-up).
  *
@@ -311,8 +246,20 @@ function directBodyItems(api: IfcApi, modelId: number, product: unknown): Set<nu
  * part for every body: require most bodies to agree, and its uniform scale to
  * equal the file's length unit. N's translation is then proven zero: each
  * extrusion's authored origin must land inside its own mesh, mapped back.
+ *
+ * A file without such objects, or whose profiles are drawn away from their
+ * extrusion origins, falls back to unitFrame.
  */
 export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
+  try {
+    return measuredFrame(api, modelId);
+  } catch (error) {
+    if (!(error instanceof IfcFrameError) || !UNSETTLED.has(error.reason)) throw error;
+    return unitFrame(api, modelId, lengthUnit(api, modelId));
+  }
+}
+
+function measuredFrame(api: IfcApi, modelId: number): IfcModelFrame {
   const unit = lengthUnit(api, modelId);
   interface Sample {
     readonly linear: Mat4;
@@ -355,7 +302,7 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
     const limit = samples.length + 60;
     for (const type of [WebIFC.IFCDOOR, WebIFC.IFCWINDOW]) sampleType(type, limit, true);
   }
-  if (!samples.length) throw new Error("No placed element geometry to derive the mesh frame from");
+  if (!samples.length) throw new IfcFrameError("no geometry", "No placed element geometry to derive the mesh frame from");
   let best: Mat4 = samples[0]?.linear ?? [];
   let bestCount = 0;
   for (const s of samples) {
@@ -366,12 +313,12 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
     }
   }
   if (bestCount < Math.ceil(samples.length * 0.8)) {
-    throw new Error(`Mesh normalisation is not consistent: ${bestCount}/${samples.length} body geometries agree`);
+    throw new IfcFrameError("inconsistent directions", `Mesh normalisation is not consistent: ${bestCount}/${samples.length} body geometries agree`);
   }
   const meshScale = uniformScale(best);
-  if (meshScale === null) throw new Error("web-ifc mesh normalisation is not a uniform scale + rotation");
+  if (meshScale === null) throw new IfcFrameError("uneven scale", "web-ifc mesh normalisation is not a uniform scale + rotation");
   if (Math.abs(meshScale - unit.metres) > 1e-9 * unit.metres) {
-    throw new Error(`web-ifc scaled meshes by ${meshScale}, but the file's length unit is ${unit.metres} m (${unit.name})`);
+    throw new IfcFrameError("wrong scale", `web-ifc scaled meshes by ${meshScale}, but the file's length unit is ${unit.metres} m (${unit.name})`);
   }
   const meshToIfcMetres = multiply(scaleMat(unit.metres), invertAffine(best));
 
@@ -396,15 +343,15 @@ export function deriveModelFrame(api: IfcApi, modelId: number): IfcModelFrame {
     const tol = 0.005;
     if ([0, 1, 2].every((a) => (o[a] ?? 0) * unit.metres >= (lo[a] ?? 0) - tol && (o[a] ?? 0) * unit.metres <= (hi[a] ?? 0) + tol)) contained += 1;
   }
-  if (!withOrigin.length) throw new Error("No direct extrusion origins to verify the linked IFC mesh placement");
+  if (!withOrigin.length) throw new IfcFrameError("no extrusion origins", "No direct extrusion origins to verify the linked IFC mesh placement");
   if (contained < Math.ceil(withOrigin.length * 0.8)) {
-    throw new Error(`Mesh positions do not match authored placements (${contained}/${withOrigin.length} extrusion origins inside their meshes): a recentering or unit is being applied`);
+    throw new IfcFrameError("origins outside meshes", `Mesh positions do not match authored placements (${contained}/${withOrigin.length} extrusion origins inside their meshes): a recentering or unit is being applied`);
   }
   return {
     lengthUnitMetres: unit.metres,
     lengthUnitName: unit.name,
     meshToIfcMetres,
-    derivation: { samples: samples.length, agreeing: bestCount, originChecks: withOrigin.length, originsContained: contained, meshScale },
+    derivation: { method: "measured", samples: samples.length, agreeing: bestCount, originChecks: withOrigin.length, originsContained: contained, meshScale },
   };
 }
 
@@ -467,26 +414,6 @@ export function indexPolyCurveSegments(bytes: Uint8Array): Map<number, ("arc" | 
   return out;
 }
 
-function placement3d(api: IfcApi, modelId: number, id: number | undefined): Mat4 {
-  if (id === undefined) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const p = line(api, modelId, id);
-  const loc = point(api, modelId, refOf(field(p, "Location")));
-  const z = direction(api, modelId, refOf(field(p, "Axis"))) ?? [0, 0, 1];
-  const xRaw = direction(api, modelId, refOf(field(p, "RefDirection"))) ?? [1, 0, 0];
-  return basis(loc, xRaw, z);
-}
-
-function basis(origin: Vec3, xRaw: Vec3, zRaw: Vec3, scale = 1): Mat4 {
-  const zl = Math.hypot(...zRaw);
-  const z: Vec3 = [zRaw[0] / zl, zRaw[1] / zl, zRaw[2] / zl];
-  const d = xRaw[0] * z[0] + xRaw[1] * z[1] + xRaw[2] * z[2];
-  const xo: Vec3 = [xRaw[0] - d * z[0], xRaw[1] - d * z[1], xRaw[2] - d * z[2]];
-  const xl = Math.hypot(...xo);
-  const x: Vec3 = [xo[0] / xl, xo[1] / xl, xo[2] / xl];
-  const y: Vec3 = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
-  return [x[0] * scale, x[1] * scale, x[2] * scale, 0, y[0] * scale, y[1] * scale, y[2] * scale, 0, z[0] * scale, z[1] * scale, z[2] * scale, 0, origin[0], origin[1], origin[2], 1];
-}
-
 function transformOperator(api: IfcApi, modelId: number, id: number | undefined): Mat4 {
   if (id === undefined) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const t = line(api, modelId, id);
@@ -495,18 +422,6 @@ function transformOperator(api: IfcApi, modelId: number, id: number | undefined)
   const x = direction(api, modelId, refOf(field(t, "Axis1"))) ?? [1, 0, 0];
   const z = direction(api, modelId, refOf(field(t, "Axis3"))) ?? [0, 0, 1];
   return basis(origin, x, z, numberOf(field(t, "Scale")) ?? 1);
-}
-
-function point(api: IfcApi, modelId: number, id: number | undefined): Vec3 {
-  if (id === undefined) return [0, 0, 0];
-  const c = listOf(field(line(api, modelId, id), "Coordinates")).map((v) => numberOf(v) ?? 0);
-  return [c[0] ?? 0, c[1] ?? 0, c[2] ?? 0];
-}
-
-function direction(api: IfcApi, modelId: number, id: number | undefined): Vec3 | undefined {
-  if (id === undefined) return undefined;
-  const c = listOf(field(line(api, modelId, id), "DirectionRatios")).map((v) => numberOf(v) ?? 0);
-  return [c[0] ?? 0, c[1] ?? 0, c[2] ?? 0];
 }
 
 function booleanOf(value: unknown, fallback: boolean): boolean {
@@ -722,13 +637,6 @@ function footprintSegments(ctx: SymbolContext, elementId: number, footprintOnly 
 
 // ---------------------------------------------------------------------------
 // Dynamic 2D symbol metadata extraction (for pack-contributed `synthesizeSymbol`).
-
-function enumToken(value: unknown): string | undefined {
-  const raw = typeof value === "string" ? value.trim() : stringOf(value);
-  if (!raw) return undefined;
-  const cleaned = raw.replace(/^\.+|\.+$/g, "").trim().toUpperCase();
-  return cleaned.length > 0 && cleaned !== "NOTDEFINED" ? cleaned : undefined;
-}
 
 function buildTypeByElement(api: IfcApi, modelId: number): Map<number, number> {
   const map = new Map<number, number>();
@@ -1427,7 +1335,8 @@ export function cutIfcSection(api: IfcApi, modelId: number, opts: SectionCutOpti
 
 /** Every storey in the file with its elevation in the host frame (mm), for matching a view's level. */
 export function listStoreys(api: IfcApi, modelId: number, ifcToHostMetres: Mat4): Array<{ name: string; elevationMm: number }> {
-  const frame = deriveModelFrame(api, modelId);
+  // Heights need only the unit. The cut that follows still refuses a file whose shapes can't be placed.
+  const { metres } = lengthUnit(api, modelId);
   const ids = api.GetLineIDsWithType(modelId, WebIFC.IFCBUILDINGSTOREY);
   const out: Array<{ name: string; elevationMm: number }> = [];
   for (let i = 0; i < ids.size(); i++) {
@@ -1436,7 +1345,7 @@ export function listStoreys(api: IfcApi, modelId: number, ifcToHostMetres: Mat4)
     const placement = refOf(field(s, "ObjectPlacement"));
     if (!name || placement === undefined) continue;
     const world = mat4(api.GetWorldTransformMatrix(modelId, placement));
-    const z = apply(multiply(scaleMat(1000), ifcToHostMetres), 0, 0, (world[14] ?? 0) * frame.lengthUnitMetres)[2];
+    const z = apply(multiply(scaleMat(1000), ifcToHostMetres), 0, 0, (world[14] ?? 0) * metres)[2];
     out.push({ name, elevationMm: Math.round(z * 10) / 10 });
   }
   return out;

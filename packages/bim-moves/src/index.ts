@@ -48,3 +48,7 @@ export { solveDockLeveller, readDockLeveller, type DockLevellerFixture, type Doc
 
 // Declared static deck-hinge moment margin, interpreted by the existing joint graph.
 export { proveMomentBalance, readMomentBalanceWitness, type MomentBalanceInput, type MomentBalanceAnswer } from "./geometry/moment-balance";
+
+// Declared guided blind/shade section; no model inventory read.
+export { flexBlindFixture, flexShadeFixture, proveFlexPave, type FlexPaveInput, type FlexBox } from "./geometry/flex-pave";
+export { checkDeclaredFlexPaveWitness, type FlexPaveCheck } from "./geometry/flex-pave-witness";

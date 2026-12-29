@@ -11,6 +11,10 @@ import { fallHazards, type FallHazardReport } from "@permitzip/bim-pack-architec
  * walls guard theirs. The plan marks each unguarded run (FH-n) and each
  * opening (FO-n). A design review of what is modelled, not a code check or a
  * safety certification.
+ *
+ * The four surfaces are put in a "frame and floors" construction stage and
+ * the terrace's glass guard in a later "guards" stage, so the terrace edges
+ * are listed as open only during construction: guarded once the guard is up.
  */
 const FT = 304.8;
 const IN = 25.4;
@@ -18,6 +22,23 @@ const VIEW = "view-a1081-fall-hazards";
 const SHEET = "sheet-a1081-fall-hazards";
 export const SHOWCASE_FALL_HAZARD_IDS = ["slab-l2-main", "slab-l2-terrace", "deck-roof-east", "roof-east-flat"] as const;
 export const SHOWCASE_FALL_HAZARD_SPEC = { guardHeightMm: 42 * IN, minDropMm: 30 * IN, nearMm: 10 * FT, minOpeningMm: 12 * IN } as const;
+export const SHOWCASE_FALL_HAZARD_STAGES = { frame: "stage-main-frame", guards: "stage-main-guards" } as const;
+/** The terrace's glass guard, put up in the later stage. */
+export const SHOWCASE_FALL_HAZARD_LATE_GUARD = "rail-l2-balcony";
+const STAGE_NAMES = { frame: "Main building: frame, floors and east roof", guards: "Main building: terrace guard" } as const;
+
+/**
+ * Two undated construction stages for the main building, ordered after the
+ * campus stages: the floors and the east roof, then the terrace guard.
+ */
+export function showcaseFallHazardStages(): readonly Command[] {
+  return [
+    { type: "add_construction_stage", stageId: SHOWCASE_FALL_HAZARD_STAGES.frame, name: STAGE_NAMES.frame, order: 100 },
+    { type: "add_construction_stage", stageId: SHOWCASE_FALL_HAZARD_STAGES.guards, name: STAGE_NAMES.guards, order: 101 },
+    { type: "set_construction_stage", elementIds: [...SHOWCASE_FALL_HAZARD_IDS], stageId: SHOWCASE_FALL_HAZARD_STAGES.frame },
+    { type: "set_construction_stage", elementIds: [SHOWCASE_FALL_HAZARD_LATE_GUARD], stageId: SHOWCASE_FALL_HAZARD_STAGES.guards },
+  ];
+}
 
 // A note is stored as text, so print both systems even after a project unit switch.
 const dimension = (mm: number): string => `${Math.round(mm)} mm (${Math.round(mm / IN * 10) / 10} in)`;
@@ -33,11 +54,12 @@ export function showcaseFallHazardSheet(model: ModelState): readonly Command[] {
   const edgeRows = r.edges.map((e) => {
     const near = e.nearby.filter((n) => n.kind === "part").map((n) => `${n.id} ${dimension(n.distanceMm)}`);
     const guard = e.guard === "low" ? `guard ${dimension(e.guardMm ?? 0)} above the surface (${e.guardIds.join(", ")})` : "no guard";
-    return `${e.tag}  ${e.surfaceId} edge ${e.edge}: ${dimension(e.lengthMm)} long, drop ${dimension(e.dropMm)}, ${guard}${near.length ? `; near ${near.join(", ")}` : ""}.`;
+    const timing = e.openWhile ? `CONSTRUCTION ONLY: open from "${e.openWhile.from.name}" until "${e.openWhile.until.name}" puts up ${e.openWhile.laterIds.join(", ")}` : "PERMANENT";
+    return `${e.tag}  ${e.surfaceId} edge ${e.edge}: ${timing}; ${dimension(e.lengthMm)} long, drop ${dimension(e.dropMm)}, ${guard}${near.length ? `; near ${near.join(", ")}` : ""}.`;
   });
   const openingRows = r.openings.map((o) =>
-    `${o.tag}  ${o.surfaceId} opening ${o.opening}: ${dimension(o.widthMm)} x ${dimension(o.depthMm)}, drop ${dimension(o.dropMm)}, ${o.covered ? `covered by ${o.coverIds.join(", ")}` : "open"}, guard ${o.guarded.replace("_", " ")}${o.hazard ? " - HAZARD" : ""}.`);
-  const surfaceRows = r.surfaces.map((s) => `${s.id}: ${dimension(s.guardedMm)} guarded, ${dimension(s.unguardedMm)} unguarded${s.guardIds.length ? ` (guards: ${s.guardIds.slice(0, 6).join(", ")}${s.guardIds.length > 6 ? ", ..." : ""})` : ""}.`);
+    `${o.tag}  ${o.surfaceId} opening ${o.opening}: ${dimension(o.widthMm)} x ${dimension(o.depthMm)}, drop ${dimension(o.dropMm)}, ${o.covered ? `covered by ${o.coverIds.join(", ")}` : "open"}, guard ${o.guarded.replace("_", " ")}${o.hazard ? " - HAZARD" : ""}${o.openWhile ? ` - OPEN DURING CONSTRUCTION until "${o.openWhile.until.name}"` : ""}.`);
+  const surfaceRows = r.surfaces.map((s) => `${s.id}: ${dimension(s.guardedMm)} guarded, ${dimension(s.unguardedMm)} unguarded, ${dimension(s.constructionOnlyMm)} open only during construction${s.guardIds.length ? ` (guards: ${s.guardIds.slice(0, 6).join(", ")}${s.guardIds.length > 6 ? ", ..." : ""})` : ""}.`);
   const marks: Command[] = [];
   // A deck and its roof can have different openings but share a perimeter.
   // Mark the line once and list every measured height under its own tag.
@@ -51,7 +73,9 @@ export function showcaseFallHazardSheet(model: ModelState): readonly Command[] {
   for (const group of byRun.values()) {
     const e = group[0];
     if (!e) continue;
-    marks.push({ type: "add_drawing_item", itemId: `a1081-run-${e.tag}`, ownerId: VIEW, shape: "line", points: [e.from, e.to], lineStyle: { weight: "heavy", pattern: "dashed" } });
+    // A permanent run is dashed, an edge open only during construction dotted.
+    const pattern = group.some((run) => run.timing === "permanent") ? "dashed" : "dotted";
+    marks.push({ type: "add_drawing_item", itemId: `a1081-run-${e.tag}`, ownerId: VIEW, shape: "line", points: [e.from, e.to], lineStyle: { weight: "heavy", pattern } });
     // The tag sits just outside the run's middle.
     const mid = { x: (e.from.x + e.to.x) / 2, y: (e.from.y + e.to.y) / 2 };
     const len = Math.hypot(e.to.x - e.from.x, e.to.y - e.from.y) || 1;
@@ -80,6 +104,7 @@ export function showcaseFallHazardSheet(model: ModelState): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "FALL-HAZARD DESIGN REVIEW: LEVEL 2 AND EAST ROOF", bold: true }] },
         { runs: [{ text: `Supplied numbers: a guard ${dimension(r.basis.guardHeightMm)} high where the drop is over ${dimension(r.basis.minDropMm)}; parts listed within ${dimension(r.basis.nearMm ?? 0)}. Read with checks.fallHazards, which walks each edge with the guard rule's scan.` }] },
+        { runs: [{ text: `PERMANENT: open in the finished model (dashed). CONSTRUCTION ONLY: guarded in the finished model, but by a piece from a later construction stage than the surface's own (dotted). The surfaces are in "${STAGE_NAMES.frame}", the terrace's glass guard in "${STAGE_NAMES.guards}".` }] },
         { runs: [{ text: "UNGUARDED EDGES", bold: true }] },
         ...(edgeRows.length ? edgeRows : ["None."]).map((text) => ({ runs: [{ text }] })),
         { runs: [{ text: "OPENINGS", bold: true }] },
@@ -87,7 +112,8 @@ export function showcaseFallHazardSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "GUARDED LENGTH", bold: true }] },
         ...surfaceRows.map((text) => ({ runs: [{ text }] })),
         ...r.skipped.map((s) => ({ runs: [{ text: `Not walked: ${s.id}. ${s.reason}` }] })),
-        { runs: [{ text: "This is not a code compliance check, a site safety plan or a safety certification. Temporary edges during construction are not read." }] },
+        ...r.unstaged.map((id) => ({ runs: [{ text: `In no construction stage: ${id}. Its construction-only edges are not read.` }] })),
+        { runs: [{ text: "Construction-only edges follow the order of the construction stages, not site records. This is not a code compliance check, a site safety plan or a safety certification." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-a1081-fall-hazards", sheetId: SHEET, viewId: VIEW, center: { x: 255, y: 150 }, scale: 128, title: "none" },

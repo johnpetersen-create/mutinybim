@@ -172,6 +172,8 @@ describe("the catalogue", () => {
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
       "struct.arm_stress",
+      // ASCE 7-22 equivalent lateral force base shear (#2318).
+      "struct.asce7_seismic_base_shear",
       "struct.cfs_built_up_column",
       "struct.cfs_connector",
       "struct.cfs_header",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 export { bodyFootprintInBand, type BodyFootprint, type FootprintPiece } from "./body-footprint";
-export { convexHull2D, doorwayObstructions, expectsBody, openingOutline, planObstaclesInBand, type HeightBand, type PlanObstacle, type PlanObstacleRead, type PlanOpening } from "./plan-obstacles";
+export { convexHull2D, convexPlanOverlapExceeds, doorwayObstructions, expectsBody, openingOutline, planObstaclesInBand, type HeightBand, type PlanObstacle, type PlanObstacleRead, type PlanOpening } from "./plan-obstacles";
 export {
   findPathsOfTravel, measureRouteOfTravel, openingThroat, pointOutlineDistance, segmentOutlineDistance, standingPoint,
   type PathOfTravel, type PathOfTravelInput, type PathOfTravelNarrowest, type PathOfTravelPoint, type PathOfTravelThroat, type PathsOfTravel,

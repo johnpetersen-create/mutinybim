@@ -12,7 +12,10 @@ import type { Command } from "@permitzip/bim-kernel";
  * the measured gap, instead of passing them.
  *
  * The sheet prints each duct's nearest clearance reading as a live field
- * block (`clearance.nearest`), read from the model each time it is drawn.
+ * block (`clearance.nearest`), read from the model each time it is drawn,
+ * and under it why that reading passes or fails (`clearance.evidence`, the
+ * read `checks.clearanceEvidence` gives a script): how each body was
+ * measured, the least and the measured gap, and the clearance.
  * Synthetic, far outside the campus and hidden in every other view.
  */
 const FT = 304.8;
@@ -75,7 +78,7 @@ export function showcaseRoundClearance(): readonly Command[] {
 
 const block = (itemId: string, subjectId: string, title: string, y: number): Command => ({
   type: "add_field_block", itemId, sheetId: ROUND_CLEARANCE_SHEET, at: { x: 175, y }, textSize: 2.5,
-  block: { title, subjectId, template: ["{size} round return air", "{clearance.nearest}"].join("\n"), graphics: { maxWidthMm: 150 } },
+  block: { title, subjectId, template: ["{size} round return air", "{clearance.nearest}", "{clearance.evidence}"].join("\n"), graphics: { maxWidthMm: 150 } },
 });
 
 /** G-465's group, plan, sheet, the two live readings and the note. Run after `showcaseRoundClearance`. */
@@ -98,6 +101,7 @@ export function showcaseRoundClearanceSheet(ids: string[]): readonly Command[] {
         { runs: [{ text: "The clash check measures a round duct or pipe on 12 corners that sit on its curve. Between the corners its flat sides fall short of the curve, so a gap measured on them is the most the real gap can be." }] },
         { runs: [{ text: "Where the corners clear the clearance and the real surface may not, the check says \"may be too close\" and gives the least and the measured gap. It no longer passes the pair. The two readings above are drawn from the model each time: move a duct and they change." }] },
         { runs: [{ text: "Run it: checks.clashes(ctx, { ids: [duct], types: [\"soft\"] }) reports the range. routes.suggestConduit and structural.suggestServiceRoutes hold a route to the least gap too. The round-clearance-range example runs the check." }] },
+        { runs: [{ text: "The last line of each reading says why: how each body was measured (exact, or on 12 corners and how far its curve stands outside them), the least and the measured gap, and the clearance. A script reads the same with checks.clearanceEvidence(ctx, { first, second }); the clearance-evidence example runs it." }] },
       ],
     },
   ];

@@ -70,6 +70,7 @@ From an add-on.
 | `civil.daylight_outside_parcel` | error | 1 | `default`, `issue` | none | Daylight grading extends outside the parcel boundary |
 | `civil.water_trapped` | warning | 1 | `default`, `issue` | [`minPondingDepthMm`](#civilwater_trapped) | Potential trapped surface water or incomplete ponding evidence |
 | `civil.road_not_drawn` | error | 1 | `default`, `issue` | none | Road strip that can't be drawn on its centreline |
+| `civil.pool_part_left_over` | error | 1 | `default`, `issue` | none | Part of a pool that is no longer there |
 | `civil.road_surface_out_of_date` | warning | 1 | `default`, `issue` | none | Graded road surface that no longer fits its road or ground |
 | `civil.road_junction_broken` | error | 1 | `default`, `issue` | none | Road junction that no longer fits its roads |
 | `civil.terrain_wall_contact` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain does not meet its designated wall face |

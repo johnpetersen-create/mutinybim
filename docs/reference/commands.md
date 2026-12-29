@@ -38,6 +38,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
 | [`civil.import_street_reference`](#civilimport_street_reference) | add-on |
 | [`civil.layout_junction`](#civillayout_junction) | add-on |
+| [`civil.layout_pool`](#civillayout_pool) | add-on |
 | [`civil.layout_road`](#civillayout_road) | add-on |
 | [`civil.layout_storm`](#civillayout_storm) | add-on |
 | [`clear_classification`](#clear_classification) | kernel |
@@ -585,6 +586,24 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - rightRadiusMm: number
 - depthMm?: number
 - materialId?: string
+- replace?: boolean
+
+## civil.layout_pool
+
+- poolId: string
+- name: string
+- levelId: string
+- copingTopMm: number
+- waterBelowMm: number
+- outline: { x: number; y: number; radiusMm?: number }[]
+- depthLine?: { from: { x: number; y: number }; to: { x: number; y: number } }
+- depths: { alongMm: number; depthMm: number }[]
+- features: { kind: "steps"|"bench"|"ledge"; name: string; side: number; fromMm: number; lengthMm: number; treads: { runMm: number; depthMm: number }[]; materialId?: string }[]
+- finishMm?: number
+- coping?: { widthMm: number; thicknessMm: number; overhangMm: number; materialId?: string }
+- deck?: { thicknessMm: number; widthMm?: number; outline?: { x: number; y: number }[]; materialId?: string }
+- floorMaterialId?: string
+- wallMaterialId?: string
 - replace?: boolean
 
 ## civil.layout_road
@@ -1594,7 +1613,9 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - expectedMmPerUnit: number
 - kind: "count"|"length"|"area"
 - pageSize: { x: number; y: number }
-- points: { x: number; y: number }[]
+- points?: { x: number; y: number }[]
+- outlines?: { x: number; y: number }[][]
+- deductions?: { x: number; y: number }[][]
 
 ## redraw_spaces_in_region
 

@@ -50,7 +50,7 @@ class MockConnection {
   media: ReturnType<typeof slotOf>[] = [];
   remoteDescription?: { type: string };
   channel?: MockChannel;
-  onicecandidate?: (e: { candidate: { toJSON(): object } }) => void;
+  onicecandidate?: (e: { candidate: { type?: string; toJSON(): object } }) => void;
   onconnectionstatechange?: () => void;
   ontrack?: (e: { track: { kind: string; onunmute?: () => void }; transceiver: ReturnType<typeof slotOf> }) => void;
   /** What an offer from the other side has room for. */
@@ -591,4 +591,61 @@ describe("hearing voices from where people stand", () => {
     open.rtc.placeVoices(() => ({ volume: 1, balance: 0 }));
     expect(AudioStub.all).toHaveLength(0);
   });
+});
+
+test("a recovered encrypted peer gets one automatic retry on a later network loss", () => {
+  const lock: VoiceLock = { protect: jest.fn(), setKey: jest.fn(), close: jest.fn() };
+  const { rtc, pc, pcs } = setup("a", strong, lock);
+  rtc.update([{ id: "b", name: "b", voice: "voice-b" }]);
+  pc(0).fail();
+  pc(1).connectionState = "connected";
+  pc(1).onconnectionstatechange?.();
+  pc(1).fail();
+  expect(pcs).toHaveLength(3);
+  pc(2).fail();
+  expect(rtc.state("b")).toBe("failed");
+});
+
+test("a rejected early network candidate cannot prevent a muted answer or hide a usable path", async () => {
+  const lock: VoiceLock = { protect: jest.fn(), setKey: jest.fn(), close: jest.fn() };
+  const { rtc, pc, receive, signals, tracks } = setup("b", strong, lock);
+  rtc.update([{ id: "a", name: "a", voice: "voice-a" }]);
+  jest.spyOn(pc(0), "addIceCandidate").mockRejectedValueOnce(new Error("private candidate details"));
+  await receive("a", "ice", 0);
+  await receive("a", "ice", 0);
+  await receive("a", "offer", 0);
+  expect(pc(0).candidates).toHaveLength(1);
+  expect(signals.map(({ data }) => data.type)).toEqual(["answer", "ice"]);
+  expect(tracks).toEqual([]);
+  expect(rtc.muted()).toBe(true);
+  pc(0).connectionState = "connected";
+  pc(0).onconnectionstatechange?.();
+  expect(rtc.connected("a")).toBe(true);
+  expect(rtc.failure("a")).toBeNull();
+});
+
+test("voice failure distinguishes absent signaling from completed relay gathering without leaking network details", async () => {
+  const lock: VoiceLock = { protect: jest.fn(), setKey: jest.fn(), close: jest.fn() };
+  const { rtc, pc, receive, warnings } = setup("a", strong, lock);
+  rtc.setIceServers([{ urls: "turns:private.test", username: "sensitive", credential: "secret" }]);
+  rtc.update([{ id: "b", name: "b", voice: "voice-b" }]);
+  await drain();
+  jest.advanceTimersByTime(15_000);
+  await drain();
+  jest.advanceTimersByTime(45_000);
+  expect(rtc.failure("b")).toBe("signaling");
+  rtc.retry();
+  await drain();
+  await receive("b", "answer", 2);
+  Object.assign(pc(2), { iceGatheringState: "complete" });
+  pc(2).fail();
+  expect(rtc.failure("b")).toBe("relay");
+  rtc.retry();
+  await drain();
+  await receive("b", "answer", 3);
+  Object.assign(pc(3), { iceGatheringState: "complete" });
+  pc(3).onicecandidate?.({ candidate: { type: "relay", toJSON: () => ({ candidate: "relay" }) } });
+  pc(3).fail();
+  expect(rtc.failure("b")).toBe("network");
+  expect(warnings.join(" ")).not.toMatch(/private|sensitive|secret/);
 });

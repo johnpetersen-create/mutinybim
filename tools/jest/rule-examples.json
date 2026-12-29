@@ -257,6 +257,9 @@
     "civil.slope_too_steep",
     "civil.turf_slope_too_flat"
   ],
+  "packages/bim-pack-civil/__tests__/pools.test.ts": [
+    "civil.pool_part_left_over"
+  ],
   "packages/bim-pack-civil/__tests__/ponding-model.test.ts": [
     "civil.water_trapped"
   ],

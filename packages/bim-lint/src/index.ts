@@ -65,7 +65,7 @@ export { p3 } from "./geometry/convex";
 export { classSolidConvexes, measuredOnOutline, partPieces, partPrimitives, placedFloor } from "./shapes";
 export { elementShape, elementName, linkedStraightSolid, convexHull2, isTangentJoint, partApproximation } from "./shapes";
 export { bodiesNear, bodyReadKinds, type NearbyBodies, type NearbyBody, type UnreadBody } from "./nearby-bodies";
-export { clearanceReadings, type ClearanceReading, type ClearanceReadingOptions, type ClearanceReadings } from "./clearance-readings";
+export { clearanceEvidence, clearanceReadings, type ClearanceEvidence, type ClearanceEvidenceBody, type ClearanceEvidenceStatus, type ClearanceReading, type ClearanceReadingOptions, type ClearanceReadings } from "./clearance-readings";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
 export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, ProposalCheckReuse, SHEET_PROOF_SEVERITY, changedSheets, keptProposalChecks, mergeProposalChecks, mergeProposalChecksAsync, mergeProposalChecksSchema, proposalChecksNeverRan, unfinishedProposalChecks, mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals, type MergeCheckScope, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks, type ProposalCheckInput, type ProposalCheckRunner } from "./proposal-checks";

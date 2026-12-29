@@ -1,5 +1,6 @@
 import BookOpenCheck from 'lucide-react/icons/book-open-check'
 import Calculator from 'lucide-react/icons/calculator'
+import PaintBucket from 'lucide-react/icons/paint-bucket'
 import Plug from 'lucide-react/icons/plug'
 import LogOut from 'lucide-react/icons/log-out'
 import ShieldAlert from 'lucide-react/icons/shield-exclamation-point'
@@ -237,7 +238,7 @@ export interface BuildingModelRibbonContext {
   /** Model › Build › Ceiling: the ceiling plan's Ceiling tool (`ceilings/`); absent until wired. */
   readonly ceiling?: RibbonCommand
   /** Manage › Groups & phases. */
-  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openTextStyles?: () => void; readonly openConstructionStages?: () => void; readonly openConstructionPlayback?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
+  readonly organization: { readonly openGroups: () => void; readonly openPhases: () => void; readonly openFilters: () => void; readonly openTagStyles: () => void; readonly openTextStyles?: () => void; readonly openConstructionStages?: () => void; readonly openConstructionPlayback?: () => void; readonly openInstallStatusFilter?: () => void; readonly openPricing?: () => void; readonly openAddons?: () => void; readonly openCodes?: () => void; readonly openMessageUnits?: () => void }
   /** Jump to a section of the open view's properties; null when no saved view is open. `range`: plans only; `linked`: with linked models. */
   readonly viewGraphics: { readonly lines: () => void; readonly range: (() => void) | null; readonly linked: (() => void) | null } | null
   readonly coordinates: CoordinatesRibbon
@@ -749,6 +750,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
             { id: 'phase-filters', label: 'Phase filters', icon: Filter, description: 'How new, existing, demolished and temporary work draws in views', keywords: ['phase filter', 'show all', 'show new', 'existing', 'demo', 'halftone', 'dashed'], run: ctx.organization.openFilters, testId: 'ribbon-phase-filters' },
             ...(ctx.organization.openConstructionStages ? [{ id: 'construction-stages', label: '4D Schedule & Stages', icon: History, description: 'Full-page 4D Gantt timeline, phase-linked construction stages, and staged takeoffs in Project Hub', keywords: ['stage', 'sequence', 'gantt', '4d', 'takeoff', 'work area', 'schedule of values', 'quantities'], run: ctx.organization.openConstructionStages, testId: 'ribbon-construction-stages' }] : []),
             ...(ctx.organization.openConstructionPlayback ? [{ id: 'construction-playback', label: 'Play 4D schedule', icon: CalendarClock, description: 'Step the live model through planned construction stage dates: work not yet started hides, work under way shows halftone', keywords: ['4d', 'playback', 'play', 'timeline', 'sequence', 'stage', 'as of', 'date', 'simulation', 'coordination'], run: ctx.organization.openConstructionPlayback, testId: 'ribbon-construction-playback' }] : []),
+            ...(ctx.organization.openInstallStatusFilter ? [{ id: 'install-status-filter', label: 'Colour by installed status', icon: PaintBucket, description: 'Colour the live model by what site recorded on a day: inspected, installed, late against the 4D plan, or not installed yet', keywords: ['installed', 'install status', 'progress', 'site', 'inspected', 'late', 'behind', 'colour by', 'color by', 'view filter', '4d'], run: ctx.organization.openInstallStatusFilter, testId: 'ribbon-install-status-filter' }] : []),
             ...(ctx.organization.openPricing ? [{ id: 'project-pricing', label: '5D Pricing & Bids', icon: Calculator, description: 'Full-page 5D estimating, CSI/UniFormat price books, bid leveling, and pricing integrity audit in Project Hub', keywords: ['5d', 'cost', 'pricing', 'estimate', 'bid', 'leveling', 'qto', 'takeoff', 'budget', 'uniformat', 'csi'], run: ctx.organization.openPricing, testId: 'ribbon-project-pricing' }] : []),
           ],
         },

@@ -2,6 +2,7 @@
 import { avatarOf, landImport, meshFileBodies, meshFileRecord, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { showcaseRiggedFile } from "./showcase-rigged-file";
 import { SHOWCASE_SKINS } from "./showcase-skins.recorded";
+import { SHOWCASE_BLIND_SHADE } from "./showcase-blind-shade.recorded";
 
 const sheetId = "sheet-g449-skins";
 const viewId = "view-g449-skins-3d";
@@ -61,6 +62,14 @@ export function showcaseSkinsSheet(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "SYNTHETIC SAMPLE", bold: true }] },
         { runs: [{ text: "ARM-1 and ARM-2 are one part, down and raised. Their hoses are single surfaces that follow the post and the arm at once, so they bend at the pivot and never come apart. FOX-1 is drawn the same way. NEWT-1 is a rigged file: its surface, bones, markings, warts and walk are all the file's. In a 3D walk, face the arm and press E to raise it, or choose the fox or the newt under Avatar. The skins, rigged-character and person script examples make these and a person in work clothes. Copy one to make your own." }] },
+      ],
+    },
+    {
+      type: "create_text_note", itemId: "note-g449-blind-shade", ownerId: sheetId, at: { x: 218, y: 212 }, width: 120, textSize: 2.4,
+      paragraphs: [
+        { runs: [{ text: "RECORDED 2D BLIND AND SHADE CHECKS", bold: true }] },
+        ...SHOWCASE_BLIND_SHADE.map(([label, result]) => ({ runs: [{ text: `${label}: ${result.verdict.replaceAll("_", " ")} (${result.stop}).` }] })),
+        { runs: [{ text: "Run check-blind-shade (checks.blindShade) for the declared section and independent receipt. No model search. Outer-envelope overlap alone does not prove contact." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g449-3d", sheetId, viewId, center: { x: 118, y: 110 }, scale: 48 },

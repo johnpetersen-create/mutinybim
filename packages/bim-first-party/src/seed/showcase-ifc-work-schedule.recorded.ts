@@ -16,16 +16,18 @@ export const RECORDED_IFC_WORK_SCHEDULE: RecordedIfcWorkSchedule = {
     "name": "showcase-demo"
   },
   "modelId": "showcase-demo",
-  "revision": 9338,
+  "revision": 9610,
   "totals": {
     "workSchedules": 1,
-    "tasks": 11,
+    "tasks": 13,
     "milestones": 2,
     "sequences": 8,
-    "assignments": 362
+    "assignments": 367
   },
   "undated": [
     "stage-campus-phase3-future",
+    "stage-main-frame",
+    "stage-main-guards",
     "stage-g908-phase-1",
     "stage-g908-phase-2"
   ],
@@ -131,6 +133,20 @@ export const RECORDED_IFC_WORK_SCHEDULE: RecordedIfcWorkSchedule = {
       "milestone": false,
       "links": [],
       "products": 0
+    },
+    {
+      "stageId": "stage-main-frame",
+      "name": "Main building: frame, floors and east roof",
+      "milestone": false,
+      "links": [],
+      "products": 4
+    },
+    {
+      "stageId": "stage-main-guards",
+      "name": "Main building: terrace guard",
+      "milestone": false,
+      "links": [],
+      "products": 1
     },
     {
       "stageId": "stage-g908-phase-1",

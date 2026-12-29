@@ -31,8 +31,8 @@ export class KeptDraws<T> {
   redraw(draws: readonly Draw<T>[], clear: (gone: readonly T[], kept: readonly T[]) => void, later?: (fresh: readonly Draw<T>[]) => ReadonlyMap<Draw<T>, T>): T[] {
     const kept = draws.map((draw) => {
       const was = this.standing.get(draw.solids[0]);
-      if (!was || was.draw.material !== draw.material || was.draw.look !== draw.look || was.draw.solids.length !== draw.solids.length) return null;
-      return draw.solids.every((solid, i) => solid === was.draw.solids[i]) ? was : null;
+      if (!was || was.draw.material !== draw.material || was.draw.look !== draw.look) return null;
+      return sameDrawSolids(draw.solids, was.draw.solids) ? was : null;
     });
     const staying = new Set(kept);
     clear([...this.standing.values()].filter((one) => !staying.has(one)).map(({ made }) => made), kept.flatMap((one) => (one ? [one.made] : [])));
@@ -43,6 +43,13 @@ export class KeptDraws<T> {
     this.standing = new Map(all.map((one) => [one.draw.solids[0], one]));
     return all.map(({ made }) => made);
   }
+}
+
+/** Settled solids keep object identity until their geometry or appearance changes. */
+export function sameDrawSolids(a: readonly Solid[], b: readonly Solid[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 /** Whether two plain values hold the same: numbers, words, lists and records of them. */

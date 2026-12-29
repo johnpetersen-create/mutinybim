@@ -64,6 +64,16 @@ export interface MutinyViewerColors {
   readonly axisX: HexColor;
   readonly axisY: HexColor;
   readonly axisZ: HexColor;
+  /** Colour by installed status (#2291), laid over elements on screen only; printed sheets use hatches. Inspected. */
+  readonly statusInspected: HexColor;
+  /** Installed, not yet inspected. */
+  readonly statusInstalled: HexColor;
+  /** Due done by the plan, not installed. */
+  readonly statusLate: HexColor;
+  /** Planned, not installed yet. */
+  readonly statusNotStarted: HexColor;
+  /** A stored record that can't be read. */
+  readonly statusUnreadable: HexColor;
 }
 
 export interface MutinyTypography {
@@ -156,6 +166,11 @@ export const mutinyDefaultTheme: MutinyTheme = {
     axisX: "#C8402F",
     axisY: "#3E8A3A",
     axisZ: "#2F5FBF",
+    statusInspected: "#2F5FBF",
+    statusInstalled: "#3E8A3A",
+    statusLate: "#B8402C",
+    statusNotStarted: "#9AA3AA",
+    statusUnreadable: "#B7790E",
   },
   typography: {
     fontHeading: "'Roboto Slab', 'Zilla Slab', Rockwell, 'Courier New', Georgia, serif",

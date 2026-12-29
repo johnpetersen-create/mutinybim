@@ -10,6 +10,7 @@ import { submittalCoverage, submittalLineReview, type SubmittalCoverage, type Su
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
+  isLiveElement,
   componentCatalogDigest,
   reviewComponentRatings,
   type ComponentRatingQuery,
@@ -67,6 +68,7 @@ import {
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
   compareUnderlayLinework,
+  reviewUnderlayVectorMarks, type VectorMarkReview, type VectorMarkReviewSpec, type VectorMarkTransform,
   readRegisteredPlan, type PlanFrame, type RegisteredPlan,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -290,6 +292,7 @@ import {
   type TextReplaceOp,
 } from "@permitzip/bim-kernel";
 export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
+export type { VectorMarkFit, VectorMarkReview, VectorMarkReviewSpec, VectorMarkTransform } from "@permitzip/bim-kernel";
 import {
   builtinLibraryBundle,
   decisionTemplateFromDetermination,
@@ -344,7 +347,7 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
-import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, setProof as kernelSetProof, type SetProofFinding, type SetProofKind, type SetProofSheet, sheetIndexCheck as kernelSheetIndexCheck, type SheetIndexCheckResult, type SheetIndexEntry, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { DuplicateMark, TagAuditRow, TagAuditPlacement, TagAuditSchedule, TaggedNotScheduled } from "@permitzip/bim-kernel";
@@ -448,6 +451,25 @@ export type {
   TitleBlockRow,
   TitleBlockSlot,
 };
+
+/** One reference measurement as stored on its linked PDF page (`documents.referenceMeasurement`). */
+export interface ReferenceMeasurementReading {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: "count" | "length" | "area";
+  /** The count, the length, or the area: for an area with deductions, the outlines' area less them. */
+  readonly quantity: Measure;
+  /** Area with deductions only: the outlines' area before the deductions. */
+  readonly gross: Measure | null;
+  /** Area with deductions only: the area the deductions take out. */
+  readonly deducted: Measure | null;
+  /** How many outlines an area has (1 for a plain area, 0 for a count or length). */
+  readonly outlines: number;
+  /** How many holes were cut out of an area. */
+  readonly deductions: number;
+  readonly review: "pending" | "accepted" | "omitted";
+  readonly reviewNote: string | null;
+}
 
 /** A schedule of one v1 category (the older list format). */
 export interface ScheduleSpec {
@@ -2761,6 +2783,8 @@ function applyScheduleCells(ctx: ScriptContext, commands: readonly Command[]): v
 }
 
 const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match: true, columns: true, apply: true });
+const VECTOR_MARK_OPTIONS = knownOptionKeys<VectorMarkReviewSpec>({ underlayId: true, exemplar: true, candidate: true, allow: true });
+const VECTOR_MARK_TRANSFORMS: readonly VectorMarkTransform[] = ["quarter_turn", "uniform_scale", "mirror"];
 const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
 const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
 
@@ -3823,6 +3847,22 @@ export const documents = {
     const measurementId = input.measurementId ?? ctx.id("measurement");
     ctx.edit({ ...input, type: "record_reference_measurement", measurementId });
     return measurementId;
+  },
+  /** Reads one reference measurement back from its linked page, with an area's gross and deducted parts. Null when the page has none by that id. */
+  referenceMeasurement(ctx: ScriptContext, underlayId: string, measurementId: string): ReferenceMeasurementReading | null {
+    return onWorking(ctx, "documents.referenceMeasurement", (model) => {
+      const page = model.elements[underlayId];
+      if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceMeasurement: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
+      const row = page.referenceMeasurements?.find((r) => r.id === measurementId);
+      if (!row) return null;
+      return {
+        id: row.id, label: row.label, kind: row.kind, quantity: { ...row.quantity },
+        gross: row.gross ? { ...row.gross } : null, deducted: row.deducted ? { ...row.deducted } : null,
+        outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
+        deductions: row.deductions?.length ?? 0,
+        review: row.review, reviewNote: row.reviewNote ?? null,
+      };
+    });
   },
   /** Reviews a measurement. Accept only with the current source digest verified by the host. */
   reviewReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "review_reference_measurement" }>, "type">): void {
@@ -7975,6 +8015,26 @@ export const documents = {
   compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison {
     return onWorking(ctx, "documents.compareUnderlayLinework", (model) =>
       compareUnderlayLinework(model, beforeId, afterId, mm(opts.grid, "Comparison grid"), opts.limit));
+  },
+  /**
+   * Tells whether a mark on a linked vector PDF page is a copy of a chosen exemplar: the same outline moved,
+   * turned a quarter turn, scaled uniformly (0.5× to 2×) or mirrored. A turned, scaled or mirrored copy is a
+   * `match` only when `allow` names that transform; otherwise it is `needs_opt_in`. Read only (#2356).
+   */
+  reviewUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkReviewSpec): VectorMarkReview {
+    assertKnownOptions(spec, VECTOR_MARK_OPTIONS, "documents.reviewUnderlayVectorMarks");
+    for (const t of spec.allow ?? []) {
+      if (!VECTOR_MARK_TRANSFORMS.includes(t)) {
+        const near = nearestOf(String(t), VECTOR_MARK_TRANSFORMS);
+        throw new ScriptRunError(`documents.reviewUnderlayVectorMarks: allow holds "${String(t)}"${near ? ` (did you mean "${near}"?)` : ""}. Use ${VECTOR_MARK_TRANSFORMS.join(", ")}.`);
+      }
+    }
+    return onWorking(ctx, "documents.reviewUnderlayVectorMarks", (model) => {
+      if (!model.elements[spec.underlayId]) {
+        throw new ScriptRunError(`documents.reviewUnderlayVectorMarks: "${spec.underlayId}" is no linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
+      }
+      return reviewUnderlayVectorMarks(model, spec);
+    });
   },
   /** Checks only the persisted input snapshot, never an unapplied opening or drawing. */
   reviewUnderlayOpeningImpacts(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly openingIds: readonly string[]; readonly grid: Measure }): UnderlayOpeningImpactReport {
