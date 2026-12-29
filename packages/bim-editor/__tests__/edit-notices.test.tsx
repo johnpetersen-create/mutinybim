@@ -87,7 +87,9 @@ async function open({ history }: { readonly history?: PersistedUndoHistory } = {
       <EditorHostProvider host={createLocalEditorHost({ authorityUrl: `${url}${SAM}` })}>
         <TooltipProvider>
           <BuildingModelSurface projectId={modelId} projectName="Example" userId={SAM} userName="Sam" initialView="3d" />
-          <Toaster />
+          {/* Keep the click target mounted during real socket round trips on slow runners.
+              The separate timer test below uses the normal duration and checks expiry. */}
+          <Toaster duration={Infinity} />
         </TooltipProvider>
       </EditorHostProvider>
     </MutinyThemeProvider>,
