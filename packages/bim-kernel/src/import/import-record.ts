@@ -19,7 +19,7 @@ export const IFC_IMPORT_KIND = "ifc_import";
 /** What the history calls the change that adds the record. */
 export const IFC_IMPORT_RECORD_LABEL = "IFC import record";
 
-/** The most a record holds as JSON, bytes. Above it, lists are left out, the copies first, and `leftOut` names them. */
+/** The most a whole record is as JSON, bytes. Above it, lists are left out, the copies first, and `leftOut` names them. When that isn't enough, there is no record. */
 export const IFC_IMPORT_MAX_BYTES = 512 * 1024;
 
 const text = z.string().min(1);

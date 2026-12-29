@@ -298,6 +298,7 @@ async function recordImport(sequencer: Pick<Sequencer, "head" | "submit"> & Part
       ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
       ...(input.chosenPipeMaterialGroups ? { chosenPipeMaterialGroups: input.chosenPipeMaterialGroups } : {}),
     });
+    if (!record && input.source.file) console.warn("[bim-sync/import-land] the import leaves no record: it would be too big, or its file can't be told; the import itself is done", { modelId: landed.modelId });
     // A record the model has already can't show below that this write went in.
     if (!record || landed.elements[record.id]) return landedRevision;
     sent = record;

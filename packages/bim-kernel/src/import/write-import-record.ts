@@ -1,6 +1,7 @@
 import { sha384Digest } from "../authorship/sha384";
 import { canonicalJson } from "../canonical";
 import { DEFAULT_GROUP_ID, DEFAULT_PHASES, DEFAULT_PHASE_ID, organizationOf } from "../organization/model";
+import { projectAssetRecordRefs } from "../materials/record-refs";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { GLOBAL_PARTITION } from "../partition";
@@ -23,31 +24,34 @@ const live = (el: BimElement): boolean => !("deleted" in el && el.deleted === tr
 const entryOf = (el: BimElement): Readonly<Record<string, unknown>> =>
   el.kind === "service_catalog" ? { ...el.entry } : {};
 
-/** The model's own materials and layer sets that the import went by: those its records name, and those holding a name it wanted. */
+/**
+ * The model's own materials and layer sets that the import went by, by record id: those its records name where a record
+ * names one (`projectAssetRecordRefs`), what those are made of, and those holding a name it wanted.
+ */
 function catalogMet(main: ModelState, imported: readonly BimElement[]): ReadonlySet<string> {
-  const byEntry = new Map<string, BimElement>();
-  for (const el of elementValues(main.elements)) {
-    const id = entryOf(el).id;
-    if (typeof id === "string") byEntry.set(id, el);
-  }
   const met = new Set<string>();
-  if (byEntry.size === 0) return met;
-  const look = (v: unknown): void => {
-    if (typeof v === "string") {
-      const el = byEntry.get(v);
-      if (!el || met.has(el.id)) return;
-      met.add(el.id);
-      look(entryOf(el));
-    } else if (typeof v === "object" && v !== null) Object.values(v).forEach(look);
+  const follow = (el: BimElement): void => {
+    for (const id of projectAssetRecordRefs(el)) {
+      const own = main.elements[id];
+      if (own?.kind !== "service_catalog" || met.has(id)) continue;
+      met.add(id);
+      follow(own);
+    }
   };
-  // A material made here is named `<word>`, or `<word>_2` and on when the model had that one.
-  const stem = (id: string) => id.replace(/_\d+$/, "");
+  // A material made here is named `<word>`, or `<word>_2` and on when the model had that one. A layer set may have the same id.
+  const nameOf = (el: BimElement, stem: boolean): string => {
+    const { type, id } = entryOf(el);
+    return `${String(type)}:${stem ? String(id).replace(/_\d+$/, "") : String(id)}`;
+  };
   const wanted = new Set<string>();
   for (const el of imported) {
-    if (el.kind === "service_catalog") wanted.add(stem(String(entryOf(el).id)));
-    look({ ...el, provenance: undefined });
+    if (el.kind === "service_catalog") wanted.add(nameOf(el, true));
+    follow(el);
   }
-  for (const [id, el] of byEntry) if (wanted.has(id) || wanted.has(stem(id))) met.add(el.id);
+  if (wanted.size === 0) return met;
+  for (const el of elementValues(main.elements)) {
+    if (el.kind === "service_catalog" && (wanted.has(nameOf(el, false)) || wanted.has(nameOf(el, true)))) met.add(el.id);
+  }
   return met;
 }
 
@@ -121,7 +125,8 @@ export interface IfcImportRecordInput {
 }
 
 /**
- * The record of an import that has landed, or null when the reader didn't say which file it read. Its id holds a
+ * The record of an import that has landed, or null when the reader didn't say which file it read, or when it is too big
+ * with every list left out. Its id holds a
  * digest of what it says: two branches that import one file alike add the same record, and two that differ add two,
  * so a record never stands in the way of a merge.
  */
@@ -175,8 +180,14 @@ export function ifcImportRecord(input: IfcImportRecordInput): BimElement | null 
   const content = () => ({
     ...said, ...Object.fromEntries(Object.entries(all).filter(([list]) => !without.has(list))), ...(without.size > 0 ? { leftOut: LISTS.filter((list) => without.has(list)) } : {}),
   });
-  const encode = () => new TextEncoder().encode(canonicalJson({ ...content(), partition }));
-  const fits = () => encode().byteLength <= (input.maxBytes ?? IFC_IMPORT_MAX_BYTES);
+  const bytesOf = (value: object) => new TextEncoder().encode(canonicalJson(value));
+  /** The whole record, as it is stored. Its id is worked out from the rest. */
+  const record = (): object => {
+    const fields = Object.fromEntries(Object.entries(content()).filter(([, v]) => v !== undefined));
+    const id: ElementId = asElementId(`imp.${input.sourceKey}.import.${sha384Digest(bytesOf({ ...fields, partition })).slice("sha384:".length, "sha384:".length + 16)}`);
+    return { id, kind: IFC_IMPORT_KIND, version: 0, authoredRev: {}, partition, ...fields };
+  };
+  const fits = () => bytesOf(record()).byteLength <= (input.maxBytes ?? IFC_IMPORT_MAX_BYTES);
   for (const list of LISTS) {
     if (fits()) break;
     if (all[list]) without.add(list);
@@ -186,9 +197,7 @@ export function ifcImportRecord(input: IfcImportRecordInput): BimElement | null 
     without.delete(list);
     if (!fits()) without.add(list);
   }
-  const id: ElementId = asElementId(`imp.${input.sourceKey}.import.${sha384Digest(encode()).slice("sha384:".length, "sha384:".length + 16)}`);
-  const fields = Object.fromEntries(Object.entries(content()).filter(([, v]) => v !== undefined));
-  const record: object = { id, kind: IFC_IMPORT_KIND, version: 0, authoredRev: {}, partition, ...fields };
+  if (!fits()) return null;
   // A record kind outside the element union (`kinds/records/rows.ts`), stored like the others there.
-  return record as BimElement;
+  return record() as BimElement;
 }
