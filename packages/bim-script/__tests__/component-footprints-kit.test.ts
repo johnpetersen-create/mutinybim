@@ -47,15 +47,32 @@ describe("furniture and casework footprints in the script kit", () => {
     expect(outlines(await room())).toBe(2);
   });
 
-  it("turns casework on for a plumbing plan, then furniture, keeping the switch left out", async () => {
+  it("turns casework on for a plumbing plan, then furniture, leaving the switch nobody asked for unset", async () => {
     const start = await room("plumbing");
     expect(outlines(start)).toBe(0);
     const casework = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { casework: true }), start);
-    expect(planOf(casework).props?.componentFootprints).toEqual({ furniture: false, casework: true });
+    expect(planOf(casework).props?.componentFootprints).toStrictEqual({ casework: true });
     expect(outlines(casework)).toBe(1);
     const both = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { furniture: true }), casework);
     expect(planOf(both).props?.componentFootprints).toEqual({ furniture: true, casework: true });
     expect(outlines(both)).toBe(2);
+  });
+
+  it("stores an off that is asked for, and keeps one the plan already has", async () => {
+    const start = await room("plumbing");
+    const off = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { furniture: false }), start);
+    expect(planOf(off).props?.componentFootprints).toStrictEqual({ furniture: false });
+    const casework = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { casework: true }), off);
+    expect(planOf(casework).props?.componentFootprints).toStrictEqual({ furniture: false, casework: true });
+  });
+
+  it("keeps both switches of a new plan when one script sets them one at a time", async () => {
+    const start = await room("plumbing");
+    const both = await run((ctx) => {
+      documents.componentFootprints(ctx, planOf(start).id, { casework: true });
+      documents.componentFootprints(ctx, planOf(start).id, { furniture: true });
+    }, start);
+    expect(planOf(both).props?.componentFootprints).toStrictEqual({ furniture: true, casework: true });
   });
 
   it("refuses a view that isn't one, a ceiling plan and an empty request", async () => {

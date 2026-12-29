@@ -1512,7 +1512,7 @@ Run it: `npm run example -- furniture-in-plans`, or paste it to an assistant con
 // SPDX-License-Identifier: Apache-2.0
 // Furniture and casework in floor plans. A new plan for the architect draws the outline of every table and cabinet,
 // with an upper cabinet dashed because it is above the cut plane. A plan for another trade draws none until asked:
-// here the plumbing plan asks for casework only, and prints it halftone. The room is synthetic.
+// here the plumbing plan asks for casework only, and prints it halftone. Its furniture switch stays unset. The room is synthetic.
 import { building, defineScript, documents, units } from "@permitzip/bim-script";
 
 export default defineScript({

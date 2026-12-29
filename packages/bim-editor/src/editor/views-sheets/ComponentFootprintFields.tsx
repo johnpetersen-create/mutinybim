@@ -30,7 +30,8 @@ export function ComponentFootprintFields({ view, canEdit, disabledHint, set }: {
               data-testid={`vp-footprints-${key}`}
               checked={shown[key]}
               disabled={!canEdit}
-              onCheckedChange={(v) => set({ componentFootprints: { ...shown, [key]: v === true } }, `${v === true ? 'show' : 'hide'} ${key} on this plan`)}
+              // Only the switch that changed: storing the other as off would say someone chose that.
+              onCheckedChange={(v) => set({ componentFootprints: { ...view.props?.componentFootprints, [key]: v === true } }, `${v === true ? 'show' : 'hide'} ${key} on this plan`)}
             />
             <FieldLabel htmlFor={`vp-footprints-${key}`}>{label}</FieldLabel>
           </Field>
