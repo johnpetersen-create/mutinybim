@@ -4,6 +4,7 @@ import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
+import { heldToStructure, isMemberPart } from "../../body-pairs";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
 import { nearPlumb, type BodyRecord } from "../../index-state";
 import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
@@ -659,17 +660,6 @@ function threadsShell(model: ModelState, run: BimElement | undefined, pieces: re
   });
 }
 
-/** A member brought in from IFC: the only part that is architecture and no slab. */
-function isMemberPart(ctx: RuleContext, el: BimElement | undefined, body: BodyRecord | undefined): boolean {
-  return body?.kind === "architecture" && el?.kind === "part" && !partIsSlab(ctx.model.elements, el);
-}
-
-/** A part no trade's category claims: a panel, a plate, a covering. */
-function isGenericPart(ctx: RuleContext, el: BimElement): boolean {
-  const type = el.kind === "part" ? ctx.model.elements[el.typeId] : undefined;
-  return type?.kind === "part_type" && type.definition.category === "generic";
-}
-
 /** Every body `el` comes within clearance of, measured once per element per run. */
 export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
   return finish(pairSteps(ctx, el));
@@ -695,7 +685,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
   if (checkDeck && ctx.linked.length === 0) return out;
   const body = ctx.body(el.id);
   // A member speaks for the linked services through it.
-  const isMember = isMemberPart(ctx, el, body);
+  const isMember = body !== undefined && isMemberPart(ctx.model.elements, { el, role: body.kind });
   if (!body || (checkDeck ? body.kind !== "structure" : isMember ? ctx.linked.length === 0 : !INITIATORS.has(body.kind))) return out;
   const soft = ctx.config.soft_clearance_in * MM_PER_IN;
   const structure = ctx.config.structure_clearance_in * MM_PER_IN;
@@ -731,7 +721,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // The native penetration rule can only pick up a native slab. A linked
     // deck has no native void record. Never discard a riser just for being plumb.
     if (surface && plumb && other.elementId && (floor?.kind !== "slab" || floor.placement?.kind !== "area" || !floor.placement.holes?.length)) continue;
-    const isStructure = isMember || other.kind === "roof" || (other.kind === "architecture" && !(isGenericPart(ctx, el) && isMemberPart(ctx, obstacle, other))) || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
+    const isStructure = (other.kind === "linked_obstacle" && other.linkedKind !== "mep") || heldToStructure(ctx.model.elements, { el, role: body.kind }, { el: obstacle, role: other.kind });
     const clearanceMm = isStructure ? structure : soft;
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);

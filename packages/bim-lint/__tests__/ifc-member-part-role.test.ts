@@ -10,7 +10,7 @@
  * Fails before the fix: every such part was a service (`mep`), so each rafter was a hard clash with the beam under it.
  */
 import { asElementId, partIsSlab, withUpgradePolicy, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { LintEngine, lintEdit, type LinkedKind, type LinkedModelIndex } from "../src";
+import { clearanceEvidence, clearanceReadings, LintEngine, lintEdit, type LinkedKind, type LinkedModelIndex } from "../src";
 import { partBodyRole } from "../src/shapes";
 import { config, engineFor, FT, IN, Model, SUPPLY } from "./fixtures";
 
@@ -129,6 +129,29 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
     }
   });
 
+  it.each([
+    ["a panel", "generic", 1], ["a plate", "IfcPlate", 1], ["equipment", "mechanical_equipment", 2], ["a duct", "duct", 2],
+  ] as const)("the clearance readings hold %s beside a member to the clearance the clash check does", (_name, other, clearanceIn) => {
+    const beside = (gapIn: number) => {
+      const m = walled();
+      place(m, "post", piece(MEMBER, [100, 100, 2800]), 5000, 3000);
+      const face = 3000 + 50 + gapIn * IN;
+      if (other === "duct") m.duct("sa", SUPPLY, [[5, (face + 10 * IN) / FT], [30, (face + 10 * IN) / FT]], 5);
+      else place(m, "sa-s1", other === "IfcPlate" ? piece(other, [600, 100, 1500]) : piece(null, [600, 100, 1500], other), 5000, face + 50);
+      return m.head;
+    };
+    for (const gapIn of [0.5, 1.5, 2.5]) {
+      const { elements } = beside(gapIn), near = gapIn < clearanceIn;
+      expect(findings(beside(gapIn))).toEqual(near ? ["clash-soft: post + sa-s1"] : []);
+      for (const [a, b] of [["post", "sa-s1"], ["sa-s1", "post"]] as const) {
+        const evidence = clearanceEvidence(elements, a, b);
+        expect(evidence).toMatchObject({ status: "measured", clearanceMm: clearanceIn * IN });
+        expect(evidence.gapMm).toBeCloseTo(gapIn * IN, 1);
+        expect(clearanceReadings(elements, a).readings.filter((r) => r.id === b).map((r) => r.clearanceMm)).toEqual(near ? [clearanceIn * IN] : []);
+      }
+    }
+  });
+
   it("a part someone classed as structure stays structure, and one whose class isn't kept stays a service", () => {
     const m = walled();
     place(m, "kept", piece(MEMBER, [100, 100, 2800]), 2000, 3000);
@@ -207,6 +230,10 @@ describe("a member and a linked model", () => {
     // 1.5 in. from the duct's near face.
     expect(seen(post(MEMBER, 3150 + 1.5 * IN + 50), LINKED_DUCT)).toEqual(["clash-soft: theirs"]);
     expect(seen(post(MEMBER, 3150 + 2.5 * IN + 50), LINKED_DUCT)).toEqual([]);
+  });
+
+  it.each([["other", "IfcAirTerminalBox"], ["other", "IfcDuctFitting"], ["other", "IfcDuctSegment"]] as const)("a linked service with no straight shape of its own (%s, %s) isn't checked against a member or any other part", (kind, ifcClass) => {
+    for (const entity of [MEMBER, null]) expect(seen(post(entity), linked(kind, ifcClass, [0, 2850, 1500, 10_000, 3150, 1800]))).toEqual([]);
   });
 
   it.each([["wall", "IfcWall"], ["beam", "IfcBeam"], ["column", "IfcColumn"], ["slab", "IfcSlab"], ["roof", "IfcRoof"]] as const)("a linked %s against a member is no clash; against a library part it is", (kind, ifcClass) => {

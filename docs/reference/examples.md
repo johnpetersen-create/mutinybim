@@ -52860,8 +52860,9 @@ Run it: `npm run example -- ifc-member-clash --showcase`, or paste it to an assi
  * the clash check. Such a member comes in as a generic part of its exact
  * shape, with the file's class (IfcMember) kept on its type. The check reads
  * that class: the part is an obstacle, as a wall or a slab is, and nobody has
- * to class it first. A duct or pipe through it is reported whether it is drawn
- * in this model or in a linked one.
+ * to class it first. A duct or pipe through it is reported. So is a straight
+ * duct or pipe of a linked model, where its own shape could be read; a linked
+ * unit, a fitting or a run known only by its box isn't checked against it.
  *
  * On Showcase sheet S-604, rafter RA-1 is let into the two side walls, and
  * supply duct SA-HIGH runs through it. The walls are clear and the duct is a
