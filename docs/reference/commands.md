@@ -193,6 +193,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_active_phase`](#set_active_phase) | kernel |
 | [`set_beam_depth`](#set_beam_depth) | kernel |
 | [`set_branch_approvals`](#set_branch_approvals) | kernel |
+| [`set_cast_in`](#set_cast_in) | kernel |
 | [`set_classification`](#set_classification) | kernel |
 | [`set_construction_stage`](#set_construction_stage) | kernel |
 | [`set_element_anchor`](#set_element_anchor) | kernel |
@@ -1820,6 +1821,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - approvals: "each_step"|"none" (each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches)
 - expected: "each_step"|"none" (The rule in force now (each_step on a model that never set it))
+
+## set_cast_in
+
+- partIds: string[]
+- hostId: string | null
 
 ## set_classification
 

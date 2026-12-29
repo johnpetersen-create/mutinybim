@@ -141,7 +141,7 @@ export interface CopyRejoined {
 /** A reference a copy drops because it names something on the source level. */
 export interface CopyDetached {
   readonly copyId: string;
-  readonly field: "host" | "planeId" | "spaceId" | "supportedRunId" | "straightSlider" | "endAttachment";
+  readonly field: "host" | "planeId" | "spaceId" | "supportedRunId" | "castInId" | "straightSlider" | "endAttachment";
   readonly was: string;
 }
 
@@ -518,7 +518,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       switch (src.kind) {
         case "part": {
           // Served by nothing and feeding nothing; the typed text that stands in for those links goes too.
-          const { links, served: _s, feeds: _f, host, planeId, supportedRunId, straightSlider, provenance: _p, locked: _l, ...rest } = src as PartInstance & { locked?: unknown };
+          const { links, served: _s, feeds: _f, host, planeId, supportedRunId, castInId, straightSlider, provenance: _p, locked: _l, ...rest } = src as PartInstance & { locked?: unknown };
           const values = unlinkedCopyValues(src.values);
           const nextLinks: Record<string, PortRef> = {};
           for (const [connector, link] of Object.entries(links ?? {})) {
@@ -536,7 +536,9 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
           if (straightSlider) detached.push({ copyId: newId, field: "straightSlider", was: straightSlider.parent.partId });
           const supportedCopy = supportedRunId && map.get(supportedRunId);
           if (supportedRunId && !supportedCopy) detached.push({ copyId: newId, field: "supportedRunId", was: supportedRunId });
-          records.push({ ...rest, ...fresh, ...nextHost, values, mark: mark(src.mark), ...(supportedCopy ? { supportedRunId: asElementId(supportedCopy) } : {}), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
+          const castInCopy = castInId && map.get(castInId);
+          if (castInId && !castInCopy) detached.push({ copyId: newId, field: "castInId", was: castInId });
+          records.push({ ...rest, ...fresh, ...nextHost, values, mark: mark(src.mark), ...(supportedCopy ? { supportedRunId: asElementId(supportedCopy) } : {}), ...(castInCopy ? { castInId: asElementId(castInCopy) } : {}), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
           break;
         }
         case "run_segment": {

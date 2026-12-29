@@ -1,6 +1,9 @@
-import { elementsOfKind, linkAdapterId, linkServing, roomOf, serviceLinkName, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
+import { elementsOfKind, roomOf, serviceLinkName, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
+import { isDemolished } from "./loads";
+import { traceableSupply } from "./trace-link";
 import { declaredStandbyRole, standbyKindOf, type StandbyKind } from "./standby-role";
 export { standbyKindOf, type StandbyKind } from "./standby-role";
+import { deviceSupplyLink } from "./host-supply";
 import { emergencyModeOf, markedEmergency, outageFrom, type OutagePart } from "./outage";
 import { electricalConnectorIds, electricalName } from "./systems";
 
@@ -56,14 +59,12 @@ export interface StandbyReport {
 }
 
 const BASIS =
-  "Electrical equipment can declare a UPS or backup inverter. None excludes a source. Auto uses generator or transfer switch type, UPS or uninterruptible supply names and lighting or emergency inverter names. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
-
-const isElectrical = (link: ServiceLink) => linkAdapterId(link) === "electrical";
+  "Electrical equipment can declare a UPS or backup inverter. None excludes a source. Auto uses generator or transfer switch type, UPS or uninterruptible supply names and lighting or emergency inverter names. Demolished parts and links are excluded. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
 
 export function standbySources(elements: Elements): StandbySource[] {
   const out: StandbySource[] = [];
   for (const p of elementsOfKind(elements, "part")) {
-    if ("deleted" in p && p.deleted) continue;
+    if (("deleted" in p && p.deleted) || isDemolished(elements, p)) continue;
     const kind = standbyKindOf(elements, p);
     if (kind) out.push({ id: p.id, name: electricalName(elements, p), kind, ...(declaredStandbyRole(p) === kind ? { declared: true as const } : {}) });
   }
@@ -73,8 +74,8 @@ export function standbySources(elements: Elements): StandbySource[] {
 /** The links serving a part's electrical inputs. */
 function servingLinks(elements: Elements, part: PartInstance): ServiceLink[] {
   return electricalConnectorIds(elements, part)
-    .map((c) => linkServing(elements, part.id, c))
-    .filter((l): l is ServiceLink => l != null && isElectrical(l));
+    .map((c) => deviceSupplyLink(elements, part, c))
+    .filter((l): l is ServiceLink => l != null && traceableSupply(elements, l));
 }
 
 /** Null when traced to a standby source; else what the load is fed from, top first ("MDP"), or [] when it is on no circuit. */
@@ -117,7 +118,7 @@ export function standbyReport(elements: Elements, sourceId: ElementId | null): S
   let onOwnBattery = 0;
   const findings: LifeSafetyFinding[] = [];
   for (const p of elementsOfKind(elements, "part")) {
-    if (("deleted" in p && p.deleted) || !markedEmergency(elements, p)) continue;
+    if (("deleted" in p && p.deleted) || isDemolished(elements, p) || !markedEmergency(elements, p)) continue;
     if (emergencyModeOf(elements, p) === "battery_pack") {
       onOwnBattery += 1;
       continue;

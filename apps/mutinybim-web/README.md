@@ -197,6 +197,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_ORIGIN` | `http://127.0.0.1:<port>` | The public address, e.g. `https://app.example.com`. Cookies are `Secure` when it is https. |
 | `MUTINYBIM_WEB_DATA` | `./mutinybim-web-data` | Folder for `accounts.sqlite`, `models/` and the editor build. Put it on a persistent disk. |
 | `MUTINYBIM_WEB_MODEL_LIMIT` | `25` | Models one account may own. |
+| `MUTINYBIM_WEB_OPENING_SHEET` | empty | Optional comma-separated `modelId:branchId:sheetNumber` defaults for model cards. Use `main` for Main, `ifc` for a linked 3D view or `level` for a level-only plan. Example `m-example:main:A-101`. Model cards check branch access when opened. People without access open the plan on Main. Direct links and permissions stay unchanged. |
 | `MUTINYBIM_WEB_SIGNUP` | `open` | `closed` stops new email sign-ups. |
 | `MUTINYBIM_WEB_PROVIDERS` | none | JSON array of sign-in providers, below. |
 | `MUTINYBIM_WEB_QUOTE` | none (off) | Optional quote link, below. Leave unset. |

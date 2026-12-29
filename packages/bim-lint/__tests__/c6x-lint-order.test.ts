@@ -108,7 +108,7 @@ const ADDED_ENVELOPE = [
 const ADDED_DRAWINGS = ["off-linked-drawing"];
 
 /** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, wall end attachments (#715), wall recesses (#2365) and ceilings through a roof run immediately after the envelope rules, and what passes through a ceiling runs after the last of the group. */
-const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "wall-recess-fit", "ceiling-through-roof", "architecture.stair_arrival", "architecture.wall_rating_metadata", "architecture.continuous_surface_split", "ceiling-no-opening", "ceiling-riser-opening"];
+const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "wall-recess-fit", "cast-in-host", "ceiling-through-roof", "architecture.stair_arrival", "architecture.wall_rating_metadata", "architecture.continuous_surface_split", "ceiling-no-opening", "ceiling-riser-opening"];
 
 /** The Architecture add-on's door clearance check (MEP and components in a door's swing or landing), in the coordination group after the stair arrival. */
 // A typed wall checked against its type's thickness: after the door clearance rules, before the 1300 add-on group.

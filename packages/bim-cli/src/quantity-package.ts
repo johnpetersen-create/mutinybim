@@ -183,6 +183,8 @@ function artifactHashes(outputs: Readonly<Record<string, Uint8Array>>) {
 export async function makeQuantityPackage(model: ModelState, options: QuantityPackageOptions) {
   const packs = quantityPackagePacks(model);
   const identity = quantityPackageIdentity(model, options);
+  const { solidEngineFor } = await import("@permitzip/bim-mcp");
+  await solidEngineFor(model);
   const prepared = withPackSet(packs, () => prepareQuantityPackage(model, options, identity));
   const outputs = await renderQuantityPair(prepared);
   const receipt = {
@@ -199,6 +201,8 @@ export async function makeQuantityPackageSet(model: ModelState, options: Quantit
     throw new QuantityPackageError("Select between one and twelve exact sheet/schedule pairs.");
   const identity = quantityPackageIdentity(model, options);
   const packs = quantityPackagePacks(model);
+  const { solidEngineFor } = await import("@permitzip/bim-mcp");
+  await solidEngineFor(model);
   const prepared = withPackSet(packs, () => {
     const native = takeoffWithContributors(model.elements);
     return options.selections.map((selection, i) => {

@@ -69,6 +69,7 @@ export function showcaseAssetRegister(model: ModelState): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "ASSET REGISTER FOR HANDOVER: THE EQUIPMENT IN ROOM 101, READ FROM THE MODEL.", bold: true }] },
         { runs: [{ text: "One row per placed piece of equipment. Make, model, warranty, life and maintenance come from the part type, or from the unit itself (T-1's warranty start). The space is found by location. SYSTEM lists connected runs and traces each electrical supply from the source to the equipment. Read each chain from left to right. Numbers after a source mark identify the breaker positions. A value the model does not hold prints MISSING, never a blank: NOT RECORDED lists what each unit lacks and GAPS counts it, totalled at the foot. The asset register example reads the same rows with each value's basis and the missing count per field." } ] },
+        { runs: [{ text: "HANDOVER WORKBOOK: ", bold: true }, { text: "mutiny export asset-register writes these same rows as a spreadsheet with COBie-style sheets: Type, Component, System and Job, then Gaps, which lists each MISSING value with its unit." }] },
         { runs: [{ text: "Warranty, life and maintenance values are illustrative only, not manufacturer data." }] },
       ],
     },

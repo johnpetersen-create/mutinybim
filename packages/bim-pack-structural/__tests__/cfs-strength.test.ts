@@ -232,7 +232,9 @@ describe("a strap-braced wall", () => {
     expect(r.checks.find((c) => c.key === "shear_anchorage")!.demand).toBeCloseTo(5932.6, 0);
     expect(r.checks.find((c) => c.key === "chord_bending")!.demand).toBeCloseTo((6674.2 * 3) / 12, 0);
     expect(r.deflectionIn).toBeGreaterThan(0.1846 + 0.1125);
-    expect(r.passes).toBe(true);
+    // All pass but one that isn't said: whether the shear has the building's lean in it. The connector carries the end.
+    expect(r.checks.filter((c) => c.status !== "ok" && !c.key.startsWith("chord_end")).map((c) => c.key)).toEqual(["sway"]);
+    expect([r.passes, wall({ sway: { kind: "included", source: "TEST" } }).passes]).toEqual([false, true]);
   });
   it("takes the load with overstrength where that is less, and the load itself outside S400", () => {
     expect(wall({ overstrength: { factor: 2, source: "TEST" } }).designTensionLb).toBeCloseTo(Math.min(8929.8, 3000 * (144.499 / 96) * 2), 0);
