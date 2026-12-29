@@ -24,6 +24,8 @@ export interface BackgroundNote {
   readonly referenceId: string
   readonly label: string
   readonly reason: string
+  /** Asking again gives the same answer until the file, its placement or the view changes. */
+  readonly lasting?: boolean
   /** The linked model's levels could not be told apart from the view's: the person picks one, kept on the level for that link. */
   readonly levelChoice?: { readonly linkId: string; readonly level: string; readonly options: readonly string[] }
 }
@@ -147,8 +149,9 @@ export function backgroundForFrom(
       (answer) => {
         if (cache.get(k) !== entry) return answer
         // A partial HTTP 200 can still explain a failed cut on the canvas.
-        // Release it just like an HTTP error so reopening or printing can retry.
-        if (answer.notes.length || missingPlan(req, projectReferenceIds, answer)) cache.delete(k)
+        // Release it just like an HTTP error so reopening or printing can retry,
+        // unless a retry can't help: that would only cut the good files again.
+        if (answer.notes.some((note) => note.lasting !== true) || missingPlan(req, projectReferenceIds, answer)) cache.delete(k)
         else {
           entry.answer = answer
           for (const recover of recoveries) recover(k, answer)
@@ -201,6 +204,8 @@ function missingPlan(req: ViewBackgroundCut, ids: readonly string[] | undefined,
   return missing ? 'A visible linked model did not return a plan. Reload and check the linked models.' : undefined
 }
 
+const andMore = (notes: readonly BackgroundNote[]) => (notes.length > 1 ? ` Also missing: ${notes.slice(1).map((note) => note.label).join(', ')}.` : '')
+
 /** A linked cut may have failed even when the view inspector is closed. */
 export function sheetBackgroundNotice(views: readonly ViewElement[], states: Readonly<Record<string, BackgroundState>>): string | undefined {
   for (const view of views) {
@@ -208,7 +213,7 @@ export function sheetBackgroundNotice(views: readonly ViewElement[], states: Rea
     if (result?.state === 'error') return `${view.name} — Linked background unavailable. Reopen the view to retry. ${result.message}`
     if (result?.state !== 'ready') continue
     const skipped = result.notes[0]
-    if (skipped) return `${view.name} — Missing linked background for ${skipped.label}. ${skipped.reason} Check the view properties.`
+    if (skipped) return `${view.name} — Missing linked background for ${skipped.label}. ${skipped.reason}${andMore(result.notes)} Check the view properties.`
     if (result.leftNothing) return `${view.name} — No linked lines remain after the last change. Check the view properties.`
   }
   return undefined
@@ -235,7 +240,7 @@ export async function sheetPrintBackgrounds(
     try {
       const answer = await backgroundForFrom(port, projectId, req, cutKey(req, context.referenceRevision), context.projectReferenceIds)
       const skipped = answer.notes[0]
-      if (skipped) throw new Error(`${skipped.label} — ${skipped.reason}`)
+      if (skipped) throw new Error(`${skipped.label} — ${skipped.reason}${andMore(answer.notes)} To print without a file, hide it in this view.`)
       const missing = missingPlan(req, context.projectReferenceIds, answer)
       if (missing) throw new Error(missing)
       backgrounds[view.id] = answer.references

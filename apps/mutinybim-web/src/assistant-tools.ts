@@ -1103,7 +1103,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const loadBackgrounds = async (views: readonly ViewElement[], signal?: AbortSignal): Promise<ViewBackgrounds> => {
           const refuse: HostedPlans = async () => { throw new PlanCutFailure("connection"); };
           try {
-            const drawn = await scriptPlans(model, views, plans?.read ?? refuse, async () => !signal?.aborted && await allowed());
+            const drawn = await scriptPlans(model, views, plans?.read ?? refuse, async () => !signal?.aborted && await allowed(), words => context?.onNote?.(words));
             if (Object.values(drawn).some(cuts => cuts.length)) showsMain = true;
             return drawn;
           } catch (err) {
