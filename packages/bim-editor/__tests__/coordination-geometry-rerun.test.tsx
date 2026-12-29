@@ -1,48 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { DEFAULT_SETTINGS, importedBodiesChanged, type ModelState, type Revision } from '@permitzip/bim-kernel'
 import { LintEngine } from '@permitzip/bim-lint'
 import { loadAddOns } from '../src/contracts/building-model/add-ons'
 import { useCoordinationFrom } from '../src/editor/coordination/use-coordination'
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const advance = (ms: number) => act(() => { jest.advanceTimersByTime(ms) })
 
-it('checks again once when parts\' shapes arrive, however many arrive together', async () => {
-  await loadAddOns()
-  const model: ModelState = { modelId: 'local', revision: 1 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }
-  const check = jest.spyOn(LintEngine.prototype, 'check')
-  const { result } = renderHook(() => useCoordinationFrom(undefined, 'project', model.modelId, model))
-  await waitFor(() => expect(result.current.state.status).toBe('ready'))
-  expect(check).toHaveBeenCalledTimes(1)
-  // Three mesh files loading a few milliseconds apart, as a batch does.
-  await act(async () => {
-    importedBodiesChanged()
-    await pause(5)
-    importedBodiesChanged()
-    await pause(5)
-    importedBodiesChanged()
-  })
-  await waitFor(() => expect(check).toHaveBeenCalledTimes(2))
-  await act(() => pause(100))
-  expect(check).toHaveBeenCalledTimes(2)
-  check.mockRestore()
+afterEach(() => {
+  jest.useRealTimers()
+  jest.restoreAllMocks()
 })
 
-it('checks once more when 50 mesh files arrive 100 ms apart, after the last', async () => {
+it.each([
+  { files: 3, interval: 5 },
+  { files: 50, interval: 100 },
+])('rechecks once after $files mesh files arrive $interval ms apart', async ({ files, interval }) => {
   await loadAddOns()
+  jest.useFakeTimers()
   const model: ModelState = { modelId: 'local', revision: 1 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }
   const check = jest.spyOn(LintEngine.prototype, 'check')
-  const { result } = renderHook(() => useCoordinationFrom(undefined, 'project', model.modelId, model))
-  await waitFor(() => expect(result.current.state.status).toBe('ready'))
-  const first = check.mock.calls.length
-  // Outside act, so React renders and runs the effects as each file arrives, as in the editor.
-  const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-  for (let i = 0; i < 50; i++) {
-    importedBodiesChanged()
-    await pause(100)
+  const { result, unmount } = renderHook(() => useCoordinationFrom(undefined, 'project', model.modelId, model))
+  advance(30) // Initial check after the loading state paints.
+  expect(result.current.state.status).toBe('ready')
+  expect(check).toHaveBeenCalledTimes(1)
+
+  // Separate turns let React run effects between arrivals, as it does in the editor.
+  for (let i = 0; i < files; i++) {
+    if (i > 0) advance(interval)
+    act(() => { importedBodiesChanged() })
   }
-  await pause(1500)
-  error.mockRestore()
-  expect(check.mock.calls.length - first).toBe(1)
-  check.mockRestore()
-}, 20_000)
+  advance(499)
+  expect(check).toHaveBeenCalledTimes(1)
+  advance(1) // The last arrival has now had 500 ms of quiet.
+  advance(30)
+  expect(result.current.state.status).toBe('ready')
+  expect(check).toHaveBeenCalledTimes(2)
+  advance(1500)
+  expect(check).toHaveBeenCalledTimes(2)
+
+  act(() => { importedBodiesChanged() })
+  unmount()
+  advance(1500)
+  expect(check).toHaveBeenCalledTimes(2)
+})
