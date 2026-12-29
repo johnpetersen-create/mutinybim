@@ -5016,13 +5016,13 @@ export default defineScript({
 
 ## documents.setWirePath
 
-Pins one or more spline/orthogonal control vertices on a circuit or switch-leg wire span (`hintKey` is the link id or `"switch:<leg>"`). 1 point draws a smooth arc, 2+ points draw a Catmull-Rom spline, and `null` resets to automatic routing.
+Pins one or more spline/orthogonal control vertices on a circuit or switch-leg wire span (`hintKey` is the link id or `"switch:<leg>"`). 1 point draws a smooth arc, 2+ points draw a Catmull-Rom spline, and `null` resets to automatic routing. For an electrical feeder, pin its source and load to show the path when both are visible and circuit lines are on. Reset hides the feeder.
 
 ```ts
 setWirePath(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, waypoints: readonly PlanPoint[] | null): void
 ```
 
-Topics: spline wire, wire vertices, wire path, bend circuit, arc wire
+Topics: spline wire, wire vertices, wire path, bend circuit, arc wire, draw feeder, feeder path
 
 <details><summary>Example script</summary>
 

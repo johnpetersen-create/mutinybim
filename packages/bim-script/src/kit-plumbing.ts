@@ -207,17 +207,30 @@ export interface WaterFlowTestSpec {
   readonly location?: string;
 }
 
-/** Domestic hot water recirculation loop design criteria (aligned with WS-1 `design.pipe.dhwr`). */
+/** Project plumbing settings, keyed by return system id in dhwrBySystem. */
 export interface DhwrDesignSpec {
   readonly deltaTF?: number;
-  readonly heatLossBtuPerHrFt?: number;
+  /** Explicit flow overrides flow derived from heat loss and temperature drop. */
+  readonly designFlowGpm?: number;
+  readonly heatLossBtuh?: number;
+  readonly heatLossBtuhPerFt?: number;
+  readonly supplyLoopLengthFt?: number;
+  readonly ambientTempF?: number;
+  readonly fittingAllowancePct?: number;
   readonly maxVelocityFps?: number;
+  readonly maxFrictionPsiPer100Ft?: number;
+  readonly bufferTankGal?: number;
+  readonly bufferTankLossBtuh?: number;
+  readonly externalPump?: boolean;
+  /** Legacy alias for heatLossBtuhPerFt. */
+  readonly heatLossBtuPerHrFt?: number;
+  /** Legacy alias for designFlowGpm. */
+  readonly pumpGpm?: number;
+  /** Legacy inputs. The script reports values the catalog cannot store. */
   readonly minVelocityFps?: number;
   readonly supplyTempF?: number;
   readonly returnTempF?: number;
-  readonly pumpGpm?: number;
   readonly pumpHeadFt?: number;
-  readonly bufferTankGal?: number;
   readonly aquastatLowF?: number;
   readonly aquastatHighF?: number;
 }
@@ -288,7 +301,7 @@ export interface PlumbingSystemDesignSpec {
   /** Municipal hydrant flow test data (WS-1 `design.pipe.flowTest`). */
   readonly flowTest?: WaterFlowTestSpec;
   // ---- DHWR ----
-  /** Domestic hot water recirculation loop settings (WS-1 `design.pipe.dhwr`). */
+  /** Return loop overrides. Read service_catalog to preserve other settings. */
   readonly dhwr?: DhwrDesignSpec;
   // ---- Storm ----
   /** Design rainfall intensity in inches per hour (e.g. `4` in/hr). */
@@ -1274,6 +1287,28 @@ function projectCodeSettings(ctx: ScriptContext, helper: string): Record<string,
   return entry;
 }
 
+function saveDhwrSettings(ctx: ScriptContext, systemId: string, spec: DhwrDesignSpec): void {
+  const { heatLossBtuPerHrFt, pumpGpm, pumpHeadFt, supplyTempF, returnTempF, minVelocityFps, aquastatLowF, aquastatHighF, ...settings } = spec;
+  const legacy = { pumpHeadFt, supplyTempF, returnTempF, minVelocityFps, aquastatLowF, aquastatHighF };
+  const fields = Object.entries(legacy).filter(([, value]) => value !== undefined).map(([key]) => key);
+  if (fields.length) {
+    ctx.report("DHWR inputs not stored", { systemId, fields, reason: "These fields are outside the loop catalog. Set waterTempF on each pipe system and use the pump's performance data for head." });
+  }
+  const patch = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+  if (heatLossBtuPerHrFt !== undefined) patch.heatLossBtuhPerFt ??= heatLossBtuPerHrFt;
+  if (pumpGpm !== undefined) patch.designFlowGpm ??= pumpGpm;
+  if (!Object.keys(patch).length) return;
+
+  const existing = projectCodeSettings(ctx, "plumbing.setSystemDesign");
+  const bySystem = asRecord(existing?.dhwrBySystem);
+  const entry: Record<string, unknown> = {
+    type: "plumbing_settings", name: "Project", sizingMode: "check",
+    ...existing,
+    dhwrBySystem: { ...bySystem, [systemId]: { ...asRecord(bySystem?.[systemId]), ...patch } },
+  };
+  ctx.edit({ type: "save_catalog_entry", entry: entry as Extract<Command, { type: "save_catalog_entry" }>["entry"] });
+}
+
 function resolveCodeRulesFromSettings(entry: Record<string, unknown> | null): PlumbingCodeRulesResolved {
   const cr = asRecord(entry?.codeRules);
   const co = asRecord(cr?.cleanouts);
@@ -1856,6 +1891,13 @@ export const plumbing = {
    */
   setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string } {
     const systemId = onWorking(ctx, "plumbing.setSystemDesign", (m) => {
+      if (spec.dhwr !== undefined) {
+        const system = resolvePipeSystem(m, systemRef);
+        if (system.systemKind !== "domestic_hot_water_return") {
+          throw new ScriptRunError("plumbing.setSystemDesign: apply dhwr only to a domestic hot water return.");
+        }
+        return system.id;
+      }
       const existing = m.elements[systemRef];
       if (existing?.kind === "mep_system" && existing.domain === "pipe") return existing.id;
       const low = systemRef.trim().toLowerCase();
@@ -1920,9 +1962,9 @@ export const plumbing = {
     if (spec.fixtureTable !== undefined) pipe.fixtureTable = [...spec.fixtureTable];
     if (spec.flowTest !== undefined) pipe.flowTest = { ...spec.flowTest };
 
-    // DHWR (WS-1 schema)
+    // The kernel accepts scalar pipe defaults. The plumbing pack reads loop overrides from the catalog.
     if (spec.dhwr !== undefined) {
-      pipe.dhwr = { ...spec.dhwr };
+      saveDhwrSettings(ctx, systemId, spec.dhwr);
       if (spec.dhwr.maxVelocityFps !== undefined && pipe.maxVelocityFps === undefined) {
         pipe.maxVelocityFps = spec.dhwr.maxVelocityFps;
       }
@@ -1954,6 +1996,7 @@ export const plumbing = {
             };
 
     const hasDesign = Object.keys(pipe).length > 0 || insulation !== undefined;
+    if (spec.dhwr && !hasDesign && !spec.name && !spec.fittingDefaults) return { systemId };
     ctx.edit({
       type: "set_system_design",
       systemId,

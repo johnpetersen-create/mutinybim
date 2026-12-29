@@ -1615,10 +1615,10 @@ export default defineScript({
   },
   {
     name: "routes.setSystemGraphics",
-    summary: "Overrides a system's colour, line pattern, line weight, or repeating inline service code (\"CW\", \"SAN\", \"G\"; \"\" hides the code, null resets to default).",
+    summary: "Single-line service codes move along a run to clear fittings, crossings, labels and pinned leader dots. A span too crowded for a code stays continuous. Overrides a system's colour, line pattern, line weight, or repeating inline service code (\"CW\", \"SAN\", \"G\"; \"\" hides the code, null resets to default).",
     signature: "setSystemGraphics(ctx: ScriptContext, systemId: string, changes: { colour?: string | null; pattern?: SystemLinePattern | null; weight?: SystemLineWeight | null; lineCode?: string | null }): void",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    routes.setSystemGraphics(ctx, "san-1", { pattern: "solid", weight: "medium", lineCode: "SAN" });`),
-    topics: ["system graphics", "line pattern", "line weight", "line code", "schematic", "colour", "piping style"],
+    topics: ["showLineCodes", "inline code", "system graphics", "line pattern", "line weight", "line code", "schematic", "colour", "piping style"],
   },
   {
     name: "routes.reachableFrom",
@@ -2537,6 +2537,16 @@ export default defineScript({
     building.sweep(ctx, { level: "L1", closed: true, side: "outside", base: units.ft(10), section, material: "architecture.plaster_warm",
       points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(24), y: units.ft(0) }, { x: units.ft(24), y: units.ft(16) }, { x: units.ft(0), y: units.ft(16) }] });`),
     topics: ["trim profile", "profile", "section", "cornice profile", "moulding profile", "band", "sill", "half round", "ridge cap"],
+  },
+  {
+    name: "building.referencePlane",
+    summary: "Create a vertical reference plane from two distinct plan points. Tools snap to it only on its level. Repeat on each floor that needs the same face. Returns the plane id for use with documents.linkCad. Read it with reads.kinds including `reference_plane`. A plane adds no wall or scheduled quantity.",
+    signature: "referencePlane(ctx: ScriptContext, spec: ReferencePlaneSpec): string",
+    example: layout(`    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Ground", elevation: units.mm(0) });
+    const face = building.referencePlane(ctx, { level, name: "Finish face", from: { x: units.mm(150), y: units.mm(0) }, to: { x: units.mm(150), y: units.m(4) } });
+    ctx.report("Finish face", face);`, "{ levels: true }"),
+    searchPhrases: ["reference plane", "reference planes", "create a reference plane", "reference line", "snap datum"],
+    topics: ["reference_plane", "reference plane", "snap line", "layout datum", "wall face", "exterior face"],
   },
   {
     name: "building.grid",
@@ -4538,10 +4548,10 @@ export default defineScript({
   },
   {
     name: "documents.setWirePath",
-    summary: "Pins one or more spline/orthogonal control vertices on a circuit or switch-leg wire span (`hintKey` is the link id or `\"switch:<leg>\"`). 1 point draws a smooth arc, 2+ points draw a Catmull-Rom spline, and `null` resets to automatic routing.",
+    summary: "Pins one or more spline/orthogonal control vertices on a circuit or switch-leg wire span (`hintKey` is the link id or `\"switch:<leg>\"`). 1 point draws a smooth arc, 2+ points draw a Catmull-Rom spline, and `null` resets to automatic routing. For an electrical feeder, pin its source and load to show the path when both are visible and circuit lines are on. Reset hides the feeder.",
     signature: "setWirePath(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, waypoints: readonly PlanPoint[] | null): void",
     example: layout(`${WALLS}\n${PLAN}\n    documents.setWirePath(ctx, plan, "ckt-1", "r-1", "r-2", [{ x: units.ft(10), y: units.ft(12) }, { x: units.ft(16), y: units.ft(13) }]);`),
-    topics: ["spline wire", "wire vertices", "wire path", "bend circuit", "arc wire"],
+    topics: ["spline wire", "wire vertices", "wire path", "bend circuit", "arc wire", "draw feeder", "feeder path"],
   },
   {
     name: "documents.setHomeRun",
@@ -7252,10 +7262,10 @@ export default defineScript({
   },
   {
     name: "plumbing.setSystemDesign",
-    summary: "Set planHeadings to \"any\" for deliberately skewed straight pipe, or null to restore standard headings; off-angle pieces are then reported by validation. Elbow turns do not change. Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.",
+    summary: "Set planHeadings to \"any\" for deliberately skewed straight pipe, or null to restore standard headings; off-angle pieces are then reported by validation. Elbow turns do not change. Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR, storm (`rainfallInPerHr`), and drainage slopes/rules. For dhwr include service_catalog in reads.kinds. The Project plumbing_settings entry stores loop overrides at dhwrBySystem[systemId]. Use heatLossBtuhPerFt and deltaTF for heat loss or designFlowGpm for explicit flow. Pump head and controls belong to the equipment.",
     signature: "setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1.25), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    plumbing.setSystemDesign(ctx, "gas-1", { fuel: "natural_gas", inletPressurePsi: 2, allowableDropPsi: 1, gasSizing: "longest_length", heatingValueBtuPerCf: 1000 });`),
-    topics: ["plumbing", "system design", "fuel gas", "gas pressure", "inlet pressure", "flow test", "dhwr", "demand curve", "storm", "rainfall", "drainage"],
+    topics: ["plumbing", "system design", "fuel gas", "gas pressure", "inlet pressure", "flow test", "dhwr", "dhwrBySystem", "recirculation", "loop heat loss", "demand curve", "storm", "rainfall", "drainage"],
   },
   {
     name: "plumbing.sizeSystem",

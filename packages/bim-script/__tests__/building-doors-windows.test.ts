@@ -198,6 +198,35 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
       ["wider stiles", { [KEY.glazed]: true, [KEY.stile]: 200 }, {}, true],
     ];
 
+    it("checks glazedLeaf against the operation the door will use", async () => {
+      const script = defineScript({
+        kind: "layout",
+        reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+        parameters: {},
+        run(ctx) {
+          const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+          const wall = building.wall(ctx, {
+            level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(9000), y: units.mm(0) },
+            thickness: units.mm(200), height: units.mm(3000),
+          });
+          const values = { [KEY.operation]: "DOUBLE_DOOR_FOLDING" };
+          ctx.edit({ type: "create_element_type", typeId: "pair", name: "Folding pair", forKinds: ["opening"], size: { widthMm: 1800, heightMm: 2100 }, values });
+          const spec = { wall, along: units.mm(2000), glazedLeaf: true };
+          expect(() => building.door(ctx, { ...spec, typeId: "pair" })).toThrow(/door that swings/);
+          expect(() => building.door(ctx, { ...spec, width: units.mm(1800), values })).toThrow(/door that swings/);
+          const door = building.door(ctx, { ...spec, typeId: "pair", operation: "double", stile: units.mm(60) });
+          expect(building.stile(ctx, door)).toBe(60);
+          building.door(ctx, { wall, along: units.mm(6000), typeId: "pair" });
+        },
+      });
+      const empty: ModelState = { modelId: "pair", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+      const out = await runScript(script, {
+        slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+        values: {}, scriptHash: "sha256:pair",
+      });
+      expect(out.kind).toBe("edits");
+    });
+
     it.each(CASES)("%s", async (what, values, own, takes) => {
       const script = defineScript({
         kind: "layout",

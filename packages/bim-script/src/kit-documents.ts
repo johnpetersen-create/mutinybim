@@ -4610,7 +4610,8 @@ export const documents = {
       ...(sectionUpdate ? { section: sectionUpdate } : {}),
     });
   },
-  /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
+  /** Single-line service codes move along a run to clear fittings, crossings, labels and pinned leader dots. A span too crowded for a code stays continuous.
+   * Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
     if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");

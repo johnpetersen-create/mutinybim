@@ -12,9 +12,10 @@ export default defineScript({
     const level = building.level(ctx, { name: "Stacked pipe example", elevation: units.mm(30000) });
     const view = documents.planView(ctx, { level, name: "Stacked pipes", scale: 48, discipline: "plumbing",
       crop: { from: point(0, 0), to: point(6000, 4000) } });
-    documents.setView(ctx, view, { offsetStackedRuns: true, stackedRunSpacingMm: 3 });
+    // Pin the cold leader at midspan. Its inline service code slides along the pipe to clear the dot.
+    documents.setView(ctx, view, { offsetStackedRuns: true, stackedRunSpacingMm: 3, showLineCodes: true });
     for (const [name, kind, height, size, anchorT, y] of [
-      ["Cold", "domestic_cold_water", 500, 1, 0.25, 1000],
+      ["Cold", "domestic_cold_water", 500, 1, 0.5, 1000],
       ["Hot", "domestic_hot_water", 750, 0.75, 0.75, 3000],
     ] as const) {
       const pipe = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(size), "copper"),

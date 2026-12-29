@@ -391,6 +391,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "foundation-anchors", title: "Footings that follow their columns and grid lines",
     builds: "Draws four grid lines, two columns at 1/A and 2/A found with building.gridIntersection, and three footings: F1 under C1 anchored to the column with an 18 in. eccentric offset, F3 anchored to the 2/B grid intersection, and a combined footing CF that supports both columns and is anchored free. Moves C1 and then grid B: F1 and F3 follow in the same edit, CF stays. Dimensions grid 1 to F1's centre and F1's own width on a foundation plan with refs, so the dimensions follow the footing. Reports each anchor's status, the footings recorded under each column and what follows C1. An anchor is placement; supports are a recorded relationship that moves nothing and derives no load.",
     topics: ["anchor", "building.anchor", "footing follows column", "footing at grid intersection", "grid intersection", "eccentric footing", "combined footing", "associative placement", "supports", "building.supports", "foundationsOf", "supportedBy", "anchoredTo", "anchorStatus", "gridIntersection", "associative dimension", "footing dimension", "edge_minx", "foundation plan", "detached", "imported column"] },
+  { name: "reference-planes", title: "Set out a finish face on two floors",
+    builds: "Creates a named vertical reference plane on each of two levels at the same plan coordinates. Reports the two independent snap lines and their level ids.",
+    topics: ["building.referencePlane", "reference plane", "reference_plane", "finish face", "snap line"] },
   { name: "ring-grid", title: "Ring and radial grid lines of a round building",
     builds: "Draws three concentric ring grid lines (a full circle, a nearly closed ring and a half ring, each a true arc) crossed by eight radial lines, stands a column where each radial crosses the middle ring (building.gridIntersection), anchors a footing to one crossing so it follows the ring, picks one of the two crossings of a diameter with `near`, and shows them on a structural plan. Reports each column's distance from the centre.",
     topics: ["ring grid", "radial grid", "arc grid", "curved grid", "circular grid", "concentric grid", "round building", "rotunda", "grid", "building.grid", "building.gridIntersection", "grid intersection", "column at grid", "near", "sweepDeg"] },
@@ -1725,9 +1728,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "electrical-plan-symbols",
     title: "Review electrical symbols against the drawing legend",
-    builds: "Checks for wall receptacles that look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
+    builds: "Checks for wall receptacles that have no host or look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
     fixture: "showcase",
-    topics: ["electrical-plan-symbol-review", "wall receptacle", "boxed duplex", "floor box symbol", "GFCI symbol", "GFI dot", "square around outlet", "wall outlet symbol", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
+    topics: ["wall-receptacle-host", "floating outlet", "unhosted receptacle", "electrical-plan-symbol-review", "wall receptacle", "boxed duplex", "floor box symbol", "GFCI symbol", "GFI dot", "square around outlet", "wall outlet symbol", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
   },
   {
     name: "lighting-control-symbols",

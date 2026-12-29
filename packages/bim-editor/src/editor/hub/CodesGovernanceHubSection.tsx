@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
+import { FieldError } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
@@ -26,12 +27,11 @@ import {
   linksOfRecord,
   publicNoteOf,
   recordValidityOf,
-  type Command,
   type ModelState,
   type RuleRecord,
 } from '@permitzip/bim-kernel'
 import type { ResponsibilityItem } from '../../contracts/bim/responsibilities/api'
-import type { ProjectHubSection } from '../views-sheets/types'
+import type { ProjectHubSection, SubmitCommand } from '../views-sheets/types'
 import { HubLoadError, type HubLoadState } from './HubRead'
 
 export interface GovernanceCodeRow {
@@ -80,13 +80,15 @@ export function CodesGovernanceHubSection({
   selectedElementIds: readonly string[]
   canEdit: boolean
   blockedReason?: string
-  onSubmitCommand: (cmd: Command, label: string) => void
+  onSubmitCommand: SubmitCommand
   onOpenDialog: (dialog: 'codes' | 'responsibilities') => void
   onShowInModel: (elementIds: readonly string[], label: string) => void
   onFocusRecord: (section: ProjectHubSection, recordId: string) => void
 }) {
   const [disciplineFilter, setDisciplineFilter] = useState<string>('all')
   const [addingRef, setAddingRef] = useState(false)
+  /** Why the last save was refused. */
+  const [refused, setRefused] = useState<string | null>(null)
   const [instrument, setInstrument] = useState('IBC')
   const [edition, setEdition] = useState('2024')
   const [sectionNum, setSectionNum] = useState('')
@@ -164,13 +166,18 @@ export function CodesGovernanceHubSection({
     [codes, responsibilities, disciplines],
   )
 
+  function closeCodeRefForm() {
+    setRefused(null)
+    setAddingRef(false)
+  }
+
   function handleSaveCodeRef() {
     if (!title.trim() || !sectionNum.trim() || !summary.trim()) return
     const slug = `${discipline}.${instrument.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${sectionNum.replace(/[^a-z0-9]+/gi, '_')}_${Date.now().toString(36)}`
     const anchors = anchorToSelection && selectedElementIds.length > 0
       ? selectedElementIds.map((id) => ({ kind: 'element' as const, id }))
       : []
-    onSubmitCommand(
+    const refusal = onSubmitCommand(
       {
         type: 'add_local_rule',
         rule: {
@@ -188,10 +195,14 @@ export function CodesGovernanceHubSection({
       },
       `add code reference ${instrument} ${edition} §${sectionNum}`,
     )
+    if (refusal) {
+      setRefused(refusal)
+      return
+    }
     setSectionNum('')
     setTitle('')
     setSummary('')
-    setAddingRef(false)
+    closeCodeRefForm()
   }
 
   return (
@@ -216,7 +227,7 @@ export function CodesGovernanceHubSection({
             size="sm"
             disabled={!canEdit}
             title={canEdit ? 'Record a new model-linked code reference in your own words' : blockedReason}
-            onClick={() => setAddingRef((v) => !v)}
+            onClick={() => (addingRef ? closeCodeRefForm() : setAddingRef(true))}
             data-testid="gov-add-code-ref-btn"
           >
             <Plus className="size-3.5" data-icon="inline-start" />
@@ -274,6 +285,7 @@ export function CodesGovernanceHubSection({
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
           />
+          {refused && <FieldError>{refused}</FieldError>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               <Checkbox
@@ -286,7 +298,7 @@ export function CodesGovernanceHubSection({
                 : 'Select elements in 3D first to anchor this code reference to specific model parts'}
             </label>
             <div className="flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setAddingRef(false)}>
+              <Button size="sm" variant="ghost" onClick={closeCodeRefForm}>
                 Cancel
               </Button>
               <Button size="sm" disabled={!title.trim() || !sectionNum.trim() || !summary.trim()} onClick={handleSaveCodeRef}>

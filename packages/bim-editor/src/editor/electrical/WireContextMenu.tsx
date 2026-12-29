@@ -22,6 +22,7 @@ import {
   type HomeRunHitPart,
 } from '@permitzip/bim-pack-electrical'
 import { Button } from '../../ui/button'
+import { usePortalContainer } from '../../ui/overlay-boundary'
 import type { ModelEditBridge } from '../view-input/bridge'
 
 export {
@@ -113,6 +114,7 @@ export function WireContextMenu({
   onSelectWire?: (join: CircuitJoinOnPaper, at: Vec2) => void
   onClose: () => void
 }) {
+  const container = usePortalContainer()
   if (typeof document === 'undefined') return null
   return createPortal(
     <div
@@ -336,6 +338,6 @@ export function WireContextMenu({
         </>
       )}
     </div>,
-    document.body,
+    container ?? document.body,
   )
 }

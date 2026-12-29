@@ -181,7 +181,7 @@
       ],
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "2ee48cb2260acd6ea07cd98eb236716417f6460e68b7ecbb0846f7a81044fdcfd5a4fbf8da635bbb9994808d3594184f",
-      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream. Since then, the menu opens inside the editor's portal container."
     },
     {
       "path": "packages/bim-editor/src/ui/dialog.tsx",
