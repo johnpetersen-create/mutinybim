@@ -1,7 +1,7 @@
 'use client'
 
 import {
-  isRecess, lengthText, lockedRefusal, organizationLocksForWrite, organizationLockWords, parseLengthText, recessProblems, storedCuts, unitSystemOf, WALL_CUTS_MAX,
+  ELEMENT_FEATURE_ID_PATTERN, isRecess, lengthText, lockedRefusal, organizationLocksForWrite, organizationLockWords, parseLengthText, recessProblems, storedCuts, unitSystemOf, WALL_CUTS_MAX,
   type ModelState, type RecessProblem, type UnitSystem, type Wall, type WallCut, type WallRecess,
 } from '@permitzip/bim-kernel'
 import { Alert, Button, Field, FieldHint, Input, Label } from '@permitzip/bim-ui'
@@ -12,9 +12,6 @@ import type { SubmitCommand } from '../views-sheets/types'
 
 /** Problems that belong to no one row, listed at most. */
 const LOOSE_MAX = 6
-/** The names `set_wall_cut` takes. One stored by another program can hold anything. */
-const USABLE_NAME = /^[A-Za-z0-9_.-]{1,40}$/
-
 const LENGTHS = [
   { key: 'fromMm', label: 'Start', open: "Wall's start" },
   { key: 'toMm', label: 'End', open: "Wall's end" },
@@ -175,7 +172,7 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
     const { id } = cut
     const known = isRecess(cut) ? cut : null
     const [size, place] = known ? recessLines(known, units) : ['', '']
-    const usable = single(id) && USABLE_NAME.test(id)
+    const usable = single(id) && ELEMENT_FEATURE_ID_PATTERN.test(id)
     const why = !single(id)
       ? 'Another recess has the same name, so neither can be changed here.'
       : usable ? null : "Its name has characters an edit can't use, so it can't be changed here."

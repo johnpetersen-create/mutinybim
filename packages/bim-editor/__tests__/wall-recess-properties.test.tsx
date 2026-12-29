@@ -444,6 +444,15 @@ describe('damaged data', () => {
     expect(within(field()).queryByRole('button')).toBeNull()
   })
 
+  it('offers edits only for names the command accepts, including the length boundary', () => {
+    const id = 'A.-_' + '1'.repeat(36)
+    open([{ ...CABINET, id }, { ...SHELVES, id: id + 'x' }])
+    for (const cutId of [id, id + 'x']) {
+      const canRemove = kernel.commandSchema.safeParse({ type: 'set_wall_cut', wallId: 'w', cutId, cut: null }).success
+      expect(!!within(row(cutId)).queryByRole('button', { name: 'Remove recess ' + cutId })).toBe(canRemove)
+    }
+  })
+
   it('counts the problems it doesn\'t list', () => {
     open(Array.from({ length: 8 }, () => null))
     expect(field()).toHaveTextContent('And 2 more problems. Run the model checks to see them all.')
