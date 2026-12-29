@@ -51,7 +51,10 @@ it("brings RF-1, a notched level rafter, in from IFC on its side with its class,
   const box = elementsAabb(model, [rafter.id])!;
   expect([box.min.x - PARTS_ON_SIDE_X0, box.min.y - PARTS_ON_SIDE_Y0, box.max.x - PARTS_ON_SIDE_X0, box.max.y - PARTS_ON_SIDE_Y0, box.max.z - box.min.z].map(Math.round)).toEqual([0, 3800, 2200, 3860, 200]);
   // Its two seats stay cut: twelve corners, not its box's four.
-  expect(type.definition.geometry).toEqual([expect.objectContaining({ kind: "extrusion", height: 60, profile: expect.objectContaining({ length: 12 }) as unknown })]);
+  const [solid, ...more] = type.definition.geometry;
+  expect(more).toEqual([]);
+  expect(solid).toMatchObject({ kind: "extrusion", height: 60 });
+  expect(solid?.kind === "extrusion" ? solid.profile : []).toHaveLength(12);
 });
 
 it("turns the pipe out of the corner with a continuous PEX field bend", () => {
@@ -176,7 +179,7 @@ it("holds the plan, the section and the note on G-909, its labels clear", () => 
 it("adds no model problems: no lint finding on any G-909 element or the sheet, and nothing invalid", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);
-  const g909 = (ids: readonly string[]) => ids.some((id) => id.startsWith("g909-") || id === PARTS_ON_SIDE_SHEET);
+  const g909 = (ids: readonly string[]) => ids.some((id) => id.startsWith("g909-") || id === PARTS_ON_SIDE_SHEET || id === PARTS_ON_SIDE_RAFTER);
   const findings = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, projectName: "Showcase" }).filter((f) => g909(f.elementIds));
   expect(findings.map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   expect(validateModel(model).filter((i) => g909(i.elementIds ?? []))).toEqual([]);
@@ -185,7 +188,7 @@ it("adds no model problems: no lint finding on any G-909 element or the sheet, a
 it("sits near the rest of the Showcase and keeps clear of it", () => {
   const near = (p: { x: number; y: number } | undefined) => !!p && typeof p.x === "number" && p.x > PARTS_ON_SIDE_X0 - 3000 && p.x < PARTS_ON_SIDE_X0 + 7000 && p.y > PARTS_ON_SIDE_Y0 - 3000 && p.y < PARTS_ON_SIDE_Y0 + 7000;
   const others = Object.values(model.elements).filter((el) => {
-    if (el.id.startsWith("g909-")) return false;
+    if (el.id.startsWith("g909-") || el.id === PARTS_ON_SIDE_RAFTER) return false;
     const r = el as { position?: { x: number; y: number }; outline?: readonly { x: number; y: number }[]; start?: { x: number; y: number }; end?: { x: number; y: number } };
     return [r.position, r.start, r.end, ...(r.outline ?? [])].some(near);
   });

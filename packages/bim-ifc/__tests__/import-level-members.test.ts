@@ -7,7 +7,7 @@
  *
  * Fails before the change: every member lying level that wasn't a box stayed linked, left for steel framing.
  */
-import { landImport, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { evaluateSchedule, landImport, SCHEDULE_CATEGORIES, takeoffTotals, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "../../bim-lint/src";
 import { danglingReferences, exportIfc, importIfc, readIfcSource, readStep } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
@@ -114,6 +114,15 @@ describe("importIfc: a member lying level comes in as an exact generic part", ()
     }, 0));
     expect(area).toBeCloseTo(60 * 200 - 20 * 30, 3);
   });
+});
+
+it("lists and counts a level member as a generic model only, never as equipment, a fixture or a device", () => {
+  const t = start();
+  placed(t, "IFCMEMBER", "M-1", [1000, 2000, 2500], [1, 0, 0], [0, 1, 0], t.body([t.extrude(t.polygon(NOTCHED), 4000)]), ".RAFTER.");
+  const model = land(importIfc(t.text(), opts));
+  const listed = SCHEDULE_CATEGORIES.filter((category) => category !== "sheet_list" && evaluateSchedule(model, { category, columns: [{ field: "mark" }] }).rows.length > 0);
+  expect(listed).toEqual(["generic"]);
+  expect(takeoffTotals(model.elements).map((line) => line.group.label)).toEqual(["Generic models"]);
 });
 
 describe("types the file leaves without a name, in the duplicate check", () => {
