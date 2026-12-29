@@ -34,6 +34,8 @@ export interface SteelWallInfo {
   readonly wallId: string | null;
   /** The wall could be framed. Says nothing of its strength: read engineering for that. */
   readonly complete: boolean;
+  /** The recorded editions it was worked out under. Null where none is usable, or none is needed. */
+  readonly editions: { readonly s100: string | null; readonly s240: string | null; readonly s400: string | null };
   /** none: no loads stated. open: something is unchecked or unsettled. over: a member fails. complete: every member and item is settled. */
   readonly engineering: "none" | "open" | "over" | "complete";
   readonly members: readonly { readonly key: string; readonly id: string; readonly role: string; readonly designation: string; readonly lengthMm: number; readonly openingId: string | null; /** The check row or separate item that speaks for it. */ readonly by: string; readonly punchoutsMm?: readonly number[] }[];
@@ -75,7 +77,7 @@ function info(ctx: ScriptContext, call: string, el: BimElement): SteelWallInfo {
     acceptance: r.choice === "none" ? null : { state: r.choice, despite: r.despite },
     id: r.id, wallId: r.wallId, complete: r.complete, bracedMm: r.bracedMm, choice: r.choice, passages: r.passages,
     members: r.members.map((m) => ({ key: m.key, id: m.id, role: m.role, designation: m.designation, lengthMm: m.lengthMm, openingId: m.openingId ?? null, by: by.get(m.key) ?? "", ...(m.punchoutsMm ? { punchoutsMm: m.punchoutsMm } : {}) })),
-    cutList: cfsWallCutList(r), takeoff: cfsTakeoff(r), code: r.code.ok ? `AISI S100-${r.code.record.edition}` : r.code.reason,
+    cutList: cfsWallCutList(r), takeoff: cfsTakeoff(r), code: r.code.ok ? `AISI S100-${r.code.record.edition}` : r.code.reason, editions: r.editions,
     design: r.design.map((d) => ({ target: d.target, designation: d.designation, status: d.status, worst: d.checks.reduce<number | null>((w, c) => (c.ratio === null ? w : Math.max(w ?? 0, c.ratio)), null), why: d.why, unbracedMm: d.unbracedMm, checks: d.checks })),
     rolling: r.rolling.map((x) => ({ designation: x.designation, ...x.rolling })),
     findings: r.findings.map((f) => ({ severity: f.severity, code: f.code, message: f.message })),

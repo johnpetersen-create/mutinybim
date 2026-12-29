@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { derivedId, lengthText, levelOf, planHostHoles, slabTop, surfaceFaceRow, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { stockThickness } from "../calc-words";
-import { codeRecordIds, type CodeRecordRead } from "../code-record";
+import type { CodeRecordRead } from "../code-record";
 import { otherHostMaterial } from "../host-material";
 import { inputDigest } from "../json-parts";
 import { floorFrameAt, floorFramingOpenings, floorHoleBox, floorNotFramed, floorSupportOf, fromFloorFrame, toFloorFrame, type FloorFrame } from "../wood-floor/floor-framing-from-model";
@@ -18,7 +18,8 @@ import { cfsDeckIndex, cfsDeckKind, drawnDeckSection, readCfsDeckSettings, type 
 import { savedDeckStatus } from "./cfs-deck-parts";
 import { studTrackMisfit, type CfsShape } from "./cfs-section";
 import { holeLimit } from "./cfs-strength";
-import { cfsCodeRecord } from "./cfs-wall-from-model";
+import { cautionFinding } from "./cfs-check";
+import { cfsCodes, editionMarks, type CfsEditions } from "./cfs-edition";
 
 /**
  * A steel floor or roof framing set read against its model. The outline,
@@ -43,6 +44,8 @@ export interface CfsDeckRead extends CfsDeckDesignRead {
   readonly complete: boolean;
   readonly duplicateOf: string | null;
   readonly code: CodeRecordRead;
+  /** The recorded editions it was worked out under. A floor or roof has no seismic panels, so S400 is never one. */
+  readonly editions: CfsEditions;
   readonly openings: readonly { readonly id: string; readonly headerPlies: number; readonly trimmerPlies: number }[];
   /** What an acceptance would leave unsettled, in words. */
   readonly unresolved: readonly string[];
@@ -75,12 +78,13 @@ export function cfsDeckOf(elements: Elements, el: BimElement, units?: UnitSystem
  * and nothing else. So an edit anywhere lays the framing again, which is quick, and designs it again only when the
  * set was edited or the layout's signature (what acceptance is tied to as well) or the code of record changed.
  */
-const designs = new WeakMap<BimElement, { readonly signature: string; readonly codeReason: string | null; readonly design: CfsDeckDesignRead }>();
-function designOf(el: BimElement, laid: Laid, settings: CfsDeckSettings, codeReason: string | null): CfsDeckDesignRead {
+const designs = new WeakMap<BimElement, { readonly signature: string; readonly codeReason: string | null; readonly marks: string; readonly design: CfsDeckDesignRead }>();
+function designOf(el: BimElement, laid: Laid, settings: CfsDeckSettings, codeReason: string | null, editions: CfsEditions): CfsDeckDesignRead {
+  const marks = editionMarks(editions).join();
   const hit = designs.get(el);
-  if (hit && hit.signature === laid.signature && hit.codeReason === codeReason) return hit.design;
+  if (hit && hit.signature === laid.signature && hit.codeReason === codeReason && hit.marks === marks) return hit.design;
   const design = designCfsDeck(settings, laid.members, laid.area, codeReason);
-  designs.set(el, { signature: laid.signature, codeReason, design });
+  designs.set(el, { signature: laid.signature, codeReason, marks, design });
   return design;
 }
 export const cfsDeckMemberId = (setId: string, key: string): string => derivedId(`${setId}~${key}`);
@@ -133,12 +137,11 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
 function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: undefined, scope: "geometry"): DeckGeometry;
 function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: UnitSystem | undefined, scope?: "geometry"): CfsDeckRead | DeckGeometry {
   const { settings, problems } = readCfsDeckSettings(el);
-  const code = cfsCodeRecord(elements);
+  const { code, editions, records, unavailable } = cfsCodes(elements, false);
   const findings: FramingFinding[] = problems.map((p, i) => error("bad-setting", `A stored steel framing setting can't be read: ${p}.`, { subject: String(i) }));
-  const records = [...codeRecordIds(elements, "aisi_s100"), ...codeRecordIds(elements, "aisi_s240")];
   const { hostId } = settings;
   const base = {
-    id: el.id, kind, hostId, settings, code, members: [], trusses: [], openings: [], rows: [], items: [], coverage: [], orphans: [], supportLoads: [], engineering: "none" as const, unresolved: [`the ${kind} is not framed`],
+    id: el.id, kind, hostId, settings, code, editions, members: [], trusses: [], openings: [], rows: [], items: [], coverage: [], orphans: [], supportLoads: [], engineering: "none" as const, unresolved: [`the ${kind} is not framed`],
     choice: "none" as const, despite: null, digest: "", rolling: [], duplicateOf: null, saved: settings.saved !== null,
   };
   const fail = (all: readonly FramingFinding[], more: readonly string[] = [], extra: Partial<CfsDeckRead> = {}): CfsDeckRead => {
@@ -198,17 +201,18 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
   const mismatch = "Saved steel parts are missing or differ from the framing. Check the full model and framing inputs before saving again.";
   if (stale) findings.push({ code: "saved-stale", severity: "warning", message: mismatch });
 
-  const designed = designOf(el, laid, settings, code.ok ? null : code.reason);
+  const designed = designOf(el, laid, settings, code.ok ? null : code.reason, editions);
   for (const key of designed.orphans) findings.push({ code: "orphan-member", severity: "warning", subject: key, message: `The steel design names member ${key}, which this ${kind} no longer has.` });
   const d = settings.design;
-  const digest = inputDigest([laid.signature, { ...d, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, code.ok ? code.record.edition : code.state]);
+  const digest = inputDigest([laid.signature, { ...d, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, code.ok ? code.record.edition : code.state, ...editionMarks(editions), ...unavailable]);
   const choice = !d?.acceptedFor ? "none" : d.acceptedFor === digest ? "current" : "stale";
-  if (choice === "stale") findings.push({ code: "choice-stale", severity: "warning", message: `The steel sizes of ${kind} ${hostId} were accepted for other loads or geometry. Check them again.` });
+  if (choice === "stale") findings.push({ code: "choice-stale", severity: "warning", message: `The steel sizes of ${kind} ${hostId} were accepted for other loads, geometry or editions. Check them again.` });
   const complete = isComplete(findings) && members.length > 0;
   for (const row of designed.rows) {
     if (row.status === "over") findings.push({ code: "design-over", severity: "error", subject: row.target, message: `${row.target} (${row.designation}) is over its strength: ${row.why}.` });
     else if (row.status === "not_checked") findings.push({ code: "design-open", severity: "warning", subject: row.target, message: `${row.target} (${row.designation}) is not fully checked: ${row.why}` });
   }
+  findings.push(...cautionFinding(designed.rows));
   const open = designed.items.filter((i) => i.status === "open");
   if (d && open.length) findings.push({ code: "design-separate", severity: "warning", subject: "separately", message: `Not worked out here, and nobody says where it is: ${open.map((i) => i.label.toLowerCase()).join("; ")}.` });
   if (d && !d.bracing && members.some((m) => m.role === "strap" || m.role === "blocking")) findings.push({ code: "bridging-not-counted", severity: "info", message: "Bridging and blocking are drawn and brace nothing in the checks: what they hold, and how they are anchored, is not stated." });

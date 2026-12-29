@@ -1389,7 +1389,7 @@ export class WalkPlay implements SharedDriving {
   }
 
   /** Advance one frame. True when something drawn changed. */
-  step(seconds: number, walker: GameWalkController, camera: THREE.Camera): boolean {
+  step(seconds: number, walker: GameWalkController, camera: THREE.Camera, elapsed = seconds): boolean {
     // Leaving for somewhere else gets off first.
     if (this.ride && !walker.isRiding()) this.endRide(walker);
     const settles = this.loads.step(seconds);
@@ -1455,7 +1455,7 @@ export class WalkPlay implements SharedDriving {
       }
       updatePaths();
     }
-    const { moved, settled } = this.play.step(seconds, near, (id, use, values) => this.clearOf(id, use, values, walker));
+    const { moved, settled } = this.play.step(seconds, near, (id, use, values) => this.clearOf(id, use, values, walker), elapsed);
     this.paths = [];
     this.jointLimits.clear();
     const drawn = moved.filter((id) => this.draw(id));

@@ -21,7 +21,7 @@ import { FT, IN, PVC, VentBuilding, fixtureType } from "./issue-1128-fixtures";
 const RUN = process.env.ISSUE_1128_PERF === "1";
 const GROUPS = Number(process.env.ISSUE_1128_GROUPS ?? 150);
 
-const VENTING = ["wet-vent-sizing", "circuit-vent-check", "island-vent-check", "stack-vent-check", "unvented-fixture-trap", "trap-arm-length", "trap-arm-fall", "fixture-drain-vertical-before-vent", "wet-vent-order", "wet-vent-connections", "dry-vent-rise", "vent-drain-back", "air-admittance-valve-check", "vent-header-sizing"];
+const VENTING = ["wet-vent-sizing", "circuit-vent-check", "island-vent-check", "stack-vent-check", "unvented-fixture-trap", "trap-arm-length", "trap-arm-fall", "fixture-drain-vertical-before-vent", "wet-vent-order", "wet-vent-connections", "dry-vent-rise", "dry-vent-rise-review", "vent-drain-back", "air-admittance-valve-check", "vent-header-sizing", "vent-header-review"];
 
 function manyBathGroups(groups: number): VentBuilding {
   const b = new VentBuilding();

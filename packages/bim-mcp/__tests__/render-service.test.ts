@@ -409,12 +409,29 @@ describe("the app's side of the render machine", () => {
   it("refuses an app from a different build when both say theirs", async () => {
     const started = await startRenderService({ secret: SECRET, host: "127.0.0.1", port: 0, build: "1111111111111111" });
     try {
-      await expect(renderServiceRenderer({ url: started.url, secret: SECRET, build: "2222222222222222" })(model, still()))
+      await expect(renderServiceRenderer({ url: started.url, secret: SECRET, build: "2222222222222222", wakeMs: 0 })(model, still()))
         .rejects.toThrow("The render machine runs build 111111111111 and the app build 222222222222. Deploy both from the same commit. Nothing was rendered.");
     } finally {
       await started.close();
     }
   });
+
+  it("waits out a release and renders once on the matching build (#293)", async () => {
+    const old = await startRenderService({ secret: SECRET, host: "127.0.0.1", port: 0, build: "1111111111111111" });
+    const { port } = new URL(old.url);
+    const lines: string[] = [];
+    const rendering = renderServiceRenderer({ url: old.url, secret: SECRET, build: "2222222222222222", wakeMs: 20_000, log: (l) => lines.push(l) })(model, still());
+    await new Promise((r) => setTimeout(r, 500));
+    await old.close();
+    const started = await startRenderService({ secret: SECRET, host: "127.0.0.1", port: Number(port), build: "2222222222222222" });
+    try {
+      expect((await rendering).mime).toBe("image/png");
+      expect(lines[0]).toContain("builds differ, sending again for up to 20 s");
+      expect(lines.at(-1)).toMatch(/builds match again after/);
+    } finally {
+      await started.close();
+    }
+  }, 60_000);
 
   it("changes nothing when no render machine is set: the local host renders here", () => {
     expect((parseArgs([]) as CliOptions).renderUrl).toBeNull();

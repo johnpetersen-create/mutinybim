@@ -33,7 +33,14 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
         outline: [{ x: "x0", y: "y0" }, { x: "x1", y: "y0" }, { x: "x1", y: "y1" }, { x: "xm", y: "y1" }, { x: "xm", y: "ym" }, { x: "x0", y: "ym" }] },
       { id: "cover", label: "Hall shed roof", surface: "shed_cover", underside: 3.4, thickness: 0.2, reference,
         grade: { axis: "x", toward: "positive", rise: 0.05 },
-        outline: [{ x: "x0", y: "y0" }, { x: "x1", y: "y0" }, { x: "x1", y: "y1" }, { x: "x0", y: "y1" }] },
+        outline: [{ x: "x0", y: "y0" }, { x: "xm", y: "y0" }, { x: "xm", y: "y1" }, { x: "x0", y: "y1" }] },
+      // The east bay is a gable: two declared planes rising 15% from the eaves to a ridge on YM.
+      { id: "east-gable", label: "Hall gable roof", surface: "multi_plane_cover", underside: 3.4, thickness: 0.2, reference,
+        outline: [{ x: "xm", y: "y0" }, { x: "x1", y: "y0" }, { x: "x1", y: "y1" }, { x: "xm", y: "y1" }],
+        planes: [
+          { id: "south", outline: [{ x: "xm", y: "y0" }, { x: "x1", y: "y0" }, { x: "x1", y: "ym" }, { x: "xm", y: "ym" }], grade: { axis: "y", toward: "positive", rise: 0.15 } },
+          { id: "north", outline: [{ x: "xm", y: "ym" }, { x: "x1", y: "ym" }, { x: "x1", y: "y1" }, { x: "xm", y: "y1" }], grade: { axis: "y", toward: "negative", rise: 0.15 } },
+        ] },
     ],
     members: [
       ...source.members.map((member) => ({ ...member, reference, section: { width: 0.16, depth: 0.22 } })),
@@ -54,10 +61,11 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   const viewId = "view-g057-hall", sheetId = "sheet-g057-asset-basis";
   const member = after.members.find((m) => m.id === "propagation-hall-member-axis");
   if (!member) throw new Error("Missing graded member");
-  // The east section crosses the whole floor edge and the roof's high side.
+  // The east section crosses the whole floor edge and the gable, whose south plane ends at the ridge.
   const cuts = after.sections[0]?.envelopeCuts ?? [];
-  const floorCut = cuts.find((c) => c.envelopeId.endsWith("-floor"))?.to.height, roofCut = cuts.find((c) => c.envelopeId.endsWith("-cover"))?.to.height;
-  if (!floorCut || !roofCut) throw new Error("showcase: G-057 needs the section cut through the floor and roof");
+  const floorCut = cuts.find((c) => c.envelopeId.endsWith("-floor"))?.to.height;
+  const ridge = cuts.find((c) => c.envelopeId.endsWith("-east-gable") && c.planeId === "south")?.to.height;
+  if (!floorCut || !ridge) throw new Error("showcase: G-057 needs the section cut through the floor and the gable ridge");
   return run(placed, [
     ...revision.commands,
     { type: "create_group", groupId, name: "G-057 Growing hall", defaultVisibility: "hide" },
@@ -81,7 +89,7 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
         { runs: [{ text: "REGENERATE IN PLACE", bold: true }] },
         { runs: [{ text: `Growing hall · The far end now sits at ${member.b.z} mm. The member rises ${member.riseMm} mm. Rebuilt members: ${revision.regenerated.length}. Held legs: ${revision.retained.length}. Both keep their original IDs.` }] },
         { runs: [{ text: "FLOOR AND ROOF FROM GRID STATIONS", bold: true }] },
-        { runs: [{ text: `A floor stepped around the northwest bay (top ${floorCut.topMm} mm, ${covers.length} native elements with the roof). One shed roof rises 5% to the east. At the X1 section its underside is ${roofCut.bottomMm} mm and its top ${roofCut.topMm} mm. The elevation cuts the floor only east of XM, where the notch ends.` }] },
+        { runs: [{ text: `A floor stepped around the northwest bay (top ${floorCut.topMm} mm). A shed roof over the west bay rises 5% to the east. The east bay has a gable of two declared roof planes that meet at a ridge on YM. At the X1 section the ridge underside is ${ridge.bottomMm} mm and its top ${ridge.topMm} mm. ${covers.length} native elements in all. The elevation cuts the floor only east of XM, where the notch ends.` }] },
         { runs: [{ text: "Run the asset-generation script example to regrade a saved member or try moving a locked leg. These studies do not check member strength." }] },
       ],
     },

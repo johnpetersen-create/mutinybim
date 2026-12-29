@@ -17,8 +17,8 @@ it("shows what the energy tools read, worked from the walls on the sheet", () =>
     "Opening SF-WO-1 | The hole | 10.80 m²",
     "Storefront | Glass, U 1.8 W/(m²·K), SHGC 0.27 | 8.70 m²",
     "Door SF-3 | Door, U 2.2 W/(m²·K), default | 2.10 m²",
-    "Opening SF-WO-2 | Wall, named as empty | 1.44 m²",
-    "Brick around them | Wall | 20.16 m²",
+    "Opening SF-WO-2 | Wall, named as empty | 1.13 m²",
+    "Brick around them | Wall | 20.47 m²",
   ]) expect(table).toContain(row);
   expect(table).toMatch(/Sun through glass at the room's peak \| Cooling load \| [1-9]\d* W/);
 });

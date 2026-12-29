@@ -6,7 +6,7 @@
  * can't frame the same floor, and a guest gets the drawn steel and no more.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { commandSchema, executeCommand, lineJoinsOf, playCopy, sheetProof, signedPolygonArea, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { cfsDeckOf, cfsDeckValues, type CfsFloorSettingsInput } from "@permitzip/bim-pack-structural";
 import { GUEST_STUDY, guestStudy } from "../testing/showcase";
@@ -35,6 +35,14 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
     expect(r).toMatchObject({ complete: true, engineering: "complete", unresolved: [] });
     expect(r.rows.filter((x) => x.status !== "ok").map((x) => `${x.target} ${x.status}`)).toEqual([]);
     expect(r.findings.filter((f) => f.severity === "error")).toEqual([]);
+  });
+
+  it("S-638: the walls under the hip roof fill their corners, drawn to the outside of the room", () => {
+    const outlines = STEEL_DECKS.hip.supports.map((id) => lineJoinsOf(model.elements, id)?.outline ?? []);
+    const drawn = outlines.reduce((sum, o) => sum + Math.abs(signedPolygonArea([...o])), 0);
+    // 30 by 24 ft outside, 5 1/2 in. thick.
+    const [w, d, t] = [360 * 25.4, 288 * 25.4, 5.5 * 25.4];
+    expect(drawn / (w * d - (w - 2 * t) * (d - 2 * t))).toBeCloseTo(1, 4);
   });
 
   it("shows the roles each study is there for", () => {

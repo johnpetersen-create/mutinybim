@@ -664,7 +664,7 @@ function unitAxis(vector: ConnectorAxis, field: string): ConnectorAxis {
   const [x, y, z] = vector;
   const length = Math.hypot(x, y, z);
   if (!(length > 0 && Number.isFinite(length))) throw new PartBuildError(`${field} needs a nonzero direction.`);
-  return [x / length, y / length, z / length];
+  return [x / length + 0, y / length + 0, z / length + 0];
 }
 
 /** Match the usual face conventions and keep oblique openings level unless

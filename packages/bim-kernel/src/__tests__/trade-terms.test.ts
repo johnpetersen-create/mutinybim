@@ -67,8 +67,9 @@ const WORDS: ReadonlyMap<string, Term> = new Map(TERMS.flatMap((t) => [[t, t], [
 /** Each term's count in a source text, identifiers split into words. */
 export function countTerms(text: string): Partial<Record<Term, number>> {
   const out: Partial<Record<Term, number>> = {};
-  const split = text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
-  for (const raw of split.split(/[^A-Za-z]+/)) {
+  // Keep an acronym together up to the capital starting the next word (HVACDuct).
+  // Match the words directly so large source files don't need two rewritten copies.
+  for (const raw of text.match(/[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+/g) ?? []) {
     if (raw.length < 3) continue;
     const term = WORDS.get(raw.toLowerCase());
     if (term) out[term] = (out[term] ?? 0) + 1;
@@ -140,6 +141,10 @@ function failure(now: Counts, before: Counts, read: (file: string) => string): s
 describe("trade terms in packages/bim-kernel (shrink-only)", () => {
   it("splits identifiers into words and counts plurals", () => {
     expect(countTerms("const electricalAdapter = ELECTRICAL_CALCS; // circuits, wsfu_cold, a gasket")).toEqual({ electrical: 2, circuit: 1, wsfu: 1 });
+  });
+
+  it("preserves boundaries at acronyms, digits and mixed separators", () => {
+    expect(countTerms("HVACDuct2Panelboard / gasVent·ducts, gasket")).toEqual({ hvac: 1, duct: 2, panelboard: 1, gas: 1, vent: 1 });
   });
 
   it("no term's total rises and no new file uses one", () => {

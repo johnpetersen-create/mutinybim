@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Solid } from "./native-geometry";
-import { asElementId, PartPlay, STILL_MOVER, useFraction, usePrompt, useStep, type ElementId, type ParamValue, type Usable, type UseState, type UseOrder, type OrderedUse, WALK_LETTERS, WALK_LOCKED } from "@permitzip/bim-kernel";
+import { asElementId, PartPlay, STILL_MOVER, useFraction, usePrompt, useStep, walkActionLabel, type ElementId, type ParamValue, type Usable, type UseState, type UseOrder, type OrderedUse, WALK_LETTERS, WALK_LOCKED } from "@permitzip/bim-kernel";
 import { MAX_WALK_STATES, walkUseMessage, type WalkState } from "@permitzip/bim-sync";
 import type { WalkInteraction, WalkPose } from "./walk-together";
 import { WalkHands } from "./walk-hands";
@@ -293,7 +293,7 @@ export class WalkUse {
     const waiting = part !== null && part !== undefined && !problem && this.waitingForHistory(part.partId);
     const message = problem ? problem
       : waiting ? WAITING_FOR_HISTORY
-      : part ? part.text ?? `${part.action} · ${part.name}`
+      : part ? part.text ?? walkActionLabel(part.action, part.name)
       : t && use && this.parts?.locked?.(t.id, use.id, false) ? `${WALK_LOCKED} · ${t.mark.trim() || use.name}`
       : t && use ? this.say(t, use) : "";
     const usable = message !== "" && !problem && !waiting && !part?.idle && (!t || !use || this.play.able(t.id, use));

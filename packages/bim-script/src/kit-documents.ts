@@ -6,7 +6,7 @@ import { runClashCheck } from "./kit-checks";
 import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type DecisionReachSpec } from "./finding-trace";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
-import { submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput } from "@permitzip/bim-kernel";
+import { compareSubmittalRevisions, submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput, type SubmittalRevisionCompareInput, type SubmittalRevisionComparison } from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
@@ -1849,6 +1849,8 @@ export interface PlanViewSpec {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. Default false. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
+  readonly typeMarkFallback?: boolean;
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
    * tags hides every tag: placed tags (documents.tag, documents.autoTag) and automatic labels and marks; to hide only the placed ones use explicit_tags. Enlarged-plan callouts stay until callouts is listed.
@@ -1962,6 +1964,8 @@ export interface ViewChanges {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
+  readonly typeMarkFallback?: boolean;
   /**
    * Drafting categories to hide on this view only (tags, callouts, and the rest).
    * tags hides every tag: placed tags (documents.tag, documents.autoTag) and automatic labels and marks; to hide only the placed ones use explicit_tags. Enlarged-plan callouts stay until callouts is listed.
@@ -2000,7 +2004,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2344,6 +2348,8 @@ export interface ViewTemplateSpec {
   readonly showClearanceOutlines?: boolean;
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
+  /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
+  readonly typeMarkFallback?: boolean;
   /** Drafting categories this template hides. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
   readonly hideDrafting?: readonly HideDrafting[];
   readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
@@ -2395,6 +2401,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
+    ...(spec.typeMarkFallback !== undefined ? { typeMarkFallback: spec.typeMarkFallback } : {}),
     ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
   };
@@ -2404,7 +2411,7 @@ const PLAN_VIEW_KEYS = {
   level: true, name: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true, offsetStackedRuns: true,
   stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true, hideElements: true,
-  showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
+  showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
   id: true,
 } as const;
 const PLAN_VIEW_OPTIONS = knownOptionKeys<PlanViewSpec>(PLAN_VIEW_KEYS);
@@ -2440,7 +2447,7 @@ const VIEW_TEMPLATE_OPTIONS = knownOptionKeys<ViewTemplateSpec>({
   viewTop: true, viewTopRef: true, viewBottom: true, viewDepth: true, showFloorUnderlay: true, detailLevel: true, visualStyle: true,
   surfaceColors: true, showHiddenLines: true, hiddenLineCategories: true, cutPattern: true, cutFill: true, embeddedBeyond: true, lineWeights: true,
   showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true,
-  symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, packProps: true,
+  symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, packProps: true,
   sourceLibraryId: true,
 });
 const SHEET_OPTIONS = knownOptionKeys<SheetSpec>({
@@ -2504,6 +2511,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
+    ...(spec.typeMarkFallback !== undefined ? { typeMarkFallback: spec.typeMarkFallback } : {}),
     ...(spec.categoryOverrides ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
     ...(cropPolygon ? { cropPolygon } : {}),
   };
@@ -2692,6 +2700,9 @@ const COVERAGE_OPTIONS = knownOptionKeys<{ readonly scope: SubmittalCoverageScop
 const COVERAGE_SCOPE_OPTIONS = knownOptionKeys<SubmittalCoverageScope>({ typeIds: true, elementIds: true, categories: true, classes: true, requirementRefs: true });
 const LINE_REVIEW_OPTIONS = knownOptionKeys<SubmittalLineReviewInput>({ submittalId: true, lines: true, cover: true, selection: true, catalog: true, condition: true });
 const LINE_OPTIONS = knownOptionKeys<SubmittalLineReviewInput["lines"][number]>({ id: true, label: true, partIds: true, typeId: true, variantId: true, quantity: true, need: true });
+const REVISION_COMPARE_OPTIONS = knownOptionKeys<SubmittalRevisionCompareInput>({ previous: true, current: true, reviewDate: true, selection: true, catalog: true, condition: true });
+const REVISION_SIDE_OPTIONS = knownOptionKeys<SubmittalRevisionCompareInput["previous"]>({ submittalId: true, revision: true, lines: true, cover: true, documents: true });
+const REVISION_DOCUMENT_OPTIONS = knownOptionKeys<NonNullable<SubmittalRevisionCompareInput["previous"]["documents"]>[number]>({ id: true, label: true, validFrom: true, validUntil: true });
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
@@ -4664,6 +4675,7 @@ export const documents = {
         ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
+        ...(changes.typeMarkFallback !== undefined ? { typeMarkFallback: changes.typeMarkFallback } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
         ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
@@ -5486,6 +5498,49 @@ export const documents = {
     return onCompleteWorking(ctx, helper, (model) => {
       try {
         return submittalLineReview(model.elements, input);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  },
+  /**
+   * Two revisions of one supplier submittal, line by line (#2346). `previous` and `current` each give a submittalId,
+   * the bill lines (as documents.submittalLineReview takes them), an optional cover and optional documents with their
+   * validity dates (`{ id, label, validFrom, validUntil }`, YYYY-MM-DD). The two are one record read twice (each side
+   * then gives its `revision` label) or a later record that supersedes the earlier one through a `supersedes` link.
+   * Both bills are read against one selection (what the current record is offered for, unless given), one pinned
+   * catalog and one design condition. Lines match by id: `added`, `removed`, `changed` (with each field that differs)
+   * or `unchanged`, each with its standing before and after and an `effect` (`improves`, `worsens`, `mixed`,
+   * `neutral`). Also lists selected parts and types `nowBilled` and `noLongerBilled`, and each document's status at
+   * `reviewDate`: `valid`, `expired`, `not_yet_valid` or `no_dates`. Reads only; it never sets a review state or
+   * approves a revision. Needs `reads: { all: true }`.
+   */
+  compareSubmittalRevisions(ctx: ScriptContext, spec: SubmittalRevisionCompareInput): SubmittalRevisionComparison {
+    const helper = "documents.compareSubmittalRevisions";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, REVISION_COMPARE_OPTIONS, helper);
+    for (const which of ["previous", "current"] as const) {
+      const side: unknown = spec[which];
+      if (typeof side !== "object" || side === null || Array.isArray(side)) throw new ScriptRunError(`${helper} takes ${which}: { submittalId, revision, lines, cover, documents }.`);
+      assertKnownOptions(side, REVISION_SIDE_OPTIONS, `${helper} ${which}`);
+      const { lines, documents } = side as SubmittalRevisionCompareInput["previous"];
+      if (!Array.isArray(lines)) throw new ScriptRunError(`${helper}: ${which}.lines is a list of bill lines.`);
+      for (const line of lines) {
+        if (typeof line !== "object" || line === null || Array.isArray(line)) throw new ScriptRunError(`${helper}: each ${which} line is an object.`);
+        assertKnownOptions(line, LINE_OPTIONS, `${helper} ${which} line`);
+      }
+      if (documents !== undefined) {
+        if (!Array.isArray(documents)) throw new ScriptRunError(`${helper}: ${which}.documents is a list.`);
+        for (const doc of documents) {
+          if (typeof doc !== "object" || doc === null || Array.isArray(doc)) throw new ScriptRunError(`${helper}: each ${which} document is an object.`);
+          assertKnownOptions(doc, REVISION_DOCUMENT_OPTIONS, `${helper} ${which} document`);
+        }
+      }
+    }
+    const input = structuredClone(spec);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return compareSubmittalRevisions(model.elements, input);
       } catch (error) {
         throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
       }

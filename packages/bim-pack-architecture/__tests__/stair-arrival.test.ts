@@ -5,7 +5,8 @@ import {
   type AreaPlacement, type BimElement, type Command, type ModelState, type Revision, type Vec2,
 } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { ARCHITECTURE_PACK, asStair, checkStairArrival, stairGeometry, type StairRecord } from "../src";
+import { LintEngine, readLintConfig } from "@permitzip/bim-lint";
+import { ARCHITECTURE_PACK, asStair, checkStairArrival, STAIR_ARRIVAL_RULE, stairGeometry, type StairRecord } from "../src";
 
 const rectangle = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
   { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
@@ -174,5 +175,94 @@ describe("upper stair arrival", () => {
       expect(checkStairArrival({ ...elements, shaft: cut("other") }, stair, 5).status).toBe("valid");
       expect(checkStairArrival({ ...elements, shaft: cut("slab") }, stair, 5).status).toBe("unknown");
     });
+  });
+
+  it("keeps upper arrival evidence unchanged when an unrelated lower support datum varies or is deleted (#2393)", () => {
+    const { model: baseModel, stair } = fixture();
+    const apply = (m: ModelState, commands: readonly Command[]): ModelState =>
+      withPackSet(packs, () => withUpgradePolicy(() => true, () =>
+        commands.reduce((acc, command) => {
+          const result = executeCommand(acc, command);
+          if (!result.ok) throw new Error(result.error.message);
+          return result.model;
+        }, m)));
+
+    const lintArrival = (m: ModelState) =>
+      withPackSet(packs, () => {
+        const engine = new LintEngine();
+        engine.build(m);
+        return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [STAIR_ARRIVAL_RULE] });
+      });
+
+    const lowerFootprint = rectangle(-1000, -1500, 1500, 1500);
+    const withLowerSupport = apply(baseModel, [
+      { type: "create_level", levelId: "L0", name: "Lower support datum", elevationMm: -400 },
+      {
+        type: "create_element", kind: "slab", elementId: "lower-support-slab", levelId: "L0",
+        placement: { kind: "area", outline: lowerFootprint },
+        size: { thicknessMm: 200 },
+      },
+    ]);
+
+    expect(withLowerSupport.elements.L0).toMatchObject({ elevationMm: -400 });
+    expect(withLowerSupport.elements["lower-support-slab"]).toMatchObject({
+      placement: { levelId: "L0", outline: lowerFootprint, vertical: "top", offsetMm: 0 },
+    });
+    const baselineArrival = checkStairArrival(withLowerSupport.elements, stair, 0);
+    expect(baselineArrival).toEqual({
+      status: "valid",
+      stairId: "stair",
+      slabId: "slab",
+      toleranceMm: 0,
+      point: { x: 4760, y: 0 },
+      arrivalMm: 3000,
+      slabTopMm: 3000,
+      uncoveredWidthMm: 0,
+    });
+    expect(lintArrival(withLowerSupport)).toEqual([]);
+
+    // Vary only the unrelated lower support datum and slab (drop L0 and shift lower slab clear of the stair foot).
+    const variedLower = apply(withLowerSupport, [
+      { type: "update_level", levelId: "L0", elevationMm: -900 },
+      {
+        type: "set_element_placement", elementId: "lower-support-slab",
+        placement: { kind: "area", levelId: "L0", outline: rectangle(-5000, -1500, -3000, 1500), offsetMm: 0, vertical: "top" },
+      },
+    ]);
+    expect(variedLower.elements.L0).toMatchObject({ elevationMm: -900 });
+    expect(variedLower.elements["lower-support-slab"]).toMatchObject({
+      placement: { outline: rectangle(-5000, -1500, -3000, 1500) },
+    });
+    expect(checkStairArrival(variedLower.elements, stair, 0)).toEqual(baselineArrival);
+    expect(lintArrival(variedLower)).toEqual([]);
+
+    // Missing-evidence control: delete the lower support slab and lower datum entirely.
+    // Upper arrival stays valid because it only certifies the bound upper slab contact, NOT lower structural support.
+    const withoutLower = apply(variedLower, [
+      { type: "delete_elements", ids: ["lower-support-slab", "L0"], policy: "cascade" },
+    ]);
+    expect(withoutLower.elements["lower-support-slab"]).toBeUndefined();
+    expect(withoutLower.elements.L0).toBeUndefined();
+    expect(checkStairArrival(withoutLower.elements, stair, 0)).toEqual(baselineArrival);
+    expect(lintArrival(withoutLower)).toEqual([]);
+
+    // Contrast: removing a datum that upper arrival actually depends on (the stair's base level L1) marks arrival unknown.
+    const { L1: _omittedBaseLevel, ...elementsWithoutBaseLevel } = withoutLower.elements;
+    expect(checkStairArrival(elementsWithoutBaseLevel, stair, 0)).toMatchObject({
+      status: "unknown",
+      stairId: "stair",
+      slabId: "slab",
+    });
+
+    expect(lintArrival({ ...withoutLower, elements: elementsWithoutBaseLevel })).toMatchObject([{ subject: "unknown" }]);
+
+    // Contrast: deleting the bound upper arrival slab marks upper arrival missing and emits STAIR_ARRIVAL_RULE.
+    const withoutUpperSlab = apply(withoutLower, [{ type: "delete_elements", ids: ["slab"], policy: "disconnect" }]);
+    expect(checkStairArrival(withoutUpperSlab.elements, stair, 0)).toMatchObject({
+      status: "missing",
+      stairId: "stair",
+      slabId: "slab",
+    });
+    expect(lintArrival(withoutUpperSlab)).toMatchObject([{ subject: "missing" }]);
   });
 });

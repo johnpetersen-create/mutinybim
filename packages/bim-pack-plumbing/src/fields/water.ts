@@ -1,5 +1,5 @@
 import { pipeSegmentOf, type BimElement, type FieldPathInfo, type FieldScalar, type MepSystem } from "@permitzip/bim-kernel";
-import { pipeSystemReportOf, type WaterReport, type WaterRunSummary } from "../routing/pipe/hydraulics";
+import { pipeSystemReportOf, type PipeSystemReport, type WaterReport, type WaterRunSummary } from "../routing/pipe/hydraulics";
 
 /**
  * Field paths on a domestic water system (or any of its pipes): the numbers
@@ -24,7 +24,7 @@ export const WATER_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "water.max_velocity_fps", label: "Highest velocity in the system (ft/s)", on: "pipe", example: "6.8" },
 ];
 
-const reports = new WeakMap<Elements, Map<string, WaterReport | null>>();
+const reports = new WeakMap<Elements, Map<string, PipeSystemReport | null>>();
 
 function systemOf(elements: Elements, elementId: string): MepSystem | null {
   const el = elements[elementId];
@@ -34,8 +34,8 @@ function systemOf(elements: Elements, elementId: string): MepSystem | null {
   return sys?.kind === "mep_system" ? sys : null;
 }
 
-/** The water report of a system (its governing run, when it is drawn in several), once per model state; null for a system that isn't water. */
-export function waterReportOf(elements: Elements, systemId: string): WaterReport | null {
+/** Keep the reason for a refused solve so a water sheet can explain a missing verdict. */
+export function pressureResultOf(elements: Elements, systemId: string): PipeSystemReport | null {
   let bySystem = reports.get(elements);
   if (!bySystem) {
     bySystem = new Map();
@@ -43,12 +43,19 @@ export function waterReportOf(elements: Elements, systemId: string): WaterReport
   }
   if (!bySystem.has(systemId)) {
     const r = pipeSystemReportOf(elements, systemId);
-    bySystem.set(systemId, r?.kind === "water" ? r : null);
+    bySystem.set(systemId, r);
   }
   return bySystem.get(systemId) ?? null;
 }
 
-const psi = (v: number | null): { value: FieldScalar; text: string } => (v === null || !Number.isFinite(v) ? { value: null, text: "" } : { value: Math.round(v * 100) / 100, text: `${Math.round(v * 10) / 10} psi` });
+/** The water report of a system, or null when no water calculation is available. */
+export function waterReportOf(elements: Elements, systemId: string): WaterReport | null {
+  const r = pressureResultOf(elements, systemId);
+  return r?.kind === "water" ? r : null;
+}
+
+// Round the displayed units only. Calculation sheets use the numeric value.
+const psi = (v: number | null): { value: FieldScalar; text: string } => (v === null || !Number.isFinite(v) ? { value: null, text: "" } : { value: v, text: `${Math.round(v * 10) / 10} psi` });
 
 /** Where the supply pressure goes on the way to the critical fixture, psi: the terms the pressure sheet adds up. */
 export function waterPressureParts(system: MepSystem, report: WaterReport): { readonly fixed: number; readonly deviceLoss: number; readonly elevation: number | null; readonly friction: number | null } {
@@ -98,7 +105,7 @@ export function resolveWaterField(elements: Elements, elementId: string, path: s
       const fastest = fastestWaterPipe(report);
       if (!fastest) return { value: null, text: "" };
       const v = fastest.velocityFps;
-      return { value: Math.round(v * 100) / 100, text: `${Math.round(v * 10) / 10} ft/s` };
+      return { value: v, text: `${Math.round(v * 10) / 10} ft/s` };
     }
     case "total_wsfu": {
       const fu = Math.round(report.totalFixtureUnits * 100) / 100;

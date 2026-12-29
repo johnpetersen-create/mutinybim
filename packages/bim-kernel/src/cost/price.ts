@@ -741,6 +741,19 @@ export function pricingTakeoff(model: ModelState, options: PriceTakeoffOptions):
   return takeoff;
 }
 
+/**
+ * The takeoff of only some elements (a bid package's, #2284), for one comparison: the phase's work narrowed to
+ * `ids`. Not cached, as the ids change from call to call; the phase scope under it is.
+ */
+export function scopedPricingTakeoff(model: ModelState, options: PriceTakeoffOptions, ids: ReadonlySet<string>): PricingTakeoff {
+  const base = pricingTakeoff(model, options).scope;
+  const inside = (list: Iterable<string>) => [...list].filter((id) => ids.has(id));
+  const scope: PhaseWorkScope = base === null
+    ? { built: new Set(ids), demolished: new Set(), existing: [], temporary: [] }
+    : { built: new Set(inside(base.built)), demolished: new Set(inside(base.demolished)), existing: inside(base.existing), temporary: inside(base.temporary) };
+  return { scope, bySystem: { new: new Map(), demolition: new Map() } };
+}
+
 /** The elements one kind of work covers; undefined for the whole model. */
 export function elementsOfWork(scope: PhaseWorkScope | null, work: CostWork): ReadonlySet<string> | undefined {
   return work === "new" ? scope?.built : (scope?.demolished ?? new Set());
@@ -773,6 +786,8 @@ export function evaluatePriceTakeoff(
   reader: ReaderParty,
   options: PriceTakeoffOptions,
   trace?: PricingTrace,
+  /** A takeoff narrowed to some elements (`scopedPricingTakeoff`). Absent: the phase's whole work. */
+  scopedTakeoff?: PricingTakeoff,
 ): { readonly priced: PricedTakeoff; readonly systems: ReadonlySet<string>; readonly usesNativeScope: boolean; readonly pricedElsewhere: ReadonlySet<string> } {
   return withPackSet(modelPackSet(model.modelId), () => {
     const set = activePackSet();
@@ -784,7 +799,7 @@ export function evaluatePriceTakeoff(
         throw new Error(`Price list ${source.id} is in ${source.currency} but a rate for ${rateTargetLabel(r)} is in ${r.unitRate.currency}. Fix the rate in the list.`);
       }
     }
-    const takeoff = pricingTakeoff(model, options);
+    const takeoff = scopedTakeoff ?? pricingTakeoff(model, options);
     const { scope } = takeoff;
     // Both kinds of work are looked for in every code system the list uses, so a list with no demolition rates still names what has none.
     const systems = new Set(rates.flatMap((r) => (r.classification ? [r.classification.system] : [])));

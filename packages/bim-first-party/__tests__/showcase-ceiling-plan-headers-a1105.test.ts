@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-/** Sheet A-1105: the ceiling plan shows the wall over the first two openings and nothing over the third, which reaches the wall's top. The floor plan of the same wall shows none. */
-import { buildViewScene, paperToModel, sheetProof, sheetViewportOverhangs, type ModelState } from "@permitzip/bim-kernel";
+/** Sheet A-1105: the ceiling plan shows the wall over the first two openings and nothing over the third, which reaches the wall's top. The floor plan of the same wall shows none. Beside it, the wall under and over two corner windows runs into the corner. */
+import { buildViewScene, hostSolidBlocks, paperToModel, sheetProof, sheetViewportOverhangs, type ModelState } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 import { CEILING_PLAN_HEADERS_GROUP } from "../src/seed/showcase-ceiling-plan-headers";
@@ -35,6 +35,20 @@ it("runs an opening's line along its wall, in a north-south and a 45 degree wall
   // 1200 mm centred 1200 mm along each wall: due north at x = 9000, and at 45 degrees from x = 9800.
   expect(lines).toContainEqual([[9000, 600], [9000, 1800]]);
   expect(lines).toContainEqual([[10224, 424], [11073, 1273]]);
+});
+
+it("meets the wall under and over the corner windows along the mitre", () => {
+  for (const id of ["showcase-corner-wall-south", "showcase-corner-wall-west"]) {
+    const wall = model.elements[id];
+    if (wall?.kind !== "wall") throw new Error(`Missing wall ${id}`);
+    const blocks = hostSolidBlocks(model.elements, wall, wall.height) ?? [];
+    const byWindow = blocks.filter((b) => b.z0 > 0 || b.z1 < wall.height);
+    expect(byWindow.map((b) => [b.z0, b.z1])).toEqual([[0, 900], [2100, 2700]]);
+    // From the window's edge, on the walls' centre lines, along the mitre to the inside corner.
+    for (const b of byWindow) for (const [x, y] of [[0, 0], [150, 150]] as const) {
+      expect(b.outline.some((p) => Math.hypot(p.x - 262_000 - x, p.y - 266_500 - y) < 0.01)).toBe(true);
+    }
+  }
 });
 
 it("prints with no labels colliding", () => {

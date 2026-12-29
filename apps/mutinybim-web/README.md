@@ -227,7 +227,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_ICE_SERVERS` | `[]` | JSON list of STUN servers that help [meeting](#meetings) browsers find each other. |
 | `MUTINYBIM_WEB_TURN_URLS`, `MUTINYBIM_WEB_TURN_SHARED_SECRET` | none | Your own coturn relay for [meetings](#meetings): its addresses, comma separated, and its `static-auth-secret` (a secret). |
 | `MUTINYBIM_WEB_CF_TURN_API_ORIGIN`, `MUTINYBIM_WEB_CF_TURN_KEY_ID`, `MUTINYBIM_WEB_CF_TURN_API_TOKEN`, `MUTINYBIM_WEB_CF_TURN_TTL_SECONDS` | none | Cloudflare Realtime TURN for [meetings](#meetings) instead of your own relay. The token is a secret. The last one defaults to 7,200 seconds, which is also the most. |
-| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds. |
+| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds; [a release](#builds-that-differ-during-a-release) is waited out for up to a minute. |
 
 ### Supabase Auth & Google sign-in
 
@@ -580,7 +580,29 @@ personal view and team edit can edit. Shared models appear once in **My
 models** and the assistant's model list, with the names of the teams through
 which the person has access. Team owners, managers and ordinary members use
 the role granted to their team. Each model counts toward its individual
-owner's limit. The roster and team-sharing forms are a following feature.
+owner's limit.
+
+### Organizations
+
+Choose **Organizations** in My models or the account menu. With a confirmed
+email you can create an organization and paste up to 30 email addresses at
+once. People join from My models using the invited, confirmed email address.
+They have seven days to accept. With email off, tell them to check My models.
+The owner can name managers. Managers can invite people and remove ordinary
+members. Only owners and managers can see pending addresses.
+
+In **New model**, leave **Only me** selected for a personal model, or select
+an organization and its access level. On an existing model, use **Share** to
+add organizations, change access or stop sharing. You keep ownership and the
+model still counts toward your limit. Search My models by organization name
+to find shared work. Joining gives access to existing organization shares.
+Leaving removes only the access you got that way. Models you shared with the
+organization remain shared until you stop sharing them.
+
+Each organization uses one team roster. For Supabase, apply
+`20261229000000_organizations.sql` before updating the web server. SQLite
+upgrades on startup. Run `db/tests/organizations.sql` on a disposable
+PostgreSQL database after the migrations.
 
 Run the access matrix with `npm test -- --runInBand --runTestsByPath apps/mutinybim-web/__tests__/team-access.test.ts`.
 To exercise the same cases on a migrated disposable PostgREST stack, set
@@ -1348,7 +1370,7 @@ unset secret
 ```
 
 Then on every release, both apps from the same commit, the render machine
-first:
+first (with a script machine too, [release all three](#builds-that-differ-during-a-release)):
 
 ```bash
 build="$(git rev-parse HEAD)"
@@ -1427,8 +1449,8 @@ fly secrets set --stage --app mutinybim-web MUTINYBIM_WEB_SCRIPT_SECRET="$secret
 unset secret
 ```
 
-Then on every release, all apps from the same commit, the script machine
-before the app:
+Then on every release, both apps from the same commit, the script machine
+before the app (with a render machine too, [release all three](#builds-that-differ-during-a-release)):
 
 ```bash
 build="$(git rev-parse HEAD)"
@@ -1446,6 +1468,43 @@ whichever matched), then set `MUTINYBIM_WEB_SCRIPT_SECRET` on `mutinybim-web`,
 and finally unset the previous one. To stop using it,
 `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_SCRIPT_URL MUTINYBIM_WEB_SCRIPT_SECRET`:
 scripts run in the app's own box again.
+
+## Builds that differ during a release
+
+The app, the render machine and the script machine are separate Fly apps, so a
+release updates them one after another and for a while their builds differ. A
+machine never takes work from another build: it refuses before reading it, and
+nothing is run, rendered or saved.
+
+- **The app waits it out.** It sends the same run or render again for up to a
+  minute, and it runs once, when the builds match.
+- **Past a minute** it refuses at once and names both builds and how long they
+  have differed. Every new run checks again, so nothing has to be reset once
+  the release finishes.
+- **What the logs say.** `fly logs --app mutinybim-web --no-tail | grep builds`
+  shows `builds differ` with both builds, `builds still differ`, then `builds
+  match again after N s`.
+
+They stay different when a release misses an app or a deploy fails. The
+commands in the render and script machine sections each name only their own
+machine and the app, so with both machines in use neither list is a whole
+release. Release all three from one clean commit, stopping at the first
+failure, the app last:
+
+```bash
+(set -e
+test -z "$(git status --porcelain)"
+build="$(git rev-parse HEAD)"
+for app in render scripts; do
+  fly deploy . --config "apps/mutinybim-web/fly.$app.toml" --dockerfile apps/mutinybim-web/Dockerfile --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$build"
+done
+fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build")
+```
+
+If it stops partway, run it again from the same commit: deploying the same
+build twice changes nothing. Updating three Fly apps at the same moment is
+not something this repository can do, so a short difference during a release
+is expected.
 
 ## Embedded storage backends
 

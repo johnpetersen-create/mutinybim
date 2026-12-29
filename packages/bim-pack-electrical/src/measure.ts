@@ -1,7 +1,9 @@
+import { branchWireReadId, projectBranchMinimum } from "./circuiting/wire-settings";
 import { catalogElementId, linkAdapterId, type BimElement, type ConductorSet, type MeasureRuleDef, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
-import { NEC_EDITIONS } from "@permitzip/bim-calc";
+import { NEC_EDITIONS, parseConductorSize } from "@permitzip/bim-calc";
 import { necRulesFor } from "./calc/aggregation-rules";
-import { linkConstruction } from "./catalog/feeder-types";
+import { electricalLinkDesign, linkConstruction } from "./catalog/feeder-types";
+import { isSpareBranch } from "./connections/panel";
 import { electricalConnectorOf } from "./connections/systems";
 
 /**
@@ -15,7 +17,7 @@ import { electricalConnectorOf } from "./connections/systems";
  *   Unplaced or spare links with no explicit length are counted only, never
  *   guessed.
  * - Conductors: the link's own conductors or its feeder type's conductors win;
- *   on branch circuits without explicit conductors, the NEC minimum copper
+ *   on populated branches without explicit conductors, the NEC minimum copper
  *   conductors for `electrical.ratingA` (with neutral on 1-pole circuits and
  *   Table 250.122 EGC) are used so branch takeoff emits `qto.conductor_length`.
  */
@@ -141,13 +143,13 @@ function hots(elements: Elements, link: ServiceLink): number {
 function effectiveConductors(elements: Elements, link: ServiceLink): ConductorSet | null {
   const explicit = linkConstruction(elements, link).conductors;
   if (explicit) return explicit;
-  if (link.role !== "branch") return null;
-  const ratingA = link.electrical?.ratingA;
+  if (link.role !== "branch" || isSpareBranch(link)) return null;
+  const ratingA = electricalLinkDesign(link)?.ratingA;
   if (ratingA === undefined || !Number.isFinite(ratingA) || ratingA <= 0) return null;
   // The newest edition's standard rules, by id: the list also holds occupancy variants and profiles.
   const newest = NEC_EDITIONS.at(-1);
   if (newest === undefined) throw new Error("No NEC edition is available to size conductors.");
-  const min = necRulesFor(newest).conductorsFor?.(ratingA, "cu");
+  const min = projectBranchMinimum(elements, link, ratingA, necRulesFor(newest).conductorsFor?.(ratingA, "cu"));
   if (!min) return null;
   const poles = hots(elements, link);
   return {
@@ -173,7 +175,7 @@ export const ELECTRICAL_MEASURE_RULE: MeasureRuleDef = {
   sizeGroup(el, elements) {
     if (!isElectricalLink(el)) return null;
     const c = effectiveConductors(elements, el);
-    return c ? `#${c.phaseSize} ${c.material.toUpperCase()}` : null;
+    return c ? `#${parseConductorSize(c.phaseSize) ?? c.phaseSize} ${c.material.toUpperCase()}` : null;
   },
   /** Feeder type catalog record plus source, connected members, their levels and member types so geometry/catalog edits re-measure automatically. */
   reads(el, elements) {
@@ -186,7 +188,11 @@ export const ELECTRICAL_MEASURE_RULE: MeasureRuleDef = {
         ids.push(id);
       }
     };
-    const mark = el.electrical?.feederType?.trim();
+    const design = electricalLinkDesign(el);
+    if (el.role === "branch" && el.members.length && !design?.conductors && !design?.feederType) {
+      push(branchWireReadId(elements, design?.ratingA));
+    }
+    const mark = design?.feederType?.trim();
     if (mark) push(catalogElementId("feeder_type", mark));
     const src = elements[el.source.elementId];
     push(el.source.elementId);
@@ -204,7 +210,7 @@ export const ELECTRICAL_MEASURE_RULE: MeasureRuleDef = {
   measure(el, elements) {
     if (!isElectricalLink(el)) return {};
     const out: Record<string, number> = { "qto.count": 1 };
-    const lengthFt = el.electrical?.lengthFt;
+    const lengthFt = electricalLinkDesign(el)?.lengthFt;
     const run =
       lengthFt !== undefined && Number.isFinite(lengthFt) && lengthFt > 0
         ? lengthFt * M_PER_FT

@@ -18,6 +18,10 @@ export function showcaseTracerPlans(): Command[] {
 }
 
 export function showcaseTracerSheet(m: ModelState): Command[] {
+  const samples = (factor: number) => Array.from({ length: 28 }, (_, y) => Array.from({ length: 21 }, (_, x) =>
+    factor * Math.exp(-(((x - 10) / 6) ** 2 + ((y - 8) / 9) ** 2))));
+  const start = samples(1.1);
+  const later = samples(0.12);
   const basis = {
     spaceId: "sp-103", solver: "Synthetic sample", ranAt: "2026-01-01T00:00:00Z",
     x0Mm: 5607, y0Mm: 152, zMm: 1200, dxMm: 232, dyMm: 304,
@@ -31,8 +35,11 @@ export function showcaseTracerSheet(m: ModelState): Command[] {
       ...basis, runId: "demo-" + i,
       unit: "C/Cref", reference: "Steady mixed room", source: "Sample release", minutesAfterStop: i * 20,
       sourceRow: 8, sourceColumn: 10,
-      rows: Array.from({ length: 28 }, (_, y) => Array.from({ length: 21 }, (_, x) =>
-        (i ? 0.12 : 1.1) * Math.exp(-(((x - 10) / 6) ** 2 + ((y - 8) / 9) ** 2)))),
+      rows: i ? later : start,
+      ...(i === 0 ? { playback: { stopSeconds: 300, outlets: [{ label: "Demo vent", removedFractions: [0, 0.2, 0.6, 0.88] }], frames: [
+        { seconds: 0, rows: samples(0) }, { seconds: 300, rows: start },
+        { seconds: 900, rows: samples(0.4) }, { seconds: 1500, rows: later },
+      ] } } : {}),
     }),
     { type: "place_viewport", viewportId: "vp-" + viewId, sheetId, viewId, center: { x: 150 + i * 252, y: 315 }, scale: 24 },
   ]);

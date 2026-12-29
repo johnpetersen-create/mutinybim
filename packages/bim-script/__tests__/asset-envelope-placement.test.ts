@@ -126,6 +126,69 @@ describe("asset basis floors and covers", () => {
     }
   });
 
+  it("places one native shed roof per gable plane, meeting at the ridge, and keeps a stepped pair as reference", async () => {
+    const half = (y0: string, y1: string) => corners(["x0", y0], ["x3", y0], ["x3", y1], ["x0", y1]);
+    const gable = { id: "gable", label: "Gable roof", surface: "multi_plane_cover" as const, underside: 4, thickness: 0.2, reference: specified,
+      outline: half("y0", "y2"), planes: [
+        { id: "south", outline: half("y0", "y1"), grade: { axis: "y" as const, toward: "positive" as const, rise: 0.1 } },
+        { id: "north", outline: half("y1", "y2"), grade: { axis: "y" as const, toward: "negative" as const, rise: 0.1 } },
+      ] };
+    const stepped = { ...gable, id: "stepped", planes: [gable.planes[0]!, { ...gable.planes[1]!, grade: { ...gable.planes[1]!.grade, rise: 0.08 } }] };
+    const initial = base();
+    const out = await place(initial, basis([gable, stepped]));
+    if (out.kind !== "edits") throw new Error("expected an edit preview");
+    expect(out.report?.[0]?.value).toMatchObject({
+      envelopes: ["cover-case-envelope-gable-plane-south", "cover-case-envelope-gable-plane-north"],
+      envelopeReferenceOnly: [{ id: "cover-case-envelope-stepped", reason: "plane_step", detail: expect.stringMatching(/meet at different heights at grid corner/) }],
+    });
+    const final = out.batches.reduce(apply, initial);
+    const south = asRoof(final.elements["cover-case-envelope-gable-plane-south"]!), north = asRoof(final.elements["cover-case-envelope-gable-plane-north"]!);
+    if (!south || !north) throw new Error("expected two native roofs");
+    expect(south).toMatchObject({ form: "shed", baseOffsetMm: 4000 - LEVEL_Z, slope: { rise: 0.1, directionDeg: 90 } });
+    expect(north).toMatchObject({ form: "shed", baseOffsetMm: 4000 - LEVEL_Z, slope: { rise: 0.1, directionDeg: 270 } });
+    // Each native plane rises from its own eave and both reach the same underside on the ridge line, 5 m in.
+    const underside = (roof: NonNullable<typeof south>, at: { x: number; y: number }) => {
+      const plane = roofPlane(roof)!;
+      return roof.baseOffsetMm + (at.x - plane.low.x) * plane.rise.x + (at.y - plane.low.y) * plane.rise.y;
+    };
+    for (const x of [0, 6000, 12000]) {
+      expect(underside(south, { x, y: 5000 })).toBeCloseTo(4500 - LEVEL_Z, 6);
+      expect(underside(north, { x, y: 5000 })).toBeCloseTo(4500 - LEVEL_Z, 6);
+    }
+    expect(final.elements["cover-case-envelope-gable"]).toBeUndefined();
+    expect(Object.keys(final.elements).filter((id) => id.startsWith("cover-case-envelope-stepped"))).toEqual([]);
+    // A second run over the placed planes is refused, naming the plane already there.
+    const again = await place(final, basis([gable]));
+    expect(again).toMatchObject({ kind: "edits", steps: 0 });
+    expect(again.report?.[0]?.value).toMatch(/already|grid line/);
+  });
+
+  it("joins the four native hip planes at both ridge ends above a raised level", async () => {
+    const grade = (axis: "x" | "y", toward: "positive" | "negative") => ({ axis, toward, rise: axis === "x" ? 0.125 : 0.1 });
+    const initial = base();
+    const out = await place(initial, basis([{
+      id: "hip", label: "Hip roof", surface: "multi_plane_cover", underside: 4, thickness: 0.2, reference: specified,
+      outline: corners(["x0", "y0"], ["x3", "y0"], ["x3", "y2"], ["x0", "y2"]),
+      planes: [
+        { id: "south", outline: corners(["x0", "y0"], ["x3", "y0"], ["x2", "y1"], ["x1", "y1"]), grade: grade("y", "positive") },
+        { id: "east", outline: corners(["x3", "y0"], ["x3", "y2"], ["x2", "y1"]), grade: grade("x", "negative") },
+        { id: "north", outline: corners(["x3", "y2"], ["x0", "y2"], ["x1", "y1"], ["x2", "y1"]), grade: grade("y", "negative") },
+        { id: "west", outline: corners(["x0", "y2"], ["x0", "y0"], ["x1", "y1"]), grade: grade("x", "positive") },
+      ],
+    }]));
+    if (out.kind !== "edits") throw new Error("expected a hip preview");
+    const final = out.batches.reduce(apply, initial);
+    for (const [x, end] of [[4000, "west"], [8000, "east"]] as const) {
+      for (const id of ["south", "north", end]) {
+        const roof = asRoof(final.elements[`cover-case-envelope-hip-plane-${id}`]!);
+        if (!roof) throw new Error(`missing native ${id} roof`);
+        const plane = roofPlane(roof)!;
+        const underside = LEVEL_Z + roof.baseOffsetMm + (x - plane.low.x) * plane.rise.x + (5000 - plane.low.y) * plane.rise.y;
+        expect(underside).toBeCloseTo(4500, 6);
+      }
+    }
+  });
+
   it("lists the envelope cut on the section the preview returns", () => {
     const cut = generateAssetBasis(basis([floor, shed])).sections[0]!.envelopeCuts!;
     expect(cut.map((row) => [row.envelopeId, row.from.height?.topMm, row.to.alongMm])).toEqual([
@@ -135,5 +198,6 @@ describe("asset basis floors and covers", () => {
 
   it("finds the preview when looking for a floor or roof from a design basis", () => {
     expect(searchReference("shed roof from grid stations", 5).map((hit) => hit.name)).toContain("building.placeAssetBasis");
+    expect(searchReference("gable roof from grid stations", 5).map((hit) => hit.name)).toContain("building.placeAssetBasis");
   });
 });

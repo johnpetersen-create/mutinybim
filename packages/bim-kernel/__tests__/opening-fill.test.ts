@@ -189,3 +189,42 @@ it("gives each storey's hole its own part of a storefront that rises through bot
   expect(got.faces.map((f) => f.sourceElementId)).toEqual(["south"]);
   expect(got.windowM2).toBeCloseTo(6, 9);
 });
+
+describe("round wall openings", () => {
+  const bore = { ...opening("vent", south, "opening", 3000, 2000, 2000, 500), values: { "opening.shape": "round", "opening.sill_mm": 500 } };
+
+  it("subtracts the bore from the brick and reports no glass", () => {
+    const got = read(model([bore]));
+    expect(got.empty).toEqual([["vent", expect.closeTo(Math.PI, 5)]]);
+    expect(got.faces[0]?.netAreaM2).toBeCloseTo(18 - Math.PI, 6);
+    expect(got.windowM2).toBe(0);
+  });
+
+  it("counts the glass in a round opening once, without reporting a hole to outdoors", () => {
+    const got = read(model([bore, storefront(at(2000), at(4000), 500, 2000)]));
+    expect(got.windowM2).toBeCloseTo(Math.PI, 9);
+    expect(got.empty).toEqual([]);
+    expect(got.netM2).toBeCloseTo(60 - Math.PI, 9);
+  });
+
+  it("counts only the glass up to the transom and names the circular cap above it", () => {
+    const got = read(model([bore, storefront(at(2000), at(4000), 500, 1500)]));
+    const cap = Math.PI / 3 - Math.sqrt(3) / 4;
+    expect(got.windowM2).toBeCloseTo(Math.PI - cap, 9);
+    expect(got.empty).toEqual([["vent", expect.closeTo(cap, 5)]]);
+    expect(got.netM2).toBeCloseTo(60 - Math.PI, 9);
+  });
+
+  it("ignores a pane that only clips the corner of the bounding square", () => {
+    const got = read(model([bore, storefront(at(2000), at(2200), 500, 200)]));
+    expect(got.windowM2).toBe(0);
+    expect(got.empty).toEqual([["vent", expect.closeTo(Math.PI, 5)]]);
+  });
+
+  it("measures unequal circular segments on either side of a partition", () => {
+    const mid = wall("mid", at(2500), at(2500, 4000), { thickness: 100 });
+    const got = read(model([bore, mid], [south, room("a", 0, 2500, ["south", "mid", "north", "west"]), room("b", 2500, 6000, ["south", "east", "north", "mid"])]));
+    const cap = Math.PI / 3 - Math.sqrt(3) / 4;
+    expect(got.empty.map(([, a]) => a).sort()).toEqual([expect.closeTo(cap, 5), expect.closeTo(Math.PI - cap, 5)]);
+  });
+});

@@ -246,11 +246,20 @@ export function useFraction(use: Usable, values: Readonly<Record<string, ParamVa
   return 0;
 }
 
+/** Shared label for use-key prompts. A short target such as "A" must
+ * still appear beside "Grab", even though it occurs inside the verb. */
+export function walkActionLabel(action: string, name: string): string {
+  const target = name.trim().toLowerCase();
+  const given = action.trim().toLowerCase();
+  if (!target || given === target || (" " + given + " ").includes(" " + target + " ")) return action;
+  return `${action} · ${name}`;
+}
+
 /** What to say beside the use key. `mark` names the element when the use has a value to show. */
 export function usePrompt(use: Usable, value: number, mark = ""): string {
   if (use.level) return `Adjust ${mark.trim() || use.name} · − / + · Walk simulation`;
   const action = interactionAction(use, value) ?? "Press";
-  return action.toLowerCase().includes(use.name.toLowerCase()) ? action : `${action} · ${use.name}`;
+  return walkActionLabel(action, use.name);
 }
 
 /**
@@ -910,7 +919,7 @@ export class PartPlay {
    * A thing with a mover of its
    * own is drawn by that mover, so it isn't asked about.
    */
-  step(seconds: number, near?: (id: string, mm: number) => boolean, clear?: (id: string, use: Usable, at: (share: number) => Readonly<Record<string, ParamValue>>) => number | { stop: number }): { readonly moved: readonly string[]; readonly settled: boolean } {
+  step(seconds: number, near?: (id: string, mm: number) => boolean, clear?: (id: string, use: Usable, at: (share: number) => Readonly<Record<string, ParamValue>>) => number | { stop: number }, elapsed = seconds): { readonly moved: readonly string[]; readonly settled: boolean } {
     const moved: string[] = [];
     let settled = false;
     if (!(seconds > 0)) return { moved, settled };
@@ -973,8 +982,9 @@ export class PartPlay {
       if (went || (!moving && played.touched)) moved.push(id);
       played.touched = false;
       for (const [interactionId, left] of played.returning) {
-        if (left > seconds) {
-          played.returning.set(interactionId, left - seconds);
+        // Return timers measure real visible time. Collision and tween steps remain bounded.
+        if (left > elapsed) {
+          played.returning.set(interactionId, left - elapsed);
           continue;
         }
         played.returning.delete(interactionId);
