@@ -359,6 +359,18 @@ test("someone who can only view is refused every change to a branch, and their p
       made.push(answer.branch);
     }
     const [roof, garden] = made as [typeof made[0], typeof made[0]];
+    // A link to Main omits branch. A damaged link must not pick Main or the first copy.
+    const headers = { cookie: cookies[1] };
+    const info = `${base}/api/projects/${modelId}/building-model`;
+    expect(await (await fetch(info, { headers })).json()).toMatchObject({ authority: { modelId } });
+    expect(await (await fetch(`${info}?branch=${roof.branchId}`, { headers })).json()).toMatchObject({ authority: { modelId: roof.modelId } });
+    for (const query of ["branch=", "branch=%20", `branch=&branch=${roof.branchId}`, `branch=${roof.branchId}&branch=${garden.branchId}`]) {
+      const page = await fetch(`${base}/m/${modelId}?view=plan&${query}`, { headers });
+      const authority = await fetch(`${info}?${query}`, { headers });
+      expect([page.status, authority.status]).toEqual([400, 400]);
+      expect(await page.text()).not.toContain('id="mutinybim-page"');
+      expect(await authority.json()).not.toHaveProperty("authority");
+    }
     const before = JSON.stringify(await owner.request({ type: "branch_list" }));
     const heads = () => Promise.all([modelId, roof.modelId, garden.modelId].map(async (id) => (await connect(0, id)).revision()));
     const revisions = await heads();

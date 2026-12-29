@@ -42,6 +42,26 @@ test("a slow device goes up as far as it keeps up, and no further", () => {
   expect(run(new FramePace(3), 30, (step) => [200, 150, 110, 80][step] ?? 80).at(-1)).toBe(3);
 });
 
+test("a stalled walk never probes a richer picture, and can still recover", () => {
+  const pace = new FramePace(3);
+  expect(new Set(run(pace, 60, () => 500))).toEqual(new Set([3]));
+  expect(run(pace, 30, () => 12).at(-1)).toBe(0);
+});
+
+test("a screen capped at 30 fps can recover from a stall", () => {
+  const pace = new FramePace(3);
+  run(pace, 20, () => 500);
+  expect(pace.stalled).toBe(true);
+  expect(run(pace, 30, () => 1000 / 30).at(-1)).toBe(0);
+  expect(pace.stalled).toBe(false);
+});
+
+test("a heavy room breaks the full-detail hold after a device was pacing at 30 fps", () => {
+  const pace = new FramePace(3);
+  expect(run(pace, 30, () => 1000 / 30).at(-1)).toBe(0);
+  expect(run(pace, 12, () => 250).at(-1)).toBe(3);
+});
+
 test("a very slow device stays at the least, and looks once whether a richer picture is any slower", () => {
   expect(run(new FramePace(3), 24, (step) => [900, 700, 600, 500][step] ?? 500).at(-1)).toBe(3);
   const steps = run(new FramePace(3), 120, (step) => [100, 80, 70, 58][step] ?? 58);
@@ -131,4 +151,29 @@ test("a view that rests between drawings is not taken for a slow one", () => {
   // And it goes on from there once frames follow each other.
   for (let i = 0; i < 200; i++) last = detail.frame(true, (at += 16));
   expect(last).toEqual(WALK_DETAIL[0]);
+});
+
+test("only sustained stalls cut resolution below the starting picture, and fast frames restore detail", () => {
+  const detail = new WalkDetail();
+  let t = 1;
+  const frame = (ms: number) => detail.frame(true, t += ms).resolution;
+  for (let i = 0; i < 5; i++) expect(frame(250)).toBe(0.5);
+  for (let i = 0; i < 20; i++) frame(250);
+  expect(frame(250)).toBeCloseTo(1 / 3);
+  for (let i = 0; i < 200; i++) frame(16);
+  expect(frame(16)).toBe(1);
+  detail.begin();
+  expect(frame(16)).toBe(0.5);
+});
+
+test("a sustained stall cancels an upgrade that is still waiting for shaders", () => {
+  const pace = new FramePace(3);
+  const ready = jest.fn(() => false);
+  for (let i = 0; i < 30; i++) pace.frame(16, ready);
+  expect(ready).toHaveBeenCalledWith(2);
+  for (let i = 0; i < 30; i++) pace.frame(250, ready);
+  expect(pace.stalled).toBe(true);
+  pace.frame(250, () => true);
+  expect(pace.step).toBe(3);
+  expect(run(pace, 30, () => 16).at(-1)).toBe(0);
 });

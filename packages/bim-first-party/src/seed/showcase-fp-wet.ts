@@ -2,18 +2,20 @@
 import { builtinFormTemplate, commandSchema, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { fpDeviceType } from "@permitzip/bim-library";
 import { measure } from "@permitzip/bim-units";
+import { fpSupplyCommand } from "../fp-supply";
 import { fpTeeCommand } from "../fp-tee";
 import { readTree } from "../fp-schedule";
 import { FP_MINIMUM } from "../fp-minimum";
 
 // Keep the omitted-loss baseline intact. FP-603 is reserved for the standalone script.
-type WetSample = "fp602" | "fp604" | "fp607";
+type WetSample = "fp602" | "fp604" | "fp607" | "fp609";
 function sample(key: WetSample) {
   const bodies = key === "fp607";
-  const marked = key === "fp604";
-  const system = { id: "sys-" + key, name: bodies ? "Synthetic fitting study" : marked ? "Synthetic tee loss sample" : "Connected wet sample", kind: "fire_protection_wet" } as const;
-  return { x: bodies ? 341000 : marked ? 331000 : 291000, y: 269000, system, sheetId: "sheet-" + key, groupId: "group-" + key,
-    number: bodies ? "FP-607" : marked ? "FP-604" : "FP-602", head: key.toUpperCase(), main: key + "-main", arm: key + "-arm" };
+  const supplied = key === "fp609";
+  const marked = key === "fp604" || supplied;
+  const system = { id: "sys-" + key, name: supplied ? "Synthetic entry supply study" : bodies ? "Synthetic fitting study" : marked ? "Synthetic tee loss sample" : "Connected wet sample", kind: "fire_protection_wet" } as const;
+  return { x: supplied ? 351000 : bodies ? 341000 : marked ? 331000 : 291000, y: 269000, system, sheetId: "sheet-" + key, groupId: "group-" + key,
+    number: supplied ? "FP-609" : bodies ? "FP-607" : marked ? "FP-604" : "FP-602", head: key.toUpperCase(), main: key + "-main", arm: key + "-arm" };
 }
 
 export function showcaseWetNetwork(key: WetSample = "fp602"): Command[] {
@@ -62,29 +64,32 @@ export function showcaseWetSheet(model: ModelState, key: WetSample = "fp602"): C
   const { x, y, system, sheetId, groupId, number, head, main, arm } = sample(key);
   const result = readTree(model,system.id);
   const losses = result.audit.teeLosses ?? [];
-  if (key === "fp604" && losses.length !== 2) throw Error("FP-604 needs both authored tee paths");
+  if ((key === "fp604" || key === "fp609") && losses.length !== 2) throw Error("FP-604 needs both authored tee paths");
   const bodies = result.audit.fittings ?? [];
   if (key === "fp607" && bodies.length !== 3) throw Error("FP-607 needs three authored body losses");
-  const title = bodies.length ? "Valve and reducer losses" : losses.length ? "Authored tee losses" : "Connected wet tree";
+  const supply = key === "fp609" ? result.audit.supplyCurve : undefined;
+  if (key === "fp609" && (!supply || supply.availablePsi === null || supply.marginPsi === null)) throw Error("FP-609 needs a complete in-range supply comparison");
+  const title = supply ? "Wet entry supply" : bodies.length ? "Valve and reducer losses" : losses.length ? "Authored tee losses" : "Connected wet tree";
   const heads = result.audit.criticalPaths.map(h => h.headId).join(", ");
   return [
     {type:"create_group",groupId,name:number+" wet tree",defaultVisibility:"hide"},
     {type:"assign_elements_to_group",groupId,ids:[head+"-A",head+"-B",main+"-s1",arm+"-s1",arm+"-f1",...new Set(losses.map(l => l.markerId)),
-      ...bodies.map(b => b.id),...new Set(result.rows.map(r => r.runId).filter(id => id.startsWith(key+"-size-")))]},
+      ...bodies.map(b => b.id),...(supply ? [supply.id] : []),...new Set(result.rows.map(r => r.runId).filter(id => id.startsWith(key+"-size-")))]},
     {type:"create_sheet",sheetId,number,name:title.toUpperCase(),discipline:"fire_protection",
       group:"Fire protection",titleBlock:"ansi_b_mutinybim"},
     {type:"create_view",viewId:"plan-"+key,name:title,viewType:"floor_plan",
       crop:{min:{x:x-500,y:y-500},max:{x:x+5500,y:y+2500}},
       props:{level:"Level 1",discipline:"fire_protection",scale:32,groupDisplay:{[groupId]:"show"}}},
     {type:"place_viewport",viewportId:"vp-"+key+"-plan",sheetId,viewId:"plan-"+key,center:{x:165,y:78},scale:32},
-    {type:"create_view",viewId:"list-"+key,name:bodies.length ? "Fitting study sprinkler minimums" : losses.length ? "Tee study sprinkler minimums" : "Connected sprinkler minimums",viewType:"schedule",
+    {type:"create_view",viewId:"list-"+key,name:supply ? "Supply study sprinkler minimums" : bodies.length ? "Fitting study sprinkler minimums" : losses.length ? "Tee study sprinkler minimums" : "Connected sprinkler minimums",viewType:"schedule",
       props:{discipline:"fire_protection",formSchedule:{kind:FP_MINIMUM.kind,elementId:system.id,
         template:builtinFormTemplate(FP_MINIMUM.kind),textSizeMm:2.5}}},
     {type:"place_viewport",viewportId:"vp-"+key+"-list",sheetId,viewId:"list-"+key,center:{x:165,y:184},title:"none"},
     {type:"create_text_note",itemId:"note-"+key,ownerId:sheetId,at:{x:28,y:222},width:285,textSize:2.5,
       paragraphs:[
         {runs:[{text:"SYNTHETIC WET TREE AT SEED TIME  /  "+result.totalGpm.toFixed(3)+" gpm at "+result.entryPsi.toFixed(3)+" psi at entry",bold:true}]},
-        {runs:[{text:"Governing outlet: "+heads+". Hazen-Williams C = 120. "+(losses.length ? "Authored tee losses included." : "Tee losses omitted.")+" No supply or compliance assessment."}]},
+        {runs:[{text:"Governing outlet: "+heads+". Hazen-Williams C = 120. "+(losses.length ? "Authored tee losses included." : "Tee losses omitted.")+(supply ? " Synthetic entry supply comparison; no compliance assessment." : " No supply or compliance assessment.")}]},
+        ...(supply && supply.availablePsi !== null && supply.marginPsi !== null ? [{runs:[{text:supply.source+" / "+supply.staticPsi+" psi static; "+supply.residualPsi+" psi at "+supply.residualGpm+" gpm; "+supply.availablePsi.toFixed(3)+" psi available; "+supply.marginPsi.toFixed(3)+" psi margin. No extrapolation."}]}] : []),
         ...bodies.map(b => ({ runs: [{ text: b.id+"  /  K = "+b.k+"  /  inlet "+(25.4*b.referenceIn).toFixed(3)+" mm  /  "+
           b.flowGpm.toFixed(3)+" gpm  /  "+(0.3048*b.velocityFps).toFixed(3)+" m/s  /  "+b.psi.toFixed(4)+" psi ("+(6.894757*b.psi).toFixed(3)+" kPa) loss" }] })),
         ...losses.map(l => ({ runs: [{ text: `${l.role.toUpperCase()}  /  ${l.runId}  /  ${l.source}  /  ${l.flowGpm.toFixed(3)} gpm  /  K = ${l.k} based on outgoing velocity  /  ${l.psi.toFixed(4)} psi loss` }] })),
@@ -95,4 +100,9 @@ export function showcaseWetSheet(model: ModelState, key: WetSample = "fp602"): C
 
 export function showcaseWetMarker(model: ModelState): Command {
   return commandSchema.parse(fpTeeCommand(model, "fp604-arm-f1", 0.35, 1.25, "Synthetic T1"));
+}
+
+/** Keep FP-605 reserved for its independent runnable script; FP-609 is default seed. */
+export function showcaseWetSupplyMarkers(model: ModelState, stage: "tee" | "supply"): Command {
+  return commandSchema.parse(stage === "tee" ? fpTeeCommand(model, "fp609-arm-f1", 0.35, 1.25, "Synthetic T2") : fpSupplyCommand(model, "sys-fp609", { staticPsi: 45, residualPsi: 25, residualGpm: 60, source: "Synthetic S2" }));
 }

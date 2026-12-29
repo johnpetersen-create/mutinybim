@@ -14,6 +14,7 @@ import {
   costReportDigest,
   fundingMapDigest,
   reviewFundingScope,
+  pricedDeltaToCostReport,
   pricedTakeoffToCostReport,
   prepareCurrencyEvidence,
   reopenCurrencyEvidence,
@@ -196,6 +197,9 @@ export type {
   PricedBreakdownTotals,
   PricedDelta,
   PricedDeltaLine,
+  PricedDeltaLineLeftOut,
+  PricedDeltaReport,
+  PricedDeltaReportInput,
   PricedTakeoff,
   PricedTakeoffLineMapping,
   PricedTakeoffReportInput,
@@ -1070,6 +1074,12 @@ export const cost = {
   reopenCurrencyEvidence,
   /** Bridge a live `PricedTakeoff` into a digest-pinned `detail_estimate` report for `cost.reconcile()`. */
   fromPricedTakeoff: pricedTakeoffToCostReport,
+  /**
+   * Turn the change order lines `cost.priceDelta` priced into a digest-pinned report for `cost.checkReport` and
+   * `cost.reconcile`, each row with its quantity, unit and unit rate. Credits are marked as deductions. Lines with no
+   * amount are left out of the report and named in `notPriced`, never priced at zero.
+   */
+  fromPricedDelta: pricedDeltaToCostReport,
   /** Canonical SHA-256 digest for pinning a structured `CostReport`. */
   reportDigest: costReportDigest,
   /**

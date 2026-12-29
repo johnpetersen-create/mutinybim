@@ -173,6 +173,7 @@ export interface RailSectionProps {
   readonly viewRequest?: { readonly viewId: string; readonly nonce: number }
   /** Rails can present directional samples in the open model without changing its documents. */
   readonly vectorViewer?: Pick<ModelViewer3D, 'setVectorField' | 'frameVectorField'>
+  readonly scalarViewer?: Pick<ModelViewer3D, 'setScalarField' | 'frameScalarField'>
   readonly onOpenModel3d?: () => void
   readonly model: ModelState | null
   readonly error: string | null
@@ -211,6 +212,8 @@ export type TablePlacer = (sheet: Sheet, submit: SubmitCommand, levelId: Element
  * own workflow's input in its own folder; the surface builds it once.
  */
 export interface WorkflowServices {
+  /** Display name for decision records. The host verifies identity and edit rights. */
+  readonly actorName: string
   /** The active editing context. A branch can be replaced without changing its revision number. */
   readonly modelCopy?: { readonly scope: string; readonly generation?: string }
   /** The host project (its Code Study). */

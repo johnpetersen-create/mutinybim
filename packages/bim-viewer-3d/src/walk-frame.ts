@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** What a realistic walk spends on a frame, so that it keeps up with whoever walks. */
+/** What a walk spends on a frame, so that it keeps up with whoever walks. */
 
 /** As many pixels as a 1080p screen. A sharper or larger screen shows the same picture scaled up. */
 const PIXELS = 1920 * 1080;
@@ -7,6 +7,12 @@ const PIXELS = 1920 * 1080;
 /** The pixel ratio to draw a walk at in a view this large, CSS pixels. Never more than `ratio`. */
 export function walkPixelRatio(ratio: number, width: number, height: number): number {
   return Math.min(ratio, Math.sqrt(PIXELS / Math.max(1, width * height)));
+}
+
+/** Keep a pixel on each axis. A fixed 0.5 minimum would cancel every detail step on a 4K walk. */
+export function bufferRatio(ratio: number, width: number, height: number, walking = false): number {
+  const minimum = walking ? 1 / Math.max(1, Math.min(width, height)) : 0.5;
+  return Math.max(minimum, ratio);
 }
 
 /** Shadows that follow what moves are drawn again no more often than this: every other frame at 60 Hz. */

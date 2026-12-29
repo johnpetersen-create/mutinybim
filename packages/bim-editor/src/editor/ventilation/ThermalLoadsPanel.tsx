@@ -73,6 +73,7 @@ import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { EnvelopeReadiness } from './EnvelopeReadiness'
 import { ConfirmAction } from '../../ui/confirm-action'
+import { TracerPlaybackPanel } from './TracerPlaybackPanel'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../ui/empty'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
@@ -93,7 +94,7 @@ const LazyPerformanceLibraryPanel = lazy(() =>
   import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
 )
 
-export interface ThermalLoadsPanelProps extends Pick<RailSectionProps, 'viewRequest' | 'vectorViewer' | 'onOpenModel3d'> {
+export interface ThermalLoadsPanelProps extends Pick<RailSectionProps, 'viewRequest' | 'vectorViewer' | 'scalarViewer' | 'onOpenModel3d'> {
   /** Null while the model is loading. */
   readonly model: ModelState | null
   readonly error?: string | null
@@ -1203,6 +1204,7 @@ export function buildThermalLoadCommands(model: ModelState, snapshot: ThermalPan
  */
 export function ThermalLoadsPanel({
   vectorViewer,
+  scalarViewer,
   onOpenModel3d,
   model,
   viewRequest,
@@ -1578,7 +1580,7 @@ export function ThermalLoadsPanel({
 
       <VelocityPlaybackPanel key={viewRequest?.nonce} model={model} initialPlanId={viewRequest?.viewId} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d} />
       <Tabs defaultValue="loads" className="flex flex-col gap-3">
-        <TabsList className="w-full" aria-label="Thermal analysis views">
+        <TabsList className="grid h-auto w-full grid-cols-3 [&>button]:h-full [&>button]:min-w-0 [&>button]:whitespace-normal [&>button]:px-0.5" aria-label="Thermal analysis views">
           <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">
             Loads &amp; Envelope
           </TabsTrigger>
@@ -1591,6 +1593,7 @@ export function ThermalLoadsPanel({
         </TabsList>
 
         <TabsContent value="loads" className="flex flex-col gap-3">
+          <TracerPlaybackPanel model={model} scalarViewer={scalarViewer} onOpenModel3d={onOpenModel3d} />
       {/* Section 1: Site & Design Day Switcher */}
       <Card size="sm" data-testid="thermal-site-section">
         <CardHeader className="pb-1">

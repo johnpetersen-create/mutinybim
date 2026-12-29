@@ -84,8 +84,8 @@ export function levelOf(elements: Elements, el: BimElement): Level | null {
 
 const mid = (a: { readonly x: number; readonly y: number }, b: { readonly x: number; readonly y: number }): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-/** The plan point that says which room an element is in. */
-function anchorOf(elements: Elements, el: BimElement): Vec2 | null {
+/** The plan point that says which room an element is in, and where it is on the grid. */
+export function planAnchorOf(elements: Elements, el: BimElement): Vec2 | null {
   switch (el.kind) {
     case "part":
       // Not placed yet: no plan point (its room comes from its space hint, through in_space).
@@ -151,7 +151,7 @@ function roomsOn(model: Elements, key: string): readonly Room[] {
 /** The room or space an element stands in: a room (or space) on its level whose outline holds its plan point. */
 export function roomOf(elements: Elements, el: BimElement): Room | null {
   if (el.kind === "room" || el.kind === "space") return null;
-  const at = anchorOf(elements, el);
+  const at = planAnchorOf(elements, el);
   const key = floorKey(elements, el);
   if (!at || key === null) return null;
   return roomsOn(elements, key).find((r) => pointInOutline(at, r.outline)) ?? null;

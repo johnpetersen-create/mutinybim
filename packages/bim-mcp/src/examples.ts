@@ -101,6 +101,31 @@ export async function callCore(client: Client, name: string, args: Body, timeout
   return body.safeParse(parsed).data ?? unreadable();
 }
 
+/** A print may outlive its first reply. Keep this connection open for the original
+ * render only, using the same arguments and one deadline for the entire run. */
+async function runAndWait(client: Client, args: Body): Promise<Body> {
+  const deadline = performance.now() + CORE_TIMEOUT_MS;
+  const first = await callCore(client, "bim_run_script", args);
+  if (first.status !== "pending" || first.waiting_for !== "rendering" || first.model_id !== args.model_id ||
+      typeof first.run_id !== "string" || !first.run_id.trim()) return first;
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, deadline - performance.now()))));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) return first;
+    let next: Body;
+    try {
+      next = await callCore(client, "bim_run_script", args, remaining);
+    } catch (error) {
+      if (error instanceof McpError && (error.code === ErrorCode.RequestTimeout || error.code === ErrorCode.ConnectionClosed)) return first;
+      throw error;
+    }
+    if (next.status === "refused") return next;
+    if (next.run_id !== first.run_id || (next.model_id !== undefined && next.model_id !== first.model_id)) return first;
+    if (next.status !== "pending") return next;
+    if (next.waiting_for !== "rendering" || next.model_id !== first.model_id) return first;
+  }
+}
+
 /**
  * A pending apply is still running on this connection. Follow only its exact receipt, within one RPC budget.
  * That budget is for the work. When the person is asked over this connection, their time to answer comes on
@@ -248,7 +273,7 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
   if ((checked.status !== undefined && checked.status !== "ok") || !Array.isArray(checked.findings) || checked.findings.length > 0) {
     return { ok: false, stage: "bim_check_output", checked, preview: null, applied: null };
   }
-  const preview = await callCore(client, "bim_run_script", { ...input, values: options.values, ...(options.clashes !== undefined ? { clashes: options.clashes } : {}) });
+  const preview = await runAndWait(client, { ...input, values: options.values, ...(options.clashes !== undefined ? { clashes: options.clashes } : {}) });
   const ok = preview.status === "previewed" || (options.acceptReports === true && preview.status === "reported");
   if (!options.apply || preview.status !== "previewed") return { ok, stage: "bim_run_script", checked, preview, applied: null };
   const args = z.object({ args: body }).safeParse(preview.apply_with).data?.args;

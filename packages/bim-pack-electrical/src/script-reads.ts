@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { branchWireSettingsCommand, branchWireSettingsSchema, readBranchWireSettings, reviewBranchWires } from "./circuiting/wire-settings";
 import { branchWireForVoltageDrop } from "./circuiting/branch-wire";
 import { electricalLinkDesign } from "./catalog/feeder-types";
 import { deviceSupplyLink, SUPPLY_FROM_HOST_KEY } from "./connections/host-supply";
@@ -681,6 +682,37 @@ function luminaireSourceRead(model: ModelState, input: unknown) {
   return reviewSelectedLuminaireSources(model, fixtureIds);
 }
 
+const WIRE_SETTINGS_PLAN = z.strictObject({
+  id: z.string().min(1),
+  settings: branchWireSettingsSchema,
+  decision: z.strictObject({
+    decidedBy: z.string().trim().min(1),
+    decidedAt: z.iso.datetime({ offset: true }),
+    reasoning: z.string().trim().min(1),
+  }),
+});
+
+function branchWireSettingsRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  if (!scope?.holdsAll("determination")) return { refused: 'Include "determination" in reads.kinds to see the project wire defaults.' };
+  const parsed = z.strictObject({ plan: WIRE_SETTINGS_PLAN.optional() }).safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  try {
+    const spec = parsed.data.plan;
+    // Scripts receive their own copy, never the cached project settings.
+    if (!spec) return branchWireSettingsSchema.parse(readBranchWireSettings(model.elements));
+    return { command: branchWireSettingsCommand(model.elements, spec.settings, { id: spec.id, ...spec.decision }) };
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : "Check the project branch wire settings." };
+  }
+}
+
+function branchWireReviewRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  if (!scope?.complete) return { refused: "Review every branch with reads: { all: true }, without a level or zone." };
+  const parsed = z.strictObject({}).safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  return reviewBranchWires(model);
+}
+
 const BRANCH_WIRE_INPUT = z.object({
   linkId: z.string().min(1), phaseSize: z.string().min(1), necEdition: edition,
 }).strict();
@@ -750,6 +782,8 @@ function deviceLoadRead(model: ModelState, input: unknown, scope?: PackReadScope
 
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.device_load", label: "Apparent power on the first device connector", run: deviceLoadRead },
+  { id: "electrical.branch_wire_settings", label: "Read or plan project copper wire defaults by breaker and voltage drop target", run: branchWireSettingsRead },
+  { id: "electrical.branch_wire_review", label: "Review branch wire sizes and voltage drop against project defaults", run: branchWireReviewRead },
   { id: "electrical.branch_wire", label: "Manual branch wire and proportional equipment ground for voltage drop", run: branchWireRead },
   { id: "electrical.disconnect_plan", label: "Plan inserting or removing an inline disconnect", run: disconnectRead },
   { id: "electrical.disconnect_starter", label: "Local disconnect type for the supply voltage and switch rating", run: disconnectStarterRead },

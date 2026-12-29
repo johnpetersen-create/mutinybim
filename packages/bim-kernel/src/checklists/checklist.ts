@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { constructionStages } from "../construction/members";
+import { gridAnchorOf, gridCrossings, nearestGridCrossing } from "../datums/grid-location";
 import { shownOnSheets, type ShownOnSheet } from "../drawing/sheets-showing";
 import { fieldProviderRegistry } from "../fields/providers";
-import { familyOf, levelOf, markOf, roomOf, roomText, typeNameOf } from "../fields/providers/spatial";
+import { familyOf, levelOf, liveStageIdOf, markOf, roomOf, roomText, typeNameOf } from "../fields/providers/spatial";
+import type { ConstructionStageElement } from "../qto/types";
 import { buildClassIndex } from "../registry/recognition";
 import type { Registry } from "../registry/types";
 import { elementOrder, elementsOfKind } from "../store";
@@ -9,7 +12,8 @@ import type { BimElement, Level } from "../types";
 
 /**
  * Checklists read from the model (#2286): a template names what to look at
- * (element classes, optionally families and levels) and the checks to make
+ * (element classes, optionally families, levels, construction stages and
+ * grid locations) and the checks to make
  * in plain words; the read expands it to one row per matching element per
  * check, each with the element's tag, level, room and the sheet that locates
  * it. Nothing is stored: the same template read again after an edit gives
@@ -23,7 +27,7 @@ import type { BimElement, Level } from "../types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** What a checklist looks at. Classes are required; families and levels: omitted means no limit, an empty list takes nothing. */
+/** What a checklist looks at. Classes are required; the rest: omitted means no limit, an empty list takes nothing. */
 export interface ChecklistFilter {
   /** One or more registered class IDs. Each includes all its subclasses. */
   readonly classes: readonly string[];
@@ -31,6 +35,15 @@ export interface ChecklistFilter {
   readonly families?: readonly string[];
   /** Levels by name (case-insensitive) or id. An element on no level is reported, never quietly dropped. */
   readonly levels?: readonly string[];
+  /** Construction stages by name (case-insensitive) or id. An element in no stage is in none of them. */
+  readonly stages?: readonly string[];
+  /**
+   * Grid locations, each a crossing of two grid lines named "1/A" (either
+   * order, case-insensitive). An element is taken when the crossing nearest
+   * it is one of these; one past the ends of the grid lines is at none of
+   * them. One with no plan point to place it by is reported.
+   */
+  readonly grids?: readonly string[];
 }
 
 /** A checklist template: its name, what it looks at, and the checks in plain words. */
@@ -47,7 +60,7 @@ export const CHECKLIST_ITEM_MAX = 60;
 /** At most this many classes, families or levels in a filter (a schedule filter's own limit). */
 export const CHECKLIST_FILTER_LIST_MAX = 100;
 export const CHECKLIST_TEMPLATE_KEYS = Object.freeze(["name", "filter", "items"] as const satisfies readonly (keyof ChecklistTemplate)[]);
-export const CHECKLIST_FILTER_KEYS = Object.freeze(["classes", "families", "levels"] as const satisfies readonly (keyof ChecklistFilter)[]);
+export const CHECKLIST_FILTER_KEYS = Object.freeze(["classes", "families", "levels", "stages", "grids"] as const satisfies readonly (keyof ChecklistFilter)[]);
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const quoted = (xs: readonly string[]) => xs.map((x) => `"${x}"`).join(", ");
@@ -84,6 +97,53 @@ export function checklistLevels(elements: Elements, names: readonly string[]): r
   return out;
 }
 
+/**
+ * The construction stages the filter names, by id or name (case-insensitive),
+ * in the filter's order. Returns the reason when one names no stage or a name
+ * is shared by two stages.
+ */
+export function checklistStages(elements: Elements, names: readonly string[]): readonly ConstructionStageElement[] | string {
+  const stages = constructionStages(elements);
+  const out: ConstructionStageElement[] = [];
+  for (const raw of names) {
+    const want = raw.trim();
+    const byId = stages.filter((st) => st.id === want);
+    const found = byId.length ? byId : stages.filter((st) => st.stage.name.trim().toLowerCase() === want.toLowerCase());
+    if (found.length > 1) return `two construction stages are named "${want}"; give its id (${found.map((st) => st.id).join(" or ")})`;
+    const stage = found[0];
+    if (!stage) return `"${want}" isn't a construction stage here; the stages are ${quoted(stages.map((st) => st.stage.name)) || "none"}`;
+    if (!out.includes(stage)) out.push(stage);
+  }
+  return out;
+}
+
+/**
+ * The grid crossings the filter names, as the model names them ("1/A"), in
+ * the filter's order. Each is two grid labels joined by a slash, either order,
+ * case-insensitive. Returns the reason when a label isn't a grid line or two
+ * lines don't cross where they are drawn.
+ */
+export function checklistGrids(elements: Elements, names: readonly string[]): readonly string[] | string {
+  const crossings = gridCrossings(elements);
+  const labels = new Map<string, string>();
+  for (const c of crossings) for (const l of c.labels) labels.set(l.toLowerCase(), l);
+  const out: string[] = [];
+  for (const raw of names) {
+    const parts = raw.split("/").map((p) => p.trim());
+    if (parts.length !== 2 || parts.some((p) => p === "")) return `"${raw.trim()}" isn't a grid location; name the crossing of two grid lines, like "1/A"`;
+    const missing = parts.filter((p) => !labels.has(p.toLowerCase()));
+    if (missing.length) {
+      const known = [...new Set(labels.values())];
+      return `${quoted(missing)} ${missing.length === 1 ? "isn't a grid line that crosses another" : "aren't grid lines that cross others"} here; the grid lines are ${quoted(known) || "none"}`;
+    }
+    const want = new Set(parts.map((p) => p.toLowerCase()));
+    const hit = want.size === 2 ? crossings.find((c) => c.labels.every((l) => want.has(l.toLowerCase()))) : undefined;
+    if (!hit) return `grid lines ${parts.map((p) => labels.get(p.toLowerCase())).join(" and ")} don't cross where they are drawn`;
+    if (!out.includes(hit.name)) out.push(hit.name);
+  }
+  return out;
+}
+
 /** Reject misspelled template options before reading a model or starting an edit. */
 export function checklistKeysProblem(template: object): string | null {
   const unknown = Object.keys(template).filter((k) => !(CHECKLIST_TEMPLATE_KEYS as readonly string[]).includes(k));
@@ -114,7 +174,8 @@ export function checklistTemplateProblem(template: unknown, elements: Elements, 
   if (!isObject(filter)) return "give filter as { classes, families?, levels? }";
   const extra = Object.keys(filter).filter((k) => !(CHECKLIST_FILTER_KEYS as readonly string[]).includes(k));
   if (extra.length) return `${extra.join(", ")} isn't a checklist filter; use ${CHECKLIST_FILTER_KEYS.join(", ")}`;
-  const shape = wordsProblem("classes", filter.classes, true) ?? wordsProblem("families", filter.families, false) ?? wordsProblem("levels", filter.levels, false);
+  const shape = wordsProblem("classes", filter.classes, true) ?? wordsProblem("families", filter.families, false) ?? wordsProblem("levels", filter.levels, false)
+    ?? wordsProblem("stages", filter.stages, false) ?? wordsProblem("grids", filter.grids, false);
   if (shape) return shape;
   const classes = filter.classes as string[];
   if (classes.length === 0) return "give at least one class in filter.classes: a checklist must say what it looks at";
@@ -130,6 +191,14 @@ export function checklistTemplateProblem(template: unknown, elements: Elements, 
   if (filter.levels !== undefined) {
     const levels = checklistLevels(elements, filter.levels as string[]);
     if (typeof levels === "string") return levels;
+  }
+  if (filter.stages !== undefined) {
+    const stages = checklistStages(elements, filter.stages as string[]);
+    if (typeof stages === "string") return stages;
+  }
+  if (filter.grids !== undefined) {
+    const grids = checklistGrids(elements, filter.grids as string[]);
+    if (typeof grids === "string") return grids;
   }
   return null;
 }
@@ -149,6 +218,10 @@ export interface ChecklistElement {
   /** The first sheet that locates it (`shownOnSheets`), or null. */
   readonly sheet: ShownOnSheet | null;
   readonly sheets: readonly ShownOnSheet[];
+  /** The construction stage it is assigned to; null when none. */
+  readonly stage: { readonly id: string; readonly name: string } | null;
+  /** The grid crossing nearest it ("1/A"); null with no plan point or no crossing grid lines. */
+  readonly grid: string | null;
 }
 
 /** One check on one element. */
@@ -165,6 +238,9 @@ export interface ChecklistRow {
   readonly room: string | null;
   readonly sheetId: string | null;
   readonly sheet: string | null;
+  readonly stageId: string | null;
+  readonly stage: string | null;
+  readonly grid: string | null;
 }
 
 export interface ChecklistProblem {
@@ -181,7 +257,7 @@ export interface Checklist {
   readonly rows: readonly ChecklistRow[];
   /** Plain sentences: what the checklist covers and what it lacks (no room, no tag, no locating sheet). */
   readonly summary: readonly string[];
-  /** Elements the filter takes that it couldn't place: one on no level while the filter names levels. Never dropped quietly. */
+  /** Elements the filter takes that it couldn't place: on no level while the filter names levels, or with no plan point while it names grids. Never dropped quietly. */
   readonly problems: readonly ChecklistProblem[];
   /** Parts the filter takes that aren't placed yet: they get no rows. */
   readonly notPlaced: readonly string[];
@@ -208,6 +284,10 @@ export function checklist(elements: Elements, template: ChecklistTemplate, regis
   const classes = filter.classes.map((c) => c.trim());
   const families = filter.families ? new Set(filter.families.map((f) => f.trim().toLowerCase())) : null;
   const levels = filter.levels ? new Set((checklistLevels(elements, filter.levels) as readonly Level[]).map((l) => l.id)) : null;
+  const stages = filter.stages ? new Set((checklistStages(elements, filter.stages) as readonly ConstructionStageElement[]).map((st) => st.id)) : null;
+  const grids = filter.grids ? new Set(checklistGrids(elements, filter.grids) as readonly string[]) : null;
+  const stageName = new Map(constructionStages(elements).map((st) => [st.id, st.stage.name] as const));
+  const left = { level: 0, grid: 0 };
   const index = buildClassIndex(registry, { elements });
   const under = new Map<string, string>();
   for (const c of classes) {
@@ -229,9 +309,22 @@ export function checklist(elements: Elements, template: ChecklistTemplate, regis
     if (levels) {
       if (!level) {
         problems.push({ elementId: id, message: `${tag ?? id}: it is on no level, so the level filter can't take or leave it` });
+        left.level++;
         continue;
       }
       if (!levels.has(level.id)) continue;
+    }
+    const stageId = liveStageIdOf(elements, el);
+    if (stages && (stageId === null || !stages.has(stageId))) continue;
+    const at = gridAnchorOf(elements, el);
+    const grid = at ? nearestGridCrossing(elements, at)?.name ?? null : null;
+    if (grids) {
+      if (!at) {
+        problems.push({ elementId: id, message: `${tag ?? id}: it has no plan point, so the grid filter can't take or leave it` });
+        left.grid++;
+        continue;
+      }
+      if (grid === null || !grids.has(grid)) continue;
     }
     const room = roomOf(elements, el);
     const own = index.classesOf(el.id);
@@ -247,6 +340,8 @@ export function checklist(elements: Elements, template: ChecklistTemplate, regis
       room: room ? { id: room.id, label: roomText(room) ?? room.id } : null,
       sheet: sheets[0] ?? null,
       sheets,
+      stage: stageId === null ? null : { id: stageId, name: stageName.get(stageId) ?? stageId },
+      grid,
     });
   }
   // Match the live schedule even when two untagged items occupy the same room.
@@ -272,6 +367,9 @@ export function checklist(elements: Elements, template: ChecklistTemplate, regis
     room: e.room?.label ?? null,
     sheetId: e.sheet?.sheetId ?? null,
     sheet: e.sheet?.number ?? null,
+    stageId: e.stage?.id ?? null,
+    stage: e.stage?.name ?? null,
+    grid: e.grid,
   })));
   const n = covered.length;
   const of = (count: number, one: string, many: string) => `${count} of ${n} element${n === 1 ? "" : "s"} ${count === 1 ? one : many}.`;
@@ -286,7 +384,9 @@ export function checklist(elements: Elements, template: ChecklistTemplate, regis
     if (noRoom) summary.push(of(noRoom, "is in no room", "are in no room"));
     if (noSheet) summary.push(of(noSheet, "is on no plan or detail sheet", "are on no plan or detail sheet"));
   }
-  if (problems.length) summary.push(`${problems.length} element${problems.length === 1 ? " is" : "s are"} on no level and left out; see problems.`);
+  const out = (count: number, one: string, many: string) => `${count} element${count === 1 ? ` ${one}` : `s ${many}`} and left out; see problems.`;
+  if (left.level) summary.push(out(left.level, "is on no level", "are on no level"));
+  if (left.grid) summary.push(out(left.grid, "has no plan point", "have no plan point"));
   if (notPlaced.length) summary.push(`${notPlaced.length} part${notPlaced.length === 1 ? " isn't" : "s aren't"} placed yet and get${notPlaced.length === 1 ? "s" : ""} no rows.`);
   problems.sort((a, b) => a.elementId.localeCompare(b.elementId));
   return { name: template.name.trim(), items, elements: covered, rows, summary, problems, notPlaced: notPlaced.sort() };

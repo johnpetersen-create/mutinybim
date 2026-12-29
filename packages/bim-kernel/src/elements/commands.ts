@@ -1,3 +1,4 @@
+import { organizationOf, phasesCoexist } from "../organization/model";
 import { openEndValueRefusal } from "../connections/open-end-values";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
@@ -741,7 +742,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
       if (other.typeId) resize.find(other.typeId);
     }
     const o = openingHoleSpan(other, working);
-    if (openingHolesOverlap(hole, o)) {
+    if (openingHolesOverlap(hole, o) && phasesCoexist(organizationOf(model), opening, other)) {
       if (resize && !own && !hasOpeningCut(other, working)) {
         // A pre-existing overlap between ordinary openings remains a model check.
         const was = model.elements[opening.id];
@@ -749,7 +750,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
         if (was?.kind === "opening" && otherWas?.kind === "opening") {
           const a = openingHoleSpan(was, model.elements);
           const b = openingHoleSpan(otherWas, model.elements);
-          if (openingHolesOverlap(a, b)) continue;
+          if (openingHolesOverlap(a, b) && phasesCoexist(organizationOf(model), was, otherWas)) continue;
         }
         refuse("invalid_value", `At ${lengthText(opening.width, units)} wide the ${what}${opening.mark ? ` ${opening.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [opening.id, other.id]);
       }

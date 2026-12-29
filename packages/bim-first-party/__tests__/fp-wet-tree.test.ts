@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { type Command, evaluateFormSchedule, sheetProof } from "@permitzip/bim-kernel";
-import { showcaseWetMarker, showcaseWetNetwork, showcaseWetSheet } from "../src/seed/showcase-fp-wet";
-import { FP_PIN, FP_SCHEDULE } from "../src/fp-schedule";
+import { showcaseWetMarker, showcaseWetNetwork, showcaseWetSheet, showcaseWetSupplyMarkers } from "../src/seed/showcase-fp-wet";
+import { FP_PIN, FP_SCHEDULE, readTree } from "../src/fp-schedule";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { commandSchema, executeCommand, withUpgradePolicy, asElementId, asRevision, canonicalJson, DEFAULT_SETTINGS, pipeDims, contentDigestOfSync, utf8Bytes, specOfSize, validateModel, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { applyCommand, fixture, pin, read, run } from "./fp-fixture";
@@ -370,4 +370,62 @@ test("both wet-tree reads require visibility of load-point occupancy", () => {
   for (const [reader, request] of [[FP_PIN, { systemId: "s" }], [FP_SCHEDULE, pin(m)]] as const) {
     expect(reader.run(m, request, partial)).toHaveProperty("refused", expect.stringContaining("INCOMPLETE_SCOPE"));
   }
+});
+
+test("FP-609 default-seed supply comparison is separate and survives reopening", () => {
+  const empty: ModelState = {modelId:"showcase-supply",revision:asRevision(0),elements:{},connections:[],settings:DEFAULT_SETTINGS};
+  const build = (m:ModelState,c:Command) => {
+    const r = withUpgradePolicy(()=>true,()=>executeCommand(m,c));
+    if (!r.ok) throw Error(c.type+" "+r.error.message);
+    return {...r.model,revision:asRevision(m.revision+1)};
+  };
+  const level = build(empty,{type:"create_level",levelId:"L1",name:"Level 1",elevationMm:0});
+  const original = showcaseWetNetwork().reduce(build,level);
+  const old = showcaseWetSheet(original).reduce(build,original);
+  const priorTee = showcaseWetNetwork("fp604").reduce(build,old);
+  const marked = build(priorTee, showcaseWetMarker(priorTee));
+  const prior = showcaseWetSheet(marked, "fp604").reduce(build,marked);
+  let model = showcaseWetNetwork("fp609").reduce(build,prior);
+  model = build(model,showcaseWetSupplyMarkers(model,"tee"));
+  model = build(model,showcaseWetSupplyMarkers(model,"supply"));
+  model = showcaseWetSheet(model,"fp609").reduce(build,model);
+  const saved: ModelState = JSON.parse(canonicalJson(model));
+  const result = FP_SCHEDULE.run(saved,{...pin(saved),systemId:"sys-fp609"},WHOLE_MODEL_READ_SCOPE);
+  if ("refused" in result) throw Error(result.refused);
+  const curve = result.audit.supplyCurve;
+  if (!curve || curve.availablePsi === null || curve.marginPsi === null) throw Error("Missing complete supply comparison");
+  expect(curve.availablePsi).toBeCloseTo(45-20*(curve.totalGpm/60)**1.852,10);
+  expect(curve.marginPsi).toBeCloseTo(curve.availablePsi-result.entryPsi,10);
+  expect(canonicalJson(saved.elements["note-fp609"])).toContain(curve.marginPsi.toFixed(3)+" psi margin");
+  expect(canonicalJson(saved.elements["note-fp602"])).toEqual(canonicalJson(old.elements["note-fp602"]));
+  expect(canonicalJson(saved.elements["note-fp604"])).toEqual(canonicalJson(prior.elements["note-fp604"]));
+  expect(sheetProof(saved,"sheet-fp609",{projectName:"Showcase"}).findings).toEqual([]);
+});
+
+
+test("an occupied supply entry cannot poison a different wet system after save and reopen", () => {
+  const empty: ModelState = {modelId:"independent-supply",revision:asRevision(0),elements:{},connections:[],settings:DEFAULT_SETTINGS};
+  const build = (m:ModelState,c:Command) => {
+    const r=withUpgradePolicy(()=>true,()=>executeCommand(m,c));
+    if(!r.ok) throw Error(c.type+" "+r.error.message);
+    return {...r.model,revision:asRevision(m.revision+1)};
+  };
+  let m=build(empty,{type:"create_level",levelId:"L1",name:"Level 1",elevationMm:0});
+  m=showcaseWetNetwork("fp602").reduce(build,m);
+  m=showcaseWetNetwork("fp604").reduce(build,m);
+  m=build(m,showcaseWetMarker(m));
+  m=showcaseWetNetwork("fp607").reduce(build,m);
+  m=showcaseWetNetwork("fp609").reduce(build,m);
+  m=build(m,showcaseWetSupplyMarkers(m,"tee"));
+  m=build(m,showcaseWetSupplyMarkers(m,"supply"));
+  const ids=["sys-fp602","sys-fp604","sys-fp607"];
+  const expected=ids.map(id=>readTree(m,id));
+  const occupied:ModelState=JSON.parse(canonicalJson(build(m,{type:"create_load_point",points:[{hostId:"fp609-main-s1",port:"start",values:{gpm_fixed:25}}]})));
+  for(const [i,id] of ids.entries()) expect(readTree(occupied,id)).toEqual(expected[i]);
+  expect(()=>readTree(occupied,"sys-fp609")).toThrow(/load point/i);
+  // An ambiguous marker identity must not disappear from the global scan.
+  const marker=occupied.elements["fp-supply-sys-fp609"];
+  if(marker?.kind!=="part") throw Error("Missing marker");
+  const forged={...occupied,elements:{...occupied.elements,[marker.id]:{...marker,values:{...marker.values,fp_supply_entry:"wrong"}}}};
+  expect(()=>readTree(forged,"sys-fp602")).toThrow(/SUPPLY_BINDING/);
 });

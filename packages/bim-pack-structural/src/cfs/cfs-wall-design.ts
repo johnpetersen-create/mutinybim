@@ -2,6 +2,7 @@
 import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { sectionFor, selectedProduct } from "./cfs-catalog";
 import { checkCfsMember, type CfsCheck, type CfsEnd, type CfsMemberParsed, type CfsMemberResult } from "./cfs-member";
+import type { CfsEditions } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
 import type { CfsWallMember, CfsWallRole } from "./cfs-wall-members";
 import type { CfsWallDesign, CfsWallSettings } from "./cfs-wall-settings";
@@ -130,7 +131,7 @@ function longestGap(z0: number, z1: number, rows: readonly number[]): number {
 }
 
 export function designCfsWall(
-  s: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], rowsMm: readonly number[], codeReason: string | null, seismicReason: string | null, size: { readonly lengthMm: number; readonly heightMm: number },
+  s: CfsWallSettings, members: readonly CfsWallMember[], openings: readonly FramingOpeningInput[], rowsMm: readonly number[], codeReason: string | null, seismicReason: string | null, size: { readonly lengthMm: number; readonly heightMm: number; readonly editions: CfsEditions },
 ): CfsWallDesignRead {
   const d = s.design;
   const l = s.layout;

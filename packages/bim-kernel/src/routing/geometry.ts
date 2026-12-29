@@ -268,7 +268,8 @@ export function withLink(el: BimElement, port: string, link: PortRef | null): Bi
     }
     case "run_fitting": {
       if (!el.ports.some((p) => p.id === port)) return null;
-      return { ...el, ports: el.ports.map((p) => (p.id !== port ? p : link ? { ...p, link } : withoutLink(p))) };
+      const { branchKept, ...rest } = el;
+      return { ...rest, ...(branchKept && !link ? { branchKept } : {}), ports: el.ports.map((p) => (p.id !== port ? p : link ? { ...p, link } : withoutLink(p))) };
     }
     case "part": {
       const links: Record<string, PortRef> = { ...(el.links ?? {}) };

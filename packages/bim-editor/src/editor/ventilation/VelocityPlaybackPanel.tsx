@@ -1,6 +1,7 @@
 'use client'
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSampleClock } from '../use-sample-clock'
 import { elementsOfKind, fineLengthText, isLiveElement, unitSystemOf, type ModelState } from '@permitzip/bim-kernel'
 import { readVelocityPlayback, velocityGlyphs, type VelocityPlayback } from '@permitzip/bim-pack-thermal'
 import type { VectorSymbol } from '@permitzip/bim-viewer-3d'
@@ -62,24 +63,13 @@ export function VelocityPlaybackPanel({ model, initialPlanId, ...viewer }: Playb
 
 function Player({ series, model, vectorViewer, onOpenModel3d }: PlaybackProps & { series: VelocityPlayback }) {
   const { frames, grid, solver, runId, ranAt } = series
-  const [index, setIndex] = useState(0)
+  const { index, frame, last, rate, setRate, playing, setPlaying, seek } = useSampleClock(frames, 1)
   const [layer, setLayer] = useState(series.printLayer)
-  const [playing, setPlaying] = useState(false)
-  const [rate, setRate] = useState(1)
   const stride = grid.nx * grid.ny
   const firstAvailable = () => Math.max(0, frames[index]?.vectors
     .slice(layer * stride, (layer + 1) * stride).findIndex(v => v !== null) ?? -1)
   // Pick a readable starting cell, then keep that location even as masks change.
   const [probe, setProbe] = useState(firstAvailable)
-  // Keep the elapsed simulation time through pause and speed changes. A seek
-  // gets a new clock so the old timer cleanup cannot move the new position.
-  const clock = useRef({ elapsedMs: 0 })
-  const seek = (position: number) => {
-    clock.current = { elapsedMs: 0 }
-    setIndex(position)
-  }
-  const last = frames.length - 1
-  const frame = frames[index]
   const symbols = useMemo(() => velocityGlyphs(series, index, layer), [series, index, layer])
   const [show3d, setShow3d] = useState(false)
   const [sliceOnly, setSliceOnly] = useState(false)
@@ -100,22 +90,6 @@ function Player({ series, model, vectorViewer, onOpenModel3d }: PlaybackProps & 
     })
     visible.setVectorField(field)
   }, [visible, grid, index, layer, sliceOnly, series, symbols])
-  useEffect(() => {
-    const next = frames[index + 1]
-    if (!playing || !frame || !next) return
-    const interval = clock.current
-    const start = performance.now()
-    const remainingMs = (next.seconds - frame.seconds) * 1000 - interval.elapsedMs
-    const timer = window.setTimeout(() => {
-      if (clock.current !== interval) return
-      seek(index + 1)
-      if (index + 1 === last) setPlaying(false)
-    }, Math.max(0, Math.ceil(remainingMs / rate)))
-    return () => {
-      window.clearTimeout(timer)
-      interval.elapsedMs += (performance.now() - start) * rate
-    }
-  }, [playing, index, frame, frames, last, rate])
   if (!frame) return null
   const units = unitSystemOf(model)
   const z = (i: number) => fineLengthText(grid.zMm[i] ?? 0, units)

@@ -2,6 +2,7 @@ export {
   checkResolvedSliderTravel, checkStraightMove, isMoveAnswerCurrent, type MoveAnswer, type MovePrefix, type MoveUncertainty, type StraightMove,
 } from "./moves";
 export { checkTurnMove, type TurnBracket, type TurnMove, type TurnMoveAnswer } from "./move-turn";
+export { checkMoveSequence, type MoveSequence, type MoveSequenceAnswer, type MoveStep } from "./move-sequence";
 export {
   checkVehicleMove, checkVehiclePair, type DeclaredObstacle, type DriveSegment, type SteeredVehicle, type VehicleContact, type VehicleMove, type VehicleMoveAnswer, type VehiclePiece,
 } from "./move-vehicle";

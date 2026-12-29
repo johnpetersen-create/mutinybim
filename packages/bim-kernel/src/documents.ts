@@ -319,6 +319,8 @@ export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 /** Peers that store and draw cut walls, slabs and roofs by material (`ViewProps.cutFill`). */
 export const VIEW_CUT_FILL_FEATURE = "views:cut_fill";
 
+/** Peers that store whether a plan prints a type mark on a part with no mark of its own (`ViewProps.typeMarkFallback`). */
+export const VIEW_TYPE_MARK_FALLBACK_FEATURE = "views:type_mark_fallback";
 /** Peers that store and draw what runs on past a section's cut inside the bodies it cuts (`ViewProps.embeddedBeyond`). */
 export const VIEW_EMBEDDED_BEYOND_FEATURE = "views:embedded_beyond";
 
@@ -360,7 +362,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
- * - `annotations`: `hideDeviceMarks`, `showClearanceOutlines`, `showClearanceLabels`
+ * - `annotations`: `hideDeviceMarks`, `typeMarkFallback`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
 export const VIEW_TEMPLATE_LOCK_KEYS = [
@@ -381,7 +383,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
+  annotations: ["hideDeviceMarks", "typeMarkFallback", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
@@ -434,10 +436,12 @@ const KERNEL_VIEW_KEYS = [
   "hiddenCategories",
   "hiddenElementIds",
   "halftoneElementIds",
+  "hatchedElementIds",
   "detailSource",
   "showClearanceOutlines",
   "showClearanceLabels",
   "hideDeviceMarks",
+  "typeMarkFallback",
   "gridHeads",
   "hiddenDraftingCategories",
   "references",
@@ -720,6 +724,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenElementIds?: readonly string[];
   /** Individual element ids drawn halftone (greyed) in this view only, whatever their category or discipline says; a hidden one stays hidden. Stored only when peers advertise `views:halftone_elements`. */
   readonly halftoneElementIds?: readonly string[];
+  /** Individual element ids whose seen faces this view hatches (diagonal lines, as drafting regions draw them) in 3D views, sections and elevations, so they read in black and white print; a hidden one stays hidden. Stored only when peers advertise `views:hatched_elements`. */
+  readonly hatchedElementIds?: readonly string[];
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
   /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
@@ -728,6 +734,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: false leaves a part with no mark of its own unmarked. Absent or true: it prints its type mark. Marks of its own and placed tags print either way. */
+  readonly typeMarkFallback?: boolean;
   /**
    * Plans: how grid heads (the bubbles) print in this view. The grid lines never move: heads that would overlap are jogged
    * sideways on their own (`auto` is enabled on new plans only), and `manual` keeps a head where a person put it, in paper mm from its line.
@@ -919,6 +927,8 @@ export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
 export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 /** Peers that store per-view halftone element lists (`ViewProps.halftoneElementIds`). */
 export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
+/** Peers that store per-view hatched element lists (`ViewProps.hatchedElementIds`). */
+export const VIEW_HATCHED_ELEMENTS_FEATURE = "views:hatched_elements";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {

@@ -213,6 +213,8 @@ export interface DrawPartSymbolOptions {
   readonly symbolScale?: number;
   /** Whether to draw the part's automatic mark. Set to false when a real tag is placed on the part or tags are hidden. Default true. */
   readonly showMark?: boolean;
+  /** Whether a part with no mark of its own prints its type's (`ViewProps.typeMarkFallback`). Default true. */
+  readonly typeMarkFallback?: boolean;
   /** Filled polygon callback (grey 1 = opaque white mask, 0 = solid black fill). */
   readonly fill?: FillFn;
   /** True vector circle outline callback (center and radius in model mm). When omitted, circles fall back to polygon line segments. */
@@ -231,6 +233,13 @@ export interface DrawPartSymbolOptions {
   readonly onMarkUnresolved?: (mark: UnresolvedPartMark) => void;
   /** Skip per-part clearance rendering when the caller batches and merges clearances across all visible parts. */
   readonly skipClearances?: boolean;
+}
+
+/** What a part's automatic mark says: its own mark, else its type's unless the view leaves that out. "" prints none. */
+export function autoPartMark(model: Pick<ModelState, "elements">, part: PartInstance, typeMarkFallback = true): string {
+  if (part.mark || !typeMarkFallback) return part.mark ?? "";
+  const type = model.elements[part.typeId];
+  return type?.kind === "part_type" ? (type.definition.typeMark ?? "") : "";
 }
 
 export interface RunDrawOptions {
@@ -2001,8 +2010,7 @@ export function drawPartSymbol(
   if (!extent.box() && resolved.bodyBounds) extent.growAll(resolved.bodyOutline);
   const symbolBox = extent.box();
   if (symbolBox) addLabelBox(opts.takenBoxes, symbolBox);
-  const partType = model.elements[part.typeId];
-  const rawMark = part.mark || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
+  const rawMark = autoPartMark(model, part, opts.typeMarkFallback);
   if (rawMark && opts.showMark !== false) {
     const markStyle = resolveTextStyle(model, "part_mark");
     const markText = markStyle?.uppercase ? drawingCaps(rawMark) : rawMark;

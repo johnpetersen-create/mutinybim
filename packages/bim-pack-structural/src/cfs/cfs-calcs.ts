@@ -3,7 +3,7 @@ import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import type { z } from "zod";
 import type { CalcIssue, CalcValue } from "../aci-concrete";
 import { citeChecks, citeDemand } from "../calc-basis";
-import { cite } from "./cfs-cite";
+import { cautions, cite, editionValue } from "./cfs-cite";
 import { cfsPrescriptiveSchema, checkCfsPrescriptive, type CfsPrescriptive, type CfsPrescriptiveInput } from "./cfs-prescriptive";
 import { cfsStrapWallSchema, checkCfsStrapWall, type CfsStrapWallInput, type CfsStrapWallResult } from "./cfs-strap-wall";
 import { cfsMemberSchema, cfsSelectSchema, checkCfsMember, selectCfsSection, type CfsCandidate, type CfsMemberInput, type CfsMemberResult, type CfsSelectInput } from "./cfs-member";
@@ -44,6 +44,7 @@ export function runCfsMember(input: z.output<typeof cfsMemberSchema>): CalcOutpu
     issues: [
       ...NOT_CHECKED_ISSUES,
       ...(r.shape.basis.lip === "convention" ? [{ severity: "info" as const, message: "The lip and bend radius are the trade's usual ones for this designation. Compare them with the supplier's.", cite: [] }] : []),
+      ...cautions(r.checks),
       ...r.checks.flatMap((c): CalcIssue[] => (c.status === "over" ? [{ severity: "error", message: `${c.label} is at ${(c.ratio ?? 0).toFixed(2)}.`, cite: cite(c.clause) }] : c.status === "ok" ? [] : [{ severity: "warning", message: `${c.label} is not checked. ${c.how}`, cite: cite(c.clause) }])),
     ],
     detail: r,
@@ -59,7 +60,7 @@ const MEMBER_EXAMPLE: CfsMemberInput = {
 };
 
 export const CFS_MEMBER_CALC = defineCalc({
-  id: "struct.cfs_member", version: "1.2.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
+  id: "struct.cfs_member", version: "1.3.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
   summary: "One lipped C-section stud, joist, rafter or header as a simply supported member: compression or tension, strong-axis bending, shear, their combinations, the web and the axial load at each end, a load at one place, and deflection. Local, distortional and global buckling are each worked out, with or without web punchouts. On request: weak-axis bending and both ways at once, twist from load off the shear center, sheathing that braces the stud, and strength from cold work. ASD or LRFD. The engineer states the loads, material and bracing with their sources.",
   codeFamily: null, needsModel: false, input: cfsMemberSchema, example: MEMBER_EXAMPLE, run: (input) => runCfsMember(input),
 });
@@ -71,7 +72,7 @@ const SELECT_EXAMPLE: CfsSelectInput = {
 };
 
 export const CFS_SELECT_CALC = defineCalc({
-  id: "struct.cfs_select", version: "1.2.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
+  id: "struct.cfs_select", version: "1.3.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
   summary: "Checks a stated list of lipped C-sections with struct.cfs_member and lists them lightest first, each with its governing check or the reason it was rejected. It proposes. It never changes the model or treats an unverified product as available.",
   codeFamily: null, needsModel: false, input: cfsSelectSchema, example: SELECT_EXAMPLE,
   run: (input): CalcOutput<readonly CfsCandidate[]> => {
@@ -83,7 +84,7 @@ export const CFS_SELECT_CALC = defineCalc({
         { key: "fits", label: "Sections that fit", value: rows.filter((r) => r.verdict === "fits").length, unit: "1", cite: cite("Chapters E to H") },
       ],
       steps: rows.map((r) => ({ label: r.designation, detail: `${r.verdict}${r.worst === null ? "" : `, ${r.worst.toFixed(3)} (${r.governs})`}. ${r.reason}`, cite: [] })),
-      issues: [...NOT_CHECKED_ISSUES, ...(best ? [] : [{ severity: "error" as const, message: "No stated section fits.", cite: [] }])],
+      issues: [...NOT_CHECKED_ISSUES, ...rows.flatMap((r): CalcIssue[] => (r.verdict === "fits" && r.caution ? [{ severity: "warning", message: `${r.designation}: ${r.caution}`, cite: [] }] : [])), ...(best ? [] : [{ severity: "error" as const, message: "No stated section fits.", cite: [] }])],
       detail: rows,
     };
   },
@@ -101,7 +102,7 @@ const STRAP_EXAMPLE: CfsStrapWallInput = {
 const NOT_THERE = (needs: readonly string[]): CalcIssue[] => needs.map((message) => ({ severity: "info", message: `Not worked out here: ${message}`, cite: [] }));
 
 export const CFS_STRAP_WALL_CALC = defineCalc({
-  id: "struct.cfs_strap_wall", version: "1.1.0", domain: "struct", title: "Strap-braced cold-formed steel wall (AISI S400-15 E3, S240-15 B5.3)",
+  id: "struct.cfs_strap_wall", version: "1.2.0", domain: "struct", title: "Strap-braced cold-formed steel wall (AISI S400-15 E3, S240-15 B5.3)",
   summary: "One story of a wall braced by flat tension straps: strap yielding, the strap's ends, the chord studs, hold-down, track anchorage and drift. For seismic systems detailed to S400-15 everything but the strap holds the strap's expected strength, or the load with overstrength where that is less. For wind and other systems it holds the stated load. Past 1.9 times as tall as long (2 outside S400) it needs the top member and hold-down height, and works out the chords bending as a rigid frame.",
   codeFamily: null, needsModel: false, input: cfsStrapWallSchema, example: STRAP_EXAMPLE,
   run: (input): CalcOutput<CfsStrapWallResult | null> => {
@@ -113,12 +114,14 @@ export const CFS_STRAP_WALL_CALC = defineCalc({
     return {
       values: [
         { key: "status", label: "Status", value: r.passes ? "passes" : r.checks.some((c) => c.status === "over") ? "fails" : "incomplete", unit: null, cite: all },
+        editionValue(input.basis === "seismic" ? "S400" : "S240", r),
         lb("strap_tension", "Strap tension the rest is designed for", r.designTensionLb), lb("chord_compression", "Chord compression", r.chordCompressionLb), lb("uplift", "Uplift at the hold-down", r.upliftLb),
         { key: "deflection", label: "Deflection at the stated shear", value: Math.round(r.deflectionIn * 1000) / 1000, unit: "in", cite: all },
       ],
       steps: r.checks.map((c) => ({ label: c.label, detail: `${c.ratio === null ? c.status.replace("_", " ") : c.ratio.toFixed(3)}. ${c.how}`, cite: cite(c.clause) })),
       issues: [
-        ...r.checks.flatMap((c): CalcIssue[] => (c.status === "over" ? [{ severity: "error", message: `${c.label} is at ${(c.ratio ?? 0).toFixed(2)}.`, cite: cite(c.clause) }] : c.status === "ok" ? [] : [{ severity: "warning", message: `${c.label} is not checked. ${c.how}`, cite: cite(c.clause) }])),
+        ...cautions(r.checks),
+      ...r.checks.flatMap((c): CalcIssue[] => (c.status === "over" ? [{ severity: "error", message: `${c.label} is at ${(c.ratio ?? 0).toFixed(2)}.`, cite: cite(c.clause) }] : c.status === "ok" ? [] : [{ severity: "warning", message: `${c.label} is not checked. ${c.how}`, cite: cite(c.clause) }])),
         ...NOT_THERE(r.external),
       ],
       detail: r,

@@ -292,7 +292,8 @@ export function scriptSourceParts(source: string): {
  * between the tokens neither breaks binding nor moves later diagnostics. */
 export function scriptDefaultExport(source: string): { readonly exportAt: number; readonly defaultAt: number; readonly definesScript: boolean } | null {
   const code = scriptCodeAtSourceOffsets(source);
-  const match = /(?:^|;)[ \t]*export\s+default\b/m.exec(code);
+  // A helper declaration can end immediately before the export, without a semicolon.
+  const match = /(?:^|[;}])[ \t]*export\s+default\b/m.exec(code);
   if (!match) return null;
   const end = match.index + match[0].length;
   return {
@@ -326,6 +327,8 @@ function stripCommentsAndStrings(source: string, keepOffsets = false, parts?: { 
   let out = "";
   let i = 0;
   let previous = -1;
+  const conditions: boolean[] = [];
+  let conditionEnd = -1;
   const skip = (to: number) => {
     for (; i < to && i < source.length; i++) if (!keepOffsets && source[i] === "\n") out += "\n";
   };
@@ -360,7 +363,13 @@ function stripCommentsAndStrings(source: string, keepOffsets = false, parts?: { 
     } else {
       const depth = templates.at(-1);
       if (depth !== undefined && (c === "{" || c === "}")) templates[templates.length - 1] = depth + (c === "{" ? 1 : -1);
-      if (keepOffsets && c === "/") i = patternEnd(source, i, previous);
+      if (keepOffsets) {
+        // A slash after a control header can start a regexp statement. A slash
+        // after an ordinary call still divides its result. Track nested calls.
+        if (c === "(") conditions.push(/(?:^|[^\w$.])(?:if|while|for)$/.test(source.slice(Math.max(0, previous - 5), previous + 1)));
+        else if (c === ")" && conditions.pop()) conditionEnd = i;
+        if (c === "/") i = patternEnd(source, i, previous === conditionEnd ? -1 : previous);
+      }
       if (i === start) {
         if (keepOffsets && !/\s/.test(c ?? "")) previous = i;
         out += c;

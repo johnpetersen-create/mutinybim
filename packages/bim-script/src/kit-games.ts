@@ -199,7 +199,7 @@ export interface GameRoleSpec {
   readonly name: string;
   /** Where they begin. A person who takes the role is put there. */
   readonly start: GameAt;
-  /** The part type they are drawn as: the id of one with an avatar, the model's own or a built-in. */
+  /** The part type they are drawn as: the id of one with an avatar, the model's own, a built-in, or a library type named in reads.partTypes. */
   readonly avatar?: string;
   /** How far its NPC walks in a second. Default 1.4 m. */
   readonly speedPerSecond?: Measure;
@@ -570,6 +570,7 @@ interface Tables {
 
 /** What a script says about a game, read against the model it runs on. Everything it mentions gets a name in the game's own tables. */
 class GameReader {
+  readonly libraryAvatars = new Map<string, PartTypeDefinition>();
   readonly tables: Tables;
 
   constructor(private readonly ctx: ScriptContext, private readonly model: ModelState, private readonly caller: string, private readonly level: string | null, from: WalkBindings = {}, private readonly partRefs: "names-or-ids" | "ids" = "names-or-ids") {
@@ -727,8 +728,12 @@ class GameReader {
   private avatar(id: string | undefined, what: string): string | undefined {
     if (id === undefined) return undefined;
     const type = this.model.elements[id];
-    const definition = type?.kind === "part_type" ? type.definition : builtinPartType(id)?.definition;
-    if (definition && avatarOf(definition)) return id;
+    const known = type?.kind === "part_type" ? type.definition : builtinPartType(id)?.definition;
+    const definition = known ?? (type ? undefined : this.ctx.model.libraryPart(id));
+    if (definition && avatarOf(definition)) {
+      if (!known) this.libraryAvatars.set(id, definition);
+      return id;
+    }
     throw new ScriptRunError(`${what} avatar: ${definition ? `"${id}" isn't made to be worn` : `no part type "${id}" here`}. The built-in ones: ${builtinPartTypes().filter((t) => avatarOf(t.definition)).map((t) => t.id).join(", ")}.`);
   }
 
@@ -893,7 +898,17 @@ function saveGame(ctx: ScriptContext, spec: GameSpec, partRefs: "names-or-ids" |
   const caller = "games.save";
   assertKnownOptions(spec, GAME_OPTIONS, caller);
   if (typeof spec.level !== "string") throw new ScriptRunError(`${caller} needs the level the game is on.`);
-  return store(ctx, caller, spec, (model, name) => checked(caller, new GameReader(ctx, model, caller, spec.level, {}, partRefs).game(spec, spec.title ?? name)));
+  return store(ctx, caller, spec, (model, name) => {
+    const reader = new GameReader(ctx, model, caller, spec.level, {}, partRefs);
+    const game = checked(caller, reader.game(spec, spec.title ?? name));
+    // Roles have no placed instance to bring the library definition into the model.
+    // Save only after validating every role, once per type, before writing the view.
+    if (reader.libraryAvatars.size) {
+      const types = Array.from(reader.libraryAvatars, ([typeId, definition]) => ({ typeId, definition }));
+      ctx.edit({ type: "save_part_types", types });
+    }
+    return game;
+  });
 }
 
 /** Games people play while walking through the model in 3D. The rules are data saved on a view: no script runs while someone plays. */

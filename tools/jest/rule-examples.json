@@ -294,6 +294,9 @@
   "packages/bim-pack-civil/__tests__/wall-terrain-checks.test.ts": [
     "civil.terrain_wall_grade"
   ],
+  "packages/bim-pack-electrical/__tests__/branch-wire-settings.test.ts": [
+    "branch-wire-review"
+  ],
   "packages/bim-pack-electrical/__tests__/demand-profiles.test.ts": [
     "electrical.demand_area_review",
     "electrical.load_evidence"

@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const R = join(import.meta.dirname, "../../..") + "/";
-const u = (m: any) => (m.default && Object.keys(m).length < 3 ? m.default : m);
+const u = (m: any): any => (m.default && Object.keys(m).length < 3 ? m.default : m);
 const { cfsGross, parseCfsDesignation } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-section.ts"));
 const st = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-strength.ts"));
 const { solveBeam } = u(await import(R + "packages/bim-pack-structural/src/cfs/plane-frame.ts"));
@@ -82,13 +82,24 @@ add({ c: "Sheathed wall drift, 9 x 8 ft, 400 lb/ft OSB, in", f: "cfs-shear-wall.
 un("Built-up column (I1.2)", "cfs-built-up.ts", `${S100} I1.2`, "NOT VERIFIED", "Clause text read only; no independent number");
 un("Pull-out, pull-over, combined screw checks", "cfs-strength.ts, cfs-member.ts", `${S100} J4.4, J4.5`, "NOT VERIFIED", "Clause text read; hand arithmetic by the same agent; AISIS100.cs is S3-22 here");
 un("Slip track; stud ends beside openings", "cfs-strength.ts", "S240-15 B3.2.5", "NOT VERIFIED", "Clause text read; track flange, track yield, screw size and end distance limits are not asked for");
-un("L-headers", "cfs-built-up.ts", "S240-15 B3.3", "NOT VERIFIED", "Not read this time");
+un("L-headers", "-", "S240-15 B3.3", "UNSUPPORTED", "Not implemented");
 un("Strap wall strength and expected strength", "cfs-strap-wall.ts", "S400-15 E3", "NOT VERIFIED", "Clause text read; hand arithmetic only");
 un("Sheathed wall nominal strengths", "cfs-shear-wall.ts", "S400-15 Tables E1.3-1 and others", "NOT VERIFIED", "Typed in by the user; compared with nothing");
 un("Prescriptive limits", "cfs-prescriptive.ts", "S230-19", "NOT VERIFIED", "Not read; spans typed in");
 un("Weak axis; twist with other loads", "cfs-weak-axis.ts, cfs-twist-combined.ts", `${S100} F, H4, A1.2(c)`, "NOT VERIFIED", "Same-agent separate solution only");
 un("Flange holes; web holes in distortional buckling", "cfs-strength.ts", `${S100} E4.2, F4.2`, "NOT VERIFIED", "No independent number");
 for (const [c, e, l] of [["Direct Strength Method", "S100-16", "Not implemented"], ["Z, hat, angle sections in the member check", "S100-16", "Refused"], ["Tension with bending both ways", "S100-16 H", "Reported as unsupported"], ["Diaphragms", "S400, S310", "Not implemented"], ["S100-12, S100-24, S240-20, S400-20", "other editions", "Recordable, refused by name"], ["S220, S310", "other standards", "No edition record exists"], ["Drift of gypsum, fiberboard, unblocked and Type II walls", "S400-15", "Refused unless a measured value is stated"]] as const) un(c, "-", e, "UNSUPPORTED", l);
+for (const [c, l] of [["wood panels, Type I, blocked, up to 2:1, one face", "Fits the rule; not built"], ["gypsum or fiberboard", "Fits the rule; not built"], ["over 2:1", "Not covered"], ["unblocked", "Not covered"], ["Type II", "Not covered"], ["both faces", "Not covered"], ["steel sheet", "Not covered: the text and its commentary name different tables"], ["effective strip method", "Not covered: no input"], ["a different material on each face", "Not covered: no input"]] as const) un(`S400-20 sheathed wall: ${c}`, "-", "S400-20 E1.3.3, E2.3.3, E6.3.3", "UNSUPPORTED", `${l}. See S400-20-WALLS.md`);
+un("S400-20 strap wall: chords, hold-downs, anchorage, collector", "-", "S400-20 B3, E3.3.3, E3.4.2", "UNSUPPORTED", "Refused by name; planned. See S400-20-WALLS.md");
+un("S400-20 strap wall: strap end, gusset, eccentric moment", "-", "S400-20 E3.4.2", "UNSUPPORTED", "The text and the load path give different forces: open. See S400-20-WALLS.md");
+{
+  const sweep = j("short-columns.json"); let [all, high, told, most] = [0, 0, 0, 0];
+  for (const [name, ksi] of Object.entries<number[]>(sweep.stripKsi)) { const p = parseCfsDesignation(name); if (!p.ok) continue; const s = p.shape, area = cfsGross(s).areaIn2, fcrd = st.distortionalStress(s, "compression").fcrdKsi;
+    for (const fy of [33, 50]) sweep.lengthsIn.forEach((L: number, i: number) => { const len = { lxIn: L, lyIn: L, ltIn: L }, a = st.axialCompression(s, { fyKsi: fy, fuKsi: 65 }, len); if (!a.ok) return;
+      const x = Math.sqrt(fy / fcrd), dist = x <= 0.561 ? area * fy : (area * fy * (1 - 0.25 / x ** 1.2)) / x ** 1.2, l2 = fy / ksi[i]!, fn = l2 <= 2.25 ? 0.658 ** l2 * fy : (0.877 / l2) * fy;
+      const over = a.nominal / Math.min(st.effectiveArea(s, fn) * fn, dist) - 1, says = st.shortColumnCaution(s, len) !== null; all++; if (over > 0.1) high++; if (says) told++; else most = Math.max(most, over); }); }
+  add({ c: "Closely braced columns: the most one without the caution reads high, %", f: "cfs-strength.ts shortColumnCaution", e: `${S100} E2, App. 2`, i: `${all} columns, 225 sections, 36 to 120 in, 33 and 50 ksi; upper estimate`, r: "independent.py, short_columns.py", t: "Same-agent independent program (finite strip)", w: "under 10", g: +(most * 100).toFixed(1), tol: "10", why: "The trigger in CFS-P1-05", ls: "whole-member buckling", d: "OPEN DIFFERENCE", lim: `${high} read over 10% high and all carry the caution, as do ${told - high} that don't. Strength is unchanged` });
+}
 const q = (x: string) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x);
 writeFileSync(join(import.meta.dirname, "matrix.csv"), [cols, ...rows].map((r) => r.map(q).join(",")).join("\n") + "\n");
 const by: Record<string, number> = {}; rows.forEach((r) => (by[r[14]!] = (by[r[14]!] ?? 0) + 1)); console.log(rows.length, by);
