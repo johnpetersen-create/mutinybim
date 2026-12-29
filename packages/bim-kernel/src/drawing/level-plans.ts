@@ -107,9 +107,17 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
     const floor = levelsAt(levels, level.elevationMm);
     for (const name of floor) covered.add(name);
     const viewId = planIdOf(level);
-    // Made before, whatever became of it: a deleted plan stays deleted.
-    if (levels.some((l) => floor.has(l.name) && (removed.has(l.id) || model.elements[planIdOf(l)]))) continue;
     const pass = (reason: string) => void passedOver.push({ level: level.name, reason });
+    // Made before, whatever became of it: a deleted plan stays deleted.
+    if (levels.some((l) => {
+      if (!floor.has(l.name)) return false;
+      const plan = model.elements[planIdOf(l)];
+      return removed.has(l.id) || (plan?.kind === "view" && plan.viewType === "floor_plan");
+    })) continue;
+    if (model.elements[viewId]) {
+      pass("another record already has the id for its floor plan");
+      continue;
+    }
     if (level.name.length > VIEW_LEVEL_MAX_CHARS) {
       pass(`its name is longer than the ${VIEW_LEVEL_MAX_CHARS} characters a view can keep`);
       continue;
@@ -125,7 +133,10 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
       continue;
     }
     shared ??= sharedBox(model, ask.linked ?? []);
-    if (!shared) continue;
+    if (!shared) {
+      pass("nothing has usable plan bounds");
+      continue;
+    }
     const seen = drawnOn(model, level, shared.crop, ids);
     if (seen !== "drawn") {
       pass(seen === "outside" ? "everything on it is far from the rest of the building" : "what stands on it draws no lines in a floor plan");
@@ -184,7 +195,8 @@ export function isUneditedFloorPlan(el: BimElement | null, other: ViewElement): 
   const name = floorPlanName(level);
   if (el.name !== name && !(el.name.startsWith(`${name} `) && /^[1-9]\d?$/.test(el.name.slice(name.length + 1)))) return false;
   if (gridHeads !== undefined && canonicalJson(gridHeads) !== canonicalJson(gridHeadSettings(true))) return false;
-  if (levelElevationMm === undefined || scale !== DEFAULT_PLAN_SCALE || cutHeightMm !== DEFAULT_CUT_HEIGHT_MM || viewDepthMm !== 0 || detailLevel !== "medium" || discipline !== undefined) return false;
+  if (levelElevationMm === undefined || other.props?.levelElevationMm === undefined || Math.abs(levelElevationMm - other.props.levelElevationMm) >= SAME_FLOOR_MM) return false;
+  if (scale !== DEFAULT_PLAN_SCALE || cutHeightMm !== DEFAULT_CUT_HEIGHT_MM || viewDepthMm !== 0 || detailLevel !== "medium" || discipline !== undefined) return false;
   const others = new Map<string, unknown>(Object.entries(other.props ?? {}));
   return Object.entries(further).every(([key, value]) => others.has(key) && canonicalJson(value) === canonicalJson(others.get(key)));
 }
@@ -192,7 +204,7 @@ export function isUneditedFloorPlan(el: BimElement | null, other: ViewElement): 
 /** Whether the plan made for this level was since deleted. */
 export function floorPlanRemoved(model: ModelState, level: Level): boolean {
   const plan = model.elements[planIdOf(level)];
-  return plan !== undefined && !isLiveElement(plan);
+  return plan?.kind === "view" && plan.viewType === "floor_plan" && !isLiveElement(plan);
 }
 
 /** A physical thing with a place in plan: not a level, grid or reference plane, a type or a document. */

@@ -275,7 +275,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   }
   // Last of all: the import's record and the field check need the branch as its records left it.
   let told = report;
-  if (input.floorPlans && landedRevision !== undefined) {
+  if (!deps.preview && input.floorPlans && landedRevision !== undefined) {
     const plans = await landFloorPlans(sequencer, { source: input.source, plan, gone: goneIds(dropped, lostLinks, needing), actor: input.actor, session, landedRevision });
     told = withFloorPlans(report, plans);
     revisions += plans.revisions;

@@ -293,7 +293,8 @@ describe("together with the import's record", () => {
   });
 
   it("a preview makes no plans, and says nothing about them", async () => {
-    const ask = { main: siteModel(), source: file(), referenceId: "ref-1", sourceKey: "src", actor: rao, meshFiles: false };
+    // A caller can reuse the proposal options despite the narrower preview type.
+    const ask = { main: siteModel(), source: file(), referenceId: "ref-1", sourceKey: "src", actor: rao, meshFiles: false, floorPlans: true };
     const seen = await previewImport(ask);
     if (seen.status !== "done") throw new Error("the preview stopped");
     expect(seen.report).not.toHaveProperty("floorPlans");

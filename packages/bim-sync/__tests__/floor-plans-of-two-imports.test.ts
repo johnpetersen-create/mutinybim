@@ -145,6 +145,7 @@ describe("what isn't such a plan", () => {
 
   it.each([
     ["another name", view({ name: "My ground floor" }), other],
+    ["another floor height", view({}, { levelElevationMm: 3500 }), other],
     ["another scale", view({}, { scale: 96 }), other],
     ["one trade's plan", view({}, { discipline: "electrical" }), view({ cropMax: { x: 5000, y: 5000 } }, { discipline: "electrical" })],
     ["a setting the other copy hasn't", view({}, { hiddenIds: ["w1"] }), other],

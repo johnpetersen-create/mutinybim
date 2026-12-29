@@ -113,6 +113,12 @@ describe("a floor plan for each floor", () => {
     expect(plansOf(after)).toMatchObject({ commands: [], passedOver: [] });
   });
 
+  it("reports a reserved ID taken by a non-plan instead of silently skipping its floor", () => {
+    const made = plansOf(modelOf(...FLOORS, wall("floor-plan-L1", "Level 1"), wall("w2", "Level 2")));
+    expect(names(made)).toEqual(["Level 2 plan"]);
+    expect(made.passedOver).toEqual([{ level: "Level 1", reason: expect.stringContaining("another record") }]);
+  });
+
   it("steps round a name that is taken", () => {
     const model = run(modelOf(...FLOORS, wall("w1", "Level 1")), { type: "create_view", viewId: "x", name: "level 1 PLAN", viewType: "detail" });
     expect(names(plansOf(model))).toEqual(["Level 1 plan 2"]);
@@ -136,6 +142,21 @@ describe("a floor plan for each floor", () => {
     expect(made.commands.map((c) => c.props?.level)).toEqual(floors);
     expect(made.passedOver).toEqual([]);
     expect(plansOf(make(model, made))).toMatchObject({ commands: [], passedOver: [] });
+  });
+
+  it.each([
+    ["Level -1", "Level 1"],
+    ["地下", "一层"],
+    ["Ισόγειο", "Όροφος"],
+  ])("keeps the work of %s separate from %s in the printed plans", (below, above) => {
+    const after = make(modelOf(level("LB", below, -3500), level("L1", above, 0),
+      wall("base-wall", below), wall("ground-wall", above, 0, 2500)));
+    const { "base-wall": _base, ...ground } = after.elements;
+    const { "ground-wall": _ground, ...basement } = after.elements;
+    expect(inkOf(after, below + " plan")).toBeGreaterThan(0);
+    expect(inkOf(after, above + " plan")).toBeGreaterThan(0);
+    expect(inkOf({ ...after, elements: basement }, below + " plan")).toBe(inkOf(after, below + " plan"));
+    expect(inkOf({ ...after, elements: ground }, above + " plan")).toBe(inkOf(after, above + " plan"));
   });
 
   describe("a floor plan someone made by hand", () => {
