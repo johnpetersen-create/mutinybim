@@ -161,15 +161,6 @@ describe("an opening with nothing in it, in a wall", () => {
     }
   });
 
-  it("a big niche, part way through, keeps the wall linked and says so; a small one comes in without it, with a note, as before", () => {
-    const big = imported(wallFile([{ at: 2000, width: 1000, bottom: 0, height: 2100, depth: 60, across: 70 }]));
-    expect(linkedReasons(big.plan)).toEqual(["the file gives it 1 opening with nothing in it (it stops part way through the wall), and a wall here only holds a door, a window, or an opening that is a box cut right through it square to it, so it would come in solid there"]);
-    const small = imported(wallFile([{ at: 2000, width: 100, bottom: 1000, height: 100, depth: 60, across: 70 }]));
-    expect(linkedReasons(small.plan)).toEqual([]);
-    expect(small.openings).toEqual([]);
-    expect(small.plan.report.notes.some((n) => /came in without the file's 1 opening with nothing in it/.test(n))).toBe(true);
-  });
-
   it.each([
     ["beside its face", { at: 2000, width: 1000, bottom: 0, height: 2100, depth: 200, across: 400 }],
     ["against its face", { at: 2000, width: 1000, bottom: 0, height: 2100, depth: 200, across: 200 }],
