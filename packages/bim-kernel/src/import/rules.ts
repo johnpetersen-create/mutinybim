@@ -486,6 +486,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     if (body.stations) { notHeld.push(EMPTY_NOT_LEVEL); continue; }
     const cut = recessCut((fromMm, bottomMm) => `${p.sourceId}.${left ? "L" : "R"}${Math.round(fromMm)}.${Math.round(bottomMm)}`, box, left ? "left" : "right", wall, reach, ends, ctx.units);
     if (typeof cut === "string") { notHeld.push(cut); continue; }
+    // Two from the same place have one id, which the model's own check can't tell apart.
     if (recesses.some((r) => r.cut.id === cut.id)) notHeld.push(RECESSES_OVERLAP);
     recesses.push({ cut, from: null });
     ownVolume += ((cut.toMm ?? length) - (cut.fromMm ?? 0)) * (cut.topMm - cut.bottomMm) * cut.depthMm;

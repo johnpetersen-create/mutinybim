@@ -355,7 +355,7 @@ it("a wall that comes in now changes no stored field of the wall it meets, or of
 describe("a flat cut in the foot of the wall's own shape, at one face", () => {
   type P2 = readonly [number, number];
   /** A strip `from`..`to` along the wall and `y0`..`y1` across it, taken off its foot up to `top`. */
-  interface Strip { readonly from: number; readonly to: number; readonly y0: number; readonly y1: number; readonly top: number; readonly slope?: number }
+  interface Strip { readonly from: number; readonly to: number; readonly y0: number; readonly y1: number; readonly top: number; readonly slope?: number; readonly midPoint?: boolean }
   const LEFT: Strip = { from: 1500, to: 4200, y0: 43, y1: 100, top: 2400 };
   const RIGHT: Strip = { from: 1600, to: 4300, y0: -100, y1: -43, top: 2400 };
   const GUID = "2O2Fr$t4X7Zf8NOew3FLa1";
@@ -368,7 +368,7 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
       const ring = t.add("IFCPOLYLINE", `(${[...poly, poly[0] as P2].map(([x, y]) => `#${t.pt(x, y)}`).join(",")})`);
       solid = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3([0, 0, 0])},#${ring}`)}`);
     };
-    for (const s of strips) cut([s.from, 0, s.top], [s.slope ?? 0, 0, -1], [[s.from, s.y0], [s.to, s.y0], [s.to, s.y1], [s.from, s.y1]]);
+    for (const s of strips) cut([s.from, 0, s.top], [s.slope ?? 0, 0, -1], [[s.from, s.y0], ...(s.midPoint ? [[(s.from + s.to) / 2, s.y0] as const] : []), [s.to, s.y0], [s.to, s.y1], [s.from, s.y1]]);
     if (topSlope) cut([0, 0, H - 10], [topSlope, 0, 1], [[-500, -500], [L + 500, -500], [L + 500, 500], [-500, 500]]);
     return t.body([solid], "Body", "Clipping");
   };
@@ -405,6 +405,12 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     expect(shapes(imported(file([{ ...LEFT, to: L + 300 }])).wall)).toEqual([{ face: "left", fromMm: 1500, bottomMm: 0, topMm: 2400, depthMm: 57 }]);
   });
 
+  it("with a point along one straight edge, and beside a cut that misses the wall", () => {
+    const { linked, wall } = imported(file([{ ...LEFT, midPoint: true }, { ...LEFT, from: 6500, to: 6900 }]));
+    expect(linked).toEqual([]);
+    expect(shapes(wall)).toEqual([LEFT_SHAPE]);
+  });
+
   it("beside a niche the file cuts with an opening, and a door clear of both", () => {
     const { linked, wall, model } = imported(file([{ ...LEFT, to: 2500 }], [{ ...NICHE, from: 3000, to: 3500 }], { door: { at: 5000, width: 900 } }));
     expect(linked).toEqual([]);
@@ -418,6 +424,7 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     ["a stepped one, its back higher than its front", [{ ...LEFT, top: 500 }, { ...LEFT, y0: 0, y1: 43, top: 300 }], [], {}, NOT_SAME],
     ["one with a sloped top", [{ ...LEFT, slope: 0.1 }], [], {}, NOT_SAME],
     ["one under the whole thickness beside one at a face", [LEFT, { from: 4800, to: 5200, y0: -100, y1: 100, top: 500 }], [], {}, NOT_SAME],
+    ["two from the same place, one deeper and lower", [LEFT, { ...LEFT, y0: 0, top: 500 }], [], {}, "it overlaps another recess on the same face, and a wall here keeps them apart"],
     ["one under 5 mm deep", [{ ...LEFT, y0: 95.5 }], [], {}, "it goes under 0.197\" into the wall"],
     ["one with under 5 mm behind it", [{ ...LEFT, y0: -95.5 }], [], {}, "it leaves under 0.197\" of wall behind it"],
     ["two back to back with 4 mm between", [{ ...LEFT, y0: 2 }, { ...RIGHT, y1: -2 }], [], {}, "it leaves almost no wall between it and a recess in the other face"],
