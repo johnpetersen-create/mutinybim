@@ -12,7 +12,7 @@ import { partWithoutPictures } from "../materials/part-materials";
 import { forkLoadOf } from "../part-model/load";
 import { isStudSpaceLayer } from "../elements/material-layers";
 import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
-import { importedDisciplinesOf } from "../import/imported-disciplines";
+import { classDisciplinesOf } from "../import/imported-disciplines";
 import { usablesOf } from "../use/usable";
 import { wallCutsOf } from "../hosting/wall-cuts";
 import type { KindPlayFace, PlayContext } from "./face";
@@ -203,7 +203,7 @@ export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>
         const own = type?.kind === "part_type" ? playPartType(type.definition, ctx.viewWords).values : undefined;
         const { host } = part;
         // Whose drawings show it, worked out here: the IFC class that says so stays behind.
-        const drawnFor = importedDisciplinesOf(ctx.elements, part);
+        const drawnFor = classDisciplinesOf(ctx.elements, part);
         // What it stands on in a linked file has that file's name on it, and where it stands is its own.
         return { ...markShown(part, ctx), values: playValues(part.values, own), ...(host && !("linkedModelId" in host) ? { host: playHost(host) } : {}), ...(drawnFor ? { drawnFor } : {}) };
       },

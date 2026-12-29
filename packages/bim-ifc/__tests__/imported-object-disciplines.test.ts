@@ -310,6 +310,32 @@ describe("someone who came in by a guest link", () => {
     expect(disciplineDraws(A, { ...model.elements, own }, claims)).toBe(false);
   });
 
+  /** A real model whose type says it is `libraryVersion` of the library, and whose part holds `drawnFor` already. */
+  const claiming = (libraryVersion: string, drawnFor: unknown): ModelState => {
+    const p = part("brace");
+    const type = typeOf(model, p);
+    return { ...model, elements: { ...model.elements, [p.id]: { ...p, drawnFor } as unknown as PartInstance, [type.id]: { ...type, definition: { ...type.definition, source: { kind: "builtin", libraryVersion } } } } };
+  };
+
+  it.each([["a list", ["SECRET", A]], ["text", "SECRET"], ["a list with something else in it", ["SECRET", 7]], ["a record", { SECRET: A }], ["nothing", null]])("is never sent an answer a stored record holds: %s", (_what, drawnFor) => {
+    const host = claiming("guest", drawnFor);
+    const own = playCopy(host).model;
+    expect(guestPart(own, el("brace").id).drawnFor).toBeUndefined();
+    expect(JSON.stringify(own)).not.toContain("SECRET");
+    // Every view of the host's own still draws, whatever the record holds.
+    expect(looks(host, host).length).toBeGreaterThan(0);
+  });
+
+  it("believes an answer only when it is a list of ids", () => {
+    const draws = (drawnFor: unknown) => { const m = claiming("guest", drawnFor); return disciplineDraws(A, m.elements, guestPart(m, el("brace").id)); };
+    expect([[A], [], [A, 7], A, { 0: A, length: 1 }, null, undefined].map(draws)).toEqual([true, false, false, false, false, false, false]);
+  });
+
+  it.each(["1", "part-editor", "Guest"])("ignores an answer on a part of any other library type: %s", (libraryVersion) => {
+    const host = claiming(libraryVersion, [A]);
+    expect(disciplineDraws(A, host.elements, guestPart(host, el("brace").id))).toBe(false);
+  });
+
   it("hears which disciplines an add-on's list names, whether or not their page has that add-on", () => {
     const zz = definePack({ id: "zz", name: "Gizmos", version: "1.0.0", kernel: "^1.0.0" }, [contribute(DISCIPLINE_POINT, [{ id: "zz.gizmos", label: "Gizmos", display: { colour: "#112233" }, importedClasses: [{ entity: "IfcRailing" }] }])]);
     const p = part("railing");
