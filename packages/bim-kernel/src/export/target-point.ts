@@ -6,7 +6,7 @@ import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { shapeFileDigestsIn } from "../part-model/mesh-file";
 import { isPlaced } from "../placement/types";
-import { elementsOfKind, isLiveElement } from "../store";
+import { elementsOfKind, isLiveElement, snapshotElements } from "../store";
 import type { ElementId, ModelState } from "../types";
 import type { MeshArtifactManifest } from "./mesh-manifest";
 import type { ExportRecordEvidence } from "./record-evidence";
@@ -195,8 +195,12 @@ export interface ExportedArtifact {
 
 /** Preserve the owner's freshness decision before removing private export content. */
 export function projectModelForExport(source: ModelState): ModelState {
-  const projected = projectModelForAudience(source);
-  carryAnalysisStatusForProjection(source, projected);
+  // Index a plain input once for the audience check, saved analyses and
+  // every writer in a batch. Committed inputs already have this snapshot.
+  const elements = snapshotElements(source.elements);
+  const current = elements === source.elements ? source : { ...source, elements };
+  const projected = projectModelForAudience(current);
+  carryAnalysisStatusForProjection(current, projected);
   return projected;
 }
 

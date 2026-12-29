@@ -7,7 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { asRevision, withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, branchApprovalsOf, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState, type ScanCloud, MAIN_LINE_ID, partWithoutPictures, picturesLeftWords, timedWork } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
-import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
+import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type PartTypeItem, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
   CLASH_DETAIL_LEVELS,
@@ -3854,7 +3854,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             }
           : {};
         const exportTarget = exportRequests.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : undefined;
-        const exportIssue = !readOnly && exportRequests.length ? (helpers.exportDestinationIssue?.(exportTarget ?? args) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exportRequests, exportProjectIdFor(helpers, args, "after" in got.change ? got.change.after : run.head))) : undefined;
+        const exportIssue = got.output.kind === "edits" && !readOnly && exportRequests.length ? (helpers.exportDestinationIssue?.(exportTarget ?? args) ?? await exportScopeIssue("after" in got.change ? got.change.after : run.head, exportRequests, exportProjectIdFor(helpers, args, "after" in got.change ? got.change.after : run.head))) : undefined;
         const plannedExports = !readOnly && exportRequests.length > 0 && got.output.kind !== "branch_action"
           ? scriptExportManifest(exportTarget ?? args, got.output.kind, run.slice.revision, exportRequests) : undefined;
         // What this server does on apply (the gate the apply asks), beside `approval`, the result's risk tier.
@@ -4392,7 +4392,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           });
         }
         const parts = partLines(got.output, got.check);
-        const partExportIssue = exportIssue ?? partExportScopeError(got.output);
+        const partExportIssue = await partExportScopeIssue(helpers, exportTarget ?? args, run.head, got.output);
         const warningCount = got.check.kind === "part_types" ? got.check.types.reduce((sum, t) => sum + t.warnings.length, 0) : 0;
         const notes = [
           ...parts.notes,
@@ -5218,7 +5218,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (!got.check.ok) return json({ status: "refused", message: "The parts don't pass the kit's checks.", checks: checkLines(got.check), nothing_changed: true });
         const requestedExports = got.output.exports ?? [];
         const partTarget = requestedExports.length && args.model_id ? exportSourceArgs(args, run.head.modelId) : args;
-        const partScopeIssue = (requestedExports.length ? helpers.exportDestinationIssue?.(partTarget) ?? await exportScopeIssue(run.head, requestedExports, exportProjectIdFor(helpers, args, run.head)) : undefined) ?? partExportScopeError(got.output);
+        const partScopeIssue = await partExportScopeIssue(helpers, partTarget, run.head, got.output);
         if (partScopeIssue) return json({ status: "refused", message: partScopeIssue, nothing_changed: true });
         if (requestedExports.length > 0 && args.base_revision !== run.slice.revision) {
           return json({ status: "stale_preview", message: "The file destination or model revision differs from the part preview. Preview it again.", next: RERUN_PREVIEW, nothing_changed: true });
@@ -5273,14 +5273,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               });
               await drawingEngine(helpers);
               const basis = args.model_id ? await confirmedExportModel(helpers, extra, { project_id: args.project_id, model_id: args.model_id }, run.head) : undefined;
-              const source = partLibraryExportModel(basis);
-              // This scratch scene only reconstructs already saved library
-              // definitions for the renderer. It has no older server peer.
-              const compiled = withUpgradePolicy(() => true, () =>
-                executeCommand(source, { type: "save_part_types", label: "Export approved library definitions", types: definitions }, { actorId: "script-library-export" }),
-              );
+              const compiled = compileLibraryExport(definitions, basis);
               if (!compiled.ok) throw new Error(compiled.error.message);
-              const exported = await writeScriptExports(helpers, extra, args, { ...compiled.model, revision: source.revision }, requestedExports, true);
+              const exported = await writeScriptExports(helpers, extra, args, compiled.model, requestedExports, true);
               files = {
                 ...exportedFileFields(exported),
                 export_source: {
@@ -5735,13 +5730,31 @@ function hashApprovalPreview(fields: object): string {
   return `sha256:${createHash("sha256").update(canonicalJson(fields)).digest("hex")}`;
 }
 
-function partExportScopeError(output: Extract<ScriptOutput, { kind: "part_types" }>): string | null {
+type PartOutput = Extract<ScriptOutput, { kind: "part_types" }>;
+
+/** A library file contains only the proposed or re-read definitions. The
+ * attached project supplies its destination and revision, never its elements. */
+function compileLibraryExport(types: readonly { typeId: string; definition: PartTypeItem["definition"] }[], basis?: ModelState) {
+  const source = partLibraryExportModel(basis);
+  // This scratch scene has no older server peer.
+  const result = withUpgradePolicy(() => true, () =>
+    executeCommand(source, { type: "save_part_types", label: "Prepare library export", types: [...types] }, { actorId: "script-library-export" }),
+  );
+  if (!result.ok) return result;
+  return { ok: true as const, model: { ...result.model, revision: source.revision } };
+}
+
+async function partExportScopeIssue(helpers: ScriptToolHost, target: { project_id: string; model_id?: string }, head: ModelState, output: PartOutput): Promise<string | null> {
   if (!output.exports?.length) return null;
+  const destinationIssue = helpers.exportDestinationIssue?.(target);
+  if (destinationIssue) return destinationIssue;
   const ids = new Set(output.types.map((row) => row.typeId));
   if (output.exports.some((r) => r.scope.kind !== "elements" || r.scope.ids.some((id) => !ids.has(id)))) {
     return "A library part export can only select the part-type IDs saved by this script. Choose those IDs, or use a saved-model export for a model scope.";
   }
-  return null;
+  const compiled = compileLibraryExport(output.types, target.model_id ? head : undefined);
+  if (!compiled.ok) return compiled.error.message;
+  return exportScopeIssue(compiled.model, output.exports, exportProjectIdFor(helpers, target, compiled.model));
 }
 
 /** What the person is asked before a script result lands in the model. */

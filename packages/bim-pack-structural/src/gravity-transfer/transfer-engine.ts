@@ -352,6 +352,95 @@ interface Packet {
   readonly through: readonly WallPass[];
 }
 
+interface PendingLoad {
+  readonly packet: Packet;
+  readonly arrival: number;
+  readonly elevation: number;
+}
+
+/** Max heap by receiving elevation, FIFO at a tie. Only the first packet for
+ * an unresolved wall competes until it lands. That landing may discover the
+ * wall and give its remaining packets a higher priority. */
+class LoadQueue {
+  private readonly heap: PendingLoad[] = [];
+  private readonly waiting = new Map<string, { entries: PendingLoad[]; next: number }>();
+  private arrival = 0;
+
+  constructor(private readonly nodes: ReadonlyMap<string, TransferNode>) {}
+
+  push(packet: Packet): void {
+    if (isZero(packet.load)) return;
+    const to = packet.to;
+    const node = to.kind === "node" ? this.nodes.get(to.id) : undefined;
+    const entry = { packet, arrival: this.arrival++, elevation: node?.topZ ?? -Infinity };
+    if (to.kind === "node" && !node) {
+      const held = this.waiting.get(to.id);
+      if (held) { held.entries.push(entry); return; }
+      this.waiting.set(to.id, { entries: [], next: 0 });
+    }
+    this.insert(entry);
+  }
+
+  private first(a: PendingLoad, b: PendingLoad): boolean {
+    return a.elevation > b.elevation || (a.elevation === b.elevation && a.arrival < b.arrival);
+  }
+
+  private insert(item: PendingLoad): void {
+    let i = this.heap.length;
+    while (i > 0) {
+      const parent = (i - 1) >>> 1;
+      const above = this.heap[parent];
+      if (!above || !this.first(item, above)) break;
+      this.heap[i] = above;
+      i = parent;
+    }
+    this.heap[i] = item;
+  }
+
+  take(): Packet | undefined {
+    const top = this.heap[0];
+    const last = this.heap.pop();
+    if (!top || !last) return undefined;
+    if (this.heap.length) {
+      let i = 0;
+      while (2 * i + 1 < this.heap.length) {
+        let child = 2 * i + 1;
+        let next = this.heap[child];
+        if (!next) break;
+        const right = this.heap[child + 1];
+        if (right && this.first(right, next)) {
+          child++;
+          next = right;
+        }
+        if (!this.first(next, last)) break;
+        this.heap[i] = next;
+        i = child;
+      }
+      this.heap[i] = last;
+    }
+    return top.packet;
+  }
+
+  landed(to: Target): void {
+    if (to.kind !== "node") return;
+    const held = this.waiting.get(to.id);
+    if (!held) return;
+    const node = this.nodes.get(to.id);
+    if (!node) {
+      // A cycle cutoff or an unresolved landing may leave the wall
+      // unknown. The next arrival can still be the one that resolves it.
+      const next = held.entries[held.next++];
+      if (next) { this.insert(next); return; }
+    } else {
+      for (let i = held.next; i < held.entries.length; i++) {
+        const item = held.entries[i];
+        if (item) this.insert({ ...item, elevation: node.topZ });
+      }
+    }
+    this.waiting.delete(to.id);
+  }
+}
+
 /** More hops than this is a loop in the supports (A on B on A). */
 const MAX_HOPS = 64;
 /** A post this close to a member's bearing stands on the support, not on the member's span. */
@@ -393,7 +482,9 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   const betweenR = new Map<string, CaseForces[]>();
   /** What each support of a cantilevered member is lifted by: only the loads whose share there is up, so live load is on the overhang and not behind it. */
   const liftR = new Map<string, CaseForces[]>();
-  const packIn = new Map<string, { wallId: string; pack: WallPack; load: CaseForces; from: Set<string>; offset: number; width: number | null }>();
+  type PackLoad = { pack: WallPack; load: CaseForces; from: Set<string>; offset: number; width: number | null };
+  const packsByWall = new Map<string, Map<string, PackLoad>>();
+  const addedLabels = new Map<string, string>();
   const wallIn = new Map<string, PointLoadIn[]>();
   const wallReceived = new Map<string, CaseForces>();
   const wallLeaving = new Map<string, WallLeaving[]>();
@@ -407,7 +498,7 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   const proposals = new Map<string, { -readonly [K in keyof TransferProposal]: TransferProposal[K] }>();
   let applied: CaseForces = NO_FORCE;
 
-  const labelOf = (id: string) => byId.get(id)?.label ?? graph.added?.find((a) => a.id === id)?.label ?? graph.foundations.get(id) ?? graph.handoffs.get(id) ?? id;
+  const labelOf = (id: string) => byId.get(id)?.label ?? addedLabels.get(id) ?? graph.foundations.get(id) ?? graph.handoffs.get(id) ?? id;
   const where = (p: Vec2) => `(${fmt.length(p.x)}, ${fmt.length(p.y)})`;
   const find = (key: string, f: TransferFinding) => { if (!findings.has(key)) findings.set(key, f); };
   const propose = (key: string, p: TransferProposal) => {
@@ -423,10 +514,11 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
   };
 
   // Highest first, so most nodes have all their loads when they are read (fewer, larger packets); the answer is the same either way.
-  const queue: Packet[] = [];
-  const push = (p: Packet) => { if (!isZero(p.load)) queue.push(p); };
+  const queue = new LoadQueue(byId);
+  const push = (p: Packet) => queue.push(p);
 
   for (const a of graph.added ?? []) {
+    if (!addedLabels.has(a.id)) addedLabels.set(a.id, a.label);
     applied = addForces(applied, a.load);
     push({ to: a.target, from: a.id, at: a.at, z: a.z, load: a.load, via: "bearing", concentrated: a.concentrated, hops: 1, through: [] });
   }
@@ -490,23 +582,12 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
     });
   }
 
-  const order = (p: Packet) => {
-    if (p.to.kind !== "node") return -Infinity;
-    const n = byId.get(p.to.id);
-    return n ? n.topZ : -Infinity;
-  };
-
-  while (queue.length > 0) {
-    // The packet bound for the highest node next.
-    let best = 0;
-    for (let i = 1; i < queue.length; i++) if (order(queue[i] as Packet) > order(queue[best] as Packet)) best = i;
-    const p = queue.splice(best, 1)[0] as Packet;
+  for (let p = queue.take(); p; p = queue.take()) {
     if (p.hops > MAX_HOPS) {
       find(`cycle:${p.from}`, { code: "transfer-cycle", severity: "error", ids: [p.from], at: p.at, z: p.z, message: `The supports loop (${labelOf(p.from)} is carried, through others, by itself): its load reaches no foundation. Check what each member bears on.` });
       land({ ...p, to: { kind: "missing", why: "the supports loop" } });
-      continue;
-    }
-    land(p);
+    } else land(p);
+    queue.landed(p.to);
   }
 
   function land(p: Packet) {
@@ -600,15 +681,26 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
     const fromNode = byId.get(p.from);
     const opening = n.openings.find((o) => station > o.u0 + 1e-6 && station < o.u1 - 1e-6);
     // A stud pack under it: within the pack's width, or close enough that the pack was meant for it.
-    const near = p.concentrated && !opening ? (n.packs ?? []).map((k) => ({ k, off: Math.abs(station - (k.u0 + k.u1) / 2) })).filter((x) => x.off <= (x.k.u1 - x.k.u0) / 2 + PACK_REACH_MM).sort((x, y) => x.off - y.off)[0] : undefined;
+    let near: { k: WallPack; off: number } | undefined;
+    if (p.concentrated && !opening) {
+      for (const k of n.packs ?? []) {
+        const off = Math.abs(station - (k.u0 + k.u1) / 2);
+        if (off <= (k.u1 - k.u0) / 2 + PACK_REACH_MM && (!near || off < near.off)) near = { k, off };
+      }
+    }
     if (near) {
       const key = `${n.id}/${near.k.id}`;
-      const had = packIn.get(key) ?? { wallId: n.id, pack: near.k, load: NO_FORCE, from: new Set<string>(), offset: 0, width: null };
+      let packIn = packsByWall.get(n.id);
+      if (!packIn) {
+        packIn = new Map<string, PackLoad>();
+        packsByWall.set(n.id, packIn);
+      }
+      const had = packIn.get(near.k.id) ?? { pack: near.k, load: NO_FORCE, from: new Set<string>(), offset: 0, width: null };
       had.load = addForces(had.load, p.load);
       had.from.add(p.from);
       had.offset = Math.max(had.offset, near.off);
       if (fromNode?.kind === "span" && fromNode.widthMm) had.width = Math.min(had.width ?? Infinity, fromNode.widthMm);
-      packIn.set(key, had);
+      packIn.set(near.k.id, had);
       const half = (near.k.u1 - near.k.u0) / 2;
       if (near.off > half + 1e-6) find(`offpack:${key}:${p.from}`, { code: "off-pack", severity: "error", ids: [n.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} lands ${fmt.length(near.off - half)} beyond the edge of stud pack ${near.k.label} in wall ${n.label}: move the pack to ${fmt.length(station)} from the wall's start.` });
       else if (near.off > half / 3) find(`offpack:${key}:${p.from}`, { code: "off-pack", severity: "warning", ids: [n.id, p.from], at: p.at, z: p.z, message: `${labelOf(p.from)} lands ${fmt.length(near.off)} off the centre of stud pack ${near.k.label} in wall ${n.label}: its plies don't share the load evenly. Centre the pack at ${fmt.length(station)} from the wall's start.` });
@@ -709,7 +801,7 @@ export function solveTransfer(graph: TransferGraph, fmt: TransferFormat): Transf
       }
     } else if (n.kind === "wall") {
       const hs = [...(headers.get(n.id) ?? new Map<string, { label: string; spanMm: number; loads: PointLoadIn[]; r0: CaseForces; r1: CaseForces }>())].map(([openingId, h]): HeaderResult => ({ openingId, label: h.label, spanMm: h.spanMm, pointLoads: h.loads, reactions: [h.r0, h.r1] }));
-      walls.push({ id: n.id, label: n.label, received: wallReceived.get(n.id) ?? NO_FORCE, packs: [...packIn.values()].filter((x) => x.wallId === n.id).map((x) => ({ wallId: n.id, packId: x.pack.id, label: x.pack.label, load: x.load, from: [...x.from].sort(), offsetMm: x.offset, bearingWidthMm: x.width })), leaving: wallLeaving.get(n.id) ?? [], pointLoads: wallIn.get(n.id) ?? [], headers: hs });
+      walls.push({ id: n.id, label: n.label, received: wallReceived.get(n.id) ?? NO_FORCE, packs: [...packsByWall.get(n.id)?.values() ?? []].map((x) => ({ wallId: n.id, packId: x.pack.id, label: x.pack.label, load: x.load, from: [...x.from].sort(), offsetMm: x.offset, bearingWidthMm: x.width })), leaving: wallLeaving.get(n.id) ?? [], pointLoads: wallIn.get(n.id) ?? [], headers: hs });
     } else if (n.kind === "post") {
       posts.push({ id: n.id, label: n.label, load: postLoad.get(n.id) ?? NO_FORCE, from: [] });
     }

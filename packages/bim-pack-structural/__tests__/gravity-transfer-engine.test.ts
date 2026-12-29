@@ -29,6 +29,25 @@ const graph = (nodes: TransferNode[], below: BelowResolver, foundations = ["F1",
 const onlyTo = (id: string): BelowResolver => () => [{ target: foundation(id), share: 1, via: "bearing" }];
 
 describe("gravity transfer engine, worked by hand", () => {
+  it("promotes waiting packets when a wall is discovered, preserving FIFO at equal height", () => {
+    const added = [node("WA"), foundation("F2"), node("WA")].map((target, i) =>
+      ({ id: String(i), label: String(i), at: pt(2, 0), z: 3000, target, load: D(10), concentrated: true }));
+    const r = solveTransfer({ ...graph([], onlyTo("F1")), added, wall: (id) => wall(id, [0, 0], [10, 0]) }, fmt);
+    expect(r.edges.slice(0, 3).map((e) => e.from)).toEqual(["0", "2", "1"]);
+    expect(lb(r.equilibrium.atFoundations.dead)).toBeCloseTo(30, 6);
+  });
+
+  it("reads receiver heights linearly and keeps arrival order across a large tie", () => {
+    let reads = 0;
+    const receiver = { ...post("P", [0, 0]), get topZ() { reads++; return 3000; } };
+    const added = Array.from({ length: 1000 }, (_, i) =>
+      ({ id: String(i), label: String(i), at: pt(0, 0), z: 3000, target: node("P"), load: D(1), concentrated: true }));
+    const r = solveTransfer({ ...graph([receiver], onlyTo("F1")), added }, fmt);
+    expect(reads).toBeLessThan(4 * added.length);
+    expect(r.edges.filter((e) => e.to === "P").map((e) => e.from)).toEqual(added.map((a) => a.id));
+    expect(lb(r.equilibrium.atFoundations.dead)).toBeCloseTo(1000, 6);
+  });
+
   it("a 12 ft joist at 16 in. under 10 psf dead and 40 psf live puts half its load on each wall", () => {
     // Tributary 16/12 ft wide x 12 ft = 16 ft²: 160 lb dead, 640 lb live. Uniform, so 80 lb and 320 lb at each end.
     const j = span("J1", [0, 0], [0, 12], [node("WA"), node("WB")], DL(160, 640));

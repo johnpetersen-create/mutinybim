@@ -1906,7 +1906,7 @@ export class ModelSession {
         return current() ? bytes : null
       },
     }
-    void kernel.loadMeshFiles(model, store).then(
+    void kernel.loadMeshFiles(model, store, kernel.meshFileBodies, { wanted: current }).then(
       ({ loaded, missing: all }) => {
         if (!current()) return
         const missing = all.filter((m) => asking.has(m.digest))

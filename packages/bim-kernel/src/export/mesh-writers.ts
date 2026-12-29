@@ -43,24 +43,52 @@ function formatFloat(n: number, decimals = 6): string {
   return s.includes(".") ? s.replace(/\.?0+$/, "") || "0" : s;
 }
 
+const shortIndices = (count: number) => count <= 65534;
+
+function writePrimitiveBytes(out: DataView, offset: number, node: ExportMeshNode, group: ExportMaterialGroup): void {
+  const { vertexStart, vertexCount: vCount, indexStart, indexCount: iCount } = group;
+  const { positions, normals, indices } = node;
+  const normalOffset = offset + vCount * 12;
+  const indexOffset = normalOffset + vCount * 12;
+  for (let i = 0; i < vCount; i++) {
+    const j = (vertexStart + i) * 3;
+    out.setFloat32(offset + i * 12, (positions[j] ?? 0) * MM_TO_M, true);
+    out.setFloat32(offset + i * 12 + 4, (positions[j + 2] ?? 0) * MM_TO_M, true);
+    out.setFloat32(offset + i * 12 + 8, -(positions[j + 1] ?? 0) * MM_TO_M, true);
+    const nx = normals[j] ?? 0, ny = normals[j + 2] ?? 1, nz = -(normals[j + 1] ?? 0);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    out.setFloat32(normalOffset + i * 12, nx / len, true);
+    out.setFloat32(normalOffset + i * 12 + 4, ny / len, true);
+    out.setFloat32(normalOffset + i * 12 + 8, nz / len, true);
+  }
+  const useUint16 = shortIndices(vCount);
+  // An index the group counts but the node doesn't have stays 0, as the buffer starts.
+  if (useUint16) {
+    for (let i = 0; i < iCount; i++) {
+      const index = indices[indexStart + i];
+      if (index !== undefined) out.setUint16(indexOffset + i * 2, index - vertexStart, true);
+    }
+  } else {
+    for (let i = 0; i < iCount; i++) {
+      const index = indices[indexStart + i];
+      if (index !== undefined) out.setUint32(indexOffset + i * 4, index - vertexStart, true);
+    }
+  }
+}
+
 /**
  * Serialize an `ExportMeshScene` to a glTF 2.0 Binary (`.glb`) buffer.
  * Coordinates transform from kernel millimetres (Z-up) to glTF metres (Y-up):
  * `(x, y, z)_mm -> (x * 0.001, z * 0.001, -y * 0.001)_m` (proper right-handed rotation, det = +1).
  */
 export function writeGlb(scene: ExportMeshScene): Uint8Array {
-  const binParts: Uint8Array[] = [];
+  // Bounds determine the JSON size. Plan aligned spans first, then write
+  // straight into the final BIN chunk without a second copy of the geometry.
+  const parts: { node: ExportMeshNode; group: ExportMaterialGroup; offset: number }[] = [];
   let binOffset = 0;
-
-  const appendBin = (bytes: Uint8Array): { byteOffset: number; byteLength: number } => {
+  const reserve = (byteLength: number) => {
     const byteOffset = binOffset;
-    const byteLength = bytes.byteLength;
-    binParts.push(bytes);
-    const padded = pad4(byteLength);
-    if (padded > byteLength) {
-      binParts.push(new Uint8Array(padded - byteLength));
-    }
-    binOffset += padded;
+    binOffset += pad4(byteLength);
     return { byteOffset, byteLength };
   };
 
@@ -102,13 +130,11 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
   // Rebase each material's vertices locally. Sharing the whole node's
   // position accessor would duplicate vertices in readers that flatten primitives.
   const primitive = (node: ExportMeshNode, group: ExportMaterialGroup): GltfMesh["primitives"][number] => {
-    const { vertexStart, vertexCount: vCount, indexStart, indexCount: iCount } = group;
+    const { vertexStart, vertexCount: vCount, indexCount: iCount } = group;
+    parts.push({ node, group, offset: binOffset });
     const positions = node.positions.subarray(vertexStart * 3);
-    const normals = node.normals.subarray(vertexStart * 3);
 
     // 1. Positions in metres, Y-up
-    const posBuf = new ArrayBuffer(vCount * 3 * 4);
-    const posView = new DataView(posBuf);
     let minX = Infinity;
     let minY = Infinity;
     let minZ = Infinity;
@@ -123,9 +149,6 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
       const gx = kx * MM_TO_M;
       const gy = kz * MM_TO_M;
       const gz = -ky * MM_TO_M;
-      posView.setFloat32(i * 12, gx, true);
-      posView.setFloat32(i * 12 + 4, gy, true);
-      posView.setFloat32(i * 12 + 8, gz, true);
       if (gx < minX) minX = gx;
       if (gy < minY) minY = gy;
       if (gz < minZ) minZ = gz;
@@ -133,7 +156,7 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
       if (gy > maxY) maxY = gy;
       if (gz > maxZ) maxZ = gz;
     }
-    const posSpan = appendBin(new Uint8Array(posBuf));
+    const posSpan = reserve(vCount * 12);
     const posBvIdx = bufferViews.length;
     bufferViews.push({ buffer: 0, byteOffset: posSpan.byteOffset, byteLength: posSpan.byteLength, target: 34962 });
     const posAccIdx = accessors.length;
@@ -147,21 +170,7 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     });
 
     // 2. Normals in Y-up
-    const nrmBuf = new ArrayBuffer(vCount * 3 * 4);
-    const nrmView = new DataView(nrmBuf);
-    for (let i = 0; i < vCount; i++) {
-      const knx = normals[i * 3] ?? 0;
-      const kny = normals[i * 3 + 1] ?? 0;
-      const knz = normals[i * 3 + 2] ?? 1;
-      const gnx = knx;
-      const gny = knz;
-      const gnz = -kny;
-      const len = Math.hypot(gnx, gny, gnz) || 1;
-      nrmView.setFloat32(i * 12, gnx / len, true);
-      nrmView.setFloat32(i * 12 + 4, gny / len, true);
-      nrmView.setFloat32(i * 12 + 8, gnz / len, true);
-    }
-    const nrmSpan = appendBin(new Uint8Array(nrmBuf));
+    const nrmSpan = reserve(vCount * 12);
     const nrmBvIdx = bufferViews.length;
     bufferViews.push({ buffer: 0, byteOffset: nrmSpan.byteOffset, byteLength: nrmSpan.byteLength, target: 34962 });
     const nrmAccIdx = accessors.length;
@@ -173,23 +182,8 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     });
 
     // 3. Indices (UNSIGNED_SHORT when <= 65534 vertices, else UNSIGNED_INT)
-    const useUint16 = vCount <= 65534;
-    const idxBuf = new ArrayBuffer(iCount * (useUint16 ? 2 : 4));
-    const idxView = new DataView(idxBuf);
-    // An index the group counts but the node doesn't have stays 0, as the buffer starts.
-    const { indices } = node;
-    if (useUint16) {
-      for (let i = 0; i < iCount; i++) {
-        const index = indices[indexStart + i];
-        if (index !== undefined) idxView.setUint16(i * 2, index - vertexStart, true);
-      }
-    } else {
-      for (let i = 0; i < iCount; i++) {
-        const index = indices[indexStart + i];
-        if (index !== undefined) idxView.setUint32(i * 4, index - vertexStart, true);
-      }
-    }
-    const idxSpan = appendBin(new Uint8Array(idxBuf));
+    const useUint16 = shortIndices(vCount);
+    const idxSpan = reserve(iCount * (useUint16 ? 2 : 4));
     const idxBvIdx = bufferViews.length;
     bufferViews.push({ buffer: 0, byteOffset: idxSpan.byteOffset, byteLength: idxSpan.byteLength, target: 34963 });
     const idxAccIdx = accessors.length;
@@ -288,11 +282,7 @@ export function writeGlb(scene: ExportMeshScene): Uint8Array {
     const binChunkStart = 20 + jsonPaddedLen;
     header.setUint32(binChunkStart, binOffset, true);
     header.setUint32(binChunkStart + 4, CHUNK_BIN, true);
-    let cursor = binChunkStart + 8;
-    for (const part of binParts) {
-      out.set(part, cursor);
-      cursor += part.byteLength;
-    }
+    for (const { node, group, offset } of parts) writePrimitiveBytes(header, binChunkStart + 8 + offset, node, group);
   }
 
   return out;
