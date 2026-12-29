@@ -958,6 +958,7 @@ parts.setPlanSymbol :: setPlanSymbol(ctx: ScriptContext, partTypeRef: string, pr
 parts.setWarrantyStart :: setWarrantyStart(ctx: ScriptContext, partRef: string, date: string | null): { readonly partId: string }
 parts.skinFiles :: skinFiles(ctx: ScriptContext): readonly SkinFileRead[]
 parts.skinRing :: skinRing(outline: readonly (readonly [Length, Length])[], place: { at: readonly [Length, Length, Length]; facing?: readonly [x: number, y: number, z: number]; toward?: readonly [x: number, y: number, z: number]; follow?: string | Record<string, number | readonly number[]>; sharp?: boolean }): PartSkinRing
+parts.solids :: solids(ctx: ScriptContext, partId: string): PartSolidsRead
 parts.starterTypes :: starterTypes(ctx: ScriptContext, words?: string): readonly StarterType[]
 parts.systemKinds :: systemKinds(domain?: string): readonly RegisteredSystemKind[]
 parts.typeChangeImpact :: typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact

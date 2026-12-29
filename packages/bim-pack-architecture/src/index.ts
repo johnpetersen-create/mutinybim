@@ -104,6 +104,7 @@ export { ARCHITECTURE_STARTER_TYPES } from "./starter-types";
 export { ARCHITECTURE_MATERIALS } from "./materials";
 export { ARCHITECTURE_LAYER_SETS } from "./layer-sets";
 export { AVATAR_PART_TYPE_ID, AVATAR_PART_TYPE_ROWS } from "./avatars";
+export { OPEN_SHELF_CABINET_PART_TYPE_ROW, OPEN_SHELF_CABINET_TYPE_ID } from "./open-shelf-cabinet";
 export { playBack, type RecordedOutline, type RecordedPart, type RecordedSolid } from "./recorded-part";
 export { acousticPanel, TREATMENT_GROUP, treatmentTakeoff, type AcousticPanelSpec, type AcousticReport } from "./acoustic-treatment";
 export { TREATMENT_SCHEDULE } from "./schedules";

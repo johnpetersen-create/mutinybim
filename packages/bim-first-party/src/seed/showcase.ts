@@ -497,6 +497,7 @@ import { FOUNDATION_TYPES_GROUP, F5_REINFORCEMENT, showcaseFoundationTypeDefinit
 import { STEM_WALLS_GROUP, showcaseStemWalls } from "./showcase-stem-walls";
 import { showcaseGridHeads } from "./showcase-grid-heads";
 import { showcaseFurniturePlans } from "./showcase-furniture-plans";
+import { showcaseOpenShelfCabinetParts, showcaseOpenShelfCabinetSheet } from "./showcase-open-shelf-cabinet";
 import { showcaseWallFinishNote, showcaseWallFinishViews } from "./showcase-room-wall-finishes";
 import { showcaseCaseworkNote, showcaseCaseworkRun } from "./showcase-casework-runs";
 import { showcasePlanSymbolSlab, showcasePlanSymbols } from "./showcase-plan-symbols";
@@ -9816,6 +9817,9 @@ function buildShowcase(modelId: string): ModelState {
   const joinedWallCopy = showcaseJoinedWallCopy(m);
   m = runCmds(m, joinedWallCopy.commands);
   m = runCmds(m, showcaseJoinedWallCopySheet(m, joinedWallCopy.plan));
+  // A-1172 (#2823): editable two-bay open-shelf cabinet (CAB-1 resized 1200 -> 1500 mm, CAB-2 rotated control) with geometry-backed panel receipt.
+  m = runCmds(m, showcaseOpenShelfCabinetParts());
+  m = runCmds(m, showcaseOpenShelfCabinetSheet());
   // M-210: condensate drains routed square to fan coil units turned 6° and 0.41° off the model's axes (parts.connectorAt).
   m = runCmds(m, showcaseConnectorFrameUnits());
   m = runCmds(m, showcaseConnectorFrameRuns(m));

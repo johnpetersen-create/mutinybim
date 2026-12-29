@@ -297,7 +297,7 @@ function PartInspectorFields(props: PartInspectorProps) {
     }
     const offType = !p.def && p.source !== 'pack'
     const why = p.locked ?? (offType ? (props.onCommand ? 'Added to this part’s type when you save a value.' : NOT_ON_TYPE) : undefined)
-    return <ParameterInput key={p.name} p={p} id={`bm-part-${p.name}`} text={texts[p.name] ?? ''} onText={(t) => setTexts({ ...texts, [p.name]: t })} disabled={!canEdit || p.locked !== undefined || (offType && !props.onCommand)} {...(why ? { why } : {})} />
+    return <ParameterInput key={p.name} p={p} id={`bm-part-param-${p.name}`} text={texts[p.name] ?? ''} onText={(t) => setTexts({ ...texts, [p.name]: t })} disabled={!canEdit || p.locked !== undefined || (offType && !props.onCommand)} {...(why ? { why } : {})} />
   }
 
   const statusText = status === 'not_saved' ? 'Not saved yet: press Save changes.' : status === 'saving' ? 'Saving…' : (saveMessage ?? 'Saved')

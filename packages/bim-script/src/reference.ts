@@ -6676,6 +6676,12 @@ export type ConnectorDispositionStatus = "open_as_designed" | "capped" | "future
 export interface ConnectorDisposition { readonly status: ConnectorDispositionStatus; readonly reason?: string }
 /** A placed part's placement (parts.placement): insertion point, base height above its level, rotation. */
 export interface PartPlacementRead { readonly id: string; readonly typeId: string; readonly mark: string; readonly levelId: string; readonly levelElevation: Measure; readonly x: Measure; readonly y: Measure; readonly base: Measure; readonly baseElevation: Measure; readonly rotationDeg: number }
+/** One resolved solid feature of a placed part in its local frame (parts.solids). */
+export interface PartSolidRead { readonly id: string; readonly name: string; readonly material?: string; readonly assessed: boolean; readonly reason?: string; readonly length?: Measure; readonly width?: Measure; readonly thickness?: Measure; readonly size?: { readonly x: Measure; readonly y: Measure; readonly z: Measure }; readonly center?: { readonly x: Measure; readonly y: Measure; readonly z: Measure }; readonly faceAreaM2?: number; readonly volumeM3?: number }
+export interface PartSolidOverlapRead { readonly a: string; readonly b: string; readonly overlap: { readonly x: Measure; readonly y: Measure; readonly z: Measure } }
+export interface PartSolidThicknessTotalRead { readonly thickness: Measure; readonly count: number; readonly areaM2: number; readonly volumeM3: number }
+/** Geometry-backed solid breakdown of a placed part in its local frame (parts.solids), invariant under world rotation. */
+export interface PartSolidsRead { readonly partId: string; readonly typeId: string; readonly mark: string; readonly rotationDeg: number; readonly solids: readonly PartSolidRead[]; readonly unassessed: readonly PartSolidRead[]; readonly overlaps: readonly PartSolidOverlapRead[]; readonly byThickness: readonly PartSolidThicknessTotalRead[]; readonly envelope: { readonly x: Measure; readonly y: Measure; readonly z: Measure } | null }
 /** parts.hosting reads the type as drawn. An unfamiliar value stays in saved while mode falls back to the library, category or null. */
 export interface PartHostingRead { readonly mode: ${PART_HOSTING_MODES.map((mode) => JSON.stringify(mode)).join(" | ")} | null; readonly from: "type" | "library" | "category" | null; readonly saved: string | null }
 /** One connector of a placed part in model terms (parts.connectorAt): z is above the part's level, elevation above project zero. */

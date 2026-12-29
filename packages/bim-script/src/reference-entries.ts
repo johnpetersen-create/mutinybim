@@ -5998,6 +5998,14 @@ export default defineScript({
     topics: ["part placement", "base height", "offset above level", "height above level", "part elevation", "part position", "part rotation", "rotationDeg", "offsetMm", "where is the part"],
   },
   {
+    name: "parts.solids",
+    summary: "Derives exact local-frame dimensions (`length`, `width`, `thickness`, `size`, `center`, `faceAreaM2`, `volumeM3`), pairwise interior `overlaps`, and thickness-grouped area totals (`byThickness`) directly from a placed part's resolved rectangular join solids (never copied stored parameters or conservative bounds). Any cut, curved, holed or non-rectangular solid stays in `unassessed` with its reason. Stays invariant under world-space rotation (example `open-shelf-cabinet`).",
+    signature: "solids(ctx: ScriptContext, partId: string): PartSolidsRead",
+    example: kitExampleSource("open-shelf-cabinet"),
+    topics: ["part solids", "panel list", "cut list", "board dimensions", "resolved solids", "cabinet panels", "panel receipt", "stock area", "open-shelf cabinet", "joinery", "local dimensions", "solid overlaps"],
+    searchPhrases: ["panel list for a cabinet", "resolved solid dimensions of a part", "geometry-backed panel receipt", "board cut list from part", "open-shelf cabinet"],
+  },
+  {
     name: "parts.hosting",
     summary: "Reads what a part type in the model mounts on as drawn. `mode` is `free`, `wall_face`, `ceiling`, `floor`, `suspended` (hung on rods or cables, such as a pendant), `ceiling_space` (above the ceiling, such as a VAV box or an inline fan) or null. `from` tells you which source supplied it. A known saved mode (`type`) wins, followed by the current `library` value for a saved built-in of the same category. The library can say so without its type saving it: a VAV box reads `ceiling_space` with `saved` null. A custom type under a built-in id skips that lookup. The `category` default for an air terminal is ceiling unless its only connector faces sideways. The no-host check also accounts for how each instance is mounted, so turning a terminal on its side can change the result. If no source applies, `mode` and `from` are null. `saved` keeps the original value or null if blank. An unfamiliar value stays in `saved` and allows the library or category fallback. The type must already be in the model. To set a mode on your own type, pass `hosting` to `parts.part`. `suspended` and `ceiling_space` are refused while the model is open on an older server that can't store them.",
     signature: "hosting(ctx: ScriptContext, typeId: string): PartHostingRead",
