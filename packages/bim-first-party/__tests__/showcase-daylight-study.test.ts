@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateDaylightStudy } from "@permitzip/bim-pack-electrical";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { DAYLIGHT_STUDY_SHOWCASE_PLAN, DAYLIGHT_STUDY_SHOWCASE_SHEET, DAYLIGHT_STUDY_SHOWCASE_VIEW } from "../src/seed/showcase-daylight-study";
@@ -31,7 +31,7 @@ describe("A-1125 daylight study", () => {
     const placed = Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === DAYLIGHT_STUDY_SHOWCASE_SHEET).map((e) => Reflect.get(e, "viewId"));
     expect(placed.sort()).toEqual([DAYLIGHT_STUDY_SHOWCASE_PLAN, DAYLIGHT_STUDY_SHOWCASE_VIEW].sort());
     const svg = print(model);
-    for (const words of ["MEAN DF", "not checked: no glazing", "A study, not a certification", "building.daylight"]) expect(svg).toContain(words);
+    for (const words of ["MEAN DF", "not checked: no glazing", "A study, not a certification", "building.daylight"]) expect(svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain(drawingCaps(words));
   });
 
   it("prints one row per Level 1 room the study reads, the rows the script gets", () => {

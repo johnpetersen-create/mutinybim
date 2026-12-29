@@ -54,7 +54,7 @@ import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { figureFrame, figurePrimitives, type SheetImage } from "../annotation/figures";
 import { layoutMarkupLabels, markupBounds, markupTouchesPolygon, markupToPrimitives, type MarkupLabel } from "../annotation/markups";
 import { DOCUMENT_ZONE, GLOBAL_LEVEL, partitionOf } from "../partition";
-import { withDrawingCapitals } from "../annotation/drawing-caps";
+import { drawingCaps, withDrawingCapitals } from "../annotation/drawing-caps";
 import { organizationOf, displayContextOf, resolveTextStyle, type DisplayResolver } from "../organization/model";
 import type { PhaseStanding } from "../organization/standing";
 import { clipSegment } from "../reference";
@@ -1039,7 +1039,7 @@ function seedPartLabelObstacles(
       if (!shownAs(el).visible || el.outline.length < 3) continue;
       const rs = resolveTextStyle(model, "space_label");
       const raw = `${el.name} ${el.number}`;
-      const label = rs ? (rs.uppercase ? raw.toUpperCase() : raw) : `${el.name.toUpperCase()} ${el.number}`;
+      const label = rs ? (rs.uppercase ? drawingCaps(raw) : raw) : `${drawingCaps(el.name)} ${el.number}`;
       const sizeMm = rs?.textSizeMm ?? 2.5;
       const halfW = (label.length * sizeMm * 0.34 + 1.0) * frame.scale;
       const halfH = (sizeMm * 0.72 + 0.8) * frame.scale;
@@ -2266,7 +2266,7 @@ function ceilingSlopeMark(c: Ceiling, frame: ViewFrame, units: UnitSystem): { re
   const from = sub(centre, scale(dir, SLOPE_ARROW_MM / 2));
   const to = add(centre, scale(dir, SLOPE_ARROW_MM / 2));
   const back = sub(to, scale(dir, 1.5));
-  const rise = `${slope.pitch > 0 ? "UP" : "DOWN"} ${pitchText(Math.abs(slope.pitch), units).toUpperCase()}`;
+  const rise = `${slope.pitch > 0 ? "UP" : "DOWN"} ${drawingCaps(pitchText(Math.abs(slope.pitch), units))}`;
   const riseAt = { x: at.x, y: at.y + 2 * SLOPE_ARROW_GAP_MM + 2 * half + SLOPE_TEXT_MM };
   const halfW = Math.max((Math.abs(dir.x) * SLOPE_ARROW_MM) / 2 + 1, paperTextWidth(rise, SLOPE_TEXT_MM) / 2 + 0.5);
   return {
@@ -2647,7 +2647,7 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
       }
       const size = resolveTextStyle(model, "space_label")?.textSizeMm ?? 2.5;
       for (const el of rooms) {
-        const half = halfInModel(page, (paperTextWidth(el.name.toUpperCase(), size) / 2 + 0.5) * paperScale, (size + 1.2) * paperScale);
+        const half = halfInModel(page, (paperTextWidth(drawingCaps(el.name), size) / 2 + 0.5) * paperScale, (size + 1.2) * paperScale);
         const box = around(centroidOf(el.outline), half.x, half.y);
         if (boxesMeet(box, room) && shows(el)) boxes.push(box);
       }
@@ -2770,7 +2770,7 @@ export function spaceLabelLines(
 ): ReadonlyArray<{ readonly text: string; readonly at: Vec2; readonly sizeMm: number }> {
   const rs = resolveTextStyle(model, "space_label");
   const sz = rs?.textSizeMm ?? 2.5;
-  const fmt = (s: string) => (rs ? (rs.uppercase ? s.toUpperCase() : s) : s.toUpperCase());
+  const fmt = (s: string) => (rs ? (rs.uppercase ? drawingCaps(s) : s) : drawingCaps(s));
   const lines = [space.name.trim(), space.number.trim()].filter((x) => x !== "").map(fmt);
   const stepWorld = (sz + 1.2) * scale;
   const page = pageAxes(turnDeg);
@@ -3667,7 +3667,7 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
     heads.push({ kind: "fill", points: quad(Math.PI, (3 * Math.PI) / 2), grey: 0 });
     heads.push({ kind: "line", a: { x: c.x - r * 1.35, y: c.y }, b: { x: c.x + r * 1.35, y: c.y }, pen: "thin" });
     heads.push({ kind: "line", a: { x: c.x, y: c.y - r * 1.35 }, b: { x: c.x, y: c.y + r * 1.35 }, pen: "thin" });
-    const nameStr = l.name.toUpperCase();
+    const nameStr = drawingCaps(l.name);
     const elevStr = `EL. ${elevationText(l.elevationMm, units)}`;
     // Crisp white-masked callout sitting cleanly beside the right datum target
     const tx = c.x + r + 1.8;
@@ -5890,7 +5890,7 @@ function drawRevisionTable(prims: Primitive[], revisions: readonly SheetRevision
     prims.push({ kind: "text", at: { x: x + noW + dateW + 1.5, y: base }, text: desc.length > room ? `${desc.slice(0, Math.max(1, room - 1))}…` : desc, size: 1.8, anchor: "start", bold });
   };
   cells(header, "NO.", "DATE", "DESCRIPTION", true);
-  rows.forEach((r, i) => cells(header + REVISION_ROW_MM * (i + 1), r.number, r.date, r.description.toUpperCase(), false));
+  rows.forEach((r, i) => cells(header + REVISION_ROW_MM * (i + 1), r.number, r.date, drawingCaps(r.description), false));
   prims.push({ kind: "line", a: { x: x + noW, y: header }, b: { x: x + noW, y: bottomY }, pen: "thin" });
   prims.push({ kind: "line", a: { x: x + noW + dateW, y: header }, b: { x: x + noW + dateW, y: bottomY }, pen: "thin" });
   prims.push({ kind: "line", a: { x, y: bottomY }, b: { x: x + w, y: bottomY }, pen: "medium" });
@@ -5903,7 +5903,7 @@ const FIXED_FIELDS: ReadonlySet<string> = new Set(["firm_name", "project_name", 
 /** What a sheet's title block prints in its fixed slots: the sheet's own fields, else the project's (blank when neither says). */
 export function titleBlockValues(sheet: Pick<Sheet, "props">, opts: Pick<SheetDrawOptions, "projectName" | "projectNumber" | "firmName">): { readonly firm: string; readonly project: string; readonly projectNumber: string } {
   const fields = sheet.props?.fields ?? {};
-  const own = (key: string, fallback: string | undefined) => (fields[key]?.trim() || fallback?.trim() || "").toUpperCase();
+  const own = (key: string, fallback: string | undefined) => drawingCaps(fields[key]?.trim() || fallback?.trim() || "");
   return { firm: own("firm_name", opts.firmName), project: own("project_name", opts.projectName), projectNumber: own("project_number", opts.projectNumber) };
 }
 
@@ -6318,7 +6318,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
     if (el.kind === "room") {
       const rs = resolveTextStyle(model, "space_label");
       const raw = `${el.name} ${el.number}`;
-      const text = rs ? (rs.uppercase ? raw.toUpperCase() : raw) : `${el.name.toUpperCase()} ${el.number}`;
+      const text = rs ? (rs.uppercase ? drawingCaps(raw) : raw) : `${drawingCaps(el.name)} ${el.number}`;
       pushHit(el.id, text, centroidOf(el.outline), rs?.textSizeMm ?? 2.5, "auto", false);
     } else if (el.kind === "ceiling" && ceilingView && el.outline.length >= 3) {
       const mid = centroidOf(el.outline);
@@ -6395,7 +6395,7 @@ function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: 
   if (printed.firm) centered("firm_name", printed.firm, top + 14, small ? 4.5 : 6);
   field(top + 32, "PROJECT", printed.project, 3, "project_name", 2);
   field(top + 47, "PROJECT NO.", printed.projectNumber, 2.8, "project_number");
-  field(top + 62, "SHEET TITLE", sheet.title.toUpperCase(), 2.8, "sheet_title", 2);
+  field(top + 62, "SHEET TITLE", drawingCaps(sheet.title), 2.8, "sheet_title", 2);
   const extra = Object.keys(fields).filter((k) => !FIXED_FIELDS.has(k));
   const keys = [...FIELD_ORDER.filter((k) => fields[k]), ...extra.filter((k) => !(FIELD_ORDER as readonly string[]).includes(k)).sort()];
   const revisionsTop = drawRevisionTable(prims, sheet.props?.revisions ?? [], x, w, bottom - 70, small);

@@ -96,7 +96,7 @@ describe("S-103 Level 2 piece-mark plan (#1238)", () => {
       if (sheet === sheetId) {
         for (const mark of ["T2-BW", "T2-BE", "B2-S1"]) expect(svg).toContain(`>${mark}</text>`);
       } else {
-        expect(svg.match(/>W8x10<\/text>/g)).toHaveLength(2);
+        expect(svg.match(/>W8X10<\/text>/g)).toHaveLength(2);
       }
       const affected = new Set(["sp-204", "bm-l2-bal-w", "bm-l2-bal-e", "bm-l2-s1", "slab-l2-terrace"]);
       expect(sheetProof(showcase, sheet, opts).findings.filter(f => f.ids.some(id => affected.has(id)))).toEqual([]);
@@ -119,6 +119,6 @@ describe("S-103 Level 2 piece-mark plan (#1238)", () => {
     const s103 = texts(sheetId);
     expect(s103).toEqual(expect.arrayContaining(["B2-A3", "LEVEL 2 FRAMING PIECE-MARK PLAN"]));
     expect(s103.some((t) => t.startsWith("W18x"))).toBe(false);
-    expect(texts("sheet-s102")).toContain("W18x35");
+    expect(texts("sheet-s102")).toContain("W18X35");
   });
 });

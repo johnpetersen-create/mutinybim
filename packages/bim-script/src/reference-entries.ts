@@ -4465,9 +4465,9 @@ export default defineScript({
   },
   {
     name: "documents.setPrintCapitals",
-    summary: "Chooses project-wide capital lettering for drawings in the editor, PDF, SVG and CAD. The default preserves existing lettering. Capitals retain symbols such as mA and kPa. The original text stays in the model. Check wrapping and fit before issue.",
+    summary: "Chooses project-wide capital lettering for drawings in the editor, PDF, SVG and CAD. Drawings print in capitals unless this is set to false. Units keep the case they were typed in (mA, kPa, mm, ft, in., cfm), and so do Greek letters. The original text stays in the model.",
     signature: "setPrintCapitals(ctx: ScriptContext, capitals: boolean): void",
-    example: layout(`    documents.setPrintCapitals(ctx, true);`, "{}"),
+    example: layout(`    documents.setPrintCapitals(ctx, false);`, "{}"),
     topics: ["capitals", "uppercase", "lettering", "print"],
   },
   {

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, designMetrics, elementsOfKind, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, designMetrics, elementsOfKind, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { DESIGN_METRICS_SHOWCASE_SHEET, DESIGN_METRICS_SHOWCASE_VIEW } from "../src/seed/showcase-design-metrics";
 
@@ -26,7 +26,7 @@ describe("G-012 design metrics", () => {
     const placed = Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === DESIGN_METRICS_SHOWCASE_SHEET).map((e) => Reflect.get(e, "viewId"));
     expect(placed).toEqual([DESIGN_METRICS_SHOWCASE_VIEW]);
     const svg = print(model);
-    expect(svg).toContain("Gross area");
+    expect(svg).toContain(drawingCaps("Gross area"));
     expect(svg).toContain("AREA (SF)");
     expect(svg).not.toMatch(/\$\d|USD/);
   });

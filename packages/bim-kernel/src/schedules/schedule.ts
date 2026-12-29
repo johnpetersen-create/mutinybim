@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { phaseMembership, type SchedulePhase } from "./phase";
 import { emForCapHeight, textWidth } from "../annotation/text-layout";
 import { elementsOfKind, recordsOfKinds } from "../store";
@@ -184,7 +185,7 @@ export function scheduleFields(model: Pick<ModelState, "elements">, category: Sc
     if (el.definition.category !== category) continue;
     if (el.definition.connectors?.some((c) => c.domain === "electrical")) powered = true;
     for (const p of [...el.definition.typeParams, ...el.definition.instanceParams]) {
-      if (!out.has(p.name)) out.set(p.name, (p.label || p.name).toUpperCase());
+      if (!out.has(p.name)) out.set(p.name, drawingCaps(p.label || p.name));
     }
   }
   // Parts with a power connector: the live electrical fields, read through their circuit (these replace a typed "circuit" parameter).
@@ -263,13 +264,13 @@ export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition, ph
     columnKeys.push(null);
     rows.forEach((row, i) => row.push(String(ids[i]?.length ?? 0)));
   }
-  return { title: (def.title ?? SCHEDULE_CATEGORY_LABELS[def.category]).toUpperCase(), headings, rows, elementIds: ids, columnKeys };
+  return { title: drawingCaps(def.title ?? SCHEDULE_CATEGORY_LABELS[def.category]), headings, rows, elementIds: ids, columnKeys };
 }
 
 /** What an empty schedule prints under its headings: "NONE" unless the definition says otherwise ("" for nothing). */
 export function scheduleEmptyRow(emptyText: string | undefined): string | null {
   const text = (emptyText ?? "NONE").trim();
-  return text ? text.toUpperCase() : null;
+  return text ? drawingCaps(text) : null;
 }
 
 export interface ScheduleTable {
@@ -307,7 +308,7 @@ function measure(text: string, size: number, bold: boolean): number {
 /** Most lines a heading wraps to. */
 const HEADING_LINES = 2;
 /** Maximum lines a wrapped body cell expands to so every printed specification remains complete and readable. */
-const MAX_CELL_LINES = 5;
+const MAX_CELL_LINES = 7;
 
 /** Word-wrap already-formatted cell text into lines fitting `width`, never truncating unless a single unbroken token exceeds the column. */
 function wrapCellText(shown: string, width: number, size: number, bold: boolean, maxLines = MAX_CELL_LINES, padMm = PAD_MM): string[] {

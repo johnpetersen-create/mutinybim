@@ -203,8 +203,8 @@ describe("scheduleV2 list schedules → clickable PDF URI link annotations", () 
 
     // Clean short labels printed with zero WinAnsi character substitutions.
     expect(pdf.substitutedText).toEqual([]);
-    expect(strings).toEqual(expect.arrayContaining(["Cut Sheet", "WH-2 Submittal", "Bad", "Also Bad"]));
-    expect(strings.some((s) => s.includes("manufacturer.example.org"))).toBe(false);
+    expect(strings).toEqual(expect.arrayContaining(["CUT SHEET", "WH-2 SUBMITTAL", "BAD", "ALSO BAD"]));
+    expect(strings.some((s) => /manufacturer\.example\.org/i.test(s))).toBe(false);
 
     // Every valid link produces a valid PDF URI annotation with positive bounding rect.
     expect(links.map((l) => l.uri)).toEqual([
@@ -306,8 +306,8 @@ describe("formSchedule tables → clickable PDF URI link annotations", () => {
       ]),
     );
     expect(links).toHaveLength(2);
-    expect(strings).toContain("Cut Sheet");
-    expect(strings.some((s) => s.includes("manufacturer.example.org"))).toBe(false);
+    expect(strings).toContain("CUT SHEET");
+    expect(strings.some((s) => /manufacturer\.example\.org/i.test(s))).toBe(false);
     expect(rawLatin1).not.toMatch(/javascript:|file:\/\/\/|data:text\/html/i);
   });
 });

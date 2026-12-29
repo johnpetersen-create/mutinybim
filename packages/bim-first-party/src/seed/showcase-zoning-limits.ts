@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { zoningLimits, zoningLimitText, type ZoningLimit } from "@permitzip/bim-pack-civil";
 import { SITE_SUMMARY_PARCEL } from "./showcase-site-summary";
 
@@ -7,7 +7,7 @@ export const ZONING_LIMIT_NOTE = "note-c100-zoning-limits";
 
 const WORDS = { option: "GIVEN FOR THIS RUN", parcel: "SET ON THE PARCEL", built_in: "NOT SET, BUILT-IN VALUE" } as const;
 
-const sources = (limits: readonly ZoningLimit[]) => limits.map((l) => ({ runs: [{ text: `${zoningLimitText(l).toUpperCase()}: ${WORDS[l.source]}.` }] }));
+const sources = (limits: readonly ZoningLimit[]) => limits.map((l) => ({ runs: [{ text: `${drawingCaps(zoningLimitText(l))}: ${WORDS[l.source]}.` }] }));
 
 /** C-100: where each zoning limit in the summary comes from, and what the same parcel reads with none set. */
 export function zoningLimitNote(model: ModelState): Command {

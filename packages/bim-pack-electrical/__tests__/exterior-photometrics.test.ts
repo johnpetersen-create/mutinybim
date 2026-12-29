@@ -389,9 +389,9 @@ describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
     const after = evaluateFormSchedule(metric, def);
     expect(before.grid.headings).toEqual(expect.arrayContaining(["HEIGHT (FT)", "MH (FT)"]));
     expect(before.grid.rows[0]?.[0]).toBe("20.0'");
-    expect(after.grid.headings).toEqual(expect.arrayContaining(["HEIGHT (M)", "MH (M)", "TYPE (FT)"]));
+    expect(after.grid.headings).toEqual(expect.arrayContaining(["HEIGHT (m)", "MH (m)", "TYPE (FT)"]));
     expect(after.grid.rows[0]?.[0]).toBe("6.10 m");
-    expect(after.grid.rows[0]?.[after.grid.headings.indexOf("MH (M)")]).toBe("6.10 m");
+    expect(after.grid.rows[0]?.[after.grid.headings.indexOf("MH (m)")]).toBe("6.10 m");
     expect(after.grid.rowIds).toEqual(before.grid.rowIds);
     expect(after.notes).toEqual(before.notes);
     expect(height.heading).toBe("MH (FT)");

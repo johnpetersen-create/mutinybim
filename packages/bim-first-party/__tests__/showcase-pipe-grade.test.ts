@@ -54,8 +54,8 @@ describe("Showcase P-117: pipe grade with a fixed end", () => {
     expect((free.afterFt - free.beforeFt) * 12).toBeCloseTo(1.75, 1);
     const printed = print(model).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replace(/&quot;/g, "\"");
     expect(printed).toContain("INVERTS BEFORE AND AFTER A GRADE WITH ONE END HELD");
-    expect(printed).toContain(`(FIXED): invert ${fixed.beforeFt.toFixed(2)}' before, ${fixed.afterFt.toFixed(2)}' after, held`);
-    expect(printed).toContain(`(free): invert ${free.beforeFt.toFixed(2)}' before, ${free.afterFt.toFixed(2)}' after`);
+    expect(printed).toContain(`(FIXED): INVERT ${fixed.beforeFt.toFixed(2)}' BEFORE, ${fixed.afterFt.toFixed(2)}' AFTER, HELD`);
+    expect(printed).toContain(`(FREE): INVERT ${free.beforeFt.toFixed(2)}' BEFORE, ${free.afterFt.toFixed(2)}' AFTER`);
     expect(buildSheetSceneFor(model, PIPE_GRADE_SHEET, { projectName: "Showcase" }).textBlocks?.some((b) => b.itemId === PIPE_GRADE_NOTE)).toBe(true);
     expect(words(model)).toEqual(expect.arrayContaining([`${fixed.beforeFt.toFixed(2)}'`, `${free.beforeFt.toFixed(2)}'`]));
   });

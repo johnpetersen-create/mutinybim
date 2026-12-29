@@ -7,9 +7,10 @@
  * gap, and the sheet prints each duct's reading live: an edit changes the
  * print and undo restores it exactly.
  */
-import { buildSheetSceneFor, planCommit, renderFieldBlock, sceneToSvg, sheetFieldBlocks, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, planCommit, renderFieldBlock, sceneToSvg, sheetFieldBlocks, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, clearanceEvidence, clearanceReadings } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
+import { showcaseInUnits } from "../src/seed/showcase";
 import {
   ROUND_CLEARANCE_BEAM, ROUND_CLEARANCE_BESIDE_SUPPLY, ROUND_CLEARANCE_BLOCKS, ROUND_CLEARANCE_DUCTS, ROUND_CLEARANCE_SHEET,
   ROUND_CLEARANCE_SUPPLY, ROUND_CLEARANCE_UNDER_BEAM,
@@ -71,7 +72,21 @@ describe("Showcase G-465: round sections near the clearance", () => {
     const ra2 = blockText(model, ROUND_CLEARANCE_BLOCKS.besideSupply);
     expect(ra2).toMatch(/May be too close to G-465 supply .*: 0\.86\d?" to 1\.07\d?" \(clearance 0'-1"; round sections measured as 12-sided\)/);
     const svg = print(model);
-    for (const words of ["RA-1 UNDER BEAM B-1", "RA-2 BESIDE THE SUPPLY DUCT", "SHOWCASE: ROUND SECTIONS NEAR THE CLEARANCE", "May be too close to beam B-1"]) expect(svg).toContain(words);
+    for (const words of ["RA-1 UNDER BEAM B-1", "RA-2 BESIDE THE SUPPLY DUCT", "SHOWCASE: ROUND SECTIONS NEAR THE CLEARANCE", "May be too close to beam B-1"]) expect(svg).toContain(drawingCaps(words));
+  });
+
+  it("prints metric run sizes and clearance evidence together when the model switches units", () => {
+    const metric = showcaseInUnits(model, "metric");
+    const ra1 = blockText(metric, ROUND_CLEARANCE_BLOCKS.underBeam);
+    const ra2 = blockText(metric, ROUND_CLEARANCE_BLOCKS.besideSupply);
+    expect(ra1).toContain("406Ø round return air");
+    expect(ra1).toContain("the least gap, 45 mm");
+    expect(ra2).toContain("305Ø round return air");
+    expect(ra2).toContain("G-465 supply 508x305");
+    expect(ra2).toContain("the least gap, 22 mm");
+    expect(ra1 + ra2).not.toContain('"');
+    const svg = print(metric);
+    for (const words of ["406Ø round return air", "305Ø round return air", "G-465 supply 508x305"]) expect(svg).toContain(drawingCaps(words));
   });
 
   it("prints why each reading is reported: how each body was measured, the least gap and the clearance (#2316 clearanceEvidence)", () => {
@@ -83,7 +98,7 @@ describe("Showcase G-465: round sections near the clearance", () => {
     expect(supply.leastMm).toBeCloseTo(ROUND_CLEARANCE_BESIDE_SUPPLY.realGapMm, 2);
     expect(blockText(model, ROUND_CLEARANCE_BLOCKS.underBeam)).toMatch(/Reported: the least gap, 1\.77\d?", is inside the clearance, 0'-2", though the corners measure 2\.04\d?"\. .* on 12 corners \(its curve up to 0\.\d+" outside them\); beam B-1 exact\./);
     expect(blockText(model, ROUND_CLEARANCE_BLOCKS.besideSupply)).toMatch(/Reported: the least gap, 0\.86\d?", is inside the clearance, 0'-1", though the corners measure 1\.07\d?"\./);
-    expect(print(model)).toContain("Reported: the least gap");
+    expect(print(model)).toContain("REPORTED: THE LEAST GAP");
   });
 
   it("draws from the model each time: an edit changes the print and undo restores it exactly", () => {

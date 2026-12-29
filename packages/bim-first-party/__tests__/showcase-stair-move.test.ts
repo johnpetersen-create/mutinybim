@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, sceneToSvg, validateModel } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, validateModel } from "@permitzip/bim-kernel";
 import { asStair, STAIR_KIND_ROW } from "@permitzip/bim-pack-architecture";
 import { createShowcaseDemoModel } from "../src/seed";
 
@@ -21,7 +21,7 @@ it("moves the existing Showcase stair 100 mm south to the Level 2 opening on A-1
     expect(after).toMatchObject({ ...before, ...finalRun });
     expect(validateModel(model)).toEqual([]);
     const sheet = buildSheetSceneFor(model, "sheet-a102", { projectName: "Showcase" });
-    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("MOVED 100 mm SOUTH");
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain(drawingCaps("MOVED 100 mm SOUTH"));
   } finally {
     move.mockRestore();
   }

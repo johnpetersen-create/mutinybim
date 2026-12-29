@@ -14,7 +14,7 @@ import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { STRUCTURAL_PACK } from "../src/pack";
 import { evaluateScheduleV2, fieldProviderRegistry, instanceMaterialId, resolveElementMaterial, tagLines, type ModelState, type ScheduleDefinitionV2, type Slab, type TagSpec } from "@permitzip/bim-kernel";
 import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { slabQuantitySchedule, slabLegendSchedule, slabNoteText, slabReinforcementText, slabToscText, SLAB_TAG_LINES, SLAB_TYPE_KEYS as K } from "../src/slab-types";
+import { slabCustomNote, slabQuantitySchedule, slabLegendSchedule, slabNoteText, slabReinforcementText, slabToscText, SLAB_TAG_LINES, SLAB_TYPE_KEYS as K } from "../src/slab-types";
 
 installFirstPartyAddOns();
 
@@ -50,6 +50,13 @@ function fixture(): Log {
 const note = (m: Log, id: string) => withModelStatePacks(m.head, () => slabNoteText(m.head.elements, get(m.head, id), "imperial"));
 
 describe("slab type text", () => {
+  it("preserves typed units in slab instructions and keeps absent instructions empty", () => {
+    const m = fixture();
+    expect(slabCustomNote(m.head.elements, get(m.head, "c"))).toBeNull();
+    m.ok({ type: "set_element_values", elementIds: ["c"], values: { [K.customNote]: "verify 50 mm depression" } });
+    expect(slabCustomNote(m.head.elements, get(m.head, "c"))).toBe("VERIFY 50 mm DEPRESSION");
+  });
+
   it("writes the direct note the way a structural note reads, from the slab and its type", () => {
     const m = fixture();
     expect(note(m, "c")).toBe('8" CONC SLAB REINF WITH #5 AT 12" OC EW TOP AND BOT, ON PREPARED SUBGRADE.');

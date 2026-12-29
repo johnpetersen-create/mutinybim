@@ -66,7 +66,7 @@ export function showcasePlantingMix(): readonly Command[] {
     },
     { type: "create_sheet", sheetId: PLANTING_MIX_SHEET, number: "C-128", name: "MIXED PLANTING BED", discipline: "civil", group: "Civil", sortOrder: 128, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-c128-plan", sheetId: PLANTING_MIX_SHEET, viewId: PLAN, center: { x: 98, y: 75 } },
-    { type: "place_viewport", viewportId: "vp-c128-plants", sheetId: PLANTING_MIX_SHEET, viewId: LIST, center: { x: 260, y: 45 } },
+    { type: "place_viewport", viewportId: "vp-c128-plants", sheetId: PLANTING_MIX_SHEET, viewId: LIST, center: { x: 230, y: 190 } },
     {
       type: "create_text_note", itemId: "note-c128", ownerId: PLANTING_MIX_SHEET, at: { x: 22, y: 150 }, width: 145, textSize: 2.2,
       paragraphs: [

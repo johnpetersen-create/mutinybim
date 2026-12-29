@@ -6,7 +6,7 @@
  * from the model each time it is drawn. An edit on a level the sheet's plan
  * does not show still redraws it, and undo restores the identical print.
  */
-import { buildSheetSceneFor, elementsOfKind, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, elementsOfKind, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { constructabilityReview } from "@permitzip/bim-lint";
 import { CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "@permitzip/bim-pack-architecture";
 import { CONSTRUCTABILITY_BLOCK, CONSTRUCTABILITY_SHEET } from "../src/seed/showcase-constructability";
@@ -45,7 +45,7 @@ describe("Showcase G-955: constructability review", () => {
     expect(review.findings.map((f) => f.elementIds).flat()).toEqual(expect.arrayContaining(["a202-p1", "a202-p3"]));
     const text = textOf(print(model));
     expect(text).toContain(`FINDINGS (FIRST ${review.shown} OF ${review.total})`);
-    expect(text).toContain("a202-p1, a202-slab");
+    expect(text).toContain(drawingCaps("a202-p1, a202-slab"));
     expect(text).toContain("COULD NOT JUDGE");
     expect(text).not.toMatch(/NaN|undefined/);
   });
@@ -68,7 +68,7 @@ describe("Showcase G-955: constructability review", () => {
         block: { template: "Constructability review", title: "Scope", calc: { template: CONSTRUCTABILITY_SHEET_ID, options: { levels: "Level 2", categories: "open end", minSeverity } } },
       });
       const printed = textOf(sceneToSvg(buildSheetSceneFor(placed.model, sheetId, { projectName: "Showcase" }))).replace(/\s+/g, " ");
-      expect(printed).toContain(`ELSEWHERE FINDINGS OUTSIDE THESE LEVELS TREATMENT ${outside} not counted above`);
+      expect(printed).toContain(drawingCaps(`ELSEWHERE FINDINGS OUTSIDE THESE LEVELS TREATMENT ${outside} not counted above`));
     }
   });
 

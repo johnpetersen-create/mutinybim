@@ -305,3 +305,6 @@ const LIST: readonly UnitDefinition[] = [
 ];
 
 export const UNITS: Readonly<Record<UnitCode, UnitDefinition>> = Object.freeze(Object.fromEntries(LIST.map((u) => [u.code, u])) as Record<UnitCode, UnitDefinition>);
+
+/** How cubic feet per minute is typed, actual and standard included: `cfm`, `acfm`, `scfm`. A regular expression source. */
+export const VOLUME_FLOW_SPELLINGS = "[sa]?cfm";

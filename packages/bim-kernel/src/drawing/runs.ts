@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { add, dot, perp, scale, sub, unit } from "../geometry";
 import { paperTextWidth } from "../annotation/text-layout";
 import { partToWorld, type ResolvedSymbol } from "../parts";
@@ -1973,7 +1974,7 @@ export function drawPartSymbol(
   const rawMark = part.mark || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   if (rawMark && opts.showMark !== false) {
     const markStyle = resolveTextStyle(model, "part_mark");
-    const markText = markStyle?.uppercase ? rawMark.toUpperCase() : rawMark;
+    const markText = markStyle?.uppercase ? drawingCaps(rawMark) : rawMark;
     const markSize = markStyle?.textSizeMm ?? MARK_SIZE_MM;
     const attempt = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize, opts.coveringRuns, opts.markFits, opts.runLines);
     const placed = attempt.placed;
@@ -2168,7 +2169,7 @@ export function drawPartClearancesBatch(
   }
   const byBucket = new Map<string, LocalBox[]>();
   for (const zone of zones) {
-    const label = zone.name.toUpperCase();
+    const label = drawingCaps(zone.name);
     const angle = angleOf(zone.corners);
     const bucketAngle = Math.round((angle * 180) / Math.PI / 2) * 2;
     const key = `${label}\u0000${bucketAngle}`;

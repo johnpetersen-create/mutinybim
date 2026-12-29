@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import type { NoteParagraph } from "../annotation/rich-text";
 import type { DrawingItem } from "../documents";
 import { asElementId, type BimElement, type ElementId, type Vec2, type ViewElement } from "../types";
@@ -131,7 +132,7 @@ function toSpecNode(n: DiagramNode, showLoads = false): OneLineNode {
   return {
     id: n.id,
     kind: n.kind,
-    name: first?.text ?? n.name.toUpperCase(),
+    name: first?.text ?? drawingCaps(n.name),
     ...(rest.length > 0 ? { ratings: rest.map((l) => l.text) } : {}),
     ...(n.ground ? { ground: true } : {}),
     ...(n.mainBreaker ? { main: { device: "breaker" as const } } : {}),
@@ -367,7 +368,7 @@ function drawSections(items: OneLineItem[], sections: readonly DiagramSection[],
     if (entry && cap.orientation === "horizontal") min = { x: Math.max(min.x, round({ x: entry.x + 1.5, y: 0 }).x), y: min.y };
     items.push({ shape: "polyline", points: [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }, min], weight: "thin", dashed: true, nodeId: s.id });
     // The label sits in the box's bottom (or top) margin, clear of the equipment and its feeder labels.
-    items.push({ shape: "text", at: round({ x: min.x + 2, y: cap.labelOnTop ? max.y - 1.5 : min.y + SECTION_PAD - 0.6 }), widthMm: Math.max(30, max.x - min.x - 4), lines: [{ text: s.label.toUpperCase(), bold: true }], nodeId: s.id, role: "note" });
+    items.push({ shape: "text", at: round({ x: min.x + 2, y: cap.labelOnTop ? max.y - 1.5 : min.y + SECTION_PAD - 0.6 }), widthMm: Math.max(30, max.x - min.x - 4), lines: [{ text: drawingCaps(s.label), bold: true }], nodeId: s.id, role: "note" });
   }
 }
 

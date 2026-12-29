@@ -126,6 +126,6 @@ it("prints the read-only door schedule crosswalk on Showcase A-103", async () =>
   });
   const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-a103", { projectName: "Door register" }));
   const text = svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  expect(text).toContain("Agrees D102. Differs D101");
-  expect(text).toContain("vs RHR). Schedule only D103. Second reading only D999.");
+  expect(text).toContain("AGREES D102. DIFFERS D101");
+  expect(text).toContain("VS RHR). SCHEDULE ONLY D103. SECOND READING ONLY D999.");
 }, 120_000);

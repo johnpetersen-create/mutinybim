@@ -8,7 +8,7 @@
  * The plan prints on the sheet and the model validates.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, partConnector, sceneToSvg, validateModel, withUpgradePolicy, type PartInstance, type PartTypeElement, type RunSegment } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, partConnector, sceneToSvg, validateModel, withUpgradePolicy, type PartInstance, type PartTypeElement, type RunSegment } from "@permitzip/bim-kernel";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { reviewIndirectWaste } from "@permitzip/bim-pack-plumbing";
 import { CONNECTOR_FRAME_PLAN, CONNECTOR_FRAME_SHEET, CONNECTOR_FRAME_UNITS } from "../src/seed/showcase-connector-frame";
@@ -65,9 +65,9 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     const svg = sceneToSvg(scene);
     expect(m.elements["m210-fs-a"]).toMatchObject({ kind: "part", mark: "FS-A" });
     // (250 mm clear opening − 27 mm supplied OD) / 2
-    expect(svg.replace(/\s+/g, " ")).toContain("150 mm gap and 111.5 mm edge margin");
+    expect(svg.replace(/\s+/g, " ")).toContain(drawingCaps("150 mm GAP AND 111.5 mm EDGE MARGIN"));
     expect(svg).toContain("PIPE SQUARE TO A TURNED UNIT");
-    expect(svg).toMatch(/nominal\s+pipe\s+diameter/);
+    expect(svg).toMatch(/nominal\s+pipe\s+diameter/i);
     expect(svg.length).toBeGreaterThan(2000);
   });
 });

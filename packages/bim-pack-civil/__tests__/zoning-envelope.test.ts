@@ -212,13 +212,13 @@ describe("zoning envelope", () => {
       if (!out.ok) throw new Error(out.error.message);
       return out;
     };
-    expect(page(m)).not.toContain("Drawn setback zone");
+    expect(page(m)).not.toContain("DRAWN SETBACK ZONE");
     const watches = sheetDependsOn(m, sheetId);
     const { model: next, changeset } = change(m, { type: "create_zone", zoneId: "drawn", name: "Setbacks", purpose: SITE_LAYOUT_CLASS.setback, outline: { levelId: "lvl", outline: rect(5, 20, 95, 185) } });
     expect(watches("drawn", next.elements.drawn)).toBe(true);
-    expect(page(next)).toContain("Drawn setback zone");
+    expect(page(next)).toContain("DRAWN SETBACK ZONE");
     const { model: undone } = change(next, { type: "undo", revision: changeset.revision }, [changeset]);
-    expect(page(undone)).not.toContain("Drawn setback zone");
+    expect(page(undone)).not.toContain("DRAWN SETBACK ZONE");
   });
 
   test("metric display prints metres, and the sheet round-trips its options", () => {

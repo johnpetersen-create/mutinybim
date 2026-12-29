@@ -19,7 +19,7 @@ describe("Showcase A-1154 room layout", () => {
 
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
-    expect(sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }))).toContain("D106 clear path");
+    expect(sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }))).toContain("D106 CLEAR PATH");
     expect(sheetProof(switched, SHEET).findings).toEqual([]);
   });
 });

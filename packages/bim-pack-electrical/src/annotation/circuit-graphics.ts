@@ -1,4 +1,5 @@
 import {
+  drawingCaps,
   peerReads,
   VIEW_LINK_SWEEP_FEATURE,
   rotatePlanVector,
@@ -1445,7 +1446,7 @@ function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, sh
       const parts: string[] = [isTyp ? `${baseName} TYP.` : baseName];
       const note = explicitNote?.trim();
       if (note) {
-        parts.push(note.toUpperCase());
+        parts.push(drawingCaps(note));
       } else {
         const desc = (l.description ?? "").toUpperCase();
         const designRec = (l.design?.electrical ?? l.electrical) as Record<string, unknown> | undefined;
@@ -2021,7 +2022,7 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
     const segLen = Math.max(1e-6, dist(lastSegFrom, tipPaper));
     const u = { x: (tipPaper.x - lastSegFrom.x) / segLen, y: (tipPaper.y - lastSegFrom.y) / segLen };
     const n = { x: -u.y, y: u.x };
-    const text = textLook?.uppercase ? hr.label.toUpperCase() : hr.label;
+    const text = textLook?.uppercase ? drawingCaps(hr.label) : hr.label;
     const w = Math.max(labelSize, text.length * labelSize * 0.62);
     const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize, hr.sweep)[0];
     const rawLabelAt = hr.labelAt ? toPaper(hr.labelAt) : defaultPos.at;
@@ -2390,7 +2391,7 @@ function drawCircuitGraphicsInk(
         }
         if (drawLabels) {
           const rawText = source.homeRun.label;
-          const text = textLook?.uppercase ? rawText.toUpperCase() : rawText;
+          const text = textLook?.uppercase ? drawingCaps(rawText) : rawText;
           const w = text.length * labelSize * 0.6;
           if (text !== "") {
             if (source.homeRun.labelAt) {

@@ -191,8 +191,8 @@ describe("SheetTableGraphics: Keynotes structured table rendering", () => {
     const svg = sceneToSvg(scene);
     expect(svg).toContain("<svg");
     expect(svg).toContain("PLAN REFERENCE NOTES (KEYNOTES)");
-    expect(svg).toContain("Provide manual balancing damper");
-    expect(svg).not.toContain("Unused keynote");
+    expect(svg).toContain("PROVIDE MANUAL BALANCING DAMPER");
+    expect(svg).not.toContain("UNUSED KEYNOTE");
   });
 
   it("a keyed row edit can change or reset the border without resending the keynote table", () => {
@@ -404,8 +404,8 @@ describe("SheetTableGraphics: Keynotes structured table rendering", () => {
     expect(prims.filter((p) => p.kind === "circle")).toHaveLength(1);
     expect(scene.itemBounds?.["kn1"]).toBeDefined();
     const svg = sceneToSvg(scene);
-    expect(svg).toContain("Frozen issued keynote wording for Rev 1.");
-    expect(svg).not.toContain("Provide manual balancing damper");
+    expect(svg).toContain("FROZEN ISSUED KEYNOTE WORDING FOR REV 1.");
+    expect(svg).not.toContain("PROVIDE MANUAL BALANCING DAMPER");
   });
 });
 

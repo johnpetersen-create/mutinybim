@@ -1,50 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * What a drawing prints in capitals, and what it can't. Two things keep the
- * case they were typed in, because capitals would say something else:
+ * What a drawing prints in capitals, and what it can't. Three things keep the
+ * case they were typed in:
  *
  * - Greek letters and the micro sign, which are symbols on a drawing (and the
  *   PDF's standard fonts have no capital for the micro sign).
- * - Unit symbols that mix capitals and small letters, where the case is part of
- *   the quantity: 30 mA is not 30 MA, and 5 mW is not 5 MW. A symbol after a
- *   micro sign keeps all of its letters (`µm`, `µg/m³`).
+ * - IFC GlobalIds. They identify objects in BCF and IFC files and are case-sensitive.
+ * - Unit symbols and abbreviations, metric and imperial: mm, kPa, ft, in., lb.
+ *   The case can be part of the quantity (30 mA is not 30 MA), and one rule for
+ *   all of them is one a reader can learn.
  *
- * Units written all in small letters (mm, ft, lb, kg) print in capitals, as
- * drawings show them. Nothing here guesses at a unit typed in the wrong case.
+ * Units spelled out (feet, inches) are words, so they print in capitals.
+ * Nothing here guesses at a unit typed in the wrong case.
  */
 
-// Units whose symbol has a capital. `h`, `p`, `dc` and `ac` are watt-hours, peak, and the two currents.
-const CAPITAL_UNIT = "(?:W(?:h|p|dc|ac|th|e)?|VAh|VA[Rr]h?|var|VA|V(?:AC|DC|ac|dc|rms)?|A(?:h|IC|AC|DC|ac|dc|rms)?|Hz|Pa|eV|J|N|F|H|S|C|T|K|L|B(?:A|m|i)?|Bq|Gy|Sv|\u03a9|\u2126)";
-const SMALL_UNIT = "(?:mol|min|bar|mho|lm|lx|cd|kg|mg|cm|mm|km|in|hr|m|s|g|l|h)";
-const MICRO = "[\u00b5\u03bc]";
-/** With a prefix, or with a small letter of its own. Without a prefix `We` and `var` are words, so they aren't here. */
-const SYMBOL = `(?:${MICRO}(?:${CAPITAL_UNIT}|${SMALL_UNIT})|[mknpdchMGT]${CAPITAL_UNIT}|Wh|VAh|VArh?|Ah|Hz|Pa|eV|Bq|Gy|Sv)`;
-/** `N·m`, `W/(m²·K)`: a capital unit alone starts a compound only before one of these. */
-const LEAD = "[WNJAVC](?=[\u00b7\u22c5/]\\(?(?:m|cm|mm|kg)(?![\\p{L}\\p{M}]))";
-const POWER = "(?:[\u00b2\u00b3]|\\^?[23](?![0-9]))?";
-/** The rest of a compound unit: `kN·m`, `kW/m²`, `mW/(cm²·K)`. */
-const REST = `(?:[\u00b7\u22c5*/-]\\(?(?:${SYMBOL}|${CAPITAL_UNIT}|${SMALL_UNIT})${POWER}\\)?(?![\\p{L}\\p{M}]))*`;
-const UNIT = new RegExp(`(?<![\\p{L}\\p{M}])(?:${SYMBOL}|${LEAD})(?![\\p{L}\\p{M}])${POWER}${REST}`, "gu");
-/** Every unit above has one of these pairs in it, so most text is passed over at once. */
-const MAY_HOLD_UNIT = /[mknpdch]var|[a-z][A-Z\u03a9\u2126]|[A-Z][a-z]|[A-Z][\u00b7\u22c5/]\(?[a-z]|[\u00b5\u03bc]/;
-const SYMBOL_LETTER = /[\u00b5\u0370-\u03ff\u1f00-\u1fff]/;
-const PROTECTED_TEXT = new RegExp(`${UNIT.source}|${SYMBOL_LETTER.source}+`, "gu");
+import { unitSymbolRanges } from "@permitzip/bim-units";
+import { isIfcGuid } from "../ifc-ids";
+export { unitSymbolRanges };
 
-/** Where `text` holds Greek letters, micro signs and unit symbols that print as typed, as start and end offsets. */
-export function unitSymbolRanges(text: string): readonly (readonly [number, number])[] {
-  if (!MAY_HOLD_UNIT.test(text) && !SYMBOL_LETTER.test(text)) return [];
-  return [...text.matchAll(PROTECTED_TEXT)].map((m) => [m.index, m.index + m[0].length] as const);
+function preservedRanges(text: string): readonly (readonly [number, number])[] {
+  const units = unitSymbolRanges(text);
+  if (text.length < 22) return units;
+  // Check complete tokens so a longer reference cannot protect a 22-character prefix.
+  const ids = [...text.matchAll(/[0-9A-Za-z_$]{22,}/g)]
+    .filter((match) => isIfcGuid(match[0]))
+    .map((match) => [match.index, match.index + match[0].length] as const);
+  return ids.length ? [...units, ...ids].sort((a, b) => a[0] - b[0]) : units;
 }
+
+// Numbers, marks and already capitalized ASCII labels are unchanged under
+// either policy, including any protected identifiers and unit symbols.
+const unchangedAscii = (text: string): boolean => !/[a-z\u0080-\uffff]/.test(text);
 
 /** Each character of `text` (by code point) as a drawing prints it. One can print as two: `ß` is `SS`. */
 export function drawnCharacters(text: string): string[] {
-  const units = unitSymbolRanges(text);
+  const ranges = preservedRanges(text);
   const out: string[] = [];
   let at = 0;
   let k = 0;
   for (const ch of text) {
-    while ((units[k]?.[1] ?? Infinity) <= at) k++;
-    out.push(at >= (units[k]?.[0] ?? Infinity) ? ch : ch.toUpperCase());
+    while ((ranges[k]?.[1] ?? Infinity) <= at) k++;
+    out.push(at >= (ranges[k]?.[0] ?? Infinity) ? ch : ch.toUpperCase());
     at += ch.length;
   }
   return out;
@@ -58,6 +54,7 @@ export function drawnCharacters(text: string): string[] {
  * spacing match it. Doing it twice changes nothing.
  */
 export function drawingCaps(text: string): string {
+  if (unchangedAscii(text)) return text;
   return drawnCharacters(text).join("");
 }
 
@@ -65,8 +62,10 @@ export function drawingCaps(text: string): string {
  * Drawing layout is synchronous, like the kernel's pack scope. Deep calls to
  * shared metrics see the same choice as their parent sheet. Writers that await
  * receive the choice on the finished scene instead of keeping this scope open.
+ * Outside a scope, such as sizing a schedule before it is placed, text is
+ * measured in capitals, because that is how a project prints unless it says not to.
  */
-let capitals = false;
+let capitals = true;
 export function withDrawingCapitals<T>(enabled: boolean, layout: () => T): T {
   const previous = capitals;
   capitals = enabled;
@@ -81,4 +80,4 @@ export function withDrawingCapitals<T>(enabled: boolean, layout: () => T): T {
 
 export const measuringCapitals = (): boolean => capitals;
 export const drawingText = (text: string): string => capitals ? drawingCaps(text) : text;
-export const layoutCharacters = (text: string): readonly string[] => capitals ? drawnCharacters(text) : [...text];
+export const layoutCharacters = (text: string): readonly string[] => capitals && !unchangedAscii(text) ? drawnCharacters(text) : [...text];

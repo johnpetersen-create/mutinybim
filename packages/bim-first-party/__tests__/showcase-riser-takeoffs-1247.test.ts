@@ -44,7 +44,7 @@ describe("Showcase M-203: opposed takeoffs on a shaft riser (#1247)", () => {
     for (const units of ["imperial", "metric"] as const) {
       const model = showcaseInUnits(m, units);
       const svg = sceneToSvg(buildSheetSceneFor(model, RISER_TAKEOFF_SHEET, { projectName: "Showcase" }));
-      expect(svg).toContain("bellmouth");
+      expect(svg).toContain("BELLMOUTH");
       expect(svg).toContain(units === "metric" ? "102Ø" : "4&quot;Ø");
       expect(sheetProof(model, RISER_TAKEOFF_SHEET, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
     }

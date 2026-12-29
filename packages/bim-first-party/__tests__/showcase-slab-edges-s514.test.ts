@@ -5,7 +5,7 @@
  * thickness and outline; concrete hangs below their undersides along some
  * edges, measured once, with the slab's own concrete and the edges' beside it.
  */
-import { buildSheetSceneFor, buildViewScene, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, readSlabEdgeThickenings, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, type Slab } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, buildViewScene, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, readSlabEdgeThickenings, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, type Slab } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 import { SLAB_EDGE_CONCRETE_SCHEDULE, SLAB_EDGE_EXPECTED_CF, SLAB_EDGE_IDS, SLAB_EDGE_L_SLAB, SLAB_EDGE_RECT_SLAB, SLAB_EDGES_PLAN_VIEW, SLAB_EDGES_SCHEDULE_VIEW, SLAB_EDGES_SECTION_EW_VIEW, SLAB_EDGES_SHEET } from "../src/seed/showcase-slab-edges";
@@ -63,7 +63,7 @@ it("prints net concrete in model units and excludes a slab changed to timber", (
   if (!metric.ok) throw new Error(metric.error.message);
   const print = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, SLAB_EDGES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
   const page = print(metric.model);
-  for (const text of ["116.0 m²", "7.91 m³", "27.36 m³"]) expect(page).toContain(text);
+  for (const text of ["116.0 m²", "7.91 m³", "27.36 m³"]) expect(page).toContain(drawingCaps(text));
   expect(sheetProof(metric.model, SLAB_EDGES_SHEET).findings).toEqual([]);
   const timber = withUpgradePolicy(() => true, () => executeCommand(metric.model, {
     type: "set_element_values", elementIds: [SLAB_EDGE_L_SLAB], values: { "material.id": "architecture.wood_oak" },

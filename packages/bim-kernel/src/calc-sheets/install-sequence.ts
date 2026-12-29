@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { elementBodyBox } from "../annotation/view3d-anchors";
 import { canonicalJson } from "../canonical";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
@@ -351,7 +352,7 @@ export function installSequenceSheetSpec(model: Pick<ModelState, "elements" | "s
   const seq = installSequenceOf(model, input);
   const sections: CalcSheetTableSection[] = seq.steps.map((s) => ({
     // The note is a row of its own, so a long instruction wraps in the table rather than running past it.
-    title: `STEP ${s.number}: ${s.title.toUpperCase()}`,
+    title: `STEP ${s.number}: ${drawingCaps(s.title)}`,
     headers: ["Part", "Size", "Qty", "Marks"],
     rows: [
       ...(s.note ? [[`Do: ${s.note}`, "", "", ""]] : []),

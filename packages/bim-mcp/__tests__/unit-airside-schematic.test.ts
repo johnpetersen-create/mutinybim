@@ -31,8 +31,8 @@ describe("rtu-real-performance: the unit's airside schematic", () => {
     const states = report?.find((r) => r.label === "Air states")?.value as readonly { readonly point: string; readonly db: string; readonly wb: string }[];
     expect(states.length).toBeGreaterThanOrEqual(6);
     const text = printed(model, "M-611");
-    for (const words of ["OA 250 CFM", "ECON", "DX", "HGR", "EH", "SD", "Screening check"]) expect(text).toContain(words);
-    for (const s of states) expect(text).toMatch(new RegExp(`${s.point} [\\d,]+ ${s.db.split(" ")[0]} ${s.wb.split(" ")[0]} `));
+    for (const words of ["OA 250 CFM", "ECON", "DX", "HGR", "EH", "SD", "SCREENING CHECK"]) expect(text).toContain(words);
+    for (const s of states) expect(text).toMatch(new RegExp(`${s.point} [\\d,]+ ${s.db.split(" ")[0]} ${s.wb.split(" ")[0]} `, "i"));
   }, 300_000);
 
   it("refuses to keep a load on something that is not a placed unit", async () => {

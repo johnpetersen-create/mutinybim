@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { COATING_NOTE, COATING_SHEET, showcaseCoating } from "../src/seed/showcase-coating-quantities";
@@ -24,8 +24,8 @@ describe("Showcase A-1115 coating quantities", () => {
     const volume = units === "imperial" ? "gal" : "L";
     const area = units === "imperial" ? "ft2" : "m2";
     expect(JSON.stringify(switched.elements[COATING_NOTE])).toContain("EXAMPLE INPUTS, NOT PRODUCT DATA");
-    expect(note).toContain(`REQUIRED ${measureIn(q.requiredVolume, volume).toFixed(2)} ${volume}, NOT ROUNDED`);
-    expect(note).toContain(`${measureIn(q.area, area).toFixed(1)} ${units === "imperial" ? "sq ft" : "m²"}`);
+    expect(note).toContain(drawingCaps(`REQUIRED ${measureIn(q.requiredVolume, volume).toFixed(2)} ${volume}, NOT ROUNDED`));
+    expect(note).toContain(drawingCaps(`${measureIn(q.area, area).toFixed(1)} ${units === "imperial" ? "sq ft" : "m²"}`));
     expect(note).toContain("BUY 1 CONTAINER");
     expect(note).toContain("EXAMPLE INPUTS, NOT PRODUCT DATA");
     expect(sheetProof(switched, COATING_SHEET).findings).toEqual([]);

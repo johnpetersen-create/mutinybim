@@ -169,7 +169,7 @@ export function showcaseResidentialDesignSheets(): readonly Command[] {
   const { design, fire } = RESIDENTIAL_DESIGN_SHEETS;
   const plan = (viewId: string, name: string, level: string, scale: number, hidden: readonly string[] = []): Command => ({ type: "create_view", viewId, name, viewType: "floor_plan", crop: { min: at(-36, -36), max: at(W + 36, D + 36) }, props: { ...show, discipline: "structure", level, scale, detailLevel: "medium", ...(hidden.length ? { hiddenElementIds: hidden } : {}) } } as Command);
   const block = (itemId: string, sheetId: string, x: number, y: number, template: string, subjectId: string, title: string, calc: string, options?: Readonly<Record<string, string>>): Command =>
-    ({ type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 1.4, block: { template, subjectId, title, calc: { template: calc, ...(options ? { options } : {}) } } } as Command);
+    ({ type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 1.4, block: { template, graphics: { cellPaddingMm: 1.1 }, subjectId, title, calc: { template: calc, ...(options ? { options } : {}) } } } as Command);
   const note = (itemId: string, ownerId: string, x: number, y: number, width: number, title: string, lines: readonly string[]): Command => ({
     type: "create_text_note", itemId, ownerId, at: { x, y }, width, textSize: 2.1, paragraphs: [{ runs: [{ text: title, bold: true }] }, ...lines.map((text) => ({ runs: [{ text }] }))],
   } as Command);
@@ -186,7 +186,7 @@ export function showcaseResidentialDesignSheets(): readonly Command[] {
     block("calc-s613-checks", design, 642, 24, "Lateral system schedule", ids.lateral, "CAPACITY CHECKS BY SDPWS 2021 (SYNTHETIC)", LATERAL_SHEET_ID, { show: "capacity" }),
     block("calc-s613-details", design, 484, 270, "Lateral system schedule", ids.lateral, "ASSEMBLIES, DESIGN FACTORS AND DRIFT (SYNTHETIC)", LATERAL_SHEET_ID, { show: "check_details" }),
     block("calc-s613-connectors", design, 326, 330, "Wood connector schedule and checks", ids.connectors, "WOOD CONNECTORS (SYNTHETIC PRODUCTS)", CONNECTOR_SHEET_ID),
-    note("note-s613-basis", design, 642, 498, 145, "SHEAR WALLS AND CONNECTORS WORKED OUT FROM THE MODEL", [
+    note("note-s613-basis", design, 642, 540, 145, "SHEAR WALLS AND CONNECTORS WORKED OUT FROM THE MODEL", [
       "1. THE ENGINEER STATES EACH ASSEMBLY AND ITS NOMINAL UNIT SHEAR, WITH THE TABLE IT IS READ FROM. SDPWS 2021 GIVES THE ASD FACTOR, THE SPECIFIC GRAVITY AND ASPECT RATIO ADJUSTMENTS, DEFLECTION AND LIMITS. ANOTHER EDITION, OR NONE RECORDED, IS REFUSED.",
       "2. A CONNECTOR IS CHECKED AGAINST THE REACTIONS WHERE IT IS: DIRECTION, LOAD DURATION, MEMBER SIZE, FASTENERS. ONE IS CHOSEN ONLY BY THE ENGINEER, AND THE CHOICE GOES STALE WHEN ITS LOADS OR PRODUCT CHANGE.",
       "3. THE ANCHOR INTO THE FOOTING IS NOT CHECKED: ONLY ITS STATED CAPACITY IS COMPARED.",

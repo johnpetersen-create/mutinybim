@@ -187,7 +187,7 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
           columns: columns.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.2, emptyText: "—" },
+          display: { textSizeMm: 2, emptyText: "—" },
           footerNotes: ["Read from the import receipt's object checks; ifc.importChecks in a script makes the same comparison for one record."],
         },
       },
@@ -205,7 +205,7 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
         { runs: [{ text: "The plan is the one the import makes for the file's Level 1: every trade, with 3 m clear round the work. A floor that already has a floor plan gets no second one; documents.floorPlans(ctx) does the same in a script." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks", sheetId: SHEET, viewId: TABLE, center: { x: 122, y: 168 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks-plan", sheetId: SHEET, viewId: PLAN, center: { x: 276, y: 152 }, scale: 200, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks", sheetId: SHEET, viewId: TABLE, center: { x: 134, y: 168 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks-plan", sheetId: SHEET, viewId: PLAN, center: { x: 286, y: 152 }, scale: 200, title: "none" },
   ];
 }

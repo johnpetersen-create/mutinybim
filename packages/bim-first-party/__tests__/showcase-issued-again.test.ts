@@ -7,7 +7,7 @@
  * sheet number, plus the revision table, both drawn from the model each time:
  * an edit changes the print and undo restores it exactly.
  */
-import { buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { ISSUED_AGAIN_NUMBER, ISSUED_AGAIN_SHEET } from "../src/seed/showcase-issued-again";
 
@@ -32,7 +32,7 @@ describe("Showcase G-034: issued again exercise", () => {
     expect(sheets.map((s) => s.id)).toEqual([ISSUED_AGAIN_SHEET]);
     const svg = print(model);
     expect(svg).toContain("ISSUED AGAIN LATER");
-    expect(svg).toContain("issued-again-exercise");
+    expect(svg).toContain(drawingCaps("issued-again-exercise"));
     expect(svg).toContain("ISSUED FOR COORDINATION");
     expect(svg).not.toContain("REISSUED FOR COORDINATION");
     expect(sheetProof(model, ISSUED_AGAIN_SHEET, { projectName: "Showcase" }).findings.filter((f) => f.kind === "collision")).toEqual([]);

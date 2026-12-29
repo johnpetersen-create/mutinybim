@@ -251,8 +251,8 @@ describe('Batch 1 Editor UX: Unified Visibility Graphics, Hidden Lines, and Brow
     const html = container.innerHTML
     expect(html).toContain('WATER PRESSURE LOSS CALCULATION')
     expect(html).toContain('SYSTEM LINE LEGEND')
-    expect(html).toContain('Domestic Cold Water')
-    expect(html).not.toContain('Line | Value | Unit | How')
+    expect(html).toContain('DOMESTIC COLD WATER')
+    expect(html).not.toContain('LINE | VALUE | UNIT | HOW')
     expect(html).not.toContain('| |')
   })
 })

@@ -163,8 +163,8 @@ it("applies, reads back, edits, checks the stale save and redraws against the ne
   expect(old.views).toEqual(original.views);
   for (const [sheet, page, saved, rev] of [["G-983", old, firstSave.savedVersion, firstSave.revision], [number, current, versionId, revision]] as const) {
     for (const v of page.views) expect(v?.kind === "view" && v.name).toContain(`${sheet} r${rev}`);
-    expect(page.svg).toContain(saved);
-    expect(page.svg).toContain(`revision ${rev}`);
+    expect(page.svg).toContain(saved.toUpperCase());
+    expect(page.svg).toContain(`REVISION ${rev}`);
     expect(page.svg).toContain("LIVE VIEWS");
     expect(page.svg).toContain("DISPATCH");
     expect(page.svg).not.toContain("UPSTAIRS");

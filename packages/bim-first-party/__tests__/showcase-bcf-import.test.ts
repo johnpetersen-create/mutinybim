@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { BCF_TOPIC_PROVIDER, buildSheetSceneFor, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, BCF_TOPIC_PROVIDER, buildSheetSceneFor, evaluateFormSchedule, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { BCF_IMPORT_SHOWCASE_FOREIGN_GLOBAL_ID, BCF_IMPORT_SHOWCASE_QUESTION, BCF_IMPORT_SHOWCASE_SHEET, BCF_IMPORT_SHOWCASE_TOPIC, BCF_IMPORT_SHOWCASE_VIEW } from "../src/seed/showcase-bcf-import";
 
@@ -24,8 +24,8 @@ describe("G-982 questions from BCF files", () => {
     expect(placed).toEqual([BCF_IMPORT_SHOWCASE_VIEW]);
     const svg = print(model);
     expect(svg).toContain("BCF TOPIC");
-    expect(svg).toContain(BCF_IMPORT_SHOWCASE_TOPIC.slice(0, 18));
-    expect(svg).toContain("Closer bracket clashes");
+    expect(svg).toContain(drawingCaps(BCF_IMPORT_SHOWCASE_TOPIC.slice(0, 18)));
+    expect(svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain(drawingCaps("Closer bracket clashes"));
   });
 
   it("the first file made one question on D104 that keeps its topic GUID, names the duct Showcase lacks and carries the comment as a reply", () => {
