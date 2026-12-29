@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { builtinFormTemplate, type Command, type ParamDef, type PartConnector, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 /**
@@ -100,4 +101,32 @@ export function showcaseCrossBusLineup(): readonly Command[] {
     { type: "create_sheet", sheetId: CROSS_BUS_SHEET, number: "E-205", name: "SWITCHBOARD CROSS-BUS LINEUP", discipline: "electrical", group: "Electrical", sortOrder: 508 },
     { type: "place_viewport", viewportId: "vp-sched-swbd-x", sheetId: CROSS_BUS_SHEET, viewId: CROSS_BUS_VIEW, center: { x: 420, y: 295 } },
   ];
+}
+
+/** Declared inventory for one section at the E-205 wireway. Clear interior
+ * dimensions are assumptions, independent of the model's exterior dimensions. */
+export function showcaseWirewayFill(): Command {
+  const result = builtinCalcRegistry().run({
+    calc: "nec.wireway_fill", necEdition: "2020",
+    inputs: {
+      enclosure: "metal_wireway", clear_height_in: 7, clear_depth_in: 7,
+      conductors: [{ size: "1", insulation: "THHN", count: 16 }],
+      current_carrying: 12, additional_splice_area_in2: 5,
+    },
+  });
+  if (!result.ok) throw new Error(`Showcase E-205 wireway fill: ${result.reason}`);
+  const v = Object.fromEntries(result.run.values.map(row => [row.key, row.value]));
+  return {
+    type: "create_text_note", ownerId: CROSS_BUS_SHEET, itemId: "note-wireway-fill", at: { x: 45, y: 72 }, width: 225, textSize: 3,
+    paragraphs: [
+      { runs: [{ text: "WIREWAY-X   /   NEC 2020 376.22 AND 376.56", bold: true }] },
+      ...[
+        "Example section calculated at setup. Assume 7 x 7 in clear.",
+        "16 x 1 AWG THHN, 12 current carrying. Splices add 5 in².",
+        `Wires: ${v.conductor_in2} in² of ${v.clear_in2} in². Fill ${v.fill_pct}% (20% limit).`,
+        `With splices: ${v.occupied_pct}% (75% limit). ${v.result}.`,
+        "Check each section, bend space, listing and ampacity separately.",
+      ].map(text => ({ runs: [{ text }] })),
+    ],
+  };
 }

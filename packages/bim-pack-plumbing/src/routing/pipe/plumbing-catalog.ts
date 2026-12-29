@@ -1,7 +1,7 @@
 import { catalogElementId, catalogKey, catalogRecords } from "@permitzip/bim-kernel";
 import { BUILTIN_PIPE_TYPES, type PipeTypeEntry } from "./pipe-types";
 import { DEFAULT_PLUMBING_SETTINGS_ENTRY, PLUMBING_SETTINGS_NAME, type PlumbingSettingsEntry } from "./plumbing-settings";
-import type { BimElement, ModelState } from "@permitzip/bim-kernel";
+import type { BimElement, ModelState, PipeSlopeRead } from "@permitzip/bim-kernel";
 
 /** Reading the plumbing records in the project's catalog. */
 
@@ -31,12 +31,13 @@ export function pipeTypeOf(model: Pick<ModelState, "elements">, name: string): P
 }
 
 /** A partial read may include this specific record without the rest of the catalog. */
-export function savedPlumbingSettings(elements: Readonly<Record<string, BimElement>>): PlumbingSettingsEntry | undefined {
-  const el = elements[catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME)];
+export function savedPlumbingSettings(elements: Readonly<Record<string, BimElement>> | PipeSlopeRead): PlumbingSettingsEntry | undefined {
+  const id = catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME);
+  const el = typeof elements === "function" ? elements(id) : elements[id];
   return el?.kind === "service_catalog" && el.entry.type === "plumbing_settings" ? el.entry : undefined;
 }
 
 /** The project's plumbing settings record, or the defaults (auto-sizing off) when none is saved. */
-export function projectPlumbingSettings(elements: Readonly<Record<string, BimElement>>): PlumbingSettingsEntry {
+export function projectPlumbingSettings(elements: Readonly<Record<string, BimElement>> | PipeSlopeRead): PlumbingSettingsEntry {
   return savedPlumbingSettings(elements) ?? DEFAULT_PLUMBING_SETTINGS_ENTRY;
 }

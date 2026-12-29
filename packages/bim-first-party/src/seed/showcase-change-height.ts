@@ -58,6 +58,7 @@ export function showcaseChangeHeightRuns(): readonly Command[] {
     type: "save_part_types",
     label: "Unit supply parts (M-208 demo)",
     types: [
+      { typeId: "showcase.m208.bearer", definition: definition("Trunk support", "Bearer", "generic", [], [420, 40, 40], -4 * IN - 20) },
       { typeId: TYPES.ahu, definition: definition("Air handler", "Vertical, 600 cfm (M-208 demo)", "mechanical_equipment", [duct("supply", "Supply", [0, 0, 508], [0, 0, 1], 10, 8)], [610, 508, 508], 254) },
       { typeId: TYPES.tee, definition: definition("Bullhead tee", "10\"x8\" (M-208 demo)", "duct_accessory", [duct("in", "In", [-203, 0, 0], [-1, 0, 0], 10, 8), duct("north", "North", [0, 203, 0], [0, 1, 0], 10, 8), duct("south", "South", [0, -203, 0], [0, -1, 0], 10, 8)], [406, 406, 254]) },
       { typeId: TYPES.reg, definition: definition("Sidewall register", "6\"x6\" (M-208 demo)", "air_terminal", [duct("neck", "Neck", [-38, 0, 0], [-1, 0, 0], 6, 6)], [76, 305, 203]) },
@@ -81,6 +82,8 @@ export function showcaseChangeHeightRuns(): readonly Command[] {
       register("sr-se", 18, -8, 0),
       { type: "route_run", idPrefix: `${runs}north`, levelId: "L1", domain: "duct", size: trunk, system, insulation: null, points: [], from: { kind: "part", partId: id("bt"), connectorId: "north" }, to: { kind: "part", partId: id("sr-n"), connectorId: "neck" } },
       { type: "route_run", idPrefix: `${runs}south`, levelId: "L1", domain: "duct", size: trunk, system, insulation: null, points: [], from: { kind: "part", partId: id("bt"), connectorId: "south" }, to: { kind: "part", partId: id("sr-s"), connectorId: "neck" } },
+      { type: "place_part", partId: id("bearer"), typeId: "showcase.m208.bearer", levelId: "L1", position: p(12, 5), offsetMm: CHANGE_HEIGHT_TRUNK_MM, mark: mark("S") },
+      { type: "set_run_support", partId: id("bearer"), segmentId: `${runs}north-s1` },
       { type: "route_run", idPrefix: `${runs}north-tap`, levelId: "L1", domain: "duct", size: tap, system, elevationMm: CHANGE_HEIGHT_TRUNK_MM, insulation: null, points: [p(12, 8), p(17, 8)], from: { kind: "run_branch", segmentId: `${runs}north-s1` }, to: { kind: "part", partId: id("sr-ne"), connectorId: "neck" } },
       { type: "route_run", idPrefix: `${runs}south-tap`, levelId: "L1", domain: "duct", size: tap, system, elevationMm: CHANGE_HEIGHT_TRUNK_MM, insulation: null, points: [p(12, -8), p(17, -8)], from: { kind: "run_branch", segmentId: `${runs}south-s1` }, to: { kind: "part", partId: id("sr-se"), connectorId: "neck" } },
     );
@@ -98,7 +101,7 @@ export function showcaseChangeHeightRuns(): readonly Command[] {
 export function showcaseChangeHeight(model: ModelState): readonly Command[] {
   const prefix = changeHeightRunPrefix(CHANGE_HEIGHT_TREES.lowered);
   const runs = Object.values(model.elements).filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && el.id.startsWith(prefix)).map((el) => el.id);
-  const set = collectHeightChange(model.elements, runs);
+  const set = collectHeightChange(model.elements, runs, { carrySupports: true });
   return [{ type: "move_elements", ids: [...set.elementIds], delta: { x: 0, y: 0 }, dzMm: -CHANGE_HEIGHT_DROP_MM }];
 }
 
@@ -148,8 +151,8 @@ export function showcaseChangeHeightSheet(model: ModelState): readonly Command[]
       paragraphs: [
         { runs: [{ text: "SHOWCASE: LOWER A DUCT NETWORK WITH ITS TERMINALS (ELEVATION AND PLAN BELOW)", bold: true }] },
         { runs: [{ text: "Two identical unit supply trees on Level 1. Each rises from the top of its air handler to 10'-0\" into a bullhead tee, splits north and south into 10\"x8\" trunks ending in sidewall registers, and has a side tap off each trunk to another register." }] },
-        { runs: [{ text: "Left (A): as drawn. Right (B): lowered 250 mm in one edit and one undo step. The trunks, elbow, taps, tee and the four registers moved together; the riser, joined to the air handler that stays, is 250 mm shorter. A drop that would shrink the riser below its shortest straight piece is refused, naming it." }] },
-        { runs: [{ text: "Script: routes.changeHeight({ prefixes: [\"m208-b-sa-\"], by: units.mm(-250) }). building.copyToLevels takes a dzMm per target level, so a copied floor can sit lower and its riser stretches. The change-height example demonstrates both." }] },
+        { runs: [{ text: "Left (A): as drawn. Right (B): lowered 250 mm in one edit and one undo step. The trunks, bearer, elbow, taps, tee and four registers moved together; the riser, joined to the air handler that stays, is 250 mm shorter. A drop that would shrink the riser below its shortest straight piece is refused, naming it." }] },
+        { runs: [{ text: "Script: routes.changeHeight(ctx, { prefixes: [\"m208-b-sa-\"], by: units.mm(-250), carrySupports: true }). building.copyToLevels takes a dzMm per target level, so a copied floor can sit lower and its riser stretches. The change-height example demonstrates both." }] },
         { runs: [{ text: "This elevation hides Level 2, because both trees stop below it. Other sections and elevations still draw it. Script: documents.setView with hideElements, as in the hide-levels example." }] },
       ],
     },

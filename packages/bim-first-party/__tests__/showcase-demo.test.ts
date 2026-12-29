@@ -29,7 +29,7 @@ import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { HUNG_PANELS_IDS } from "../src/seed/showcase-hung-panels";
-import { activeClassRegistry, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { activeClassRegistry, spaceRoleOf, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord, discoverBuildingGeometry, readSurfacePonding } from "@permitzip/bim-pack-civil";
@@ -1676,6 +1676,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1131",
       "A-1132",
       "A-1134",
+      "A-1150",
       "A-1156",
       "A-1147",
       "A-1135",
@@ -1770,6 +1771,7 @@ describe("createShowcaseDemoModel", () => {
       "FP-601",
       "FP-602",
       "FP-604",
+      "FP-607",
       "G-011",
       "G-012",
       "G-019",
@@ -1889,6 +1891,7 @@ describe("createShowcaseDemoModel", () => {
       "G-947",
       "G-950",
       "G-951",
+      "G-952",
       "G-955",
       "G-957",
       "G-958",
@@ -1902,6 +1905,7 @@ describe("createShowcaseDemoModel", () => {
       "G-979",
       "G-980",
       "G-982",
+      "G-984",
       "G-985",
       "G-986",
       "G-987",
@@ -1974,8 +1978,10 @@ describe("createShowcaseDemoModel", () => {
       "M-622",
       "M-701",
       "M-710",
+      "M-715",
       "M-720",
       "M-730",
+      "M-794",
       "P-001",
       "P-101",
       "P-102",
@@ -2003,6 +2009,7 @@ describe("createShowcaseDemoModel", () => {
       "P-134",
       "P-135",
       "P-140",
+      "P-146",
       "P-501",
       "Q-001",
       "Q-005",
@@ -2050,6 +2057,7 @@ describe("createShowcaseDemoModel", () => {
       "S-540",
       "S-541",
       "S-542",
+      "S-543",
       "S-601",
       "S-602",
       "S-603",
@@ -2127,7 +2135,10 @@ describe("createShowcaseDemoModel", () => {
 
     // The building's lit rooms and spaces: G-916's imported rooms and G-940's risk-report rooms stand apart, off the site, with no fixtures.
     const imported = new Set<string>([...Object.values(IFC_ROOM_IDS), ...Object.values(RISK_REPORT_ROOMS)]);
-    const lit = Object.values(model.elements).filter((e) => (e.kind === "room" || e.kind === "space") && !imported.has(e.id)).map((e) => e.id);
+    // A return plenum has no workplane. Request only lit spaces so a missing grid still fails this check.
+    const lit = Object.values(model.elements).filter((e) =>
+      (e.kind === "room" || (e.kind === "space" && spaceRoleOf(e) !== "plenum")) && !imported.has(e.id),
+    ).map((e) => e.id);
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true, spaceIds: lit });
     expect(normal.spaces.length).toBe(23); // 21 spaces + architect rooms Stair 1 and Roof Mechanical; the M-309 plenum is no room to light
     expect(normal.failingSpaces).toBe(0);
@@ -2149,6 +2160,11 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "FP-602") {
         const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const label of ["FP602-A", "14.82", "FP602-B", "17.71", "35.418 gpm at 14.356 psi", "Tee losses omitted", "No supply or compliance assessment"])
+          expect(plan).toContain(label);
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+      } else if (sh.number === "FP-607") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["FP607-A", "FP607-B", "fp607-valve", "fp607-size-f1", "fp607-size-f2", "Tee losses omitted", "No supply or compliance assessment"])
           expect(plan).toContain(label);
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "FP-604") {
@@ -2656,6 +2672,9 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text.match(/PASS: Stair landing 1/g)).toHaveLength(2);
         expect(text.match(/UNVERIFIED: 2 linked stair/g)).toHaveLength(2);
+        // A printed 3D view draws the linked stair until it is ours, then ours alone.
+        expect(text.match(/The linked stair/g)).toHaveLength(1);
+        expect(text.match(/Our stair only/g)).toHaveLength(2);
       } else if (sh.number === "G-925") {
         // A frame and one note quoting what a shared-only script reads: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(5);
@@ -2681,6 +2700,11 @@ describe("createShowcaseDemoModel", () => {
         expect(text).toContain("AREA OF ITS OUTLINE (M2)");
         expect(text).toContain("Classroom");
         expect(text).toContain("WALL FROM");
+      } else if (sh.number === "M-715") {
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(printed).toContain("Velocity at 0 s");
+        expect(printed).toContain("71 of 71 visible");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "M-720") {
         // A plan and an elevation of the imported duct and its flex, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(30);
@@ -2853,6 +2877,11 @@ describe("createShowcaseDemoModel", () => {
         // One short sanitary branch, its tags and the preview note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p117-pipe-grade")).toBe(true);
         expect(scene.primitives.length).toBeGreaterThan(50);
+      } else if (sh.number === "P-146") {
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["ONE RING", "100 psig", "20 SCFM", "35 SCFM", "p146-air"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-p146")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-140") {
         // Native synthetic off-grid spokes: the plan labels are measured from saved segments.
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
@@ -3056,6 +3085,10 @@ describe("createShowcaseDemoModel", () => {
         // One live schedule: the questions as BCF 3.0 topics (showcase-bcf-topics.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g980-bcf-topics")).toBe(true);
+      } else if (sh.number === "G-984") {
+        // One live block: the hard clashes on Level 2 as BCF 3.0 topics (showcase-bcf-clash-topics.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(60);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g984-bcf-clash-topics")).toBe(true);
       } else if (sh.number === "G-012") {
         // One live schedule: the design metrics, area by use and level (showcase-design-metrics.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
@@ -3135,6 +3168,12 @@ describe("createShowcaseDemoModel", () => {
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("IfcClassificationReference");
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g933-ifc-classification")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-952") {
+        // One live table: the codes two imported partitions stored and the codes the import left in the file (classification-import-showcase.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("Left in the linked file");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g952-ifc-classification-import")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-033") {
         // One bar chart, also on G-032, and a note (showcase-live-charts.test.ts compares the two).
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -3204,6 +3243,9 @@ describe("createShowcaseDemoModel", () => {
         for (const text of ["3 FINDINGS", "2 CHANGED", "NO FINDINGS", "1 CHANGED"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g947-risk-changes")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "M-794") {
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["0 min after release stopped", "20 min after release stopped", "S = Sample release", "Room air speed (m/s)"]) expect(printed).toContain(label);
       } else if (sh.number === "S-701") {
         // One live calculation block and its note, no views: the seismic base shear table (showcase-seismic-base-shear.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -4313,7 +4355,8 @@ describe("createShowcaseDemoModel", () => {
       .filter((v) => !resolveViewProps(model.elements, v).props.discipline)
       .map((v) => v.id);
     // S-617's coordination plan and the views of S-627, S-649 and S-650 have none on purpose: a view for one discipline leaves out every other trade's runs.
-    expect(missingDisciplineViews).toEqual(["view-s617-plan-l2", "view-s627-plan", "view-s627-sec-1", "view-s627-sec-2", "view-s627-sec-3", "view-s649-plan", "view-s649-drawn", "view-s649-moved", "view-s650-joists", "view-s650-wall"]);
+    // G-934's plan has none either: it is the plan an IFC import makes, which shows every trade.
+    expect(missingDisciplineViews).toEqual(["view-s617-plan-l2", "view-s627-plan", "view-s627-sec-1", "view-s627-sec-2", "view-s627-sec-3", "view-s649-plan", "view-s649-drawn", "view-s649-moved", "view-s650-joists", "view-s650-wall", "view-g934-ifc-import-checks-plan"]);
 
     // Verify new-feature showcase coverage:
     // 1. Live feeder kVA demand load tags enabled on both One-Line diagrams (#168)

@@ -86,7 +86,7 @@ it.each(['done', 'failed'])('a %s proposal offers one product a material, none p
   fireEvent.click(screen.getByRole('button', { name: 'Propose selected sizes and materials' }))
   await waitFor(() => expect(start).toHaveBeenNthCalledWith(2, {
     projectId: 'p', referenceId: 'ref',
-    body: { agreementVersion: 'v1', name: 'Plumbing chosen', reviewPipeSizesFromRun: { runId, groupIds: [size.id] }, choosePipeMaterialsFromRun: { runId, groupIds: [pvc.id] } },
+    body: { agreementVersion: 'v1', name: 'Plumbing chosen', floorPlans: true, reviewPipeSizesFromRun: { runId, groupIds: [size.id] }, choosePipeMaterialsFromRun: { runId, groupIds: [pvc.id] } },
   }))
 })
 
@@ -171,7 +171,7 @@ it('revisits the original offers together without copying a previous proposal or
   fireEvent.click(screen.getByRole('button', { name: submit }))
   await waitFor(() => expect(start).toHaveBeenNthCalledWith(4, {
     projectId: 'p', referenceId: 'ref',
-    body: { agreementVersion: 'v1', name: 'Revised', reviewPipeSizesFromRun: { runId, groupIds: [size.id] },
+    body: { agreementVersion: 'v1', name: 'Revised', floorPlans: true, reviewPipeSizesFromRun: { runId, groupIds: [size.id] },
       choosePipeMaterialsFromRun: { runId, groupIds: [abs.id, copper.id] } },
   }))
 })

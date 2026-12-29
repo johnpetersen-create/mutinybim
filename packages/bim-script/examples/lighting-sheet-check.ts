@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Check a lighting sheet the way it prints. A sample office on a level of its
- * own gets one troffer, a plan with normal photometrics on, and a
+ * own gets one troffer, a plan with a normal lighting heatmap, and a
  * sheet that places the plan. The photometric-sheet-incomplete check warns
  * that no photometric summary schedule is on the sheet. The script then places
  * one, and the check finds nothing.
@@ -35,7 +35,7 @@ export default defineScript({
     electrical.setLuminaireIes(ctx, light, { profile: "troffer_2x4_led" });
 
     const plan = documents.planView(ctx, { level, name: "Sample lighting plan", discipline: "electrical", scale: 48 });
-    electrical.enablePhotometricOverlay(ctx, plan, { mode: "normal", gridSpacing: ft(2) });
+    electrical.enablePhotometricOverlay(ctx, plan, { mode: "normal", showHeatmap: true, gridSpacing: ft(2) });
     const sheet = documents.sheet(ctx, { number: "E-900", name: "SAMPLE LIGHTING" });
     documents.place(ctx, sheet, plan, { x: mm(200), y: mm(250) });
 

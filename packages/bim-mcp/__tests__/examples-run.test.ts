@@ -50,6 +50,14 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("balances the two simultaneous compressed air loads around the routed ring", async () => {
+    const { model, report } = await run("compressed-air-loop");
+    expect(ofKind(model, "run_segment")).toHaveLength(7);
+    expect(report?.find(r => r.label === "Total SCFM")?.value).toBeCloseTo(55, 8);
+    expect(report?.find(r => r.label === "Maximum drop in psi")?.value).toBeCloseTo(0.239898, 5);
+    expect(report?.find(r => r.label === "Pipe spans")?.value).toHaveLength(10);
+  });
+
   it("runs The Garage as a read-only report on Showcase A-109 through the core tools", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["the-garage"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
     expect(result.report?.[0]?.value).toMatchObject({
@@ -1903,7 +1911,13 @@ describe("examples: every showcase script runs through the core tools", () => {
       repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
-    expect(result.report).toMatchObject(["RAIL-A", "COLUMN-A", "PALLET-A1"].map((meets) => ({ value: { state: "blocked", meets } })));
+    expect(result.report).toMatchObject([
+      ...["RAIL-A", "COLUMN-A", "PALLET-A1"].map((meets) => ({ value: { state: "blocked", meets } })),
+      { value: {
+        part: "PLAY-1", grade: "outer", reason: "saved-modeled-convex-extrusion-envelope",
+        unresolved: false, contacts: 0,
+      } },
+    ]);
   }, 120_000);
 
   it("yard-race names what stops each machine on G-452 and finishes the race without saving", async () => {
@@ -2159,7 +2173,8 @@ describe("examples: every showcase script runs through the core tools", () => {
         expect.objectContaining({ point: "hp1-saddle#1", support: "RS-1", run: "hp1-raceway-s1", slab: "slab-l2-main", beam: null, drill: { x_mm: 261, y_mm: 1722, elevation_mm: 3455 }, flags: ["clear"] }),
         expect.objectContaining({ point: "hp1-saddle#2", drill: { x_mm: 349, y_mm: 1722, elevation_mm: 3455 }, flags: ["clear"] }),
       ] },
-      { label: "No structure above", value: "none" },
+      // The two Showcase trunk bearers are away from the main building and have no slab above them.
+      { label: "No structure above", value: ["A-S: No slab or deck above this point.", "B-S: No slab or deck above this point."] },
     ]);
     const wide = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES["anchor-drill-points"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { zoneIn: 12 } });
     const rows = (wide.preview?.report as { value: { point: string; flags: string[] }[] }[] | undefined)?.[0]?.value ?? [];
@@ -2418,6 +2433,27 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Showcase wh-1"]).toEqual(expect.arrayContaining([expect.objectContaining({ list: "firm:csi_2018", code: "22 30 00", from: "instance" })]));
     expect(report["Showcase rtu-1"]).toEqual(expect.arrayContaining([expect.objectContaining({ list: "firm:csi_2018", code: "23 74 00", from: "instance" })]));
   }, 120_000);
+
+  it("ifc-classification-import reads the codes the two partitions on Showcase G-952 brought from their file, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-classification-import"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["W-CODE-1 codes"]).toEqual([
+      { list: "ifc:uniformat_ii", code: "C1010", title: null, status: "unknown_system" },
+      { list: "ifc:masterformat_2018", code: "04 22 00", title: null, status: "unknown_system" },
+    ]);
+    expect(report["W-CODE-2 codes"]).toEqual([
+      { list: "ifc:uniformat_ii", code: "C1010", title: null, status: "unknown_system" },
+      { list: "ifc:masterformat_2018", code: "04 22 19", title: null, status: "unknown_system" },
+    ]);
+    expect(report["Code lists from the file"]).toEqual(["ifc:masterformat_2018", "ifc:uniformat_ii"]);
+  }, 120_000);
+
+  it("ifc-classification-import reports and stops on a model without the walls", async () => {
+    const result = await run("ifc-classification-import");
+    expect(result.steps).toBe(0);
+    expect((result.report ?? []).map((r) => r.label)).toEqual(["No imported walls"]);
+  });
 
   it("ifc-import-checks compares the five imported objects on Showcase G-934 with what their file says, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-import-checks"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
@@ -4673,6 +4709,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const zStart = (id: string) => field<{ z: number }>(r.model.elements[id], "start")!.z;
     const offset = (id: string) => field<number>(r.model.elements[id], "offsetMm")!;
     // Level 1: the tree at 10'-0" less 250 mm; the riser still starts on 1C-AH's supply, 20" up.
+    expect(offset("bearer-1c")).toBeCloseTo(10 * 304.8 - 250, 3);
     expect(offset("bt-1c")).toBeCloseTo(10 * 304.8 - 250, 3);
     for (const id of ["sr-1c-n", "sr-1c-s", "sr-1c-ne", "sr-1c-se"]) expect(offset(id)).toBeCloseTo(10 * 304.8 - 250, 3);
     expect(zStart("sa-1c-riser-s1")).toBeCloseTo(20 * 25.4, 3);
@@ -4683,7 +4720,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(field<{ start: { elementId: string } }>(r.model.elements["sa-2c-riser-s1"], "links")?.start.elementId).toBe("ah-2c");
     // The source riser was 250 mm longer before it was lowered; the copy's is 70 mm shorter than that.
     expect(z("sa-2c-riser-s1") - zStart("sa-2c-riser-s1")).toBeCloseTo(z("sa-1c-riser-s1") + 250 - zStart("sa-1c-riser-s1") - 70, 3);
-    expect(r.label).toBe("Lowered unit 1C 250 mm (15 pieces, 5 of them parts; sa-1c-riser-s1 stretched) and copied it to Level 2 70 mm lower (sa-2c-riser-s1 stretched)");
+    expect(r.label).toBe("Lowered unit 1C 250 mm (16 pieces, 6 of them parts; sa-1c-riser-s1 stretched) and copied it to Level 2 70 mm lower (sa-2c-riser-s1 stretched)");
   }, 120_000);
 
   it("air-schematic-fit: the supply air schematic fits the width asked, with its title and notes, one station per damper and caps with no airflow", async () => {
@@ -5005,6 +5042,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(vis).toMatch(/<Component IfcGuid="[0-9A-Za-z_$]{22}">.*<AuthoringToolId>d-104<\/AuthoringToolId>/s);
   }, 300_000);
 
+  it("clash-findings-bcf writes the hard clashes on Showcase Level 2 as BCF 3.0 topics: G-984's GUIDs, GlobalIds of the IFC export, a camera on each clash", async () => {
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["clash-findings-bcf"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [file] = exported ?? [];
+    expect([file?.target, file?.mime, file?.fileName]).toEqual(["bcf", "application/x-bcf", "level-2-clashes.bcf"]);
+    const listed = report?.find((r) => r.label === "BCF topics")?.value as { topic: string; type: string; priority: string; elements: string[]; viewpoint: string }[];
+    expect(listed).toHaveLength(5);
+    for (const t of listed) expect(t).toMatchObject({ type: "Clash", viewpoint: "looks at the clash point" });
+    expect(file?.metadata).toMatchObject({ counts: { topics: 5, viewpoints: 5 } });
+    const files = readStoredZip(new Uint8Array(await readFile(file!.filePath!)));
+    const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b);
+    const markups = [...files].filter(([n]) => n.endsWith("/markup.bcf"));
+    expect(markups.map(([, b]) => /<Title>([^<]*)<\/Title>/.exec(text(b))?.[1])).toEqual(listed.map((t) => t.topic.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;")));
+    // Each viewpoint selects the finding's elements by GlobalId, on an orthographic camera.
+    const [firstPath] = markups[0]!;
+    const vis = text(files.get(firstPath.replace("markup.bcf", "viewpoint.bcfv")));
+    expect(vis).toContain("<OrthogonalCamera>");
+    for (const id of listed[0]!.elements) expect(vis).toContain(`<AuthoringToolId>${id}</AuthoringToolId>`);
+  }, 300_000);
+
   it("questions-bcf on a model with no questions says so and writes no file", async () => {
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["questions-bcf"] ?? "", { repoRoot: REPO_ROOT, modelId: "bcf-no-questions", start: "starter" });
     expect(exported).toBeUndefined();
@@ -5062,18 +5118,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/no saved survey basis/);
   }, 120_000);
 
-  it("anchor-layout-points writes RS-1's two ceiling anchors and its insertion point into the CSV point file, as E-105 rings them", async () => {
+  const unhostedBearers = [
+    expect.stringContaining("m208-a-bearer#1 of A-S: No slab or deck"),
+    expect.stringContaining("m208-b-bearer#1 of B-S: No slab or deck"),
+  ];
+
+  it("anchor-layout-points writes three support insertions and only the two hosted RS-1 holes", async () => {
     const { exported, report, steps } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(steps).toBe(0);
     const [file] = exported ?? [];
     expect([file?.target, file?.mime, file?.fileName]).toEqual(["layout-points-csv", "text/csv", "L1-anchors.csv"]);
     const listed = report?.find((r) => r.label === "Drill points")?.value as { name: string; code: string; elevation: number }[];
-    expect(listed.map((p) => `${p.name}:${p.code}`)).toEqual(["RS-1:part", "RS-1-A1:anchor", "RS-1-A2:anchor"]);
-    expect(report?.find((r) => r.label === "Left out")?.value).toBe("none");
-    expect(file?.metadata).toMatchObject({ counts: { points: 3, part: 1, anchor: 2 } });
+    expect(listed.map((p) => `${p.name}:${p.code}`)).toEqual(["RS-1:part", "A-S:part", "B-S:part", "RS-1-A1:anchor", "RS-1-A2:anchor"]);
+    expect(report?.find((r) => r.label === "Left out")?.value).toEqual(unhostedBearers);
+    expect(file?.metadata).toMatchObject({ counts: { points: 5, part: 3, anchor: 2 } });
     const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
     expect(lines[0]).toBe("name,northing,easting,elevation,code");
-    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["RS-1", "RS-1-A1", "RS-1-A2"]);
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["RS-1", "A-S", "B-S", "RS-1-A1", "RS-1-A2"]);
     // The holes are at the Level 2 slab underside, 3455 mm up, the same elevation routes.anchorPoints gives; the CSV is in US survey feet from the saved 102 ft.
     const usFt = 1_200_000 / 3937;
     const anchorElevation = Number(lines.find((l) => l.startsWith("RS-1-A1,"))?.split(",")[3]);
@@ -5086,12 +5147,19 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     if (saddle?.kind !== "part") throw new Error("Expected the RS-1 support");
     const start = { ...model, elements: { ...model.elements, [saddle.id]: { ...saddle, position: { x: -1_000_000, y: -1_000_000 } } } };
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start });
-    expect(report?.find((r) => r.label === "Drill points")?.value).toMatchObject([{ name: "RS-1", code: "part" }]);
+    expect(report?.find((r) => r.label === "Drill points")?.value).toMatchObject(["RS-1", "A-S", "B-S"].map(name => ({ name, code: "part" })));
     expect(report?.find((r) => r.label === "Left out")?.value).toEqual([
       expect.stringContaining("hp1-saddle#1 of RS-1: No slab or deck"),
       expect.stringContaining("hp1-saddle#2 of RS-1: No slab or deck"),
+      ...unhostedBearers,
     ]);
-    expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 1, part: 1 } });
+    expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 3, part: 3 } });
+    const drill = await runExample(KIT_EXAMPLE_SOURCES["anchor-drill-points"] ?? "", { repoRoot: REPO_ROOT, start });
+    expect(drill.steps).toBe(0);
+    expect(drill.report?.find((r) => r.label === "Anchor points")?.value).toMatch(/^No drill points/);
+    expect(drill.report?.find((r) => r.label === "No structure above")?.value).toEqual(
+      ["RS-1", "RS-1", "A-S", "B-S"].map(mark => `${mark}: No slab or deck above this point.`),
+    );
   }, 120_000);
 
   it("refuses mixed wall selectors and writes wall, part and anchor rows from separate selectors", async () => {

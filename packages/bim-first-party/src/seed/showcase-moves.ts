@@ -47,7 +47,11 @@ const rail = () => part("Raised rail", [
 ]);
 
 /** Hung on its lower left corner in plan, so turning the part swings the leaf. */
-const leaf = () => part("Door leaf", [{ plan: [0, -40, 900, 0], z: [10, 2110], material: TIMBER }]);
+const leaf = () => part("Door leaf", [
+  { plan: [0, -40, 900, 0], z: [10, 2110], material: TIMBER },
+  // Only the pivot shoe touches the slab. The leaf retains its 10 mm clearance.
+  { plan: [0, -40, 40, 0], z: [0, 10], material: STEEL },
+]);
 const column = () => part("Column", [{ plan: [-150, -150, 150, 150], z: [0, 2700] }]);
 const pallet = () => part("Pallet of goods", [
   ...[-450, 0, 450].map((x): Piece => ({ plan: [x - 50, -500, x + 50, 500], z: [0, 110], material: TIMBER })),
@@ -176,7 +180,7 @@ export function showcaseMovesSheet(): readonly Command[] {
     showcaseTable(sheetId, "note-g451-answers", 2.6, 22, 179, 318, "CONFIRMED CONTACTS", [
       "Move | Meets | Moves says | By hand",
       `FORKLIFT-A drives ${forklift.travelMm.toLocaleString("en-US")} mm ahead | Its carriage meets RAIL-A. The forks pass under | ${forklift.stopsMm.toLocaleString("en-US")} mm | 6,930 - 930`,
-      `DOOR-A swings ${door.travelDeg} degrees open | The leaf meets the corner of COLUMN-A | ${door.stopsDeg} degrees | atan(600 / 500)`,
+      `DOOR-A swings ${door.travelDeg} degrees open | Floor pivot, leaf meets COLUMN-A | ${door.stopsDeg} degrees | atan(600 / 500)`,
       `TRUCK-A turns left | Its counterweight swings right into PALLET-A1 | ${lorry.stopsMm.toLocaleString("en-US")} mm | 1500 + 1800 x (atan(2100/2370) - acos(2800/hypot(2100,2370)))`,
     ]),
     {
@@ -185,7 +189,7 @@ export function showcaseMovesSheet(): readonly Command[] {
         { runs: [{ text: "TRY IT", bold: true }] },
         { runs: [{ text: "Run check-showcase-moves, move RAIL-A, COLUMN-A or PALLET-A1, then run it again. The upper row shows copies at the original contacts. Run check-joint-path for ARM-A, then check-driven-arm to replay its declared stick hitting PEG-A at 45 degrees." }] },
         { runs: [{ text: "Or hop in: open the 3D view Hop in the forklift, start a walk, face FORKLIFT-A, press E and hold W. Moves stops it at the rail and the screen says what met what." }] },
-        { runs: [{ text: "Moves can't read every obstacle here. Something could stop each move sooner. The script reports how far it proved clear. With no known contact it says not-proven." }] },
+        { runs: [{ text: "Moves reports the proven prefix, not a clearance guarantee. The script also reads parked PLAY-1 on G-441: its outer bound may exclude contact, never witness it." }] },
       ],
     },
   ];

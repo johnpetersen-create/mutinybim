@@ -36,7 +36,9 @@ export default defineScript({
       beam_mm: p.beamDistanceMm,
       opening_mm: p.openingDistanceMm,
       flags: p.flags.length ? p.flags : ["clear"],
-    })) : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+    })) : anchors.unhosted.length
+      ? "No drill points. See the supports listed under No structure above."
+      : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
     ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);

@@ -134,6 +134,19 @@ describe("chart axes and marks", () => {
     expect(d.x.ticks.map((t) => t.label)).toContain("06:00");
   });
 
+  it("prints small air speeds on an explicit mm/s axis and keeps source values in SI", () => {
+    for (const [unit, speed] of [["m/s", 0.012], ["mm/s", 12]] as const) {
+      const d = drawn(chart({
+        sources: [table([{ id: "x", label: "POINT" }, { id: "y", label: "SPEED", unit }], [[1, speed], [2, 0]])],
+        axes: { y: { unit: "mm/s", min: 0, max: 16, step: 4 } },
+        layers: [{ mark: "line", fields: { x: "x", y: "y" } }],
+      }));
+      expect(d.y.label).toBe("SPEED (mm/s)");
+      expect(d.y.ticks.map(t => t.label)).toEqual(["0", "4", "8", "12", "16"]);
+      expect(d.series[0]?.points[0]?.y).toBeCloseTo(0.012, 10);
+    }
+  });
+
   it("prints feet and inches on a length axis", () => {
     const d = drawn(chart({ sources: [table([{ id: "x", label: "X" }, { id: "y", label: "HEIGHT", unit: "ft" }], [[1, 8], [2, 12]])], layers: [{ mark: "line", fields: { x: "x", y: "y" } }] }));
     expect(d.y.label).toBe("HEIGHT");

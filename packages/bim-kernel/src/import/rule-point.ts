@@ -1,4 +1,5 @@
 import type { UnitSystem } from "../display-units";
+import type { MeshCrossingBudget } from "../part-model/mesh-crossing";
 import type { MeshFileInfo } from "../part-model/mesh-file";
 import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
@@ -58,6 +59,8 @@ export interface ImportRuleContext {
    * `join.connector` is the id of the part's connector at that point.
    */
   joinedTo(port: ImportPort): readonly ImportJoin[];
+  /** Steps left this import for checking that meshes keep clear of themselves (`meshCrossesItself`), shared by every product. Absent: no limit past each mesh's own. */
+  readonly meshChecks?: MeshCrossingBudget;
   /**
    * Every product of the file that has this product's type, itself among them, in the file's order: what a type
    * made here must hold for all of them. A product with no type is alone.

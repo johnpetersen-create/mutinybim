@@ -658,6 +658,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.max(leaf.start.x, leaf.end.x) + leaf.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
       offCampus.push(leaf.id);
     }
+    // G-952 imports two coded partitions west of the DWG. Both must stay unmatched.
+    for (const id of ["imp.showcase-ifc-codes.0cOdEsWaLlOnE0dQX3x8v1", "imp.showcase-ifc-codes.0cOdEsWaLlTwO0dQX3x8v2"]) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall") throw new Error(`Missing G-952 imported wall ${id}`);
+      expect(Math.max(wall.start.x, wall.end.x) + wall.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // The two G-934 imported walls are west of the survey, including both faces.
     for (const id of ["imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2"]) {
       const wall = showcase.elements[id];

@@ -34,10 +34,15 @@ import {
   straightPiece,
   tradeSizeEnvelope,
   mountedGeometry,
+  meshFileBodyOf,
+  partIsSlab,
+  placedMeshLine,
+  type MeshLineReader,
   mountedPositions,
   mountPoint,
   lyingConvexPieces,
   partConvexPieces,
+  partMesh,
   partHollowPrisms,
   partJoinedPrisms,
   PartModelError,
@@ -75,6 +80,7 @@ import {
   type RunSize,
   type SweepState,
   type Vec3,
+  partTypeIsSlab,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { storedDuct, storedEquipment, storedMark } from "./stored-mechanical";
@@ -113,6 +119,12 @@ export interface ElementShape {
   readonly box: Aabb;
   /** Built lazily; may throw for a part whose geometry doesn't resolve (callers report it). */
   readonly pieces: () => readonly Convex[];
+  /**
+   * A part that stands for a slab, its whole shape one mesh file: where a vertical line runs through it, read from the
+   * file's own triangles (holes and inside corners stay open, as the convex pieces can't keep them). Null from it: the
+   * file isn't loaded, or the mesh gives no clear answer at that point. Unset for any other element.
+   */
+  readonly line?: () => MeshLineReader | null;
 }
 
 const sub3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -477,6 +489,33 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
   return out;
 }
 
+/**
+ * Before the geometry engine loads, a part whose whole shape is one loaded mesh file, as one convex piece: the plan
+ * hull of the file's own points over their height, as a linked body is read. Never past the part's box, and closer
+ * than its feature boxes for a turned or triangular body. Null for any other part, or a file not loaded.
+ */
+function meshFileOutlinePiece(type: PartTypeElement, el: PartInstance, z: number): Convex | null {
+  if (!meshFileBodyOf(type.definition)) return null;
+  let positions: ArrayLike<number>;
+  try {
+    positions = partMesh(type.definition, el.values, "medium").positions;
+  } catch {
+    // not skipped: the part is then read by its feature boxes, as before this piece existed
+    return null;
+  }
+  const mounted = mountedPositions(positions, el.mount);
+  const plan: { x: number; y: number }[] = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i + 2 < mounted.length; i += 3) {
+    plan.push(partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 }));
+    const h = z + (mounted[i + 2] ?? 0);
+    lo = Math.min(lo, h);
+    hi = Math.max(hi, h);
+  }
+  const ring = convexHull2(plan);
+  return ring.length >= 3 && hi > lo ? prismConvex(ring, lo, hi) : null;
+}
+
 /** A type + size's cells with their face and edge directions, in the part's own frame. The kernel keeps one list per type + size. */
 const cellHulls = new WeakMap<readonly CutBlock[], readonly { readonly whole: Convex; readonly cells: readonly Convex[] }[]>();
 
@@ -512,7 +551,7 @@ function placedCells(blocks: readonly CutBlock[], part: PartInstance, baseMm: nu
 }
 
 /** Mark only a fallback actually used by the narrow phase, for reporting. */
-type PartApproximation = "mesh" | "features" | "loft envelopes";
+type PartApproximation = "mesh" | "mesh outline" | "features" | "loft envelopes";
 const approximations = new WeakMap<readonly Convex[], PartApproximation>();
 /** The fallback used for these pieces, independent of how a finding describes it. */
 export function partShapeBasis(pieces: readonly Convex[]): PartApproximation | undefined {
@@ -521,15 +560,23 @@ export function partShapeBasis(pieces: readonly Convex[]): PartApproximation | u
 export function usesMeshHulls(pieces: readonly Convex[]): boolean {
   return partShapeBasis(pieces) === "mesh";
 }
+/** Pieces only roughly the part's shape: the mesh file's plan hull before the geometry engine loads, or feature boxes. */
+export function coarsePieces(pieces: readonly Convex[]): boolean {
+  const source = approximations.get(pieces);
+  return source === "mesh outline" || source === "features";
+}
 export function partApproximation(pieces: readonly Convex[]): string | undefined {
   const source = partShapeBasis(pieces);
-  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source;
+  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source === "mesh outline" ? "the mesh file's plan hull" : source;
 }
 
-/** Whether a part was measured on boxes round its features, holes filled, and not on its own shape. */
+/**
+ * Whether a part was measured on an outline round it, holes filled, and not on its own shape: boxes round its features,
+ * envelopes round its lofts, or, before the geometry engine loads, the plan hull of its mesh file.
+ */
 export function measuredOnOutline(pieces: readonly Convex[]): boolean {
   const source = partShapeBasis(pieces);
-  return source === "features" || source === "loft envelopes";
+  return source === "features" || source === "loft envelopes" || source === "mesh outline";
 }
 
 /**
@@ -960,6 +1007,9 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
  */
 export function partBodyRole(elements: Elements, part: PartInstance, type: PartTypeElement): BodyRole {
   if (elementViewCategory(elements, part) === "structure") return "structure";
+  // Building fabric, as a native slab is: a slab brought in from IFC as its exact shape (written back as the slab it
+  // was) is checked against, and starts no clash of its own where it rests on a wall or meets the next plate.
+  if (partTypeIsSlab(type)) return "architecture";
   const category = type.definition.category;
   return category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
 }
@@ -1202,7 +1252,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const box = primsBox(el, prims, z);
       if (!box) return null;
       const role = partBodyRole(elements, el, type);
-      return { role, box, pieces: () => {
+      const line = meshFileBodyOf(type.definition) && partIsSlab(elements, el) ? () => placedMeshLine(type.definition, el, z) : undefined;
+      return { role, box, ...(line ? { line } : {}), pieces: () => {
         if (type.definition.model) {
           const geometry = partClashGeometry(type.definition, el.values);
           const cells = geometry?.kind === "prisms" ? null : partClashCells(type.definition, el.values);
@@ -1220,10 +1271,12 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
+          // The engine's own reading of the solid; before it loads, a mesh file's outline; else the feature boxes.
           const mesh = modeledPartPieces(type, el, z);
-          const approximate = mesh ?? partPieces(el, prims, z);
-          if (mesh && extras.length) approximate.push(...partPieces(el, extras, z));
-          approximations.set(approximate, mesh ? "mesh" : "features");
+          const outline = mesh ? null : meshFileOutlinePiece(type, el, z);
+          const approximate = mesh ?? (outline ? [outline] : partPieces(el, prims, z));
+          if ((mesh || outline) && extras.length) approximate.push(...partPieces(el, extras, z));
+          approximations.set(approximate, mesh ? "mesh" : outline ? "mesh outline" : "features");
           return approximate;
         }
         return partPieces(el, prims, z);

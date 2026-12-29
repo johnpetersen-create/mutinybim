@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { importObjectCheckRows, landImport, lengthText, planIfcImport, type Command, type ImportExtrusion, type ImportFieldValue, type ImportGroup, type ImportPoint, type ImportProduct, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+import { importObjectCheckRows, landImport, lengthText, levelFloorPlans, modelLevels, planIfcImport, type Command, type ImportExtrusion, type ImportFieldValue, type ImportGroup, type ImportPoint, type ImportProduct, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * G-934 (#2339): the import report's object checks. Five objects come in through the kernel's own import path
@@ -14,6 +14,9 @@ import { importObjectCheckRows, landImport, lengthText, planIfcImport, type Comm
  * - F-CHK-1, a 200 slab with its top on Level 1: bottom and thickness Preserved.
  * - F-CHK-2, a slab sunk 300 below Level 1: it keeps that offset, so its bottom and thickness are Preserved.
  * - D-CHK-1, a duct in one supply system: its system is Preserved.
+ *
+ * The plan beside the checks is the floor plan the import makes for the file's own floor (`levelFloorPlans`): asked of the five
+ * objects alone, because the Showcase's Level 1 has a floor plan and so gets no second one.
  *
  * Synthetic, in its own hidden group, west of the campus and clear of every other sheet's demo.
  */
@@ -147,6 +150,18 @@ export function showcaseIfcImportChecks(model: ModelState): { readonly model: Mo
   return { model: landed.model, rows };
 }
 
+/** The `create_view` the import makes for the file's floor, asked of the five objects and the levels alone. */
+export function ifcImportFloorPlan(model: ModelState): Extract<Command, { type: "create_view" }> {
+  const ids = Object.values(IFC_IMPORT_CHECKS_IDS);
+  const elements = Object.fromEntries([...modelLevels(model).map((l) => l.id), ...ids].flatMap((elementId) => {
+    const el = model.elements[elementId];
+    return el ? [[elementId, el] as const] : [];
+  }));
+  const [plan] = levelFloorPlans({ ...model, elements, connections: [] }, { elementIds: ids }).commands;
+  if (!plan) throw new Error("G-934: the import made no floor plan of its floor");
+  return plan;
+}
+
 /** Sheet G-934: the receipt's object checks for the five objects, a plan of them, and what the checks prove. */
 export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly IfcImportCheckRow[]): Command[] {
   const landed = Object.values(IFC_IMPORT_CHECKS_IDS).filter((elementId) => model.elements[elementId]);
@@ -158,7 +173,7 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
     { key: "landed", label: "LANDED" },
     { key: "result", label: "RESULT" },
   ];
-  const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
+  const floorPlan = ifcImportFloorPlan(model);
   return [
     { type: "create_group", groupId: GROUP, name: "G-934 IFC Import Checks", description: "Two walls, two slabs and a duct from a synthetic IFC file; shown only on G-934.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
@@ -177,12 +192,8 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
         },
       },
     },
-    {
-      type: "create_view", viewId: PLAN, name: "IFC import checks: plan", viewType: "floor_plan",
-      crop: { min: at(-500, -1000), max: at(7000, 9000) },
-      // Mechanical shows the supply run with the walls and slabs beneath it. A general plan omits the run.
-      props: { level: "Level 1", scale: 100, discipline: "mechanical", groupDisplay: { [GROUP]: "show" } },
-    },
+    // What the import makes, under this sheet's own id and name, plus the group these objects hide in elsewhere.
+    { ...floorPlan, viewId: PLAN, name: "IFC import checks: plan", props: { ...floorPlan.props, groupDisplay: { [GROUP]: "show" } } },
     { type: "create_sheet", sheetId: SHEET, number: "G-934", name: "IFC IMPORT CHECKS", discipline: "general", group: "Coordination", sortOrder: 934, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g934-ifc-import-checks", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.5,
@@ -191,9 +202,10 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
         { runs: [{ text: "For each sampled object, the import receipt compares the file's IFC entity with the landed class's registered entity, the storey of one explicit containment with the level used, the one directly assigned system with a run's system, and a plain flat slab's bottom and thickness." }] },
         { runs: [{ text: "Preserved: kept. Changed: another value. Unread: the file doesn't say it unambiguously (two storeys, two systems, a sloped or cut slab), so nothing is guessed from height or name. Not carried: a level matched to the storey only by name and height carries no storey GlobalId." }] },
         { runs: [{ text: "The receipt samples up to 60 objects per outcome. It is not a whole-file fidelity check. Run ifc-import-checks to make the same comparison with ifc.importChecks(ctx, id, file)." }] },
+        { runs: [{ text: "The plan is the one the import makes for the file's Level 1: every trade, with 3 m clear round the work. A floor that already has a floor plan gets no second one; documents.floorPlans(ctx) does the same in a script." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks", sheetId: SHEET, viewId: TABLE, center: { x: 122, y: 168 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks-plan", sheetId: SHEET, viewId: PLAN, center: { x: 276, y: 152 }, scale: 100, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g934-ifc-import-checks-plan", sheetId: SHEET, viewId: PLAN, center: { x: 276, y: 152 }, scale: 200, title: "none" },
   ];
 }

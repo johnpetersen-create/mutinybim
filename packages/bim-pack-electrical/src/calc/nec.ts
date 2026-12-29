@@ -220,7 +220,7 @@ export interface FillResult {
   readonly cite: readonly Citation[];
 }
 
-function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]) {
+export function conductorInventory(nec: NecEdition, conductors: readonly Omit<FillConductor, "role">[]) {
   const t = nec.tables;
   const missing: string[] = [];
   let area = 0;
@@ -231,6 +231,12 @@ function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly 
     else area += a * c.count;
     n += c.count;
   }
+  return { area, n, missing };
+}
+
+function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]) {
+  const t = nec.tables;
+  const { area, n, missing } = conductorInventory(nec, conductors);
   const pct = n === 1 ? t.FILL_PERCENT.one : n === 2 ? t.FILL_PERCENT.two : t.FILL_PERCENT.overTwo;
   return {
     conductors: n,

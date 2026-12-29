@@ -8,7 +8,7 @@
 import { elementKindsInForce, surfaceFaceKinds, type ElementKind, componentBaseMm, componentHeightMm, componentPlanOutline, elementValues, faceExtent, isLiveElement, kindBodyBox, kindHasBody, levelOf, modelLevels, normalizeLevelName, reachesPlanBox, surfaceFaceRow, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { aabbOfPoints, aabbOverlap, prismConvex, type Aabb, type Convex } from "./geometry/convex";
-import { convexHull2, elementName, elementShape, isTangentJoint, partShapeBasis } from "./shapes";
+import { coarsePieces, convexHull2, elementName, elementShape, isTangentJoint, partShapeBasis } from "./shapes";
 
 export interface NearbyBody {
   readonly id: string;
@@ -88,9 +88,9 @@ export function bodiesNear(model: ModelState, box: Aabb, skip: ReadonlySet<strin
       continue;
     }
     if (pieces?.length) {
-      const basis = partShapeBasis(pieces);
-      if (basis === "features") missing("its modeled shape can't be worked out");
-      else bodies.push({ id: el.id, name: elementName(elements, el), pieces, outer: basis !== undefined });
+      // Feature boxes, or a mesh file's plan hull before the geometry engine loads: not its shape.
+      if (coarsePieces(pieces)) missing("its modeled shape can't be worked out");
+      else bodies.push({ id: el.id, name: elementName(elements, el), pieces, outer: partShapeBasis(pieces) !== undefined });
       continue;
     }
     const face = surfaceFaceRow(el.kind);

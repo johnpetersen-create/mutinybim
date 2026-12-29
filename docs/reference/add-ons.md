@@ -22,7 +22,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Block hops | 1 |
 | Built-in part types | 151 |
 | Calculation sheets | 2 |
-| Calculations | 12 |
+| Calculations | 13 |
 | Catalog record types | 5 |
 | Commands | 2 |
 | Connection fields | 3 |
@@ -44,7 +44,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 27 |
+| Pack reads | 28 |
 | Parameter sets | 7 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -94,7 +94,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 1 |
-| Pack reads | 7 |
+| Pack reads | 8 |
 | Parameter sets | 1 |
 | Pipe products | 16 |
 | Pipe run checks | 2 |
@@ -171,7 +171,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
 | Unit settings from a sequence of operation | 1 |
-| View graphics | 2 |
+| View graphics | 4 |
 | What follows what | 1 |
 
 ### Fire protection
@@ -201,7 +201,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 3 |
-| Calculation sheets | 17 |
+| Calculation sheets | 19 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
@@ -248,6 +248,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Element kinds | 3 |
 | Field providers | 4 |
 | Field resolvers | 4 |
+| Graphics profiles | 1 |
 | IFC relationships | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |

@@ -306,6 +306,8 @@ export interface PhotometricsNormalResult {
   readonly overallLpdWPerSqFt: number;
   readonly status: SpacePhotometricSummary["status"];
   readonly uncheckedSpaces: number;
+  /** Explicitly requested rooms or spaces with no usable workplane on this level. */
+  readonly unresolvedSpaceIds?: readonly string[];
   readonly passingSpaces: number;
   readonly failingSpaces: number;
   readonly pass: boolean;
@@ -428,6 +430,8 @@ export interface PlacedLuminaire {
 interface EvaluationPolygon {
   /** The owning Space when its rooms have independent sensor grids. */
   readonly parentSpaceId?: string;
+  /** A single-room Space keeps its own grid ID even when selected via the Room. */
+  readonly roomId?: string;
   readonly id: string;
   readonly name: string;
   readonly number: string;
@@ -678,7 +682,8 @@ export function collectModelSpaces(
     // located, but it no longer encloses a workplane for any light study.
     if (space.bounds.kind === "bounded" && space.bounds.open) continue;
     const grouped = space.bounds.kind === "rooms" && new Set(space.bounds.roomIds).size > 1;
-    if (idSet && !idSet.has(space.id) && !grouped) continue;
+    const roomId = !grouped && space.bounds.kind === "rooms" ? space.bounds.roomIds[0] : undefined;
+    if (idSet && !idSet.has(space.id) && !grouped && !(roomId && idSet.has(roomId))) continue;
     const pieces = space.bounds.kind === "rooms"
       ? [...new Map(roomsOfSpace(model.elements, space).map(room => [room.id, room])).values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
       : space.bounds.kind === "outline" || space.bounds.kind === "bounded" ? [{ ...space, outline: space.bounds.outline }] : [];
@@ -692,6 +697,7 @@ export function collectModelSpaces(
       out.push({
         id: grouped ? piece.id : space.id,
         ...(grouped ? { parentSpaceId: space.id } : {}),
+        ...(roomId ? { roomId } : {}),
         name: (grouped && piece.name) || space.name || space.number || space.id,
         number: (grouped && piece.number) || space.number || "",
         levelId: level?.id ?? "",
@@ -1335,6 +1341,15 @@ export function evaluateNormalPhotometrics(
   if (!options.zonesOnly) {
     polygons.push(...collectModelSpaces(model, options.level, options.spaceIds));
   }
+  // Account for each explicit selection before custom zones can mask a missing grid.
+  const unresolved = new Set(options.zonesOnly ? [] : options.spaceIds);
+  if (unresolved.size) {
+    for (const polygon of polygons) {
+      unresolved.delete(polygon.id);
+      if (polygon.parentSpaceId) unresolved.delete(polygon.parentSpaceId);
+      if (polygon.roomId) unresolved.delete(polygon.roomId);
+    }
+  }
   if (options.zones) {
     for (const z of options.zones) {
       if (z.outline.length < 3) continue;
@@ -1862,8 +1877,9 @@ export function evaluateNormalPhotometrics(
     passingSpaces,
     failingSpaces,
     uncheckedSpaces: spaces.length - passingSpaces - failingSpaces,
-    status: !spaces.length || spaces.length !== passingSpaces + failingSpaces ? "not_checked" : failingSpaces ? "fail" : "pass",
-    pass: spaces.length > 0 && spaces.length === passingSpaces,
+    ...(unresolved.size ? { unresolvedSpaceIds: [...unresolved] } : {}),
+    status: unresolved.size || !spaces.length || spaces.length !== passingSpaces + failingSpaces ? "not_checked" : failingSpaces ? "fail" : "pass",
+    pass: !unresolved.size && spaces.length > 0 && spaces.length === passingSpaces,
     spaces,
     surfaceSummaries,
     stairSummaries,

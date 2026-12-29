@@ -93,7 +93,7 @@ export function moveInFile(text: string, moves: ReadonlyMap<string, BaseMove>, i
   const patch = new StepPatch(text);
   const { file } = patch;
   const scale = resolvedLengthScale(file);
-  if (scale === null) throw new IfcBaseRefusal("Moving objects requires a single project length unit with a known positive conversion to millimetres.");
+  if (typeof scale === "string") throw new IfcBaseRefusal(`Moving objects requires a single project length unit with a known positive conversion to millimetres. In this file that isn't so: ${scale}.`);
   const reader = new GeometryReader(file, scale);
   /** Why a placement can't be read, or null. */
   const unread = (t: StepToken | undefined): string | null => (reader.resolvedPlacement(t) ? null : reader.unresolvedPlacementReason(t));

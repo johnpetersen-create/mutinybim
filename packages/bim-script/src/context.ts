@@ -7,6 +7,8 @@ import {
   MAX_STORYBOOK_LIMIT,
   STORYBOOK_CHANGE_NOTE_KEY,
   bcfTopicPlans,
+  bcfFindingInputsSchema,
+  type BcfFindingInput,
   metricSetProblem,
   acceptGhostsCommand,
   commandIssueMessage,
@@ -952,7 +954,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       }
       if (target === "bcf") {
         if (scope.kind !== "model") throw new ScriptRunError("BCF exports require model scope.");
-        checkBcfRead(input.slice, "ctx.export (bcf)");
+        if (request.findings === undefined) checkBcfRead(input.slice, "ctx.export (bcf)");
       }
       if (request.questions !== undefined) {
         const qs = request.questions;
@@ -960,6 +962,19 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         if (!isReadonlyArray(qs) || qs.length === 0 || qs.length > MAX_SCRIPT_BCF_TOPICS || qs.some((q) => typeof q !== "string" || !q.trim() || q.length > 200)) {
           throw new ScriptRunError(`ctx.export questions is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} question ids or numbers; leave it out for every question.`);
         }
+      }
+      let findings: readonly BcfFindingInput[] | undefined;
+      if (request.findings !== undefined) {
+        if (target !== "bcf") throw new ScriptRunError('ctx.export findings is for target "bcf" only.');
+        if (request.questions !== undefined) throw new ScriptRunError("ctx.export (bcf) carries questions or findings, not both.");
+        if (!input.slice.complete && !input.slice.reads.all) throw new ScriptRunError("ctx.export (bcf) with findings needs the whole model: an element it can't find must mean the model doesn't have it. Set reads: { all: true }.");
+        const parsed = bcfFindingInputsSchema.safeParse(request.findings);
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          if (issue?.code === "custom") throw new ScriptRunError(`ctx.export findings: ${issue.message}`);
+          throw new ScriptRunError(`ctx.export findings is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} check findings (documents.exportModel with findings from checks.clashes).`);
+        }
+        findings = parsed.data;
       }
       if (target === "metrics-json" && scope.kind !== "model") throw new ScriptRunError("A metrics package export requires model scope.");
       if (target === "metrics-json" && request.metrics === undefined) {
@@ -970,7 +985,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const problem = withPackSet(input.packs, () => metricSetProblem(request.metrics));
         if (problem) throw new ScriptRunError(`ctx.export metrics: ${problem}.`);
       }
-      if (target === "bcf" && !input.slice.complete && !input.slice.reads.all) {
+      if (target === "bcf" && findings === undefined && !input.slice.complete && !input.slice.reads.all) {
         const plans = bcfTopicPlans(working, request.questions === undefined ? {} : { questions: request.questions });
         checkBcfReferences(input.slice, working, plans, "ctx.export (bcf)");
       }
@@ -1012,6 +1027,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.columns !== undefined ? { columns: request.columns } : {}),
         ...(request.zones !== undefined ? { zones: request.zones.map(scriptSiteZoneCopy) } : {}),
         ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
+        ...(findings !== undefined ? { findings: structuredClone(findings) } : {}),
         ...(request.metrics !== undefined ? { metrics: structuredClone(request.metrics) } : {}),
         ...(render ? { render } : {}),
       });

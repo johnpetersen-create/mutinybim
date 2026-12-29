@@ -243,6 +243,8 @@ export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } fro
 import { ScriptReadError, sliceHoldsAll, unreadLinksWords } from "./slice";
 import { makeCompartment, reportCompartments, type CompartmentReportSpec, type CompartmentSpec } from "./kit-compartments";
 import type { CompartmentReport } from "@permitzip/bim-pack-architecture";
+import { readEgressRoutes, type EgressRoutesSpec } from "./kit-egress-routes";
+import type { EgressReport } from "@permitzip/bim-pack-architecture";
 import { readRatedCrossings, type RatedCrossingSpec } from "./kit-rated-crossings";
 import type { RatedCrossingReport } from "@permitzip/bim-pack-architecture";
 import { zoneCeilingAssembly, type ZoneCeilingAssemblyReport, type ZoneCeilingAssemblySpec } from "./zone-ceiling-assembly";
@@ -2602,6 +2604,10 @@ export const building = {
   /** Each compartment's rooms, the walls, doors and windows round them with their fire ratings, and what is beyond. Edits nothing. */
   compartmentReport(ctx: ScriptContext, spec: CompartmentReportSpec = {}): CompartmentReport {
     return reportCompartments(ctx, spec);
+  },
+  /** Walks ways out that you name stop by stop, stairs included, and measures each or says what is in the way. Edits nothing. */
+  egressRoutes(ctx: ScriptContext, spec: EgressRoutesSpec): EgressReport {
+    return readEgressRoutes(ctx, spec);
   },
   /** What goes through each fire-rated wall and floor, and the firestop note typed for it. Edits nothing. */
   ratedCrossings(ctx: ScriptContext, spec: RatedCrossingSpec = {}): RatedCrossingReport {

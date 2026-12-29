@@ -106,16 +106,31 @@ export interface CellCommandPlanner {
     readonly typeScope: readonly TypeScopeImpact[];
     readonly groupedRows?: readonly GroupedRowImpact[];
     readonly refusals: readonly CellRefusal[];
+    /**
+     * Every element a reviewed edit changes, sorted. A type edit can keep the same command and count
+     * while the instances it reaches change, so the preview key pins these too.
+     */
+    readonly affectedElementIds?: readonly string[];
+    /** Type at the same index in affectedElementIds, or null for an instance edit. */
+    readonly affectedTypeIds?: readonly (string | null)[];
   };
   explain?(rows: RowSet, cell: CellRef): string | null;
 }
 
 type SchedulePlan = ReturnType<CellCommandPlanner["plan"]>;
 
-/** Keep the exact commands and impact shown, even for two rows with the same
- * unlocked count. The comparison stays local. Server locks still apply on commit. */
+/** The command without the head it was planned on: a newer head with the same items is the same edit. */
+function reviewedCommand(command: Command | null): Command | null {
+  if (command?.type !== "batch_edits" || command.expectedHeadRevision === undefined) return command;
+  const { expectedHeadRevision: _planned, ...rest } = command;
+  return rest;
+}
+
+/** Keep the exact commands, items and impact shown, even for two rows with the same
+ * unlocked count. The comparison stays local. Server locks still apply on commit, and
+ * a reviewed command's pinned head refuses anything that lands after the last plan. */
 function schedulePreviewKey(plan: SchedulePlan): string {
-  return canonicalJson([plan.command, plan.typeScope, plan.groupedRows ?? []]);
+  return canonicalJson([reviewedCommand(plan.command), plan.typeScope, plan.groupedRows ?? [], plan.affectedElementIds ?? [], plan.affectedTypeIds ?? []]);
 }
 
 export function previewSchedulePlan(plan: SchedulePlan): EditPreview {

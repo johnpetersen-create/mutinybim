@@ -58,7 +58,7 @@ export default defineScript({
       name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch",
       ...(arch ? { references: { [arch.id]: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } } } : {}),
     });
-    documents.renderView(ctx, iso, { label: "DCW branch iso", maxPx: 1400 });
+    documents.renderView(ctx, iso, { label: "DCW branch iso", longEdgePx: 1400 });
 
     ctx.report("Iso", { view: iso, fitted: pipes, leftOut: [east.segment(1), above.segment(1)] });
     ctx.note({ publicNote: "Coordination iso of the DCW branch, fitted to its pipes." });

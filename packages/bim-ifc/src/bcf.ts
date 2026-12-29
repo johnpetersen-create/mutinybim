@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { bcfCommentGuidIn, bcfTopicGuidIn, bcfTopicPlans, isBcfDateTime, type BcfCameraPlan, type BcfTopicPlan, type ModelState } from "@permitzip/bim-kernel";
+import { bcfCommentGuidIn, bcfFindingTopicGuidIn, bcfFindingTopicPlans, bcfTopicGuidIn, bcfTopicPlans, isBcfDateTime, type BcfCameraPlan, type BcfFindingInput, type BcfFindingTopicPlan, type BcfTopicPlan, type ModelState, bcfFindingInputsSchema, MAX_BCF_TOPICS } from "@permitzip/bim-kernel";
 import type { ExportTargetDef, ExportTargetInput, ExportTargetOutput } from "@permitzip/bim-kernel/formats";
 import { exportIfc } from "./export";
 import { ifcProjectGlobalId, projectNamespace, uuidV5 } from "./guid";
@@ -23,7 +23,13 @@ import { storedZip, type StoredZipEntry } from "./stored-zip";
  *   gets no viewpoint, and its subject GlobalIds are listed in the topic's
  *   description instead.
  *
- * Deterministic: the same model, project, time and questions give the same bytes.
+ * Check findings (#2273, `options.findings`) are written the same way, one
+ * topic per finding, instead of questions: the topic GUID is made from the
+ * finding id, the viewpoint is the kernel's camera on the clash
+ * (`bcfFindingTopicPlans`), its elements are selected by GlobalId, and a
+ * linked-model element keeps the GlobalId of its own IFC file.
+ *
+ * Deterministic: the same model, project, time and questions (or findings) give the same bytes.
  */
 
 const XML = '<?xml version="1.0" encoding="UTF-8"?>';
@@ -62,14 +68,35 @@ export interface BcfWriteInput {
   readonly project: ExportTargetInput["project"];
   /** ISO 8601. The writer never reads a clock: a date the model didn't record is this one. */
   readonly timeStamp: string;
-  /** Question ids or numbers. Omitted: every question in the model. */
+  /** Question ids or numbers. Omitted: every question in the model (unless findings are given). */
   readonly questions?: readonly string[];
+  /** Check findings to write instead of questions (`BcfFindingInput`, as `checks.clashes` gives them in mm). Not with questions. */
+  readonly findings?: readonly unknown[];
+}
+
+export interface BcfWrittenFindingTopic {
+  readonly findingId: string;
+  readonly rule: string;
+  readonly topicGuid: string;
+  readonly title: string;
+  readonly topicType: string;
+  readonly priority: string;
+  /** Native elements with their IFC GlobalId, in the finding's order. */
+  readonly components: readonly { readonly elementId: string; readonly globalId: string }[];
+  /** Linked-model elements, by the GlobalId of their own IFC file. */
+  readonly linked: readonly { readonly modelId: string; readonly globalId: string; readonly name: string }[];
+  readonly notInIfc: readonly string[];
+  readonly missingElementIds: readonly string[];
+  readonly viewpoint: { readonly guid: string; readonly aimedAt: "clash point" | "elements"; readonly camera: BcfCameraPlan["kind"] } | null;
+  readonly viewpointProblem: string | null;
 }
 
 export interface BcfWriteResult {
   readonly bytes: Uint8Array;
   readonly projectGlobalId: string;
   readonly topics: readonly BcfWrittenTopic[];
+  /** The finding topics, when findings were written. */
+  readonly findingTopics: readonly BcfWrittenFindingTopic[];
   readonly warnings: readonly string[];
 }
 
@@ -85,11 +112,13 @@ function cameraXml(camera: BcfCameraPlan): string {
 
 const optional = (name: string, value: string | null | undefined) => (value && value.trim() ? `<${name}>${esc(value.trim())}</${name}>` : "");
 
-/** Writes the BCF 3.0 ZIP for the questions named (omitted: all). Throws, in words, when there is nothing to write. */
+/** Writes the BCF 3.0 ZIP for the questions named (omitted: all), or for the findings given. Throws, in words, when there is nothing to write. */
 export function writeBcf(input: BcfWriteInput): BcfWriteResult {
   if (!isBcfDateTime(input.timeStamp)) throw new Error(`The export time ${JSON.stringify(input.timeStamp)} isn't an ISO 8601 date and time with a zone.`);
-  const plans = bcfTopicPlans(input.model, input.questions === undefined ? {} : { questions: input.questions });
-  if (plans.length === 0) throw new Error("This model has no questions, so there is no BCF topic to write. Ask one first (documents.addQuestion).");
+  if (input.findings !== undefined && input.questions !== undefined) throw new Error("A BCF file here carries questions or findings, not both. Write two files.");
+  const findingPlans = input.findings === undefined ? [] : bcfFindingTopicPlans(input.model, input.findings);
+  const plans = input.findings !== undefined ? [] : bcfTopicPlans(input.model, input.questions === undefined ? {} : { questions: input.questions });
+  if (input.findings === undefined && plans.length === 0) throw new Error("This model has no questions, so there is no BCF topic to write. Ask one first (documents.addQuestion).");
   const ifc = exportIfc({ model: input.model, project: input.project, timeStamp: input.timeStamp });
   const globalIds = ifc.report.globalIds;
   const ns = projectNamespace(input.project.id);
@@ -99,9 +128,11 @@ export function writeBcf(input: BcfWriteInput): BcfWriteResult {
     { name: BCF_VERSION_FILE, data: utf8(`${XML}\n<Version VersionId="3.0"/>\n`) },
   ];
   const topics: BcfWrittenTopic[] = [];
+  const findingTopics: BcfWrittenFindingTopic[] = [];
   const warnings: string[] = [];
+  const ctx: TopicContext = { ns, projectGlobalId, timeStamp: input.timeStamp, globalIdOf: (id) => (Object.hasOwn(globalIds, id) ? globalIds[id] : undefined) };
   for (const plan of plans) {
-    const written = topicFiles(plan, { ns, projectGlobalId, timeStamp: input.timeStamp, globalIdOf: (id) => (Object.hasOwn(globalIds, id) ? globalIds[id] : undefined) });
+    const written = topicFiles(plan, ctx);
     entries.push(...written.entries);
     topics.push(written.topic);
     if (written.topic.notInIfc.length > 0) warnings.push(`${plan.number}: ${written.topic.notInIfc.join(", ")} ${written.topic.notInIfc.length === 1 ? "isn't" : "aren't"} in the IFC file, so the topic names ${written.topic.notInIfc.length === 1 ? "it" : "them"} by MutinyBIM id only.`);
@@ -109,19 +140,29 @@ export function writeBcf(input: BcfWriteInput): BcfWriteResult {
     if (plan.viewpointProblem) warnings.push(`${plan.number}: no viewpoint. ${plan.viewpointProblem}`);
     for (const p of plan.problems) warnings.push(`${plan.number}: ${p}`);
   }
-  entries.splice(1, 0, { name: BCF_EXTENSIONS_FILE, data: utf8(extensionsXml(plans)) });
-  return { bytes: storedZip(entries), projectGlobalId, topics, warnings };
+  for (const plan of findingPlans) {
+    const written = findingTopicFiles(plan, ctx);
+    entries.push(...written.entries);
+    findingTopics.push(written.topic);
+    const name = `${plan.rule} "${plan.title}"`;
+    if (written.topic.notInIfc.length > 0) warnings.push(`${name}: ${written.topic.notInIfc.join(", ")} ${written.topic.notInIfc.length === 1 ? "isn't" : "aren't"} in the IFC file, so the topic names ${written.topic.notInIfc.length === 1 ? "it" : "them"} by MutinyBIM id only.`);
+    if (plan.missingElementIds.length > 0) warnings.push(`${name}: ${plan.missingElementIds.join(", ")} ${plan.missingElementIds.length === 1 ? "is" : "are"} no longer in the model.`);
+    if (plan.viewpointProblem) warnings.push(`${name}: no viewpoint. ${plan.viewpointProblem}`);
+  }
+  entries.splice(1, 0, { name: BCF_EXTENSIONS_FILE, data: utf8(extensionsXml(plans, findingPlans)) });
+  return { bytes: storedZip(entries), projectGlobalId, topics, findingTopics, warnings };
 }
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
 /** The values this file uses, so a reader that checks topic types and statuses against `extensions.xml` accepts them. */
-function extensionsXml(plans: readonly BcfTopicPlan[]): string {
+function extensionsXml(plans: readonly BcfTopicPlan[], findings: readonly BcfFindingTopicPlan[] = []): string {
   const list = (outer: string, inner: string, values: Iterable<string>) => {
     const sorted = [...new Set(values)].filter((v) => v.trim() !== "").sort();
     return sorted.length > 0 ? `<${outer}>${sorted.map((v) => `<${inner}>${esc(v)}</${inner}>`).join("")}</${outer}>` : "";
   };
-  return `${XML}\n<Extensions>${list("TopicTypes", "TopicType", plans.map((p) => p.topicType))}${list("TopicStatuses", "TopicStatus", plans.map((p) => p.topicStatus))}${list("Users", "User", plans.flatMap((p) => [p.assignedTo, ...(p.creationAuthor ? [p.creationAuthor] : []), ...p.comments.map((c) => c.author)]))}${list("Stages", "Stage", plans.flatMap((p) => (p.stage ? [p.stage] : [])))}</Extensions>\n`;
+  // The BCF 3.0 extensions schema's order: TopicTypes, TopicStatuses, Priorities, TopicLabels, Users, SnippetTypes, Stages.
+  return `${XML}\n<Extensions>${list("TopicTypes", "TopicType", [...plans.map((p) => p.topicType), ...findings.map((f) => f.topicType)])}${list("TopicStatuses", "TopicStatus", [...plans.map((p) => p.topicStatus), ...findings.map((f) => f.topicStatus)])}${list("Priorities", "Priority", findings.map((f) => f.priority))}${list("TopicLabels", "TopicLabel", findings.flatMap((f) => f.labels))}${list("Users", "User", plans.flatMap((p) => [p.assignedTo, ...(p.creationAuthor ? [p.creationAuthor] : []), ...p.comments.map((c) => c.author)]))}${list("Stages", "Stage", plans.flatMap((p) => (p.stage ? [p.stage] : [])))}</Extensions>\n`;
 }
 
 interface TopicContext {
@@ -200,6 +241,71 @@ function topicFiles(plan: BcfTopicPlan, ctx: TopicContext): { readonly entries: 
   };
 }
 
+/** One finding's topic folder: markup and, when the kernel gave a camera, the viewpoint selecting its elements. */
+function findingTopicFiles(plan: BcfFindingTopicPlan, ctx: TopicContext): { readonly entries: StoredZipEntry[]; readonly topic: BcfWrittenFindingTopic } {
+  const topicGuid = bcfFindingTopicGuidIn(ctx.ns, plan.findingId);
+  const components: { elementId: string; globalId: string }[] = [];
+  const notInIfc: string[] = [];
+  for (const id of plan.elementIds) {
+    const globalId = ctx.globalIdOf(id);
+    if (globalId) components.push({ elementId: id, globalId });
+    else notInIfc.push(id);
+  }
+  const linked = plan.linked.map((l) => ({ modelId: l.modelId, globalId: l.globalId, name: l.name || l.ifcClass }));
+  const viewpoint = plan.viewpoint ? { guid: uuidV5(ctx.ns, `bcf-finding-viewpoint:${plan.findingId}`), ...plan.viewpoint } : null;
+  const subject: string[] = [];
+  if (!viewpoint && components.length > 0) subject.push(`Subject IFC objects: ${components.map((c) => `${c.globalId} (${c.elementId})`).join(", ")}.`);
+  if (notInIfc.length > 0) subject.push(`Not in the IFC file: ${notInIfc.join(", ")}.`);
+  if (plan.missingElementIds.length > 0) subject.push(`No longer in the model: ${plan.missingElementIds.join(", ")}.`);
+  if (plan.viewpointProblem) subject.push(`No viewpoint: ${plan.viewpointProblem}`);
+  subject.push("Topic dates: the creation date is the export time.");
+  const markup = `${XML}
+<Markup>
+  <Header><Files><File IfcProject="${ctx.projectGlobalId}" IsExternal="true"/></Files></Header>
+  <Topic Guid="${topicGuid}" TopicType="${esc(plan.topicType)}" TopicStatus="${esc(plan.topicStatus)}">
+    <Title>${esc(plan.title)}</Title>
+    ${optional("Priority", plan.priority)}
+    <Labels>${plan.labels.map((l) => `<Label>${esc(l)}</Label>`).join("")}</Labels>
+    <CreationDate>${esc(ctx.timeStamp)}</CreationDate>
+    <CreationAuthor>MutinyBIM</CreationAuthor>
+    <Description>${esc([plan.description, ...subject].join("\n"))}</Description>
+    ${viewpoint ? `<Viewpoints><ViewPoint Guid="${viewpoint.guid}"><Viewpoint>viewpoint.bcfv</Viewpoint></ViewPoint></Viewpoints>` : ""}
+  </Topic>
+</Markup>
+`;
+  const entries: StoredZipEntry[] = [{ name: `${topicGuid}/` }, { name: `${topicGuid}/markup.bcf`, data: utf8(markup) }];
+  if (viewpoint) {
+    const selection = [
+      ...components.map((c) => `<Component IfcGuid="${c.globalId}"><OriginatingSystem>MutinyBIM</OriginatingSystem><AuthoringToolId>${esc(c.elementId)}</AuthoringToolId></Component>`),
+      ...linked.filter((l) => /^[0-3][0-9A-Za-z_$]{21}$/.test(l.globalId)).map((l) => `<Component IfcGuid="${l.globalId}"><OriginatingSystem>${esc(l.name)}</OriginatingSystem></Component>`),
+    ].join("");
+    const visinfo = `${XML}
+<VisualizationInfo Guid="${viewpoint.guid}">
+  <Components>${selection ? `<Selection>${selection}</Selection>` : ""}<Visibility DefaultVisibility="true"/></Components>
+  ${cameraXml(viewpoint.camera)}
+</VisualizationInfo>
+`;
+    entries.push({ name: `${topicGuid}/viewpoint.bcfv`, data: utf8(visinfo) });
+  }
+  return {
+    entries,
+    topic: {
+      findingId: plan.findingId,
+      rule: plan.rule,
+      topicGuid,
+      title: plan.title,
+      topicType: plan.topicType,
+      priority: plan.priority,
+      components,
+      linked,
+      notInIfc,
+      missingElementIds: plan.missingElementIds,
+      viewpoint: viewpoint ? { guid: viewpoint.guid, aimedAt: viewpoint.aimedAt, camera: viewpoint.camera.kind } : null,
+      viewpointProblem: plan.viewpointProblem,
+    },
+  };
+}
+
 /** The questions a `bcf` export request names, read tolerantly from its options: undefined for all, a list otherwise. */
 function questionsOption(options: ExportTargetInput["options"]): readonly string[] | undefined {
   const raw = options?.questions;
@@ -210,19 +316,49 @@ function questionsOption(options: ExportTargetInput["options"]): readonly string
 
 export interface BcfTargetOutput extends ExportTargetOutput {
   readonly topics: readonly BcfWrittenTopic[];
+  readonly findingTopics: readonly BcfWrittenFindingTopic[];
   readonly projectGlobalId: string;
 }
 
-/** `bcf`: the model's questions (or the ones named in `options.questions`) as BCF 3.0 topics. */
+/** The findings a `bcf` export request carries, checked where they come in (a stored request can hold anything): undefined for none. */
+function findingsOption(options: ExportTargetInput["options"]): readonly BcfFindingInput[] | undefined {
+  const raw = options?.findings;
+  if (raw === undefined) return undefined;
+  const parsed = bcfFindingInputsSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(`A BCF export's findings must be 1 to ${MAX_BCF_TOPICS} check findings (checks.clashes); ${issue ? `${issue.path.join(".") || "the list"}: ${issue.message}` : "the list can't be read"}.`);
+  }
+  return parsed.data;
+}
+
+/** `bcf`: the model's questions (or the ones named in `options.questions`), or the findings in `options.findings`, as BCF 3.0 topics. */
 export const BCF_EXPORT_TARGET: ExportTargetDef<BcfTargetOutput> = {
   id: "bcf",
   label: "BCF 3.0",
   extension: ".bcf",
   mediaType: "application/x-bcf",
   scopes: ["model"],
-  write: (input) => {
+  write: (input): BcfTargetOutput => {
     const questions = questionsOption(input.options);
-    const result = writeBcf({ model: input.model, project: input.project, timeStamp: input.timeStamp, ...(questions === undefined ? {} : { questions }) });
+    const findings = findingsOption(input.options);
+    const result = writeBcf({ model: input.model, project: input.project, timeStamp: input.timeStamp, ...(questions === undefined ? {} : { questions }), ...(findings === undefined ? {} : { findings }) });
+    if (findings !== undefined) {
+      const n = result.findingTopics.length;
+      const viewpoints = result.findingTopics.filter((t) => t.viewpoint).length;
+      const components = result.findingTopics.reduce((s, t) => s + t.components.length, 0);
+      const linked = result.findingTopics.reduce((s, t) => s + t.linked.length, 0);
+      return {
+        bytes: result.bytes,
+        fileName: input.fileName ?? `${input.project.number ?? input.project.name}-findings.bcf`,
+        summary: `${n} BCF 3.0 finding topic${n === 1 ? "" : "s"} with ${components} IFC object${components === 1 ? "" : "s"}${linked > 0 ? `, ${linked} linked-model object${linked === 1 ? "" : "s"}` : ""} and ${viewpoints} viewpoint${viewpoints === 1 ? "" : "s"}`,
+        warnings: result.warnings,
+        counts: { topics: n, components, linked, viewpoints },
+        topics: [],
+        findingTopics: result.findingTopics,
+        projectGlobalId: result.projectGlobalId,
+      };
+    }
     const n = result.topics.length;
     const viewpoints = result.topics.filter((t) => t.viewpoint).length;
     const comments = result.topics.reduce((s, t) => s + t.comments, 0);
@@ -235,6 +371,7 @@ export const BCF_EXPORT_TARGET: ExportTargetDef<BcfTargetOutput> = {
       warnings: result.warnings,
       counts: { topics: n, comments, components, viewpoints, privateNotesLeftOut: leftOut },
       topics: result.topics,
+      findingTopics: [],
       projectGlobalId: result.projectGlobalId,
     };
   },

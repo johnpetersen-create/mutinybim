@@ -60,7 +60,8 @@ it("gives every test of a split file to exactly one part", () => {
     expect(source).not.toMatch(/\.(?:toMatchSnapshot|toThrowErrorMatchingSnapshot)\(/);
     const files = all.filter((file) => wholeOf(file) === whole);
     // No test has this name, so Jest loads the files and lists their tests without running any.
-    const { testResults } = jest("--skipFilter", "--maxWorkers=2", "--testNamePattern", "^no test has this name$", "--runTestsByPath", whole, ...files);
+    // One process can load every part without two more workers compiling the same modules in parallel.
+    const { testResults } = jest("--skipFilter", "--runInBand", "--testNamePattern", "^no test has this name$", "--runTestsByPath", whole, ...files);
     const names = (file) => testResults.find(({ name }) => name === file).assertionResults.map((test) => test.fullName);
     const tests = names(whole);
     expect(tests.length).toBeGreaterThan(0);

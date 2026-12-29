@@ -196,6 +196,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-pressure-part-losses", title: "Duct static pressure with dampers, attenuators and diffusers counted",
     builds: "A rooftop unit, an 18x12 supply trunk, a sound attenuator whose type carries its pressure drop (PartBuilder.airPressureDrop), a balancing damper and a ceiling diffuser. Reads the fan's external static pressure and the critical path with mechanical.airBalance, enters the damper's and the diffuser's drop with mechanical.setPressureDrop, and reads them again: every part is then a step of the critical path, and the warning naming the parts the total left out is gone.",
     topics: ["static pressure", "external static pressure", "fan esp", "critical path", "pressure drop", "air pressure drop", "balancing damper", "volume damper", "fire damper", "smoke damper", "sound attenuator", "silencer", "filter", "coil", "diffuser pressure drop", "grille", "register", "louver", "terminal", "loss coefficient", "mechanical.pressure_drop", "setPressureDrop", "airPressureDrop", "airBalance", "duct accessory", "in. w.g."] },
+  { name: "sampled-airflow", title: "Play a supplied velocity sequence",
+    builds: "Load synthetic XYZ samples at two heights. Scrub in Thermal Loads and keep M-716 on one frame.",
+    topics: ["CFD playback", "thermal.importVelocityFrames", "velocity vectors", "airflow animation"] },
   { name: "fabric-duct-airflow", title: "Fabric duct: outlets, airflow, static pressure and throw",
     builds: "Draws a 20 in. x 40 ft fabric duct as an air terminal and runs a rooftop unit to it. Finds how many 2 in. orifices at 5 and 7 o'clock pass 1,600 CFM at 0.5 in. w.g. with mechanical.fabricDuctOutlets, then solves every outlet, the static pressure along the duct, throw and the air speed at head height with mechanical.fabricDuct, which puts the airflow on the duct run and the static pressure in the unit's external static. Lists the duct on a fabric duct schedule that names the assumed coefficients.",
     topics: ["fabric duct", "textile duct", "duct sock", "air sock", "cloth duct", "air dispersion", "perforated duct", "perforated", "nozzle", "orifice", "permeable", "static regain", "static pressure", "throw", "terminal velocity", "outlet velocity", "cfm", "fan esp", "fabric duct schedule", "mechanical.fabricDuct", "mechanical.fabricDuctOutlets", "M-406"] },
@@ -532,6 +535,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "expansion-tank-review", title: "Check an expansion tank against its water heater", builds: "A sample water heater and expansion tank behind a backflow preventer. The first review finds the tank at its factory air charge, which makes it too small. The second gives the charge it was set to on site. The result goes on a new sheet as a live block.", topics: ["expansion tank", "thermal expansion", "precharge", "water heater", "closed system", "backflow preventer", "live block", "P-132"] },
   { name: "appliance-vent-review", title: "Check a tankless heater's vent against its maker's limits", builds: "A sample condensing water heater with its exhaust and combustion air pipes routed out. The first review finds the exhaust drawn level where the maker's rule asks for a rise. The second heater's exhaust rises, and its review is clean. The result goes on a new sheet as a live block.", topics: ["vent length", "equivalent length", "flue", "direct vent", "condensing", "tankless", "combustion air", "slope", "live block", "P-133"] },
   { name: "combustion-air-review", title: "Check the air a gas appliance's room gives it", builds: "A sample heater room with a gas water heater and two louvers. The first review finds the room too small on its own. The second counts the louvers. The result goes on a new sheet as a live block.", topics: ["combustion air", "confined space", "louver free area", "gas appliance", "water heater", "mechanical room", "live block", "P-135"] },
+  { name: "compressed-air-loop", title: "Dry compressed air pressure loss around a ring",
+    builds: "Calculates split flows and outlet pressures for two simultaneous loads on the saved P-146 ring. In a blank model it builds the ring and three tees first. All shop inputs are synthetic.",
+    topics: ["compressed air", "shop air", "pressure loss", "SCFM", "plumbing.compressedAirLoop", "P-146"] },
   { name: "hot-water-loop-review", title: "Check a hot water return and the pipe to each tap", builds: "A sample water heater, two lavatories and a hot main. The first review measures the pipe from the heater to each tap. Then a return with a pump and a check valve is added, and the second review measures from the moving water. The result goes on a new sheet as a live block.", topics: ["recirculation", "hot water return", "dead leg", "circulating pump", "check valve", "hot water", "live block", "P-134"] },
   { name: "roof-drainage-review", title: "Check a roof's drains against the roof", builds: "A sample low-slope roof with a primary and an overflow drain. The first review finds no roof area on the drain and no overflow. It enters the area, adds an overflow drain on its own system, reviews the roof again and puts the result on a new sheet as a live block.", topics: ["roof drain", "overflow drain", "scupper", "tributary area", "storm", "rainfall", "secondary drainage", "live block", "P-131"] },
   { name: "rated-openings", title: "Check the openings in a fire-rated wall", builds: "A sample 1-hour wall with a rated door, a window with no rating and an open passage. The review finds the last two, and prints on a new sheet as a live block.", topics: ["fire rating", "fire window", "fire door", "rated wall", "opening protective", "unprotected opening", "live block", "A-1136"] },
@@ -1088,6 +1094,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["clearance", "soft clash", "round duct", "round pipe", "oval duct", "12-sided", "facets", "least gap", "clearance range", "may be too close", "checks.clashes", "routes.suggestConduit", "G-465"],
   },
   {
+    name: "raceway-product",
+    title: "Conduit body and manufactured sweep",
+    builds: "Saves a synthetic LL conduit body and a 90 degree sweep for 3/4 inch EMT from dimensioned records. See the body on Showcase E-207.",
+    topics: ["conduit fitting", "conduit body", "manufactured sweep", "raceway", "EMT", "hubs", "E-207"],
+  },
+  {
     name: "clearance-evidence",
     title: "Why a soft clash passed or failed",
     builds: "Draws a 20 x 12 in. supply duct with a 12 in. round return-air duct beside its bottom corner and a rectangular return-air duct beside its other side, each with a real gap of 22 mm, inside the 1 in. clearance. Runs the soft clash check, then checks.clearanceEvidence on each pair: how each body was measured, the clearance, the gap on the solids and the least the real gap can be. The round pair's corners clear 1 in. and its least gap does not; the rectangular pair is exact. Set gap_mm to 30 and both pass.",
@@ -1151,6 +1163,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   { name: "catalog-match", title: "Match wall materials to a product catalog", builds: "A sample wall of board and insulation, matched to a small made-up product list before and after a person picks, then against a newer revision of that list, and a live block of the result on a new sheet.", topics: ["product catalog", "map materials to products", "product number", "catalog revision", "missing product", "live block", "A-1152"] },
   { name: "layer-packages", title: "Count boards for a room's walls", builds: "A small room of framed walls with gypsum board on both faces and a door, the boards and insulation it takes, and the same count as a live block on a new sheet. It then widens the door and counts again.", topics: ["drywall", "gypsum board", "sheet count", "insulation", "tile boxes", "waste", "layers", "board order", "live block", "A-1135"] },
+  { name: "egress-routes", title: "Walk named ways out and measure them", builds: "A small two-story sample with a stair and three doors, two named ways out before and after cabinets are moved, and a live block that lists them on a new sheet.", topics: ["egress route", "exit route", "travel distance", "common path", "way out", "stair", "blocked exit", "live block", "A-1150"] },
   { name: "room-layout", title: "Try furniture in a room before placing it", builds: "A 5 m by 4 m office with a door and a column. Three pieces that don't fit are tried, moved and placed, and a live block on a new sheet lists them.", topics: ["furniture layout", "furniture preview", "furnishing", "collision", "door swing", "live block", "A-1154"] },
   { name: "tile-layout", title: "Lay out floor tile", builds: "A small floor with a shaft and 600 x 300 mm tile laid on it from two starting points, with the whole and cut tiles, thin cuts, tiles and boxes for each, and the better one as a live block on a new sheet.", topics: ["tile layout", "cut tiles", "floor tile", "tile boxes", "waste", "setting out", "live block", "A-1141"] },
   { name: "countertop", title: "Draw a countertop with a sink cutout", builds: "Three base cabinets, a quartz top over them with a sink cutout, a report of the top before and after the sink goes in, and a live block that lists it on a new sheet.", topics: ["countertop", "sink cutout", "casework", "kitchen", "vanity top", "overhang", "live block", "A-1143"] },
@@ -1495,6 +1508,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["units", "length", "metric", "parse", "schedule", "grouped numbers"],
   },
   {
+    name: "floor-plans",
+    title: "A floor plan for each floor",
+    builds: "Draws walls on two of three levels and makes a floor plan for each of the two; the empty third gets none, and the report says why. A second call makes nothing. With sample off it reads the open model: on Showcase it makes none, since every floor with something to draw has one.",
+    topics: ["floor plan", "each floor", "plan per level", "missing floor plans", "ifc import", "G-934"],
+  },
+  {
     name: "plan-picks",
     title: "Crossing walls",
     builds: "Draws two crossing walls in a small plan, then reports the two authored elements the drawing can pick at the crossing.",
@@ -1580,6 +1599,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["routing", "measure", "run ends", "pipe ends", "gap", "offset", "height difference", "angle", "angular dimension", "plan dimension", "plumbing"],
   },
   {
+    name: "crop-3d-view",
+    title: "Crop a saved 3D view",
+    builds: "A room in 3D cropped to one corner, 1.2 m high, by two model-coordinate corners, then the camera aimed at the new box.",
+    topics: ["3d view", "3d crop box", "section box", "model coordinates", "camera"],
+  },
+  {
+    name: "drain-least-slope",
+    title: "3 in. drain at its least slope",
+    builds: "A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, with the project's code basis and minimum slopes.",
+    topics: ["plumbing", "drain slope", "minimum slope", "704.1", "3 inch drain", "sanitary"],
+  },
+  {
     name: "signed-drain-fall",
     title: "Signed drain fall",
     builds: "One drain with explicit upstream and downstream ends. Compare its fall with a design target and the target with a separate synthetic minimum.",
@@ -1611,6 +1642,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Upsize a branch wire and equipment ground for voltage drop",
     builds: "Keeps a 20 A breaker, selects #10 copper and reports the #10 equipment grounding conductor calculated under NEC 2020 250.122(B).",
     topics: ["electrical.setBranchWire", "voltage drop", "equipment ground", "EGC", "branch circuit", "panel schedule", "NEC 250.122(B)"],
+  },
+  {
+    name: "wireway-fill",
+    title: "Check metal wireway fill and splice space",
+    builds: "Screen a wire trough and a narrower sheet metal auxiliary gutter under NEC 2020. Report the fill percentages, minimum area and current-carrying conductor review flag without changing the model.",
+    topics: ["wireway fill", "wire trough", "metal auxiliary gutter", "NEC 376", "NEC 366", "electrical.wirewayFill"],
   },
   {
     name: "box-fill",
@@ -1720,6 +1757,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Exterior site lighting status",
     builds: "Reads the site lighting status and issues on a 6 ft grid. Expect NOT CHECKED on an empty site. Showcase C-105 supplies the sampled zones and parcel for a passing control.",
     topics: ["site photometrics", "exterior lighting", "property line spill", "missing samples"],
+  },
+  {
+    name: "office-receptacles",
+    title: "Office building receptacle minimum",
+    builds: "Compares 1,000 ft² with four and eight ordinary duplex yokes. The NEC 2020 screening values are 1,000 and 1,440 VA before demand.",
+    topics: ["office receptacles", "duplex yokes", "receptacle load", "NEC 220.14(K)"],
   },
   {
     name: "school-lighting",
@@ -2003,6 +2046,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Structural details under graphic styles",
     builds: "A pad footing, a wall on a strip footing and a slab on grade drawn as native regions and lines that name stored graphic styles: cast-in-place concrete (opaque white under a heavy cut outline), earth (a hatch), a grade line and a centerline. Each element keeps its own outline; an item's own weight overrides the style. Placed on sheet S-501.",
     topics: ["graphic style", "drafting.graphicStyle", "style", "structural details", "cast-in-place concrete", "opaque white", "cut outline", "poche", "footing detail", "wall footing", "slab on grade", "hatch", "stem wall"],
+  },
+  {
+    name: "structural-graphics-profile",
+    title: "A structural detail on the graphics profile",
+    builds: "A pad footing with a pedestal and bars, drawn from native regions and paths whose graphic styles name line roles (cut outline, reinforcement, finished grade), with a dimension and notes, on a detail view that selects the structural graphics profile struct.usgs-1: bars 0.50, cut outlines 0.35, leaders and dimensions 0.13, hatch 0.09 mm on paper. Placed on sheet S-590. Widths only; the values drawn are illustrations, not a design.",
+    topics: ["graphics profile", "drafting.graphicsProfile", "line weight", "line role", "USGS", "structural details", "reinforcement", "footing detail"],
   },
   {
     name: "precast-connection-details",
@@ -2440,6 +2489,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing.markWetTee", "tee loss", "FP-603", "wet sprinkler"],
   },
   {
+    name: "fp-fitting-loss",
+    title: "Valve and reducer losses on a wet sprinkler branch",
+    builds: "Places an open study valve and two opposite transitions, sets explicit body coefficients and prints a static FP-608 study. Tee loss omitted.",
+    topics: ["plumbing.wetTree", "fitting loss", "valve", "reducer", "FP-608"],
+  },
+  {
     name: "fp-wet-tree",
     title: "Connected wet sprinkler tree",
     builds: "Connects two rated sprinklers through a hosted tee and reports synthetic flow, entry pressure and the governing outlet with plumbing.wetTree. See Showcase FP-602. Tee losses omitted.",
@@ -2723,6 +2778,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     builds: "Lists every question as the BCF 3.0 topic it becomes (comments from answers and replies, subject elements, the saved 3D view's camera, private notes left out) and writes them as a .bcf file for a coordination tool, subject elements named by the IFC export's GlobalIds (G-980 on Showcase). A model with no questions gets a sentence and no file.",
     topics: ["bcf", "bcf 3.0", "bcf export", "issues", "coordination", "rfi", "questions", "topics", "viewpoint", "ifc globalid", "solibri", "navisworks", "bimcollab", "documents.bcfTopics", "G-980"],
+  },
+  {
+    name: "clash-findings-bcf",
+    title: "Clashes as a BCF 3.0 file",
+    fixture: "showcase",
+    builds: "Lists the hard clashes on Level 2 as the BCF 3.0 topics they become (title, type, priority from severity, rule label, elements by IFC GlobalId, linked elements by their own GlobalId, a camera aimed at the clash point) and writes them as a .bcf file for a coordination tool (G-984 on Showcase). The topic GUID comes from the finding id, so sending the clash again updates the same topic.",
+    topics: ["bcf", "bcf 3.0", "bcf export", "clash", "clashes", "clash report", "coordination", "issues", "findings", "topics", "viewpoint", "ifc globalid", "solibri", "navisworks", "bimcollab", "documents.bcfFindingTopics", "checks.clashes", "G-984"],
   },
   {
     name: "metrics-package",
@@ -3275,6 +3337,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "export", "classification", "cost code", "CSI", "MasterFormat", "UniFormat", "IfcClassification", "IfcClassificationReference", "IfcRelAssociatesClassification", "element type", "type code", "G-933", "round trip"],
   },
   {
+    name: "ifc-classification-import",
+    title: "Read the classification codes walls brought from their IFC file",
+    builds: "Reads the two coded partitions on Showcase G-952 with building.classification: each stored the codes its IFC file gave it, then its type's for every list it doesn't code itself, under lists named from the file (ifc:masterformat_2018, ifc:uniformat_ii), exactly as written and with no title looked up. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "classification", "cost code", "MasterFormat", "UniFormat", "IfcClassification", "IfcClassificationReference", "IfcRelAssociatesClassification", "type code", "G-952", "round trip"],
+  },
+  {
     name: "room-body",
     title: "Read the height and floor offset of rooms brought in from an IFC file",
     builds: "Reads the three imported rooms on Showcase G-916: each room's floor offset from its level (450 mm above, 400 mm below, on it) and its height as its IFC space's body drew it, the body an IFC export writes back. Makes no edits.",
@@ -3584,6 +3653,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "A rooftop unit with electric heat, two compressor stages, hot gas reheat, an economizer and barometric relief, and the exhaust fan its fan proof starts. sequence.addStarter writes one step for each thing the unit has and a control point for each setpoint, sequence.addStep adds one more, and sheets BA-102 and BA-103 print the steps, the air balance, the alarms and the test plan. sequence.review lists what is still missing.",
     topics: ["sequence of operation", "sequence of operations", "SOO", "controls", "BAS", "rooftop unit", "electric heat", "hot gas reheat", "economizer", "barometric relief", "demand control ventilation", "exhaust interlock", "air balance", "alarms", "commissioning", "BA-102", "BA-103"],
   },
+  { name: "tracer-slice", title: "Compare local tracer concentrations on a floor plan",
+    builds: "Plot a synthetic masked grid as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.",
+    topics: ["tracer", "concentration map", "CFD", "thermal.setTracerSlice", "passive tracer", "purge"] },
+  { name: "velocity-slice", title: "A velocity heatmap from an external CFD slice",
+    builds: "Draw a synthetic 40 by 32 speed grid with null masks and a fixed m/s scale. Replace the run on the same M-792 floor plan.",
+    topics: ["CFD", "velocity heatmap", "speed slice", "thermal.setVelocitySlice", "airflow map", "external CFD"] },
   {
     name: "unit-operating-model",
     title: "How a two-stage rooftop unit runs, with what is missing and what disagrees",
@@ -3673,6 +3748,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
     topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
+  },
+  {
+    name: "pdf-markup",
+    title: "Review a PDF cut sheet beside the element it describes",
+    builds: "Pin a region of an exact PDF to a door, revise the review note and read back the markup on this branch. Uses a synthetic drawing from the example fixtures.",
+    topics: ["PDF annotation", "cut sheet", "cutsheet", "PDF redline", "page region", "element review", "question"],
   },
   {
     name: "record-evidence",

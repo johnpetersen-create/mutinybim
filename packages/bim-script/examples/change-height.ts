@@ -87,9 +87,21 @@ export default defineScript({
       marks: "renumber",
     });
 
+    // Attach a bearer to the north trunk. Its top touches the underside of the duct.
+    ctx.edit({
+      type: "save_part_types",
+      types: [{ typeId: "example.unit-c.bearer", definition: {
+        familyName: "Trunk support", typeName: "Bearer", category: "generic", connectors: [], typeParams: [], typeValues: {}, instanceParams: [],
+        geometry: [{ kind: "box", center: [0, 0, -4 * IN - 20], size: [420, 40, 40] }],
+        symbol: [{ kind: "rect", center: [0, 0], size: [420, 40] }], tagFields: ["mark"], source: { kind: "script" },
+      } }],
+    });
+    const bearer = equipment.place(ctx, { id: "bearer-1c", type: "example.unit-c.bearer", level: l1, at: at(12, 5), height: ft(10), mark: "1C-S" });
+    routes.setSupport(ctx, bearer.id, trunkN.segment(1));
+
     // 6. Lower unit 1C's tree by 250 mm under the bulkhead: name its runs; the tee and the registers, joined only to them,
     //    go along. The riser, joined to 1C-AH (which stays), shrinks at its top.
-    const lowered = routes.changeHeight(ctx, { prefixes: ["sa-1c-"], by: units.mm(-250) });
+    const lowered = routes.changeHeight(ctx, { prefixes: ["sa-1c-"], by: units.mm(-250), carrySupports: true });
 
     ctx.report("lowered", { by: lowered.by, moved: lowered.elementIds.length, parts: lowered.partIds, stretched: lowered.stretchIds });
     ctx.report("copied", { to: copy.copies.map((c) => c.levelName), dzMm: copy.copies.map((c) => c.dzMm), stretched: copy.copies.map((c) => c.stretched), openEnds: copy.openEnds });

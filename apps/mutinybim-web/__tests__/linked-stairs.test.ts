@@ -52,7 +52,7 @@ it.each([
   execFileSync(process.execPath, ["--import", "tsx", "packages/bim-devserver/src/linked-convert.ts", FILES[linked], frag]);
   const bytes = readFileSync(frag);
   // Read as the hosted app and the local dev server do.
-  const ref = { id: "showcase-stair", label: "stair.ifc", disciplines: ["architecture"], currentVersionId: linked, adjustment: { x: 0, y: 0, z: 0, rotationDeg: 0 }, versions: [{ id: linked, fragBytes: bytes.length }] } as unknown as IfcReference;
+  const ref = { id: "showcase-stair", label: "stair.ifc", disciplines: ["architecture"], currentVersionId: linked, adjustment: { x: 0, y: 0, z: 0, rotationDeg: 0 }, versions: (linked === "stair-1" ? ["stair-1"] : ["stair-1", "stair-2"]).map((id) => ({ id, fragBytes: bytes.length })) } as unknown as IfcReference;
   const read = fragmentReader({ open: async () => ({ body: new Response(Uint8Array.from(bytes)).body! }) });
   const { sources: linkedSources } = await hostedSurfaces(async () => [ref], read)("m", async () => true);
   // Sheet G-924 carries this index in whole millimetres. The stair has no shape of its own, so only its parts are listed.

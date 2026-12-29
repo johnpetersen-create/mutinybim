@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A small strict XML reader for BCF's markup and viewpoint files (#2273),
- * written for untrusted input:
+ * A small strict XML reader for BCF's markup and viewpoint files (#2273) and
+ * for add-ons that read a trade's own XML, written for untrusted input:
  *
  * - no document type declaration is read at all: `<!DOCTYPE` (and so any
  *   entity declaration, external entity or entity expansion) is refused;
  * - only XML's five named entities and numeric character references are
  *   decoded, and a reference to a character XML can't hold is refused;
  * - nesting depth, element count and text length are capped;
- * - names are compared without their namespace prefix (BCF files are written
- *   with and without one).
+ * - names are compared without their namespace prefix (files are written with
+ *   and without one);
+ * - each element keeps the line it starts on, so a reader can say where.
  *
  * It throws an `Error` in words on anything that isn't well formed; a caller
  * names the entry and goes on with the rest of the file.
@@ -23,25 +24,27 @@ export interface XmlElement {
   readonly children: readonly XmlElement[];
   /** The element's own text, joined (character data and CDATA, not its children's). */
   readonly text: string;
+  /** The line of the source its start tag begins on, from 1. */
+  readonly line: number;
 }
 
-export const XML_LIMITS = { maxDepth: 64, maxElements: 50_000, maxTextChars: 1_000_000 } as const;
+export interface XmlLimits { readonly maxDepth: number; readonly maxElements: number; readonly maxTextChars: number }
+export const XML_LIMITS: XmlLimits = Object.freeze({ maxDepth: 64, maxElements: 50_000, maxTextChars: 1_000_000 });
 
 const NAMED: Readonly<Record<string, string>> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 const NAME = /^[A-Za-z_:][A-Za-z0-9_.:-]*/;
 
 const localName = (qname: string): string => qname.slice(qname.indexOf(":") + 1);
 
-function decodeText(raw: string): string {
-  return raw.replace(/&([^;\s&<]{0,12});?/g, (whole, ref: string) => {
-    if (!whole.endsWith(";")) throw new Error(`"&${ref}" isn't a complete reference (write & as &amp;)`);
-    const named = NAMED[ref];
-    if (named !== undefined) return named;
+function decodeText(raw: string, fail: (offset: number, why: string) => never): string {
+  return raw.replace(/&([^;\s&<]{0,12});?/g, (whole: string, ref: string, offset: number) => {
+    if (!whole.endsWith(";")) fail(offset, `"&${ref}" isn't a complete reference (write & as &amp;)`);
+    if (Object.hasOwn(NAMED, ref)) return NAMED[ref] ?? "";
     const m = /^#(?:x([0-9A-Fa-f]{1,6})|([0-9]{1,7}))$/.exec(ref);
-    if (!m) throw new Error(`"&${ref};" isn't one of XML's own entities, and entity declarations aren't read`);
+    if (!m) return fail(offset, `"&${ref};" isn't one of XML's own entities, and entity declarations aren't read`);
     const code = m[1] !== undefined ? Number.parseInt(m[1], 16) : Number(m[2]);
     const ok = code === 0x9 || code === 0xa || code === 0xd || (code >= 0x20 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff);
-    if (!ok) throw new Error(`"&${ref};" names a character XML can't hold`);
+    if (!ok) fail(offset, `"&${ref};" names a character XML can't hold`);
     return String.fromCodePoint(code);
   });
 }
@@ -51,39 +54,65 @@ interface Building {
   readonly qname: string;
   readonly attributes: Record<string, string>;
   readonly children: XmlElement[];
+  readonly line: number;
   text: string;
 }
 
 /** Parses one XML document to its root element. */
-export function parseXml(source: string): XmlElement {
+export function parseXml(source: string, limits: XmlLimits = XML_LIMITS): XmlElement {
+  if (!limits) throw new Error("XML limits must be positive safe integers");
+  const { maxDepth, maxElements, maxTextChars } = limits;
+  if (![maxDepth, maxElements, maxTextChars].every(value => Number.isSafeInteger(value) && value > 0)) {
+    throw new Error("XML limits must be positive safe integers");
+  }
   let s = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  if (/<!DOCTYPE/i.test(s) || /<!ENTITY/i.test(s)) throw new Error("it has a document type declaration, which isn't read (no DTDs or entity declarations in BCF files)");
   s = s.replace(/\r\n?/g, "\n");
   let at = 0;
   const stack: Building[] = [];
   let root: XmlElement | null = null;
   let elements = 0;
+  // Counted on from the last tag, so a long file is walked once.
+  let counted = 0;
+  let line = 1;
+  const lineHere = (): number => {
+    // A search for the next newline would rescan the entire tail of minified files.
+    while (counted < at) {
+      if (s.charCodeAt(counted) === 10) line += 1;
+      counted += 1;
+    }
+    return line;
+  };
   function fail(why: string): never {
-    const line = s.slice(0, at).split("\n").length;
-    throw new Error(`${why} (line ${line})`);
+    throw new Error(`${why} (line ${lineHere()})`);
   }
+  const declaration = s.search(/<!(?:DOCTYPE|ENTITY)/i);
+  if (declaration >= 0) {
+    at = declaration;
+    fail("it has a document type declaration, which isn't read (no DTDs or entity declarations)");
+  }
+  /** `from`: where `raw` begins, so a failure gives its own line. */
+  const decode = (raw: string, from: number): string =>
+    decodeText(raw, (offset, why) => {
+      at = from + offset;
+      return fail(why);
+    });
   const addText = (text: string) => {
     const top = stack[stack.length - 1];
     if (!top) {
       if (text.trim() !== "") fail("it has text outside its root element");
       return;
     }
-    if (top.text.length + text.length > XML_LIMITS.maxTextChars) fail(`an element holds more than ${XML_LIMITS.maxTextChars} characters of text`);
+    if (top.text.length + text.length > maxTextChars) fail(`an element holds more than ${maxTextChars} characters of text`);
     top.text += text;
   };
   while (at < s.length) {
     const lt = s.indexOf("<", at);
     if (lt < 0) {
-      addText(decodeText(s.slice(at)));
+      addText(decode(s.slice(at), at));
       at = s.length;
       break;
     }
-    if (lt > at) addText(decodeText(s.slice(at, lt)));
+    if (lt > at) addText(decode(s.slice(at, lt), at));
     at = lt;
     if (s.startsWith("<?", at)) {
       const close = s.indexOf("?>", at + 2);
@@ -113,7 +142,7 @@ export function parseXml(source: string): XmlElement {
       if (gt < 0 || s.slice(at + 2 + qname.length, gt).trim() !== "") fail(`the closing tag </${qname}> isn't well formed`);
       const top = stack.pop();
       if (!top || top.qname !== qname) fail(`</${qname}> closes ${top ? `<${top.qname}>` : "nothing"}`);
-      const done: XmlElement = { name: top.name, attributes: top.attributes, children: top.children, text: top.text };
+      const done: XmlElement = { name: top.name, attributes: top.attributes, children: top.children, text: top.text, line: top.line };
       const parent = stack[stack.length - 1];
       if (parent) parent.children.push(done);
       else root = done;
@@ -159,15 +188,15 @@ export function parseXml(source: string): XmlElement {
         continue;
       }
       if (Object.hasOwn(attributes, local)) fail(`<${qname}> has the attribute ${local} twice`);
-      attributes[local] = decodeText(raw).replace(/[\t\n]/g, " ");
+      attributes[local] = decode(raw, p).replace(/[\t\n]/g, " ");
       p = close + 1;
     }
     elements += 1;
-    if (elements > XML_LIMITS.maxElements) fail(`it has more than ${XML_LIMITS.maxElements} elements`);
-    if (stack.length >= XML_LIMITS.maxDepth) fail(`its elements nest more than ${XML_LIMITS.maxDepth} deep`);
-    const building: Building = { name: localName(qname), qname, attributes, children: [], text: "" };
+    if (elements > maxElements) fail(`it has more than ${maxElements} elements`);
+    if (stack.length >= maxDepth) fail(`its elements nest more than ${maxDepth} deep`);
+    const building: Building = { name: localName(qname), qname, attributes, children: [], text: "", line: lineHere() };
     if (selfClosing) {
-      const done: XmlElement = { name: building.name, attributes, children: [], text: "" };
+      const done: XmlElement = { name: building.name, attributes, children: [], text: "", line: building.line };
       const parent = stack[stack.length - 1];
       if (parent) parent.children.push(done);
       else root = done;

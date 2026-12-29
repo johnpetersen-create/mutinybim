@@ -56,6 +56,8 @@ import {
   GraphicStylePrintError,
   annotationReferencePrintRefusal,
   graphicStylePrintRefusal,
+  graphicsProfilePrintRefusal,
+  GraphicsProfilePrintError,
 } from "@permitzip/bim-kernel";
 import { drawTextBlocks } from "./text/pdf-text";
 import { planFaces } from "./text/plan-faces";
@@ -200,6 +202,8 @@ export async function renderSheetPdfWith(drawn: SheetScene, meta: Omit<PdfMetada
   if (styleRefusal) throw new GraphicStylePrintError(styleRefusal);
   const referenceRefusal = annotationReferencePrintRefusal(scene.annotationRefProblems);
   if (referenceRefusal) throw new AnnotationReferencePrintError(referenceRefusal);
+  const profileRefusal = graphicsProfilePrintRefusal(scene.graphicsProfileProblems);
+  if (profileRefusal) throw new GraphicsProfilePrintError(profileRefusal);
   const doc = await PDFDocument.create();
   doc.setTitle(meta.title);
   doc.setSubject(meta.subject ?? `Model revision ${meta.modelRevision}`);

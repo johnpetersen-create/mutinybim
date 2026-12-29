@@ -59,6 +59,7 @@ Contract version: **1.45.0**
 | `kernel.finding_source` | 1 | Problem sources |
 | `kernel.fitting_family` | 1 | Fitting families |
 | `kernel.form_schedule` | 1 | Form schedules |
+| `kernel.graphics_profile` | 1 | Graphics profiles |
 | `kernel.gravity_outfall` | 1 | Gravity outfalls |
 | `kernel.host_void` | 1 | Host voids |
 | `kernel.identity_provider` | 1 | Identity providers |

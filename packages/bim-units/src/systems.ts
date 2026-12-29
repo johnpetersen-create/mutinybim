@@ -44,6 +44,7 @@ const PAIRS: readonly (readonly [UnitCode, UnitCode])[] = [
   ["ft/ft", "m/m"],
   ["ft/s", "m/s"],
   ["ft/min", "m/s"],
+  ["ft/min", "mm/s"],
   ["mph", "km/h"],
   ["in/h", "mm/h"],
   ["gpm", "L/s"],

@@ -119,7 +119,7 @@ describe("a slab drawn as a faceted brep", () => {
     expect(linkedReasons(plan)).toEqual(Array(2).fill("it is made of several solids that aren't layers of one footprint stacked one on the next"));
   });
 
-  it("a sloped slab, a stepped edge or a hole that doesn't go right through stays linked as a mesh", () => {
+  it("a sloped slab and a stepped edge come in as generic prisms, not slabs; a pocket whose floor is missing stays linked", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     // Sloped: a roof plate whose top and bottom rise 1 m along x.
@@ -145,6 +145,10 @@ describe("a slab drawn as a faceted brep", () => {
     brepSlab(f, "Pocket", [0, 0, 0], [brep(f, faces, new Map([[1, [pocket.map(([x, y]): P3 => [x, y, 250])]]]))]);
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "slab")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(Array(3).fill("its shape is a mesh"));
+    expect(linkedReasons(plan)).toEqual(["its shape is a mesh that isn't one closed solid: it isn't closed: 4 edges border only one triangle"]);
+    // Both are one outline pushed along y, so they need nowhere to keep a mesh.
+    const parts = plan.records.filter((r) => r.kind === "part");
+    expect(parts.map((p) => ("provenance" in p ? p.kind : null))).toEqual(["part", "part"]);
+    expect(plan.records.flatMap((r) => (r.kind === "part_type" ? [r.definition.geometry.map((g) => g.kind)] : []))).toEqual([["extrusion"], ["extrusion"]]);
   });
 });

@@ -1,4 +1,4 @@
-import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest } from "@permitzip/bim-kernel";
 import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
@@ -111,7 +111,7 @@ function vehicleMove(spec: VehicleCheckSpec): VehicleMove {
   };
 }
 
-const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true });
+const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true, restsOn: true });
 
 /** Left out, the pivot is the insertion point. One given but unreadable, even undefined, must stop the check: the wrong pivot could read clear. */
 function pivotMm(spec: TurnCheckSpec): TurnMove["localPivotMm"] {
@@ -152,12 +152,18 @@ export async function move(ctx: ScriptContext, request: MoveCheckSpec | VehicleP
     if (spec.kind === "joint-path") return checkJointPathMove(model, jointPathMove(spec), links);
     if (spec.kind === "vehicle") return checkVehicleMove(model, vehicleMove(spec), links);
     const { partId, localAxis } = spec;
+    const field = Object.getOwnPropertyDescriptor(spec, "restsOn");
+    if ("restsOn" in spec && (!field?.enumerable || !Object.hasOwn(field, "value"))) {
+      throw new ScriptBuildError("Give restsOn as a list of support ids on the move itself.");
+    }
+    const restsOn = field?.value as readonly string[] | undefined;
     if (spec.kind !== "turn") return checkStraightMove(model, { partId, kind: spec.kind, localAxis,
       fromMm: mm(spec.from), toMm: mm(spec.to),
-      ...(spec.restsOn ? { restsOn: spec.restsOn } : {}) }, links);
+      ...(restsOn !== undefined ? { restsOn } : {}) }, links);
     assertKnownOptions(spec, TURN_OPTIONS, "checks.move turn");
     if (![spec.from, spec.to].every(v => v?.kind === "angle" && Number.isFinite(v.value))) throw new ScriptBuildError("Give finite from and to angles in checks.move turn.");
     return checkTurnMove(model, { partId, kind: "turn", localAxis, localPivotMm: pivotMm(spec),
+      ...(restsOn !== undefined ? { restsOn } : {}),
       fromDeg: measureIn(spec.from, "deg"), toDeg: measureIn(spec.to, "deg") }, links);
   });
 }
@@ -185,18 +191,11 @@ function useMove(spec: UseCheckSpec): Omit<UseMove, "kind"> {
 }
 
 /** Whether each of these can be opened all the way where it stands, and if not what is in the way and by how much. The model is read once for all of them. */
-export function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
-  return usesWithout(ctx, asks, () => new Set());
-}
-
-/** The same, as if what `without` names weren't there: what a game put in the model isn't part of the design. */
-export async function usesWithout(ctx: ScriptContext, asks: readonly UseCheckSpec[], without: (model: ModelState) => ReadonlySet<string>): Promise<readonly UseMoveAnswer[]> {
+export async function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
   if (!Array.isArray(asks)) throw new ScriptBuildError('checks.uses takes a list, such as [{ part: "cabinet-1", use: "cover" }].');
   const moves = asks.map((ask: UseCheckSpec) => useMove(ask));
   const { linkedMoveBounds, openUses } = await import("@permitzip/bim-moves");
-  return onCompleteWorking(ctx, "checks.uses", (whole) => {
-    const gone = without(whole);
-    const model = gone.size === 0 ? whole : { ...whole, elements: Object.fromEntries(Object.entries(whole.elements).filter(([id]) => !gone.has(id))) };
+  return onCompleteWorking(ctx, "checks.uses", (model) => {
     const open = openUses(model, onUneditedInput(ctx, "checks.uses", (_, slice) => linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete)));
     return moves.map((one) => open.check(one));
   });

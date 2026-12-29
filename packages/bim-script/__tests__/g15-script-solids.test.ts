@@ -216,6 +216,15 @@ describe("side-view revolve about a sloping axis", () => {
     expect(bore).toBeLessThan(0.002);
   });
 
+  it("refuses an axis repair that would flatten the entire outline", () => {
+    // The signed radius (4v - 3u) / 5 alternates between +0.0004 and
+    // -0.0004 mm across this strip. Each corner passes the rounding test.
+    const strip = parts.polygon([[4.002, 3.002], [4.002, 3.001], [24.002, 18.001], [24.002, 18.002]]);
+    const part = parts.part("Thin strip", { type: "Side view", category: "generic" });
+    part.revolve(strip, { on: "side", axis: [[0, 0], [40, 30]] });
+    expect(() => part.check()).toThrow(/Revolve .*crosses.*axis/);
+  });
+
   it.each([-35, 35])("refuses a real crossing already at check time at %i degrees", angle => {
     expect(() => turned(angle, -0.01).check()).toThrow(/crosses.*axis/);
   });

@@ -534,12 +534,12 @@ describe("exports", () => {
     expect(withIt?.report).toEqual(without?.report);
   });
 
-  it("the export onto the original accepts a model that has it, and says the same", () => {
+  it("the export onto the original accepts a model that has it, and says it is the same file", () => {
     const text = coloured();
     const { model, landed } = importInto(hostModel(), text);
     const [withIt, without] = [model, landed].map((m) => exportIfcOntoBase({ model: m, base: bytesOfText(text) }));
     expect(Buffer.from(withIt?.bytes ?? []).toString()).toBe(text);
-    expect(withIt?.report).toEqual(without?.report);
+    expect(withIt?.report).toEqual({ ...without?.report, sameFile: true });
   });
 });
 

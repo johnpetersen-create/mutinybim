@@ -16,9 +16,11 @@ import { kindRowOf } from "../kinds/rows";
 import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
 import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision, Level, ModelState, ParamValue, Vec2 } from "../types";
+import { storeImportedClassification } from "./classification-codes";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
+import { ExactSlabs } from "./slab-shape";
 import { samePoint } from "../routing/geometry";
 import { joinRuns, partConnectorAt } from "./joins";
 import type { PlannedFitting } from "./extension-origins";
@@ -75,6 +77,8 @@ export interface PlanImportOptions {
   readonly chosenPipeMaterialGroups?: readonly string[];
   /** Part disciplines that the destination peers cannot store, with the reason to report. */
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
+  /** The destination can't store classification codes yet, in words: the file's codes are all left out with this reason (#2145). */
+  readonly classificationBlocked?: string;
   /**
    * The caller can keep mesh files (`part-model/mesh-file.ts`): a product whose shape is a free-form mesh may then
    * convert, its file handed back in `IfcImportPlan.meshFiles` to store before the records land. Absent: such a
@@ -85,6 +89,8 @@ export interface PlanImportOptions {
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
   readonly rules?: readonly ImportRuleDef[];
+  /** Override the steps this plan may spend checking slab meshes (tests); default `SLAB_MESH_CHECK_STEPS`. */
+  readonly meshCheckSteps?: number;
 }
 
 const LEVEL_MATCH_MM = 50;
@@ -648,6 +654,9 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
 
   // Parts a product came in with (a roof's slabs), by the part's id: the product's id.
   const cameWith = new Map<string, string>();
+  // A slab its rule refuses is asked for again, at the end, as a generic model of its exact shape.
+  const exactSlabs = new ExactSlabs(map.unclassed, partIds, opts.meshCheckSteps);
+
   const fallbackRulesByEntity = new Map<string, ImportRuleDef[]>();
   for (const rule of rules) {
     if (!rule.fallbackForEntities?.length) continue;
@@ -673,8 +682,9 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     // A part rule can reserve a shared type. Refuse before that happens if no instance could land.
     const blocked = choice.rule.id === "kernel.part" && opts.blockedPartDisciplines?.get(cls.discipline);
     if (blocked) {
-      stay(cls.id, cls.id, cls.label, blocked);
-      linkedEvidence(product, blocked);
+      const left = exactSlabs.staying(product, choice, blocked);
+      stay(left.cls.id, left.cls.id, left.cls.label, left.reason);
+      linkedEvidence(product, left.reason);
       continue;
     }
     let selectedGroup: SizeGroup | undefined;
@@ -743,6 +753,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       converted: convertedRecord,
       product: productOf,
       joinedTo,
+      meshChecks: exactSlabs.meshChecks,
       sameType,
       group: (sourceId) => groups.get(sourceId) ?? null,
       shared: <T extends BimElement>(key: string, make: () => T | string): T | string => {
@@ -796,13 +807,21 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       }
     }
     if (!result.ok) {
+      // A slab its rule refused is asked for once more as a generic model of its exact shape.
+      const again = exactSlabs.again(product, choice, result.reason);
+      if (again) {
+        chosen.push(again);
+        continue;
+      }
+      const left = exactSlabs.staying(product, choice, result.reason);
       // A subclass can inherit the parent’s IFC home and win the rule lookup on depth alone.
       // With no native record to recognize, report the inherited home unless the file proves
       // the more specific class.
       const parent = !cls.ifc && cls.parent ? registry.getClass(cls.parent) : undefined;
-      const reported = parent && !parent.abstract && ctx.saysClass?.(product, parent.id) === false ? parent : cls;
-      stay(reported.id, reported.id, reported.label, result.reason);
-      linkedEvidence(product, result.reason);
+      // A slab asked for twice is reported as its own class (`staying`), not the generic one asked the second time.
+      const reported = left.cls !== cls ? left.cls : parent && !parent.abstract && ctx.saysClass?.(product, parent.id) === false ? parent : cls;
+      stay(reported.id, reported.id, reported.label, left.reason);
+      linkedEvidence(product, left.reason);
       continue;
     }
     const named = namedClass(result.records, convertedClass, product, registry, planned);
@@ -1018,7 +1037,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
+    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes(), ...[exactSlabs.layersNote(converted), exactSlabs.edgesNote(converted)].filter((n): n is string => n !== null)],
     summary,
     ...(sizeGroups.size ? { pipeSizeReview: {
       total: sizeGroups.size,
@@ -1039,6 +1058,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       },
     } : {}),
   };
+  // Store codes before stamping the records, so a coded wall's kept quantities are current on arrival.
+  const codes = storeImportedClassification({ records, products: source.products, converted, sharedIds, ...(opts.classificationBlocked ? { blocked: opts.classificationBlocked } : {}) });
   // Each converted element keeps every set its own product came with, stamped as it is once the plan has joined it.
   // A set two or more of them carry alike (its type's, or one the file relates to many) is stored once, on an
   // `ifc_set` record, and named from each.
@@ -1080,10 +1101,12 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       records.splice(firstElement === -1 ? records.length : firstElement, 0, ...shared.values());
     }
   }
+  const finalReport: IfcImportReport = codes ? { ...report, notes: [...report.notes, ...codes.notes], classification: codes.report } : report;
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  const storeyLevels = new Map([...storeyLevel].map(([storey, level]) => [storey, level.id]));
+  return { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**

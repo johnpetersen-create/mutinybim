@@ -10,6 +10,7 @@ import {
   VISUAL_STYLES,
   disciplineLabel,
   fillsFaces,
+  graphicsProfiles,
   isBuildingStoryLevel,
   isRoofDatumLevel,
   listDisciplines,
@@ -18,18 +19,60 @@ import {
   type DetailLevel,
   type DraftingCategory,
   type Level,
+  type ModelState,
   type SurfaceColors,
   type ViewElement,
   type ViewProps,
   type ViewPropsPatch,
   type VisualStyle,
 } from '@permitzip/bim-kernel'
+import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
+
+export function GraphicsProfileField({ id, model, value, disabled, onChange }: {
+  id: string
+  model?: ModelState | null
+  value: string | undefined
+  disabled: boolean
+  onChange: (profile: string | null) => void
+}) {
+  const profiles = model ? withModelStatePacks(model, graphicsProfiles) : graphicsProfiles()
+  if (!profiles.length && !value) return null
+  const missing = value && !profiles.some((profile) => profile.id === value)
+  return (
+    <Field>
+      <FieldLabel className="text-xs" htmlFor={id}>Graphics profile</FieldLabel>
+      <Select
+        value={value ? `profile:${value}` : 'none'}
+        disabled={disabled}
+        onValueChange={(choice) => {
+          if (choice === 'none') onChange(null)
+          else {
+            const picked = profiles.find((profile) => `profile:${profile.id}` === choice)
+            if (picked) onChange(picked.id)
+          }
+        }}
+      >
+        <SelectTrigger id={id} size="sm" className="w-full min-w-0"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="none">No profile</SelectItem>
+            {missing && <SelectItem value={`profile:${value}`} disabled>Unavailable ({value})</SelectItem>}
+            {profiles.map((profile) => <SelectItem key={profile.id} value={`profile:${profile.id}`}>{profile.label}</SelectItem>)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <FieldDescription className="text-xs">
+        {missing ? 'Printing is blocked. Enable the add-on or change the profile.' : 'Sets paper line widths for detail drawings.'}
+      </FieldDescription>
+    </Field>
+  )
+}
 
 export const FT = 304.8
 

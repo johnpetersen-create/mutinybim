@@ -51,6 +51,7 @@ interface PageData {
   readonly quoteLabel: string | null
   readonly ifc: boolean
   readonly uploads: boolean
+  readonly accountReviewMarkers: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -82,6 +83,7 @@ function readPageData(): PageData {
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
     ifc: p.ifc === true,
     uploads: p.uploads === true,
+    accountReviewMarkers: p.accountReviewMarkers === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     mergeReviews: p.mergeReviews === true,
@@ -120,9 +122,10 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
   },
   drawingFiles: {
     list: (_project, signal) => listDrawingFiles(filesBase.slice(0, -1), signal),
-    async read(_project, id) {
+    uploadPdf: data.access === 'view' ? undefined : (_project, file, signal) => uploadFile(data.modelId, file, signal),
+    async read(_project, id, signal) {
       if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
-      const reply = await fetch(filesBase + id)
+      const reply = await fetch(filesBase + id, { signal, cache: 'no-store' })
       if (!reply.ok || Number(reply.headers.get('content-length')) > 150 * 1024 ** 2) throw new Error('Unable to open this drawing.')
       return reply.blob()
     },
@@ -155,10 +158,13 @@ const host = {
     ...(!data.mergeReviews ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
   },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
-  preferences: hostedReviewPreferences(localHost.preferences, {
+  preferences: data.accountReviewMarkers ? hostedReviewPreferences(localHost.preferences, {
     providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
-  }),
-  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'account' as const, accountReviewModelId: data.modelId },
+  }) : localHost.preferences,
+  capabilities: {
+    ...localHost.capabilities, hostName: 'MutinyBIM',
+    ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId } : { reviewerProgress: undefined }),
+  },
 }
 
 /** The theme choice is kept in the account, so the model list and the editor agree. */

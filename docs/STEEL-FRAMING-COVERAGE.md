@@ -15,7 +15,7 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 
 | Capability | What there is, and its tests | Status | Limits |
 | --- | --- | --- | --- |
-| Editions | AISI S100-16 (2020) with S2-20, S240-15, S400-15, S230-19. Each needs its own [Code of Record](STRUCTURAL-CODE-OF-RECORD.md); `cfs-wall-systems`, `structural-editions` | Complete for these | S100-12, S100-24, S240-20 and S400-20 are refused by name. The program never infers an edition from the IBC's |
+| Editions | AISI S100-16 (2020) with S2-20, S240-15, S400-15, S230-19. Each needs its own [Code of Record](STRUCTURAL-CODE-OF-RECORD.md); `cfs-wall-systems`, `structural-editions` | Complete for these | S100-12, S100-24, S240-20 and S400-20 are refused by name. The program never infers an edition from the IBC's. [What the later ones change](review/cfs-verification/EDITIONS.md) |
 | Prescriptive limits | `structural.steelPrescriptive`; `cfs-strength` | Complete | S230-19. Spans and thicknesses are typed in with table and row. The tables are not in the code. Category F is outside; D0 to E add the high seismic limits |
 | Products | `products` on a set, `structural.steelRollFormers`; `cfs-products` | Partial | No maker's product ships, for lack of permission to redistribute one. "Verified" can carry how, when and where it is recorded |
 | Roll formers | 27 published rows with their conflicts noted; `cfs-products` | Partial | Every row is unverified, so none can answer "can make it". Closing the conflicts takes the maker or the machine |

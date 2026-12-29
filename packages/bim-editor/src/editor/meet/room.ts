@@ -101,6 +101,7 @@ export class MeetRoom {
   private state: RoomState | null = null
   private relay: RTCIceServer[] = []
   private relayProblem = false
+  private relaySession = new AbortController()
   private fetching: Promise<void> | null = null
   /** The server said it has no relay. Until it has answered, nothing with a guest in it may connect directly. */
   private direct: boolean
@@ -136,32 +137,37 @@ export class MeetRoom {
   readonly snapshot = (): RoomState | null => this.state
 
   async join(start: boolean): Promise<void> {
-    if (this.port.voiceWorker && canLockVoice()) await this.readyVoice()
-    if (this.stopped.signal.aborted) return
+    const { signal } = this.relaySession
+    if (this.port.voiceWorker && canLockVoice()) await this.readyVoice(signal)
+    if (signal.aborted || this.stopped.signal.aborted) return
     if (!this.port.send({ kind: 'join', start })) this.finish("This project isn't connected yet. Try again in a moment.")
   }
 
-  private async readyVoice(): Promise<void> {
+  private async readyVoice(session: AbortSignal): Promise<void> {
     // A meeting without a relay still works on most networks, so never wait long or give up for it.
     const relay = this.port.relayInside ? undefined : Promise.race([this.renewRelay(), new Promise((resolve) => setTimeout(resolve, 3000))])
-    this.certificate = await voiceCertificate()
+    const certificate = await voiceCertificate()
     await relay
+    if (!session.aborted) this.certificate = certificate
   }
 
   private renewRelay(): Promise<void> {
-    return this.fetching ??= this.fetchRelay().finally(() => { this.fetching = null })
+    const { signal } = this.relaySession
+    return this.fetching ??= this.fetchRelay(signal).finally(() => {
+      if (!signal.aborted) this.fetching = null
+    })
   }
 
-  private async fetchRelay(): Promise<void> {
+  private async fetchRelay(session: AbortSignal): Promise<void> {
     if (!this.port.relay || this.stopped.signal.aborted) return
     clearTimeout(this.relayTimer)
     const request = new AbortController()
     const cancel = () => request.abort()
     const deadline = setTimeout(cancel, 8000)
-    this.stopped.signal.addEventListener('abort', cancel, { once: true })
+    session.addEventListener('abort', cancel, { once: true })
     try {
       const { iceServers, expiresAt } = await this.port.relay(request.signal)
-      if (this.stopped.signal.aborted) return
+      if (session.aborted) return
       // Never downgrade an existing relay policy on a partial refresh. Keep the last settings.
       if (!hasTurn(iceServers) && (hasTurn(this.relay) || (!iceServers.length && this.relay.length))) throw new Error('Relay unavailable')
       this.relay = iceServers
@@ -173,13 +179,13 @@ export class MeetRoom {
       const next = this.relayProblem ? RELAY_AGAIN_MS : Math.max(60_000, expiresAt - Date.now() - RELAY_EARLY_MS)
       this.relayTimer = setTimeout(() => { void this.renewRelay() }, next)
     } catch {
-      if (this.stopped.signal.aborted) return
+      if (session.aborted) return
       this.relayProblem = true
       if (this.state) this.setPeople(this.state.people)
       this.relayTimer = setTimeout(() => { void this.renewRelay() }, RELAY_AGAIN_MS)
     } finally {
       clearTimeout(deadline)
-      this.stopped.signal.removeEventListener('abort', cancel)
+      session.removeEventListener('abort', cancel)
     }
   }
 
@@ -217,6 +223,8 @@ export class MeetRoom {
       case 'key':
         return this.lock?.setKey(event.voiceKey.epoch, event.voiceKey.key)
       case 'signal':
+        // Never renegotiate an existing direct call on a stale exception.
+        if (this.holdDirect(event.from)) return
         if (this.waits(state.people.find((p) => p.id === event.from))) {
           if (this.early.length < EARLY_NOTES) this.early.push(event)
           return
@@ -264,7 +272,7 @@ export class MeetRoom {
     const noVoice = this.startVoice(event)
     if (noVoice) this.state = { ...this.state, noVoice }
     this.setPeople(event.people)
-    if (this.port.relayInside && this.relay.length === 0 && !this.direct) void this.renewRelay()
+    if (this.port.relayInside) void this.renewRelay()
     if (resumeMic) void this.toggleMic()
   }
 
@@ -284,7 +292,7 @@ export class MeetRoom {
     lock.setKey(event.voiceKey.epoch, event.voiceKey.key)
     this.lock = lock
     this.mesh = connections(event.you, {
-      signal: ({ to, data }) => { this.port.send({ kind: 'signal', to, data }) },
+      signal: ({ to, data }) => { if (!this.holdDirect(to)) this.port.send({ kind: 'signal', to, data }) },
       state: () => this.meshChanged(),
       warn: (message) => {
         this.warned = message
@@ -309,7 +317,15 @@ export class MeetRoom {
 
   /** Nothing with a guest in it starts until the server has said whether it has a relay. */
   private waits(p: MeetingPerson | undefined): boolean {
-    return !this.direct && !hasTurn(this.relay) && this.withGuest(p)
+    if (!this.withGuest(p) || hasTurn(this.relay)) return false
+    if (!this.direct) return true
+    // A failed refresh cannot authorize another guest or a replacement voice.
+    if (!this.relayProblem) return false
+    return !p || this.mesh?.state(p.id) !== 'connected' || !this.state?.people.some((peer) => peer.id === p.id && peer.voice === p.voice)
+  }
+
+  private holdDirect(id: string): boolean {
+    return this.direct && this.relayProblem && this.withGuest(this.state?.people.find((p) => p.id === id))
   }
 
   /** Everyone at full volume, or each voice from where that person stands while people walk. */
@@ -336,7 +352,13 @@ export class MeetRoom {
     for (const p of others) this.mesh?.silence(p.id, p.muted)
     // Both ends of a connection with a guest in it keep to the relay, or one of them would still give the other's address away.
     this.mesh?.update(others.filter((p) => !this.waits(p)).map((p) => ({ ...p, relayOnly: !this.direct && this.withGuest(p) })))
-    this.change({ people, ...this.failures(people), direct: this.direct && people.some((p) => p.guest) })
+    this.change({ people, ...this.failures(people), direct: this.directWarning(people) })
+  }
+
+  private directWarning(people: readonly MeetingPerson[]): boolean {
+    if (!this.direct) return false
+    if (!this.relayProblem) return people.some((p) => p.guest)
+    return people.some((p) => p.id !== this.state?.you && this.withGuest(p) && !this.waits(p))
   }
 
   /** The connections or this person's own microphone changed. */
@@ -350,7 +372,7 @@ export class MeetRoom {
       this.talking = false
       this.stopTalkingWatch = mic ? watchTalking(mic, (talking) => { this.talking = talking; this.sendFlags() }) : undefined
     }
-    this.change({ muted: mesh.muted(), ...this.failures(state.people) })
+    this.change({ muted: mesh.muted(), ...this.failures(state.people), direct: this.directWarning(state.people) })
     this.sendFlags()
   }
 
@@ -429,10 +451,17 @@ export class MeetRoom {
 
   /** The line to the model dropped. The server has let go of this person, so voice stops until they are back in. */
   dropped(): void {
+    if (this.stopped.signal.aborted) return
+    // A new admission needs its own relay check. Keep TURN, never a previous direct exception.
+    clearTimeout(this.relayTimer)
+    this.relaySession.abort()
+    this.relaySession = new AbortController()
+    this.fetching = null
+    this.direct = !this.port.relay
     if (!this.state) return
     this.speakAgain = this.mesh !== null && !this.mesh.muted()
     this.closeMesh()
-    this.change({ muted: true, failed: [], voiceHint: null, retrying: false, notice: 'The connection dropped. Coming back…' })
+    this.change({ muted: true, direct: false, failed: [], voiceHint: null, retrying: false, notice: 'The connection dropped. Coming back…' })
   }
 
   /** Whether to start the meeting again after a dropped line: only when nobody else was in it to keep it going. */
@@ -449,6 +478,7 @@ export class MeetRoom {
   private finish(message: string | null): void {
     if (this.stopped.signal.aborted) return
     this.stopped.abort()
+    this.relaySession.abort()
     clearTimeout(this.relayTimer)
     clearTimeout(this.passingTimer)
     clearTimeout(this.waiting?.timer)

@@ -140,6 +140,12 @@ export interface DraftGraphicStyleSpec {
   /** Pen of lines, rectangles, circles, arcs, polylines and splines (projection). */
   readonly projectionPen?: LineWeight2D;
   readonly linePattern?: LinePattern;
+  /**
+   * A line role of a graphics profile: on a view that selects the profile, items naming this style print at the role's
+   * width. The structural profile's roles: `reinforcement`, `primary_member`, `cut_outline`, `finished_grade`,
+   * `secondary`, `annotation`, `material`. An item's own `weight` still wins. Ignored on views without a profile.
+   */
+  readonly lineRole?: string;
   readonly id?: string;
 }
 
@@ -149,6 +155,8 @@ export interface DetailViewSpec {
   readonly scale?: number;
   readonly discipline?: string;
   readonly crop?: { readonly from: DraftPoint; readonly to: DraftPoint };
+  /** The graphics profile the view's line widths come from. Left out, a structural detail takes `struct.usgs-1`; `null` takes none. */
+  readonly graphicsProfile?: string | null;
   readonly id?: string;
 }
 
@@ -866,7 +874,7 @@ function convertModifyOp(op: DraftModifyOp): ModifyOp {
 }
 
 const STYLE_KEYS = knownOptionKeys<DraftGraphicStyleSpec>({
-  name: true, fill: true, hatch: true, spacing: true, grey: true, tone: true, cutPen: true, projectionPen: true, linePattern: true, id: true,
+  name: true, fill: true, hatch: true, spacing: true, grey: true, tone: true, cutPen: true, projectionPen: true, linePattern: true, lineRole: true, id: true,
 });
 const CALLOUT_KEYS = knownOptionKeys<DraftCalloutStackSpec>({
   view: true, side: true, x: true, topY: true, width: true, textHeight: true, gap: true, mask: true, arrow: true, notes: true,
@@ -883,7 +891,8 @@ const RULE_KEYS = knownOptionKeys<NonNullable<Clearance["rules"]>>({
 });
 
 const ITEM_STYLE = { lineStyle: true, weight: true, pattern: true, tone: true, colour: true, category: true, group: true, style: true } as const;
-const VIEW_OPTIONS = knownOptionKeys<DetailViewSpec>({ name: true, scale: true, discipline: true, crop: true, id: true });
+const VIEW_OPTIONS = knownOptionKeys<DetailViewSpec>({ name: true, scale: true, discipline: true, crop: true, graphicsProfile: true, id: true });
+const PROFILE_OPTIONS = knownOptionKeys<{ view: string; profile: string | null }>({ view: true, profile: true });
 const FIT_CROP_OPTIONS = knownOptionKeys<FitCropSpec>({ margin: true, modelMargin: true });
 const LINE_OPTIONS = knownOptionKeys<DraftLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, id: true });
 const RECT_OPTIONS = knownOptionKeys<DraftRectSpec>({ ...ITEM_STYLE, view: true, corner: true, opposite: true, at: true, width: true, height: true, id: true });
@@ -956,8 +965,20 @@ export const drafting = {
       ...(spec.cutPen ? { cutPen: spec.cutPen } : {}),
       ...(spec.projectionPen ? { projectionPen: spec.projectionPen } : {}),
       ...(spec.linePattern ? { linePattern: spec.linePattern } : {}),
+      ...(spec.lineRole ? { lineRole: spec.lineRole } : {}),
     });
     return styleId;
+  },
+
+  /**
+   * Sets or clears (`profile: null`) the graphics profile of a detail view: the paper line widths its drafting and
+   * annotation print at. Changes no geometry, wording or item. `struct.usgs-1` is the structural profile.
+   */
+  graphicsProfile(ctx: ScriptContext, spec: { readonly view: string; readonly profile: string | null }): void {
+    assertKnownOptions(spec, PROFILE_OPTIONS, "drafting.graphicsProfile");
+    const owner = ownerOf(ctx, spec.view, "drafting.graphicsProfile");
+    if (!owner.view) throw new ScriptRunError("drafting.graphicsProfile works on a detail view, not a sheet.");
+    ctx.edit({ type: "set_view_properties", viewId: owner.id, props: { graphicsProfile: spec.profile } });
   },
 
   /** Creates a 2D drafting detail view (default scale 16 = 3/4" = 1'-0"). */
@@ -985,6 +1006,7 @@ export const drafting = {
       props: {
         scale: spec.scale ?? 16,
         ...(spec.discipline ? { discipline: spec.discipline } : {}),
+        ...(spec.graphicsProfile !== undefined ? { graphicsProfile: spec.graphicsProfile } : {}),
       },
     });
     return viewId;

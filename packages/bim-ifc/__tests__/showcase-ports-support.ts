@@ -22,6 +22,7 @@ export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
   ["co-lav2", "dwv.cleanout_tee"],
   ["drip-rtu1", "pipe.gas.drip_leg"],
   ["drip-wh2", "pipe.gas.drip_leg"],
+  ["fp607-valve", "pipe.valve.study_gate"],
   ["p001-dwv-co-trunk", "dwv.cleanout_wye"],
   ["p001-dwv-co-branch", "dwv.cleanout_wye"],
   ["p001-aav-co", "dwv.cleanout_wye"],

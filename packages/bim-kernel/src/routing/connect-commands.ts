@@ -12,7 +12,8 @@ import { dir3, hostHalfHeight, isVertical, portInfo } from "./geometry";
 import { riserWidthAxis, segmentCutback, straightPiece } from "./fittings/geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
 import { peerReads } from "../elements/feature";
-import { MAX_PITCH_IN_PER_FT, minSlopeFor, serviceOf } from "./pipe/design";
+import { MAX_PITCH_IN_PER_FT, serviceOf } from "./pipe/design";
+import { leastSlopeFor } from "./pipe/run-checks";
 import { branchOrientation, isPitchedOrLevel, isPumpedSegment, nominalInOf, slopeInPerFt } from "./pipe/gravity";
 import { chooseFitting } from "./follow-core";
 import { resolveFitting } from "./fittings/library";
@@ -242,7 +243,7 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
   // drawn pitch on both routes, bounded by the same limits as route_run.
   const sys = model.elements[trunk.systemId];
   const pitch = cmd.runOn === "shortest" && gravity && !cmd.face && isVertical(through.direction) && branch && isPitchedOrLevel(branch) && !isPumpedSegment(branch) && sys?.kind === "mep_system"
-    ? { slopeInPerFt: Math.max(minSlopeFor(nominalInOf(branchSize), sys.design?.pipe), Math.min(MAX_PITCH_IN_PER_FT, slopeInPerFt(branch))) }
+    ? { slopeInPerFt: Math.max(leastSlopeFor(model.elements, sys, nominalInOf(branchSize)), Math.min(MAX_PITCH_IN_PER_FT, slopeInPerFt(branch))) }
     : {};
   const route = (prefix: string): Command => ({
     ...pitch,

@@ -17,6 +17,8 @@ import { GeometryReader, IDENTITY, boundsIn, boundsOf, compose, hostFrame, type 
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
+import { refs, str } from "./step-values";
+import { classificationRefsByObject } from "./classification-refs";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
 import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
@@ -83,22 +85,8 @@ export function isProductClass(written: string): boolean {
     (!written.endsWith("Type") && isInstantiableEntity(written));
 }
 
-function str(t: StepToken | undefined): string | null {
-  if (!t) return null;
-  if (t.kind === "string") return t.value;
-  if (t.kind === "typed") return str(t.value);
-  return null;
-}
-
 function enumOf(t: StepToken | undefined): string | null {
   return t?.kind === "enum" ? t.value.toUpperCase() : null;
-}
-
-function refs(t: StepToken | undefined): number[] {
-  if (!t) return [];
-  if (t.kind === "ref") return [t.id];
-  if (t.kind === "list") return t.items.flatMap((i) => (i.kind === "ref" ? [i.id] : []));
-  return [];
 }
 
 function globalIdOf(e: ReadEntity): string | null {
@@ -128,15 +116,17 @@ export function lengthScale(file: StepFile): number {
   return 1000;
 }
 
-/** One unambiguous, measured length unit for an edit in the file's own coordinates. */
-export function resolvedLengthScale(file: StepFile): number | null {
+/** One unambiguous, measured length unit for an edit in the file's own coordinates, or why there is none. */
+export function resolvedLengthScale(file: StepFile): number | string {
   const projects = [...file.entities.values()].filter(e => e.type === "IFCPROJECT");
-  const ref = projects.length === 1 ? projects[0]?.args[8] : undefined;
+  if (projects.length !== 1) return `it has ${projects.length} projects`;
+  const ref = projects[0]?.args[8];
   const assignment = ref?.kind === "ref" ? file.entities.get(ref.id) : undefined;
   const list = assignment?.type === "IFCUNITASSIGNMENT" ? assignment.args[0] : undefined;
-  if (list?.kind !== "list" || list.items.some(t => t.kind !== "ref" || !file.entities.has(t.id))) return null;
+  if (list?.kind !== "list" || list.items.some(t => t.kind !== "ref" || !file.entities.has(t.id))) return "its list of units can't be read";
   const units = refs(list).map(id => file.entities.get(id)).filter(u => enumOf(u?.args[1]) === "LENGTHUNIT");
-  return units.length === 1 ? lengthUnitScale(file, units[0], true) : null;
+  if (units.length !== 1) return `it has ${units.length === 0 ? "no length unit" : `${units.length} length units`}`;
+  return lengthUnitScale(file, units[0], true) ?? "its length unit doesn't say how long it is";
 }
 
 /** Millimetres per file length, following conversion factors rather than trusting a display name. */
@@ -434,8 +424,8 @@ function partClassOf(e: ReadEntity, entity: string, type: ReadEntity | undefined
   if (e.args.slice(8, index).some((v) => v.kind !== "null")) return;
   const legacy = schema.startsWith("IFC2X3");
   if (type && (!isIfcGuid(globalIdOf(type)) || !str(type.args[2])?.trim() || (legacy && entity === "IfcBuildingElementPart"))) return;
-  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering and a railing did.
-  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing";
+  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering, a railing and a slab did.
+  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing" && entity !== "IfcSlab";
   if (e.args.length !== index + (omitted ? 0 : 1)) return;
   const slot = e.args[index];
   if (!omitted && slot?.kind !== "null" && slot?.kind !== "enum") return;
@@ -844,6 +834,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
       if (member) members.add(member);
     }
   }
+  /** Classification codes the file ties to each occurrence and type object (#2145). */
+  const codesOf = classificationRefsByObject(file, all("IFCRELASSOCIATESCLASSIFICATION"));
   const materialOf = new Map<number, string>();
   const conflictingMaterials = new Set<number>();
   /** Each object's associated material when it is a layer set or a usage of one (`material-layers.ts`). */
@@ -1857,6 +1849,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const keptSets = keptSetsOf(type, psetsOf.get(e.id) ?? []);
+    const ownCodes = codesOf.get(e.id) ?? [];
+    const typeCodes = type ? (codesOf.get(type.id) ?? []) : [];
     const common = openingThermalPset(entity);
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const measuredProperties = opening?.measured ?? {};
@@ -2084,6 +2078,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
         { statedPart: { classId: partClass, category, connectorCount } } : {}),
       properties: sets,
       ...(keptSets.length > 0 ? { keptSets } : {}),
+      ...(ownCodes.length > 0 || typeCodes.length > 0 ? { classifications: { own: ownCodes, type: typeCodes } } : {}),
       ...(enumAttributes ? { enumAttributes } : {}),
       ...(sets[PLACEMENT_SET]?.OpensToward === "+Y" ? { opensTowardY: true } : {}),
       ...(entity === "IfcDoor" ? { turnedEnumAttributes: enumAttributes?.OperationType

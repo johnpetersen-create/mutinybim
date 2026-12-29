@@ -33,9 +33,10 @@ describe("#1303 the kit reads the code edition's cleanout spots as the add-on do
   it.each(["Virginia VPC 2021", "IPC 2021", "IPC 2015", "UPC 2021"])("%s", async (codeBasis) => {
     const codeRules = { codeBasis, cleanouts: { directionChangeRunFt: 30 } };
     const read = defineScript({ kind: "check", parameters: {}, reads: { kinds: ["service_catalog"] }, run: (ctx) => ctx.report("rules", plumbing.getCodeRules(ctx)) });
-    const rules = report<{ cleanouts: Record<string, unknown> }>(await exec(withCode(codeRules), read), "rules");
+    const rules = report<{ cleanouts: Record<string, unknown>; drainage: { minSlopes: unknown } }>(await exec(withCode(codeRules), read), "rules");
     const addOn = resolvePlumbingCodeRulesFromEntry({ name: "Project", sizingMode: "check", codeRules } as never);
     expect(rules.cleanouts).toEqual(JSON.parse(JSON.stringify(addOn.cleanouts)));
+    expect(rules.drainage.minSlopes).toEqual(addOn.drainage.minSlopes); // 3 in. drains: 1/8 under the IPC, 1/4 under the UPC (#279)
   });
 
   it("configureCodeRules sets each new cleanout rule", async () => {

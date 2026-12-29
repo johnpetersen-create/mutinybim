@@ -132,7 +132,7 @@ import type { Extra } from "../caller";
 import { libraryPartTypesFor } from "./library-parts";
 import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, ScriptExportedFile, ScriptLibrary, ScriptRenderedImage, ScriptToolHost, ToolResult } from "../host";
 import { confirmedExportModel, exportProjectIdFor, exportSourceArgs, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
-import { exportScopeIssue } from "./export-files";
+import { exportScopeIssue, stillPreviewOf } from "./export-files";
 import { acceptingText } from "./apply-args";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { replayedResult, type ReplayAllowed } from "./apply-ledger";
@@ -4093,7 +4093,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             run.linkedNote ?? got.linkedNote,
             coverage ? "The in-script linked model slice is partial. Linked queries and in-script clash checks may miss obstacles, and building code checks may miss stairs." : undefined,
           ].filter(Boolean).join(" ");
+          const still = stillPreviewOf(exportedFiles);
           const extraMeta: Record<string, unknown> = {
+            ...(still ? { still_preview: { image_index: renderedImages.length + 1, file_index: still.fileIndex } } : {}),
             ...(renderedImages.length > 0
               ? {
                   rendered_images: renderedImages.map((im, i) => ({
@@ -4106,6 +4108,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                     width_px: im.widthPx,
                     height_px: im.heightPx,
                     dpi: im.dpi,
+                    ...(im.sizedBy ? { sized_by: im.sizedBy } : {}),
                     region_mm: im.regionMm,
                     ...(im.pdfPlaceholderCount ? { pdf_placeholder_count: im.pdfPlaceholderCount } : {}),
                   })),
@@ -4135,11 +4138,12 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(analysisNote ? { analysis_note: analysisNote } : {}),
           };
           const full = { ...payload, ...extraMeta, ...warningFields([...(payload.warnings ?? []), ...sheetWarnings]) };
-          if (renderedImages.length === 0) return json(full);
+          if (!still && renderedImages.length === 0) return json(full);
           return {
             content: [
               { type: "text", text: stringifyToolJson(full) },
               ...renderedImages.map((im) => ({ type: "image" as const, data: im.png.toString("base64"), mimeType: "image/png" })),
+              ...(still ? [{ type: "image" as const, data: Buffer.from(still.png).toString("base64"), mimeType: "image/png" }] : []),
             ],
           };
         };

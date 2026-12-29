@@ -13,7 +13,7 @@
  *
  *   GET  /api/local/propose-changes/state?projectId=&referenceId=   the agreement, and why it can't run, if it can't
  *   POST /api/local/propose-changes/preview { projectId, referenceId, agreementVersion, userId? }   what start would convert, with no branch
- *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName?, userId?, reviewPipeSizesFromRun?, choosePipeMaterialsFromRun? }
+ *   POST /api/local/propose-changes/start   { projectId, referenceId, agreementVersion, name, personName?, userId?, reviewPipeSizesFromRun?, choosePipeMaterialsFromRun?, floorPlans? }
  *   GET  /api/local/propose-changes/run/<runId>?projectId=           progress and report
  *   POST /api/local/propose-changes/stop    { projectId, runId }
  */
@@ -25,7 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Actor, BranchRef, IfcImportReport, ImportSource, ModelState } from "@permitzip/bim-kernel";
 import { BRANCH_NAME_TAKEN, BranchRefusal } from "@permitzip/bim-sync";
-import { ImportRefusal, importReviewScope, landImportOnBranch, pipeMaterialChoiceSchema, pipeSizeReviewSchema, previewImport, reviewedImportGroups, type ImportLandDeps, type ReviewedPipeGroups } from "@permitzip/bim-sync/import-land";
+import { ImportRefusal, importReviewScope, landImportOnBranch, pipeMaterialChoiceSchema, pipeSizeReviewSchema, previewImport, reviewedImportGroups, type ImportLandDeps, type ImportLandInput, type ReviewedPipeGroups } from "@permitzip/bim-sync/import-land";
 import { z } from "zod";
 import { localOnlyRefusal, requestJson, send, type LinkedProposalSource } from "./linked-models";
 
@@ -199,6 +199,7 @@ const startSchema = z.object({
   userId: z.string().trim().max(120).optional(),
   reviewPipeSizesFromRun: pipeSizeReviewSchema,
   choosePipeMaterialsFromRun: pipeMaterialChoiceSchema,
+  floorPlans: z.boolean().optional(),
 }).strict();
 const previewSchema = startSchema.pick({ projectId: true, referenceId: true, agreementVersion: true, userId: true }).strict();
 const stopSchema = z.object({ projectId: projectIdSchema, runId: z.string().regex(ID_RE) }).strict();
@@ -346,7 +347,7 @@ export class LocalProposals {
     }
     const run = this.begin(input, userId, "proposal");
     const actor: Actor = { id: userId, name: input.personName || "You", kind: "human" };
-    void this.run(run, request, input.name, actor, reviewed).catch((err: unknown) => {
+    void this.run(run, request, input.name, actor, { ...reviewed, ...(input.floorPlans ? { floorPlans: true } : {}) }).catch((err: unknown) => {
       console.error("[bim-devserver/proposals] the run failed", { runId: run.id, err });
       run.status = "failed";
       run.error = FAILED;
@@ -451,7 +452,7 @@ export class LocalProposals {
     this.finish(run, { status: "done", report: result.report });
   }
 
-  private async run(run: Run, request: ReadInput, branchName: string, actor: Actor, reviewed: ReviewedPipeGroups = {}): Promise<void> {
+  private async run(run: Run, request: ReadInput, branchName: string, actor: Actor, options: ReviewedPipeGroups & Pick<ImportLandInput, "floorPlans"> = {}): Promise<void> {
     const finish = (patch: Partial<Pick<Run, "status" | "report" | "error">>) => this.finish(run, patch);
     const imported = await this.readFor(run, request);
     if (!imported) return;
@@ -477,7 +478,7 @@ export class LocalProposals {
       const result = await landImportOnBranch(deps, {
         ...this.landingOf(run, main, imported, actor),
         branchName,
-        ...reviewed,
+        ...options,
         // The in-memory sequencer can finish every chunk in one turn. Let HTTP
         // Stop and placement updates run, including on single-chunk imports.
         isCancelled: async () => {

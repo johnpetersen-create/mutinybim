@@ -6,7 +6,7 @@ export { PartGeometryUnavailableError, PartModelError, partBodyMeshes, partBodyP
 export { partShapeSources } from "./mesh-provider";
 export { type ConvexCell, type CutBlock } from "./convex-cells";
 export { DEFAULT_SWEEP_STEPS, MAX_TURN_PER_STEP_DEG, sweepStates, sweepSteps, sweepValue, sweepWitnessPrisms, sweptBounds, type SweepRefusal, type SweepState, type SweptBounds } from "./motion";
-export { ImportedBodyStore, addImportedBodyFallback, fileShapesLoaded, importedBodiesChanged, importedBodiesEpoch, importedBody, importedBodyGeometryKey, setImportedBodySource, type ImportedBodySource } from "./bodies";
+export { ImportedBodyStore, addImportedBodyFallback, fileShapesLoaded, importedBodiesChanged, importedBodiesEpoch, onPartGeometryChange, importedBody, importedBodyGeometryKey, setImportedBodySource, type ImportedBodySource } from "./bodies";
 export { MAX_RESOLVED_STEPS, modelDims2, resolvePartModel2 } from "./resolve-2";
 export { SKIN_INFLUENCES, SKIN_UV_UNIT_MM, type ResolvedSkin, type SkinMesh, type SkinSurface } from "./skin";
 export { mechanismDims, modelDims3, resolvePartModel3 } from "./resolve-3";
@@ -23,6 +23,7 @@ export { PART_VIEWS, partViewEdges, partViewLinework, partViewProjector, partVie
 export { partSymbolLines } from "./symbols";
 export { firstRigidContact, type RigidContactMotion, type RigidContactObstacle, type RigidContactResult } from "./rigid-contact";
 export { unloadedMeshBoundsMm } from "./travel-obstacles";
+export { meshLineReader, PLACED_MESH_LINES_KEPT, placedMeshLine, placedMeshLinesBuilt, placedMeshLinesKept, type LineSpan, type MeshLineReader } from "./mesh-line";
 export { MESH_FILE_FORMAT, MESH_FILE_KIND, MESH_FILE_LIMITS, MESH_FILE_MAX_BYTES, MESH_SEVERAL_PIECES, MeshFileBodies, checkMesh, decodeMeshFile, encodeMeshFile, faceTriangles, isStoredFile, loadMeshFiles, memoryMeshFileStore, meshFileBodies, meshFileBodyOf, meshFileDigestsIn, meshFileDigestsOf, meshFileExact, meshFileId, meshFileKey, meshFileIdsOf, meshFileInfoOf, meshFileLoaded, meshFileNamed, meshFileOf, meshFilePartModel, meshFileRecord, shapeFileDigestsIn, skinFileInfoOf, storedFileInfoOf, visualFileInfoOf, visualFileNamed, type CheckedMesh, type MeshFileBounds, type MeshFileInfo, type MeshFileMesh, type MeshFileRecord, type MeshFileStore, type MeshFilesLoaded, type StoredFileInfo } from "./mesh-file";
 export { VISUAL_FILE_FORMAT, VISUAL_FILE_LIMITS, isVisualFile, outsideAddress, readVisualFile, visualFileIn, type VisualFileInfo } from "./visual-file";
 export { filesNamedIn, filesToBring, lookAddressesIn } from "./brought-files";

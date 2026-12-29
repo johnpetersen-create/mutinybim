@@ -110,6 +110,7 @@ import { annotation3dState, noteIn3dView } from "../annotation/view3d-anchors";
 import { annotationReads, leadersOf, noteIn2dView, noteReferenceProblems } from "../annotation/anchor-resolution";
 import { obstaclesFromScene, reportLeaderRoute, routeLeader } from "../annotation/leader-routing";
 import { sheetAnnotationReferenceProblems } from "./annotation-ref-check";
+import { graphicsProfileOf, profiledPrimitive, sheetGraphicsProfileProblems, type GraphicsProfile } from "./graphics-profile";
 import { PATTERN_DASH, categoryOf, drawDetailItem, hatchSegments, inkDrawingLines } from "../annotation/detailing";
 import { isAnnotationShape, styledItemPlan, type StyledItemPlan } from "./graphic-style-items";
 import type { SheetRevision } from "../documents";
@@ -134,7 +135,7 @@ import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChai
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
 import { layerJointPoint, layerJointsOf } from "../joins/layer-joints";
 import { lineJoinsOf } from "../joins/solve";
-import { BUILDING_ROLE, drawnSolid, elementSolid, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
+import { BUILDING_ROLE, drawnSolid, elementSolid, hasSolidBody, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
 import { readableSlab, slabSlopeGradient } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { planBoxesMeet, planBoxOf, solidInPlanBox, reachesPlanBox, type PlanBox } from "./plan-bounds";
@@ -143,6 +144,8 @@ import { SurfaceInks, type FaceInk } from "./surface-ink";
 import { boxAabb, boxAtEveryHeight, boxKeepPlanes, boxOverRect, defaultCamera, elementFloorMm, viewCropBox3d } from "../view3d";
 import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { linkedContextSolids } from "./linked-3d";
+import { replacedGlobalIds } from "../import/replaced-links";
+import { importSourceOf } from "../import/source-of";
 import { drawViewGraphics } from "../layout/view-graphics-point";
 import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
 import { drawCallout, drawElevationMark, drawSectionMark, GRID_BUBBLE_RADIUS_MM, gridBubbleEndpoints, planMarkTest, planReferenceClip, planReferenceViews, referencingSheet, viewTitleInk } from "../annotation/callouts";
@@ -3919,7 +3922,14 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     if (shown.dashed) dashed.add(el.id);
   }
   const context: ProjectedSolid[] = [];
-  for (const solid of linkedContextSolids(linked3d, view, bounds)) {
+  // Any body of ours counts, drawn in this view or not: a view that hides ours must not bring its linked copy back.
+  // Only for copies that reach this picture, so a small view doesn't build the body of everything converted.
+  const replaced = (copies: ReadonlySet<string>) => replacedGlobalIds(model, (el) => {
+    const tie = importSourceOf(el);
+    if (!tie || !(copies.has(tie.globalId) || tie.partGlobalIds.some((id) => copies.has(id)))) return false;
+    return hasSolidBody(drawn.get(el.id)) || hasSolidBody(viewSolid3d(model, el, elementFloorMm(model, el)));
+  });
+  for (const solid of linkedContextSolids(linked3d, view, bounds, replaced)) {
     const proj = projectSolidInBox(solid, projector, planes);
     if (proj.faces.length > 0 || proj.edges.length > 0) context.push(proj);
   }
@@ -4048,6 +4058,7 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
  * result does not depend on drawing order. Only the leader primitives of those notes are replaced; nothing else moves.
  */
 function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, routes: PendingRoute[]): void {
+  const profile = graphicsProfileOf(model, view);
   const skip = new Set<number>();
   for (const r of routes) for (let i = r.start; i < r.start + r.count; i++) skip.add(i);
   const shapes = new Map<string, string>();
@@ -4079,7 +4090,10 @@ function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, rout
     }
     const drawn = noteDrawing(r.item, p.toPaper, undefined, unitSystemOf(model), paths);
     if (!drawn) continue;
-    replaced.set(r, drawn.primitives.map((prim) => (r.halftone && !(prim.kind === "fill" && prim.grey >= 0.99) ? halftoned(prim) : prim)));
+    replaced.set(r, drawn.primitives.map((prim) => {
+      const sized = profile ? profiledPrimitive(model, profile, r.item, prim) : prim;
+      return r.halftone && !(sized.kind === "fill" && sized.grey >= 0.99) ? halftoned(sized) : sized;
+    }));
   }
   for (const r of [...routes].sort((a, b) => b.start - a.start)) {
     const next = replaced.get(r);
@@ -4097,6 +4111,7 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
   // Detailing linework clips to the view's window on paper, like the model's own.
   const window = boxAround(boxCorners(p).map(p.toPaper));
   const tagPrints = placedTagFilter(model, view, p);
+  const profile = graphicsProfileOf(model, view);
   const aboveCut = hostsDrawn ? planCutLeavesOut(model, view) : null;
   // A tag on an element hidden by id still takes the tone the view gives its category.
   const shown = view.props?.hiddenElementIds?.length ? { ...view, props: { ...view.props, hiddenElementIds: [] } } : view;
@@ -4127,8 +4142,15 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
     if (item.shape === "tag" && !tagPrints(item)) continue;
     const from = p.prims.length;
     drawing(p, { item: item.shape });
-    drawItemInModel(p, drawn, a, b, ctx, window, model);
+    drawItemInModel(p, drawn, a, b, ctx, window, model, profile);
     drawing(p);
+    // The stored item decides the width, not the plan a style drew it through.
+    if (profile) {
+      for (let i = from; i < p.prims.length; i++) {
+        const prim = p.prims[i];
+        if (prim) p.prims[i] = keepUnclipped(p, prim, profiledPrimitive(model, profile, item, prim));
+      }
+    }
     let makeHalftone = look.halftone === true || halftoneById(view.props, item.id);
     // Preserve host-category / discipline halftone when a room/space or underlay element is tagged (so moving a halftoned room label stays halftoned).
     if (!makeHalftone && item.shape === "tag" && item.tag) {
@@ -4185,9 +4207,15 @@ function halftoned(prim: Primitive): Primitive {
   return prim.kind === "line" || prim.kind === "circle" || prim.kind === "fill" || prim.kind === "text" ? { ...prim, tone: "halftone" } : prim;
 }
 
-function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState): void {
+/** A replaced annotation primitive stays exempt from the model crop. */
+function keepUnclipped(p: Painter, before: Primitive, after: Primitive): Primitive {
+  if (before !== after && p.unclipped?.has(before)) p.unclipped.add(after);
+  return after;
+}
+
+function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState, profile: GraphicsProfile | null = null): void {
   const drawnDetail: Primitive[] = [];
-  if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: p.toPaper, scale: p.scale, prims: drawnDetail }, item)) {
+  if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: p.toPaper, scale: p.scale, prims: drawnDetail, ...(profile ? { patternMm: profile.patternMm } : {}) }, item)) {
     inkDrawingLines(drawnDetail, 0, item.lineStyle);
     for (const prim of drawnDetail) {
       if (prim.kind === "line") {
@@ -5172,6 +5200,13 @@ function backgroundsEqual(a: ViewBackgrounds | undefined, b: ViewBackgrounds | u
   return true;
 }
 
+/** A converted element, or something hosted in one: a window can take a wall's whole body away. */
+function decidesLinkedCopy(el: BimElement, elements: Elements): boolean {
+  if (importSourceOf(el)) return true;
+  const host = elements[hostIdOf(el) ?? ""];
+  return !!host && importSourceOf(host) !== null;
+}
+
 registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
   const prev = sheetBaseCache.get(from);
   if (!prev || prev.size === 0 || sheetBaseCache.has(to)) return;
@@ -5207,7 +5242,8 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
       for (const id of changedIds) {
         const [a, b] = [from[id], to[id]];
         // Ask only about the sides that exist: a new element was nothing before, and a removed one is judged by what it was.
-        if ((a && entry.dependsOn(id, a, from)) || (b && entry.dependsOn(id, b, to))) {
+        // A converted element decides whether its linked copy prints in a 3D view, whatever level or discipline the view shows.
+        if ((a && entry.dependsOn(id, a, from)) || (b && entry.dependsOn(id, b, to)) || (entry.linked3dKey && ((a && decidesLinkedCopy(a, from)) || (b && decidesLinkedCopy(b, to))))) {
           dirty = true;
           break;
         }
@@ -5384,12 +5420,17 @@ export function buildSheetBaseScene(
 ): SheetScene {
   // Resolve model-specific fields before choosing the sheet cache key.
   const capitals = organizationOf(model).printCapitals;
-  const scene = withDrawingCapitals(capitals, () => withModelStatePacks(model, () => buildSheetBaseSceneInScope(model, sheetId, opts, capitals)));
+  // Check the same add-ons that supplied the actual strokes, even when the caller is viewing another model.
+  const { scene, graphicsProfileProblems } = withModelStatePacks(model, () => ({
+    scene: withDrawingCapitals(capitals, () => buildSheetBaseSceneInScope(model, sheetId, opts, capitals)),
+    graphicsProfileProblems: sheetGraphicsProfileProblems(model, sheetId),
+  }));
   // Only when something on the sheet names a style, so every other scene (and its hash) is untouched.
   const graphicStyleUse = sheetGraphicStyleUse(model, sheetId, (view) => sectionStyleGaps(model, view));
   const annotationRefProblems = sheetAnnotationReferenceProblems(model, sheetId);
   const withStyle = graphicStyleUse ? { ...scene, graphicStyleUse } : scene;
-  return annotationRefProblems ? { ...withStyle, annotationRefProblems } : withStyle;
+  const checked = annotationRefProblems ? { ...withStyle, annotationRefProblems } : withStyle;
+  return graphicsProfileProblems ? { ...checked, graphicsProfileProblems } : checked;
 }
 
 function buildSheetBaseSceneInScope(

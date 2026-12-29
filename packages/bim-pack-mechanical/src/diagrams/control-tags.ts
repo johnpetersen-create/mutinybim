@@ -135,7 +135,7 @@ function leaderX(composed: ComposedPartSchematic, min: number, max: number): num
 
 const tagWidth = (r: ResolvedControlPoint): number => Math.max(TAG_MIN_WIDTH, r2(r.point.tag.length * TAG_CHAR_MM + 4));
 
-function railOf(elements: Elements, index: ControlsIndex, nodeId: string, points: readonly ResolvedControlPoint[], netIds: ReadonlySet<string>, composed: ComposedPartSchematic): TagRail | null {
+function railOf(elements: Elements, index: ControlsIndex, nodeId: string, points: readonly ResolvedControlPoint[], netIds: ReadonlySet<string>, composed: ComposedPartSchematic, compact: boolean): TagRail | null {
   const own = netIds.has(nodeId);
   if (points.length === 0 && !own) return null;
   const boxes = [...composed.sectionBoxes].sort((a, b) => a.center.x - b.center.x);
@@ -160,7 +160,10 @@ function railOf(elements: Elements, index: ControlsIndex, nodeId: string, points
   const slots: Slot[] = [];
   for (const g of groups.values()) {
     const tags = [...g.tags].sort((a, b) => Number(isHardwarePoint(b.point.type)) - Number(isHardwarePoint(a.point.type)) || a.point.tag.localeCompare(b.point.tag, "en-US", { numeric: true }) || (a.point.id < b.point.id ? -1 : 1));
-    for (let i = 0; i < tags.length; i += MAX_STACK) slots.push({ ...g, tags: tags.slice(i, i + MAX_STACK) });
+    // A command and proof wired to the same controller can share one row.
+    // Use the existing leader lanes and keep both tags at full print size.
+    const stack = compact && !own && points.length === 2 && tags.length === 2 ? 1 : MAX_STACK;
+    for (let i = 0; i < tags.length; i += stack) slots.push({ ...g, tags: tags.slice(i, i + stack) });
   }
   if (own) slots.push({ order: controls ? boxes.indexOf(controls) + 0.5 : 1e6, anchor: ownAt, controllerId: nodeId, tags: [], own: true });
   slots.sort((a, b) => a.order - b.order || (a.controllerId === nodeId ? 0 : 1) - (b.controllerId === nodeId ? 0 : 1) || a.anchor - b.anchor);
@@ -195,7 +198,7 @@ function railOf(elements: Elements, index: ControlsIndex, nodeId: string, points
 }
 
 /** Every drawn node's rail, by node id. `probe` is each node's cutaway as it will be drawn. */
-export function tagRailsOf(elements: Elements, nodeIds: ReadonlySet<string>, probe: (nodeId: string) => ComposedPartSchematic | null): ReadonlyMap<string, TagRail> {
+export function tagRailsOf(elements: Elements, nodeIds: ReadonlySet<string>, probe: (nodeId: string) => ComposedPartSchematic | null, compact = false): ReadonlyMap<string, TagRail> {
   const byHost = new Map<string, ResolvedControlPoint[]>();
   const netIds = new Set<string>();
   for (const r of taggedPoints(elements)) {
@@ -208,7 +211,7 @@ export function tagRailsOf(elements: Elements, nodeIds: ReadonlySet<string>, pro
   const index = controlsIndexOf(elements);
   for (const id of nodeIds) {
     const composed = probe(id);
-    const rail = composed ? railOf(elements, index, id, byHost.get(id) ?? [], netIds, composed) : null;
+    const rail = composed ? railOf(elements, index, id, byHost.get(id) ?? [], netIds, composed, compact) : null;
     if (rail) rails.set(id, rail);
   }
   return rails;

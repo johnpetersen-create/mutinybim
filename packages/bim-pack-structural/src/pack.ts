@@ -2,6 +2,8 @@ import { STRUCTURAL_PLAY_VALUES } from "./play";
 import { FLOOR_FRAMING_PLAY_VALUES } from "./wood-floor/floor-framing-play";
 import { ROOF_FRAMING_PLAY_VALUES } from "./wood-roof/roof-framing-play";
 import { LATERAL_PLAY_VALUES } from "./lateral/lateral-play";
+import { GRAPHICS_PROFILE_POINT } from "@permitzip/bim-kernel";
+import { STRUCTURAL_GRAPHICS_PROFILE } from "./graphics-profile";
 import { SLAB_TAG_FIELD_RESOLVER } from "./slab-types";
 import { FOUNDATION_TAG_FIELD_RESOLVER } from "./foundation-types";
 import {
@@ -391,6 +393,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(FIELD_PROVIDER_POINT, [{ id: "struct.members", provider: STRUCTURAL_FIELD_PROVIDER, rank: 10 }, { id: "struct.anchorage", provider: ANCHOR_FIELD_PROVIDER, rank: 20 }, { id: "struct.masonry_lintels", provider: MASONRY_LINTEL_FIELD_PROVIDER, rank: 30 }, { id: "struct.cfs_deck", provider: CFS_DECK_FIELD_PROVIDER, rank: 31 }]),
   contribute(FIELD_RESOLVER_POINT, [STRUCTURAL_TAG_FIELD_RESOLVER, SLAB_TAG_FIELD_RESOLVER, FOUNDATION_TAG_FIELD_RESOLVER, MASONRY_LINTEL_FIELD_RESOLVER]),
   contribute(VIEW_GRAPHICS_POINT, [STRUCTURAL_ANNOTATION_VIEW_GRAPHICS]),
+  contribute(GRAPHICS_PROFILE_POINT, [STRUCTURAL_GRAPHICS_PROFILE]),
   contribute(TAG_STYLE_PRESET_POINT, [...STRUCTURAL_TAG_PRESETS, ...MASONRY_LINTEL_TAG_PRESETS]),
   contribute(ELEMENT_COMPLETION_POINT, [FOUNDATION_COMPLETION_ROW]),
   contribute(PARAMETER_SET_POINT, [STRUCT_PARAMETER_SET]),

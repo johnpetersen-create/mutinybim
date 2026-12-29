@@ -125,6 +125,22 @@ it("won't put its own where someone else's part has that id", async () => {
   await expect(call(model, { id: "job", ways: [roof], things: [bag] })).rejects.toThrow(/"job-thing-1" is already in the model. This game will not overwrite an existing record/);
 });
 
+it.each(["job-thing-2", "job-board-way-1-1"])("leaves no partial preview if the script catches a collision with %s", async (id) => {
+  const model = await put((await built()).model, id);
+  const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+    const from = { x: units.ft(-10), y: units.m(97), level: "Service yard" };
+    const step = { label: "Choose", at: from, decide: [{ says: "Repair", right: true }, { says: "Replace" }] };
+    try {
+      await games.serviceCall(ctx, { id: "job", name: "Job", from, ways: [{ label: "Yard", steps: [step] }], things: [bag, { name: "Tape" }] });
+    } catch (error) {
+      ctx.report("Refusal", error instanceof Error ? error.message : String(error));
+    }
+  } });
+  const out = await runScript(script, { slice: slice(model), values: {}, scriptHash: "sha256:collision" });
+  expect(out.report?.[0]?.value).toContain(`"${id}" is already in the model`);
+  expect(out).toMatchObject({ kind: "edits", steps: 0, batches: [] });
+});
+
 it("refuses ambiguous board reuse and keeps the authored records and notes intact", async () => {
   const about = (el: object) => { const id: unknown = Reflect.get(el, "about"); return typeof id === "string" ? id : ""; };
   const remark: ElementKindItem = { kind: "note.remark", label: "Remark", nature: "record", describes: (el) => [about(el)] };
@@ -192,6 +208,42 @@ it("does not remove an authored obstruction because an unrelated game binds its 
   await expect(call(rebound, { id: viewId, ways: [roof] })).rejects.toThrow(/ownership is not proven/);
   expect(JSON.stringify(rebound)).toBe(stored);
   expect(rebound.elements[screen]).toEqual(neutral.elements[screen]);
+});
+
+it.each([false, true])("binds the measured panel even when the target changes between reads (blocked first: %s)", async (blockedFirst) => {
+  const { model } = await built();
+  const target = partOf(model, blockedFirst ? "RTU-2" : "RTU-1"), other = partOf(model, blockedFirst ? "RTU-1" : "RTU-2");
+  let reads = 0, uses = 0;
+  const step = { label: "Open panel", get open() { return ++reads === 1 ? target : other; }, get use() { uses++; return "panel"; } };
+  const result = await call(model, { id: "snapshot", ways: [{ label: "On the roof", steps: [step] }] });
+  expect(result.answer?.ways[0]?.possible).toBe(!blockedFirst);
+  if (blockedFirst) {
+    expect(result.answer?.stops).toMatchObject([{ part: target, elementIds: [partOf(model, "the screen")] }]);
+    expect(result.answer?.stops[0]?.needsMm).toBeCloseTo(30 * 25.4, 0);
+    expect(result.answer?.stops[0]?.hasMm).toBeCloseTo(14 * 25.4, 3);
+  } else expect(result.answer?.stops).toEqual([]);
+  const game = gameOf(result.model, "snapshot"), action = game.objectives?.[0];
+  if (action?.kind !== "use") throw new Error("Missing service action");
+  expect(bindWalkGame(game, result.model.elements).parts.get(action.part)).toBe(target);
+  expect([reads, uses]).toEqual([1, 1]);
+});
+
+it("refuses a nested handle instead of double-resolving its id", async () => {
+  const { model } = await built();
+  const malformed = { id: { id: partOf(model, "RTU-1") } } as unknown as string;
+  await expect(call(model, { ways: [{ label: "Roof", steps: [{ label: "Open", open: malformed }] }] })).rejects.toThrow(/placed part/);
+});
+
+it("keeps panel ids distinct when one matches another panel's binding name", async () => {
+  const model = await edited((await built()).model, (ctx) => {
+    equipment.place(ctx, { id: "rtu-2", mark: "Spare", type: "example.call-unit", level: "Service yard", at: { x: units.m(45), y: units.m(95) } });
+  });
+  const targets = [partOf(model, "RTU-2"), "rtu-2"];
+  const ways = targets.map((open, i) => ({ label: `Way ${i}`, steps: [{ label: "Open", open, use: "panel" }] }));
+  const result = await call(model, { id: "names", ways });
+  expect(result.answer?.ways.map(w => w.possible)).toEqual([false, true]);
+  const game = gameOf(result.model, "names"), bound = bindWalkGame(game, result.model.elements);
+  expect(game.objectives?.map(o => o.kind === "use" && bound.parts.get(o.part))).toEqual(targets);
 });
 
 it("keeps saved game props in actual engineering evidence, and refreshes after their cleanup", async () => {
@@ -291,6 +343,15 @@ describe("a cover with something between shut and open", () => {
     expect([whole, ajar].map(({ answer }) => answer?.ways[0]?.possible)).toEqual([true, true]);
     expect([after(whole.model, "Ajar"), after(whole.model, "Open")]).toEqual(["playing", "complete"]);
     expect([after(ajar.model, "Open"), after(ajar.model, "Ajar")]).toEqual(["playing", "complete"]);
+  });
+
+  it("holds the player to the same state the check requested", async () => {
+    let reads = 0;
+    const step = { label: "Open it", open: COVER, get state() { return ++reads <= 2 ? "Ajar" : "Open"; } };
+    const result = await call(await withCover(), { ...job(), ways: [{ label: "By hand", steps: [step] }] });
+    expect(result.answer?.ways[0]?.possible).toBe(true);
+    expect([after(result.model, "Open"), after(result.model, "Ajar")]).toEqual(["playing", "complete"]);
+    expect(reads).toBe(1);
   });
 
   it("is saved as not checked when only an add-on can move it, named or not", async () => {

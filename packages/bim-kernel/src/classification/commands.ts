@@ -19,9 +19,13 @@ import { storedClassification } from "./resolve";
  */
 
 const id = z.string().trim().min(1).max(200);
-/** `firm:cost_codes`, a pack's `acme.cost_codes`. */
-const systemId = z.string().trim().min(1).max(96).regex(/^[a-z][a-z0-9_]*[:.][a-z0-9][a-z0-9_.]*$/, "a code list id (firm:cost_codes, acme.cost_codes)");
-const code = z.string().trim().min(1).max(64);
+/** The shape of a code list id: `firm:cost_codes`, `acme.cost_codes`. */
+export const CLASSIFICATION_SYSTEM_ID = /^[a-z][a-z0-9_]*[:.][a-z0-9][a-z0-9_.]*$/;
+/** The longest code list id and code a record stores. */
+export const CLASSIFICATION_SYSTEM_ID_MAX = 96;
+export const CLASSIFICATION_CODE_MAX = 64;
+const systemId = z.string().trim().min(1).max(CLASSIFICATION_SYSTEM_ID_MAX).regex(CLASSIFICATION_SYSTEM_ID, "a code list id (firm:cost_codes, acme.cost_codes)");
+const code = z.string().trim().min(1).max(CLASSIFICATION_CODE_MAX);
 const MAX_IDS = 500;
 
 export const classificationCommandSchemas = [
@@ -38,10 +42,10 @@ export function isClassificationCommand(command: { readonly type: string }): com
   return TYPES.has(command.type);
 }
 
-type Classifiable = BimElement & { readonly classification?: readonly ClassificationAssignment[] };
+export type Classifiable = BimElement & { readonly classification?: readonly ClassificationAssignment[] };
 
 /** Every built element, type, fitting, part, or registered physical add-on element can carry cost/classification codes. */
-function isClassifiable(el: BimElement): el is Classifiable {
+export function takesClassification(el: BimElement): el is Classifiable {
   if (isCoreElement(el) || isClassifiedElement(el) || el.kind === "ceiling" || el.kind === "run_fitting" || el.kind === "part_type") return true;
   const row = elementKindTable().row(el.kind);
   return row !== undefined && kindNatureOf(row) === "physical";
@@ -78,7 +82,7 @@ export function executeClassificationCommand(model: ModelState, command: Classif
       const key = asElementId(raw);
       const el = reader.find(key);
       if (!el) refuse("element_not_found", `There is no element ${raw} to classify. Pick it again`, [key]);
-      if (!isClassifiable(el)) refuse("wrong_kind", `A ${el.kind.replace(/_/g, " ")} doesn't take a cost code. Classify the building element or its type instead`, [key]);
+      if (!takesClassification(el)) refuse("wrong_kind", `A ${el.kind.replace(/_/g, " ")} doesn't take a cost code. Classify the building element or its type instead`, [key]);
       const prior = storedClassification(el);
       const others = prior.filter((c) => c.system !== command.system);
       const next = command.type === "set_classification" ? [...others, { system: command.system, code: command.code.trim() }] : others;

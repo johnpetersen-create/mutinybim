@@ -438,6 +438,10 @@ function parseMeetingIce(env: NodeJS.ProcessEnv, origin: string): IceProvider | 
 export async function meetingRelayAnswer(provider: IceProvider | undefined, expiresAt: number) {
   if (!provider) return { iceServers: [], expiresAt };
   const iceServers = await provider(expiresAt);
+  // Browsers reject the entire connection when a TURN entry lacks credentials.
+  if (iceServers.some(({ urls, username, credential }) =>
+    [urls].flat().some((url) => /^turns?:/i.test(url)) && (!username || !credential),
+  )) return null;
   return iceServers.length ? { iceServers, expiresAt } : null;
 }
 

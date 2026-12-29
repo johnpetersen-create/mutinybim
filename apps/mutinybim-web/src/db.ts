@@ -449,8 +449,8 @@ export interface WebStore {
   userById(id: string): Promise<UserRow | null>;
   renameUser(id: string, displayName: string): Promise<void>;
   setColorScheme(id: string, scheme: ColorScheme): Promise<void>;
-  mainReviewMarker(userId: string, modelId: string): Promise<MainReviewMarker | null>;
-  setMainReviewMarker(userId: string, modelId: string, marker: MainReviewMarker): Promise<void>;
+  mainReviewMarker?(userId: string, modelId: string): Promise<MainReviewMarker | null>;
+  setMainReviewMarker?(userId: string, modelId: string, marker: MainReviewMarker): Promise<void>;
 
   userByIdentity(provider: string, subject: string): Promise<UserRow | null>;
   linkIdentity(provider: string, subject: string, userId: string): Promise<void>;
@@ -512,7 +512,7 @@ export interface WebStore {
   countModelsOf(userId: string): Promise<number>;
   renameModel(id: string, name: string, ownerId: string): Promise<boolean>;
   /** Lists a model among its owner's templates. False when it is not theirs. */
-  markTemplate(id: string, ownerId: string): Promise<boolean>;
+  markTemplate?(id: string, ownerId: string): Promise<boolean>;
   touchModel(id: string): Promise<void>;
   deleteModel(id: string, ownerId: string): Promise<boolean>;
 

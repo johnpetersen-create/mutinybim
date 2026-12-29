@@ -178,7 +178,13 @@ export const photometricsNormalCalc = defineCalc({
     });
 
     const issues: CalcIssue[] = [];
-    if (detail.spaces.length === 0) {
+    if (detail.unresolvedSpaceIds?.length) {
+      issues.push({
+        severity: "warning",
+        message: `Requested spaces or rooms without a grid on this level: ${detail.unresolvedSpaceIds.slice(0, 5).join(", ")}.`,
+        cite: [CITE_IES_HB],
+      });
+    } else if (detail.spaces.length === 0) {
       issues.push({
         severity: "warning",
         message: "No active spaces or rooms matched the requested filter.",
@@ -221,7 +227,7 @@ export const photometricsNormalCalc = defineCalc({
       })),
     ];
 
-    const prefix = detail.uncheckedSpaces ? "Preview — " : "";
+    const prefix = detail.uncheckedSpaces || detail.unresolvedSpaceIds?.length ? "Preview — " : "";
     const values: CalcValue[] = [
       { key: "overall_avg_fc", label: prefix + "Area-weighted average illuminance", value: round(detail.overallAvgFc, 2), unit: "fc", cite: [CITE_IES_HB] },
       { key: "overall_min_fc", label: prefix + "Minimum point illuminance", value: round(detail.overallMinFc, 2), unit: "fc", cite: [CITE_IES_HB] },

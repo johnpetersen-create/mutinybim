@@ -3,6 +3,7 @@
 import { SHOWCASE_MOVES } from "@permitzip/bim-first-party/seed";
 import { asElementId, elementsOfKind, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { checkTurnMove } from "@permitzip/bim-moves";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import example from "../examples/check-showcase-moves";
 import { runScript, searchReference, sliceModel } from "../src";
@@ -29,8 +30,19 @@ const moved = (model: ModelState, id: string, by: { readonly x: number; readonly
   return { ...model, elements: { ...model.elements, [id]: { ...part, position: { x: part.position.x + by.x, y: part.position.y + by.y } } } };
 };
 
+it("counts the pivot shoe on the floor until the slab is named as a support", () => {
+  const model = freshShowcase();
+  const move = { kind: "turn", partId: door.partId, localAxis: [0, 0, 1], fromDeg: 0, toDeg: door.travelDeg } as const;
+  expect(checkTurnMove(model, move, []).contacts[0]).toMatchObject({ obstacleId: SHOWCASE_MOVES.floor, hiDeg: 0 });
+  expect(checkTurnMove(model, { ...move, restsOn: [SHOWCASE_MOVES.floor] }, []).contacts[0]).toMatchObject({ obstacleId: door.meets });
+}, 120_000);
+
 it("finds what each one meets, where the sheet and the arithmetic say", async () => {
-  const [drive, swing, turn] = await answers(freshShowcase());
+  const [drive, swing, turn, parked] = await answers(freshShowcase());
+  // Native saved-pose circle extrusions on G-441: the far assembly can
+  // be excluded, but its outer bound can never witness contact.
+  expect(parked).toMatchObject({ part: "PLAY-1", grade: "outer",
+    reason: "saved-modeled-convex-extrusion-envelope", unresolved: false, contacts: 0 });
   // No link inventory was supplied. All three contacts are real, but an
   // unread obstacle could be in the way from the very start.
   expect(swing?.clearToDeg).toBe(0);

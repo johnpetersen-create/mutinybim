@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ModelState } from '@permitzip/bim-kernel'
+import { onPartGeometryChange, type ModelState } from '@permitzip/bim-kernel'
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, lintConfigSchema, type Finding, type LintConfig, type LinkedModelIndex } from '@permitzip/bim-lint'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
@@ -88,6 +88,9 @@ const savedSchema: z.ZodType<{ acceptances?: Acceptance[] | undefined; settings?
 
 const COORDINATION = 'Coordination (lint settings, accepted findings and linked models)'
 
+/** How long parts' shapes must stop changing before the checks run again on them (mesh files arrive one by one). */
+const GEOMETRY_QUIET_MS = 500
+
 // Standalone editors have the model and engine but no project coordination service.
 // Never treat a failed server read as a local check or imply that linked data was read.
 // Its checks say nothing of linked models: it cannot know whether any exist.
@@ -106,6 +109,21 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
   const engineRef = useRef<{ engine: LintEngine; linked: readonly LinkedModelIndex[] } | null>(null)
   const [reload, setReload] = useState(0)
   const localRetry = port ? 0 : reload
+  // Parts' shapes arriving (the geometry engine, a mesh file) change what the checks read: run them again, once the
+  // arrivals have gone quiet, so files loading one after another run one check of the final shapes, not one each.
+  // The engine reads the changed parts again when the check starts. Counted, not read: the shapes are per model.
+  const [geometry, setGeometry] = useState(0)
+  useEffect(() => {
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    const stop = onPartGeometryChange(() => {
+      clearTimeout(quiet)
+      quiet = setTimeout(() => setGeometry((n) => n + 1), GEOMETRY_QUIET_MS)
+    })
+    return () => {
+      stop()
+      clearTimeout(quiet)
+    }
+  }, [])
 
   useEffect(() => {
     if (!port) return
@@ -176,7 +194,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
       cancelled = true
       clearTimeout(timer)
     }
-  }, [server, model, config, localRetry])
+  }, [server, model, config, localRetry, geometry])
 
   const post = useCallback(
     async (body: Record<string, unknown>) => {

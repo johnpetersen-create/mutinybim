@@ -10,6 +10,7 @@ import {
   layoutMarkupLabels,
   markupBounds,
   orphanedMarkups,
+  pdfMarkupCommands, pdfMarkupOf, questionsIn, questionAt, type PdfMarkup, type PdfMarkupSpec,
   markupOwnerWarning,
   markupViewportContext,
   sheetPaperSize,
@@ -29,11 +30,32 @@ import {
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { renderSize } from "./kit-documents";
 import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { resolveSheetElement } from "./sheet-reference";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { comparingResults, onCompleteWorking, onWorking, queuedRenderCount, queueWorkingRender, reportKeys, sliceOf } from "./working";
+
+export type { PdfMarkup, PdfMarkupSpec, PdfMarkupStyle, PdfMarkupEvidence } from "@permitzip/bim-kernel";
+export interface PdfMarkupFilter {
+  readonly assetRef?: string;
+  readonly digest?: string;
+  readonly page?: number;
+  readonly elementId?: string;
+}
+const PDF_OPTIONS = knownOptionKeys<PdfMarkupSpec>({ elementIds: true, note: true, style: true, evidence: true });
+const PDF_FILTER = knownOptionKeys<PdfMarkupFilter>({ assetRef: true, digest: true, page: true, elementId: true });
+function readPdf(ctx: ScriptContext, id: string, expectedVersion?: number) {
+  return onWorking(ctx, "PDF markup", model => {
+    const q = questionAt(model.elements, id);
+    const mark = pdfMarkupOf(q);
+    if (!q || !mark) throw new ScriptReadError("Read the PDF markup question by id. Check its page region and evidence before editing.");
+    if (expectedVersion !== undefined && mark.version !== expectedVersion)
+      throw new ScriptRunError("This PDF markup changed. Read the latest version before editing.");
+    return { q, mark };
+  });
+}
 
 type ClearOptions = { readonly status?: MarkupStatus };
 const CLEAR_OPTIONS = knownOptionKeys<ClearOptions>({ status: true });
@@ -210,8 +232,15 @@ export interface RenderSheetMarkupOptions {
   readonly highlightIds?: readonly string[];
   /** Raster resolution in DPI (default 150 full sheet, 220 cropped). */
   readonly dpi?: number;
-  /** Maximum pixel dimension of the returned PNG (default 1800). */
+  /** The most pixels on the longest side (default 1800). A ceiling, never a target. */
   readonly maxPx?: number;
+  /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
+  readonly longEdgePx?: number;
+}
+
+/** The size asked for, or this kit's own dpi and ceiling where a target long edge isn't given. */
+function markupSize(opts: Pick<ScriptRenderRequest, "dpi" | "maxPx" | "longEdgePx">, dpi: number): Pick<ScriptRenderRequest, "dpi" | "maxPx" | "longEdgePx"> {
+  return renderSize(opts.longEdgePx !== undefined ? opts : { dpi: opts.dpi ?? dpi, maxPx: opts.maxPx ?? 1800 });
 }
 
 export interface RenderAllMarkedSheetsOptions {
@@ -225,6 +254,8 @@ export interface RenderAllMarkedSheetsOptions {
   readonly monochromeSheet?: boolean;
   readonly dpi?: number;
   readonly maxPx?: number;
+  /** Pixels wanted on each picture's longest side, instead of `dpi` (up to 400 dpi). */
+  readonly longEdgePx?: number;
 }
 
 export interface AddSheetMarkupSpec {
@@ -433,6 +464,50 @@ function buildCommentPinPoints(at: Vec2, radiusMm = 4): Vec2[] {
  * points, then `markups.markAddressed` to yellow-line them after modelling.
  */
 export const markups = {
+  /** Pin a cut sheet region and a review question to existing elements in this branch. */
+  addPdf(ctx: ScriptContext, spec: PdfMarkupSpec): string {
+    assertKnownOptions(spec, PDF_OPTIONS, "markups.addPdf");
+    const id = ctx.id("pdf-mark");
+    for (const command of pdfMarkupCommands(id, spec)) ctx.edit(command);
+    return id;
+  },
+
+  /** Return public annotations only. File access and checking the exact bytes belong to the host. */
+  listPdf(ctx: ScriptContext, filter: PdfMarkupFilter = {}): readonly PdfMarkup[] {
+    assertKnownOptions(filter, PDF_FILTER, "markups.listPdf");
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "question")) throw new ScriptReadError('Add "question" to reads.kinds to list PDF markups.');
+    return onWorking(ctx, "markups.listPdf", model => {
+      const rows: PdfMarkup[] = [];
+      for (const q of questionsIn(model.elements)) {
+        const mark = pdfMarkupOf(q);
+        if (!mark) continue;
+        const { assetRef, digest, locator } = mark.evidence;
+        if (filter.assetRef !== undefined && filter.assetRef !== assetRef) continue;
+        if (filter.digest !== undefined && filter.digest !== digest) continue;
+        if (filter.page !== undefined && filter.page !== locator.page) continue;
+        if (filter.elementId !== undefined && !mark.elementIds.includes(filter.elementId)) continue;
+        rows.push(mark);
+      }
+      return rows;
+    });
+  },
+
+  /** Move or revise the existing question in place. A new evidence pin replaces the entire old one. */
+  updatePdf(ctx: ScriptContext, id: string, changes: Partial<PdfMarkupSpec>, expectedVersion?: number): void {
+    assertKnownOptions(changes, PDF_OPTIONS, "markups.updatePdf");
+    const { q, mark } = readPdf(ctx, id, expectedVersion);
+    const commands = pdfMarkupCommands(id, { ...mark, ...changes }, q);
+    if (!commands.length) throw new ScriptRunError("Nothing changed on this PDF markup.");
+    for (const command of commands) ctx.edit(command);
+  },
+
+  /** Remove the markup's native review question. Only accepts an unambiguous PDF markup. */
+  removePdf(ctx: ScriptContext, id: string, expectedVersion?: number): void {
+    readPdf(ctx, id, expectedVersion);
+    ctx.edit({ type: "delete_questions", questionIds: [id] });
+  },
+
   /** Whole-model preflight. Orphans cannot be found by enumerating active sheets. */
   orphaned(ctx: ScriptContext) {
     return onCompleteWorking(ctx, "markups.orphaned", model => orphanedMarkups(model, "whole-model"));
@@ -606,8 +681,7 @@ export const markups = {
         ...(includeResolved ? { includeResolvedMarkups: true } : {}),
         monochromeSheet: opts.monochromeSheet ?? true,
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
-        dpi: opts.dpi ?? (regionMm ? 220 : 150),
-        maxPx: opts.maxPx ?? 1800,
+        ...markupSize(opts, regionMm ? 220 : 150),
       };
     });
     queueWorkingRender(ctx, req, crop);
@@ -640,8 +714,7 @@ export const markups = {
           markups.renderSheet(ctx, sheet.sheetId, {
             includeResolvedMarkups,
             monochromeSheet: opts.monochromeSheet ?? true,
-            dpi: opts.dpi ?? 150,
-            maxPx: opts.maxPx ?? 1800,
+            ...markupSize(opts, 150),
           }),
         );
       }
@@ -653,8 +726,7 @@ export const markups = {
             focusStatus: status,
             padMm: opts.padMm ?? 45,
             monochromeSheet: opts.monochromeSheet ?? true,
-            dpi: opts.dpi ?? 220,
-            maxPx: opts.maxPx ?? 1800,
+            ...markupSize(opts, 220),
           }),
         );
       }

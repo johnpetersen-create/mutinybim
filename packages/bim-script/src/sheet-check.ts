@@ -6,7 +6,7 @@ import { scriptCodeAtSourceOffsets, type ScriptReads } from "@permitzip/bim-libr
  * longer surface only as a stopped run:
  *
  * - a kit call that checks the whole sheet against the whole model
- *   (`documents.proofSheet`, `documents.planPicks`) when the script's reads
+ *   (`documents.proofSheet`, `documents.planPicks`, `documents.floorPlans`) when the script's reads
  *   don't send the whole model (`reads: { all: true }`);
  * - a literal view, table or sheet name (or sheet number) longer than the
  *   model takes.
@@ -24,6 +24,7 @@ export interface SheetCheckWarning {
 const WHOLE_MODEL_SHEET_CALLS: Readonly<Record<string, string>> = {
   "documents.proofSheet": "checks the sheet against the whole model that prints it",
   "documents.planPicks": "reads every element a plan can pick",
+  "documents.floorPlans": "looks for work on every floor",
 };
 
 /** Kit calls whose spec `name` is a view's name (a static table and a schedule are views). */
@@ -51,7 +52,7 @@ export function sheetReadsWarnings(source: string, reads: ScriptReads): SheetChe
   const code = scriptCodeAtSourceOffsets(source);
   const out: SheetCheckWarning[] = [];
   const seen = new Set<string>();
-  for (const m of code.matchAll(/(?<![.\w$])(documents\.(?:proofSheet|planPicks))\s*\(/g)) {
+  for (const m of code.matchAll(/(?<![.\w$])(documents\.(?:proofSheet|planPicks|floorPlans))\s*\(/g)) {
     const call = m[1] ?? "";
     if (seen.has(call)) continue;
     seen.add(call);
