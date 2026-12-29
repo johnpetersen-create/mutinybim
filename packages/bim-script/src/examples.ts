@@ -1090,6 +1090,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "countertop", title: "Draw a countertop with a sink cutout", builds: "Three base cabinets, a quartz top over them with a sink cutout, a report of the top before and after the sink goes in, and a live block that lists it on a new sheet.", topics: ["countertop", "sink cutout", "casework", "kitchen", "vanity top", "overhang", "live block", "A-1143"] },
   { name: "space-adjacency", title: "Check which rooms connect against a brief", builds: "Three sample rooms in a row with a door in one shared wall and only a window in the other, checked for two required links and one prohibited link. With showcase on, it checks the Level 1 rooms on A-1165 and edits nothing.", topics: ["adjacency", "room relationships", "required adjacency", "prohibited adjacency", "shared wall", "door between rooms", "brief", "A-1165"] },
   { name: "room-program", title: "Compare rooms with a brief's counts and areas", builds: "Four sample rooms, one with no use set, compared with a brief of offices and a meeting room by count and area per room. With showcase on, it compares the Level 1 rooms on A-1165 and edits nothing.", topics: ["room program", "space program", "brief", "room counts", "target area", "space use", "A-1165"] },
+  { name: "ffe-schedule", title: "FF&E schedule from furniture types", builds: "Two rooms and three furniture types carrying FF&E values (tag, vendor, item code, finish, fabric, vendor size), a read with quantities and inferred rooms that counts a missing item code, and a live FF&E schedule on sheet A-1161.", topics: ["FF&E", "furniture schedule", "vendor", "item code", "finish", "fabric", "interiors", "A-1161"] },
   { name: "furniture-list", title: "Check a furniture schedule and a supplier's list against the model", builds: "A meeting room with a table, chairs, two cabinets and a furniture schedule. The check finds a missing chair, a doubled chair and a cabinet with no mark, then passes once they are fixed.", topics: ["furniture schedule", "casework schedule", "FF&E", "furniture count", "duplicate furniture", "live block", "A-1158"] },
   { name: "submittal-coverage", title: "Check a submittal log against the design: what has a submittal, what doesn't, what is still open", builds: "Two fan coils, a pump and an exhaust fan, and a submittal with two revisions. The read finds the exhaust fan with no submittal, a resent fan coil pending again, a sent-back fan coil the resubmittal dropped, and an item naming a deleted type.", topics: ["submittal", "submittal log", "submittal coverage", "not submitted", "pending review", "resubmittal", "revise and resubmit", "construction admin", "M-154"] },
   { name: "fire-compartments", title: "Name fire compartments and check their walls", builds: "Three sample rooms in two named fire compartments, a report of their walls and doors against hours you give, before and after a door is rated, and a live block that lists them on a new sheet.", topics: ["fire compartment", "fire area", "fire rating", "rated wall", "rated door", "separation", "live block", "A-1156"] },
@@ -1339,6 +1340,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["design options", "compare to base", "option branches", "saved base", "interface groups", "what changed", "G-978"],
   },
   {
+    name: "clearance-outlines",
+    title: "Hide clearance outlines on one reflected ceiling plan",
+    builds: "Toggles dashed working and service zones on the Showcase E-102 lighting controls plan while keeping equipment, model checks and other views intact.",
+    topics: ["clearance outlines", "hide clearances", "dashed boxes", "RCP", "working space", "service zones", "showClearanceOutlines", "documents.setView"],
+  },
+  {
     name: "option-review-sheet",
     title: "Draw one saved design option on a draft review sheet",
     builds: "Draws a live Level 1 plan, south elevation, 3D view and reviewed-room schedule on a draft sheet. Set reads.stageAt.at to the saved version name or id. The note records the source at creation and names the save only when the branch still matches it. All sheets follow later edits. After saving again, update the version and choose a new sheet number. Issues, approves and merges nothing.",
@@ -1552,7 +1559,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "switched-lighting",
     title: "Power lines to switched lights",
-    builds: "On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Fixture loads stay on the same circuit.",
+    builds: "On Showcase E-102, show or hide duplicate circuit lines to switched lights. Keep switch legs, switch-to-switch feeds and lighting home runs. Automatic chamfered runs try to clear visible light symbols. Fixture loads stay on the same circuit.",
     fixture: "showcase",
     topics: ["switched lighting", "switch to switch", "branch power", "switch legs", "documents.setCircuitGraphics", "showSwitchedFixturePower"],
   },

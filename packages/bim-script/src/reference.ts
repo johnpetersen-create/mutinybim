@@ -7851,6 +7851,7 @@ export interface PlanViewSpec {
   symbolScale?: number;
   hide?: string[];
   hideElements?: readonly string[];
+  showClearanceOutlines?: boolean;
   showClearanceLabels?: boolean;
   hideDeviceMarks?: boolean;
   /** Drafting categories hidden on this view. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); enlarged-plan callouts stay until callouts is listed. */
@@ -7897,6 +7898,7 @@ export interface ViewChanges {
   hideElements?: readonly string[];
   /** Replaces the element ids drawn halftone (greyed) in this view only; [] puts them back in ink. A hidden element stays hidden. */
   halftoneElements?: readonly string[];
+  showClearanceOutlines?: boolean;
   showClearanceLabels?: boolean;
   hideDeviceMarks?: boolean;
   /** Drafting categories hidden on this view. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); enlarged-plan callouts stay until callouts is listed. */
@@ -7961,7 +7963,7 @@ export interface ViewTemplateSpec {
   lineWeights?: Readonly<Record<string, { readonly cut?: SystemLineWeight; readonly projection?: SystemLineWeight }>>;
   showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[]; symbolScale?: number;
-  hide?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean;
+  hide?: string[]; showClearanceOutlines?: boolean; showClearanceLabels?: boolean; hideDeviceMarks?: boolean;
   /** Drafting categories this template hides. Applied when category_overrides is locked. */
   hideDrafting?: readonly ("detail_lines" | "hatching" | "masking" | "components" | "insulation" | "text" | "dimensions" | "tags" | "callouts" | "clouds" | "run_labels" | "run_insulation" | "part_marks" | "space_labels" | "explicit_tags" | "pipe_labels" | "room_labels")[];
   categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
@@ -15811,6 +15813,27 @@ export interface SunHoursResult {
   /** What casts no shade in this count, in words. */
   readonly notCounted: readonly string[];
 }
+/** FF&E values for a furniture type (building.ffeValues). Every field optional; give at least one. vendorSize is the vendor's stated size, kept apart from the modelled box. No prices. */
+export interface FfeValuesSpec {
+  readonly tag?: string; readonly vendor?: string; readonly itemCode?: string; readonly finish?: string; readonly fabric?: string;
+  readonly vendorSize?: { readonly width?: Measure; readonly depth?: Measure; readonly height?: Measure };
+}
+/** building.ffeSchedule options. rooms: space ids or numbers; absent, every piece of furniture. */
+export interface FfeScheduleSpec { readonly rooms?: readonly string[] }
+/** A field an FF&E row counts when blank. */
+export type FfeField = "tag" | "vendor" | "itemCode" | "finish" | "fabric" | "vendorSize";
+/** One FF&E item: a furniture type with the same values and modelled size. rooms are inferred from where each piece stands. missing: the fields it has no value for. */
+export interface FfeScheduleRow {
+  readonly tag: string | null; readonly name: string; readonly typeId: string | null;
+  readonly vendor: string | null; readonly itemCode: string | null; readonly finish: string | null; readonly fabric: string | null;
+  readonly vendorSize: { readonly width: Measure | null; readonly depth: Measure | null; readonly height: Measure | null };
+  readonly modelledSize: { readonly width: Measure; readonly depth: Measure; readonly height: Measure | null };
+  readonly quantity: number; readonly ids: readonly string[];
+  readonly rooms: readonly { readonly room: string; readonly number: string | null; readonly name: string | null; readonly quantity: number; readonly basis: "inferred" }[];
+  readonly inNoRoom: number; readonly missing: readonly FfeField[];
+}
+/** rows sorted by tag (untagged last). missing: how many rows have no value for each field; a blank is counted, never filled. */
+export interface FfeScheduleResult { readonly rows: readonly FfeScheduleRow[]; readonly quantity: number; readonly missing: Readonly<Record<FfeField, number>> }
 
 export type SpaceAdjacencyRelation = "required" | "preferred" | "prohibited";
 /** One named pair of spaces and how they should relate. */

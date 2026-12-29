@@ -463,6 +463,7 @@ const viewPropsPatchObject = z
     halftoneElementIds: viewVisibilityFields.halftoneElementIds,
     /** null: forget where a placed detail came from. */
     detailSource: detailSourceSchema.nullable(),
+    showClearanceOutlines: z.boolean(),
     showClearanceLabels: z.boolean(),
     hideDeviceMarks: z.boolean(),
     /** Grid head jogging and hand-placed heads; `null` returns to automatic jogging. Offsets are paper mm from the grid line. */

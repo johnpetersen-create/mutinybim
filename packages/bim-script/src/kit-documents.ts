@@ -381,6 +381,7 @@ import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingSchedule
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
 import { billOfMaterialsSchedule, longLeadTimelineSchedule } from "./kit-bill-of-materials";
+import { ffeScheduleView } from "./kit-ffe";
 import { spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
 import { commissioningChecklistBlock, commissioningChecklistRead } from "./kit-commissioning";
@@ -1137,12 +1138,14 @@ function regionAabb(region: { readonly min: Point3Spec; readonly max: Point3Spec
 function cropBoxForCreate(model: ModelState, spec: View3dSpec): { readonly box: CropBox3d; readonly cropBox?: CropBox3d; readonly fit?: { readonly elementIds?: readonly string[]; readonly region?: Aabb3 } } {
   const fitElements = spec.fitElements && spec.fitElements.length > 0 ? [...spec.fitElements] : undefined;
   const fitRegion = spec.fitRegion ? regionAabb(spec.fitRegion) : undefined;
-  if (spec.cropBox && (fitElements || fitRegion)) throw new ScriptRunError("Give either cropBox or fitElements/fitRegion, not both.");
-  if (spec.cropBox) {
+  const given = spec.cropBox;
+  if (given && (fitElements || fitRegion)) throw new ScriptRunError("Give either cropBox or fitElements/fitRegion, not both.");
+  if (given) {
+    assertKnownOptions(given, CROP_BOX_3D_OPTIONS, "documents.view3d.cropBox");
     const cropBox = normalizeBox({
-      center: point3Mm(spec.cropBox.center, "3D crop box center"),
-      halfSize: point3Mm(spec.cropBox.halfSize, "3D crop box half-size"),
-      rotationDeg: spec.cropBox.rotationDeg ?? 0,
+      center: point3Mm(given.center, "3D crop box center"),
+      halfSize: point3Mm(given.halfSize, "3D crop box half-size"),
+      rotationDeg: given.rotationDeg ?? 0,
     });
     return { box: cropBox, cropBox };
   }
@@ -1707,7 +1710,9 @@ export interface PlanViewSpec {
   readonly hide?: ViewProps["hiddenCategories"];
   /** Individual element ids hidden in this view only. */
   readonly hideElements?: readonly string[];
-  /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Default true. */
+  /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
+  readonly showClearanceOutlines?: boolean;
+  /** Show text inside visible clearance zones. Default true. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. Default false. */
   readonly hideDeviceMarks?: boolean;
@@ -1800,7 +1805,9 @@ export interface ViewChanges {
    * grey what earlier steps put in this way.
    */
   readonly halftoneElements?: readonly string[];
-  /** Plans: draw text labels inside clearance zones (dashed outlines always draw). */
+  /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
+  readonly showClearanceOutlines?: boolean;
+  /** Show text inside visible clearance zones. Default true. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
   readonly hideDeviceMarks?: boolean;
@@ -1842,7 +1849,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2183,6 +2190,7 @@ export interface ViewTemplateSpec {
   readonly showReferenceDisciplines?: readonly string[];
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
+  readonly showClearanceOutlines?: boolean;
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
   /** Drafting categories this template hides. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
@@ -2233,6 +2241,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
+    ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
     ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
@@ -2240,7 +2249,70 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
   };
 }
 
+const PLAN_VIEW_KEYS = {
+  level: true, name: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
+  viewBottom: true, viewDepth: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true, offsetStackedRuns: true,
+  stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true, hideElements: true,
+  showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
+  id: true,
+} as const;
+const PLAN_VIEW_OPTIONS = knownOptionKeys<PlanViewSpec>(PLAN_VIEW_KEYS);
+const CEILING_VIEW_OPTIONS = knownOptionKeys<CeilingViewSpec>({ ...PLAN_VIEW_KEYS, showFloorUnderlay: true });
+const VERTICAL_VIEW_OPTIONS = knownOptionKeys<VerticalViewSpec>({
+  name: true, from: true, to: true, direction: true, depth: true, crop: true, headExt: true, tailExt: true, splitGap: true, levelLeftExtMm: true,
+  levelRightExtMm: true, scale: true, markerLevelId: true, level: true, discipline: true, browserGroup: true, sortOrder: true,
+  referencingView: true, markOnSourceOnly: true, showInDisciplines: true, hide: true, categoryOverrides: true, id: true,
+});
+const CAMERA_KEYS = { lookFrom: true, eye: true, target: true, up: true, fovDeg: true, orthoHeight: true, projection: true } as const;
+const CAMERA_OPTIONS = knownOptionKeys<Camera3dSpec>(CAMERA_KEYS);
+const VIEW_3D_OPTIONS = knownOptionKeys<View3dSpec>({
+  ...CAMERA_KEYS, references: true, name: true, fitElements: true, fitRegion: true, cropBox: true, cropView: true, showCropBox: true, id: true,
+});
+const CROP_BOX_3D_OPTIONS = knownOptionKeys<NonNullable<View3dSpec["cropBox"]>>({ center: true, halfSize: true, rotationDeg: true });
+const ENLARGED_PLAN_OPTIONS = knownOptionKeys<EnlargedPlanSpec>({
+  parent: true, name: true, from: true, to: true, polygon: true, scale: true, label: true, showLabel: true, head: true, discipline: true,
+  cutHeight: true, id: true, calloutId: true,
+});
+const CALLOUT_OPTIONS = knownOptionKeys<CalloutRefSpec>({
+  view: true, target: true, from: true, to: true, polygon: true, head: true, label: true, showLabel: true, id: true,
+});
+const CALLOUT_BOUNDARY_OPTIONS = knownOptionKeys<CalloutBoundarySpec>({ from: true, to: true, polygon: true, head: true, showLabel: true, syncViewCrop: true });
+const CROP_OPTIONS = knownOptionKeys<CropBoxSpec>({
+  fit: true, from: true, to: true, cropPolygon: true, cropView: true, showCropBox: true, annotationCrop: true, annotationCropOffsetMm: true,
+  depth: true, levelLeftExtMm: true, levelRightExtMm: true, headExt: true, tailExt: true, splitGap: true,
+});
+const VIEW_TEMPLATE_OPTIONS = knownOptionKeys<ViewTemplateSpec>({
+  id: true, name: true, description: true, viewTypes: true, locks: true, discipline: true, browserGroup: true, scale: true, cutHeight: true,
+  viewTop: true, viewTopRef: true, viewBottom: true, viewDepth: true, showFloorUnderlay: true, detailLevel: true, visualStyle: true,
+  surfaceColors: true, showHiddenLines: true, hiddenLineCategories: true, cutPattern: true, cutFill: true, embeddedBeyond: true, lineWeights: true,
+  showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true,
+  symbolScale: true, hide: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, packProps: true,
+  sourceLibraryId: true,
+});
+const SHEET_OPTIONS = knownOptionKeys<SheetSpec>({
+  showAlignmentGuides: true, number: true, name: true, titleBlock: true, titleBlockRow: true, fields: true, discipline: true, group: true,
+  sortOrder: true, id: true,
+});
+const SHEET_CHANGE_OPTIONS = knownOptionKeys<SetSheetSpec>({
+  coordinateCitations: true, showAlignmentGuides: true, number: true, name: true, titleBlock: true, titleBlockRow: true, fields: true,
+  fieldReplace: true, revisions: true, revisionPatch: true, discipline: true, group: true, sortOrder: true,
+});
+const PLACE_OPTIONS = knownOptionKeys<Exclude<NonNullable<Parameters<typeof documents.place>[5]>, string>>({
+  offset: true, ruleLength: true, northArrowOffset: true, title: true,
+});
+const VIEWPORT_TITLE_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportTitle>[2]>({ offset: true, ruleLength: true, title: true });
+const NORTH_ARROW_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportNorthArrow>[2]>({ show: true, offset: true });
+const TAG_OPTIONS = knownOptionKeys<TagSpec>({
+  view: true, element: true, at: true, anchor3d: true, template: true, fields: true, leader: true, leaderOverride: true, mask: true,
+  textSizeMm: true, styleId: true, elbow: true, anchorT: true, anchorPoint: true, showDetailRef: true, detailViewId: true, id: true,
+});
+const DIMENSION_KEYS = { view: true, from: true, to: true, offset: true, textMove: true, mask: true, id: true } as const;
+const DIMENSION_IN_VIEW_OPTIONS = knownOptionKeys<DimensionInViewSpec>({ ...DIMENSION_KEYS, refs: true, kind: true, direction: true });
+const DIMENSION_3D_OPTIONS = knownOptionKeys<Dimension3dSpec>({ ...DIMENSION_KEYS, along: true, axis: true });
+
 function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: CeilingViewSpec): string {
+  if (viewType === "ceiling_plan") assertKnownOptions(spec, CEILING_VIEW_OPTIONS, "documents.ceilingView");
+  else assertKnownOptions<PlanViewSpec>(spec, PLAN_VIEW_OPTIONS, "documents.planView");
   nameFits("View name", spec.name, VIEW_NAME_MAX_CHARS);
   const cropPolygon = spec.cropPolygon ? planPolyMm(spec.cropPolygon, "Crop polygon") : undefined;
   const { viewTemplate } = spec;
@@ -2274,6 +2346,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
     ...(spec.hideDrafting ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.hideElements ? { hiddenElementIds: [...spec.hideElements] } : {}),
+    ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
     ...(spec.categoryOverrides ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
@@ -2291,6 +2364,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
 }
 
 function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spec: VerticalViewSpec): string {
+  assertKnownOptions(spec, VERTICAL_VIEW_OPTIONS, `documents.${viewType}View`);
   if (spec.markOnSourceOnly && !spec.referencingView) throw new ScriptRunError("markOnSourceOnly requires referencingView.");
   const viewId = spec.id ?? ctx.id("view");
   const start = { x: mm(spec.from.x, `${viewType} start x`), y: mm(spec.from.y, `${viewType} start y`) };
@@ -3572,6 +3646,8 @@ export const documents = {
   billOfMaterialsSchedule,
   /** Creates a live long-lead timeline schedule: long-lead types by 4D stage, with NEED BY (stage start) and ORDER BY dates. */
   longLeadTimelineSchedule,
+  /** Creates a live FF&E schedule: furniture by tag, item, item code and room, with vendor, finish, fabric, the vendor's size and a count. */
+  ffeSchedule: ffeScheduleView,
   /** One sheet per prefab pipe spool, each printing its cut list, fittings and joints live; optionally a spool schedule sheet. */
   spoolSheets,
   /** Creates a live asset register schedule: one row per placed part, MISSING for each value the model doesn't hold, gaps totalled. */
@@ -3667,6 +3743,7 @@ export const documents = {
   },
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
+    assertKnownOptions(spec, SHEET_OPTIONS, "documents.sheet");
     nameFits("Sheet name", spec.name, SHEET_NAME_MAX_CHARS);
     nameFits("Sheet number", spec.number, SHEET_NUMBER_MAX_CHARS);
     const sheetId = spec.id ?? ctx.id("sheet");
@@ -3688,6 +3765,7 @@ export const documents = {
   },
   /** Changes a sheet's number, name, title block, custom titleBlockRow, fields, or sidebar discipline/group/sortOrder. Omit a field to leave it; null clears titleBlockRow, discipline, group, or sort order. */
   setSheet(ctx: ScriptContext, sheetId: string, changes: SetSheetSpec): void {
+    assertKnownOptions(changes, SHEET_CHANGE_OPTIONS, "documents.setSheet");
     const titleBlockRow =
       changes.titleBlockRow === undefined
         ? undefined
@@ -3962,6 +4040,7 @@ export const documents = {
   },
   /** A saved 3D view with its 3D crop box, projection, and camera (`lookFrom` preset or explicit `eye`/`target`, `fovDeg` 5–120°, `orthoHeight`). Returns the view's id. */
   view3d(ctx: ScriptContext, spec: View3dSpec): string {
+    assertKnownOptions(spec, VIEW_3D_OPTIONS, "documents.view3d");
     const viewId = spec.id ?? ctx.id("view3d");
     // An explicit eye, target, up or height places the camera here; otherwise the kernel aims it
     // at the crop box it fits (the script's slice may lack the levels and grid lines the fit grows to).
@@ -3991,6 +4070,7 @@ export const documents = {
   },
   /** Updates a saved 3D view's camera (`fovDeg` 5–120°, `lookFrom`, `eye`/`target`, `orthoHeight`, `projection`), preserving any unspecified fields from its current camera. */
   setCamera3d(ctx: ScriptContext, viewRef: string, spec: Camera3dSpec): void {
+    assertKnownOptions(spec, CAMERA_OPTIONS, "documents.setCamera3d");
     const { viewId, camera } = onWorking(ctx, "documents.setCamera3d", (model) => {
       const v = viewIn(model, viewRef, "3D view");
       if (v.viewType !== "three_d") throw new ScriptRunError(`View "${v.name}" is not a 3D view.`);
@@ -4013,6 +4093,7 @@ export const documents = {
    * parent plan pointing to it. Returns `{ viewId, calloutId }`.
    */
   enlargedPlan(ctx: ScriptContext, spec: EnlargedPlanSpec): { readonly viewId: string; readonly calloutId: string } {
+    assertKnownOptions(spec, ENLARGED_PLAN_OPTIONS, "documents.enlargedPlan");
     const viewId = spec.id ?? ctx.id("view");
     const calloutId = spec.calloutId ?? ctx.id("callout");
     const polygon = spec.polygon ? planPolyMm(spec.polygon, "Callout polygon") : undefined;
@@ -4054,6 +4135,7 @@ export const documents = {
    * whenever it moves sheets.
    */
   callout(ctx: ScriptContext, spec: CalloutRefSpec): string {
+    assertKnownOptions(spec, CALLOUT_OPTIONS, "documents.callout");
     const itemId = spec.id ?? ctx.id("callout");
     const polygon = spec.polygon ? planPolyMm(spec.polygon, "Callout polygon") : undefined;
     const polyBounds = polygon ? polygonBounds(polygon) : null;
@@ -4093,6 +4175,7 @@ export const documents = {
    * box and polygonal crop region in lockstep (Revit behavior).
    */
   setCalloutBoundary(ctx: ScriptContext, calloutId: string, spec: CalloutBoundarySpec): void {
+    assertKnownOptions(spec, CALLOUT_BOUNDARY_OPTIONS, "documents.setCalloutBoundary");
     const polygon = spec.polygon
       ? planPolyMm(spec.polygon, "Callout polygon")
       : spec.from && spec.to
@@ -4120,6 +4203,7 @@ export const documents = {
   },
   /** Sets a view's crop box, fits it to what the view draws (`fit: true`), or sets a custom polygonal crop region (and optionally crop on/off, far clip depth, level datum extensions, or section head/tail/split). */
   setCrop(ctx: ScriptContext, viewRef: string, spec: CropBoxSpec): void {
+    assertKnownOptions(spec, CROP_OPTIONS, "documents.setCrop");
     if (spec.fit && (spec.from || spec.to || spec.cropPolygon)) throw new ScriptRunError("documents.setCrop takes fit: true or a crop box (from/to, cropPolygon), not both.");
     const { viewId, existingSection } = onWorking(ctx, "documents.setCrop", (model) => {
       const v = viewIn(model, viewRef, "view");
@@ -4206,6 +4290,7 @@ export const documents = {
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
+        ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
@@ -4277,6 +4362,7 @@ export const documents = {
   },
   /** Creates or updates a reusable first-class view template (`kind: "view_template"`), returning its id. Locked groups enforce view range, overrides, detail level, discipline, annotations, and pack graphics live across every bound view. */
   viewTemplate(ctx: ScriptContext, spec: ViewTemplateSpec): string {
+    assertKnownOptions(spec, VIEW_TEMPLATE_OPTIONS, "documents.viewTemplate");
     const existing = onWorking(ctx, "documents.viewTemplate", (m) => {
       if (spec.id) {
         const byId = m.elements[spec.id];
@@ -4473,6 +4559,7 @@ export const documents = {
   ): string {
     const viewportId = ctx.id("vp");
     const opts = typeof title === "string" ? { title } : title;
+    if (opts) assertKnownOptions(opts, PLACE_OPTIONS, "documents.place");
     ctx.edit({
       type: "place_viewport",
       viewportId,
@@ -4561,6 +4648,7 @@ export const documents = {
     viewportId: string,
     spec: { readonly offset?: { readonly x: Measure; readonly y: Measure }; readonly ruleLength?: Measure | null; readonly title?: ViewportTitle },
   ): void {
+    assertKnownOptions(spec, VIEWPORT_TITLE_OPTIONS, "documents.setViewportTitle");
     ctx.edit({
       type: "set_viewport_title",
       viewportId,
@@ -4575,6 +4663,7 @@ export const documents = {
     viewportId: string,
     spec: { readonly show?: boolean; readonly offset?: { readonly x: Measure; readonly y: Measure } | null },
   ): void {
+    assertKnownOptions(spec, NORTH_ARROW_OPTIONS, "documents.setViewportNorthArrow");
     ctx.edit({
       type: "set_viewport_north_arrow",
       viewportId,
@@ -5856,6 +5945,7 @@ export const documents = {
   },
   /** A tag on one element in a plan view; returns the tag's id. */
   tag(ctx: ScriptContext, spec: TagSpec): string {
+    assertKnownOptions(spec, TAG_OPTIONS, "documents.tag");
     const itemId = spec.id ?? ctx.id("tag");
     // A saved 3D view: it must be locked, and the leader's landing point is a place on the element's body.
     const anchor3d = onWorking(ctx, "documents.tag", (model) => {
@@ -5915,6 +6005,7 @@ export const documents = {
       if (view?.kind !== "view" || view.viewType !== "three_d") return null;
       view3dForAnnotation(view, "documents.dimension");
       const d = spec as Dimension3dSpec;
+      assertKnownOptions(d, DIMENSION_3D_OPTIONS, "documents.dimension (saved 3D view)");
       const given = d.offset ? mm(d.offset, "Dimension offset") : undefined;
       if (d.along) {
         if (d.from || d.to) throw new ScriptRunError("documents.dimension: give the two ends (from, to) or an edge (along), not both.");
@@ -5934,10 +6025,13 @@ export const documents = {
       ctx.edit({ type: "add_drawing_item", itemId, ownerId: spec.view, shape: "dimension", points: in3d.points, dim: { kind: "aligned", offsetMm: in3d.offsetMm, anchors3d: in3d.anchors3d, ...(axis ? { axis3d: axis } : {}), ...dimensionTextFields(spec, "documents.dimension") } });
       return itemId;
     }
+    const flat = spec as DimensionInViewSpec;
+    if (!("along" in spec) && !isModel3dTarget(spec.from) && !isModel3dTarget(spec.to)) assertKnownOptions(flat, DIMENSION_IN_VIEW_OPTIONS, "documents.dimension");
+    // Without a view, a misspelt `view` is named before the message about 3D views.
+    else if (spec.view === undefined) assertKnownOptions(spec as Dimension3dSpec, DIMENSION_3D_OPTIONS, "documents.dimension (saved 3D view)");
     if (!("from" in spec) || !spec.from || !spec.to || isModel3dTarget(spec.from) || isModel3dTarget(spec.to) || "along" in spec) {
       throw new ScriptRunError("documents.dimension: model points ({ x, y, z }), points on elements and edges (along) are for a locked saved 3D view. In a plan or a section give the two ends on the drawing ({ x, y }) and tie them to elements with refs.");
     }
-    const flat = spec as DimensionInViewSpec;
     ctx.edit({
       type: "add_drawing_item",
       itemId,

@@ -228,6 +228,9 @@ describe('Wave 8 (#838.2): Inline schedule editing directly on sheets', () => {
     const { submit, onOpenView } = renderSheet()
     const vpHit = screen.getByTestId('viewport-hit-Door Finish Schedule')
 
+    expect(vpHit.querySelector('title')).toBeNull()
+    expect(vpHit).toHaveAccessibleName('Door Finish Schedule')
+    expect(vpHit).toHaveAttribute('aria-description', 'Double-click a cell to edit it. Drag a column edge to resize it.')
     fireEvent.doubleClick(vpHit)
 
     expect(screen.getByTestId('sheet-schedule-inline-editor')).toBeInTheDocument()
