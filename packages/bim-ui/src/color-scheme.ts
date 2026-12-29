@@ -126,6 +126,11 @@ export const mutinyDarkTheme: MutinyTheme = {
     axisX: "#E8705A",
     axisY: "#7BC46F",
     axisZ: "#7AA5F5",
+    statusInspected: "#7AA5F5",
+    statusInstalled: "#7BC46F",
+    statusLate: "#E8705A",
+    statusNotStarted: "#6E7468",
+    statusUnreadable: "#E3A33A",
   },
 };
 

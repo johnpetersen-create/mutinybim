@@ -17,7 +17,7 @@ import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { IndexState } from "../../bim-lint/src/index-state";
 import { partApproximation } from "../../bim-lint/src/shapes";
-import { convexHull2, elementShape, LintEngine, verticalSpan, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
+import { clearanceEvidence, clearanceReadings, convexHull2, elementShape, LintEngine, verticalSpan, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
 import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, fallHazards, GUARD_HEIGHT_RULE, modelScene, spansAt, SLAB_PART_NOT_WALKED, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
@@ -465,6 +465,17 @@ describe("a mesh-file part before the geometry engine loads", () => {
     }
     // The triangle, not the box: the box's corner the hip leaves out is not in it.
     expect(pieces[0]!.points.filter((q) => q.x < 9000 && q.y < 2000)).toEqual([]);
+  });
+
+  it("reserves measured clearance for the loaded plate, never the plan hull", async () => {
+    setPartMeshProvider(null);
+    const model = landed(file([hip]), [unit("u", 11_000, 3000, 3000, true)]);
+    const id = slabParts(model)[0]!.id;
+    const inspect = () => withModelInForce(model.modelId, () => clearanceEvidence(model.elements, id, "u"));
+    expect(inspect()).toMatchObject({ status: "broad_phase_only", first: { read: "box" } });
+    expect(withModelInForce(model.modelId, () => clearanceReadings(model.elements, id))).toEqual({ readings: [], unread: [id] });
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    expect(inspect()).toMatchObject({ status: "measured", first: { read: "mesh" }, gapMm: 0 });
   });
 
   it("finds the deck edge the hip plate leaves open, as with the engine and as linked", async () => {

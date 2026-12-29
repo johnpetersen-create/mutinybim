@@ -46,7 +46,7 @@ import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApproval
 import { ApprovalBook, approvalTitle, needsReviewAccess } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
-import { localScriptHost, type OAuthProviderConfig, type WebConfig } from "./config";
+import { localScriptHost, meetingRelayAnswer, type OAuthProviderConfig, type WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
@@ -1330,7 +1330,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!guest) throw new Refusal(403, "Join the meeting first.");
       if (!guestRelays.allow(guest.guest) || !linkRelays.allow(guest.link)) throw new Refusal(429, "You've joined a lot of times in a few minutes. Wait a while, then try again.");
       const expiresAt = Date.now() + GUEST_RELAY_MS;
-      return json(res, 200, { iceServers: await config.meetingIce?.(expiresAt) ?? [], expiresAt });
+      const answer = await meetingRelayAnswer(config.meetingIce, expiresAt);
+      if (!answer) throw new Refusal(503, "Voice relay unavailable. Retry voice or use chat.");
+      return json(res, 200, answer);
     }
     const walk = pathname.match(/^\/api\/models\/([a-z0-9-]+(?:~[A-Za-z0-9_-]{1,64})?)\/walk\/(copy|status|keep|end)$/);
     if (method === "POST" && walk?.[1] && walk[2]) {
@@ -1992,7 +1994,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       await reachableModel(user, meetingIce[1]);
       if (!meetingRelays.allow(user.id)) return json(res, 429, { error: "You've joined a lot of meetings in a few minutes. Wait a while, then try again." });
       const expiresAt = Date.now() + MEETING_RELAY_MS;
-      return json(res, 200, { iceServers: await config.meetingIce?.(expiresAt) ?? [], expiresAt });
+      const answer = await meetingRelayAnswer(config.meetingIce, expiresAt);
+      if (!answer) throw new Refusal(503, "Voice relay unavailable. Retry voice or use chat.");
+      return json(res, 200, answer);
     }
     if (user && method === "POST" && pathname === "/models/templates") {
       const form = await readForm(req);
@@ -3495,6 +3499,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     setFiles: (personId) => fileStore.setFilesFor(personId), saveExport: (input) => fileStore.saveExport(input),
     ...(renderer ? { renderer } : {}),
     ...(ifc ? { ifcPlans: ifc.plans, ifcSurfaces: ifc.surfaces, ifcRegistrationEmpty: ifc.registrationEmpty, ifcRevisions: ifc.revisions } : {}),
+    ...(uploads?.savePdf ? { pdfUpload: { save: uploads.savePdf, allow: (user: string) => fileUploads.allow(user) } } : {}),
     ...(ifc && uploads ? { ifcPlacement: { references: ifc, allow: (user: string) => fileUploads.allow(user) } } : {}),
     runAnalyses: thermalAnalysisRunner,
     ...(figures ? { figures } : {}),

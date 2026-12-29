@@ -46,6 +46,7 @@ describe("Showcase title blocks fit their slots", () => {
   });
 
   it.each([
+    ["sheet-s701-seismic-base-shear", "SEISMIC BASE SHEAR (ASCE 7-22 ELF)"],
     ["sheet-m330-measured-energy", "MEASURED AGAINST PREDICTED ENERGY"],
     ["sheet-p106", "VENT DEAD LEGS TRIMMED BACK TO THEIR TEES"],
     ["sheet-e153", "BUILDING B — BILL OF MATERIALS & LONG-LEAD ITEMS"],
@@ -137,6 +138,7 @@ describe("Showcase title blocks fit their slots", () => {
       "P-106 sheet_title",
       "S-151 sheet_title",
       "S-301 sheet_title",
+      "S-701 sheet_title",
     ]);
   });
 

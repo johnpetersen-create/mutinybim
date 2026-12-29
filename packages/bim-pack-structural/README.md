@@ -52,6 +52,12 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I or E with a verified catalogue `Ix`, the largest elastic deflection
   and where it is).
+- **Seismic base shear** (`struct.asce7_seismic_base_shear`): the ASCE 7-22
+  §12.8 equivalent lateral force base shear, run with `ctx.calc` and needing
+  no model, and as a live block on a sheet (Showcase S-701). Site values and
+  every coefficient from a code table are inputs given with their source
+  (`{ value, source }`): none are built in. Without S1 the S1 floor is null
+  with a "Not checked" warning. Three hand-worked reference cases come with it.
 - **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
   LRFD or ASD moment and shear demands, material properties, restraint inputs
   and a property-verified section catalogue are required. It applies AISC
@@ -416,7 +422,8 @@ and criteria records.
 ## Limits
 
 - One service-level load case. No load factors or combinations (scenarios,
-  round 6), no live-load reduction, no lateral loads.
+  round 6), no live-load reduction, no lateral loads in the load path (the
+  seismic base shear calc above takes its inputs as given).
 - Deflection only when both E and I are given (never a default): elastic
   bending, constant EI, small deflections, no shear deformation, positive
   down. Live deflection uses the modeled live load only; total deflection uses

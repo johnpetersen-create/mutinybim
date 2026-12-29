@@ -3,14 +3,16 @@ import {
   INSTALL_STATUSES,
   installProgress,
   installProgressOptionsProblem,
+  installStatusFilter,
   installStatusOn,
   isPlannedDate,
   readInstallRecord,
   type InstallProgress,
   type InstallStatus,
+  type InstallStatusFilter,
   type InstallStatusRecord,
 } from "@permitzip/bim-kernel";
-import { INSTALL_PROGRESS_SHEET_ID, installProgressInputFromOptions, installProgressSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import { INSTALL_PROGRESS_SHEET_ID, INSTALL_STATUS_KEY_SHEET_ID, installProgressInputFromOptions, installProgressSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking, onWorking, withWorkingEdits } from "./working";
@@ -158,6 +160,34 @@ export const installStatusKit = {
   },
 
   /**
+   * The installed-status view filter on a day: the classes the editor colours the live model by (inspected,
+   * installed, late, not installed yet, record can't be read), each with its element ids, in legend order. Only
+   * elements in a construction stage or with a record are classed; late means the stage's planned finish has passed
+   * with no install counted. Needs the whole model (`reads: { all: true }`).
+   */
+  installStatusFilter(ctx: ScriptContext, options: { readonly on: string }): InstallStatusFilter {
+    const helper = "schedule.installStatusFilter";
+    if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ScriptRunError(`${helper}({ on }) takes the day to read, written YYYY-MM-DD.`);
+    assertKnownOptions(options, knownOptionKeys<{ on: string }>({ on: true }), helper);
+    if (typeof options.on !== "string" || !isPlannedDate(options.on)) throw new ScriptRunError(`${helper}: on is the day to read, written YYYY-MM-DD (for example 2026-12-20). The kit never reads the clock.`);
+    const on = options.on;
+    return onCompleteWorking(ctx, helper, (model) => installStatusFilter(model.elements, on), `${helper} classes every staged element: set reads: { all: true } and run the script again.`);
+  },
+
+  /**
+   * A live key for the installed-status filter: pass `template` and `options` to `documents.placeCalcBlock`. It
+   * prints each class with its element count on the day (the late and unreadable ones by id), named, never coloured.
+   * It stores only the day and reads the model on every draw.
+   */
+  installStatusKeyBlock(options: { readonly on: string }): ProgressBlock {
+    const helper = "schedule.installStatusKeyBlock";
+    if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ScriptRunError(`${helper}({ on }) takes the day to read, written YYYY-MM-DD.`);
+    assertKnownOptions(options, knownOptionKeys<{ on: string }>({ on: true }), helper);
+    if (typeof options.on !== "string" || !isPlannedDate(options.on)) throw new ScriptRunError(`${helper}: on is the day to read, written YYYY-MM-DD (for example 2026-12-20). The kit never reads the clock.`);
+    return { template: INSTALL_STATUS_KEY_SHEET_ID, options: { on: options.on } };
+  },
+
+  /**
    * A live progress block for a sheet: pass `template` and `options` to `documents.placeCalcBlock`. The block stores
    * only the day (and the stages and threshold when given); each draw reads the stages and records again, so a status
    * edit, or its undo, changes the printed table.
@@ -173,4 +203,4 @@ export const installStatusKit = {
   },
 } as const;
 
-export type { InstallProgress, InstallProgressProblem, InstallQuantity, InstallStatus, StageInstallProgress } from "@permitzip/bim-kernel";
+export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallQuantity, InstallStatus, StageInstallProgress } from "@permitzip/bim-kernel";

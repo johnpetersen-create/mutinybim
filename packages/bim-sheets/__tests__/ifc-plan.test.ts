@@ -7,7 +7,8 @@ import * as WebIFC from "web-ifc";
 import { extractLinkedWalls, linkedWallFrame, resolveLinkedWallHost, snapToLinkedWallFace, type ReferencePlan } from "@permitzip/bim-kernel";
 import { cutIfcPlan, cutIfcSection, deriveModelFrame, indexPolyCurveSegments, lengthUnit, listStoreys, storeyLevel } from "../src/ifc-plan";
 import { FIRST_PARTY_LINKED_DISPLAY } from "./fixtures/linked-display";
-import { fromRowMajor, IDENTITY4 } from "../src/plan-geometry";
+import { shiftMeshes } from "./fixtures/shift-meshes";
+import { apply, fromRowMajor, IDENTITY4, multiply, scaleMat } from "../src/plan-geometry";
 
 const FT = 304.8;
 
@@ -82,6 +83,15 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
+
+/** The same wall cut off at 8 ft by a plane: no plain extrusion of its own to measure. */
+const clippedWall = IFC.replace("#47=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#46));", `
+#80=IFCCARTESIANPOINT((0.,0.,8.));
+#81=IFCAXIS2PLACEMENT3D(#80,#11,#12);
+#82=IFCPLANE(#81);
+#83=IFCHALFSPACESOLID(#82,.F.);
+#84=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#46,#83);
+#47=IFCSHAPEREPRESENTATION(#15,'Body','Clipping',(#84));`);
 
 const bytes = new TextEncoder().encode(IFC);
 
@@ -232,13 +242,6 @@ describe("IFC -> plan background", () => {
   });
 
   it("uses a directly placed filling to verify a clipped wall without a calibration object", () => {
-    const clipped = IFC.replace("#47=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#46));", `
-#80=IFCCARTESIANPOINT((0.,0.,8.));
-#81=IFCAXIS2PLACEMENT3D(#80,#11,#12);
-#82=IFCPLANE(#81);
-#83=IFCHALFSPACESOLID(#82,.F.);
-#84=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#46,#83);
-#47=IFCSHAPEREPRESENTATION(#15,'Body','Clipping',(#84));`);
     const check = (step: string) => {
       const id = api.OpenModel(new TextEncoder().encode(step), { COORDINATE_TO_ORIGIN: false });
       try {
@@ -247,18 +250,53 @@ describe("IFC -> plan background", () => {
         api.CloseModel(id);
       }
     };
-    expect(check(clipped)).toMatchObject({ samples: 2, agreeing: 2, originChecks: 1, originsContained: 1 });
+    expect(check(clippedWall)).toMatchObject({ samples: 2, agreeing: 2, originChecks: 1, originsContained: 1 });
     // One product may supply more geometries than the entire sampling budget.
     const solids = Array.from({ length: 100 }, (_, i) => `#${100 + i}`);
-    const many = clipped.replace("#67=IFCSHAPEREPRESENTATION", [
+    const many = clippedWall.replace("#67=IFCSHAPEREPRESENTATION", [
       ...solids.map((id, i) => `${id}=IFCEXTRUDEDAREASOLID(#65,#13,#11,${i + 1}.);`),
       "#67=IFCSHAPEREPRESENTATION",
     ].join("\n")).replace("(#66)", `(${solids.join(",")})`);
     expect(check(many)).toMatchObject({ samples: 61, agreeing: 61, originChecks: 60, originsContained: 60 });
-    // A footprint is not evidence for the model's translation.
-    expect(() => check(clipped.replace("(#67,#73)", "(#73)"))).toThrow(/No direct extrusion origins/);
-    // A plausible scale cannot rescue a misplaced body.
-    expect(() => check(clipped.replace("((1.5,0.1))", "((20.,0.1))"))).toThrow(/Mesh positions do not match/);
+    // With no door body to go by, the clipped wall is checked against its own profile and drawn at its exact place.
+    const alone = new TextEncoder().encode(clippedWall.replace("(#67,#73)", "(#73)"));
+    const id = api.OpenModel(alone, { COORDINATE_TO_ORIGIN: false });
+    try {
+      const { plan, frame } = cutIfcPlan(api, id, {
+        id: "clipped", file: "clipped.ifc", bytes: alone, discipline: "architecture", ifcToHostMetres: IDENTITY4,
+        storeyName: "Level 1", cutAboveLevelMm: 4 * FT, display: FIRST_PARTY_LINKED_DISPLAY,
+      });
+      expect(frame.derivation).toMatchObject({ method: "length unit", bodyChecks: 1, bodiesInPlace: 1 });
+      expect(extent(layer(plan, "cut:IFCWALL"))).toEqual({ minX: 0, maxX: 20 * FT, minY: 0, maxY: expect.closeTo(0.5 * FT, 0) });
+    } finally {
+      api.CloseModel(id);
+    }
+  });
+
+  it("places a door whose profile the file draws 20 ft from its extrusion origin, and refuses the same door really moved", () => {
+    const step = clippedWall.replace("((1.5,0.1))", "((20.,0.1))");
+    const id = api.OpenModel(new TextEncoder().encode(step), { COORDINATE_TO_ORIGIN: false });
+    try {
+      const frame = deriveModelFrame(api, id);
+      expect(frame.derivation).toMatchObject({ method: "length unit", bodyChecks: 2, bodiesInPlace: 2 });
+      // The door stands at x 5, y 1; its 3 x 0.2 profile is centred 20, 0.1 from there and rises 7 (all ft).
+      const pg = api.GetFlatMesh(id, 75).geometries.get(0);
+      const geometry = api.GetGeometry(id, pg.geometryExpressID);
+      const vertices = api.GetVertexArray(geometry.GetVertexData(), geometry.GetVertexDataSize());
+      const toMm = multiply(multiply(scaleMat(1000), frame.meshToIfcMetres), pg.flatTransformation);
+      const at = Array.from({ length: vertices.length / 6 }, (_, i) => apply(toMm, vertices[i * 6] ?? 0, vertices[i * 6 + 1] ?? 0, vertices[i * 6 + 2] ?? 0));
+      const span = (axis: 0 | 1 | 2) => [Math.min(...at.map((p) => p[axis])), Math.max(...at.map((p) => p[axis]))].map((mm) => Math.round(mm * 10) / 10);
+      expect([span(0), span(1), span(2)]).toEqual([[7162.8, 8077.2], [304.8, 365.8], [0, 2133.6]]);
+
+      for (const byMetres of [0.01, -0.01, 1]) {
+        shiftMeshes(api, byMetres, (element) => element === 75);
+        expect(() => deriveModelFrame(api, id)).toThrow(/1 of 2 shapes/);
+        jest.restoreAllMocks();
+      }
+    } finally {
+      jest.restoreAllMocks();
+      api.CloseModel(id);
+    }
   });
 
   it("reads arc vs line segment kinds from the STEP text", () => {

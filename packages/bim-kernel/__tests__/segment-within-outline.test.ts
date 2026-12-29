@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { segmentWithinOutline } from "../src/geometry";
+import { segmentWithinOutline, segmentWithinOutlines } from "../src/geometry";
 
 describe.each([0, 17, 45, 133.7])("whole segment coverage at %d degrees", (degrees) => {
   const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180);
@@ -12,6 +12,14 @@ describe.each([0, 17, 45, 133.7])("whole segment coverage at %d degrees", (degre
     expect(segmentWithinOutline(notch, point(-5000, 2), point(5000, 2), 1)).toBe(false);
     expect(segmentWithinOutline(notch.slice().reverse(), point(5000, 1), point(-5000, 1), 1)).toBe(true);
     expect(segmentWithinOutline(notch, point(-5000, 1), point(5000, 1))).toBe(false);
+  });
+
+  it("covers a segment across overlapping rooms without bridging a gap beyond the allowance", () => {
+    const box = (x: number) => [point(x, 0), point(x + 1000, 0), point(x + 1000, 1000), point(x, 1000)];
+    const spans = (x: number) => segmentWithinOutlines([box(x), box(0)], point(500, 500), point(1500, 500), 1);
+    expect(spans(900)).toBe(true);
+    expect(spans(1002)).toBe(true);
+    expect(spans(1003)).toBe(false);
   });
 
   it("keeps shared sides, rounded corners and point segments", () => {

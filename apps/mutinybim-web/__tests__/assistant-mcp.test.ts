@@ -9,7 +9,7 @@
  * and a model shared view-only staying view-only.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -817,6 +817,101 @@ test("two teams, an overlapping member and an invited reviewer keep their exact 
     await Promise.all(assistants.map((client) => client.close()));
   }
 }, 30_000);
+
+test("hosted PDF upload stores the checked bytes once, only after explicit approval for the named shared model", async () => {
+  await app?.close();
+  const original = await readFile(path.resolve("packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf"));
+  const digest = "sha384:" + createHash("sha384").update(original).digest("hex");
+  const encoded = original.toString("base64");
+  const values: Record<string, string> = { name: "sample.pdf" };
+  encoded.match(/.{1,400}/g)?.forEach((part, index) => { values["part" + index] = part; });
+  let model = "", saved = "", reserved = "", count = 0;
+  const objects = new Map<string, Uint8Array<ArrayBuffer>>();
+  const fetchImpl: Fetch = async (input, init) => {
+    const { pathname } = new URL(input);
+    if (pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 50000, used: 0, reserved: 0, categories: {} });
+    if (pathname.includes("/bucket/")) return Response.json({ public: false });
+    if (pathname.endsWith("/rpc/web_reserve_upload")) {
+      const body = JSON.parse(String(init?.body));
+      if (body.p_model !== model || body.p_size !== original.length || body.p_category !== "drawing") return Response.json("denied");
+      reserved = body.p_id;
+      return Response.json("reserved");
+    }
+    if (pathname.includes("/uploads/")) {
+      const key = pathname.split("/uploads/")[1] ?? "";
+      if (init?.method === "POST") {
+        if (objects.has(key)) return new Response(null, { status: 409 });
+        objects.set(key, Uint8Array.from(init.body as Uint8Array));
+        return Response.json({});
+      }
+      const bytes = objects.get(key);
+      return bytes ? new Response(bytes) : new Response(null, { status: 404 });
+    }
+    if (pathname.endsWith("/rpc/web_commit_upload")) {
+      saved = JSON.parse(String(init?.body)).p_id;
+      count++;
+      return Response.json(saved === reserved);
+    }
+    return Response.json([]);
+  };
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const uploads = createUploads(webRest(backend), { id: "test", managed: managedFiles(backend) });
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false, approvalWaitMs: 500, storage: context => ({ ...createLocalWebStorage(context), uploads }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Owner");
+  model = await makeModel(owner, "Entry model");
+  const viewer = await signUp("viewer@example.com", "Viewer");
+  const ownerId = (await app.db.userByEmail("owner@example.com"))?.id;
+  const viewerId = (await app.db.userByEmail("viewer@example.com"))?.id;
+  if (!ownerId || !viewerId) throw new Error("Missing synthetic accounts");
+  expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
+  const asked: string[] = [];
+  let accept = false;
+  const client = await connect((await signInAssistant(owner)).access, "/mcp", message => {
+    asked.push(message);
+    return accept ? "accept" : "decline";
+  });
+  const reader = await connect((await signInAssistant(viewer)).access);
+  try {
+    const call = async (name: string, args: Record<string, unknown>, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const { script } = await call("bim_script_reference", { topic: "pdf-upload" });
+    const target = { branch: "main", model_id: model, script };
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+    const preview = { ...target, values };
+    expect(await call("bim_run_script", preview, reader)).toMatchObject({ status: "refused" });
+    for (const args of [{ ...preview, branch: "other" }, { ...preview, values: { ...values, name: "../sample.pdf" } },
+      { ...preview, values: { ...values, part0: "https://example.test/test.pdf" } }])
+      expect(await call("bim_run_script", args)).toMatchObject({ status: "refused" });
+    const result = await call("bim_run_script", preview);
+    expect(result).toMatchObject({ status: "preview", apply_with: { args: { values: { digest, name: values.name } } } });
+    expect(JSON.stringify(result)).not.toContain(encoded.slice(0, 80));
+    const { tool, args } = result.apply_with;
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect(await call(tool, { ...args, values: { ...args.values, name: "other.pdf" } })).toMatchObject({ status: "refused" });
+    expect(asked).toHaveLength(0);
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    expect(reserved).toBe("");
+    accept = true;
+    const chunks = { name: "sample.pdf", totalBytes: String(original.length) };
+    const receiving = await call("bim_run_script", { ...target, values: { ...chunks, part0: values.part0 } });
+    expect(receiving).toMatchObject({ status: "receiving", offset: "300" });
+    const rest: Record<string, string> = { ...chunks, upload: receiving.upload, offset: receiving.offset };
+    encoded.slice(400).match(/.{1,400}/g)?.forEach((part, index) => { rest["part" + index] = part; });
+    const next = (await call("bim_run_script", { ...target, values: rest })).apply_with.args;
+    expect(next.values.digest).toBe(digest);
+    const reply = await call(tool, next);
+    expect(reply).toMatchObject({ status: "saved", assetRef: reserved, digest });
+    expect(asked.join(" ")).toContain(digest);
+    expect(asked.join(" ")).not.toContain(encoded.slice(0, 80));
+    expect(saved).toBe(reserved);
+    expect(objects.get(saved + "/0")).toEqual(Uint8Array.from(original));
+    expect(await call(tool, next)).toMatchObject({ status: "refused" });
+    expect(count).toBe(1);
+  } finally { await client.close(); await reader.close(); }
+}, 60_000);
 
 test("hosted IFC placement pins Main, link, version and adjustment through approval and Update file", async () => {
   await app?.close();

@@ -1,6 +1,7 @@
 import { canonicalJson } from "../canonical";
 import { convert, unitCandidates } from "@permitzip/bim-units";
-import { referenceMeasurementStatus, type ReferenceMeasurementStatus } from "../spaces/reference-measurement";
+import { referenceHandoffRow } from "./reference-row";
+import type { ReferenceMeasurementStatus } from "../spaces/reference-measurement";
 import { elementsOfKind } from "../store";
 import type { ModelState } from "../types";
 import { takeoffWithContributors } from "./takeoff";
@@ -53,23 +54,7 @@ export function quantityHandoff(model: ModelState, options: {
       contributors: row.contributors,
     }));
   const pdfMeasurements = elementsOfKind(model.elements, "drawing_underlay")
-    .flatMap((u) => (u.referenceMeasurements ?? []).map((r) => ({
-      underlayId: u.id as string,
-      id: r.id,
-      label: r.label,
-      source: { provider: r.source.provider, ref: r.source.ref, page: r.source.page, name: r.source.name, digest: r.source.sourceDigest },
-      calibration: {
-        sourceOrigin: r.calibration.sourceOrigin, modelOrigin: r.calibration.modelOrigin,
-        mmPerUnit: r.calibration.mmPerUnit, rotationDeg: r.calibration.rotationDeg, method: r.calibration.method,
-      },
-      pageSize: r.pageSize,
-      points: r.points,
-      kind: r.kind,
-      value: r.quantity.value,
-      unit: r.kind === "count" ? "ea" as const : r.kind === "length" ? "m" as const : "m2" as const,
-      status: referenceMeasurementStatus(u, r, options.observedDigests?.get(u.id)),
-      ...(r.reviewNote ? { reviewNote: r.reviewNote } : {}),
-    })))
+    .flatMap((u) => (u.referenceMeasurements ?? []).map((r) => referenceHandoffRow(u, r, options.observedDigests?.get(u.id))))
     .sort((a, b) => a.underlayId.localeCompare(b.underlayId) || a.id.localeCompare(b.id));
   const nativeByKey = new Map(modelQuantities.map((row) => [row.key, row]));
   const referenceByUnderlay = new Map<string, Map<string, typeof pdfMeasurements[number]>>();

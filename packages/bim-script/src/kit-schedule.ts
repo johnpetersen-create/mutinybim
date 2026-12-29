@@ -301,6 +301,16 @@ export const schedule = {
    */
   progress: installStatusKit.progress,
 
+  /**
+   * The installed-status view filter on a day: the classes the editor colours the live model by (inspected,
+   * installed, late, not installed yet, record can't be read), each with its element ids, in legend order. Only
+   * staged or recorded elements are classed. Needs `reads: { all: true }`.
+   */
+  installStatusFilter: installStatusKit.installStatusFilter,
+
+  /** A live key for the installed-status filter: pass `template` and `options` to `documents.placeCalcBlock`. Each class with its count on the day, named, never coloured. */
+  installStatusKeyBlock: installStatusKit.installStatusKeyBlock,
+
   /** A live progress block: pass `template` and `options` to `documents.placeCalcBlock`. It stores only the day (and stages, threshold) and reads the model on every draw. */
   progressBlock: installStatusKit.progressBlock,
 

@@ -237,7 +237,15 @@ export interface ReferenceMeasurement {
   readonly calibration: UnderlayCalibration;
   readonly pageSize: Vec2;
   readonly kind: ReferenceMeasurementKind;
+  /** The points picked; for an area of several pieces, its first outline. */
   readonly points: readonly Vec2[];
+  /** Area only: the outlines after the first, when the area comes in several pieces. */
+  readonly otherOutlines?: readonly (readonly Vec2[])[];
+  /** Area only: holes cut out of the outlines (a shaft, a courtyard). */
+  readonly deductions?: readonly (readonly Vec2[])[];
+  /** Area only, with deductions: the outlines' area and the area cut out. `quantity` is the first less the second. */
+  readonly gross?: import("@permitzip/bim-units").Measure;
+  readonly deducted?: import("@permitzip/bim-units").Measure;
   readonly quantity: import("@permitzip/bim-units").Measure;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;

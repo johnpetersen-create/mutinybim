@@ -55,6 +55,9 @@ interface Link extends MeshPerson {
   watchdog?: ReturnType<typeof setInterval>;
   published?: boolean;
   failed?: boolean;
+  lockError?: boolean;
+  readonly requestedRelay: boolean;
+  gatheredRelay?: boolean;
   waiting?: boolean;
   presenting?: boolean;
   negotiating?: boolean;
@@ -72,6 +75,21 @@ const PLACE_EVERY_MS = 100;
 const NO_VOICE = "This browser can't make a secure voice connection. Update it, or use your call for audio.";
 
 export type Mesh = ReturnType<typeof connections>;
+export type VoiceFailure = "encryption" | "signaling" | "negotiation" | "relay" | "network";
+
+// Discovery (STUN) cannot carry a relay-only connection.
+export function hasTurn(servers: RTCIceServer[]): boolean {
+  return servers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/i.test(url)));
+}
+
+// A rejected network path must not abort an answer or prevent trying the next one.
+async function tryCandidate(pc: RTCPeerConnection, candidate: RTCIceCandidateInit) {
+  try {
+    await pc.addIceCandidate(candidate);
+  } catch {
+    // ICE decides whether any of the other paths worked. Errors can contain private addresses.
+  }
+}
 
 /**
  * Voice, straight from each browser to every other one.
@@ -146,11 +164,13 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     if (!link.retried) return retry(link);
     clearInterval(link.watchdog);
     link.failed = true;
-    callbacks.warn("Voice could not connect to " + link.name + ". Retry or use your call for audio.");
+    callbacks.warn("Voice could not connect to " + link.name + (lock ? "." : ". Retry or use your call for audio."));
     callbacks.state();
   }
 
   function reached(link: Link) {
+    // A later network handoff is a new failure, even after an earlier successful retry.
+    link.retried = false;
     clearInterval(link.watchdog);
     link.failed = false;
     link.waiting = false;
@@ -207,6 +227,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       pc,
       generation,
       retried: generation > 0,
+      requestedRelay: hasTurn(iceServers),
       audio,
       video,
       sound,
@@ -230,6 +251,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     watch(link);
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate || !current(link)) return;
+      if (candidate.type === "relay") link.gatheredRelay = true;
       const { candidate: line = "", ...rest } = candidate.toJSON();
       const data: MeetingSignal = { type: "ice", candidate: { ...rest, candidate: line } };
       if (link.published) signal(data);
@@ -287,9 +309,10 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     link.locked = slot;
     try {
       lock.protect(slot, link.voice);
-    } catch (err) {
+    } catch {
       // Never without it. A closed connection carries nothing.
-      console.warn("[meeting] voice could not be encrypted, so it stays off:", err instanceof Error ? err.message : err);
+      link.lockError = true;
+      console.warn("[meeting] voice could not be encrypted, so it stays off.");
       link.pc.close();
       fail(link);
     }
@@ -416,7 +439,7 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       if (generation !== link.generation) return;
       const { pc, candidates } = link;
       if (payload.type === "ice") {
-        if (pc.remoteDescription) await pc.addIceCandidate(payload.candidate);
+        if (pc.remoteDescription) await tryCandidate(pc, payload.candidate);
         else if (candidates.length < 128) candidates.push(payload.candidate);
         return;
       }
@@ -424,7 +447,10 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       link.negotiating = true;
       await pc.setRemoteDescription({ type: payload.type, sdp: payload.sdp });
       if (!current(link)) return;
-      for (const c of candidates.splice(0)) await pc.addIceCandidate(c);
+      for (const candidate of candidates.splice(0)) {
+        await tryCandidate(pc, candidate);
+        if (!current(link)) return;
+      }
       if (payload.type === "offer") {
         // The answerer must use the offered transceivers. Creating a second
         // pair would attach its microphone and screen to unnegotiated tracks.
@@ -522,6 +548,17 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     connected(id: string) {
       const link = peers.get(id);
       return link !== undefined && Boolean(ready(link));
+    },
+    /** Local observations only. Never expose addresses, credentials, descriptions or browser error text. */
+    failure(id: string): VoiceFailure | null {
+      const link = peers.get(id);
+      if (!link?.failed) return null;
+      if (link.lockError) return "encryption";
+      if (!link.published && (self < id || link.negotiating)) return "negotiation";
+      if (!link.negotiating) return "signaling";
+      if (!link.pc.remoteDescription) return "negotiation";
+      if (link.requestedRelay && link.pc.iceGatheringState === "complete" && !link.gatheredRelay) return "relay";
+      return "network";
     },
     state(id: string) {
       const link = peers.get(id);

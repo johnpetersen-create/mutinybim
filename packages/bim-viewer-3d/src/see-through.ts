@@ -76,7 +76,7 @@ export class SeeThrough {
     private readonly changed: () => void,
   ) {}
 
-  draw(solids: readonly Solid[]): void {
+  draw(solids: readonly Solid[], defer = false): void {
     this.going?.stop();
     if (solids.length === 0) return this.show([], new Set());
     const steps = this.build(solids);
@@ -88,6 +88,7 @@ export class SeeThrough {
       this.going = null;
       over();
     };
+    const resume = () => { if (go()) this.changed(); };
     const go = (): boolean => {
       try {
         const until = performance.now() + SLICE_MS;
@@ -99,11 +100,13 @@ export class SeeThrough {
         stop();
         throw err;
       }
-      timer = setTimeout(() => { if (go()) this.changed(); }, 0);
+      timer = setTimeout(resume, 0);
       return false;
     };
     this.going = { done, stop };
-    go();
+    // A set of many chunks must not spend a full slice per chunk before yielding.
+    if (defer) timer = setTimeout(resume, 0);
+    else go();
   }
 
   /** The elements in view, once all of them are drawn. */

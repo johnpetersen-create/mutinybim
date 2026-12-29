@@ -63,7 +63,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "add_architecture": "create", "add_construction_stage": "create", "add_drawing_item": "create",
   "add_field_block": "create", "add_local_rule": "create", "add_question": "create", "add_sheet_markup": "create",
   "add_submittal": "create", "architecture.state_barriers": "create", "civil.build_grading_surface": "create", "civil.create_feature_line": "create",
-  "civil.create_alignment": "create", "civil.layout_road": "create", "civil.grade_road": "create", "civil.layout_junction": "create",
+  "civil.create_alignment": "create", "civil.layout_road": "create", "civil.grade_road": "create", "civil.layout_junction": "create", "civil.layout_pool": "create",
   "civil.create_spot_elevation": "create", "civil.create_terrain_wall_contact": "create",
   "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create", "civil.import_street_reference": "create", "civil.layout_storm": "create",
   "copy_drawing_items": "create", "copy_elements": "create", "copy_to_levels": "create",
