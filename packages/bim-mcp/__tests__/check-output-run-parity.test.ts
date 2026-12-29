@@ -105,6 +105,19 @@ describe("bim_check_output refuses what bim_run_script refuses, in the same word
     expect(await run("open", source)).toMatchObject({ status: "stopped", message: expect.stringContaining("Line 7:") });
   }, 180_000);
 
+  it("previews the native reference plane topic unchanged on a strict model", async () => {
+    const before = await models.head("strict");
+    const topic = await call("bim_script_reference", { topic: "building.referencePlane" });
+    if (typeof topic.example !== "string") throw new Error("Missing reference plane example");
+    const checked = await check("strict", topic.example);
+    const result = await run("strict", topic.example);
+    expect(result).toMatchObject({ status: "previewed", steps: 2, changes: { creates: 2, edits: 0, deletes: 0 } });
+    expect(result.report).toContainEqual(expect.objectContaining({ label: "Finish face", value: expect.any(String) }));
+    expect(checked).toMatchObject({ status: "ok", findings: [] });
+    expect(checked).not.toHaveProperty("warnings");
+    expect(await models.head("strict")).toEqual(before);
+  }, 180_000);
+
   it("the script-parameters example checks clean and previews on the strict model", async () => {
     const source = KIT_EXAMPLE_SOURCES["script-parameters"] ?? "";
     const checked = await check("strict", source);

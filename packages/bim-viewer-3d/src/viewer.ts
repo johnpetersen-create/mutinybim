@@ -110,7 +110,7 @@ import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
 import { ShadowPace, walkPixelRatio } from "./walk-frame";
 import { WalkEffects } from "./walk-effects";
-import { metName, type DriveCheck, type DriveGuard } from "./walk-guard";
+import { metName, type DriveCheck, type DriveGuard, type JointCheck } from "./walk-guard";
 import type { DrivePaint } from "./walk-paint";
 import { WalkPlay, type WalkDriving, type WalkPlayHost } from "./walk-play";
 import { interactionHit } from "./collider-index";
@@ -626,6 +626,8 @@ export class ModelViewer3D {
   private readonly gameFlightListeners = new Set<(active: boolean) => void>();
   private readonly gameWalkListeners = new Set<(active: boolean) => void>();
   private driveGuard: DriveGuard | null = null;
+  private joints: ((model: ModelState) => JointCheck) | null = null;
+  private jointCache?: { model: ModelState; check: JointCheck };
   /** The part last asked about, for as long as the model stays the same. */
   private driveChecked: { readonly model: ModelState; readonly id: string; readonly check: DriveCheck | null } | null = null;
   private readonly walkPlayHost: WalkPlayHost = {
@@ -692,6 +694,12 @@ export class ModelViewer3D {
     settled: () => {
       this.syncCropCaps();
       this.invalidateShadows();
+    },
+    jointCheck: () => {
+      const model = this.lastAuthored?.view;
+      if (!model || !this.joints) return null;
+      if (this.jointCache?.model !== model) this.jointCache = { model, check: this.joints(model) };
+      return this.jointCache.check;
     },
     driveCheck: (id) => {
       const model = this.lastAuthored?.view;
@@ -4842,7 +4850,9 @@ export class ModelViewer3D {
   }
 
   /** Check what someone drives while walking against the model itself, as well as by the look around the walk always has. */
-  setDriveGuard(guard: DriveGuard | null): void {
+  setDriveGuard(guard: DriveGuard | null, joints: ((model: ModelState) => JointCheck) | null = null): void {
+    this.joints = joints;
+    this.jointCache = undefined;
     this.driveGuard = guard;
     this.driveChecked = null;
   }

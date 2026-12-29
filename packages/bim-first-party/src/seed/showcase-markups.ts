@@ -35,7 +35,7 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "status": "open",
       "author": "local-you",
       "createdAt": "2026-11-26T00:34:51.415Z",
-      "note": "Balance the 16x8 return main at 940 CFM. Verify 310 CFM from Reception and 630 CFM from Level 2."
+      "note": "Balance the 16x8 return main at 940 CFM. Verify 310 CFM from Reception and 630 CFM from Level 2. Paste a close-up of this junction into the pull request with the two flows in bold."
     }
   },
   {
@@ -67,7 +67,7 @@ export const SHOWCASE_SHEET_MARKUPS: readonly ShowcaseMarkupCommand[] = [
       "status": "open",
       "author": "local-you",
       "createdAt": "2026-11-26T00:34:52.496Z",
-      "note": "Balance the 16x8 return main at 940 CFM. Verify 310 CFM from Reception and 630 CFM from Level 2."
+      "note": "Balance the 16x8 return main at 940 CFM. Verify 310 CFM from Reception and 630 CFM from Level 2. Paste a close-up of this junction into the pull request with the two flows in bold."
     }
   },
   {

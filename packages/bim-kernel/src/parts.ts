@@ -1027,6 +1027,12 @@ function interactionIssues(def: PartTypeDefinition, poses: TypePoses | null): Pa
     if (!i.states && !i.level && i.bounceMm === undefined && i.signal === undefined && !i.moves && i.trigger !== "climb" && i.trigger !== CARRY_TRIGGER) issues.push({ field: at, message: `${i.name} does nothing; give it states to move between, a level to turn, a bounce, a signal or something it moves` });
     if (i.states && i.level) issues.push({ field: `${at}.level`, message: `${i.name} has both states and a level; give it one of them` });
     if (i.level && modelShapeParams(def).has(i.level.param)) issues.push({ field: `${at}.level`, message: `${i.name}: ${i.level.param} changes a body's drawn shape rather than only moving its joints; a level sets a joint parameter, or a name of its own` });
+    if (i.waterJet) {
+      const { param } = i.waterJet;
+      const numeric = i.level?.param === param || i.states?.some(state => typeof state.values[param] === "number");
+      if (!numeric) issues.push({ field: `${at}.waterJet.param`, message: `${i.name} needs a numeric control for its water stream. Set ${param} in its states or use it as the level parameter.` });
+      if (!model || i.mover !== undefined) issues.push({ field: `${at}.waterJet`, message: `${i.name} needs a part with its own bodies and joints to show running water.` });
+    }
     if (i.how !== undefined && i.mover === undefined) issues.push({ field: `${at}.how`, message: `${i.name} says how to move but not what moves it; name a mover` });
     if (i.bounceMm !== undefined && i.trigger !== "stand") issues.push({ field: `${at}.bounceMm`, message: `${i.name} throws a person standing on it, so its trigger is stand` });
     if (i.returnAfterSeconds !== undefined && !i.states) issues.push({ field: `${at}.returnAfterSeconds`, message: `${i.name} has no states to go back to` });

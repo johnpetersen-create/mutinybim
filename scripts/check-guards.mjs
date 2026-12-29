@@ -35,6 +35,7 @@ const guards = [
   "packages/bim-kernel/src/__tests__/import-layers.test.ts",
   "packages/bim-kernel/src/__tests__/trade-terms.test.ts",
   "packages/bim-lint/__tests__/c6x-no-addon-cycle.test.ts",
+  "packages/bim-mcp-packs/__tests__/check-fix-tools.test.ts",
   "packages/bim-pack-door-detailer/__tests__/clean-room.test.ts",
   "packages/bim-pack-electrical/__tests__/e12-trade-terms-drop.test.ts",
   "packages/bim-pack-electrical/__tests__/e13-trade-terms-drop.test.ts",

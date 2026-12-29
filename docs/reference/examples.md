@@ -13117,6 +13117,52 @@ export default defineScript({
 });
 ```
 
+## Run a timed tap while walking
+
+A tap with a push button and a stream that stops after 20 seconds. Walk up to it in 3D and press E.
+
+Run it: `npm run example -- walk-water`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/walk-water.ts`](../../packages/bim-script/examples/walk-water.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, equipment, parts, units, use } from "@permitzip/bim-script";
+
+// npm run example -- walk-water
+// Walk up to the fixture in 3D. Press E to run water, then wait for the automatic stop.
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const b = parts.part("Tap demonstrator", { type: "Timed", category: "generic" });
+    b.box({ length: mm(400), width: mm(350), height: mm(40) }, { base: mm(760) });
+    b.cylinder({ diameter: mm(40), height: mm(240) }, { base: mm(800), y: mm(125) });
+    b.cylinder({ diameter: mm(30), length: mm(160), axis: "y" }, { y: mm(55), z: mm(1035) });
+    b.cylinder({ diameter: mm(28), height: mm(40) }, { base: mm(996) });
+    b.instanceParam("valve", { kind: "length", label: "Valve travel", min: 0, max: 4, default: 0 });
+    b.cylinder({ diameter: mm(30), height: mm(16) }, { id: "cap", base: mm(1050), y: mm(125) });
+    b.mechanism({
+      bodies: [{ id: "button", name: "Button", features: ["cap"] }],
+      joints: [{ kind: "prismatic", id: "travel", parent: "ground", child: "button", name: "Travel",
+        axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { formula: "-valve" } }],
+      closures: [],
+    });
+    b.interaction({
+      id: "wash", name: "Tap", trigger: "use", seconds: 0.2, returnAfterSeconds: 20,
+      states: [{ name: "Off", values: { valve: 0 } }, { name: "On", values: { valve: 4 } }],
+      waterJet: { param: "valve", from: [mm(0), mm(0), mm(996)], to: [mm(0), mm(0), mm(800)],
+        diameter: mm(8), flightSeconds: 0.15 },
+    });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.timed-tap", definition: b.build() }] });
+    const level = building.level(ctx, { name: "Water demo", elevation: mm(0) });
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    building.floor(ctx, { level, points: [at(-1800, -1800), at(1800, -1800), at(1800, 1800), at(-1800, 1800)], thickness: mm(100) });
+    const tap = equipment.place(ctx, { level, type: "example.timed-tap", mark: "Tap", at: at(0, 0) });
+    ctx.label("Place a timed tap to use while walking in 3D");
+    ctx.report("Tap actions", use.list(ctx, tap).map(action => action.name));
+  },
+});
+```
+
 ## Change what using a door does
 
 Two ordinary doors and a push button. One door closes by itself and the other opens only from the button. Lists what people can use in a walk and tries it out without a viewer.
@@ -28382,6 +28428,56 @@ export default defineScript({
     if (step === "reply") pullRequests.reply(ctx, { threadId: thread, body: text });
     if (step === "finding") pullRequests.finding(ctx, { body: text, anchor: { kind: "revision", id: String(pull.branchHead), revision: pull.branchHead } });
     if (step === "request") pullRequests.requestReview(ctx, { body: text });
+  },
+});
+```
+
+## Attach a sheet detail to a model pull request
+
+Renders a close-up of two marked return branches on M-101 and suggests a Markdown comment. A second run with the inspected picture and a hosted pull request id previews a finding anchored to that sheet.
+
+Run it: `npm run example -- review-picture --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/review-picture.ts`](../../packages/bim-script/examples/review-picture.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, markups, pullRequests } from "@permitzip/bim-script";
+
+// npm run example -- review-picture --showcase
+// First inspect the M-101 crop. To preview a finding on the same hosted
+// Showcase branch, replace all: true below with pullRequests: "your-review-id"
+// using an id from pullRequests.list. Set picture to the inspected PNG or JPEG
+// data URL (160,000 characters maximum). A person confirms publication.
+const picture: string = "";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const body = "Verify the **310 CFM** and **630 CFM** branches at the return junction on M-101.";
+    const alt = "M-101 return main at the two marked branches";
+    const sheetId = "sheet-m101";
+    if (!picture) {
+      const focusMarkupIds = ["markup-bccf2c3f-3c91-4cd0-9327-47b4ff4f6141", "markup-de1100bc-68c8-48a2-8866-0f5902df08d5"];
+      if (ctx.model.find(sheetId)?.kind !== "sheet" || focusMarkupIds.some(id => !ctx.model.find(id))) {
+        ctx.report("Review", "Run this example on Showcase to inspect the two marked branches on M-101.");
+        return;
+      }
+      markups.renderSheet(ctx, sheetId, {
+        label: alt, padMm: 35, longEdgePx: 640, focusMarkupIds,
+      });
+      ctx.report("Suggested comment", body);
+      return;
+    }
+    const pr = pullRequests.get(ctx);
+    if (!pr?.canComment) {
+      ctx.report("Review", "Select a writable Showcase pull request.");
+      return;
+    }
+    pullRequests.finding(ctx, {
+      anchor: { kind: "sheet", id: sheetId, revision: pr.branchHead },
+      body, image: { alt, dataUrl: picture },
+    });
   },
 });
 ```

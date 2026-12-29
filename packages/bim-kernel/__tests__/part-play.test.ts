@@ -23,6 +23,16 @@ describe("what a part type lets people do in a walk", () => {
     expect(partTypeProtocolFeatures(leaves)).not.toContain(PARTS_INTERACTIONS_FEATURE);
   });
 
+  it("keeps a water outlet bound to a numeric control on the fixture", () => {
+    const tap = (param: string) => door([{ id: "tap", name: "Tap", trigger: "use", states,
+      waterJet: { param, fromMm: [0, 0, 200], toMm: [0, 0, 0], diameterMm: 8, flightSeconds: 0.15 } }]);
+    expect(partTypeIssues(tap("fold_q"))).toEqual([]);
+    expect(partTypeDefinitionSchema.parse(tap("fold_q")).interactions).toEqual(tap("fold_q").interactions);
+    for (const param of ["link", "missing"]) {
+      expect(partTypeIssues(tap(param))).toContainEqual(expect.objectContaining({ field: "interactions.tap.waterJet.param" }));
+    }
+  });
+
   it("stores how a hand holds it, only for a reader that knows, and checks it", () => {
     const grip = { kind: "lever", at: [120, 30, { param: "leaf_width", scale: 0.5 }], out: [0, 1, 0], free: [1, 0, 0], thicknessMm: 22, warmth: 3 };
     const held = (more: object, trigger = "use") => door([{ id: "door", name: "Door", trigger, states, grip: { ...grip, ...more } }] as unknown as PartTypeDefinition["interactions"]);

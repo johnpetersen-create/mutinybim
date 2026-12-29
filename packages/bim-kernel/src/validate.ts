@@ -898,10 +898,11 @@ export function placedPoseIssue(model: ModelState, changed: readonly ElementId[]
   return null;
 }
 
-export function checkEdit(prior: ModelState, base: ModelState, after: ModelState, changed: readonly ElementId[], touched: readonly ElementId[] = changed): EditCheck {
+export function checkEdit(prior: ModelState, base: ModelState, after: ModelState, changed: readonly ElementId[], touched: readonly ElementId[] = changed, derivation: "derived" | "preserved" = "derived"): EditCheck {
   if (issuesOf(prior).length === 0) return { refusal: firstIssueAfter(base, after, changed), open: [] };
-  // `after` is fully derived; compare it with the prior model as derivation leaves it (a head loaded cold may hold stale positions).
-  const settled = knownConsistent(prior, () => isFullyDerived(prior)) ? prior : recomputeDerived(prior).model;
+  // Compare like with like. A document edit can retain the prior model's
+  // derived values, including any open issues on those stored values.
+  const settled = derivation === "preserved" || knownConsistent(prior, () => isFullyDerived(prior)) ? prior : recomputeDerived(prior).model;
   const before = issuesOf(settled);
   if (before.length === 0) return { refusal: validateModel(after)[0] ?? null, open: [] };
   const next = issuesAfter(prior, after, changed, true);

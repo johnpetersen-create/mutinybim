@@ -64,7 +64,7 @@ export function footingUnsupported(model: ModelState, el: BimElement): StructFin
     elementIds: [column.id],
     at,
     message: `${column.label} has no footing below it, so its load reaches no foundation`.slice(0, 160),
-    fix: { tool: "bim_place", hint: "Place a pad footing under the column, or stand it on a column or beam that carries it" },
+    fix: { tool: "bim_run_script", hint: "Place a pad footing under the column, or stand it on a column or beam that carries it" },
   };
 }
 

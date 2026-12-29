@@ -399,13 +399,20 @@ describe("systems", () => {
     expect(hits.join("\n")).toMatch(/v-tiny's crop is 0'-6 7\/8" x 0'-6 7\/8"/);
   });
 
-  it("unit-sanity: a live diagram has no crop box, so its stored crop is never measured", () => {
+  it("unit-sanity: a live diagram and a chart have no crop box, so their stored crop is never measured", () => {
     const m = new Model();
     const crop = { cropMin: { x: 0, y: 0 }, cropMax: { x: 175, y: 175 } };
     m.put(view("v-diagram", { ...crop, props: { diagram: { kind: "one_line" } } }));
+    m.put(view("v-chart", { ...crop, viewType: "chart" }));
     expect(fired(m.head, "unit-sanity", [])).toEqual([]);
     m.put(view("v-plan", crop));
     expect(fired(m.head, "unit-sanity", [])).toEqual([expect.stringMatching(/v-plan's crop is/)]);
+    // The edit it names is one the kernel takes, in the unit it says.
+    const [finding] = engineFor(m.head).check({ config: config({ ruleset: "issue" }) }).filter((f) => f.rule === "unit-sanity");
+    expect(finding?.ruleVersion).toBe("2");
+    expect(finding?.fix).toMatchObject({ tool: "bim_preview_views_sheets_edit", hint: "set the crop in mm with a set_view_crop edit" });
+    m.ok({ type: "set_view_crop", viewId: "v-plan", crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } } });
+    expect(fired(m.head, "unit-sanity", [])).toEqual([]);
   });
 
   it("unit-sanity: checks a flex duct's stored curve length, not only its straight chord", () => {

@@ -40,7 +40,7 @@ import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Review
 import { hostedReviewPreferences } from './review-preferences'
 
 import { onReviewRoute, useCurrentReview } from './useCurrentReview'
-import { Decision, ReviewProgress, type BranchReview } from './Decision'
+import { Decision, ReviewChoices, ReviewProgress, type BranchReview } from './Decision'
 
 interface PageData {
   readonly branchReview?: BranchReview
@@ -206,14 +206,16 @@ function HostedEditor() {
     <ApprovalNotices approvals={approvals} modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />
     {reviewing && (activeCopy === undefined || onReviewCopy) &&
       <ReviewProgress connecting={activeCopy === undefined} state={reviewState} />}
-    <EditorHostProvider host={host}>
-      <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
-        branchReview={reviewState === 'current' ? branchReview : undefined}
-        workspaceActions={<HostedBar activeCopy={activeCopy ?? null} onComparison={setComparison} />}
-        publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
-        publishedReviewDetailsLabel={comparison?.detailsLabel}
-        onBranchChange={(data.reviewsEnabled || branchReview) ? setActiveCopy : undefined} />
-    </EditorHostProvider>
+    <ReviewChoices detail={reviewState === 'current' || reviewState === 'retrying' ? request : undefined}>
+      <EditorHostProvider host={host}>
+        <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+          branchReview={reviewState === 'current' ? branchReview : undefined}
+          workspaceActions={<HostedBar activeCopy={activeCopy ?? null} onComparison={setComparison} />}
+          publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
+          publishedReviewDetailsLabel={comparison?.detailsLabel}
+          onBranchChange={(data.reviewsEnabled || branchReview) ? setActiveCopy : undefined} />
+      </EditorHostProvider>
+    </ReviewChoices>
   </>
 }
 

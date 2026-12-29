@@ -42,9 +42,9 @@ export function ApprovalNotices({ approvals, modelId, modelName, onSignedOut }: 
         <div key={item.id} role="status" className="flex flex-wrap items-center gap-2" data-testid="approval-notice">
           <span className="min-w-0 flex-1 basis-64 break-words">
             <strong>{item.assistant}</strong> {item.outdated ? 'asked' : 'is waiting'} for your approval{item.modelId === modelId ? ' to change this model' : ''}: {item.title}
-            {item.outdated || item.hasPlan ? (
+            {item.outdated || item.hasPlan || item.hasPicture ? (
               <span className={`block ${item.outdated ? 'text-(--mutiny-danger)' : 'text-(--mutiny-muted)'}`} data-testid="approval-why">
-                {item.outdated ?? 'Approve or decline it on the review page, after you see the before and after.'}
+                {item.outdated ?? (item.hasPicture ? 'Review the attached picture before approving.' : 'Approve or decline it on the review page, after you see the before and after.')}
               </span>
             ) : null}
           </span>
@@ -59,7 +59,7 @@ export function ApprovalNotices({ approvals, modelId, modelName, onSignedOut }: 
           </Button>
           <Button asChild variant="ghost" size="sm">
             <a href={item.href} target="_blank" rel="noopener noreferrer">
-              {item.outdated ? 'See what changed' : item.hasPlan ? 'Review before and after' : 'See exactly what changes'}
+              {item.outdated ? 'See what changed' : item.hasPicture ? 'Review picture' : item.hasPlan ? 'Review before and after' : 'See exactly what changes'}
             </a>
           </Button>
         </div>

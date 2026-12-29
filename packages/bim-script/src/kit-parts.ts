@@ -1371,6 +1371,14 @@ export interface PartGripSpec {
 
 /** What a person can do with a part while walking (`PartBuilder.interaction`). */
 export interface PartInteractionSpec {
+  /** Draw running water while this numeric control is positive. Part-local XYZ. */
+  readonly waterJet?: {
+    readonly param: string;
+    readonly from: readonly [Length, Length, Length];
+    readonly to: readonly [Length, Length, Length];
+    readonly diameter: Length;
+    readonly flightSeconds: number;
+  };
   readonly id: string;
   /** What the person uses, as the prompt names it: "Panel door". */
   readonly name: string;
@@ -1649,12 +1657,18 @@ export class PartBuilder {
    * positions can be used between them without this; `still` stops that.
    */
   interaction(spec: PartInteractionSpec): this {
-    const { bounce, clear, grip, ...stored } = spec;
+    const { bounce, clear, grip, waterJet, ...stored } = spec;
+    const outlet = ([x, y, z]: readonly [Length, Length, Length]): [number, number, number] =>
+      [fixed(x, "water x"), fixed(y, "water y"), fixed(z, "water z")];
+    const water = waterJet && {
+      param: waterJet.param, fromMm: outlet(waterJet.from), toMm: outlet(waterJet.to),
+      diameterMm: fixed(waterJet.diameter, "water diameter"), flightSeconds: waterJet.flightSeconds,
+    };
     const clearMm = clear === undefined ? undefined : mm(clear, "Clear distance");
     if (clearMm !== undefined && typeof clearMm !== "number") throw new PartBuildError("A clear distance is a fixed length, not a parameter.");
     const bounceMm = bounce === undefined ? undefined : mm(bounce, "Bounce");
     if (bounceMm !== undefined && typeof bounceMm !== "number") throw new PartBuildError("A bounce is a fixed height, not a parameter.");
-    (this.interactions ??= []).push({ ...stored, ...(bounceMm !== undefined ? { bounceMm } : {}), ...(clearMm !== undefined ? { clearMm } : {}), ...(grip ? { grip: gripOf(grip) } : {}) });
+    (this.interactions ??= []).push({ ...stored, ...(water ? { waterJet: water } : {}), ...(bounceMm !== undefined ? { bounceMm } : {}), ...(clearMm !== undefined ? { clearMm } : {}), ...(grip ? { grip: gripOf(grip) } : {}) });
     return this;
   }
 
