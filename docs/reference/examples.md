@@ -20097,6 +20097,72 @@ export default defineScript({
 });
 ```
 
+## Proof the whole set, and its drawing index
+
+A plan on a sheet with three callouts: one to a placed enlarged plan, one to a plan on no sheet, and one to a view that was removed. documents.proofSet reports the two that print an unresolved head (callout_unresolved). documents.indexCheck reads an issued index against the sheets and finds a title that changed, an old revision, a number typed in another format and a sheet the index leaves out. Showcase sheet G-036 shows the same checks.
+
+Run it: `npm run example -- set-proof`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/set-proof.ts`](../../packages/bim-script/examples/set-proof.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Proof the whole set, and its drawing index, before it goes out.
+ * A plan on A-958 has three callouts: one to an enlarged plan placed on A-959, one to a stair plan on no sheet, and
+ * one to a view that was then removed. `documents.proofSet` runs Print Proof on each sheet and reports the two
+ * callouts whose head prints "NOT ON A SHEET" or "VIEW REMOVED" (callout_unresolved).
+ * `documents.indexCheck` then reads the index issued last time against the sheets: A-958 was renamed and revised
+ * since, A-959 was typed as "A959", and A-960 is no longer in the set. It reports and fixes nothing.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+// Clear of the Showcase building and of the other examples.
+const pt = (x: number, y: number) => ({ x: units.ft(2400 + x), y: units.ft(1600 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Proof the set and check its drawing index");
+    ctx.note({ publicNote: "Report callouts that print an unresolved head, and compare the issued drawing index with the sheets and their title blocks." });
+    const level = building.level(ctx, { name: "Set Proof Level", elevation: units.ft(0) });
+    const crop = { from: pt(0, 0), to: pt(60, 30) };
+    const plan = documents.planView(ctx, { level, name: "Sample set proof plan", scale: 96, crop });
+    const enlarged = documents.planView(ctx, { level, name: "Sample enlarged toilets", scale: 48, crop });
+    const stair = documents.planView(ctx, { level, name: "Sample stair plan", scale: 48, crop });
+    const old = documents.planView(ctx, { level, name: "Sample old detail", scale: 48, crop });
+    const callout = (target: string, x: number) => documents.callout(ctx, { view: plan, target, from: pt(x, 5), to: pt(x + 8, 12), head: pt(x, 18) });
+    callout(enlarged, 4);
+    callout(stair, 22);
+    callout(old, 40);
+    // The view goes; its callout stays and prints "VIEW REMOVED".
+    ctx.edit({ type: "delete_view", viewId: old });
+    const planSheet = documents.sheet(ctx, { number: "A-958", name: "FIRST FLOOR PLAN", discipline: "architecture" });
+    documents.setSheet(ctx, planSheet, { revisions: [{ number: "1", date: "2026-11-02", description: "Permit" }, { number: "2", date: "2026-12-14", description: "Bid" }] });
+    documents.place(ctx, planSheet, plan, { x: units.mm(300), y: units.mm(220) });
+    const enlargedSheet = documents.sheet(ctx, { number: "A-959", name: "ENLARGED PLANS", discipline: "architecture" });
+    documents.place(ctx, enlargedSheet, enlarged, { x: units.mm(300), y: units.mm(220) });
+    const sheets = [planSheet, enlargedSheet];
+
+    // Leave `sheets` out to proof every sheet in the model.
+    const proof = documents.proofSet(ctx, { sheets, kinds: ["callout_unresolved"] });
+    // The index as issued at revision 1, before the plan sheet was renamed.
+    const index = documents.indexCheck(ctx, {
+      sheets,
+      entries: [
+        { number: "A-958", title: "GROUND FLOOR PLAN", revision: "1" },
+        { number: "A959", title: "ENLARGED PLANS" },
+        { number: "A-960", title: "STAIR PLANS" },
+      ],
+    });
+    ctx.report(
+      `${proof.counts.callout_unresolved} unresolved callout(s) over ${proof.sheets.length} sheets; index: ${index.counts.title_differs} title, ${index.counts.revision_differs} revision, ${index.counts.number_format} number format, ${index.counts.not_in_set} not in the set, ${index.counts.not_in_index} not in the index`,
+      { proof, index },
+    );
+  },
+});
+```
+
 ## Draw a pocket door beside a cased opening
 
 One wall and a schedule comparing the leafless opening with a pocket door. Set showcase to inspect A-102 and A-103 without edits.
@@ -22308,8 +22374,14 @@ Run it: `npm run example -- spool-sheets`, or paste it to an assistant connected
  * stores them, reads each spool's cut list (centre to centre, less each
  * fitting's take-out), and draws a sheet per spool plus a spool schedule.
  *
+ * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
+ * cropped round the spool's pipe and fittings, with the other spool and
+ * anything else in that box hidden in the view. Hiding needs the whole model,
+ * so the script reads all of it; `isometric: false` leaves the block alone.
+ *
  * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list.
+ * print, so stretching a leg or swapping a fitting changes the cut list, and
+ * the isometric draws the spool's pipe from the model too.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -22320,7 +22392,7 @@ import { building, defineScript, documents, routes, units } from "@permitzip/bim
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["level", "run_segment", "run_fitting", "mep_system", "sheet"] },
+  reads: { all: true },
   parameters: {},
   notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
   run(ctx) {
@@ -23155,6 +23227,68 @@ export default defineScript({
       { report: budget, digest: cost.reportDigest(budget) });
     ctx.report("Funding scope review", { counts: result.counts, declaredEstimateTotals: result.declaredEstimateTotals,
       exactBudget: result.budgetComparison?.overall, receiptId: result.receiptId });
+  },
+});
+```
+
+## Match wall materials to a product catalog
+
+A sample wall of board and insulation, matched to a small made-up product list before and after a person picks, then against a newer revision of that list, and a live block of the result on a new sheet.
+
+Run it: `npm run example -- catalog-match`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/catalog-match.ts`](../../packages/bim-script/examples/catalog-match.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- catalog-match
+ * Matches a sample wall's materials to a product list. The list and its numbers are made up. Use the one your supplier gave you.
+ */
+import { building, cost, defineScript, documents, rendering, units, type CatalogPick, type ProductCatalog } from "@permitzip/bim-script";
+
+const BOARD = "architecture.gypsum_partition";
+const WOOL = "project.sample_catalog_wool";
+const LIST: ProductCatalog = {
+  id: "sample-list", revision: "2026-A", source: "a made-up list for this example",
+  records: [
+    { id: "GB-16", name: "Sample board 16 mm", fits: [BOARD] },
+    { id: "GB-16X", name: "Sample board 16 mm, dense", fits: [BOARD] },
+  ],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1153", maxLength: 20 } },
+  run(ctx, params) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Build a sample wall and match its materials to a made-up product list." });
+    rendering.defineMaterial(ctx, { id: WOOL, name: "Sample catalog wool", category: "insulation", color: "#d8cfae" });
+    rendering.defineLayerSet(ctx, {
+      id: "project.sample_catalog_wall", name: "Sample catalog wall",
+      layers: [{ material: BOARD, thickness: mm(16), function: "finish" }, { material: WOOL, thickness: mm(100), function: "insulation" }, { material: BOARD, thickness: mm(16), function: "finish" }],
+    });
+    const level = building.level(ctx, { name: "Catalog sample level", elevation: m(130) });
+    const wall = building.wall(ctx, { level, from: { x: m(0), y: m(0) }, to: { x: m(5), y: m(0) }, thickness: mm(132), height: m(3), values: { "material.layer_set": "project.sample_catalog_wall" } });
+
+    const tell = (title: string, catalog: ProductCatalog, picks: readonly CatalogPick[]) => {
+      const read = cost.catalogMatch(ctx, { elementIds: [wall], catalogs: [catalog], picks });
+      ctx.report(title, read.matches.map((x) => ({ material: x.name, areaM2: x.areaM2, status: x.status, record: x.record?.citation.sourceLine ?? null, candidates: x.candidates.map((c) => c.record) })));
+    };
+    tell("Nothing picked", LIST, []);
+    const pick: CatalogPick = { component: BOARD, catalog: LIST.id, record: "GB-16", revision: LIST.revision };
+    tell("Board picked", LIST, [pick]);
+    // The supplier sends a new list. The old pick is kept, and marked for another look.
+    tell("Against a newer list", { ...LIST, revision: "2026-B" }, [pick]);
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "PRODUCTS FROM A CATALOG" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", { x: mm(20), y: mm(20) }, {
+      subjectId: wall, title: "SAMPLE WALL: PRODUCTS",
+      options: {
+        catalog: [LIST.id, LIST.revision, LIST.source].join(" | "), records: LIST.records.map((r) => [r.id, r.name, r.fits.join(", ")].join(" | ")).join("; "),
+        picks: `${BOARD} = GB-16`, pickedFrom: LIST.revision,
+      },
+    });
+    ctx.label("Match a wall to a product list");
   },
 });
 ```
@@ -24171,6 +24305,73 @@ export default defineScript({
       counts: check.counts,
       findings: check.findings.map((finding) => ({ kind: finding.kind, severity: finding.severity, sourceLine: finding.sourceLine })),
       subtotals: check.subtotals.map(({ category, sourceLine, status }) => ({ category, sourceLine, status })),
+    });
+  },
+});
+```
+
+## Reconcile an estimate and check its arithmetic
+
+Reconciles the synthetic G-906 estimate with an approved budget using cost.reconcile with checkReport: each line's standing beside the estimate's arithmetic findings on its rows (a transposed quantity × rate, an unmarked negative line, a copied-in subtotal), and the budget's own check. Reports only.
+
+Run it: `npm run example -- reconcile-check-report`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/reconcile-check-report.ts`](../../packages/bim-script/examples/reconcile-check-report.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Reconcile a supplied estimate with the approved budget, and check each one's own arithmetic in the same call.
+// No model, no rates, no edits. The reports are the synthetic ones on Showcase G-906.
+// npm run example -- reconcile-check-report
+import { cost, defineScript, type CostReport } from "@permitzip/bim-script";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+const scope = { projectId: "sample-building", scopeId: "phase-1", basis: "direct-costs-before-tax", currency: "USD" };
+const budget: CostReport = { id: "budget-03", revision: "R2", kind: "approved_budget", scope, lines: [
+  { category: "03 Concrete", line: "slab-on-grade", sourceLine: "Budget!B12:F12", quantity: 412, unit: "m3", unitRate: usd(18_500), amount: usd(7_622_000) },
+  { category: "03 Concrete", line: "footings", sourceLine: "Budget!B13:F13", quantity: 38, unit: "m3", unitRate: usd(21_000), amount: usd(798_000) },
+  { category: "03 Concrete", line: "credit-rebar", sourceLine: "Budget!B14:F14", amount: usd(-150_000), deduction: true },
+  { category: "03 Concrete", line: "formwork", sourceLine: "Budget!B15:F15", quantity: 120, unit: "m2", unitRate: usd(2_500), amount: usd(300_000) },
+  { category: "05 Metals", line: "columns", sourceLine: "Budget!B21:F21", quantity: 640, unit: "ft", unitRate: usd(14_500), amount: usd(9_280_000) },
+  { category: "05 Metals", line: "girders", sourceLine: "Budget!B22:F22", quantity: 410, unit: "ft", unitRate: usd(16_000), amount: usd(6_560_000) },
+] };
+const estimate: CostReport = { id: "est-07", revision: "B", kind: "detail_estimate", scope, lines: [
+  // Two digits transposed: 412 m3 at $185.00 is $76,220.00, not $72,620.00.
+  { category: "03 Concrete", line: "slab-on-grade", sourceLine: "BOQ!A12:F12", quantity: 412, unit: "m3", unitRate: usd(18_500), amount: usd(7_262_000) },
+  { category: "03 Concrete", line: "footings", sourceLine: "BOQ!A13:F13", quantity: 38, unit: "m3", unitRate: usd(21_000), amount: usd(798_000) },
+  { category: "03 Concrete", line: "credit-rebar", sourceLine: "BOQ!A14:F14", amount: usd(-150_000), deduction: true },
+  // A negative line nobody marked as a deduction.
+  { category: "03 Concrete", line: "formwork", sourceLine: "BOQ!A15:F15", quantity: 120, unit: "m2", unitRate: usd(-2_500), amount: usd(-300_000) },
+  { category: "05 Metals", line: "columns", sourceLine: "BOQ!A21:F21", quantity: 640, unit: "ft", unitRate: usd(14_500), amount: usd(9_280_000) },
+  { category: "05 Metals", line: "girders", sourceLine: "BOQ!A22:F22", quantity: 410, unit: "ft", unitRate: usd(16_000), amount: usd(6_560_000) },
+  // The metals subtotal copied in as if it were a line.
+  { category: "05 Metals", line: "metals-total", sourceLine: "BOQ!A23:F23", amount: usd(15_840_000) },
+] };
+
+// These pins came from the retained structured inputs, not the current comparison run.
+const budgetDigest = "sha256:83e33d7f42064da0c3c60ef3b61fd4f5932e68a6b1340fa47fb10c71fdde956f";
+const estimateDigest = "sha256:b6b5fce86f0fc75a7717a02c122c640e6a25648fa9bf9a6ba0a9ee9f534951c5";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const result = cost.reconcile({ report: budget, digest: budgetDigest }, { report: estimate, digest: estimateDigest }, {
+      roundingTolerance: usd(100),
+      // The estimate sheet's own printed subtotals, passed apart from its lines. The concrete one has a typo.
+      checkReport: { estimateSubtotals: [
+        { category: "03 Concrete", sourceLine: "BOQ!F16", amount: usd(7_160_000) },
+        { category: "05 Metals", sourceLine: "BOQ!F24", amount: usd(15_840_000) },
+      ] },
+    });
+    const findings = result.reportChecks.estimate.findings;
+    ctx.report("Reconciled, with each report's arithmetic", {
+      overall: result.overall.netStatus,
+      // Each line's standing beside the estimate's findings on its rows: the arithmetic explains the differences.
+      lines: result.lines.map((line) => {
+        const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
+        return { line: `${line.category} / ${line.line}`, status: line.status, findings: findings.filter((f) => rows.includes(f.sourceLine)).map((f) => f.kind) };
+      }),
+      arithmetic: { status: result.reportChecks.status, budget: result.reportChecks.budget.status, estimate: result.reportChecks.estimate.counts },
     });
   },
 });
@@ -25770,6 +25971,59 @@ export default defineScript({
       keptBack: { door: "R1", wouldLose: fireOnly.losses },
       retyped: { door: "R2", losses: upgrade.losses, now: words(building.ratings(ctx, swapped)) },
     });
+  },
+});
+```
+
+## Check doors and windows against their wall's ratings
+
+Draws an STC 50 smoke partition with an STC 30 door, a door that matches the wall and an STC 35 window, then runs the architecture.opening_rating_below_wall check on them. It flags the STC 30 door for sound and smoke and the window for sound (a window takes no smoke barrier value), and passes the matching door. Fire is left to the rating table.
+
+Run it: `npm run example -- opening-rating-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/opening-rating-check.ts`](../../packages/bim-script/examples/opening-rating-check.ts).
+
+```ts
+/**
+ * The model check for a door or window rated below the wall it sits in
+ * (architecture.opening_rating_below_wall). An STC 50 smoke partition hosts
+ * three openings: a door whose type has STC 30 and no smoke barrier value,
+ * a door that matches the wall, and a window at STC 35. The check flags the
+ * first door (both kinds) and the window (sound only: a window takes no smoke
+ * barrier value) and passes the second door. Fire is left to the rating table
+ * the Openings add-on reads, since a code lets a door be rated lower than its
+ * wall. Each rating is read like building.ratings reads it.
+ *
+ * Run locally with `npm run example -- opening-rating-check`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+
+    // 1. Rated types: one smoke partition at STC 50, a lower door type and a matching one.
+    ctx.edit({ type: "create_element_type", typeId: "check-wall-stc50", name: "Smoke partition STC 50", forKinds: ["wall"],
+      values: { "architecture.acoustic_rating": "STC 50", "architecture.smoke_barrier": true } });
+    ctx.edit({ type: "create_element_type", typeId: "check-door-stc30", name: "Door STC 30", forKinds: ["opening"], values: { "architecture.acoustic_rating": "STC 30" } });
+    ctx.edit({ type: "create_element_type", typeId: "check-door-stc50-smoke", name: "Door STC 50, smoke", forKinds: ["opening"],
+      values: { "architecture.acoustic_rating": "STC 50", "architecture.smoke_barrier": true } });
+
+    // 2. The wall, two doors and a window in it.
+    const wall = building.wall(ctx, { id: "check-wall", level, from: { x: ft(0), y: ft(-60) }, to: { x: ft(30), y: ft(-60) }, typeId: "check-wall-stc50" });
+    const low = building.door(ctx, { id: "check-door-low", wall, along: ft(5), width: units.in(36), height: units.in(84), mark: "C1", typeId: "check-door-stc30" });
+    const ok = building.door(ctx, { id: "check-door-ok", wall, along: ft(13), width: units.in(36), height: units.in(84), mark: "C2", typeId: "check-door-stc50-smoke" });
+    const win = building.window(ctx, { id: "check-window", wall, along: ft(23), width: units.in(48), height: units.in(48), sill: units.in(36), mark: "W1",
+      values: { "architecture.acoustic_rating": "STC 35" } });
+
+    // 3. Run only this check on the new openings.
+    const findings = checks.clashes(ctx, { ids: [low, ok, win], onlyRules: ["architecture.opening_rating_below_wall"] });
+    ctx.label("Doors and windows rated below their wall");
+    ctx.note({ publicNote: "Check each door and window against the sound class and smoke barrier of the wall it sits in." });
+    ctx.report("Openings rated below their wall", findings.map((f) => ({ openings: f.elementIds, message: f.message })));
   },
 });
 ```

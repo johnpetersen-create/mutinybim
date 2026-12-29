@@ -3047,6 +3047,30 @@ export interface TagAuditReport {
   readonly noMark: readonly string[];
   readonly counts: { readonly rows: number; readonly tagged: number; readonly scheduledNotTagged: number; readonly markedByPlanOnly: number; readonly taggedNotScheduled: number; readonly duplicateMarks: number; readonly noMark: number };
 }
+/** The proof's kinds, and callout_unresolved, which only documents.proofSet adds. */
+export type SetProofKind = SheetProofKind | "callout_unresolved";
+export interface SetProofFinding extends Omit<SheetProofFinding, "kind"> { readonly kind: SetProofKind; readonly sheetId: string; readonly sheetNumber: string }
+export interface ProofSetReport {
+  /** Each sheet proofed, in set order, with its counts per kind. */
+  readonly sheets: readonly { readonly sheetId: string; readonly sheetNumber: string; readonly counts: Readonly<Record<SetProofKind, number>>; readonly total: number }[];
+  /** Totals per kind over the set. */
+  readonly counts: Readonly<Record<SetProofKind, number>>;
+  readonly findings: readonly SetProofFinding[];
+  readonly totalFindings: number;
+}
+/** One line of a drawing index. A line with no title or revision is not compared on it. */
+export interface SheetIndexEntry { readonly number: string; readonly title?: string; readonly revision?: string }
+export type SheetIndexFindingKind = "not_in_set" | "not_in_index" | "title_differs" | "revision_differs" | "number_format";
+export interface IndexCheckReport {
+  /** list: entries supplied; schedule: read from sheet list schedules. */
+  readonly source: "list" | "schedule";
+  readonly schedules: readonly { readonly scheduleId: string; readonly name: string; readonly placedOn: readonly string[] }[];
+  readonly entries: number;
+  readonly sheets: number;
+  /** indexNumber: as the index lists it (null: a sheet it leaves out); index and printed: the values compared. */
+  readonly findings: readonly { readonly kind: SheetIndexFindingKind; readonly indexNumber: string | null; readonly sheetId: string | null; readonly sheetNumber: string | null; readonly index?: string; readonly printed?: string; readonly message: string }[];
+  readonly counts: Readonly<Record<SheetIndexFindingKind, number>>;
+}
 /** The zoning controls a site summary lists, in print order. */
 export type SiteSummaryControl = "far" | "impervious" | "openSpace" | "parking" | "ada" | "setbacks" | "easements";
 /** Where a control's limit comes from. Only verified: true prints as checked. */
@@ -5406,6 +5430,17 @@ export interface CostReportCheck {
   readonly status: "clean" | "findings"; readonly findings: readonly CostReportFinding[]; readonly subtotals: readonly CheckedCostSubtotal[];
   readonly counts: Readonly<Record<CostReportFindingKind, number>>;
   readonly checked: { readonly lines: number; readonly withQuantity: number; readonly withRateAndQuantity: number };
+}
+/** What checkReport on cost.reconcile reads: each report's own printed subtotals, kept apart from its lines. */
+export interface CostReconcileReportCheck { readonly budgetSubtotals?: readonly PrintedCostSubtotal[]; readonly estimateSubtotals?: readonly PrintedCostSubtotal[] }
+export interface CostReconcileOptions {
+  readonly roundingTolerance: MoneyAmount;
+  /** Also check each report's own arithmetic, as cost.checkReport does with the same tolerance, and carry it in reportChecks. */
+  readonly checkReport?: true | CostReconcileReportCheck;
+}
+/** A reconciliation with each report's arithmetic check beside it. Its standings are the same as without the check. */
+export interface CheckedCostReconciliation extends CostReconciliation {
+  readonly reportChecks: { readonly status: "clean" | "findings"; readonly budget: CostReportCheck; readonly estimate: CostReportCheck };
 }
 export type DeliverableKind = "sheet" | "calculation" | "report" | "editable";
 export type DeliverableStatus = "missing" | "waived" | "received" | "reviewed" | "signed";
@@ -8717,10 +8752,10 @@ export interface SpoolFitting { readonly id: string; readonly fittingType: strin
 export interface SpoolJoint { readonly kind: "shop" | "field" | "open"; readonly at: string; readonly to?: string; readonly toSpool?: string | null; }
 /** routes.spoolTakeoff: one spool read from the model now. A number no segment carries gives no pieces and a not_found problem. */
 export interface SpoolTakeoff { readonly number: string; readonly cutRule: SpoolCutRule; readonly systems: readonly { readonly id: string; readonly name: string }[]; readonly segmentIds: readonly string[]; readonly fittingIds: readonly string[]; readonly pieces: readonly SpoolPiece[]; readonly fittings: readonly SpoolFitting[]; readonly joints: { readonly shop: number; readonly field: number; readonly open: number; readonly list: readonly SpoolJoint[] }; readonly totalCutLengthMm: number; readonly problems: readonly SpoolProblem[]; }
-/** documents.spoolSheets: the spools (one sheet each, in order; an empty list draws none), the first sheet number (later ones count up), and optionally a spool schedule sheet number. */
-export interface SpoolSheetsSpec { readonly spools: readonly string[]; readonly firstSheet: string; readonly scheduleSheet?: string; readonly cutRule?: SpoolCutRule; readonly textSize?: Measure; }
-/** Sheet id by spool number, and the schedule sheet's id (null when none was asked for). */
-export interface SpoolSheets { readonly sheets: Readonly<Record<string, string>>; readonly scheduleSheetId: string | null; }
+/** documents.spoolSheets: the spools (one sheet each, in order; an empty list draws none), the first sheet number (later ones count up), and optionally a spool schedule sheet number. isometric (default true): a 3D view of the spool alone beside each block; it needs reads: { all: true }, false leaves the block alone. */
+export interface SpoolSheetsSpec { readonly spools: readonly string[]; readonly firstSheet: string; readonly scheduleSheet?: string; readonly cutRule?: SpoolCutRule; readonly textSize?: Measure; readonly isometric?: boolean; }
+/** Sheet id by spool number, the schedule sheet's id (null when none was asked for), and each isometric's 3D view id by spool number. */
+export interface SpoolSheets { readonly sheets: Readonly<Record<string, string>>; readonly scheduleSheetId: string | null; readonly isometricViews: Readonly<Record<string, string>>; }
 /** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
 export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
 export type SprinklerEvidenceState = "specified" | "drawn" | "modelled" | "tested";
@@ -16068,6 +16103,82 @@ export interface TileLayout {
   readonly boxes: number | null;
 }
 export type LayerSpace = "solid" | "framed" | "cavity";
+export interface ProductRecord {
+  /** The product's own number in that catalog. */
+  readonly id: string;
+  readonly name?: string;
+  /** The components it can be, by id: a layer's material, or a paint recipe's product. */
+  readonly fits: readonly string[];
+}
+
+export interface ProductCatalog {
+  readonly id: string;
+  readonly revision: string;
+  /** Where it came from: a file, a page or a supplier. */
+  readonly source: string;
+  readonly records: readonly ProductRecord[];
+}
+
+export interface CatalogPick {
+  readonly component: string;
+  readonly catalog: string;
+  readonly record: string;
+  /** The catalog revision it was picked from. */
+  readonly revision: string;
+}
+
+/**
+ * chosen: the pick is there, at the revision it was picked from, and says it fits. revision_changed: the catalog has moved on.
+ * doesnt_fit: the record doesn't list this component. not_found: that catalog or record wasn't given.
+ * to_choose: nothing is picked, and candidates fit. missing: nothing is picked and nothing fits.
+ */
+export type CatalogMatchStatus = "chosen" | "revision_changed" | "doesnt_fit" | "not_found" | "to_choose" | "missing";
+
+/** One line of a catalog, in the form a procurement plan cites its sources. */
+export interface CatalogCitation {
+  readonly id: string;
+  readonly revision: string;
+  readonly digest: string;
+  readonly sourceLine: string;
+}
+
+export interface CatalogMatch {
+  readonly component: string;
+  readonly status: CatalogMatchStatus;
+  readonly pick: CatalogPick | null;
+  /** The picked record's name and its catalog's source, where the record was found. */
+  readonly record: { readonly name: string | null; readonly from: string; readonly citation: CatalogCitation } | null;
+  /** Records that say they fit, in catalog order. */
+  readonly candidates: readonly { readonly catalog: string; readonly record: string; readonly name: string | null }[];
+}
+
+/** What cost.catalogMatch looks up, and where. */
+export interface CatalogMatchSpec {
+  readonly catalogs: readonly ProductCatalog[];
+  /** What a person chose, one for each component. */
+  readonly picks?: readonly CatalogPick[];
+  /** Read the materials of only these elements' layers. Left out: every wall, slab and roof. Give [] to read none. */
+  readonly elementIds?: readonly string[];
+  /** Other things to match by id, such as the products of a paint recipe. */
+  readonly components?: readonly string[];
+}
+
+/** areaM2 sums solid layers only. It is null for framing alone or a component without a layer. */
+export interface CatalogComponentMatch extends CatalogMatch {
+  readonly name: string | null;
+  readonly areaM2: number | null;
+}
+
+export interface CatalogComponentReport {
+  readonly matches: readonly CatalogComponentMatch[];
+  /** Picks for components nothing here uses. */
+  readonly unusedPicks: readonly CatalogPick[];
+  /** Elements named whose layers couldn't be read. */
+  readonly notMeasured: readonly { readonly elementId: string; readonly reason: string }[];
+  /** Every component is chosen, and every element was read. */
+  readonly complete: boolean;
+}
+
 /** A board, box or roll a layer is bought in. What one covers and the waste are yours. */
 export interface LayerProductSpec {
   readonly materialId: string;

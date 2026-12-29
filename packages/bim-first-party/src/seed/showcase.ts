@@ -293,6 +293,7 @@ import { EXCLUDE_STOREFRONT, showcaseMullionSettings, showcaseStorefront, showca
 import { showcaseCurtainWallPanels } from "./showcase-curtain-wall-panels";
 import { showcaseStorefrontInWall } from "./showcase-storefront-in-wall";
 import { EXCLUDE_TAG_AUDIT, showcaseTagAudit } from "./showcase-tag-audit";
+import { showcaseSetProof } from "./showcase-set-proof";
 import { showcaseWallTypeThickness, showcaseWallTypeThicknessSheet } from "./showcase-wall-type-thickness";
 import { EXCLUDE_RENOVATION_PHASES, showcaseRenovationPhases, showcaseRenovationPrice } from "./showcase-renovation-phases";
 import { showcaseWallTops } from "./showcase-wall-tops";
@@ -346,7 +347,7 @@ import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseGivenStair, showcaseGivenStairSheet } from "./showcase-stair-given-sizes";
 import { showcaseConstructabilitySheet } from "./showcase-constructability";
 import { showcaseLoadScenariosSheet } from "./showcase-load-scenarios";
-import { EXCLUDE_RATING_SWAP, showcaseRatingSwap } from "./showcase-rating-swap";
+import { EXCLUDE_RATING_SWAP, showcaseRatingCheckNote, showcaseRatingSwap } from "./showcase-rating-swap";
 import { showcaseLightingSheetCheck } from "./showcase-lighting-sheet-check";
 import { showcaseGroupedFindingsSheet } from "./showcase-grouped-findings";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
@@ -355,6 +356,7 @@ import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
 import { MEDITERRANEAN_DRAIN_SYSTEM, showcaseMediterraneanFacade, showcaseMediterraneanFacadeDrain, showcaseMediterraneanFacadeSheet } from "./showcase-mediterranean-facade";
 import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
 import { showcaseLandscape, showcaseLandscapeSheet } from "./showcase-landscape";
+import { showcaseCatalogMatch } from "./showcase-catalog-match";
 import { showcaseLayerPackages } from "./showcase-layer-packages";
 import { showcaseTileLayout } from "./showcase-tile-layout";
 import { showcaseCountertops } from "./showcase-countertop";
@@ -6391,6 +6393,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseIssuedAgainCommands());
   // G-035: the tag audit across the set (#2149), read over its own sheet.
   m = runCmds(m, showcaseTagAudit(m, runCmds));
+  // G-036: set-mode Print Proof and the drawing index check (#2149), read over its own sheet.
+  m = runCmds(m, showcaseSetProof(m, runCmds));
 
   // Structural S-504: precast connection details drawn with the Structural add-on's parametric detail components
   m = appendShowcasePrecastDetails(m);
@@ -9478,6 +9482,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseProjectMaterialsSheet(m));
   // A-1135: boards and tile boxes for the A-501 pavilion, as a live block.
   m = runCmds(m, showcaseLayerPackages());
+  // A-1152: which catalog record each of those materials is.
+  m = runCmds(m, showcaseCatalogMatch());
   // C-124: a planted bed, counted and compared with its plant list.
   m = runCmds(m, showcasePlantList());
   // C-126: a pad sloped out to climbing ground.
@@ -9892,6 +9898,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseConstructabilitySheet());
   // A-1140 (#2324): a door type swap read live against every rating; the fire-only type would drop the door's STC.
   m = runCmds(m, showcaseRatingSwap());
+  // A-1140 (#2324): what architecture.opening_rating_below_wall reads for the two doors in the rating swap wall.
+  m = runCmds(m, showcaseRatingCheckNote(m));
   // E-209 (#2389): every lighting sheet drawn live with and without its photometric overlay, and its summary schedule's rows.
   m = runCmds(m, showcaseLightingSheetCheck());
   // G-957 (#2351): coordination findings grouped by rule and level, with the first page of one group, drawn live.

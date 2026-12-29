@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { elementSolid, meshAabbCorners, planPointsOf } from "./drawing/solids";
+import { elementSolid, meshAabbCorners, planPointsOf, viewSolid3d } from "./drawing/solids";
 import { levelContentExtent, type Rect } from "./view-extents";
 import { canonicalJson } from "./canonical";
 import { round } from "./geometry";
@@ -13,7 +13,7 @@ import { activePackSet } from "./packs/scope";
 import type { PackSet } from "./packs/set";
 import type { RunPoint } from "./routing/types";
 import { VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE, VIEW_WALKER_FEATURE, walkProfileNeedsWalker, walkProfileSchema, type WalkProfile } from "./walk/body";
-import type { ViewProps } from "./documents";
+import type { DetailLevel, ViewProps } from "./documents";
 import { gridArcOf } from "./datums/grid-curve";
 import type { BimElement, ModelState, ViewElement } from "./types";
 import { workingAngleOf } from "./work-frame";
@@ -349,20 +349,23 @@ function floorOf(model: ModelState, el: BimElement): number {
  * centrelines, and plan outlines from the bottom to the top of a body built
  * without a solid (a slab down its thickness, a standing component up its
  * height), else at the floor. Physical studies can request solid bodies
- * only, so a symbol or path never stands in for a solid. */
-export function elementsAabb(model: ModelState, ids: readonly string[], options?: { readonly solidOnly?: boolean }): Aabb3 | null {
+ * only, so a symbol or path never stands in for a solid. A print fit
+ * requests the bodies drawn at its detail, including floors and ceilings. */
+export function elementsAabb(model: ModelState, ids: readonly string[], options?: { readonly solidOnly?: boolean; readonly printedDetail?: DetailLevel }): Aabb3 | null {
   const points: Point3[] = [];
   for (const id of ids) {
     const el = model.elements[id];
     if (!el || NOT_MODEL.has(el.kind) || ("deleted" in el && el.deleted) || (el.kind === "part" && el.planned !== undefined)) continue;
     const floor = floorOf(model, el);
-    const solid = elementSolid(model, el, floor);
+    const solid = options?.printedDetail
+      ? viewSolid3d(model, el, floor, undefined, options.printedDetail)
+      : elementSolid(model, el, floor);
     const before = points.length;
     for (const piece of solid?.pieces ?? []) points.push(...piece.r0, ...piece.r1);
     if (solid?.mesh) points.push(...meshAabbCorners(solid.mesh.positions));
     if (options?.solidOnly) continue;
     for (const [a, b] of solid?.centerline ?? []) points.push(a, b);
-    if (points.length !== before) continue;
+    if (options?.printedDetail || points.length !== before) continue;
     const body = solid ? null : drawnBodyHeights(el, floor);
     for (const q of planPointsOf(el)) {
       points.push(p(q.x, q.y, body ? body[0] : floor));
@@ -370,6 +373,41 @@ export function elementsAabb(model: ModelState, ids: readonly string[], options?
     }
   }
   return points.length === 0 ? null : aabbOf(points);
+}
+
+/**
+ * Bucket printed bodies by crop. Index the batch of crops (usually many fewer
+ * than the bodies) in a balanced bounds tree, then read each body once. Keep
+ * only hits, so a huge site doesn't allocate an index of all its geometry.
+ */
+export function printedBodiesInCrops(model: ModelState, crops: readonly Aabb3[], detail: DetailLevel): string[][] {
+  const targets = crops.map((box) => ({ box, ids: [] as string[] }));
+  const hits = targets.map(({ ids }) => ids);
+  if (!crops.length) return hits;
+  const tree = (items: { box: Aabb3; ids: string[] }[]): ((box: Aabb3, id: string) => void) => {
+    const bounds = aabbOf(items.flatMap(({ box }) => [box.min, box.max]));
+    const { min, max } = bounds;
+    const add = () => {
+      const leaf = items[0];
+      if (items.length === 1 && leaf) return (_box: Aabb3, id: string) => { leaf.ids.push(id); };
+      const axis = (["x", "y", "z"] as const).reduce((a, b) => max[b] - min[b] > max[a] - min[a] ? b : a);
+      const center = (b: Aabb3) => (b.min[axis] + b.max[axis]) / 2;
+      items.sort((a, b) => center(a.box) - center(b.box));
+      const mid = Math.floor(items.length / 2);
+      const left = tree(items.slice(0, mid)), right = tree(items.slice(mid));
+      return (box: Aabb3, id: string) => { left(box, id); right(box, id); };
+    };
+    const visit = add();
+    return (box, id) => {
+      if (min.x <= box.max.x && max.x >= box.min.x && min.y <= box.max.y && max.y >= box.min.y && min.z <= box.max.z && max.z >= box.min.z) visit(box, id);
+    };
+  };
+  const include = tree(targets);
+  for (const el of elementValues(model.elements)) {
+    const bounds = elementsAabb(model, [el.id], { printedDetail: detail });
+    if (bounds) include(bounds, el.id);
+  }
+  return hits;
 }
 
 /** Elevations of the model's levels, low to high. */

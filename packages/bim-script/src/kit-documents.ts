@@ -348,7 +348,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, setProof as kernelSetProof, type SetProofFinding, type SetProofKind, type SetProofSheet, sheetIndexCheck as kernelSheetIndexCheck, type SheetIndexCheckResult, type SheetIndexEntry, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { DuplicateMark, TagAuditRow, TagAuditPlacement, TagAuditSchedule, TaggedNotScheduled } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
@@ -1619,6 +1619,44 @@ export interface TagAuditReport extends Omit<TagAuditResult, "rows"> {
   /** True when `rows` was cut to `maxRows`. */
   readonly rowsTruncated: boolean;
 }
+
+/** `documents.proofSet`'s input (#2149). */
+export interface ProofSetSpec {
+  /** Sheets to proof: ids, numbers or titles. Absent: every sheet. */
+  readonly sheets?: readonly string[];
+  /** The project name the title blocks print (default ""). */
+  readonly projectName?: string;
+  /** Only the label checks (collisions and tight pairs); no callout check. */
+  readonly labelsOnly?: boolean;
+  /** Select details before applying the cap. Counts and totalFindings still cover every check run. */
+  readonly kinds?: readonly SetProofKind[];
+  /** Findings to return, 1 to 2000 (default 200); `counts` and each sheet's counts always cover all of them. */
+  readonly maxFindings?: number;
+}
+
+const PROOF_SET_OPTIONS = knownOptionKeys<ProofSetSpec>({ sheets: true, projectName: true, labelsOnly: true, kinds: true, maxFindings: true });
+
+/** `documents.proofSet`'s answer: totals per kind and per sheet, and the findings, each with its sheet. */
+export interface ProofSetReport {
+  readonly sheets: readonly SetProofSheet[];
+  readonly counts: Readonly<Record<SetProofKind, number>>;
+  readonly findings: readonly SetProofFinding[];
+  readonly totalFindings: number;
+}
+
+/** `documents.indexCheck`'s input (#2149). */
+export interface IndexCheckSpec {
+  /** The index as a list, from an issued or received set: `{ number, title?, revision? }` per line. */
+  readonly entries?: readonly SheetIndexEntry[];
+  /** Or the sheet list schedule, or schedules, to read as the index: id or name. Absent with no `entries`: every placed sheet list. */
+  readonly schedule?: string | readonly string[];
+  /** The set to compare with: sheet ids, numbers or titles. Absent: every sheet. */
+  readonly sheets?: readonly string[];
+}
+
+const INDEX_CHECK_OPTIONS = knownOptionKeys<IndexCheckSpec>({ entries: true, schedule: true, sheets: true });
+
+export type IndexCheckReport = SheetIndexCheckResult;
 
 /** `documents.siteSummarySheet`'s input. The pro forma assumptions are the script's own and are never stored. */
 export interface SiteSummarySheetSpec {
@@ -3560,6 +3598,68 @@ export const documents = {
       }
       const max = Math.max(1, Math.min(2000, Math.round(spec.maxRows ?? 500)));
       return { ...r, rows: r.rows.slice(0, max), rowsTruncated: r.rows.length > max };
+    });
+  },
+
+  /**
+   * Print Proof across the set (#2149): `documents.proofSheet`'s checks on every sheet, or `sheets`, plus one kind
+   * only the set mode adds, `callout_unresolved`: a callout whose head prints that the view it points at is on no
+   * sheet ("NOT ON A SHEET") or gone ("VIEW REMOVED"), or, with its label hidden, prints "—" for the sheet. A callout
+   * in a view on no sheet prints nowhere and is not reported. `counts` totals each kind over the set; `sheets` gives
+   * each sheet's counts, in set order. Findings carry their sheet. Reports only. Read-only; needs `reads: { all: true }`.
+   * A large set takes a while: each sheet is drawn once.
+   */
+  proofSet(ctx: ScriptContext, spec: ProofSetSpec = {}): ProofSetReport {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") throw new ScriptRunError("documents.proofSet(ctx, spec?) takes your script's ctx, then { sheets?, kinds?, maxFindings? }.");
+    assertKnownOptions(spec, PROOF_SET_OPTIONS, "documents.proofSet");
+    if (spec.sheets !== undefined && (!isReadonlyArray(spec.sheets) || spec.sheets.some((ref) => typeof ref !== "string" || !ref.trim()))) throw new ScriptRunError("documents.proofSet: sheets must be a list of sheet ids, numbers or titles.");
+    if (spec.maxFindings !== undefined && !Number.isFinite(spec.maxFindings)) throw new ScriptRunError("documents.proofSet: maxFindings must be a finite number.");
+    return onCompleteWorking(ctx, "documents.proofSet", (model) => {
+      const sheetIds = spec.sheets?.map((ref) => resolveSheetElement(ctx, model, ref).id);
+      const r = kernelSetProof(model, {
+        ...(sheetIds ? { sheetIds } : {}),
+        ...(spec.projectName !== undefined ? { projectName: spec.projectName } : {}),
+        ...(spec.labelsOnly !== undefined ? { labelsOnly: spec.labelsOnly } : {}),
+      });
+      const max = Math.max(1, Math.min(2000, Math.round(spec.maxFindings ?? 200)));
+      const kinds = spec.kinds && new Set(spec.kinds);
+      const details = kinds ? r.findings.filter((f) => kinds.has(f.kind)) : r.findings;
+      return { sheets: r.sheets, counts: r.counts, findings: details.slice(0, max), totalFindings: r.findings.length };
+    });
+  },
+
+  /**
+   * The drawing index against the set (#2149). Reads an index (`entries` from an issued or received set, or a sheet
+   * list schedule: `schedule`, else every sheet list placed on a sheet) and matches each line to a sheet by number.
+   * Kinds: `not_in_set` (a line no sheet has), `not_in_index` (a sheet the index leaves out), `title_differs` and
+   * `revision_differs` (against the sheet's title block: its title, in capitals, and its latest revision), and
+   * `number_format`, a note for a number that matches only once case, spaces, dashes, dots and leading zeros are set
+   * aside ("A101" for "A-101"). A line with no title or revision is not compared on it. A sheet list prints each
+   * sheet's own values, so from the model only sheets its filters leave out can differ. `sheets` limits the set.
+   * Reports only. Read-only; needs `reads: { all: true }`.
+   */
+  indexCheck(ctx: ScriptContext, spec: IndexCheckSpec = {}): IndexCheckReport {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") throw new ScriptRunError("documents.indexCheck(ctx, spec?) takes your script's ctx, then { entries? | schedule?, sheets? }.");
+    assertKnownOptions(spec, INDEX_CHECK_OPTIONS, "documents.indexCheck");
+    if (spec.entries !== undefined && spec.schedule !== undefined) throw new ScriptRunError("documents.indexCheck takes entries or schedule, not both.");
+    if (spec.entries !== undefined && (!isReadonlyArray(spec.entries) || spec.entries.some((e) => !e || typeof e !== "object" || typeof e.number !== "string" || !e.number.trim() || (e.title !== undefined && typeof e.title !== "string") || (e.revision !== undefined && typeof e.revision !== "string")))) {
+      throw new ScriptRunError('documents.indexCheck: entries must be a list of { number, title?, revision? }, such as { number: "A-101", title: "FLOOR PLAN", revision: "2" }.');
+    }
+    const refs = spec.schedule === undefined ? undefined : typeof spec.schedule === "string" ? [spec.schedule] : isReadonlyArray(spec.schedule) ? spec.schedule : [];
+    if (refs && (refs.length === 0 || refs.some((ref) => typeof ref !== "string" || !ref.trim()))) throw new ScriptRunError('documents.indexCheck: schedule must be a sheet list schedule id or name, such as "Drawing Index", or a list of them.');
+    if (spec.sheets !== undefined && (!isReadonlyArray(spec.sheets) || spec.sheets.some((ref) => typeof ref !== "string" || !ref.trim()))) throw new ScriptRunError("documents.indexCheck: sheets must be a list of sheet ids, numbers or titles.");
+    return onCompleteWorking(ctx, "documents.indexCheck", (model) => {
+      const scheduleIds = refs?.map((ref) => {
+        const view = viewIn(model, ref, "schedule view");
+        if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+        return view.id;
+      });
+      const sheetIds = spec.sheets?.map((ref) => resolveSheetElement(ctx, model, ref).id);
+      try {
+        return kernelSheetIndexCheck(model, { ...(spec.entries ? { entries: spec.entries } : {}), ...(scheduleIds ? { scheduleIds } : {}), ...(sheetIds ? { sheetIds } : {}) });
+      } catch (err) {
+        throw new ScriptRunError(`documents.indexCheck: ${err instanceof Error ? err.message : String(err)}`);
+      }
     });
   },
 

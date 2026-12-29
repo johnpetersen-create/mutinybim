@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command } from "@permitzip/bim-kernel";
-import { RATING_SWAP_SHEET_ID } from "@permitzip/bim-pack-architecture";
+import type { BimElement, Command, ModelState } from "@permitzip/bim-kernel";
+import { openingRatingShortfalls, RATING_SWAP_SHEET_ID } from "@permitzip/bim-pack-architecture";
+import { SHOWCASE_CEILING_LEVEL } from "./branch-merge-into-showcase";
 
 /**
  * Sheet A-1140 (#2324): a door type swap read against every rating. An
@@ -11,6 +12,10 @@ import { RATING_SWAP_SHEET_ID } from "@permitzip/bim-pack-architecture";
  * from the door, its type, the proposed type and the host wall each time it
  * is drawn, so editing any of them reprints it. A plan and an elevation
  * show the door in its wall.
+ *
+ * Door RS2 beside it already has the fire-only type. The model check
+ * architecture.opening_rating_below_wall flags it: the wall is STC 45, the
+ * door has no sound class. A note prints what the check reads.
  */
 
 export const RATING_SWAP_SHEET = "sheet-a1140-rating-swap";
@@ -24,6 +29,9 @@ export const RATING_SWAP_DOOR = "rating-swap-door";
 /** The door's type now, and the fire-only type the block proposes. */
 export const RATING_SWAP_DOOR_TYPE = "type-door-hm-45-stc45";
 export const RATING_SWAP_PROPOSED_TYPE = "type-door-hm-45";
+/** A second door in the same wall, already of the fire-only type: the model check flags it. */
+export const RATING_CHECK_DOOR = "rating-check-door";
+export const RATING_CHECK_NOTE = "note-a1140-rating-check";
 
 const H1 = 3658; // 12 ft, as Level 1's walls.
 
@@ -43,8 +51,12 @@ export function showcaseRatingSwap(): readonly Command[] {
       type: "create_hosted", elementId: RATING_SWAP_DOOR, kind: "opening", openingType: "door", hostId: RATING_SWAP_WALL, s: 2000, side: 1,
       size: { widthMm: 914, heightMm: 2134 }, typeId: RATING_SWAP_DOOR_TYPE, mark: "RS1",
     },
-    { type: "set_element_phases", ids: [RATING_SWAP_WALL, RATING_SWAP_DOOR], phaseCreated: "phase-existing", phaseDemolished: "phase-new" },
-    { type: "assign_elements_to_group", groupId: RATING_SWAP_GROUP, ids: [RATING_SWAP_WALL, RATING_SWAP_DOOR] },
+    {
+      type: "create_hosted", elementId: RATING_CHECK_DOOR, kind: "opening", openingType: "door", hostId: RATING_SWAP_WALL, s: 3300, side: 1,
+      size: { widthMm: 914, heightMm: 2134 }, typeId: RATING_SWAP_PROPOSED_TYPE, mark: "RS2",
+    },
+    { type: "set_element_phases", ids: [RATING_SWAP_WALL, RATING_SWAP_DOOR, RATING_CHECK_DOOR], phaseCreated: "phase-existing", phaseDemolished: "phase-new" },
+    { type: "assign_elements_to_group", groupId: RATING_SWAP_GROUP, ids: [RATING_SWAP_WALL, RATING_SWAP_DOOR, RATING_CHECK_DOOR] },
     {
       type: "create_view", viewId: RATING_SWAP_PLAN, name: "Rating swap: door RS1 in the STC 45 partition", viewType: "floor_plan",
       crop: { min: { x: -22600, y: 21900 }, max: { x: -17400, y: 23600 } },
@@ -60,6 +72,9 @@ export function showcaseRatingSwap(): readonly Command[] {
       crop: { min: { x: -300, y: -300 }, max: { x: 4600, y: 3900 } },
       props: {
         scale: 48, discipline: "architecture", phaseId: "phase-esc-1", phaseFilterId: "pf-all", groupDisplay: { [RATING_SWAP_GROUP]: "show" },
+        // The server merges the G-708 branch demo after seeding. Its duplicate
+        // ceiling datum would cross this sheet's title block. Keep L1 Ceiling.
+        hiddenElementIds: [SHOWCASE_CEILING_LEVEL],
         section: { start: { x: -22300, y: 21700 }, end: { x: -17700, y: 21700 }, depthMm: 1500, direction: 1, showInDisciplines: ["architecture"] },
       },
     },
@@ -76,4 +91,31 @@ export function showcaseRatingSwap(): readonly Command[] {
       ],
     },
   ];
+}
+
+/** What architecture.opening_rating_below_wall reads for RS1 and RS2, in the words its finding uses. */
+export function ratingCheckLines(elements: Readonly<Record<string, BimElement>>): string[] {
+  const wall = elements[RATING_SWAP_WALL];
+  if (wall?.kind !== "wall") throw new Error("A-1140 needs the rating swap wall.");
+  return [RATING_SWAP_DOOR, RATING_CHECK_DOOR].map((id) => {
+    const door = elements[id];
+    if (door?.kind !== "opening") throw new Error(`A-1140 needs door ${id}.`);
+    const short = openingRatingShortfalls(elements, door, wall);
+    return short.length === 0
+      ? `${door.mark}: not flagged. It matches the wall in every kind the check compares.`
+      : `${door.mark}: flagged. ${short.map(({ wall: w, opening: o }) => `${w.label}: ${o.text ?? "not rated"}, wall ${w.text}`).join("; ")}.`;
+  });
+}
+
+/** A-1140's note on the model check, from the model as seeded so far. */
+export function showcaseRatingCheckNote(model: ModelState): readonly Command[] {
+  return [{
+    type: "create_text_note", itemId: RATING_CHECK_NOTE, ownerId: RATING_SWAP_SHEET, at: { x: 19, y: 195 }, width: 150, textSize: 2.4,
+    paragraphs: [
+      { runs: [{ text: "MODEL CHECK: DOOR OR WINDOW RATED BELOW ITS WALL", bold: true }] },
+      { runs: [{ text: "architecture.opening_rating_below_wall compares each door and window with the wall it sits in, kind by kind, through the same rating read: sound class, smoke barrier and any add-on's kind. Fire is left to the rating table, since a code lets a door in a rated wall be rated lower." }] },
+      { runs: [{ text: "Door RS2 already has the fire-only type." }] },
+      ...ratingCheckLines(model.elements).map((text) => ({ runs: [{ text }] })),
+    ],
+  }];
 }

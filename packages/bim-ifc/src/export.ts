@@ -18,6 +18,7 @@ import {
   elementsOfKind,
   storedClassification,
   elementValues,
+  isLiveElement,
   tradeSizeEnvelope,
   fieldProviderRegistry,
   hostLineOf,
@@ -1122,7 +1123,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const g = new StepGraph();
   const units = new UnitSet();
   const index = buildClassIndex(registry, model);
-  const elements: BimElement[] = (pass ? [...pass.records] : Object.values(model.elements)).sort(byId);
+  // deriveRuns can update a plain record after its store was indexed. Read the latest
+  // properties directly so the exported fixture units and flow match the derived run.
+  const elements: BimElement[] = (pass ? pass.records : Object.values(model.elements)).filter(isLiveElement).sort(byId);
   // Resolve required dimensions before the per-product writer can downgrade an error to a warning.
   const pileLengths = new Map<string, number>();
   /** Footings trimmed where they butt to others: the outline each is drawn with, in its own frame. */

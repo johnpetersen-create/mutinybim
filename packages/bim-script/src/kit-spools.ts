@@ -6,6 +6,9 @@ import {
   spoolMembers,
   spoolNumberProblem,
   spoolNumbers as kernelSpoolNumbers,
+  sheetDrawingArea,
+  spoolIsoCell,
+  spoolIsoPictures,
   spoolSheetFieldPath,
   spoolTakeoff as kernelSpoolTakeoff,
   spoolScheduleFieldPath,
@@ -19,7 +22,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
-import { onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf } from "./working";
 
 /**
  * Prefab pipe spools and their shop sheets (#2293, first slice). A spool is
@@ -57,17 +60,27 @@ export interface SpoolSheetsSpec {
   readonly cutRule?: SpoolCutRule;
   /** Cap height of the sheet text, such as units.mm(2.5). Absent: the note default. */
   readonly textSize?: Measure;
+  /**
+   * An isometric of the spool alone beside each sheet's block: a 3D view cropped round the spool's pipe and fittings,
+   * with everything else in that box hidden in the view. It needs the whole model (reads: { all: true }) to know what
+   * else is in the box. Absent: true. False: the live block alone.
+   */
+  readonly isometric?: boolean;
 }
 
 export interface SpoolSheets {
   /** Sheet id by spool number. */
   readonly sheets: Readonly<Record<string, string>>;
   readonly scheduleSheetId: string | null;
+  /** The isometric's 3D view id by spool number; empty when `isometric` is false. */
+  readonly isometricViews: Readonly<Record<string, string>>;
 }
 
 const PROPOSE_OPTIONS = knownOptionKeys<ProposeSpoolsOptions>({ maxLength: true, splitAtBranches: true, startNumber: true });
 const TAKEOFF_OPTIONS = knownOptionKeys<SpoolTakeoffOptions>({ cutRule: true });
-const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, textSize: true });
+const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, textSize: true, isometric: true });
+/** The title block `create_sheet` gives a sheet when none is named. */
+const SHEET_TITLE_BLOCK = "arch_d_mutinybim";
 
 const KINDS = ["run_segment", "run_fitting", "mep_system"] as const;
 
@@ -191,8 +204,9 @@ function sheetSequence(helper: string, first: string): (i: number) => string {
 /**
  * `documents.spoolSheets`: one sheet per spool, each with a live block that
  * prints the spool's cut list, fittings, joints and checks from the model at
- * every print; optionally a spool schedule sheet. Refuses a spool no segment
- * carries.
+ * every print, and beside it an isometric of the spool alone (unless
+ * `isometric` is false); optionally a spool schedule sheet. Refuses a spool no
+ * segment carries.
  */
 export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolSheets {
   const helper = "documents.spoolSheets";
@@ -201,6 +215,8 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   const numbers = idList(helper, "spools", spec.spools);
   if (typeof spec.firstSheet !== "string") throw new ScriptRunError(`${helper}: firstSheet is a sheet number, such as "M-601".`);
   const cutRule = cutRuleOf(helper, spec.cutRule) ?? "takeout";
+  const { isometric = true } = spec;
+  if (typeof isometric !== "boolean") throw new ScriptRunError(`${helper}: isometric is true or false.`);
   for (const n of numbers) {
     const why = spoolNumberProblem(n);
     if (why) throw new ScriptRunError(`${helper}: ${why}`);
@@ -214,8 +230,16 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
     }),
   );
   const nextSheet = sheetSequence(helper, spec.firstSheet);
+  const cell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: SHEET_TITLE_BLOCK } }));
+  const pictures = isometric && numbers.length > 0
+    ? onCompleteWorking(ctx, helper, (model) => spoolIsoPictures(model, numbers.map((spool, i) => ({ spool, sheetNumber: nextSheet(i) })), cell).map((picture, i) => {
+      if (!picture) throw new ScriptRunError(`${helper}: nothing in spool ${numbers[i]} has a body to draw, so no isometric can be cropped. Pass isometric: false for the live block alone.`);
+      return picture;
+    }), `${helper}: the isometric hides what else is in the spool's box, so it needs the whole model. Set reads: { all: true }, or pass isometric: false for the live block alone.`)
+    : [];
   const textSize = spec.textSize === undefined ? undefined : measureIn(spec.textSize, "mm");
   const sheets: Record<string, string> = {};
+  const isometricViews: Record<string, string> = {};
   numbers.forEach((n, i) => {
     const sheetId = ctx.id(`spool-sheet-${n.toLowerCase()}`);
     ctx.edit({ type: "create_sheet", sheetId, number: nextSheet(i), name: `SPOOL ${n}`, discipline: "mechanical", group: "Spool sheets" });
@@ -225,6 +249,21 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
       block: { template: `{${spoolSheetFieldPath(n, cutRule)}}`, title: `SPOOL ${n}`, subjectId: systems[i] ?? "" },
     });
     sheets[n] = sheetId;
+    const picture = pictures[i];
+    if (picture) {
+      const viewId = ctx.id(`spool-iso-${n.toLowerCase()}`);
+      ctx.edit({ type: "create_3d_view", viewId, name: picture.name, cropBox: picture.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false });
+      ctx.edit({
+        type: "set_view_properties", viewId,
+        props: {
+          detailLevel: "fine", scale: picture.scale,
+          ...(picture.phaseId !== undefined ? { phaseId: picture.phaseId } : {}),
+          ...(picture.hiddenElementIds.length > 0 ? { hiddenElementIds: [...picture.hiddenElementIds] } : {}),
+        },
+      });
+      ctx.edit({ type: "place_viewport", viewportId: ctx.id(`vp-spool-iso-${n.toLowerCase()}`), sheetId, viewId, center: picture.center, scale: picture.scale });
+      isometricViews[n] = viewId;
+    }
   });
   let scheduleSheetId: string | null = null;
   if (spec.scheduleSheet !== undefined) {
@@ -238,5 +277,5 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
       block: { template: `{${spoolScheduleFieldPath(cutRule)}}`, title: "SPOOL SCHEDULE", subjectId: system },
     });
   }
-  return { sheets, scheduleSheetId };
+  return { sheets, scheduleSheetId, isometricViews };
 }

@@ -95,6 +95,7 @@ export { planBoxOf, reachesPlanBox, type PlanBox } from "./drawing/plan-bounds";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export * from "./drawing/tag-audit";
+export * from "./drawing/set-proof";
 export * from "./drawing/printed-items";
 export * from "./drawing/print-hash";
 export { STANDARD_SHEET_CAP_RATIO, sheetTextFamily, usesCourier } from "./drawing/printed-text";

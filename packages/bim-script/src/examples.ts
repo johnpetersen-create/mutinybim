@@ -764,6 +764,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["documents.tagAudit", "tag audit", "untagged doors", "duplicate marks", "door schedule", "print proof", "sheet set", "G-035"],
   },
   {
+    name: "set-proof",
+    title: "Proof the whole set, and its drawing index",
+    builds: "A plan on a sheet with three callouts: one to a placed enlarged plan, one to a plan on no sheet, and one to a view that was removed. documents.proofSet reports the two that print an unresolved head (callout_unresolved). documents.indexCheck reads an issued index against the sheets and finds a title that changed, an old revision, a number typed in another format and a sheet the index leaves out. Showcase sheet G-036 shows the same checks.",
+    topics: ["documents.proofSet", "documents.indexCheck", "print proof", "set proof", "callouts", "drawing index", "sheet list", "issued set", "G-036"],
+  },
+  {
     name: "pocket-and-casing",
     title: "Draw a pocket door beside a cased opening",
     builds: "One wall and a schedule comparing the leafless opening with a pocket door. Set showcase to inspect A-102 and A-103 without edits.",
@@ -1097,6 +1103,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Reviews a synthetic procurement-only estimate row beside an unmatched row and the exact approved budget. Reports declared estimate subtotals without allocating approved amounts or editing the model.",
     topics: ["funding", "eligibility", "quantity", "procurement", "report", "cost"],
   },
+  { name: "catalog-match", title: "Match wall materials to a product catalog", builds: "A sample wall of board and insulation, matched to a small made-up product list before and after a person picks, then against a newer revision of that list, and a live block of the result on a new sheet.", topics: ["product catalog", "map materials to products", "product number", "catalog revision", "missing product", "live block", "A-1152"] },
   { name: "layer-packages", title: "Count boards for a room's walls", builds: "A small room of framed walls with gypsum board on both faces and a door, the boards and insulation it takes, and the same count as a live block on a new sheet. It then widens the door and counts again.", topics: ["drywall", "gypsum board", "sheet count", "insulation", "tile boxes", "waste", "layers", "board order", "live block", "A-1135"] },
   { name: "tile-layout", title: "Lay out floor tile", builds: "A small floor with a shaft and 600 x 300 mm tile laid on it from two starting points, with the whole and cut tiles, thin cuts, tiles and boxes for each, and the better one as a live block on a new sheet.", topics: ["tile layout", "cut tiles", "floor tile", "tile boxes", "waste", "setting out", "live block", "A-1141"] },
   { name: "countertop", title: "Draw a countertop with a sink cutout", builds: "Three base cabinets, a quartz top over them with a sink cutout, a report of the top before and after the sink goes in, and a live block that lists it on a new sheet.", topics: ["countertop", "sink cutout", "casework", "kitchen", "vanity top", "overhang", "live block", "A-1143"] },
@@ -1143,6 +1150,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check an estimate's own arithmetic",
     builds: "Checks a synthetic bill of quantities before it is pinned: a transposed quantity × rate, a negative line not marked as a deduction, a subtotal passed as a line and a printed subtotal off by a typo. Reports only.",
     topics: ["estimate", "bill of quantities", "arithmetic", "subtotal", "deduction", "cost"],
+  },
+  {
+    name: "reconcile-check-report",
+    title: "Reconcile an estimate and check its arithmetic",
+    builds: "Reconciles the synthetic G-906 estimate with an approved budget using cost.reconcile with checkReport: each line's standing beside the estimate's arithmetic findings on its rows (a transposed quantity × rate, an unmarked negative line, a copied-in subtotal), and the budget's own check. Reports only.",
+    topics: ["estimate", "budget", "reconcile", "checkReport", "arithmetic", "subtotal", "deduction", "cost", "G-906"],
   },
   {
     name: "power-variant-paths",
@@ -1309,6 +1322,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check a door type swap against every rating",
     builds: "Draws a 1-hour STC 50 partition with two 45-minute STC 46 doors. building.ratings shows a fire-only replacement type would drop the STC, so that door is kept; the other is retyped to a 60-minute STC 46 type that keeps both. Reports the wall's ratings, the loss and the retyped door.",
     topics: ["door type", "retype", "type swap", "rating", "fire rating", "sound", "acoustic", "stc", "barrier", "architecture"],
+  },
+  {
+    name: "opening-rating-check",
+    title: "Check doors and windows against their wall's ratings",
+    builds: "Draws an STC 50 smoke partition with an STC 30 door, a door that matches the wall and an STC 35 window, then runs the architecture.opening_rating_below_wall check on them. It flags the STC 30 door for sound and smoke and the window for sound (a window takes no smoke barrier value), and passes the matching door. Fire is left to the rating table.",
+    topics: ["door rating", "window rating", "rated below wall", "sound", "acoustic", "stc", "smoke barrier", "model check", "lint", "architecture", "wall opening ratings", "opening-rating-check"],
   },
   {
     name: "action-receipt-review",

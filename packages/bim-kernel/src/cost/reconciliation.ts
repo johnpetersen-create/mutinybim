@@ -171,6 +171,16 @@ function rollup(lines: readonly CostLineComparison[], tolerance: MoneyAmount): C
     materialLines: lines.filter((line) => line.status === "material_difference").length };
 }
 
+/** Read the tolerance once so both standings and arithmetic use the checked amount. */
+export function readCostTolerance(tolerance: MoneyAmount | undefined, code: string, context: "report" | "comparison"): MoneyAmount {
+  const minor = tolerance?.minor;
+  if (minor === undefined || tolerance?.currency !== code || !Number.isSafeInteger(minor) || minor < 0) {
+    const whose = context === "report" ? "the report's" : "both reports'";
+    throw new Error(`Choose an explicit non-negative tolerance in whole minor units of ${whose} currency. Use zero for exact comparison.`);
+  }
+  return money(minor, code);
+}
+
 /**
  * Compare independently pinned structured reports without editing a model,
  * writing private money records, finding rates, or converting currencies.
@@ -181,19 +191,26 @@ export function reconcileCostReports(
   estimateInput: PinnedCostReport,
   options: { readonly roundingTolerance: MoneyAmount },
 ): CostReconciliation {
-  const budget = verifiedReport(budgetInput, "approved_budget");
-  const estimate = verifiedReport(estimateInput, "detail_estimate");
+  return reconcileReportPair(budgetInput, estimateInput, options).reconciliation;
+}
+
+/** Keep the validated inputs in source order for arithmetic checks beside their sorted standings. */
+export function reconcileReportPair(
+  budgetInput: PinnedCostReport,
+  estimateInput: PinnedCostReport,
+  options: { readonly roundingTolerance: MoneyAmount },
+): { budget: CostReport; estimate: CostReport; reconciliation: CostReconciliation } {
+  const budgetDigest = budgetInput.digest;
+  const budget = verifiedReport({ report: budgetInput.report, digest: budgetDigest }, "approved_budget");
+  const estimateDigest = estimateInput.digest;
+  const estimate = verifiedReport({ report: estimateInput.report, digest: estimateDigest }, "detail_estimate");
   const { currency: code, projectId, scopeId, basis } = budget.scope;
   const same = estimate.scope;
   if (code !== same.currency) throw new Error("Budget and estimate use different currencies. No exchange rate is applied.");
   if (projectId !== same.projectId || scopeId !== same.scopeId || basis !== same.basis) {
     throw new Error("Budget and estimate cover different projects, scopes, or amount bases. Choose comparable reports before reconciling.");
   }
-  const tolerance = options?.roundingTolerance;
-  if (!tolerance || tolerance.currency !== code || !Number.isSafeInteger(tolerance.minor) || tolerance.minor < 0) {
-    throw new Error("Choose an explicit non-negative tolerance in whole minor units of both reports' currency. Use zero for exact comparison.");
-  }
-  const roundingTolerance = money(tolerance.minor, tolerance.currency);
+  const roundingTolerance = readCostTolerance(options?.roundingTolerance, code, "comparison");
   const budgetRows = indexed(budget);
   const estimateRows = indexed(estimate);
   if (budgetRows.size === 0 && estimateRows.size === 0) throw new Error("Neither cost report has additive lines. Check the reporting scope and the source exports.");
@@ -215,12 +232,13 @@ export function reconcileCostReports(
     if (group) group.push(comparison);
     else categories.set(category, [comparison]);
   }
-  return {
-    scope: budget.scope, budget: { id: budget.id, revision: budget.revision, digest: budgetInput.digest },
-    estimate: { id: estimate.id, revision: estimate.revision, digest: estimateInput.digest }, roundingTolerance,
+  const reconciliation = {
+    scope: budget.scope, budget: { id: budget.id, revision: budget.revision, digest: budgetDigest },
+    estimate: { id: estimate.id, revision: estimate.revision, digest: estimateDigest }, roundingTolerance,
     lines, categories: [...categories].map(([category, items]) => ({ category, ...rollup(items, roundingTolerance) })),
     overall: rollup(lines, roundingTolerance),
   };
+  return { budget, estimate, reconciliation };
 }
 
 export interface PricedTakeoffLineMapping {

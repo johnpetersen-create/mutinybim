@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { SPOOL_SCHEDULE_FIELD, SPOOL_VALUE_KEY, proposeSpools, spoolSheetFieldPath, type Command, type ModelState } from "@permitzip/bim-kernel";
+import {
+  SPOOL_SCHEDULE_FIELD, SPOOL_VALUE_KEY, proposeSpools, sheetDrawingArea, spoolIsoCell, spoolIsoPictures, spoolSheetFieldPath,
+  type Command, type ModelState,
+} from "@permitzip/bim-kernel";
 
 /**
  * Building B's 4 in. liquid cooling return header: 3658 mm, an elbow,
@@ -13,6 +16,8 @@ export const SPOOL_MAX_LENGTH_MM = 48 * 304.8;
 export const SPOOL_SCHEDULE_SHEET = "sheet-m600-spool-schedule";
 export const spoolSheetId = (number: string) => `sheet-m6-spool-${number.toLowerCase()}`;
 export const spoolBlockId = (number: string) => `block-m6-spool-${number.toLowerCase()}`;
+export const spoolIsoViewId = (number: string) => `view-m6-spool-${number.toLowerCase()}-iso`;
+export const spoolIsoViewportId = (number: string) => `vp-m6-spool-${number.toLowerCase()}-iso`;
 
 /**
  * M-620 to M-622: prefab spool sheets for the data hall's liquid cooling
@@ -22,7 +27,10 @@ export const spoolBlockId = (number: string) => `block-m6-spool-${number.toLower
  * to SP-101's second elbow in the field. The numbers are stored on the pipe
  * (`fab.spool`), the same write as `routes.makeSpools`. Each sheet's block
  * reads the cut list, fittings and joints from the model at every print, so
- * moving the header changes the sheets. Run after the data hall is routed.
+ * moving the header changes the sheets. Beside the block, an isometric of
+ * the spool alone: a 3D view cropped round its pipe and fittings, with the
+ * next spool and the building hidden in that view. Run after the data hall is
+ * routed.
  */
 export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
   for (const id of [SPOOL_SYSTEM, ...SPOOL_SEGMENTS]) {
@@ -48,10 +56,15 @@ export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
       },
     },
   );
+  const cell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: "ansi_b_mutinybim" } }));
+  const pictures = spoolIsoPictures(model, proposal.spools.map((spool, i) => ({ spool, sheetNumber: `M-${621 + i}` })), cell);
   proposal.spools.forEach((s, i) => {
     const sheetId = spoolSheetId(s.number);
+    const sheetNumber = `M-${621 + i}`;
+    const iso = pictures[i];
+    if (!iso) throw new Error(`showcase: ${sheetNumber} spool ${s.number} has no body to draw`);
     cmds.push(
-      { type: "create_sheet", sheetId, number: `M-${621 + i}`, name: `SPOOL ${s.number}, CHW RETURN`, discipline: "mechanical", group: "Spool sheets", sortOrder: 621 + i, titleBlock: "ansi_b_mutinybim" },
+      { type: "create_sheet", sheetId, number: sheetNumber, name: `SPOOL ${s.number}, CHW RETURN`, discipline: "mechanical", group: "Spool sheets", sortOrder: 621 + i, titleBlock: "ansi_b_mutinybim" },
       {
         type: "add_field_block", itemId: spoolBlockId(s.number), sheetId, at: { x: 19, y: 21 }, textSize: 2.8,
         block: {
@@ -59,10 +72,14 @@ export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
           subjectId: SPOOL_SYSTEM,
           template: [
             `{${spoolSheetFieldPath(s.number)}}`,
-            "Cut lengths are centre to centre less each fitting's take-out from its type. Confirm against the fabricator's fittings before cutting.",
+            "Cut lengths are centre to centre less each fitting's take-out from its type.",
+            "Confirm against the fabricator's fittings before cutting.",
           ].join("\n"),
         },
       },
+      { type: "create_3d_view", viewId: spoolIsoViewId(s.number), name: iso.name, cropBox: iso.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false },
+      { type: "set_view_properties", viewId: spoolIsoViewId(s.number), props: { detailLevel: "fine", scale: iso.scale, ...(iso.phaseId ? { phaseId: iso.phaseId } : {}), ...(iso.hiddenElementIds.length > 0 ? { hiddenElementIds: [...iso.hiddenElementIds] } : {}) } },
+      { type: "place_viewport", viewportId: spoolIsoViewportId(s.number), sheetId, viewId: spoolIsoViewId(s.number), center: iso.center, scale: iso.scale },
     );
   });
   return cmds;

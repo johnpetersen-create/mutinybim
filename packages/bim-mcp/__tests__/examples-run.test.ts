@@ -1623,6 +1623,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
   });
 
+  it("set-proof reports the callouts that print an unresolved head and reads the issued index against the sheets", async () => {
+    const result = await run("set-proof");
+    const { proof, index } = result.report?.[0]?.value as { proof: { counts: Record<string, number>; sheets: { sheetNumber: string }[]; findings: { kind: string; message: string }[] }; index: { counts: Record<string, number> } };
+    expect(proof.sheets.map((s) => s.sheetNumber)).toEqual(["A-958", "A-959"]);
+    expect(proof.counts.callout_unresolved).toBe(2);
+    expect(proof.findings.map((f) => f.message.match(/prints "([^"]+)"/)?.[1])).toEqual(["SAMPLE STAIR PLAN (NOT ON A SHEET)", "VIEW REMOVED"]);
+    expect(index.counts).toEqual({ not_in_set: 1, not_in_index: 0, title_differs: 1, revision_differs: 1, number_format: 1 });
+    // Reports only: the model gains the sample, nothing more.
+    expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
+  });
+
   it("indoor-air-quality passes with a tested cleaner and not with an untested one, saves the design and prints both", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["indoor-air-quality"] ?? "", { repoRoot: REPO_ROOT, start: "empty" });
     const [tested, untested, notes] = result.report as readonly { label: string; value: Record<string, unknown> }[];
@@ -2572,6 +2583,27 @@ export default defineScript({
         { category: "03 Concrete", sourceLine: "BOQ!F16", status: "material_difference" },
         { category: "05 Metals", sourceLine: "BOQ!F24", status: "material_difference" },
       ],
+    } }]);
+  }, 120_000);
+
+  it("reconcile-check-report carries each report's arithmetic beside the line standings without applying anything", async () => {
+    const result = await run("reconcile-check-report");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Reconciled, with each report's arithmetic", value: {
+      overall: "incomplete",
+      lines: [
+        { line: "03 Concrete / credit-rebar", status: "match", findings: [] },
+        { line: "03 Concrete / footings", status: "match", findings: [] },
+        { line: "03 Concrete / formwork", status: "material_difference", findings: ["negative_not_deduction"] },
+        { line: "03 Concrete / slab-on-grade", status: "material_difference", findings: ["amount_mismatch"] },
+        { line: "05 Metals / columns", status: "match", findings: [] },
+        { line: "05 Metals / girders", status: "match", findings: [] },
+        { line: "05 Metals / metals-total", status: "missing_budget", findings: ["possible_subtotal"] },
+      ],
+      arithmetic: { status: "findings", budget: "clean",
+        estimate: { amount_mismatch: 1, unit_missing: 0, negative_not_deduction: 1, possible_subtotal: 1, subtotal_mismatch: 2 } },
     } }]);
   }, 120_000);
 

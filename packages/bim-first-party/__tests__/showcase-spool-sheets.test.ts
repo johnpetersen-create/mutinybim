@@ -5,14 +5,16 @@
  * cooling return header in prefab spools of 48 ft at most. SP-101 is the
  * first two legs and both elbows; SP-102 the last leg, joined in the field.
  * Each sheet prints its spool's cut list from the model each time: moving the
- * header changes the print and undo restores it exactly.
+ * header changes the print and undo restores it exactly. Beside the block, an
+ * isometric of the spool alone: a 3D view that draws the spool's pipe and
+ * fittings and nothing else.
  */
 import {
-  SPOOL_VALUE_KEY, buildSheetSceneFor, planCommit, sceneToSvg, spoolNumbers, spoolTakeoff, withUpgradePolicy,
-  type Changeset, type Command, type ModelState,
+  SPOOL_VALUE_KEY, buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, spoolNumbers, spoolTakeoff, view3dShownElements, withUpgradePolicy,
+  type Changeset, type Command, type ModelState, type ViewElement,
 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { SPOOL_SCHEDULE_SHEET, SPOOL_SEGMENTS, SPOOL_SYSTEM, spoolSheetId } from "../src/seed/showcase-spool-sheets";
+import { SPOOL_SCHEDULE_SHEET, SPOOL_SEGMENTS, SPOOL_SYSTEM, spoolIsoViewId, spoolIsoViewportId, spoolSheetId } from "../src/seed/showcase-spool-sheets";
 
 let model: ModelState;
 beforeAll(() => {
@@ -77,6 +79,27 @@ describe("Showcase M-620 to M-622: prefab spool sheets", () => {
     expect(sched).toContain("SP-101 · 2 pieces");
     expect(sched).toContain("SP-102 · 1 piece");
     expect(sched).toContain("2 spools");
+  });
+
+  it("puts an isometric of the spool alone beside each block: its pipe and fittings, nothing else", () => {
+    const shown = (n: string) => view3dShownElements(model, model.elements[spoolIsoViewId(n)] as ViewElement).map((e) => e.id).sort();
+    expect(shown("SP-101")).toEqual(["show-hall-return-f1", "show-hall-return-f2", "show-hall-return-s1", "show-hall-return-s2"]);
+    expect(shown("SP-102")).toEqual(["show-hall-return-s3"]);
+    for (const n of ["SP-101", "SP-102"]) {
+      expect(model.elements[spoolIsoViewId(n)]).toMatchObject({ kind: "view", viewType: "three_d", props: { detailLevel: "fine", phaseId: "phase-2-data-center" } });
+      expect(model.elements[spoolIsoViewportId(n)]).toMatchObject({ kind: "viewport", sheetId: spoolSheetId(n), viewId: spoolIsoViewId(n) });
+    }
+    // The next spool's pipe at the shared elbow is in each box, and hidden there.
+    expect((model.elements[spoolIsoViewId("SP-101")] as ViewElement).props?.hiddenElementIds).toContain("show-hall-return-s3");
+    expect((model.elements[spoolIsoViewId("SP-102")] as ViewElement).props?.hiddenElementIds).toContain("show-hall-return-f2");
+    expect(words(model, spoolSheetId("SP-101"))).toContain("SPOOL SP-101 ISOMETRIC (M-621)");
+  });
+
+  it("passes Print Proof without overlaps or text out of bounds", () => {
+    for (const n of ["SP-101", "SP-102"]) {
+      const bad = sheetProof(model, spoolSheetId(n), { projectName: "Showcase" }).findings.filter((f) => ["collision", "title_block_overflow", "viewport_overhang", "viewport_overlap", "note_overhang"].includes(f.kind));
+      expect(bad.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
+    }
   });
 
   it("draws from the model each time: stretching the last leg changes the print and undo restores it exactly", () => {

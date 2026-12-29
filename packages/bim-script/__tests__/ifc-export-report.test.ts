@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import "@permitzip/bim-ifc";
-import { DEFAULT_SETTINGS, projectModelForAudience, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, projectModelForAudience, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { exportTo } from "@permitzip/bim-kernel/formats";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, ifc, runScript, sliceModel, units, type IfcExportReportRead, type ScriptContext } from "../src";
@@ -66,6 +66,25 @@ it("names each element the writer approximates, as it decided, and none of the o
   });
   // A plain wall is written as itself: nothing to name.
   expect(report?.approximated).toEqual([]);
+});
+
+it("excludes a deleted view from skipped counts in both the script read and the file", async () => {
+  let model = empty();
+  for (const cmd of [
+    { type: "create_view", viewId: "kept", name: "Live", viewType: "detail" },
+    { type: "create_view", viewId: "old", name: "Superseded", viewType: "detail" },
+    { type: "delete_view", viewId: "old" },
+  ] as const) {
+    const result = executeCommand(model, cmd);
+    if (!result.ok) throw Error(result.error.message);
+    model = result.model;
+  }
+  expect(model.elements.old).toMatchObject({ deleted: true });
+  let report: IfcExportReportRead | undefined;
+  await run(model, (ctx) => { report = ifc.exportReport(ctx); });
+  const file = exportTo("ifc", { model: projectModelForAudience(model), project: { id: model.modelId, name: model.modelId }, timeStamp: "1970-01-01T00:00:00.000Z", scope: { kind: "model" } });
+  expect(report?.skipped.find((row) => row.kind === "view")?.count).toBe(1);
+  expect(file.row.skipped).toEqual(report?.skipped);
 });
 
 it("refuses a read that doesn't bring the whole model, and says what to read", async () => {
