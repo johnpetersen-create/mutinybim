@@ -113,7 +113,6 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
   // A form that closed by itself takes the keyboard with it, so that goes to the list, unless the person was elsewhere.
   useLayoutEffect(() => {
     if (note && inForm.current) list.current?.focus()
-    inForm.current = false
   }, [note])
 
   const cuts = storedCuts(wall)
@@ -243,8 +242,9 @@ function RecessForm({ form, blocked, wrongBox, onChange, onApply, onCancel, onFo
       onCancel()
     }
   }
+  // Going to another window blurs the box too, but it keeps its place there, so the keyboard is still in the form.
   return (
-    <div className="flex flex-col gap-2 border-l-2 border-(--mutiny-border) pl-3" onKeyDown={onKey} onFocus={() => onFocusIn(true)} onBlur={() => onFocusIn(false)} data-testid="architecture-wall-recess-form">
+    <div className="flex flex-col gap-2 border-l-2 border-(--mutiny-border) pl-3" onKeyDown={onKey} onFocus={() => onFocusIn(true)} onBlur={(e) => { if (document.activeElement !== e.target) onFocusIn(false) }} data-testid="architecture-wall-recess-form">
       <div className="flex items-center gap-2">
         <Label htmlFor="wall-recess-face" className="w-16 shrink-0">Face</Label>
         <Select value={form.face} disabled={blocked} onValueChange={(face) => { if (face === 'left' || face === 'right') onChange({ ...form, face }) }}>

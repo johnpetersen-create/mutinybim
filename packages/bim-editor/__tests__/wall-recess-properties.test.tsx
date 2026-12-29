@@ -341,6 +341,27 @@ describe('while the form is open', () => {
     else expect(field()).toHaveFocus()
   })
 
+  it('does so the second time a form closes by itself too, still on Face', () => {
+    const p = open([CABINET])
+    const { id: _id, ...cut } = CABINET
+    for (const depthMm of [100, 90]) {
+      edit('cabinet')
+      expect(box('Face')).toHaveFocus()
+      p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: { ...cut, depthMm } })
+      expect(form()).toBeNull()
+      expect(field()).toHaveFocus()
+    }
+  })
+
+  it('does so while the person is in another window, which blurs the box without leaving it', () => {
+    const p = typed(open([CABINET, SHELVES]))
+    act(() => box('Depth').focus())
+    fireEvent.blur(box('Depth'))
+    expect(box('Depth')).toHaveFocus()
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: null })
+    expect(field()).toHaveFocus()
+  })
+
   it('goes with the wall', () => {
     const p = typed(open([CABINET]))
     p.elsewhere({ type: 'delete_elements', ids: ['w'], policy: 'cascade' })
