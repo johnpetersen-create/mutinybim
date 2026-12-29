@@ -5,7 +5,7 @@
  * one model, one thing gets built twice. Two slabs, or two parts of one
  * category, on more than 90% of the same footprint are reported once.
  */
-import { ANALYTICAL_STAND_IN_KEY, withUpgradePolicy } from "@permitzip/bim-kernel";
+import { ANALYTICAL_STAND_IN_KEY, MATERIAL_ID_KEY, withUpgradePolicy, type Vec2, type Wall } from "@permitzip/bim-kernel";
 import { DUPLICATE_PIPE_RULE, LintEngine, NEARBY_FAMILY_RULE } from "../src";
 import { footprintArea, sharedFootprintArea } from "../src/geometry/footprint-overlap";
 import { config, DIFFUSER, engineFor, FT, Model, ROOF_ELEVATION } from "./fixtures";
@@ -21,7 +21,71 @@ function slab(m: Model, id: string, outline: ReadonlyArray<readonly [number, num
 
 const hits = (m: Model) => engineFor(m.head).check({ config: config() }).filter((f) => f.rule === rule);
 
+function wall(m: Model, id: string, start: Vec2, end: Vec2, levelId = "lvl-1"): void {
+  withUpgradePolicy(() => true, () => m.ok({ type: "create_element", kind: "wall", elementId: id, levelId,
+    placement: { kind: "line", start, end }, size: { thicknessMm: 200, heightMm: 3000 } }));
+}
+
 describe("duplicate-footprint", () => {
+  it("reports a reversed wall inside a longer diagonal wall once, from either edited member", () => {
+    const m = new Model();
+    wall(m, "long", { x: 0, y: 0 }, { x: 4000, y: 3000 });
+    wall(m, "copy", { x: 3200, y: 2400 }, { x: 800, y: 600 });
+    const engine = engineFor(m.head);
+    const opts = { config: config(), onlyRules: [rule] };
+    const all = engine.check(opts);
+    expect(all).toEqual([expect.objectContaining({ rule, severity: "warning", elementIds: ["copy", "long"] })]);
+    expect(all[0]!.message).toContain("100% of the smaller footprint");
+    for (const id of ["long", "copy"]) {
+      expect(engine.run({ changed: [id], pairsFrom: [id], documents: [], box: null }, opts)).toEqual(all);
+    }
+  });
+
+  it("excludes a wall infilling a door opening and a replacement after demolition", () => {
+    const m = new Model();
+    wall(m, "host", { x: 0, y: 0 }, { x: 4000, y: 0 });
+    wall(m, "fill", { x: 1500, y: 0 }, { x: 2500, y: 0 });
+    expect(hits(m)).toHaveLength(1);
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", hostId: "host",
+        s: 2000, side: 1, size: { widthMm: 1000, heightMm: 3000 } });
+      expect(hits(m)).toEqual([]);
+      m.ok({ type: "delete_elements", ids: ["door"], policy: "disconnect" });
+      expect(hits(m)).toHaveLength(1);
+      m.ok({ type: "set_element_phases", ids: ["host"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+      expect(hits(m)).toEqual([]);
+    });
+  });
+
+  it("checks matching wall construction and skips walls whose body differs from a straight prism", () => {
+    const m = new Model();
+    for (const id of ["a", "b"]) wall(m, id, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    expect(hits(m)).toHaveLength(1);
+    const b = m.head.elements.b;
+    if (b?.kind !== "wall" || b.placement?.kind !== "line") throw new Error("Missing line wall");
+    const changes: Partial<Wall>[] = [
+      { thickness: 100 }, { height: 2000 }, { wallType: "Partition" }, { constructionStageId: "later" },
+      { values: { [MATERIAL_ID_KEY]: "brick" } }, { values: { [ANALYTICAL_STAND_IN_KEY]: true } },
+      { placement: { ...b.placement, startOffsetMm: 100, endOffsetMm: 100 } },
+      { bodyProfile: [{ atMm: 0, baseMm: 0, topMm: 1000 }, { atMm: 4000, baseMm: 0, topMm: 3000 }] },
+    ];
+    for (const change of changes) {
+      m.put({ ...b, ...change });
+      expect(hits(m)).toEqual([]);
+    }
+  });
+
+  it("ignores slight side offsets, crossings, other floors, end joins and exactly 90% overlap", () => {
+    const m = new Model();
+    wall(m, "a", { x: 0, y: 0 }, { x: 4000, y: 0 });
+    wall(m, "offset", { x: 0, y: 5 }, { x: 4000, y: 5 });
+    wall(m, "cross", { x: 0, y: 5 }, { x: 4000, y: -5 });
+    wall(m, "next", { x: 4000, y: 0 }, { x: 8000, y: 0 });
+    wall(m, "other", { x: 0, y: 0 }, { x: 4000, y: 0 }, "lvl-roof");
+    wall(m, "limit", { x: 400, y: 0 }, { x: 4400, y: 0 });
+    expect(hits(m)).toEqual([]);
+  });
+
   it("checks either edited member while leaving unrelated pairs for the full report", () => {
     const m = new Model();
     for (const [id, x] of [["a", 0], ["b", 20], ["c", 1200], ["d", 1220]] as const) {

@@ -9,6 +9,13 @@ description: Use when designing, modeling, routing or coordinating a building in
 process. Use native, editable elements and relationships. Verify the result
 by reading back the model. A line over a gap does not connect two ports.
 
+**Keep the model branch current.** Run the [branch checkpoint](references/branch-checkpoint/README.md)
+at the start of work, after upstream changes and at each coherent milestone.
+Compare the base revision with the actual parent head. Refresh the branch
+when authorized and safe, then verify saved work and repeat coordination
+checks. Preview the whole change at each review milestone. Respect trade
+ownership and approval rules before submitting or merging.
+
 **Match the source drawings.** Before placing devices, read the reference
 legend, equipment schedules and the plan at the actual location. Check the
 symbol, orientation, device type and rating separately. A generated legend
@@ -16,6 +23,14 @@ repeats the model's symbols and cannot verify the source. If the source is
 missing or inconsistent, flag the affected item and continue verified work.
 Compare a rendered plan and the exported legend with the reference before
 handoff. For electrical plans run the electrical-plan-symbols example too.
+
+**Check domestic water plans on every project.** Before routing, after
+editing and before handoff, follow the [pressure plan review](references/pressure-plans/README.md).
+Run the read-only plan and supply checks. Verify fixture marks, distinct
+service lines, native drops, shared takeoffs, wall alignment, supports and
+equipment views at print scale. Preserve evidence and unresolved items with
+the design. Reuse the checks across projects. Get dimensions, clearances,
+scope and exceptions from the current job.
 
 **Check a suspected gap.** Confirm the intended behavior and installed version.
 Check permissions, view settings, model data and the available commands and

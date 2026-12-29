@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { partGeometryForChecks } from "@permitzip/bim-editor/contracts/bim/part-geometry";
 import { branchAcceptsEdits, branchCreator, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict, type RecordNotDeleted } from "@permitzip/bim-kernel";
 import { MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
-import type { AgentSession, BranchMergeIntoResult } from "@permitzip/bim-sync";
+import { FORK_MAIN_FROM_BRANCH, type AgentSession, type BranchMergeIntoResult } from "@permitzip/bim-sync";
 import { NO_AREA } from "./area";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
@@ -387,6 +387,27 @@ export function resolveBranchTarget(
     ok: false,
     message: `No hosted branch "${target}" found. ${openSummary} Pass "main" to target Main.`,
   };
+}
+
+/** Preview and apply resolve an explicit source against the caller's current branch list. */
+export function resolveBranchSource(
+  branches: readonly BranchRef[], from: string, current: BranchRef | null, mergeIntoAvailable: boolean,
+): ResolvedBranchTarget {
+  const source = resolveBranchTarget(branches, from);
+  if (!source.ok) return source;
+  if (source.branchId !== (current?.branchId ?? null) && !mergeIntoAvailable) {
+    return { ok: false, message: MERGE_INTO_UNAVAILABLE_WORDS };
+  }
+  if (!source.branch && current) {
+    // The welcome may omit the parent. The session's branch list carries it.
+    const own = branches.find(b => b.modelId === current.modelId) ?? current;
+    if (own.parentBranchId !== undefined) return { ok: false, message: FORK_MAIN_FROM_BRANCH };
+  }
+  if (source.branch && !branchAcceptsEdits(source.branch.state)) {
+    const { name, branchId, state } = source.branch;
+    return { ok: false, message: `Branch "${name}" (${branchId}) is ${state}, so a new branch can't start from it.` };
+  }
+  return source;
 }
 
 export const MAIN_CANNOT_CLOSE_MESSAGE =
@@ -778,14 +799,9 @@ export function sessionBranchActions(store?: ActiveBranchStore, proposals: Merge
         }
         let fromId: string | undefined;
         if (from !== undefined) {
-          const resolved = resolveBranchTarget(await listSessionBranches(session), from);
+          const resolved = resolveBranchSource(await listSessionBranches(session), from, session.branch(), session.mergeIntoAvailable());
           if (!resolved.ok) return { status: "refused", message: resolved.message };
           fromId = resolved.branchId ?? "main";
-          const own = session.branch()?.branchId ?? "main";
-          if (fromId !== own && !session.mergeIntoAvailable()) return { status: "refused", message: MERGE_INTO_UNAVAILABLE_WORDS };
-          if (resolved.branch && !branchAcceptsEdits(resolved.branch.state)) {
-            return { status: "refused", message: `Branch "${resolved.branch.name}" (${resolved.branch.branchId}) is ${resolved.branch.state}, so a new branch can't start from it.` };
-          }
         }
         const reply = await session.request({
           type: "branch_create",

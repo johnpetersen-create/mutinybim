@@ -27,11 +27,11 @@ import type { LinkedModelsConfig, OAuthProviderConfig, WebConfig } from "./confi
 import type { Db, LinkedModelRow, UserRow } from "./db";
 import { clientIdFor, discover, SignInError, type Fetch } from "./oauth";
 import { bindOAuthState, pkcePair, randomToken } from "./secrets";
+import { LINKED_ALIAS_PREFIX } from "./linked-alias";
 
+export { isLinkedAlias, LINKED_ALIAS_PREFIX } from "./linked-alias";
 export type LinkedProvider = OAuthProviderConfig & { readonly models: LinkedModelsConfig };
 
-/** Local ids of linked models: they look like this app's own ids, so the tools' schemas are unchanged. */
-export const LINKED_ALIAS_PREFIX = "lk-";
 const LIST_CACHE_MS = 60_000;
 const ACCESS_SKEW_MS = 60_000;
 const HOST_TIMEOUT_MS = 8_000;
@@ -46,10 +46,6 @@ function personStatePrefix(user: Pick<UserRow, "id">): string {
 export function linkedReturnFor(user: Pick<UserRow, "id">, stored: string): string | null {
   const prefix = personStatePrefix(user);
   return stored.startsWith(prefix) ? stored.slice(prefix.length) : null;
-}
-
-export function isLinkedAlias(modelId: string): boolean {
-  return (parseBranchModelId(modelId)?.baseModelId ?? modelId).startsWith(LINKED_ALIAS_PREFIX);
 }
 
 // ── The key ─────────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtinPartType, elementsOfKind, frameShiftMm, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, builtinPartType, elementsOfKind, frameShiftMm, insertPartOnRun, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { acceptCleanoutsCommand, proposeCleanouts } from "@permitzip/bim-pack-plumbing";
 import { SHOWCASE_LAV_UNDERMOUNT, SHOWCASE_WC_COMMERCIAL } from "./showcase-parts";
 
@@ -20,8 +20,9 @@ export const CLEANOUT_TUB = "p112-bt";
 export const CLEANOUT_MANHOLE = "p112-mh";
 /** The cleanouts the proposer put in: at the tub drain's bend and at the sewer junction. */
 export const CLEANOUT_ID_PREFIX = "p112-co";
+export const CLEANOUT_TRIM_SYSTEM = "sys-p112-cutback";
 /** The demo's systems: hide them on the building's own risers. */
-export const CLEANOUT_SYSTEMS: readonly string[] = [CLEANOUT_SANITARY_SYSTEM, CLEANOUT_VENT_SYSTEM];
+export const CLEANOUT_SYSTEMS: readonly string[] = [CLEANOUT_SANITARY_SYSTEM, CLEANOUT_VENT_SYSTEM, CLEANOUT_TRIM_SYSTEM];
 
 const SANITARY = { id: CLEANOUT_SANITARY_SYSTEM, kind: "sanitary" as const, name: "Sanitary (cleanouts)" };
 const VENT = { id: CLEANOUT_VENT_SYSTEM, kind: "vent" as const, name: "Vent (cleanouts)" };
@@ -108,6 +109,25 @@ export function showcaseCleanoutProposal(model: ModelState): readonly Command[] 
   return [command];
 }
 
+/** A separate capped drain above the fixtures. Keep the cap and inline part joined on the grade. */
+export function showcaseCutbackRun(): Command {
+  return { type: "route_run", idPrefix: "p112-trim", domain: "pipe", levelId: "L1",
+    size: { shape: "pipe", nominalMm: 4 * IN, material: "cast_iron" },
+    system: { id: CLEANOUT_TRIM_SYSTEM, name: "Cleanout cutback", kind: "sanitary" },
+    points: [pt(10, 1), pt(26, 1)], elevationMm: DRAIN_MM, slopeInPerFt: 0.125, flow: "against_points", capEnd: true };
+}
+
+export function showcaseCutback(model: ModelState): readonly Command[] {
+  const partDefinitionId = "builtin:plumbing-cleanout-inline@1";
+  const plan = insertPartOnRun(model, {
+    runId: asElementId("p112-trim-s1"), atMm: 14 * FT, partDefinitionId, partType: starter(partDefinitionId),
+    idPrefix: "p112-inline", mark: "CO-TRIM",
+  });
+  if ("refused" in plan) throw new Error(plan.refused);
+  return [...plan, { type: "trim_extend_runs", mode: "axis", primaryId: "p112-trim-s1",
+    end: "end", byMm: -2 * FT, carryToCapId: "p112-trim-f1" }];
+}
+
 /** The sheet, its plan and its note, with every piece kept to that plan. Run after `showcaseCleanoutProposal`. */
 export function showcaseCleanoutSheet(model: ModelState): readonly Command[] {
   const groupId = "group-p112-cleanouts";
@@ -139,6 +159,7 @@ export function showcaseCleanoutSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "This example assumes removable access without disturbing concealed piping (708.1.6). The WC and lavatory have explicit first-turn access at 10 and 4 ft respectively. The 40 ft interval starts at each first turn. Confirm the lavatory P-trap joints and size (708.1.5 Exception 1). The concealed tub trap provides no access." }] },
         { runs: [{ text: "plumbing.proposeCleanouts proposed two cleanouts, exactly what the cleanout-required-missing check flagged: past the tub drain's turn, and at the sewer junction, where a water closet never counts (708.1.3). Both went in line in PVC, matching the drain. Each keeps 18\" clear in front of its plug (708.1.10), straight up from it; anything solid there is a clearance finding." }] },
         { runs: [{ text: "The tub's cleanout sits between its trap and its vent. The venting checks read through it, so the tub stays vented. A base-of-stack cleanout is asked for only under IPC 2015 and earlier (708.3.4), and an upper-end cleanout only under the UPC (707.4); the project's code basis decides. Example: cleanout-equivalents." }] },
+        { runs: [{ text: "The separate 4-inch drain at upper right was shortened 2 feet along its grade. CO-TRIM, its short pipe pieces and the cap moved together." }] },
       ],
     },
   ];

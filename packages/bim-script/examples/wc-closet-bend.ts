@@ -50,7 +50,7 @@ export default defineScript({
     const bends = routes.fittingTypes(ctx, { domain: "pipe", service: "drainage" }).filter((f) => f.fittingTypes.includes("elbow"));
     ctx.report("Drainage bends", bends.map((f) => ({ id: f.id, name: f.name })));
 
-    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A" });
+    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A", values: { "material.id": "architecture.vitreous_china" } });
     // The waste connector is 150 mm behind the closet's centre: the leg starts straight below it.
     const legStart = at(-150, -Math.round(16 * 25.4));
     const run = routes.along(ctx, {

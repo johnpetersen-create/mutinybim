@@ -274,6 +274,7 @@ import { useTrimAlignChords } from './trim-align-chord'
 import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } from './layout/ResizableSideRail'
 import { isPlaneLockKey, isTurnKey } from './placement-keys'
 import { LivePlanConnectGrip } from './connect-grip/LivePlanConnectGrip'
+import { LivePlanReferencePlanes } from './LivePlanReferencePlanes'
 import { LivePlanRouteTicks, type LivePlanRouteTicksProps } from './LivePlanRouteTicks'
 import { RunGrabHandle } from './RunGrabHandle'
 import type { ModelEditBridge } from './view-input/bridge'
@@ -1983,9 +1984,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setVerticalViewTool(kind)
         return
       }
-      const plan = index?.views.find((v) => v.viewType === 'floor_plan')
+      const views = index?.views ?? []
+      const active = resolveActiveInspectedView(openView, openSheet, sheetModelView, views)
+      const plan = planForVerticalView(active, views)
       if (plan) {
-        openItem({ kind: 'view', id: plan.id })
+        // The cut overlay needs a live plan even when this view normally opens on paper.
+        openItem({ kind: 'view', id: plan.id }, 'model')
+        if (openSheet) setReturnSheet(openSheet.id)
         setVerticalViewTool(kind)
         toast(kind === 'elevation' ? `Opened ${plan.name}. Drag across it where the elevation looks.` : `Opened ${plan.name}. Drag across it where the section cuts.`)
       } else {
@@ -1993,7 +1998,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setRequest({ kind: 'new_view', viewType: 'floor_plan' })
       }
     },
-    [planOpen, index, openItem],
+    [planOpen, index, openItem, openView, openSheet, sheetModelView],
   )
   const startSection = useCallback(() => startVerticalView('section'), [startVerticalView])
 
@@ -5585,6 +5590,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {boxDrag && <BoxOverlay drag={boxDrag} />}
           {grabHandle && tool === 'select' && !showDrawing && <RunGrabHandle handle={grabHandle} />}
+          {viewer && livePlanOpen && (
+            <ModelFromStore store={modelStore}>{(live) => live && (
+              <LivePlanReferencePlanes
+                viewer={viewer}
+                model={live}
+                levelId={openView ? viewLevelId : level === 'all' ? activeLevel : (viewModelLevel(live, level)?.id ?? null)}
+                display={displayContext}
+                view={openView ?? { viewType: 'floor_plan', props: freeCategoryProps }}
+                crop={openView && openView.props?.cropView !== false ? { min: openView.cropMin, max: openView.cropMax } : undefined}
+              />
+            )}</ModelFromStore>
+          )}
           {viewer && model && livePlanOpen && tool === 'select' && canEdit && (
             // The grip reads what a source already serves and has spare: the newest model, not the chrome's.
             <ModelFromStore store={modelStore}>{(live) => live && <LivePlanConnectGrip viewer={viewer} model={live} elementId={liveGripId} submit={submitWithUndo} hint={setToolHint} />}</ModelFromStore>
@@ -6818,6 +6835,11 @@ export function resolveCreateSimilarRoute(
     levelId: el.levelId,
     elevationMm: sourceElevationMm,
   }
+}
+
+export function planForVerticalView(active: ViewElement | null, views: readonly ViewElement[]): ViewElement | undefined {
+  if (active?.viewType === 'floor_plan' || active?.viewType === 'ceiling_plan') return active
+  return views.find((v) => v.viewType === 'floor_plan')
 }
 
 /**

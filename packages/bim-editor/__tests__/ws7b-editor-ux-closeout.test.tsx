@@ -65,6 +65,7 @@ import {
   projectTagOntoRunSegment,
 } from '../src/editor/view-input/ModelDrawingLayer'
 import {
+  planForVerticalView,
   resolveActiveInspectedView,
   resolveCreateSimilarRoute,
   shouldLockRoomsByDefault,
@@ -1045,6 +1046,28 @@ describe('WS-7b Batch 3 (6): 2D pipe/duct tag slides smoothly along host segment
 })
 
 describe('WS-7b Batch 3 (7): Full view settings available when editing a viewport on a sheet', () => {
+  test('section and elevation cuts use the active sheet or printed plan before the first floor plan', () => {
+    const first: ViewElement = {
+      id: asElementId('water'), kind: 'view', name: 'Water', viewType: 'floor_plan',
+      cropMin: { x: 0, y: 0 }, cropMax: { x: 10000, y: 10000 },
+      version: 0, authoredRev: {}, props: { discipline: 'plumbing' },
+    }
+    const plan: ViewElement = { ...first, id: asElementId('air'), name: 'Air', props: { discipline: 'mechanical' } }
+    const sheet: Sheet = {
+      id: asElementId('sheet'), kind: 'sheet', number: 'M-1', title: 'Air',
+      version: 0, authoredRev: {}, viewIds: [plan.id],
+    }
+    const views = [first, plan]
+    const activated = resolveActiveInspectedView(null, sheet, plan.id, views)
+    expect(planForVerticalView(activated, views)).toBe(plan)
+    expect(planForVerticalView(plan, views)).toBe(plan)
+    const ceiling: ViewElement = { ...plan, viewType: 'ceiling_plan' }
+    expect(planForVerticalView(ceiling, [first, ceiling])).toBe(ceiling)
+    expect(planForVerticalView({ ...plan, viewType: 'section' }, views)).toBe(first)
+    expect(planForVerticalView(null, views)).toBe(first)
+    expect(planForVerticalView(null, [])).toBeUndefined()
+  })
+
   test('resolveActiveInspectedView resolves live on-sheet viewport ViewElement and renders full ViewPropertiesPanel', () => {
     const model = modelWithLevel()
     const planView: ViewElement = {

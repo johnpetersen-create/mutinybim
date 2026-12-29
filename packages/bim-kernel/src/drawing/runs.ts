@@ -59,7 +59,7 @@ export type TextFn = (at: Vec2, text: string, size: number, anchor?: "start" | "
 export type InlineTextFn = (at: Vec2, text: string, size: number, rotationDeg: number) => boolean;
 export type FillFn = (points: readonly Vec2[], grey: number) => void;
 
-type IndexedObstacle = PartLabelBox & { readonly line?: readonly [Vec2, Vec2] };
+type IndexedObstacle = PartLabelBox & { readonly line?: readonly [Vec2, Vec2]; readonly stroke?: number };
 
 /**
  * Spatial hash index for occupied label/symbol boxes — O(1) average lookup so large plans stay linear.
@@ -83,7 +83,7 @@ export class PartLabelIndex {
 
   /** Store a leg, its ends on the page, once and test its actual line, rather than filling a diagonal with boxes.
    * Split long legs only to bound the number of hash cells covered by each piece. */
-  addSegment(a: Vec2, b: Vec2): void {
+  addSegment(a: Vec2, b: Vec2, stroke?: number): void {
     const dx = b.x - a.x, dy = b.y - a.y;
     const count = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / (4 * this.cellSize)));
     let from = a;
@@ -93,6 +93,7 @@ export class PartLabelIndex {
         min: { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y) },
         max: { x: Math.max(from.x, to.x), y: Math.max(from.y, to.y) },
         line: [from, to],
+        ...(stroke !== undefined ? { stroke } : {}),
       });
       from = to;
     }
@@ -116,7 +117,7 @@ export class PartLabelIndex {
     }
   }
 
-  private visitOverlaps(box: PartLabelBox, found: (other: PartLabelBox) => boolean): boolean {
+  private visitOverlaps(box: PartLabelBox, found: (other: IndexedObstacle) => boolean): boolean {
     const [x0, x1, y0, y1] = this.range(box);
     let inModel: PartLabelBox | undefined;
     const meets = (other: IndexedObstacle) =>
@@ -131,6 +132,14 @@ export class PartLabelIndex {
       }
     }
     return false;
+  }
+
+  /** Visit numbered strokes that meet the box. A stroke spanning cells can be visited more than once. */
+  visitStrokes(box: PartLabelBox, visit: (stroke: number, a: Vec2, b: Vec2) => void): void {
+    this.visitOverlaps(box, other => {
+      if (other.stroke !== undefined && other.line) visit(other.stroke, ...other.line);
+      return false;
+    });
   }
 
   overlaps(box: PartLabelBox): boolean {
@@ -241,6 +250,8 @@ export interface RunDrawOptions {
   readonly singleLinePen?: Pen;
   /** Optional model-space crop bounds so very long runs only iterate visible inline labels. */
   readonly clipBounds?: { readonly min: Vec2; readonly max: Vec2 };
+  /** Omitted symbols must not clip the centreline of a visible neighbouring run. */
+  readonly fittingHidden?: (f: RunFitting) => boolean;
   /** Optional resolver for a connected fitting's own single-line decision (handles mismatched category overrides). */
   readonly fittingIsSingleLine?: (f: RunFitting) => boolean;
   /** Optional 2D plan-only perpendicular display offset (model mm) for separating vertically stacked single-line runs without moving 3D geometry. */
@@ -636,11 +647,12 @@ function portIsAngledLateral(model: ModelState, f: RunFitting): boolean {
 }
 
 /** How far to trim a single-line segment's endpoint back so curved elbows and rise circles draw cleanly without lines bleeding through. */
-function schematicEndTrimMm(model: ModelState, seg: RunSegment, end: "start" | "end", scaleMmPerPaperMm: number, detail: DetailLevel, singleLineBelowMm: number | null, fittingIsSingleLine?: (f: RunFitting) => boolean): number {
+function schematicEndTrimMm(model: ModelState, seg: RunSegment, end: "start" | "end", scaleMmPerPaperMm: number, detail: DetailLevel, singleLineBelowMm: number | null, opts: RunDrawOptions): number {
   const link = seg.links[end];
   if (!link) return 0;
   const f = model.elements[link.elementId];
-  if (f?.kind !== "run_fitting") return 0;
+  if (f?.kind !== "run_fitting" || opts.fittingHidden?.(f)) return 0;
+  const { fittingIsSingleLine } = opts;
   const fSingle = fittingIsSingleLine ? fittingIsSingleLine(f) : isSingleLineRun(f.domain, f.ports[0]?.size ?? seg.size, detail, singleLineBelowMm);
   if (!fSingle) return 0;
   const rd = classifyRiseDrop(model, f);
@@ -1092,8 +1104,8 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     if (!seg.links.end) line(add(b, scale(n, w / 2)), add(b, scale(n, -w / 2)), "medium");
   } else {
     const runLen = Math.hypot(b.x - a.x, b.y - a.y);
-    const trimA = opts ? Math.min(runLen * 0.45, schematicEndTrimMm(model, seg, "start", symScaleMm, detail, singleLineBelowMm, opts.fittingIsSingleLine)) : 0;
-    const trimB = opts ? Math.min(runLen * 0.45, schematicEndTrimMm(model, seg, "end", symScaleMm, detail, singleLineBelowMm, opts.fittingIsSingleLine)) : 0;
+    const trimA = opts ? Math.min(runLen * 0.45, schematicEndTrimMm(model, seg, "start", symScaleMm, detail, singleLineBelowMm, opts)) : 0;
+    const trimB = opts ? Math.min(runLen * 0.45, schematicEndTrimMm(model, seg, "end", symScaleMm, detail, singleLineBelowMm, opts)) : 0;
     const pa = trimA > 0 ? add(a, scale(u, trimA)) : a;
     const pb = trimB > 0 ? add(b, scale(u, -trimB)) : b;
     const drawLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
@@ -1102,7 +1114,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     if (opts && drawLen > 1e-3) {
       const nodeR = SCHEMATIC_NODE_RADIUS_MM * symScaleMm;
       for (const el of elementsOfKind(model.elements, "run_fitting")) {
-        if (el.host?.segmentId !== seg.id) continue;
+        if (el.host?.segmentId !== seg.id || opts.fittingHidden?.(el)) continue;
         const rd = classifyRiseDrop(model, el);
         if (!rd || (rd.kind !== "tee_up" && rd.kind !== "up_and_down")) continue;
         const fp = off ? add(plan(el.position), off) : plan(el.position);

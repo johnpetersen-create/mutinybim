@@ -237,7 +237,7 @@ function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-async function assistant(cookie: string, elicit: (() => "accept" | "decline") | null): Promise<Client> {
+async function assistant(cookie: string, elicit: ((message: string) => "accept" | "decline") | null): Promise<Client> {
   const registered = (await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Test Assistant", redirect_uris: [ASSISTANT_REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"] }) })).json()) as { client_id: string };
   const { verifier, challenge } = pkce();
   const resource = `${base}/mcp`;
@@ -247,8 +247,8 @@ async function assistant(cookie: string, elicit: (() => "accept" | "decline") | 
   const tokens = (await (await fetch(`${base}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: ASSISTANT_REDIRECT, client_id: registered.client_id, code_verifier: verifier, resource }).toString() })).json()) as { access_token: string };
   const client = new Client({ name: "test-assistant", version: "1.0.0" }, elicit ? { capabilities: { elicitation: {} } } : {});
   if (elicit) {
-    client.setRequestHandler(ElicitRequestSchema, async () => {
-      if (elicit() === "accept") return { action: "accept", content: { approve: true } };
+    client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      if (elicit(request.params.message) === "accept") return { action: "accept", content: { approve: true } };
       // A person reading the box: a no at once would count as the box never being shown, and go to the approvals page.
       await new Promise((r) => setTimeout(r, 1_700));
       return { action: "decline" };
@@ -449,7 +449,9 @@ test("an assistant works on linked models through the host, in this app's ids; v
 
   let answer: "accept" | "decline" = "accept";
   let asked = 0;
-  const client = await assistant(cookie, () => {
+  let prompt = "";
+  const client = await assistant(cookie, (message) => {
+    prompt = message;
     asked += 1;
     return answer;
   });
@@ -476,6 +478,8 @@ test("an assistant works on linked models through the host, in this app's ids; v
   answer = "accept";
   await client.callTool({ name: "bim_apply_output", arguments: { model_id: editable, ...APPLY } });
   expect(asked).toBe(2);
+  expect(prompt).toContain("9901 Sample Warehouse · Example · Main · preview revision 0");
+  expect(prompt).toContain("Assistant proposal · 1 addition");
   expect(host.calls.at(-1)).toMatchObject({ tool: "bim_apply_output", args: { model_id: "site-9901", project_id: PROJECT, label: "Add Level 2" } });
 
   await client.callTool({ name: "bim_enable_pack", arguments: { family: EDIT_FAMILY } });
@@ -483,6 +487,40 @@ test("an assistant works on linked models through the host, in this app's ids; v
   expect(textOf(family)).toContain("doesn't reach Example models from here");
   await client.close();
 }, 30_000);
+
+test("a linked edit names its host, working copy and preview revision before either approval action", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app!.db.userByEmail("pat@example.com");
+  const editable = (await app!.db.linkedModelsOf(user!.id, "example")).find((r) => r.can_edit)!;
+  const client = await assistant(cookie, null);
+  try {
+    const modelId = `${editable.alias_id}~mep-review`;
+    const waiting = await client.callTool({ name: "bim_apply_output", arguments: { model_id: modelId, ...APPLY, base_revision: 7 } });
+    const id = textOf(waiting).match(/approvals\/([0-9a-f-]{36})/)?.[1];
+    expect(id).toBeDefined();
+    const detail = await page(`/approvals/${id}`, cookie);
+    for (const view of [await page("/approvals", cookie), detail]) {
+      expect(view).toContain("9901 Sample Warehouse · Example · working copy mep-review · preview revision 7");
+      expect(view).toContain("Add Level 2");
+      expect(view).toContain("Assistant proposal · 1 addition");
+      expect(view).toContain("Approve to apply this change to working copy mep-review.");
+      expect(view).not.toContain("edit 0");
+    }
+    expect(detail).not.toContain(`href="/m/${editable.alias_id}`);
+    expect(detail).toContain('href="/models">Find the linked project in My models</a>');
+    expect(detail).toMatch(/<details[^>]*><summary[^>]*>Technical request<\/summary>[\s\S]*output_hash[\s\S]*<\/details>/);
+    expect(detail).toContain("Decline to leave it unchanged.");
+    await post(`/approvals/${id}`, { decision: "decline" }, cookie);
+    const outcome = await page(`/approvals/${id}`, cookie);
+    expect(outcome).toContain("Declined");
+    expect(outcome).not.toContain("Approve to apply");
+    expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(0);
+  } finally {
+    await client.close();
+  }
+});
 
 test.each(["current", "revoked", "legacy"])("after a linked call returns, approval checks the original grant and lands at most once (%s)", async mode => {
   await start();

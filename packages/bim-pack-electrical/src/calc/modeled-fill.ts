@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { necNameOnly, noTablesForCode, parseConductorSize, resolveNecEdition, type NecEdition } from "@permitzip/bim-calc";
+import { necCite, necNameOnly, noTablesForCode, parseConductorSize, resolveNecEdition, type NecEdition } from "@permitzip/bim-calc";
 import { isKnownServiceRole, linkAdapterId, readRecordedCode, segmentLength3, serviceLinksByRun, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 import type { PackReadDef, PackReadScope } from "@permitzip/bim-kernel/packs";
 import { modelCodeOutsideNec } from "../connections/recorded-code";
 import { linkConstruction } from "../catalog/feeder-types";
 import { conduitProduct, conduitTradeSize } from "../conduit/products";
-import { installedConduitFill, type FillConductor } from "./nec";
+import { adjustmentFactor, installedConduitFill, type FillConductor } from "./nec";
 
 type Elements = ModelState["elements"];
 
@@ -61,6 +61,34 @@ function inventory(elements: Elements, link: ServiceLink): FillConductor[] | str
   ];
 }
 
+/** Conditional Table 310.15(C)(1) screen for the same complete sets used for
+ * fill. Count each phase and each 1P return. EGCs occupy space only. For a
+ * multipole circuit, pole count alone cannot resolve 310.15(E) neutral duty. */
+function carryingScreen(nec: NecEdition, links: readonly ServiceLink[]) {
+  let count = 0;
+  const unresolvedNeutralLinkIds: string[] = [];
+  for (const link of links) {
+    const poles = link.source.positions.length;
+    count += poles;
+    if (poles === 1) count++;
+    else unresolvedNeutralLinkIds.push(link.id);
+  }
+  const basis = {
+    cite: necCite(nec, "ccc_adjustment"),
+    assumptions: "All assigned sets simultaneous. Count phases and single-pole returns. Exclude equipment grounds. No exceptions applied.",
+    review: "Check route continuity, exceptions, ambient correction and terminal limits separately. Final ampacity unverified.",
+  };
+  const at = (currentCarrying: number) => ({ currentCarrying, factor: adjustmentFactor(nec, currentCarrying) });
+  if (unresolvedNeutralLinkIds.length) {
+    return {
+      ...basis, status: "neutral_review" as const, currentCarrying: null, factor: null,
+      reason: "Confirm supply configuration, unbalanced current and nonlinear loads under 310.15(E).",
+      unresolvedNeutralLinkIds, minimumCount: at(count), maximumCount: at(count + unresolvedNeutralLinkIds.length),
+    };
+  }
+  return { ...basis, status: "screen" as const, ...at(count) };
+}
+
 /**
  * One reader per complete model snapshot or lint pass. Index assignments once
  * and visit each segment's own links. No topology or route inference.
@@ -75,7 +103,9 @@ export function conduitFillReader(model: Pick<ModelState, "elements">) {
     const segment = elements[segmentId];
     const links = segment?.kind === "run_segment" ? assignments.get(segment.id) ?? [] : [];
     const subject = { segmentId, linkIds: links.map((l) => l.id), edition: nec?.edition ?? null };
-    const unknown = (reason: string) => ({ ...subject, status: "unverified" as const, reason });
+    const unknown = (reason: string) => ({
+      ...subject, status: "unverified" as const, reason, adjustment: { status: "unverified" as const, reason },
+    });
     if (segment?.kind !== "run_segment" || segment.domain !== "conduit" || segment.size.shape !== "conduit") return unknown("Select a modeled conduit segment.");
     const { conduitType, tradeSizeMm } = segment.size;
     if (conduitProduct(conduitType)?.isCable) return unknown("Cable assemblies require their own dimensions and rules.");
@@ -99,7 +129,8 @@ export function conduitFillReader(model: Pick<ModelState, "elements">) {
       conductors.push(...wires);
     }
     const result = installedConduitFill(nec, conduitType, trade.metric, conductors);
-    return { ...subject, conduitType, ...result };
+    if (result.status === "unverified") return { ...unknown(result.reason), conduitType };
+    return { ...subject, conduitType, ...result, adjustment: carryingScreen(nec, links) };
   };
 }
 
@@ -113,7 +144,7 @@ export function conduitFillReadIssue(scope?: PackReadScope): string | null {
 
 export const MODELED_CONDUIT_FILL_READ: PackReadDef = {
   id: "electrical.conduit_fill",
-  label: "Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9)",
+  label: "Check modeled conduit fill and current-carrying conductor adjustment by segmentId (NEC Chapter 9 and 310.15)",
   run(model, input, scope) {
     const parsed = fillInput.safeParse(input);
     if (!parsed.success) return { refused: "Provide one conduit segmentId." };

@@ -644,6 +644,35 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
   });
 
   describe("2. Multi-story stacked rooms & vertical bounds priority chain", () => {
+    it("honors an exposed slab at the lowest story but preserves a real room below", () => {
+      const l1 = makeLevel("L1", "Level 1", 0);
+      const l2 = makeLevel("L2", "Level 2", 3000);
+      const outline = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+      const room = makeOutlineSpace("lower", "1", "Studio", l1.id, outline, { ceilingHeightMm: 3000 });
+      const upper = makeOutlineSpace("upper", "2", "Library", l2.id, outline, { ceilingHeightMm: 3000 });
+      const slab: Slab = {
+        id: asElementId("deck"), kind: "slab", version: 1, authoredRev: {}, outline, thickness: 180,
+        partition: { level: l1.name, zone: "Z1", discipline: "architecture" },
+        values: { "boundary.condition": "exterior" },
+      };
+      const floor = (deck: Slab, target = room) => {
+        const model = makeModel([l1, l2, room, upper, deck]);
+        const one = extractSpaceAnalyticalBoundaries(model, target.id);
+        const all = extractModelAnalyticalBoundaries(model).bySpaceId.get(target.id);
+        expect(one?.watertight).toBe(true);
+        expect(one?.floorAreaM2).toBe(12);
+        expect(one?.volumeM3).toBeCloseTo(36);
+        const face = one?.surfaces.find(s => s.id === target.id + ":floor");
+        expect(face).toEqual(all?.surfaces.find(s => s.id === target.id + ":floor"));
+        expect(face?.sourceElementId).toBe(slab.id);
+        return face;
+      };
+      expect(floor({ ...slab, values: {} })).toMatchObject({ category: "floor_ground", adjacency: { kind: "ground" } });
+      expect(floor(slab)).toMatchObject({ category: "floor_exterior", adjacency: { kind: "outside" }, boundaryOverride: "exterior" });
+      expect(floor({ ...slab, partition: { level: l2.name, zone: "Z1", discipline: "architecture" } }, upper))
+        .toMatchObject({ category: "floor_interior", adjacency: { kind: "surface", adjacentSpaceId: room.id } });
+    });
+
     it("resolves ground, interior floor, ceiling, roof, and exterior cantilevered floor adjacencies", () => {
       const l1 = makeLevel("L1", "Level 1", 0);
       const l2 = makeLevel("L2", "Level 2", 3600);

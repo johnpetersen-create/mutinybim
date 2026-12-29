@@ -40,6 +40,32 @@ function commit(model: ModelState, command: Command): ModelState {
 }
 
 describe("bim-script ceiling tile grid & sheet grouping", () => {
+  it("reuses a saved room outline in millimetres without creating a space link", async () => {
+    let model: ModelState = { modelId: "upper-room", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const corners = [
+      { x: 250, y: 500 }, { x: 4250, y: 500 }, { x: 4250, y: 2500 },
+      { x: 2250, y: 2500 }, { x: 2250, y: 3500 }, { x: 250, y: 3500 },
+    ];
+    model = commit(model, { type: "create_level", levelId: "L2", name: "Upper", elevationMm: 3200 });
+    model = commit(model, { type: "add_architecture", levelId: "L2", walls: [], openings: [], casework: [],
+      rooms: [{ roomId: "room-201", number: "201", name: "Office", outline: corners }] });
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["room"] }, parameters: {},
+      run(ctx) {
+        const roomId = "room-201";
+        const outline = building.planArea(ctx, roomId).outline.map(({ x, y }) => ({ x: units.mm(x), y: units.mm(y) }));
+        building.ceiling(ctx, { id: "ceiling-201", level: "L2", outline, height: units.mm(2700) });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:room" });
+    if (out.kind !== "edits") throw new Error("expected edits");
+    for (const command of out.batches) model = commit(model, command);
+    const ceiling = model.elements["ceiling-201"];
+    expect(ceiling).toMatchObject({ kind: "ceiling", levelId: "L2", outline: corners, heightMm: 2700 });
+    expect(ceiling).not.toHaveProperty("spaceId");
+    expect(Object.values(model.elements).some(el => el.kind === "space")).toBe(false);
+  });
+
   it("authors a 2'×4' ACT cloud ceiling, snaps 2'×4' and 2'×2' devices into exact tiles, and sets sheet grouping", async () => {
     let model: ModelState = { modelId: "m-cg", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     model = commit(model, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });

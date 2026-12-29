@@ -46,6 +46,12 @@ export function showcaseConduitRoutes(): readonly Command[] {
   const [west, east] = WAY_ROUND_X;
   const north = start.y + OFFSET_MM;
   return [
+    {
+      type: "route_run", idPrefix: "e207-offset", levelId: "L1", domain: "conduit",
+      size: { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" }, system,
+      elevationMm: 200, riseStyle: "vertices",
+      points: ([[0, 200], [0, 650], [63.5, 886.985], [63.5, 1750]] as const).map(([x, elevationMm]) => ({ x: X0 + x, y: Y0 - 2000, elevationMm })),
+    },
     // A separate product study outside the route search region. See the raceway-product script.
     {
       type: "place_part", partId: "e207-ll", typeId: "showcase-e207-ll", levelId: "L1", mark: "LL-1",
@@ -99,6 +105,17 @@ export function showcaseConduitRoutesSheet(model: ModelState): readonly Command[
       type: "create_text_note", itemId: "note-e207-body", ownerId: CONDUIT_ROUTES_SHEET, at: { x: 595, y: 203 }, width: 155, textSize: 3.2,
       paragraphs: [{ runs: [{ text: "LL-1   /   3/4 IN. EMT CONDUIT BODY", bold: true }] },
         { runs: [{ text: "Separate fitting study from synthetic dimensions. See the raceway-product script." }] }],
+    },
+    {
+      type: "create_3d_view", viewId: "view-e207-offset", name: "Box offset", projection: "orthographic", showCropBox: false,
+      cropBox: { center: { x: X0 + 32, y: Y0 - 2000, z: 965 }, halfSize: { x: 260, y: 200, z: 900 }, rotationDeg: 0 },
+      camera: { eye: { x: X0 + 32, y: Y0 - 5000, z: 965 }, target: { x: X0 + 32, y: Y0 - 2000, z: 965 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 70, orthoHeightMm: 1800 },
+    },
+    { type: "set_view_properties", viewId: "view-e207-offset", props: { scale: 12, discipline: "electrical", detailLevel: "fine", groupDisplay: { [CONDUIT_ROUTES_GROUP]: "show" } } },
+    { type: "place_viewport", viewportId: "vp-e207-offset", sheetId: CONDUIT_ROUTES_SHEET, viewId: "view-e207-offset", center: { x: 88, y: 325 }, scale: 12 },
+    {
+      type: "create_text_note", itemId: "note-e207-offset", ownerId: CONDUIT_ROUTES_SHEET, at: { x: 44, y: 460 }, width: 72, textSize: 3.2,
+      paragraphs: [{ runs: [{ text: "BOX OFFSET", bold: true }] }, { runs: [{ text: "3/4 IN. EMT, 2-1/2 IN. OFFSET, TWO 15 DEG BENDS. OPEN ENDS." }] }],
     },
     showcaseTable(CONDUIT_ROUTES_SHEET, CONDUIT_ROUTES_TABLE, 5, 45, 45, 520, "1 IN. EMT ROUND A 24 IN. COLUMN, 3 IN. CLEAR", [
       "Route | Result | Length (ft) | Bends | Total bend (deg)",

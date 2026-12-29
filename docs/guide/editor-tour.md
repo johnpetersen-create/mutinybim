@@ -276,6 +276,15 @@ architect's PDF or picture to trace over; set its scale first),
 **Make from rooms** and a **Rooms from walls** menu. Spaces are drawn on the
 level of the open floor plan.
 
+## Ceiling finishes in plan
+
+Open **A-104** in Showcase and compare the restroom at the upper left
+with the studio on the right. The gypsum board is plain. The acoustic
+tiles show a grid. If you set a grid on the ceiling itself, the plan uses
+that spacing and direction even on a plain finish.
+
+[Ceiling plan in light mode](images/ceiling-plan-light.png) · [Dark mode](images/ceiling-plan-dark.png)
+
 ## Glazed swing doors
 
 Select a single swing door and turn on **Glazed leaf** beside the hinge

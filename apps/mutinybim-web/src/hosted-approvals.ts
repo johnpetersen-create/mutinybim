@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { BODY_LIMIT } from "./body-limit";
 
 /** Optional human checkpoints supplied by a trusted host. No public approval rules live here. */
@@ -37,8 +38,15 @@ export interface HostedApprovalDetail extends HostedApprovalCard {
   }[];
   readonly outcome?: string;
 }
+export interface HostedApprovalPage {
+  readonly items: readonly HostedApprovalCard[];
+  /** Public navigation token. Never put a credential or a permission in this URL. */
+  readonly next?: string;
+}
 export interface HostedApprovalProvider {
   list(target: HostedApprovalTarget): Promise<readonly HostedApprovalCard[]>;
+  /** If supplied, replaces list on Approvals. Reauthorize every page for target. */
+  listPage?(target: HostedApprovalTarget, after?: string): Promise<HostedApprovalPage>;
   read(target: HostedApprovalTarget, id: string): Promise<HostedApprovalDetail | null>;
   /** Reauthorize the live session and exact action inside the decision transaction.
    * Replaying the same operation must not repeat a decision. Reject changed inputs. */
@@ -77,6 +85,22 @@ export function parseHostedApprovalList(value: unknown): HostedApprovalCard[] {
   if (new Set(items.map(item => item.id)).size !== items.length) throw new Error("Duplicate checkpoint");
   return items;
 }
+const cursor = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
+const pageSchema = z.looseObject({ items: z.array(z.unknown()).max(24), next: cursor.optional() });
+
+export function approvalPosition(params: URLSearchParams) {
+  return z.array(cursor).max(1).safeParse(params.getAll("after"));
+}
+
+export function parseHostedApprovalPage(value: unknown, after?: string): HostedApprovalPage {
+  const page = pageSchema.safeParse(value);
+  if (!page.success || (page.data.next && (page.data.next === after || !page.data.items.length))) {
+    throw new Error("Invalid checkpoint page");
+  }
+  const items = parseHostedApprovalList(page.data.items);
+  return page.data.next ? { items, next: page.data.next } : { items };
+}
+
 function requireDistinctLabels(items: readonly { label: string }[]): void {
   const labels = new Set<string>();
   for (const item of items) {
