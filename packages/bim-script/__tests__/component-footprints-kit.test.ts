@@ -66,6 +66,20 @@ describe("furniture and casework footprints in the script kit", () => {
     expect(planOf(casework).props?.componentFootprints).toStrictEqual({ furniture: false, casework: true });
   });
 
+  it.each([
+    [{ furniture: "yes", casework: false }, { casework: true }],
+    [{ furniture: true, other: 1 }, { furniture: true, casework: true }],
+    ["on", { casework: true }],
+    [[true], { casework: true }],
+    [null, { casework: true }],
+  ])("cleans the damaged setting %j when a switch is set", async (stored, next) => {
+    const start = await room("plumbing");
+    const view = planOf(start);
+    const damaged: ModelState = { ...start, elements: { ...start.elements, [view.id]: { ...view, props: { ...view.props, componentFootprints: stored } } as unknown as ViewElement } };
+    const fixed = await run((ctx) => documents.componentFootprints(ctx, view.id, { casework: true }), damaged);
+    expect(planOf(fixed).props?.componentFootprints).toStrictEqual(next);
+  });
+
   it("keeps both switches of a new plan when one script sets them one at a time", async () => {
     const start = await room("plumbing");
     const both = await run((ctx) => {

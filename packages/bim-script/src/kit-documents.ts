@@ -1,3 +1,4 @@
+import { changedComponentFootprints } from "@permitzip/bim-pack-architecture";
 import { withCircuitChamferRadius } from "@permitzip/bim-pack-electrical";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
@@ -4162,9 +4163,7 @@ export const documents = {
     if (!view || view.kind !== "view" || view.deleted) throw new ScriptRunError(`documents.componentFootprints: ${viewId} isn't a view the script reads. Give its id and include views in reads.kinds.`);
     if (view.viewType !== "floor_plan") throw new ScriptRunError("documents.componentFootprints: choose a floor plan.");
     if (spec.furniture === undefined && spec.casework === undefined) throw new ScriptRunError("documents.componentFootprints: say whether to draw furniture, casework or both.");
-    // Only the switches asked for: storing the other as off would say someone chose that.
-    const { furniture, casework } = spec;
-    ctx.edit({ type: "set_view_properties", viewId, props: { componentFootprints: { ...view.props?.componentFootprints, ...(furniture === undefined ? {} : { furniture }), ...(casework === undefined ? {} : { casework }) } } });
+    ctx.edit({ type: "set_view_properties", viewId, props: { componentFootprints: changedComponentFootprints(view.props, spec) } });
   },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {

@@ -27,6 +27,19 @@ describe('furniture and casework in view properties', () => {
     expect(set).toHaveBeenCalledWith({ componentFootprints: next }, expect.any(String))
   })
 
+  it.each([
+    [{ furniture: 'yes', casework: false }, { casework: true }],
+    [{ furniture: true, other: 1 }, { furniture: true, casework: true }],
+    ['on', { casework: true }],
+    [[true], { casework: true }],
+    [null, { casework: true }],
+  ])('on a plan with the damaged setting %j, turning casework on stores %j', (stored, next) => {
+    const set = jest.fn()
+    render(<ComponentFootprintFields view={view(stored as never)} canEdit disabledHint={undefined} set={set} />)
+    fireEvent.click(screen.getByLabelText('Casework'))
+    expect(set.mock.calls[0][0]).toStrictEqual({ componentFootprints: next })
+  })
+
   it('shows what the plan has, and is locked when a view template sets it', () => {
     render(<ComponentFootprintFields view={view({ furniture: true, casework: true })} canEdit={false} disabledHint="Set by the view template" set={jest.fn()} />)
     expect(screen.getByLabelText('Furniture')).toBeChecked()
