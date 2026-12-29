@@ -89,6 +89,22 @@ describe("furniture and casework footprints in the script kit", () => {
     expect(planOf(both).props?.componentFootprints).toStrictEqual({ furniture: true, casework: true });
   });
 
+  it("reads a switch once and stores the choice it validated", async () => {
+    const start = await room("plumbing");
+    let reads = 0;
+    const changed = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, {
+      get casework() { return ++reads === 1; },
+    }), start);
+    expect(planOf(changed).props?.componentFootprints).toStrictEqual({ casework: true });
+    expect(reads).toBe(1);
+  });
+
+  it("refuses a misspelled second switch rather than applying only part of the request", async () => {
+    const start = await room("plumbing");
+    const options = { furniture: true, casewrk: false };
+    await expect(run((ctx) => documents.componentFootprints(ctx, planOf(start).id, options), start)).rejects.toThrow(/casewrk.*casework/);
+  });
+
   it("refuses a view that isn't one, a ceiling plan and an empty request", async () => {
     const start = await run((ctx) => {
       const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });

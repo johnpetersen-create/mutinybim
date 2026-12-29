@@ -1876,6 +1876,7 @@ export interface FloorPlansSpec {
 }
 
 const FLOOR_PLANS_OPTIONS = knownOptionKeys<FloorPlansSpec>({ levels: true });
+const FOOTPRINT_OPTIONS = knownOptionKeys<ComponentFootprintsSpec>({ furniture: true, casework: true });
 
 export interface FloorPlansResult {
   /** The new plans, lowest floor first. */
@@ -4193,8 +4194,10 @@ export const documents = {
     const view = onWorking(ctx, "documents.componentFootprints", (model) => model.elements[viewId]);
     if (!view || view.kind !== "view" || view.deleted) throw new ScriptRunError(`documents.componentFootprints: ${viewId} isn't a view the script reads. Give its id and include views in reads.kinds.`);
     if (view.viewType !== "floor_plan") throw new ScriptRunError("documents.componentFootprints: choose a floor plan.");
-    if (spec.furniture === undefined && spec.casework === undefined) throw new ScriptRunError("documents.componentFootprints: say whether to draw furniture, casework or both.");
-    ctx.edit({ type: "set_view_properties", viewId, props: { componentFootprints: changedComponentFootprints(view.props, spec) } });
+    assertKnownOptions(spec, FOOTPRINT_OPTIONS, "documents.componentFootprints");
+    const { furniture, casework } = spec;
+    if (furniture === undefined && casework === undefined) throw new ScriptRunError("documents.componentFootprints: say whether to draw furniture, casework or both.");
+    ctx.edit({ type: "set_view_properties", viewId, props: { componentFootprints: changedComponentFootprints(view.props, { furniture, casework }) } });
   },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {

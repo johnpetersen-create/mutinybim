@@ -40,11 +40,12 @@ export function componentFootprintsOf(props: { readonly componentFootprints?: Co
  */
 export function changedComponentFootprints(props: { readonly componentFootprints?: ComponentFootprints } | undefined, change: ComponentFootprints): ComponentFootprints {
   const { furniture, casework } = props?.componentFootprints ?? {};
+  const { furniture: nextFurniture, casework: nextCasework } = change;
   return {
     ...(typeof furniture === "boolean" ? { furniture } : {}),
     ...(typeof casework === "boolean" ? { casework } : {}),
-    ...(change.furniture === undefined ? {} : { furniture: change.furniture }),
-    ...(change.casework === undefined ? {} : { casework: change.casework }),
+    ...(nextFurniture === undefined ? {} : { furniture: nextFurniture }),
+    ...(nextCasework === undefined ? {} : { casework: nextCasework }),
   };
 }
 
