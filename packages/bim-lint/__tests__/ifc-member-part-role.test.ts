@@ -87,6 +87,36 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
     expect(findings(m.head)).toEqual(["clash-hard: mullion + sa-s1", "clash-hard: sa-s1 + wall"]);
   });
 
+  it("a member cast into a wall or a beam is left to the cast-in check, and a duct through it still clashes", () => {
+    const seen = (m: Model) => lint(m.head).filter((f) => f.rule.startsWith("clash-") || f.rule === "cast-in-host").map((f) => `${f.rule}: ${[...f.elementIds].sort().join(" + ")}`).sort();
+    const castIn = (m: Model, partId: string, hostId: string) => m.ok({ type: "set_cast_in", partIds: [partId], hostId });
+    // Wholly in the wall, then 100 mm out of each face: only a member that says it is cast in has to stand in its host.
+    for (const [depth, out] of [[100, []], [400, ["cast-in-host: post + wall"]]] as const) {
+      const m = walled();
+      place(m, "post", piece(MEMBER, [100, depth, 2800]), 5000, 0);
+      expect(seen(m)).toEqual([]);
+      castIn(m, "post", "wall");
+      expect(seen(m)).toEqual(out);
+      m.duct("sa", SUPPLY, [[5000 / FT, -8], [5000 / FT, 8]], 5);
+      expect(seen(m)).toEqual([...out, "clash-hard: post + sa-s1", "clash-hard: sa-s1 + wall"]);
+    }
+    // The rafter is let 40 mm into the beam and stands out of it everywhere else.
+    const beam = rafterOnBeam(MEMBER);
+    castIn(beam, "rafter", "beam");
+    expect(seen(beam)).toEqual(["cast-in-host: beam + rafter"]);
+  });
+
+  it("a part cast into a member meets it by design, and is reported once where it comes out", () => {
+    const at = (height: number, cast: boolean) => {
+      const m = new Model();
+      place(m, "post", piece(MEMBER, [400, 400, 2400]), 5000, 3000);
+      place(m, "cage", piece(null, [300, 300, height]), 5000, 3000);
+      if (cast) m.ok({ type: "set_cast_in", partIds: ["cage"], hostId: "post" });
+      return lint(m.head).filter((f) => f.rule.startsWith("clash-") || f.rule === "cast-in-host").map((f) => f.rule);
+    };
+    expect([at(2300, false), at(2300, true), at(2600, true)]).toEqual([["clash-hard"], [], ["cast-in-host"]]);
+  });
+
   it("equipment and other generic parts standing in a member are still hard clashes", () => {
     for (const other of [piece(null, [900, 900, 1500], "mechanical_equipment"), piece(null, [900, 900, 1500]), piece("IfcCovering", [900, 900, 1500])]) {
       const m = walled();
