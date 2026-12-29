@@ -487,7 +487,8 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     const lo = Math.max(base, box.min[2]), hi = Math.min(top, box.max[2]);
     if (b - a < 1 || hi - lo < 1) { leave(f, EMPTY_AT_END); continue; }
     // A hole the wall's whole length would leave no wall, or two walls where the file has one.
-    if (a === 0 && b === length) return { reason: EMPTY_OPENING_WHOLE_LENGTH };
+    // Both ends are rounded, and a turned wall's length isn't, so within 1 mm.
+    if (a <= CUT_MATCH_MM && b >= length - CUT_MATCH_MM) return { reason: EMPTY_OPENING_WHOLE_LENGTH };
     const width = round(b - a);
     // Flush with an end, it stays on it: the model refuses an opening even a hair past its wall's end.
     const offset = a === 0 ? width / 2 : b === length ? length - width / 2 : (a + b) / 2;
