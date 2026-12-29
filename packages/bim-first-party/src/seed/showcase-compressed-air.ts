@@ -40,7 +40,7 @@ export function airRingSheet(model: ModelState): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "ONE RING, TWO CONCURRENT LOADS", bold: true }] },
         { runs: [{ text: "The single feed enters the long side at its midpoint. Two lateral pipes on the opposite side draw air simultaneously." }] },
-        { runs: [{ text: "Run compressed-air-loop to test these example conditions on the pictured loop. The source is 100 psig. West draws 20 SCFM and east draws 35 SCFM at 20 °C and 101.325 kPa absolute." }] },
+        { runs: [{ text: "Run compressed-air-loop. At 100 psig, west draws 20 SCFM and east draws 35 SCFM at 20 °C and 101.325 kPa absolute. Then compare the same west load with east idle at 0 SCFM." }] },
         { runs: [{ text: "Use plumbing.compressedAirLoop on system p146-air with the actual pipe bore, roughness and loss coefficients for each span. Compare the gauge pressure at both ends with the required pressure." }] },
         { runs: [{ text: "Steady dry air only. Check valves, regulators, moisture, leaks and compressor capacity separately." }] },
       ] },

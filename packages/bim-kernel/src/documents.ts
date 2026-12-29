@@ -388,7 +388,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -414,8 +414,7 @@ export interface ResolvedViewProps {
   readonly lockedGroups: ReadonlySet<ViewTemplateLockKey>;
 }
 
-/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
-export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+const KERNEL_VIEW_KEYS = [
   "viewTemplateId",
   "level",
   "markerLevelId",
@@ -487,13 +486,22 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lastReviewedRevision",
   "camera3d",
   "cropBox3d",
+  "walkProfile",
   "walkCourse",
   "walkGame",
   "atmosphere",
   "flythrough",
   "workingFor",
   "locked",
-]);
+] as const satisfies readonly (keyof ViewProps)[];
+
+type MissingViewKey = Exclude<keyof ViewProps, keyof ViewGraphicsHints | (typeof KERNEL_VIEW_KEYS)[number]>;
+/** Fails to compile when `ViewProps` gains a kernel key this list lacks. Add-ons declare theirs on `ViewGraphicsHints`. */
+const exhaustive: MissingViewKey extends never ? true : MissingViewKey = true;
+void exhaustive;
+
+/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
+export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set(KERNEL_VIEW_KEYS);
 
 function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

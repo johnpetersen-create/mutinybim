@@ -6,7 +6,7 @@ import type { PackReadDef } from "@permitzip/bim-kernel/packs";
 import { addMoney, decimalRatio, measure, measureIn, money, roundMinorRatio, UnitError, type MoneyAmount } from "@permitzip/bim-units";
 import { modelCodeOutsideNec } from "../connections/recorded-code";
 import { recordedNec } from "./modeled-fill";
-import { conductorAmpacity, effectiveImpedance, installedConduitFill, isStandardRating, protection, voltageDrop } from "./nec";
+import { conductorAmpacity, effectiveImpedance, installedConduitFill, isStandardRating, meetsVoltageDropTarget, protection, voltageDrop } from "./nec";
 
 // Alternatives are complete inventories of ordinary two-wire circuits on
 // proposed runs. A template contributes only its measured length. Neither
@@ -119,7 +119,7 @@ function screen(model: Model, nec: NecEdition, spec: Study, option: Alternative)
       const dropPct = c && z9 && lengthM !== null
         ? voltageDrop(z9.ze, q(c.loadA, "A"), q(measureIn(measure("length", lengthM, "m"), "ft"), "ft"), q(c.volts, "V"), 1).pct
         : null;
-      if (dropPct === null || !Number.isFinite(dropPct) || dropPct > spec.maxDropPct) issues.push(`${id}: check voltage drop.`);
+      if (!meetsVoltageDropTarget(dropPct, spec.maxDropPct)) issues.push(`${id}: check voltage drop.`);
       return { id, size, allowableA: amp.allowable, dropPct, adjustment: amp.adjustmentFactor };
     });
     return { metric: g.metric, currentCarrying, lengthM, fill: fill.status, fillPct: fill.status === "unverified" ? null : fill.usedPct, circuits };

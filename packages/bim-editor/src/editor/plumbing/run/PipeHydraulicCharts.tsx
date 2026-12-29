@@ -64,7 +64,7 @@ export function PipeHydraulicCharts({
   const cFactor = DEFAULT_C[material] ?? 130
   const nomIn = segmentEl.size.shape === 'pipe' ? Math.round((segmentEl.size.nominalMm / 25.4) * 100) / 100 : 1
 
-  const activeCurveId = report.method.demandCurve ?? 'ashrae_d'
+  const activeCurveId = report.method.demandCurve ?? 'legacy_fit'
   const activeCurveLabel = report.method.demandCurveLabel ?? 'Hunter-style power fit'
 
   // 1. Hunter curve SVG coordinates (viewBox 240 x 116)

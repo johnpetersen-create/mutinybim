@@ -23,7 +23,7 @@ import { SQUARE_DEPTH_OLDER_PEER } from "./beam-depth-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
-import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { ELEMENT_FEATURE_ID_PATTERN, ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader, requireKind } from "../model";
 import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_OFFSET_MM, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
@@ -185,7 +185,7 @@ export const elementCommandSchemas = strictCommands([
     type: z.literal("set_slab_edge_thickening"),
     slabId: idSchema,
     /** Names the thickening within the slab: setting an id it already has changes that one; a new id adds one. */
-    thickeningId: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/, "a thickening id of letters, digits, _ . - (at most 40)"),
+    thickeningId: z.string().regex(ELEMENT_FEATURE_ID_PATTERN, "a thickening id of letters, digits, _ . - (at most 40)"),
     /** Null removes it. Neither the slab's outline nor its thickness changes. */
     thickening: z
       .object({
@@ -208,7 +208,7 @@ export const elementCommandSchemas = strictCommands([
     type: z.literal("set_wall_cut"),
     wallId: idSchema,
     /** Names the cut within the wall: setting an id it already has replaces that one; a new id adds one. */
-    cutId: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/, "a cut id of letters, digits, _ . - (at most 40)"),
+    cutId: z.string().regex(ELEMENT_FEATURE_ID_PATTERN, "a cut id of letters, digits, _ . - (at most 40)"),
     /** Null removes it. The wall's line, thickness and height don't change. */
     cut: z
       .object({

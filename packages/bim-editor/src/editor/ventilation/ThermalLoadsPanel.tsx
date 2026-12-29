@@ -83,6 +83,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { loadRunSchema, solved } from './load-run-answer'
 import { ventilationEngine } from './pack'
+import type { RailSectionProps } from '../contributions/types'
 import { VelocityPlaybackPanel } from './VelocityPlaybackPanel'
 
 const LazyScenarioComparePanel = lazy(() =>
@@ -92,7 +93,7 @@ const LazyPerformanceLibraryPanel = lazy(() =>
   import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
 )
 
-export interface ThermalLoadsPanelProps {
+export interface ThermalLoadsPanelProps extends Pick<RailSectionProps, 'vectorViewer' | 'onOpenModel3d'> {
   /** Null while the model is loading. */
   readonly model: ModelState | null
   readonly error?: string | null
@@ -1196,6 +1197,8 @@ export function buildThermalLoadCommands(model: ModelState, snapshot: ThermalPan
  * preview + external solver hook), coil check, and ASHRAE 62.1 multi-zone Ev.
  */
 export function ThermalLoadsPanel({
+  vectorViewer,
+  onOpenModel3d,
   model,
   error,
   canEdit,
@@ -1567,7 +1570,7 @@ export function ThermalLoadsPanel({
         </p>
       ) : null}
 
-      <VelocityPlaybackPanel model={model} />
+      <VelocityPlaybackPanel model={model} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d} />
       <Tabs defaultValue="loads" className="flex flex-col gap-3">
         <TabsList className="w-full" aria-label="Thermal analysis views">
           <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">

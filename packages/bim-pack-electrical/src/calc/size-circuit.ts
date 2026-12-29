@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { criteriaCite, necCite, type NecEdition, CONDUCTOR_SIZES, materialLabel, sizeIndex, sizeLabel, type ConductorSize, CONDUIT_TABLE9_RACEWAY, INSULATION_TEMP_C, type CalcIssue, type CalcOutput, type CalcStep, type CalcValue, type Citation, type DesignCriteria, q, round } from "@permitzip/bim-calc";
-import { conductorAmpacity, conduitFill, conduitLabel, defaultTerminalTemp, effectiveImpedance, equipmentGround, isStandardRating, nextStandardRating, protection, voltageDrop, type AmpacityResult, type FillResult, type TempRating } from "./nec";
+import { conductorAmpacity, conduitFill, conduitLabel, defaultTerminalTemp, effectiveImpedance, equipmentGround, isStandardRating, nextStandardRating, meetsVoltageDropTarget, protection, voltageDrop, type AmpacityResult, type FillResult, type TempRating } from "./nec";
 
 /**
  * Size one branch circuit or feeder: the load at 125% continuous, the
@@ -208,11 +208,11 @@ export function sizeCircuit(nec: NecEdition, criteria: DesignCriteria, input: Si
     } else {
       const atMin = vdChosen;
       steps.push({ label: "Voltage drop at the minimum size", detail: `${sys.phases === 3 ? "√3" : "2"} x ${loadA} A x ${round(atMin.z.ze, 4)} Ω/kft x ${input.length_ft} ft${sets > 1 ? ` / ${sets} sets` : ""} = ${round(atMin.volts, 2)} V (${round(atMin.pct, 2)}% of ${input.voltage_v} V); target ${target}%`, cite: [vdCite(minimum.size), targetCite, noteCite] });
-      if (atMin.pct > target + 1e-9) {
+      if (!meetsVoltageDropTarget(atMin.pct, target)) {
         const bigger = candidates.filter((s) => sizeIndex(s) > sizeIndex(minimum.size));
         const ok = bigger.find((s) => {
           const v = vdOf(s);
-          return v !== null && v.pct <= target + 1e-9;
+          return meetsVoltageDropTarget(v?.pct ?? null, target);
         });
         if (ok) {
           chosen = ok;
@@ -234,7 +234,7 @@ export function sizeCircuit(nec: NecEdition, criteria: DesignCriteria, input: Si
       const combined = input.upstream_voltage_drop_pct + vdChosen.pct;
       const cCite = criteriaCite(criteria, `${criteria.electrical.combinedVoltageDropPct}% combined feeder and branch target`);
       values.push({ key: "combined_voltage_drop_pct", label: "Feeder + branch voltage drop", value: round(combined, 2), unit: "pct", cite: [cCite] });
-      if (combined > criteria.electrical.combinedVoltageDropPct + 1e-9) issues.push({ severity: "warning", message: `Feeder plus branch drop is ${round(combined, 2)}%, over the ${criteria.electrical.combinedVoltageDropPct}% combined target.`, cite: [cCite, noteCite] });
+      if (!meetsVoltageDropTarget(combined, criteria.electrical.combinedVoltageDropPct)) issues.push({ severity: "warning", message: `Feeder plus branch drop is ${round(combined, 2)}%, over the ${criteria.electrical.combinedVoltageDropPct}% combined target.`, cite: [cCite, noteCite] });
     }
   }
   if (chosen !== minimum.size && ocpdA <= 20 && sizeIndex(chosen) > sizeIndex("10")) {

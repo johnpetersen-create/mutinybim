@@ -1011,6 +1011,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("massing-compare reads the three Lot M-1 options in one table and places it live on a sheet", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["massing-compare"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const units = "units: The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
+    expect(result.report).toMatchObject([
+      { label: "Massing options compared", value: { rows: [
+        { option: "Option A: bar", grossSf: 38_400, storeys: 4, coveragePct: 40, envelope: "pass", worstBreach: null, units: null, totalDevelopmentCostUsd: 9_180_000, notAvailable: [units] },
+        { option: "Option B: L", grossSf: 42_500, storeys: 5, envelope: "pass", worstBreach: null, units: null, notAvailable: [units] },
+        { option: "Option C: podium and tower", grossSf: 45_200, storeys: 7, envelope: "fail", worstBreach: "The top is 87 ft above the lowest floor, 12 ft over the 75 ft height cap.", units: null, notAvailable: [units] },
+      ] } },
+    ]);
+    const block = Object.values(result.model.elements).find((el) => el.kind === "drawing_item" && el.shape === "field_block" && el.block?.calc?.template === "civil.massing_compare" && el.block?.title === "LOT M-1 MASSING OPTIONS");
+    expect(block).toMatchObject({ block: { subjectId: "massing-lot", calc: { options: { group1: "massing-opt-bar", group2: "massing-opt-l", group3: "massing-opt-tower", maxFar: "parcel", maxCoveragePct: 60 } } } });
+    expect(Object.values(result.model.elements).some((el) => el.kind === "sheet" && el.number === "C-139")).toBe(true);
+  }, 120_000);
+
   it("hosted-finish draws the approved patch and the upper slab on the G-915 section", async () => {
     const { model } = await run("hosted-finish");
     const source = KIT_EXAMPLE_SOURCES["hosted-finish"] ?? "";
@@ -1934,6 +1949,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("check-turn-supports excuses both supports and reports the post on G-451 without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["check-turn-supports"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { value: { state: "not-proven", supportsExcused: ["LOW-A", "HIGH-A"], touchingByDeg: null } },
+      { value: { state: "blocked", supportsExcused: ["LOW-A", "HIGH-A"], meets: "POST-A" } },
+    ]);
+  }, 120_000);
+
   it("yard-race names what stops each machine on G-452 and finishes the race without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["yard-race"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -2848,8 +2874,9 @@ export default defineScript({
     expect(result.steps).toBe(0);
     expect(result.model.revision).toBe(0);
     expect(result.report).toEqual([
-      { label: "Owner estimate", value: expect.objectContaining({ coverage: "partial", total: { minor: 21_328_000, currency: "USD" }, noPrice: ["+140 ft of 23 21 13 (CHW header piping)", "+1 ea of 26 24 00 to demolish (old switchboard)"] }) },
-      { label: "GC bid", value: expect.objectContaining({ coverage: "complete", total: { minor: 23_890_000, currency: "USD" }, noPrice: [] }) },
+      { label: "Owner estimate", value: expect.objectContaining({ coverage: "partial", total: { minor: 21_328_000, currency: "USD" }, noPrice: ["+140 ft of 23 21 13 (CHW header piping)", "+1 ea of 26 24 00 to demolish (old switchboard)", "+60 ft of pipe"] }) },
+      // The GC rates cold-water pipe only: 40 ft × $34 more, and the sanitary share is named.
+      { label: "GC bid", value: expect.objectContaining({ coverage: "partial", total: { minor: 24_026_000, currency: "USD" }, noPrice: ["+20 ft of pipe (Sanitary)"] }) },
     ]);
   }, 120_000);
 
@@ -2932,7 +2959,7 @@ export default defineScript({
     const result = await run("seismic-base-shear");
     // Hand check: Ta = 0.028 × 100^0.8 = 1.1147 s; Cs = min(1.0/8 = 0.125, 0.6/(1.1147 × 8) = 0.067283), above 0.044; V = 0.067283 × 6,000 = 403.70 kip.
     expect(result.report).toEqual([
-      { label: "Seismic base shear (ASCE 7-22 §12.8)", value: { t: "1.1147 s", cs: "0.067283", cs_governs: "Eq. 12.8-3", base_shear: "403.7 kip", s1_floor: "not applicable (S1 < 0.6g)", reference_cases: 3, warnings: [] } },
+      { label: "Seismic base shear (ASCE 7-22 §12.8)", value: { ta: "1.1147 s", t: "1.1147 s", cs: "0.067283", cs_governs: "Eq. 12.8-4", base_shear: "403.7 kip", s1_floor: "not applicable (S1 < 0.6g)", method: expect.stringMatching(/^Method 2 of ASCE 7-22 §12\.8\.1\.1/), reference_cases: 3, warnings: [] } },
       { label: "Without S1", value: [expect.stringMatching(/^Not checked: S1 was not given/)] },
     ]);
     const sheet = ofKind(result.model, "sheet").find((s) => field<string>(s, "number") === "S-791");
@@ -2984,6 +3011,7 @@ export default defineScript({
     expect(text).toContain("Revision 1 — accepted (lead reviewer, sample-design-team)");
     expect(text).toContain("Revision 2 — awaiting-response (lead reviewer, sample-design-team)");
     expect(text).toContain("History: revision 1 accepted on 2026-03-03 — earlier-revision");
+    expect(text).toContain("History: revision 2 accepted on 2026-03-11 — delegate-not-checked");
   }, 120_000);
 
   it("wall-junctions CLI reports plan coverage and its repair, then a wall clear under an off-centre gable ridge", async () => {

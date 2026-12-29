@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { builtinCalcRegistry, PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { asElementId, GLOBAL_PARTITION, withUpgradePolicy, type DeterminationElement, type ModelState } from "@permitzip/bim-kernel";
 import { activePackSet, PACK_READ_POINT, WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
@@ -114,4 +115,48 @@ it("preserves half-cent ties when pricing three wires and ranks the actual cheap
 
 it("refuses a voltage that overflows the percentage drop without throwing", () => {
   expect(compareRacewayCosts(fixture(), { ...study, circuits: study.circuits.map(c => ({ ...c, volts: Number.MIN_VALUE })) })).toHaveProperty("refused");
+});
+
+it("keeps the cheaper split at exactly 3% voltage drop but excludes it a millimetre later", () => {
+  // NEC Ch. 9 Table 9, #12 copper in steel at unity PF: 2 ohms per 1000 ft.
+  // At 75 ft one-way, 2 x 12 A x 2 x 75/1000 = 3.6 V out of 120 V.
+  const edge = run({}, fixture(22860));
+  const pair = edge.alternatives.find(a => a.id === "split");
+  expect(pair?.groups[0]?.circuits[0]?.dropPct).toBeCloseTo(3, 12);
+  expect(edge.winner).toBe("split");
+  expect(pair?.issues).toEqual([]);
+  expect(pair?.total?.minor).toBe(60022);
+
+  const beyond = run({}, fixture(22861));
+  const over = beyond.alternatives.find(a => a.id === "split");
+  expect(over?.groups[0]?.circuits[0]?.dropPct).toBeGreaterThan(3);
+  expect(over?.issues.join()).toMatch(/voltage drop/);
+  expect(over?.total).toBeNull();
+  expect(beyond.winner).toBe("upsized");
+});
+
+it.each([
+  { volts: 120, loadA: 12, target: 3 },
+  { volts: 277, loadA: 12, target: 360 / 277 },
+  { volts: 120, loadA: 1.2e-9, target: 3e-10 },
+])("applies the same inclusive $target% limit to pricing, warnings and conductor selection", ({ volts, loadA, target }) => {
+  const registry = builtinCalcRegistry();
+  const criteria = {
+    ...PERMITZIP_DESIGN_CRITERIA,
+    electrical: { ...PERMITZIP_DESIGN_CRITERIA.electrical, branchVoltageDropPct: target },
+  };
+  // Same #12 copper, 75 ft, unity PF case as above. Scaling the load and
+  // limit together must still detect an extra millimetre.
+  for (const mm of [22860, 22861]) {
+    const over = mm > 22860;
+    const report = run({ circuits: study.circuits.map(c => ({ ...c, volts, loadA })), maxDropPct: target }, fixture(mm));
+    expect(report.winner).toBe(over ? "upsized" : "split");
+    const common = { system: "1ph_2w", voltage_v: volts, length_ft: mm / 304.8, power_factor: 1 };
+    const check = registry.run({ calc: "nec.voltage_drop", necEdition: "2023", criteria, inputs: { ...common, size: "12", load_a: loadA } });
+    if (!check.ok) throw new Error(check.reason);
+    expect(check.run.issues.some(issue => issue.severity === "warning")).toBe(over);
+    const sizing = registry.run({ calc: "nec.size_circuit", necEdition: "2023", criteria, inputs: { ...common, circuit: "branch", noncontinuous_load_a: loadA, ocpd_a: 20 } });
+    if (!sizing.ok) throw new Error(sizing.reason);
+    expect(sizing.run.values.find(v => v.key === "conductor")?.value).toBe(over ? "#10" : "#12");
+  }
 });

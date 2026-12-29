@@ -51,7 +51,7 @@ export const KEY_TILT_RADPS = 1.3;
  */
 export class WalkMotion {
   private readonly held = new Set<WalkKey>();
-  /** The arrow keys held to look around. */
+  /** The arrow keys held to look around, walking or not. */
   readonly look = new Set<LookKey>();
   private readonly velocity = new THREE.Vector3();
   /** The person's pace as a multiple of the distance-led speed (`walkSpeedFor`), 1 by default. The right-button wheel and the host's slider set it. */

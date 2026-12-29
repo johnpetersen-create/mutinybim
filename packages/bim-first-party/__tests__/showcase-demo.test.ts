@@ -1755,6 +1755,7 @@ describe("createShowcaseDemoModel", () => {
       "C-134",
       "C-135",
       "C-136",
+      "C-138",
       "C-301",
       "C-302",
       "C-303",
@@ -2894,7 +2895,7 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(50);
       } else if (sh.number === "P-146") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["ONE RING", "100 psig", "20 SCFM", "35 SCFM", drawingCaps("p146-air")]) expect(printed).toContain(text);
+        for (const text of ["ONE RING", "100 psig", "20 SCFM", "35 SCFM", drawingCaps("idle"), drawingCaps("p146-air")]) expect(printed).toContain(text);
         expect(JSON.stringify(model.elements["note-p146"])).toContain("plumbing.compressedAirLoop on system p146-air");
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p146")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
@@ -3266,7 +3267,7 @@ describe("createShowcaseDemoModel", () => {
         // One live calculation block and its note, no views: the seismic base shear table (showcase-seismic-base-shear.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["SEISMIC BASE SHEAR (SYNTHETIC CASE)", "SETS CS", "403.696"]) expect(printed).toContain(text);
+        for (const text of ["SEISMIC BASE SHEAR (SYNTHETIC CASE)", "SETS CS", "403.696", "METHOD 2, EQ. 12.8-4 SETS IT: CS =", "0.0672827"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-s701-seismic-base-shear")).toBe(true);
       } else if (sh.number === "C-134") {
         // A received control list against the saved benchmarks, worked by reviewSurveyControlList (survey-control-list.test.ts).

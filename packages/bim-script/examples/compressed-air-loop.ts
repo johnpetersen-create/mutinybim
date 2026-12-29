@@ -31,19 +31,21 @@ export default defineScript({
     const pipe = (segment: string, localK: number[]) => ({ segment, bore: mm(25), roughness: mm(0.002), localK });
     const psi = (n: number) => of("pressure", n, "psi");
     const load = (segment: string, scfm: number) => ({ segment, end: "end" as const, standardFlow: of("flow_air", scfm, "cfm"), minimumGauge: psi(95) });
-    const report = plumbing.compressedAirLoop(ctx, {
+    const solve = (eastScfm: number) => plumbing.compressedAirLoop(ctx, {
       system, source: { segment: feed.segment(1), end: "end", pressure: psi(100), reference: "gauge" },
       temperature: of("temperature", 25, "degC"), atmosphericPressure: of("pressure", 101325, "Pa"),
       standardTemperature: of("temperature", 20, "degC"), standardPressure: of("pressure", 101325, "Pa"),
-      loads: [load(west.segment(1), 20), load(east.segment(1), 35)],
+      loads: [load(west.segment(1), 20), load(east.segment(1), eastScfm)],
       pipes: [pipe(ring.segment(1), [0.4, 0.4]), pipe(ring.segment(2), [1.2]), pipe(ring.segment(3), [0.4, 0.2, 0.4]),
         pipe(ring.segment(4), [1.2]), pipe(feed.segment(1), [1]), pipe(west.segment(1), [1]), pipe(east.segment(1), [1])],
     });
+    const report = solve(35);
     ctx.report("Total SCFM", units.in_(report.totalStandardFlow, "cfm"));
     ctx.report("Maximum drop in psi", units.in_(report.maximumDrop, "psi"));
     ctx.report("Outlet pressures", report.outlets);
     ctx.report("Pipe spans", report.spans);
     ctx.report("Basis", report.basis);
     ctx.report("Warnings", report.warnings);
+    ctx.report("Outlet pressures with east idle", solve(0).outlets);
   },
 });

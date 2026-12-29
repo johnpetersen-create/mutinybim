@@ -14,6 +14,7 @@ import { activeClassRegistry, asElementId, hostIdOf, hostVoidsOf, typicalOfGroup
 import { modelInForce, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { ExportTargetError, exportTo } from "@permitzip/bim-kernel/formats";
 import { IFC_EXPORT_TARGET, danglingReferences, entityCounts, exportIfc, exportIfcSelection, readIfcSource, readStep, rootedEntities } from "../src";
+import { ofType, ref, refs, text } from "./a13a-ifc-support";
 
 const project = { id: "proj-chosen", name: "Showcase", number: "SC-1" };
 const TIME_STAMP = "2026-12-24T00:00:00Z";
@@ -32,6 +33,25 @@ const chosen = (ids: readonly string[], on: ModelState = model) =>
 it("writes a whole model through the format point byte for byte as exportIfc does", () => {
   const via = exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "model" } });
   expect(decode(via.bytes)).toBe(full.text);
+});
+
+it("keeps each ceiling's assigned material in both the whole model and a selection", () => {
+  const expected = [
+    ["clg-l1-studio", "Acoustic Ceiling Tile (2x4)"],
+    ["clg-l1-reception", "Gypsum Board"],
+  ] as const;
+  const selection = chosen(expected.map(([id]) => id));
+  for (const source of [full.text, decode(selection.bytes)]) {
+    const file = readStep(source);
+    const coverings = ofType(file, "IFCCOVERING");
+    const links = ofType(file, "IFCRELASSOCIATESMATERIAL");
+    for (const [id, name] of expected) {
+      const board = coverings.find((e) => text(e, 0) === full.report.globalIds[id]);
+      if (!board) throw new Error(`Missing ceiling ${id}`);
+      const materials = links.filter((e) => refs(e, 4).includes(board.id)).map((e) => file.entities.get(ref(e, 5)));
+      expect(materials.map((m) => [m?.type, text(m, 0)])).toEqual([["IFCMATERIAL", name]]);
+    }
+  }
 });
 
 it.each(IFC_CHOSEN_SAMPLES.map((s) => [s.name, s] as const))("writes the %s sample as G-926 says: its pieces, their storey and the site", (_name, sample) => {

@@ -79,7 +79,9 @@ export function changeTargetKey(target: ChangeTarget): string {
 
 /** `sha256:<hex>` over the canonical JSON of the deltas (sorted by group, then measure). What a classifier or answerer saw. */
 export function deltaDigest(deltas: readonly QuantityDelta[]): string {
-  const rows = [...deltas]
+  const rows = deltas
+    // Equal and opposite pricing shares add no quantity to the signed order.
+    .filter((d) => d.delta !== 0 || !("parts" in d))
     .map((d) => ({ measure: d.measure, group: d.group, delta: d.delta, unit: d.unit }))
     .sort((a, b) => a.group.localeCompare(b.group) || a.measure.localeCompare(b.measure));
   return `sha256:${sha256HexOf(canonicalize(rows))}`;

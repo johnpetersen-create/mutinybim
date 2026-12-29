@@ -33,6 +33,27 @@ export const ASHRAE_CURVE_POINTS: Readonly<Record<AshraeCurveId, readonly Demand
   ]),
 };
 
+/** IPC Table E103.3(3) flushometer-valve and flush-tank WSFU -> GPM points, one copy for the calc sheet and the pressure solve. */
+export const IPC_E103_CURVE_POINTS: Readonly<Record<"ipc_e_valve" | "ipc_e_tank", readonly DemandCurvePoint[]>> = {
+  ipc_e_valve: pts([
+    [5, 15], [10, 27], [15, 31], [20, 35], [25, 38], [30, 42], [40, 46], [50, 51], [60, 54],
+    [70, 58], [80, 61], [90, 64], [100, 67], [120, 73], [140, 77], [160, 82], [200, 91], [300, 108], [500, 143],
+  ]),
+  ipc_e_tank: pts([
+    [1, 3], [3, 6.5], [5, 9.4], [10, 14.3], [15, 18.4], [20, 22], [25, 25], [30, 28], [40, 33],
+    [50, 37.5], [60, 41.5], [70, 45], [80, 48], [90, 51], [100, 54], [120, 59], [140, 64], [160, 68.5], [200, 77], [300, 95], [500, 128],
+  ]),
+};
+
+/** The points a named curve is solved on; null when it has none here (a firm curve, the power fit). */
+export function demandCurvePointsOf(id: string | null | undefined): readonly DemandCurvePoint[] | null {
+  if (isAshraeCurveId(id)) return ASHRAE_CURVE_POINTS[id];
+  return id === "ipc_e_valve" || id === "ipc_e_tank" ? IPC_E103_CURVE_POINTS[id] : null;
+}
+
+/** What the demand is called when the system's own fixture-unit table gives it. */
+export const OWN_DEMAND_TABLE_LABEL = "System's own demand table";
+
 export const DEMAND_CURVE_LABELS: Readonly<Record<string, string>> = {
   ashrae_a: "ASHRAE Curve A (Restaurants)",
   ashrae_b: "ASHRAE Curve B (Hospitals / Hotels)",

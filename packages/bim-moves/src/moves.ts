@@ -62,7 +62,7 @@ export function isMoveAnswerCurrent(a: Pick<MoveAnswer, "basis">, b: Pick<MoveAn
   return a.basis.modelId === b.basis.modelId && a.basis.revision === b.basis.revision &&
     a.basis.moveKey === b.basis.moveKey && a.basis.geometryKey === b.basis.geometryKey;
 }
-type Body = { pieces: readonly Convex[]; grade: "exact" | "outer" | "unknown" | "reference"; reason: string; residency?: unknown;
+export type Body = { pieces: readonly Convex[]; grade: "exact" | "outer" | "unknown" | "reference"; reason: string; residency?: unknown;
   /** Which pieces of an "outer" body are the solid itself, in the order of `pieces`. The others only rule contact out. */
   exactPieces?: readonly boolean[];
   /** The lowest point of the solid itself, when an outer bound of a round piece may dip below it. */

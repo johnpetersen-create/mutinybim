@@ -169,6 +169,9 @@ export interface InspectorSectionProps {
 
 /** What a left-rail section is given while it is open (Model › Plan opens it). */
 export interface RailSectionProps {
+  /** Rails can present directional samples in the open model without changing its documents. */
+  readonly vectorViewer?: Pick<ModelViewer3D, 'setVectorField' | 'frameVectorField'>
+  readonly onOpenModel3d?: () => void
   readonly model: ModelState | null
   readonly error: string | null
   /** The level the open plan shows; null: the whole model. */

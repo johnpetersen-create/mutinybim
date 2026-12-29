@@ -125,7 +125,6 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`ensure_starter_level`](#ensure_starter_level) | kernel |
 | [`forward_question`](#forward_question) | kernel |
 | [`freeze_stage`](#freeze_stage) | kernel |
-| [`insert_library_view`](#insert_library_view) | kernel |
 | [`join_parts`](#join_parts) | kernel |
 | [`link_records`](#link_records) | kernel |
 | [`lock_category`](#lock_category) | kernel |
@@ -1301,13 +1300,6 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - stateDigest?: string
 - loads?: { lines: { key: string; unit: string; total: number; byBasis?: object }[] }
 - openFindings?: { id: string; severity: string; sourceKind?: string }[]
-
-## insert_library_view
-
-- viewId: string
-- idPrefix: string
-- name?: string
-- item: { itemId: string; revision: number; contentHash: string; body: object }
 
 ## join_parts
 

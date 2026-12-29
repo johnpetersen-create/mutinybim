@@ -61,7 +61,10 @@ shows only what this model uses:
 - In the Project hub, sections with nothing in them fold under **More**.
 - **Show** and **Linked models** start folded. Open one and it stays open.
 
-**Find a tool** (`/`) still searches every tool on every tab. `F9` still
+**Find a tool** (`/`) still searches every tool on every tab. The first time
+it opens a tool from a tab under **More tabs**, a short note under the ribbon
+says where that tab lives. **Show every tab** switches to Full; **Got it**
+closes the note, and it doesn't come back. `F9` still
 hides the panels and tools in either layout. Your choice is saved with the
 rest of your layout. Showcase sheet **G-946** shows which disciplines the model
 uses and how to reveal a hidden tab. A script can read the current counts with

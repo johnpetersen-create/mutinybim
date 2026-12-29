@@ -36,8 +36,8 @@ export const FEEDBACK_LOG_RFI_NUMBER = "G962-RFI-1";
 export const FEEDBACK_LOG_DETERMINATION = "g962-det-duct-under-beam";
 /** The clash check's id for the duct in the beam (`clash-hard`, its ids sorted), as the ledger names it. */
 export const FEEDBACK_LOG_FINDING = `lint_rule:clash-hard:${FEEDBACK_LOG_BEAM}|${FEEDBACK_LOG_DUCT}`;
-/** The lint rule's version a decision names (rules with no version of their own are "1"). */
-export const FEEDBACK_LOG_FINDING_VERSION = "1";
+/** Pin the version the example engineer reviewed. A future rule change must reopen this decision. */
+export const FEEDBACK_LOG_FINDING_VERSION = "13";
 /** The stored decision on the clash (its id is derived from the finding, the version and the copy). */
 export const FEEDBACK_LOG_DECISION: string = dispositionRecordId(FEEDBACK_LOG_FINDING, FEEDBACK_LOG_FINDING_VERSION);
 export const FEEDBACK_LOG_BLOCKS = { rfi: "blk-g962-rfi", decision: "blk-g962-clash-decision", determination: "blk-g962-determination" } as const;
