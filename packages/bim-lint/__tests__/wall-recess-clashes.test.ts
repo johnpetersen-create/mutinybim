@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * Clash checks read the recesses cut into a wall (issue #2365): what stands in one is clear of the wall, and what hits
- * the wall round or behind it still clashes. No command writes a recess yet, so the walls are given theirs directly.
+ * the wall round or behind it still clashes. The walls are given theirs directly, some that the command would refuse.
  */
 import { CLASS_POINT, CLASS_SOLIDS_POINT, hostVoidsOf, wallCutsOf, withUpgradePolicy, type BimElement, type ClassSolidPart, type Command, type PartTypeDefinition, type Wall, type WallCut, type WallRecess } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";

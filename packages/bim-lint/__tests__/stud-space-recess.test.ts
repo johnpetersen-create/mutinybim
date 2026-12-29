@@ -3,7 +3,7 @@
  * @jest-environment node
  *
  * A stud wall with a recess (issue #2365): what stands between the studs is no clash, but where a recess has taken the
- * studs away, what is left of the wall decides. No command writes a recess yet, so the wall is given its own directly.
+ * studs away, what is left of the wall decides. The wall is given its recesses directly.
  */
 import type { BimElement, Wall, WallRecess } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";

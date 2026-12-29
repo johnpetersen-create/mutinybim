@@ -57,7 +57,7 @@ describe("struct.member_clash and the studs of a layered wall", () => {
   });
 
   it("still finds one that stands partly in a recess of the wall, and leaves a header that passes through one", () => {
-    // No command writes a recess yet, so the wall is given one directly: 60 mm into its right face.
+    // The wall is given a recess directly: 60 mm into its right face.
     const cut = (w: ReturnType<typeof wall>, over: object) => {
       const own = w.m.head.elements["wall"];
       w.m.head = { ...w.m.head, elements: { ...w.m.head.elements, wall: { ...own, cuts: [{ id: "r", kind: "recess", face: "right", fromMm: 4 * FT, toMm: 6 * FT, bottomMm: 600, topMm: 2400, depthMm: 60, ...over }] } } } as never;

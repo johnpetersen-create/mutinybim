@@ -432,7 +432,7 @@ it("a project material that decides whether a wall's recesses are cut touches th
     type: "route_run", idPrefix: "d", levelId: "L1", domain: "duct", size: { shape: "rect", width: 50, height: 50 }, elevationMm: 1000,
     system: { id: "sa", kind: "supply_air", name: "Supply Air" }, points: [{ x: 2200, y: 8050 }, { x: 2800, y: 8050 }],
   } as Command]).model;
-  // No command writes a recess yet.
+  // The recess is put in directly.
   const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 2000, toMm: 3000, bottomMm: 500, topMm: 2000, depthMm: 120 }];
   const before = { ...built, elements: { ...built.elements, recessed: { ...built.elements["recessed"], cuts } } } as unknown as ModelState;
   const glazed = apply(before, [finish("glass")]);
