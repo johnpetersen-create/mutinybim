@@ -106,6 +106,8 @@ describe("the file", () => {
 
   it.each<[string, object]>([
     ["no schema", { file: { digest: sha384(text) } }],
+    ["a saved material with no data", { met: [{ id: "etype:material:PROJECT.BRICK", kind: "service_catalog", entry: { type: "material", id: "project.brick" } }] }],
+    ["an empty layer set", { met: [{ id: "etype:layer_set:PROJECT.BRICK", kind: "service_catalog", entry: { type: "material_layer_set", id: "project.brick", layers: [] } }] }],
     ["a phase that isn't text", { phase: 3 }],
     ["copies that aren't a list", { met: "x" }],
     ["a level without a height", { met: [{ id: "L1", kind: "level", name: "Level 1" }] }],
@@ -237,6 +239,23 @@ describe("materials, layer sets and types", () => {
     expect(said(r)).toContain('Edited in the model, and not in the new file: material "Brick": differs in color.');
     expect(said(r)).not.toContain("so any edit to it");
     expect(r.report.keptOriginal).toEqual(['material "Brick": edited in the model, and not in the new file: differs in color']);
+  });
+
+  it("never treats a later material edit as original when two copies claim the same id", () => {
+    const host = run(hostModel(), cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.brick", name: "Brick", color: "#222222" } }));
+    const { model, read, stored } = importInto(host, text);
+    const edited = recoloured(model, "Brick");
+    const brick = entryNamed(edited, "Brick");
+    const prior = read.met?.find(el => el.id === brick.id);
+    if (!prior) throw new Error("missing copy of Brick");
+    const after = { ...prior, entry: brick.entry };
+    const without = back(bare(edited), text, { keep: true });
+    for (const met of [[...(read.met ?? []), after], [after, ...(read.met ?? [])]]) {
+      const changed = patched(edited, stored.id, { met });
+      const withDuplicate = back(changed, text, { keep: true });
+      expect(withDuplicate.report.warnings[0]).toMatch(/record of this import is damaged/);
+      expect({ ...withDuplicate.report, warnings: withDuplicate.report.warnings.slice(1) }).toEqual(without.report);
+    }
   });
 
   it("the model had and the import used: as they were go through, edited since need the option", () => {

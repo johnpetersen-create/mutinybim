@@ -1,6 +1,6 @@
 import {
   DEFAULT_GROUPS, DEFAULT_GROUP_ID, DEFAULT_PHASES, DEFAULT_PHASE_ID, IFC_IMPORT_KIND, IFC_SET_KIND, MESH_FILE_KIND, ORGANIZATION_PARTITION, ORGANIZATION_SETTINGS_ID, asElementId, canonicalJson, elementValues, ifcImportOf, importFingerprint, importIdPrefix,
-  importStoreyLevels, keptQuantitiesHold, keptSetsFingerprint, sha384Digest, type BimElement, type IfcImportRecord, type ImportSource, type ModelState, type OrganizationEntry, type PlanImportOptions,
+  importStoreyLevels, keptQuantitiesHold, keptSetsFingerprint, projectLayerSetOf, projectMaterialOf, sha384Digest, type BimElement, type IfcImportRecord, type ImportSource, type ModelState, type OrganizationEntry, type PlanImportOptions,
 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, type BasePlacement } from "./base-moves";
 
@@ -68,13 +68,21 @@ export function rememberedImport(elements: Elements, imported: string, source: s
 /** What the import met, as records again. Null when a copy isn't what it should be: the record is damaged. */
 function metBy(record: IfcImportRecord): readonly BimElement[] | null {
   const out: BimElement[] = [];
+  const seen = new Set<string>();
   for (const copy of record.met ?? []) {
-    const fine = copy.kind === "level"
-      ? typeof Reflect.get(copy, "name") === "string" && Number.isFinite(Reflect.get(copy, "elevationMm"))
-      : copy.kind === "service_catalog" && typeof Reflect.get(Object(Reflect.get(copy, "entry")), "id") === "string";
-    if (!fine) return null;
-    // The kernel copied it from a level or a catalog entry, and what the import and the comparison read of it is there.
-    out.push({ ...copy, id: asElementId(copy.id), version: 0, authoredRev: {} } as BimElement);
+    // A model has one record per id. Otherwise the order of the copies decides whether an edit is hidden.
+    if (seen.has(copy.id)) return null;
+    seen.add(copy.id);
+    const el = { ...copy, id: asElementId(copy.id), version: 0, authoredRev: {} } as BimElement;
+    if (el.kind === "level") {
+      if (typeof el.name !== "string" || !Number.isFinite(el.elevationMm)) return null;
+    } else if (el.kind === "service_catalog") {
+      // Use the kernel's stored-asset readers, which check the record id and tolerate newer fields.
+      const id: unknown = Reflect.get(Object(el.entry), "id");
+      const own = { [el.id]: el };
+      if (typeof id !== "string" || (!projectMaterialOf(own, id) && !projectLayerSetOf(own, id))) return null;
+    } else return null;
+    out.push(el);
   }
   return out;
 }
