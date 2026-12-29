@@ -637,4 +637,3 @@ describe("importIfc: a slab placed through a map that mirrors it comes in as the
     expect(got.mesh[0]!.volumeMm3).toBeCloseTo(volumeOf(hipPlate()), 0);
   });
 });
-
