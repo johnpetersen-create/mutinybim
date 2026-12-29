@@ -188,7 +188,7 @@ export interface IfcExportApproximation {
   readonly elementId: string;
   /** The IFC class it would be written as ("IfcBuildingElementProxy"). */
   readonly ifcClass: string;
-  /** "proxy", "predefined_type", "placeholder_body", "no_body" or "mesh". */
+  /** "proxy", "predefined_type", "placeholder_body", "no_body", "mesh" or "without_recesses" (a wall written whole). */
   readonly kind: string;
   readonly why: string;
 }
