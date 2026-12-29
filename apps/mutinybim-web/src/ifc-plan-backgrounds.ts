@@ -74,6 +74,8 @@ function workerFailure(error: unknown): FileFailure | "memory" {
   const { code, killed, signal } = error as { readonly code?: unknown; readonly killed?: unknown; readonly signal?: unknown };
   if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "output";
   if (killed && signal === "SIGKILL") return "timeout";
+  // Nothing here sent that signal, so the system did, to get its memory back.
+  if (signal === "SIGKILL") return "memory";
   // It started and died on the file: a number is its exit code, a signal is how it crashed.
   if (typeof code === "number" || typeof signal === "string") return "unread";
   throw error;
@@ -171,29 +173,32 @@ export type HostedPlans = ReturnType<typeof hostedPlans>;
 export async function scriptPlans(model: ModelState, views: readonly ViewElement[], read: HostedPlans, allowed: Allowed, onMissing?: (words: string) => void) {
   const result: Record<string, readonly SheetReference[]> = {};
   const levels = modelLevels(model);
-  const byCut = new Map<string, readonly SheetReference[]>();
+  const byCut = new Map<string, { references: readonly SheetReference[]; missing: string }>();
   for (const view of views) {
     const cut = backgroundCutFor(view, levels, [], { elements: model.elements });
     if (cut?.kind !== "plan") continue;
     const key = JSON.stringify(cut);
-    let references = byCut.get(key);
-    if (!references) {
+    let drawn = byCut.get(key);
+    if (!drawn) {
       if (byCut.size >= 8) throw new Error("Render fewer linked plans together.");
       // Process failures can include the command line, local paths and user-supplied linked file labels.
       const answer = await read(model.modelId, cut, allowed).catch((error: unknown) => {
         if (error instanceof PlanCutFailure) throw error;
         throw new Error("The linked plan is unavailable. Check access and the current IFC revision before retrying.");
       });
-      if (answer.skipped.length) {
-        const missing = `Linked files missing from "${view.name}": ${answer.skipped.map(s =>
-          `"${s.label.slice(0, 400)}": ${s.reason}${s.levelChoice?.options.length ? " Choose it in the view's properties." : ""}`).join(" ")}`;
-        if (!onMissing || !answer.backgrounds.length) throw new Error(`${missing} To go on without a file, hide it in the view.`);
-        onMissing(missing);
-      }
-      references = answer.backgrounds.map(b => sheetReferenceOf(b.plan));
-      byCut.set(key, references);
+      drawn = {
+        references: answer.backgrounds.map(b => sheetReferenceOf(b.plan)),
+        missing: answer.skipped.map(s =>
+          `"${s.label.slice(0, 400)}": ${s.reason}${s.levelChoice?.options.length ? " Choose it in the view's properties." : ""}`).join(" "),
+      };
+      byCut.set(key, drawn);
     }
-    result[view.id] = references;
+    if (drawn.missing) {
+      const missing = `Linked files missing from "${view.name}": ${drawn.missing}`;
+      if (!onMissing || !drawn.references.length) throw new Error(`${missing} To go on without a file, hide it in the view.`);
+      onMissing(missing);
+    }
+    result[view.id] = drawn.references;
   }
   return result;
 }

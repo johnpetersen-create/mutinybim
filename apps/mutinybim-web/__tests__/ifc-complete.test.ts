@@ -26,6 +26,7 @@ describe.each([3, 20_000])("a file of %i objects", (n) => {
   it.each([
     ["ends as written", END],
     ["lacks only its end line", "ENDSEC;"],
+    ["ends without its last semicolon", "ENDSEC;\nEND-ISO-10303-21"],
     ["has other line endings", "ENDSEC;\r\nEND-ISO-10303-21;\r\n"],
     ["has blank lines and spaces after it", `ENDSEC;\n\n   \t\n${" ".repeat(200_000)}`],
     ["is padded with zeros", `${END}${"\0".repeat(500)}`],

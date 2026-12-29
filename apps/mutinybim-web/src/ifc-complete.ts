@@ -39,7 +39,7 @@ function closes(text: string): boolean {
     last = statement;
     statement = "";
   }
-  return last === "ENDSEC" && !header && statement === "";
+  return last === "ENDSEC" && !header && (statement === "" || statement === "END-ISO-10303-21");
 }
 
 /**
