@@ -593,6 +593,7 @@ documents.exportDecisionTemplate :: exportDecisionTemplate(ctx: ScriptContext, d
 documents.exportModel :: exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 documents.extractProjectTemplate :: extractProjectTemplate(workspace: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }
 documents.ffeSchedule :: ffeSchedule(ctx: ScriptContext, input?: { name?: string; id?: string; rooms?: readonly string[] }): string
+documents.fitDiagram :: fitDiagram(ctx: ScriptContext, viewRef: string, panel: { width: Measure; height: Measure }): PrintedSize
 documents.flipWireArc :: flipWireArc(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, flipped?: boolean): void
 documents.floorPlans :: floorPlans(ctx: ScriptContext, spec?: { levels?: readonly string[] }): { made: readonly { id: string; name: string; level: string }[]; passedOver: readonly { level: string; reason: string }[]; strays: number }
 documents.formKinds :: formKinds(ctx: ScriptContext): readonly { kind: string; boundToElement: boolean }[]
@@ -962,6 +963,7 @@ parts.systemKinds :: systemKinds(domain?: string): readonly RegisteredSystemKind
 parts.typeChangeImpact :: typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact
 parts.unitAirPath :: unitAirPath(spec: UnitAirPathSpec): { sections: PartSection[]; sectionLinks: PartSectionLink[]; schematic: PartSchematic }
 parts.views :: views: readonly ("plan" | "front" | "side")[]
+plumbing.compressedAirLoop :: compressedAirLoop(ctx: ScriptContext, spec: CompressedAirLoopSpec): CompressedAirLoopReport
 plumbing.configureCodeRules :: configureCodeRules(ctx: ScriptContext, spec: PlumbingCodeRulesSpec): PlumbingCodeRulesResolved
 plumbing.connectCombustionVent :: connectCombustionVent(ctx: ScriptContext, spec: ConnectCombustionVentSpec): ConnectCombustionVentResult
 plumbing.drainEave :: drainEave(ctx: ScriptContext, spec: EaveDrainSpec): EaveDrainResult
@@ -1295,6 +1297,7 @@ thermal.compileEpJson :: compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonS
 thermal.envelopeCodeLimits :: envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet
 thermal.exportEpJson :: exportEpJson(ctx: ScriptContext, spec?: ExportEpJsonSpec): ScriptExportRequest
 thermal.importDesignDay :: importDesignDay(ctx: ScriptContext, spec: { equipmentId: string, controllerId?: string, sequenceId: string, seriesId: string, engineVersion: string, runId: string, ranAt: string, csv: string }): ChartDataSpec
+thermal.importVelocityFrames :: importVelocityFrames(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", grid: { x0Mm: number, y0Mm: number, dxMm: number, dyMm: number, nx: number, ny: number, zMm: number[] }, frames: { seconds: number, vectors: ([number, number, number] | null)[] }[], printFrame: number, printLayer: number, watchedIds?: string[], replacesRunId?: string }): void
 thermal.listPerformanceData :: listPerformanceData(ctx: ScriptContext): PerformanceDataSummary
 thermal.listWeatherStations :: listWeatherStations(): readonly WeatherStationDescriptor[]
 thermal.placeStagedRunChart :: placeStagedRunChart(ctx: ScriptContext, sheet: string, box: { x: Measure; y: Measure; width: Measure; height: Measure }, spec: StagedRunChartSpec): string
@@ -1303,7 +1306,7 @@ thermal.returnPlenum :: returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec)
 thermal.roomGainSchedule :: roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void
 thermal.runEnergyPlus :: runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
 thermal.setTracerSlice :: setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string }): void
-thermal.setVelocitySlice :: setVelocitySlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string }): void
+thermal.setVelocitySlice :: setVelocitySlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string, scale?: "low" | "room" }): void
 thermal.siteClimate :: siteClimate(ctx: ScriptContext): ResolvedSiteClimate
 thermal.stagedRunResult :: stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedRun
 thermal.unitAirStates :: unitAirStates(ctx: ScriptContext, unit: string | { id: string }): UnitAirStatesSummary

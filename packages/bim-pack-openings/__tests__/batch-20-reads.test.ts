@@ -119,7 +119,11 @@ describe("the add-on reads", () => {
       const out = read("openings.showcase_commands", { levelId: "L1" }, withSet) as { commands: Record<string, unknown>[] };
       expect(tables(out.commands)).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit]);
     });
-    it("when it can see no catalog record at all, it refuses rather than guess", () => {
+    it("adds both example tables to a standalone preview with a confirmed empty catalog", () => {
+      const out = read("openings.showcase_commands", { levelId: "L1" }, base, set, { holdsAll: () => true }) as { commands: Record<string, unknown>[] };
+      expect(tables(out.commands)).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit]);
+    });
+    it("without a scope or any visible catalog records, it refuses rather than guess", () => {
       const words = refusal(read("openings.showcase_commands", { levelId: "L1" }, sliced((el) => el.kind !== "service_catalog")));
       expect(words).toMatch(/can't see the model's catalog records/);
       expect(words).toMatch(/"service_catalog" to reads\.kinds/);

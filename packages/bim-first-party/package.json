@@ -14,7 +14,8 @@
   "description": "The MutinyBIM add-ons PermitZIP ships (Electrical, Plumbing and gas, Mechanical, Fire protection, Architecture), installed in every host (browser, model server, MCP routes, agent worker, tests) independent of the per-deployment add-on list. One import, one call: installFirstPartyAddOns().",
   "exports": {
     ".": "./src/index.ts",
-    "./seed": "./src/seed/index.ts"
+    "./seed": "./src/seed/index.ts",
+    "./add-on-preview": "./src/seed/add-on-preview.ts"
   },
   "peerDependencies": {
     "@permitzip/bim-kernel": "*",

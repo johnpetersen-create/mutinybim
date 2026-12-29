@@ -24,11 +24,11 @@ export default defineScript({
     ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic speed example", viewType: "floor_plan",
       props: { level: "Slice example", scale: 50 }, crop: { min: { x: -1200, y: -1800 }, max: { x: 11200, y: 8800 } } });
     const basis = { spaceId, solver: "Synthetic test", unit: "m/s" as const, x0Mm: 125, y0Mm: 125, zMm: 4100, dxMm: 250, dyMm: 250 };
-    thermal.setVelocitySlice(ctx, plan, { ...basis, runId: "sample-A", ranAt: "2026-01-01T00:00:00Z", rows: samples(0.09) });
+    thermal.setVelocitySlice(ctx, plan, { ...basis, scale: "room", runId: "sample-A", ranAt: "2026-01-01T00:00:00Z", rows: samples(0.42) });
     const sheet = documents.sheet(ctx, { number: "M-792", name: "Air speed sample only" });
     documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
-    // A later run needs only this update with its own provenance and cell values.
-    thermal.setVelocitySlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.12) });
+    // A later run keeps the room scale. Set scale to "low" to restore the original bands.
+    thermal.setVelocitySlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.62) });
     ctx.report("Synthetic velocity field", { spaceId, plan, sheet, runId: "sample-B" });
     ctx.label("Refresh synthetic speed overlay on M-792");
   },

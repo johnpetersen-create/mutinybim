@@ -434,15 +434,21 @@ describe('Wave 8 (#838.2): Inline schedule editing directly on sheets', () => {
       'This edits the shared type across 2 elements',
     )
 
-    // Clicking "Apply to all" explicitly commits the shared type command.
+    // Clicking "Apply to all" explicitly commits the shared type command, pinned to the
+    // revision it was planned on so a change that lands first refuses it.
     fireEvent.click(screen.getByTestId('sheet-schedule-confirm-apply'))
     expect(submit).toHaveBeenCalledTimes(1)
     expect(submit).toHaveBeenCalledWith(
       {
-        type: 'set_parameters',
-        id: 'sd-1',
-        scope: 'type',
-        values: { finish: 'Anodized' },
+        type: 'batch_edits',
+        label: 'Schedule cell edit',
+        expectedHeadRevision: model.revision,
+        commands: [{
+          type: 'set_parameters',
+          id: 'sd-1',
+          scope: 'type',
+          values: { finish: 'Anodized' },
+        }],
       },
       expect.stringContaining('Air Device Type Schedule'),
     )
@@ -477,7 +483,10 @@ describe('Wave 8 (#838.2): Inline schedule editing directly on sheets', () => {
     expect(screen.getByTestId('sheet-schedule-confirm-banner')).toHaveTextContent('Changes 1 of 2 items on this row. 1 is locked and stays as it is.')
     fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }))
     expect(submit).toHaveBeenCalledTimes(1)
-    expect(submit.mock.calls[0]?.[0]).toMatchObject({ type: 'set_parameters', id: 'sd-1', scope: 'instance', values: { zone_note: 'West Wing' } })
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      type: 'batch_edits', expectedHeadRevision: model.revision,
+      commands: [{ type: 'set_parameters', id: 'sd-1', scope: 'instance', values: { zone_note: 'West Wing' } }],
+    })
   })
 
   it('pauses groupedRows (>1 element) edits for explicit confirmation on Enter and blur, and commits only after clicking "Apply to all"', () => {
@@ -515,6 +524,7 @@ describe('Wave 8 (#838.2): Inline schedule editing directly on sheets', () => {
     expect(submit).toHaveBeenCalledTimes(1)
     expect(submit.mock.calls[0]?.[0]).toMatchObject({
       type: 'batch_edits',
+      expectedHeadRevision: model.revision,
       commands: expect.arrayContaining([
         expect.objectContaining({ type: 'set_parameters', id: 'sd-1', scope: 'instance', values: { zone_note: 'East Wing' } }),
         expect.objectContaining({ type: 'set_parameters', id: 'sd-2', scope: 'instance', values: { zone_note: 'East Wing' } }),

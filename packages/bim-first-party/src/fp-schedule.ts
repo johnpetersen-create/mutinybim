@@ -1,4 +1,5 @@
 import { fpTeeCommand, readTee, validateTeeMarkers } from "./fp-tee";
+import { valveLoss, transitionLoss, checkBodyLinks } from "./fp-fittings";
 import { z } from "zod";
 import { auditWet } from "./fp-evidence";
 import { contentDigestOfSync, parseContentDigest, utf8Bytes, copyPlainData, rederiveHosted, canonicalJson, commandSchema, isLiveElement, elementsOfKind, runEndOf, pipeDesignSchema, pipeDims, segmentLength3, portInfoIn, resolveConnectors, connectorRunFit, fittingFamily, familyMismatch, paramIssue, jointIssue, branchFitMessage, systemRules, type ModelState } from "@permitzip/bim-kernel";
@@ -160,7 +161,7 @@ export function readTree(model: ModelState, systemId: string) {
         edge.fromMm = from;
         edge.toMm = s;
         jobs.push({ id: branch.id, parent: index, fitting: id, port: port.id });
-        const rest: Edge = { ...edge, parent: index, children: [], fromMm: s,
+        const rest: Edge = { ...edge, minor:undefined, parent: index, children: [], fromMm: s,
           toMm: span, lengthFt: (span - s) / 304.8, riseFt: rise * ((span - s) / span) };
         edge.children.push(edges.length);
         index = edges.push(rest) - 1;
@@ -168,7 +169,8 @@ export function readTree(model: ModelState, systemId: string) {
         from = s;
         continue;
       }
-      throw Error("Unsupported hosted fitting " + id);
+      if (v?.kind !== "run_fitting") throw Error("Missing hosted fitting " + id);
+      (edge.minor ??= []).push(valveLoss(model,r,v));
     }
     const next = e[end.elementId];
     if (!isLiveElement(next) || next.id !== end.elementId) throw Error("Missing or mismatched downstream record " + end.elementId);
@@ -235,6 +237,13 @@ export function readTree(model: ModelState, systemId: string) {
       edge.head = { id: d.id, k: d.kGpmSqrtPsi, min: d.minPsi };
       continue;
     }
+    if (next?.kind === "run_fitting" && next.fittingType === "transition") {
+      take(next.id);
+      const { loss, downstreamId, downstreamPort } = transitionLoss(model,r,next);
+      (edge.minor ??= []).push(loss);
+      jobs.push({id:downstreamId,parent:index,fitting:next.id,port:downstreamPort});
+      continue;
+    }
     throw Error("Unsupported junction or unserved pipe " + r.id);
   }
   const unused = elementsOfKind(e,"run_segment","run_fitting")
@@ -280,6 +289,7 @@ export function readTree(model: ModelState, systemId: string) {
     branch.tee = { ...basis, role:"branch", k:marker.branchK };
     charged.add(parent);
   }
+  checkBodyLinks(model,edges);
   const solved = solveWet(edges);
   const audit = auditWet(model,sys.id,edges,solved,pipes);
   const junctions = Array.from(splits,([parent,id]) => {
@@ -322,7 +332,7 @@ export const FP_PIN = {
 
 export const FP_SCHEDULE = {
   id: "fire_protection.hydraulic_schedule",
-  label: "Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, hosted tees only and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Authored tee K uses outgoing flow and bore per path. An absent study means tee loss omitted. Incomplete pairs refuse. No supply or compliance assessment.",
+  label: "Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, supported fittings and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Authored tee K uses outgoing flow and bore per path. An absent study means tee loss omitted. Incomplete pairs refuse. Open study valves and same-material water reducers require authored body K referenced to the incoming bore. No supply or compliance assessment.",
   run(model, input, scope) {
     if (!complete(model,scope)) return { refused:"INCOMPLETE_SCOPE Complete FP scope required" };
     try {

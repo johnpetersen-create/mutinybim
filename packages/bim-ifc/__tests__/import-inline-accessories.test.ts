@@ -10,7 +10,7 @@
  * Now each comes back on the pipe it sat on, as far along it, as the same make (the library family its file name
  * says), with no openings of its own, and the pipe lists it again. What still can't come in stays linked with a reason.
  */
-import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, landImport, planIfcImport, validateModel, type BimElement, type IfcImportPlan, type ImportSource, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type IfcImportPlan, type ImportSource, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { runScript, sliceModel, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
@@ -94,7 +94,12 @@ describe("importIfc: inline items on a pipe come back on their pipe (#258, item 
     // It lands, every revision whole, and the model's checks find nothing wrong with the items or their pipes.
     const ids = new Set<string>(items.flatMap((item) => [twin(item.id)?.id ?? "", twin(item.host?.segmentId ?? "")?.id ?? ""]).filter((id) => id !== ""));
     for (const size of [undefined, 3]) {
-      const landed = landImport(empty(), plan.records, size ? { size } : {});
+      // FP-607 adds a valve on a wet fire protection system. Use the current server's
+      // service registry capability when landing that system and its dependents.
+      const landed = withUpgradePolicy(
+        (feature) => feature === PROTOCOL_FEATURES.servicesRegistry,
+        () => landImport(empty(), plan.records, size ? { size } : {}),
+      );
       expect(landed.dropped.filter((d) => ids.has(d.id as string))).toEqual([]);
       const on = inlineItems(landed.model).filter((f) => ids.has(f.id));
       expect(on).toHaveLength(count);

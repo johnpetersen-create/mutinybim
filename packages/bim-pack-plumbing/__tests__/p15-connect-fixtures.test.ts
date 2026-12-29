@@ -73,6 +73,11 @@ describe("Plumbing › Connect on four selected closets", () => {
     expect(fixtureConnectBlocked(m.head.elements, [], "drain")).toBe(FIXTURE_CONNECT_WORDS.selectFirst);
     expect(fixtureConnectBlocked(m.head.elements, ["san-s1"], "drain")).toBe(FIXTURE_CONNECT_WORDS.selectFirst);
     expect(fixtureConnectBlocked(m.head.elements, CLOSETS, "hot_water")).toBe(FIXTURE_CONNECT_WORDS.target.hot_water.noneHave);
+    // A hose bibb never has a vent, so nothing about its age or placing it again belongs in the reason.
+    m.place("hb-1", starter("hose-bibb"), 60 * FT, 3 * FT, 0, "HB-1");
+    const noVent = "None of the selected items has a vent connection.";
+    expect(fixtureConnectBlocked(m.head.elements, ["hb-1"], "vent")).toBe(noVent);
+    expect(previewFixtureConnect(m.head, ["hb-1"], "vent", "p15n")).toEqual({ refused: noVent });
     // A closet far from any drain (300 ft away) is refused in words; the near one still joins.
     m.place("wc-far", starter("wc-flush-tank"), 300 * FT, 300 * FT, 0, "WC-9");
     const preview = previewFixtureConnect(m.head, ["wc-1", "wc-far"], "drain", "p15x");

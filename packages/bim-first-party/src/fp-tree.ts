@@ -13,6 +13,7 @@ function lossPsi(q: number, length: number, bore: number, c: number) {
 
 export interface Terminal { id: string; k: number; min: number }
 export interface Pipe { id: string; lengthFt: number; insideIn: number; c: number; riseFt: number }
+export interface Minor { id:string; kind:"valve" | "transition"; k:number; referenceIn:number }
 export interface TeePath {
   id: string;
   markerId: string;
@@ -20,7 +21,7 @@ export interface TeePath {
   k: number;
   source: string;
 }
-export interface Edge extends Pipe { tee?: TeePath; fromMm?: number; toMm?: number; parent: number; children: number[]; head?: Terminal }
+export interface Edge extends Pipe { minor?: Minor[]; tee?: TeePath; fromMm?: number; toMm?: number; parent: number; children: number[]; head?: Terminal }
 
 // All solver and audit arrays share the edge index.
 export function wetSection<T>(items: readonly T[], index: number): T {
@@ -47,7 +48,10 @@ function losses(e: Edge, q: number) {
   const staticPsi = 0.433 * e.riseFt;
   const tee = e.tee;
   const teeLoss = tee && { ...tee, referenceIn:e.insideIn, psi:pressureLoss(q,{ k:tee.k, referenceIn:e.insideIn }) };
-  return { frictionPsi, staticPsi, ...(teeLoss ? { teeLoss, minorPsi:teeLoss.psi } : {}) };
+  const fittings = e.minor?.map(f => ({ ...f, psi:pressureLoss(q,f) }));
+  const minorPsi = (fittings ?? []).reduce((sum,f) => sum + f.psi,teeLoss?.psi ?? 0);
+  return { frictionPsi, staticPsi, ...(teeLoss ? { teeLoss } : {}), ...(fittings ? { fittings } : {}),
+    ...(teeLoss || fittings ? { minorPsi } : {}) };
 }
 
 // Linearize inlet pressure as a + bQ, combine parallel children by conductance,

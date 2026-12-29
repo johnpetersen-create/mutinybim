@@ -20,7 +20,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Log, twoLevels } from "../../../../packages/bim-kernel/__tests__/a13a-fixtures";
 import { ofType, ref, refs } from "../../../../packages/bim-ifc/__tests__/a13a-ifc-support";
-import { architectureAndStructure, hostModel, IfcText } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { architectureAndStructure, hostModel, IfcText, strictDrainSlopeHost } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { material, segment, start } from "../../../../packages/bim-ifc/__tests__/revit-mep-fixtures";
 import commercialKitchen from "../../../../packages/bim-script/examples/commercial-kitchen-dwv-grease";
 import { ImportService, InMemoryImportRuns, fetchAndRead, landImportOnBranch, proposalOwnerCanWrite, type ImportLandDeps, type RunningConvert } from "../import";
@@ -459,7 +459,7 @@ describe("i9 import service", () => {
       timeStamp: "2026-11-12T00:00:00",
     });
     const sha256 = createHash("sha256").update(text).digest("hex");
-    const host = await InMemoryBranchHost.start(main());
+    const host = await InMemoryBranchHost.start(strictDrainSlopeHost(main()));
     const runs = new InMemoryImportRuns();
     const service = new ImportService({
       runs, verify: async (token) => ({ userId: token }), canRead: async () => true,

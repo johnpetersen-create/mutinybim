@@ -183,7 +183,7 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
         return refuse(
           'This script\'s reads don\'t hold every catalog record, so the read can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
-      if (!hasCatalog(model))
+      if (!scope?.holdsAll && !hasCatalog(model))
         return refuse(
           'The read can\'t see the model\'s catalog records, so it can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );

@@ -5,6 +5,7 @@ import {
   canStoreDiscipline,
   canonicalJson,
   checkImportFields,
+  classificationWritable,
   importObjectCheckRows,
   isObjectCheckProbe,
   disciplineLabel,
@@ -172,6 +173,9 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   const reads = sequencer.upgradePolicy?.();
   const blockedPartDisciplines = new Map<string, string>();
   if (reads) {
+    // Classification codes (#2145): a peer that doesn't store them yet would lose them, so the report says why they are left out.
+    const codesBlocked = (plan.report.classification?.stored ?? 0) > 0 && !withUpgradePolicy(reads, classificationWritable, thisServerReads)
+      ? `the server can't store classification codes yet. Try again once it is updated` : undefined;
     const checked = new Set<string>();
     for (const record of plan.records) {
       if (record.kind !== "part") continue;
@@ -182,8 +186,8 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
         blockedPartDisciplines.set(id, `the server cannot save parts under ${disciplineLabel(id)} yet. Try again once the server is updated`);
       }
     }
-    if (blockedPartDisciplines.size) {
-      plan = planIfcImport(input.source, { ...options, blockedPartDisciplines });
+    if (blockedPartDisciplines.size || codesBlocked) {
+      plan = planIfcImport(input.source, { ...options, ...(blockedPartDisciplines.size ? { blockedPartDisciplines } : {}), ...(codesBlocked ? { classificationBlocked: codesBlocked } : {}) });
       if (plan.report.converted === 0 || plan.records.length === 0) {
         await closeQuietly(deps, branch.modelId);
         return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };

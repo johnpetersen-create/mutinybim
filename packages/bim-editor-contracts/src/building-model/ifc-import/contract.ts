@@ -154,6 +154,14 @@ export const importReportSchema = z.object({
       status: z.enum(["not_reviewed", "planned", "not_planned"]),
     })).max(32),
   }).optional(),
+  // Classification codes from the file (#2145): what was stored, and what stays in the linked file and why.
+  classification: z.looseObject({
+    stored: z.number().int().nonnegative(),
+    elements: z.number().int().nonnegative(),
+    lists: z.array(z.looseObject({ name: z.string(), system: z.string(), codes: z.number().int().nonnegative() })),
+    leftOut: z.number().int().nonnegative(),
+    leftOutCodes: z.array(z.looseObject({ sourceId: z.string(), list: z.string().nullable(), code: z.string(), reason: z.string() })).max(20),
+  }).optional(),
 })
 export type ImportReportView = z.infer<typeof importReportSchema>
 export type ImportObjectEvidenceView = NonNullable<ImportReportView["objectEvidence"]>

@@ -89,6 +89,29 @@ describe("move_elements up or down with runs (#1377)", () => {
     expect(collectHeightChange(before.elements, ["L1", "nope"]).unmovableIds).toEqual(["L1", "nope"]);
   });
 
+  it("can carry supports of selected runs while the fixed riser and its support stay put", () => {
+    const mounted = apply(before, [
+      { type: "save_part_types", types: [{ typeId: "t.support", definition: type("Support", "generic", []) }] },
+      { type: "place_part", partId: "base", typeId: "t.support", levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 900 },
+      { type: "place_part", partId: "shoe", typeId: "t.support", levelId: "L1", position: { x: ft(6), y: 0 }, offsetMm: 2900 },
+      { type: "set_run_support", partId: "base", segmentId: "sa-s1" },
+      { type: "set_run_support", partId: "shoe", segmentId: "sa-s2" },
+    ] as Command[]);
+    const runs = ["sa-s1", "sa-s2"];
+    expect(collectHeightChange(mounted.elements, runs)).toEqual(set);
+    const withShoes = collectHeightChange(mounted.elements, runs, { carrySupports: true });
+    expect(withShoes.partIds).toContain("shoe");
+    expect(withShoes.elementIds).not.toContain("base");
+    const named = collectHeightChange(mounted.elements, [...runs, "shoe"], { carrySupports: true });
+    expect(named.elementIds.filter((id) => id === "shoe")).toHaveLength(1);
+    const moved = apply(mounted, [{ type: "move_elements", ids: [...withShoes.elementIds], delta: { x: 0, y: 0 }, dzMm: 250 }]);
+    expect(part(moved, "shoe")).toMatchObject({ offsetMm: 3150, supportedRunId: "sa-s2" });
+    expect(part(moved, "base")).toEqual(part(mounted, "base"));
+    expect(validateModel(moved)).toEqual([]);
+    const cleared = apply(mounted, [{ type: "set_run_support", partId: "shoe", segmentId: null }]);
+    expect(collectHeightChange(cleared.elements, runs, { carrySupports: true })).toEqual(set);
+  });
+
   it("lowers the level run, its elbow and the register 250 mm; the riser shrinks at its top and the air handler stays", () => {
     const after = apply(before, [{ type: "move_elements", ids: [...set.elementIds], delta: { x: 0, y: 0 }, dzMm: -250 }]);
     expect(seg(after, "sa-s2").start.z).toBeCloseTo(seg(before, "sa-s2").start.z - 250, 3);

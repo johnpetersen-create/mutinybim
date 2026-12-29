@@ -15,6 +15,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { createAddOnPreviewModel } from "@permitzip/bim-first-party/add-on-preview";
+import { addOnPack as previewPack } from "../../bim-script-runner/__tests__/fixtures/opt-in-showcase";
 import { OPT_IN_ADDONS_ENV } from "@permitzip/bim-kernel/packs";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { parseArgs, startCli, type CliOptions, type CliTransportOverrides, type Started } from "../src/cli";
@@ -92,6 +94,14 @@ describe("an opt-in add-on through bim_run_script", () => {
     const text = result.content[0]?.text ?? "";
     return text.trimStart().startsWith("{") ? (JSON.parse(text) as RunBody) : { message: text };
   }
+
+  it("opens a generated preview and keeps the CLI host available after seeding it", async () => {
+    const preview = createAddOnPreviewModel("opt-preview", { optIn: [previewPack] });
+    await models.seed(preview);
+    expect((await models.head("opt-preview"))?.elements["optintest-sheet"]).toMatchObject({ kind: "sheet", number: "OPT-101" });
+    const answer = await run("opt-preview");
+    expect(answer.report).toContainEqual({ label: "answer", value: expect.objectContaining({ name: "Opt-in level" }) });
+  }, 120_000);
 
   it("a model that pins the listed add-on in its settings reaches the add-on's read", async () => {
     const body = await run("pinned");

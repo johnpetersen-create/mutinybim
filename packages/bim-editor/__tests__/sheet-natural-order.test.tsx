@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { DEFAULT_SETTINGS, documentIndex, executeCommand, setOrder, sheetsShowingElements, withUpgradePolicy, type Command, type ModelState, asRevision } from '@permitzip/bim-kernel'
+import { asElementId, DEFAULT_SETTINGS, documentIndex, executeCommand, setOrder, sheetsShowingElements, withUpgradePolicy, type Command, type ModelState, asRevision } from '@permitzip/bim-kernel'
 import { comparisonSheets } from '../src/editor/branches/pinned-comparison'
 import { drawingChoices } from '../src/editor/questions/drawing-refs'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -254,5 +254,20 @@ describe('Sheet browser order', () => {
     expect(headings('views-section-content')).toEqual(aToZ)
     await sortBy('views-group-sort-trigger', 'View type')
     expect(headings('views-section-content')).toEqual(['Ceiling plans', 'Floor plans'])
+  })
+
+  test('Order / Level gives every view type its place under a discipline', async () => {
+    let m = run(modelWithLevel(), { type: 'create_view', viewId: 'arch', name: 'arch', viewType: 'floor_plan', crop: { min: { x: 0, y: 0 }, max: { x: 2000, y: 2000 } }, props: { level: 'L1', scale: 100, discipline: 'architecture' } })
+    const arch = m.elements.arch
+    if (arch?.kind !== 'view') throw new Error('The plan was not created.')
+    for (const viewType of ['three_d', 'chart', 'schedule', 'detail', 'profile', 'elevation', 'section', 'ceiling_plan', 'floor_plan'] as const) {
+      m = { ...m, elements: { ...m.elements, [viewType]: { ...arch, id: asElementId(viewType), name: viewType, viewType, props: { ...arch.props, discipline: 'electrical' } } } }
+    }
+    render(panel(m))
+    const rows = () => Array.from(document.querySelectorAll('[data-testid^="view-row-"]')).map((row) => row.getAttribute('data-testid')?.replace('view-row-', ''))
+    await sortBy('views-group-sort-trigger', 'Order / Level')
+    expect(rows()).toEqual(['arch', 'floor_plan', 'ceiling_plan', 'section', 'elevation', 'profile', 'detail', 'schedule', 'chart', 'three_d'])
+    await sortBy('views-group-sort-trigger', 'Name (A–Z)')
+    expect(rows()).toEqual(['arch', 'three_d', 'ceiling_plan', 'chart', 'detail', 'elevation', 'floor_plan', 'profile', 'schedule', 'section'])
   })
 })

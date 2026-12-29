@@ -5,7 +5,7 @@ import {
   fittingFamilies,
   familyMismatch,
   inPerFtLabel,
-  minSlopeFor,
+  pipeSlopeRule,
   nominalInOf,
   resolveFitting,
   serviceOf,
@@ -251,7 +251,8 @@ function SlopeForm({ segment, model, canEdit, onCommand, onError }: { segment: R
   const has = slopeInPerFt(segment)
   const [value, setValue] = useState(has > 0 ? String(Math.round(has * 1000) / 1000) : '')
   if (system?.kind !== 'mep_system' || service !== 'drainage' || plan < 1 || has > 1.001) return null
-  const need = minSlopeFor(nominalInOf(segment.size), system.design?.pipe)
+  const inches = nominalInOf(segment.size)
+  const { least: need, usual } = pipeSlopeRule(id => model.elements[id], system, inches)
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const v = value.trim() === '' ? undefined : Number(value)
@@ -265,9 +266,9 @@ function SlopeForm({ segment, model, canEdit, onCommand, onError }: { segment: R
     <form onSubmit={submit} className="flex flex-col gap-2" data-testid="pipe-slope">
       <Field>
         <FieldLabel htmlFor="bm-pipe-slope">Slope (in per ft)</FieldLabel>
-        <Input id="bm-pipe-slope" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} disabled={!canEdit} placeholder={String(need)} />
+        <Input id="bm-pipe-slope" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} disabled={!canEdit} placeholder={String(usual)} />
         <FieldDescription>
-          Now {inPerFtLabel(has)}; this system needs at least {inPerFtLabel(need)}. Empty uses the minimum. The far end moves and what is connected follows.
+          Now {inPerFtLabel(has)}. This system needs at least {inPerFtLabel(need)}. Leave blank for {inPerFtLabel(usual)}. The far end moves and what is connected follows.
         </FieldDescription>
       </Field>
       <Button type="submit" size="sm" disabled={!canEdit} title={canEdit ? undefined : NOT_LIVE}>

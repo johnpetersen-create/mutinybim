@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, asElementId, asRevision, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asElementId, asRevision, commandSchema, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * Synthetic IFC4 linked models for the I9 tests, written by hand as STEP
@@ -208,4 +208,18 @@ export function mechanicalAndSprinkler(): { readonly text: string; readonly head
 export function hostModel(levels: readonly { readonly id: string; readonly name: string; readonly elevationMm: number }[] = [{ id: "L1", name: "Level 1", elevationMm: 0 }]): ModelState {
   const elements = Object.fromEntries(levels.map((l) => [l.id, { id: asElementId(l.id), kind: "level" as const, version: 1, authoredRev: {}, name: l.name, elevationMm: l.elevationMm }]));
   return { modelId: "i9-host", revision: asRevision(1), elements, connections: [], settings: DEFAULT_SETTINGS };
+}
+
+/** The kitchen's 3-inch drains meet the IPC default. Give the receiving
+ * project a stricter limit so accepting either file system needs review. */
+export function strictDrainSlopeHost(model: ModelState): ModelState {
+  const result = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse({
+    type: "save_catalog_entry",
+    entry: {
+      type: "plumbing_settings", name: "Project", sizingMode: "check",
+      codeRules: { drainage: { minSlopes: [{ maxNominalIn: 3, inPerFt: 0.25 }, { maxNominalIn: 1000, inPerFt: 0.125 }] } },
+    },
+  })));
+  if (!result.ok) throw new Error(result.error.message);
+  return result.model;
 }

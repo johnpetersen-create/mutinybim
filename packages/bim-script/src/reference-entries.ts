@@ -1566,10 +1566,10 @@ export default defineScript({
   },
   {
     name: "routes.changeHeight",
-    summary: "Raises or lowers a connected duct or pipe network together with its fittings, taps and terminal parts in one undo step (#1377): a supply tree dropped under a bulkhead. Name the runs by `ids` or id `prefixes`; the fittings in line at their ends, the taps hosted on them and every part whose connectors all join something that moves (registers, a bullhead tee part) go too. A named plumb piece joined to something that stays (a riser down to an air handler) stays and stretches, as does any plumb piece the set meets; level runs it meets move with it. Refused, naming the piece, when a plumb piece would shrink below its shortest straight piece; refused when it would pull a fixed part or a tap on a level trunk outside the set. One `move_elements` with `dzMm` (the editor's Move with a height). Returns the moved, added and stretched ids.",
+    summary: "Raises or lowers a connected duct or pipe network together with its fittings, taps and terminal parts in one undo step (#1377). Set carrySupports: true to move hangers, saddles and racks declared by routes.setSupport on the named runs that translate. The default leaves them in place. Stretching risers keep their supports. Check rod lengths and ceiling anchors separately. Name the runs by `ids` or id `prefixes`; the fittings in line at their ends, the taps hosted on them and every part whose connectors all join something that moves (registers, a bullhead tee part) go too. A named plumb piece joined to something that stays (a riser down to an air handler) stays and stretches, as does any plumb piece the set meets; level runs it meets move with it. Refused, naming the piece, when a plumb piece would shrink below its shortest straight piece; refused when it would pull a fixed part or a tap on a level trunk outside the set. One `move_elements` with `dzMm` (the editor's Move with a height). Returns the moved, added and stretched ids.",
     signature: "changeHeight(ctx: ScriptContext, spec: ChangeHeightSpec): ChangedHeight",
     example: kitExampleSource("change-height"),
-    topics: ["change height", "raise", "lower", "drop", "lower duct", "raise duct", "lower pipe", "move up", "move down", "height", "elevation", "offset", "dzMm", "bulkhead", "network", "riser stretches", "plumb stretches", "terminals", "registers", "taps", "move_elements"],
+    topics: ["change height", "carrySupports", "carry supports", "move supports", "raise duct with hangers", "move pipe with supports", "lower duct with supports", "move saddle", "move hanger", "move rack", "raise", "lower", "drop", "lower duct", "raise duct", "lower pipe", "move up", "move down", "height", "elevation", "offset", "dzMm", "bulkhead", "network", "riser stretches", "plumb stretches", "terminals", "registers", "taps", "move_elements"],
   },
   {
     name: "routes.removeBranch",
@@ -4248,6 +4248,13 @@ export default defineScript({
     signature: "place(ctx: ScriptContext, sheetId: string, viewId: string, at: SheetPoint, scale?: number, title?: ViewportTitle | { offset?: { x: Measure; y: Measure }; ruleLength?: Measure; northArrowOffset?: { x: Measure; y: Measure }; title?: ViewportTitle }): string",
     example: layout(`    const s = documents.sheet(ctx, { number: "M-101", name: "Mechanical plan" });\n    const v = documents.planView(ctx, { level: "L1", name: "L1 Mechanical" });\n    documents.place(ctx, s, v, { x: units.mm(420), y: units.mm(300) });`),
     topics: ["viewport", "place", "sheet", "layout", "view title", "north arrow", "no title", "sheet coordinates", "paper coordinates", "top-left", "origin"],
+  },
+  {
+    name: "documents.fitDiagram",
+    summary: "Checks a live diagram against a panel width and height in paper lengths, including any placed title and arrow from the frame's top left. Requires reads: { all: true }. Keeps the layout if it fits. Otherwise tries compact spacing, preserving point tags and print size. Stops if it still does not fit. Run again after controls.link or controls.addPoints. Panel limits are not stored. Use documents.proofSheet to check neighbors and the border.",
+    signature: "fitDiagram(ctx: ScriptContext, viewRef: string, panel: { width: Measure; height: Measure }): PrintedSize",
+    example: layout(`    const view = mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "Demonstration schematic", systemScope: "Sample unit" });\n    const size = documents.fitDiagram(ctx, view.viewId, { width: units.mm(320), height: units.mm(260) });\n    ctx.report("Checked panel", size);`, "{ all: true }"),
+    topics: ["fit diagram", "fit hvac schematic", "fit control diagram", "fit diagram panel", "compact schematic", "panel width and height", "control points overflow", "diagram overhang", "schematic overlap", "fitDiagram"],
   },
   {
     name: "documents.printedSize",
@@ -7254,11 +7261,11 @@ export default defineScript({
   },
   {
     name: "plumbing.wetTree",
-    summary: "Use reads: { all: true } on a complete model. Pins the working snapshot with fire_protection.hydraulic_pin and runs fire_protection.hydraulic_schedule on the same system. Returns entry psi, total gpm, governing sprinkler paths and tagged receipt digests. Requires rated wet sprinklers, listed straight pipe and authored Hazen-Williams C. Unmarked tee losses are omitted. For marked tees, audit.teeLosses identifies each outgoing path, bore, flow, K, source, marker and loss in psi. Explicit zero is included. No supply or compliance assessment. Rerun after edits or saving.",
+    summary: "Use reads: { all: true } on a complete model. Pins the working snapshot with fire_protection.hydraulic_pin and runs fire_protection.hydraulic_schedule on the same system. Returns entry psi, total gpm, governing sprinkler paths and tagged receipt digests. Requires rated wet sprinklers, listed straight pipe and authored Hazen-Williams C. Unmarked tee losses are omitted. For marked tees, audit.teeLosses identifies each outgoing path, bore, flow, K, source, marker and loss in psi. Explicit zero is included. For open study valves and same-material reducers, each body needs an authored K and explicit pipe spec. audit.fittings reports incoming bore, flow, source and loss in psi. See fp-fitting-loss. No supply or compliance assessment. Rerun after edits or saving.",
     signature: "wetTree(ctx: ScriptContext, systemId: string): WetTreeReport",
     // Exact read IDs stay in the summary for search. As topic aliases they
     // would shadow the native reads on models with the fire protection add-on.
-    topics: ["fire protection", "sprinkler", "wet tree", "hydraulic schedule", "hydraulic pin", "FP-602"],
+    topics: ["fire protection", "sprinkler", "wet tree", "hydraulic schedule", "hydraulic pin", "FP-602", "FP-604", "fitting loss", "FP-607", "FP-608"],
     example: kitExampleSource("fp-wet-tree"),
   },
   {
@@ -7288,6 +7295,14 @@ export default defineScript({
     signature: "reviewCombustionAir(ctx: ScriptContext, spec: CombustionAirSpec): CombustionAirReview",
     topics: ["combustion air opening", "confined space", "louver free area", "mechanical room louver", "gas appliance room", "ifgc 304", "room volume", "P-135"],
     example: kitExampleSource("combustion-air-review"),
+  },
+  {
+    name: "plumbing.compressedAirLoop",
+    signature: "compressedAirLoop(ctx: ScriptContext, spec: CompressedAirLoopSpec): CompressedAirLoopReport",
+    summary: "Estimate simultaneous outlet pressures and signed standard flows in one compressed_air ring with laterals. Give every pipe's actual bore, absolute roughness and summed K per span in start-to-end order, splitting at hosted branch fittings. Use the end of a segment for the source and each load. Supply atmospheric and standard absolute pressures and both gas and standard temperatures. Standard CFM is dry flow_air at the named conditions. Low-speed isothermal screening only, limited to Mach 0.1, 20% absolute drop, 2 MPa absolute and 240–360 K. No elevation head, regulator, moisture, leak or transient model. Read mep_system, run_segment, run_fitting, part and load_point.",
+    topics: ["compressed air", "shop air", "SCFM", "compressed_air", "pipe sizing", "ring main", "pressure drop", "Darcy-Weisbach", "P-146"],
+    searchPhrases: ["compressed air loop pressure loss", "shop air SCFM", "compressed air pipe sizing"],
+    example: kitExampleSource("compressed-air-loop"),
   },
   {
     name: "plumbing.reviewHotWaterLoop",
@@ -8652,11 +8667,11 @@ export default defineScript({
   },
   {
     name: "building.classification",
-    summary: "An element's classification codes (`{ elementId, typeId, codes }`): its own codes, then its type's for every code list it doesn't code itself. Each code gives `system` and `code` as saved, `from` (`instance` or `type`), `systemLabel` and `systemVersion` (the list's name and version when a loaded add-on has the list; otherwise the stored id and null), `title` (only when the loaded list holds the code, never guessed), and `status`/`warning` for a list or code no add-on knows (the code is kept either way). IFC uses one IfcClassification per list (Name, Edition) and one IfcClassificationReference per code (Identification, Name). IfcRelAssociatesClassification ties codes to their owners. A type keeps its code when an instance overrides it. If the file has no type object, the instance carries its inherited codes directly. An individual axis of an IfcGrid cannot carry a code. The export warns about those axes. Licence notes are never written. Read the element's type too, including a part's pinned type. Set codes with `ctx.edit({ type: \"set_classification\", elementIds, system, code })`. Read-only.",
+    summary: "An element's classification codes (`{ elementId, typeId, codes }`): its own codes, then its type's for every code list it doesn't code itself. Each code gives `system` and `code` as saved, `from` (`instance` or `type`), `systemLabel` and `systemVersion` (the list's name and version when a loaded add-on has the list; otherwise the stored id and null), `title` (only when the loaded list holds the code, never guessed), and `status`/`warning` for a list or code no add-on knows (the code is kept either way). IFC uses one IfcClassification per list (Name, Edition) and one IfcClassificationReference per code (Identification, Name). IfcRelAssociatesClassification ties codes to their owners. A type keeps its code when an instance overrides it. If the file has no type object, the instance carries its inherited codes directly. An individual axis of an IfcGrid cannot carry a code. The export warns about those axes. Licence notes are never written. An IFC import stores the codes its file gives each converted element, its own and then its type's for every list it doesn't code itself, exactly as written, under a list named from the file's IfcClassification: its name when it is a list id or a loaded list's name, otherwise `ifc:` and the name in lower case (`MasterFormat 2018` becomes `ifc:masterformat_2018`); the import report names each code it couldn't store, with the reason (example `ifc-classification-import`). Read the element's type too, including a part's pinned type. Set codes with `ctx.edit({ type: \"set_classification\", elementIds, system, code })`. Read-only.",
     signature: "classification(ctx: ScriptContext, elementId: string): ClassificationRead",
     example: kitExampleSource("ifc-classification"),
-    searchPhrases: ["what cost code does this wall have", "classification codes in the IFC export", "does the IFC file carry our CSI codes", "type code or instance code", "IfcClassificationReference for an element", "group by classification in another tool"],
-    topics: ["classification", "cost code", "CSI", "MasterFormat", "UniFormat", "ifc", "export", "IfcClassification", "IfcClassificationReference", "IfcRelAssociatesClassification", "element type", "qto", "estimating"],
+    searchPhrases: ["what cost code does this wall have", "classification codes in the IFC export", "does the IFC file carry our CSI codes", "type code or instance code", "IfcClassificationReference for an element", "group by classification in another tool", "codes from an imported IFC file", "did the import keep the classification codes"],
+    topics: ["classification", "cost code", "CSI", "MasterFormat", "UniFormat", "ifc", "export", "IfcClassification", "IfcClassificationReference", "IfcRelAssociatesClassification", "element type", "qto", "estimating", "import"],
   },
   {
     name: "ifc.importChecks",
@@ -9185,7 +9200,7 @@ const authoredRecipes = defineRecipes([
     task: "pipe routing",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(1), slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
     summary: "Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.",
-    steps: ["One route script: routes.along with slope { rise, per } (absent: the system's minimum; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once."],
+    steps: ["One route script: routes.along with slope { rise, per } (absent: 1/4 in. per ft up to 3 in., 1/8 above; a 3 in. drain may be given 1/8 under IPC Table 704.1; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once."],
     uses: ["routes.along", "routes.connectInto", "routes.pipe"],
     topics: ["drain", "slope", "sanitary", "storm", "site storm", "site sewer", "pumped", "force main", "sump pump", "connect fixtures to drain"],
   },

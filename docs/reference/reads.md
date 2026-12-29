@@ -66,7 +66,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `fire_alarm.notification` | Notification appliances by space with the visual and audible outputs each declares; coverage always unverified |
 | `fire_alarm.voltage_drop` | DC voltage drop to the far end of one fire-alarm circuit, from a stated supply voltage, length and conductor resistance |
 | `fire_protection.hydraulic_pin` | Pin a wet study on the complete working model. Pass systemId. Returns the request for fire_protection.hydraulic_schedule. |
-| `fire_protection.hydraulic_schedule` | Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, hosted tees only and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Authored tee K uses outgoing flow and bore per path. An absent study means tee loss omitted. Incomplete pairs refuse. No supply or compliance assessment. |
+| `fire_protection.hydraulic_schedule` | Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, supported fittings and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Authored tee K uses outgoing flow and bore per path. An absent study means tee loss omitted. Incomplete pairs refuse. Open study valves and same-material water reducers require authored body K referenced to the incoming bore. No supply or compliance assessment. |
 | `fire_protection.prepare_tee` | Prepare a native study marker for one unmarked hosted wet tee. Requires complete scope, systemId, teeId, dimensionless mainK and branchK (0 to 100), and source. Apply the returned command before reading the new snapshot. |
 | `mechanical.control_points` | Control points |
 | `mechanical.control_points_list` | Points list schedule |
@@ -82,6 +82,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.sequence` | Sequence of operation |
 | `mechanical.sequence_starter` | Starter sequence of operation |
 | `mechanical.thermal_design_day_basis` | EnergyPlus compiler input digest, exact zone map, source units and missing design facts |
+| `plumbing.compressed_air_loop` | Dry compressed air loop pressure and flow |
 | `plumbing.review_appliance_vent` | Review an appliance's exhaust and combustion air pipes |
 | `plumbing.review_combustion_air` | Review the air a room gives its gas appliances |
 | `plumbing.review_expansion_tank` | Review a thermal expansion tank |

@@ -20,7 +20,7 @@ function draw(raw: unknown, m = model, width = 210) {
   VELOCITY_SLICE_GRAPHICS.draw(ctx, raw);
   const cells = prims.filter(p => p.kind === "fill");
   VELOCITY_SLICE_GRAPHICS.drawOver?.(ctx, raw);
-  return { cells, text: prims.flatMap(p => p.kind === "text" ? p.text : []).join(" ") };
+  return { cells, legend: prims.filter(p => p.kind === "fill").slice(cells.length), text: prims.flatMap(p => p.kind === "text" ? p.text : []).join(" ") };
 }
 
 it("maps cell centres from +X/+Y to paper, skips nulls, distinguishes zero, threshold and overflow", () => {
@@ -93,4 +93,32 @@ it("compares local tracer with a fixed reference and marks the source on the pla
 it.each([{ sourceColumn: 2 }, { sourceRow: 0, sourceColumn: 1 }, { source: "" }, { minutesAfterStop: -1 },
   { rows: [[0], [-1]] }, { reference: "" }])("refuses invalid tracer input %#", bad => {
   expect(() => tracerSliceCommand(model, "plan", { ...trial, ...bad })).toThrow(/Check|grid/);
+});
+
+it("distinguishes room speeds with the same fixed bands on cells and legend", () => {
+  const rows = [[0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.8]];
+  const low = velocitySliceCommand(model, "plan", { ...spec, rows });
+  expect(new Set(draw(low.props.velocitySlice).cells.map(c => c.color)).size).toBe(3);
+  const cmd = velocitySliceCommand(model, "plan", { ...spec, scale: "room", rows });
+  const { cells, text, legend } = draw(cmd.props.velocitySlice, model, 170);
+  const [mask, ...swatches] = legend;
+  expect(mask?.grey).toBe(1);
+  expect(mask?.points).toContainEqual({ x: 0, y: 119 });
+  expect(new Set(cells.map(c => c.color)).size).toBe(7);
+  expect(cells.slice(0, 7).map(c => [c.color, c.grey])).toEqual(swatches.map(c => [c.color, c.grey]));
+  expect(cells[7]?.color).toBe(cells[6]?.color);
+  expect(text).toContain("Room air speed (m/s)");
+  expect(text).toContain(">= 0 >= 0.05 >= 0.1 >= 0.15 >= 0.2 >= 0.3 >= 0.5");
+  expect(draw({ ...cmd.props.velocitySlice, scale: "unsupported" }).cells).toHaveLength(0);
+  expect(() => tracerSliceCommand(model, "plan", { ...trial, ...{ scale: "room" } })).toThrow();
+});
+
+it("retains the selected scale on refresh unless explicitly reset, with the same run and grid checks", () => {
+  const cmd = velocitySliceCommand(model, "plan", { ...spec, scale: "room" });
+  const m = { ...model, elements: { ...model.elements, plan: { ...view, props: { ...view.props, ...cmd.props } } } } as unknown as ModelState;
+  const next = { ...spec, runId: "B", replacesRunId: "A", ranAt: "2026-04-02T00:00:00Z" };
+  expect(velocitySliceCommand(m, "plan", next).props.velocitySlice).toMatchObject({ scale: "room" });
+  expect(draw(velocitySliceCommand(m, "plan", { ...next, scale: "low" }).props.velocitySlice).text).toContain("0.002");
+  expect(() => velocitySliceCommand(m, "plan", { ...next, dyMm: 123 })).toThrow(/same space and grid/);
+  expect(() => velocitySliceCommand(m, "plan", { ...next, runId: "A" })).toThrow(/new run/);
 });

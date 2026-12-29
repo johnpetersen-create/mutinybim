@@ -141,8 +141,9 @@ export const PIPE_DESIGN_DEFAULTS = {
   maxVelocityFps: 8,
   hotMaxVelocityFps: 5,
   demandMethod: "hunter_formula",
+  // The 1/8 in. per ft band starts at 3 in. by the published table the add-on cites. A pack's `minSlope` holds a stricter adopted rule.
   slopes: [
-    { maxNominalIn: 3, inPerFt: 0.25 },
+    { maxNominalIn: 2.5, inPerFt: 0.25 },
     { maxNominalIn: 1000, inPerFt: 0.125 },
   ],
   fillRatio: 0.5,
@@ -170,7 +171,7 @@ export function isGravity(kind: SystemKind): boolean {
 
 /**
  * How a system's level pipe is graded, read from its service row: `always` for
- * gravity liquid the kernel sizes (`isGravity`: it falls at its system's minimum
+ * gravity liquid the kernel sizes (`isGravity`: it falls at its usual slope
  * when no slope is given); `when_given` for any other gravity service, a pack's
  * own included, which falls when given a slope and otherwise stays level;
  * `as_drawn` for everything else, which never takes one.
@@ -191,7 +192,7 @@ export function mergePipeDesign(firm: PipeDesign | undefined, project: PipeDesig
   return { ...(firm ?? {}), ...(project ?? {}) };
 }
 
-/** Minimum slope (in/ft) for a drain of this nominal size. */
+/** Minimum slope (in/ft) for a drain of this nominal size, by the system's own bands or the built-in ones. `leastSlopeFor` adds the project's adopted rule. */
 export function minSlopeFor(nominalIn: number, design: PipeDesign | undefined): number {
   const bands = [...(design?.slopes ?? PIPE_DESIGN_DEFAULTS.slopes)].sort((a, b) => a.maxNominalIn - b.maxNominalIn);
   for (const b of bands) if (nominalIn <= b.maxNominalIn + 1e-6) return b.inPerFt;

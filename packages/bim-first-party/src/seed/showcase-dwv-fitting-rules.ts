@@ -54,6 +54,8 @@ export function showcaseDwvFittingRuleRuns(): readonly Command[] {
     { ...gap, idPrefix: "p001-dwv-high", elevationMm: 1010, points: [at(0), at(480)] },
     { ...gap, idPrefix: "p001-dwv-low", elevationMm: 950, points: [at(2880), at(3360)] },
     { ...gap, idPrefix: "p001-dwv-join", from: { kind: "run_end", elementId: "p001-dwv-high-s1", port: "end" }, to: { kind: "run_end", elementId: "p001-dwv-low-s1", port: "start" }, points: [] },
+    // A 3" drain at 1/8" per ft, the least IPC Table 704.1 allows for it (#279).
+    { type: "route_run", ...base, idPrefix: "p001-dwv-least", size: pvc(3), elevationMm: 1000, slopeInPerFt: 0.125, points: [pt(X0, Y0 - 1500), pt(X0 + 2400, Y0 - 1500)] },
     // 4. A cast iron stretch inside a PVC drain, each end joined by a named transition coupling.
     { type: "route_run", levelId: "L1", domain: "pipe", system: { id: DWV_MATERIAL_SYSTEM, kind: "sanitary" as const, name: "Material change demo" }, idPrefix: DWV_MATERIAL_RUN, size: pvc(2), elevationMm: 1000, points: [pt(X0 - 150, Y0 + 700), pt(X0 + 1850, Y0 + 700)] },
     { type: "resize_stretch", idPrefix: DWV_MATERIAL_CHANGE, segmentIds: [`${DWV_MATERIAL_RUN}-s1`], fromMm: 600, toMm: 1400, size: castIron(2), transition: { family: DWV_MATERIAL_COUPLING } },
@@ -101,7 +103,7 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
         { runs: [{ text: "2. SHORT STUB (CLOSE-NIPPLE LEG). The 1-1/2\" pipe at the lower right turns down 3 1/2\" from its start. This 90 mm stub leaves room for its elbow. At the foot, turnAtStart fits the sweep directly on the drop. The 960 mm outlet falls 20 mm. Vent a trap arm before it drops. Pipe may be shorter than the model's 5 15/16\" shortest straight piece, down to one pipe diameter, when the fittings at its ends fit. Duct and 6\" and larger pipe keep the model's limit." }] },
         { runs: [{ text: "3. RESIZE WITH A BRANCH BESIDE THE ELBOW. The drain was drawn 3\" and resized to 6\" (routes.resize with slideHosted: true). At 6\" the elbow and the branch fitting are longer and would overlap, so the fitting slid toward the start of the pipe by the least it needed and its branch followed. Without slideHosted the resize is refused and names the fitting, the direction and the distance." }] },
         { runs: [{ text: "4. MATERIAL CHANGE. The 3\" drain in the middle of the view is PVC with a cast iron stretch, joined by a no-hub transition coupling at each end (routes.resize with transition: { family: \"dwv.transition_coupling\" }). The router never picks a material-change fitting for you: without one named, the edit is refused. It was drawn 2\" and resized to 3\" in one edit with keepMaterial: true, so each piece kept its material. Check the coupling listing and the pipe standards for both materials." }] },
-        { runs: [{ text: "5. The top pipe spans two open ends, falling 50 mm in 2400 mm. See dwv-fitting-rules and dwv-material-transition." }] },
+        { runs: [{ text: "5. The top pipe spans two open ends, falling 50 mm in 2400 mm. See dwv-fitting-rules and dwv-material-transition. The bottom 3\" pipe falls 1/8\" per ft, the least IPC Table 704.1 allows. See drain-least-slope." }] },
       ],
     },
     {

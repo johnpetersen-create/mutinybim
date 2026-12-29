@@ -138,7 +138,7 @@ export function showcaseControlPoints(model: ModelState): readonly Command[] {
 export function showcaseControlPointViews(): readonly Command[] {
   return [
     // Drawn from the relay panel out: its fans, both units and their sensors.
-    { type: "create_view", viewId: CONTROL_POINTS_VIEWS.schematic, name: "Controls Schematic", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "hvac_system_schematic", hints: { systemScope: id("rp-1") } } } },
+    { type: "create_view", viewId: CONTROL_POINTS_VIEWS.schematic, name: "Controls Schematic", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "hvac_system_schematic", hints: { systemScope: id("rp-1"), compact: true } } } },
     { type: "create_view", viewId: CONTROL_POINTS_VIEWS.list, name: "Control Points List", viewType: "schedule", props: { discipline: "mechanical", scheduleV2: { ...CONTROL_POINTS_LIST, columns: CONTROL_POINTS_LIST.columns.filter((c) => !OMITTED.has(c.heading ?? "")), filters: [{ path: "control.system_id", op: "contains", value: id("") }] } } },
   ];
 }
@@ -174,7 +174,7 @@ export function showcaseControlPointSheet(model: ModelState): readonly Command[]
         { runs: [{ text: "2. Delete OS-71: its point is listed as MISSING DEVICE, and the Checklist names it." }] },
         { runs: [{ text: "3. Give two points on RP-71 the same terminal: the Checklist says so." }] },
         { runs: [{ text: "4. Raise OS-71 by 2 ft and run Coordination: it is made for a ceiling, so the check says how far above its ceiling it is. LT-71, a recessed light in the same ceiling, is checked the same way." }] },
-        { runs: [{ text: "Scripts: controls.starterPoints, controls.addPoints, controls.link and controls.pointsList. Example: control-points. Every value here is made up; setpoints, terminals and sequences are the engineer's to give." }] },
+        { runs: [{ text: "After changing the points, use documents.fitDiagram to check the space beside the list. Compact spacing keeps the tag sizes. Example: control-points. Every value here is made up; setpoints, terminals and sequences are the engineer's to give." }] },
       ],
     },
   ];
