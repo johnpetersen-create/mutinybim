@@ -46,6 +46,9 @@ const own = (m: ModelState, ...kinds: string[]): Rec[] => Object.values(m.elemen
 const ofKind = (m: ModelState, kind: string): Rec[] => Object.values(m.elements).filter((el) => el.kind === kind).map(rec);
 const grid = (id: string, label: string, x: number) => ({ id, kind: "grid", version: 0, authoredRev: {}, label, start: { x, y: 0 }, end: { x, y: 9000 } });
 
+const OTHER_LAYER = "use another material in a layer set";
+/** The model's own material whose name the file asks for and nothing uses. */
+const BLOCK_TWO = "etype:material:PROJECT.BLOCK_2";
 /** Edits, each giving the model as it was when there is nothing to do it to. A command the model refuses is no edit. */
 const EDITS: Readonly<Record<string, (m: ModelState, d: Dice, n: number) => ModelState>> = {
   move: (m, d) => run(m, cmd({ type: "move_elements", ids: [d.pick(own(m, "wall", "component")).id], delta: { x: d.whole(-900, 900), y: d.whole(-900, 900) } })),
@@ -62,6 +65,16 @@ const EDITS: Readonly<Record<string, (m: ModelState, d: Dice, n: number) => Mode
   "drop a property set": (m, d) => { const el = d.pick(own(m, "wall")); return patched(m, el.id, { provenance: { ...obj(el.provenance), ifcSets: [] } }); },
   recolour: (m, d) => { const el = d.pick(ofKind(m, "service_catalog").slice(0, 2)); return patched(m, el.id, { entry: { ...obj(el.entry), color: `#0000${d.whole(10, 99)}` } }); },
   "recolour there and back": (m, d) => { const el = d.pick(ofKind(m, "service_catalog")); return patched(patched(m, el.id, { entry: { ...obj(el.entry), color: "#000001" } }), el.id, { entry: el.entry }); },
+  [OTHER_LAYER]: (m, d) => {
+    const sets = ofKind(m, "service_catalog").filter((el) => Array.isArray(obj(el.entry).layers));
+    const materials = ofKind(m, "service_catalog").filter((el) => obj(el.entry).type === "material");
+    if (sets.length === 0 || materials.length === 0) return m;
+    const [set, two] = [d.pick(sets), m.elements[BLOCK_TWO]];
+    const other = two && d.chance(0.7) ? rec(two) : d.pick(materials);
+    const [first, ...rest] = obj(set.entry).layers as object[];
+    const used = patched(m, set.id, { entry: { ...obj(set.entry), layers: [{ ...first, materialId: obj(other.entry).id }, ...rest] } });
+    return d.chance(0.5) ? patched(used, other.id, { entry: { ...obj(other.entry), color: `#00${d.whole(1000, 9999)}` } }) : used;
+  },
   "delete a material": (m, d) => without(m, [d.pick(ofKind(m, "service_catalog").slice(0, 2)).id]),
   "add a material": (m, _d, n) => run(m, cmd({ type: "save_catalog_entry", entry: { type: "material", id: `project.mine_${n}`, name: `Mine ${n}`, color: "#a0a0a0" } })),
   "rename a level": (m, d, n) => run(m, cmd({ type: "update_level", levelId: d.pick(ofKind(m, "level")).id, name: `Floor ${n}` })),
@@ -95,6 +108,7 @@ function hostOf(d: Dice): ModelState {
   if (d.chance(0.2)) m = run(m, cmd({ type: "create_group", groupId: "grp-east", name: "East" }), cmd({ type: "set_active_group", groupId: "grp-east" }));
   if (d.chance(0.3)) m = adding(m, grid("ga", "A", 0));
   if (d.chance(0.6)) m = run(m, cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.brick", name: "Brick", color: d.pick(["#222222", "#b3331a"]) } }));
+  if (d.chance(0.4)) m = run(m, cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.block_2", name: "Block two", color: "#222222" } }));
   return m;
 }
 
@@ -111,7 +125,7 @@ function back(m: ModelState, text: string, keep: boolean, placement?: BasePlacem
     const { bytes, report } = exportIfcOntoBase({ model: JSON.parse(JSON.stringify(m)) as ModelState, base: bytesOfText(text), ...(keep ? { keepOriginal: true } : {}), ...(placement ? { placement } : {}) });
     const words = (warnings: readonly string[], keptOriginal = report.keptOriginal) => JSON.stringify({ ...report, warnings, keptOriginal }).replace(/\\"/g, '"');
     // An edited thing may not be called one that nobody edited, one from before the import, or one not as the file had it all along.
-    return { text: textOfBytes(bytes), said: words(report.warnings), edits: words(report.warnings.filter((w) => !/^(Not edited since the import|In the model since before the import|The import used)/.test(w)), report.keptOriginal.filter((k) => !k.includes("untouched here"))) };
+    return { text: textOfBytes(bytes), said: words(report.warnings), edits: words(report.warnings.filter((w) => !/^(Not edited since the import|In the model since before the import|The import used|Imported objects use)/.test(w)), report.keptOriginal.filter((k) => !k.includes("untouched here"))) };
   } catch (err) {
     if (err instanceof IfcBaseRefusal || err instanceof StepPatchError) return { refused: err.message };
     throw err;
@@ -162,7 +176,8 @@ it(`every edit is refused, written or named, and a record lets through only what
     const did: string[] = [];
     let m = model;
     for (let i = d.whole(0, 3); i > 0; i--) {
-      const what = d.pick(Object.keys(EDITS));
+      // Rare by chance alone: a layer set that comes to use a material the import met and didn't use.
+      const what = m.elements[BLOCK_TWO] && d.chance(0.25) ? OTHER_LAYER : d.pick(Object.keys(EDITS));
       try {
         m = EDITS[what]?.(m, d, i) ?? m;
         did.push(what);
@@ -170,7 +185,10 @@ it(`every edit is refused, written or named, and a record lets through only what
     }
     const where = `seed ${SEED}, model ${n}: ${did.join(", ")}`;
     const bare = without(m, [stored.id]);
-    const known = new Set([...Object.keys(obj(rec(stored).made)), ...((rec(stored).met ?? []) as Rec[]).map((el) => el.id)]);
+    // The import also met materials it only wanted the name of. While nothing uses one, it's like any other of the model's own.
+    const namedIn = (elements: ModelState["elements"], el: Rec) => Object.values(elements).some((other) => !isRecord(other) && other.id !== el.id && JSON.stringify(other).includes(`"${String(obj(el.entry).id)}"`));
+    const metUsed = ((rec(stored).met ?? []) as Rec[]).filter((el) => el.kind !== "service_catalog" || namedIn(m.elements, el) || namedIn(model.elements, el));
+    const known = new Set([...Object.keys(obj(rec(stored).made)), ...metUsed.map((el) => el.id)]);
     const byGlobalId = new Map(rootedEntities(readStep(text)).map((e) => [e.globalId, e.name ?? e.globalId]));
     const [with_, alone] = [new Map<boolean, Outcome>(), new Map<boolean, Outcome>()];
     for (const keep of [false, true]) {
@@ -208,6 +226,10 @@ it(`every edit is refused, written or named, and a record lets through only what
       const r = back(bad, text, keep, link);
       if ("refused" in r !== "refused" in plain || ("text" in r && "text" in plain && r.text !== plain.text)) wrong.push(`${where}: a record that can't be gone by (${JSON.stringify(spoiled)}) changes the outcome: ${JSON.stringify([plain, r]).slice(0, 2000)}`);
       seen.asWithout += 1;
+      // Nothing speaks against the link's place in these, so it needn't be given.
+      if (spoiled !== "two" && !("storeysUnknown" in spoiled) && !("leftOut" in spoiled)) continue;
+      const taken = back(bad, text, keep);
+      if (JSON.stringify(taken) !== JSON.stringify(r)) wrong.push(`${where}: the kept place isn't taken when nobody gives it: ${JSON.stringify([r, taken]).slice(0, 2000)}`);
     }
     // Leaving the option out never writes more.
     if (!("refused" in (with_.get(false) as Outcome)) && "refused" in (with_.get(true) as Outcome)) wrong.push(`${where}: --keep-original stops it`);

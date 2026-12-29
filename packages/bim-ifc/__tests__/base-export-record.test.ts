@@ -60,6 +60,12 @@ const recoloured = (m: ModelState, name: string, color = "#010203"): ModelState 
   const el = entryNamed(m, name);
   return patched(m, el.id, { entry: { ...el.entry, color } });
 };
+const twoTables = (): string => {
+  const t = IfcText.start();
+  t.storey("Level 1", 0);
+  for (const [name, x] of [["One", 0], ["Two", 4000]] as const) t.product("Level 1", "IFCFURNISHINGELEMENT", name, [x, 0, 0], t.body([t.extrude(t.rect(900, 600), 750)]));
+  return t.text();
+};
 const madeLevel = (m: ModelState): string => Object.values(m.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))?.id ?? "";
 const TWO = () => hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 3500 }]);
 /** The same model without the record, to show what it changes. */
@@ -145,7 +151,7 @@ describe("the link's place", () => {
   });
 
   it("every object moved by one shift isn't taken for a moved link", () => {
-    const plain = (() => { const t = IfcText.start(); t.storey("Level 1", 0); for (const [n, x] of [["One", 0], ["Two", 4000]] as const) t.product("Level 1", "IFCFURNISHINGELEMENT", n, [x, 0, 0], t.body([t.extrude(t.rect(900, 600), 750)])); return t.text(); })();
+    const plain = twoTables();
     const m = importInto(hostModel(), plain).model;
     const moved = move(move(m, byName(m, plain, "One"), 300, 0), byName(m, plain, "Two"), 300, 0);
     expect(refusal(bare(moved), plain)).toContain("--base-placement");
@@ -292,13 +298,42 @@ describe("materials, layer sets and types", () => {
     });
     const host = run(hostModel(), cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.mine", name: "Mine", color: "#222222" } }));
     const { model } = importInto(host, posts);
-    for (const m of [model, bare(model)]) expect(textFrom(back(m, posts))).toBe(posts);
     const edited = recoloured(model, "Mine");
+    // Without the record an edit can't be told, so the report names the material whether it was edited or not.
+    for (const m of [model, bare(model), bare(edited)]) {
+      const r = back(m, posts);
+      expect(textFrom(r)).toBe(posts);
+      expect(said(r)).toContain(`of the model's own that the file has at most a name for: material "Mine". What the model says of it isn't in the file.`);
+    }
     expect(refusal(edited, posts)).toContain('material "Mine": edited since the import: differs in color');
     expect(textFrom(back(edited, posts, { keep: true }))).toBe(posts);
     // An ordinary name shows none of the model's own.
     const plain = posts.replace("'project.mine'", "'Mine'");
-    expect(textFrom(back(recoloured(importInto(host, plain).model, "Mine"), plain))).toBe(plain);
+    const unnamed = back(recoloured(importInto(host, plain).model, "Mine"), plain);
+    expect(textFrom(unnamed)).toBe(plain);
+    expect(said(unnamed)).not.toContain("at most a name");
+    // One made after the import, which the column shows from then on.
+    const later = run(importInto(hostModel(), posts).model, cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.mine", name: "Mine", color: "#222222" } }));
+    expect(refusal(later, posts)).toMatch(/1 either edited or read differently[^]*material "Mine": imported objects use it, and reading this file again doesn't lead to it/);
+    expect(textFrom(back(later, posts, { keep: true }))).toBe(posts);
+  });
+
+  it("one the model had whose name the file only asked for, used now by an edited layer set: an edit to it is named too", () => {
+    const host = run(hostModel(), ...[["project.block_2", "Block two"], ["project.brick_7", "Brick"]].map(([id, name]) => cmd({ type: "save_catalog_entry", entry: { type: "material", id, name, color: "#222222" } })));
+    const { model, read } = importInto(host, text);
+    const two = entryNamed(model, "Block two");
+    expect((read.met ?? []).map((el) => el.id)).toContain(two.id);
+    const set = entryNamed(model, "Brick wall");
+    const [first, ...others] = set.entry?.layers as object[];
+    const layers = [{ ...first, materialId: "project.block_2" }, ...others];
+    const uses = patched(model, set.id, { entry: { ...set.entry, layers } });
+    // As it was, it isn't called edited.
+    expect(back(uses, text, { keep: true }).report.keptOriginal).toEqual([expect.stringContaining('"Brick wall": edited in the model')]);
+    const both = recoloured(uses, "Block two");
+    expect(refusal(both, text)).toContain('material "Block two": edited since the import: differs in color');
+    const r = back(both, text, { keep: true });
+    expect(textFrom(r)).toBe(text);
+    expect(r.report.keptOriginal).toContain('material "Block two": edited in the model, and not in the new file: differs in color');
   });
 
   it("one this version doesn't make any more: not taken for an edit, and an edit to it is", () => {
@@ -348,7 +383,7 @@ describe("objects", () => {
     const { model } = importInto(hostModel(), text, "v1", undefined, {}, less);
     expect(rec(byName(model, text, "Table")).provenance?.ifcSetsOf).toBeUndefined();
     expect(refusal(bare(model), text, { keep: true })).toMatch(/"Table".*changed/);
-    expect(refusal(model, text)).toMatch(/1 read differently by this version[^]*"Table".*untouched here/);
+    expect(refusal(model, text)).toMatch(/1 either edited or read differently by this version[^]*"Table".*untouched here/);
     expect(textFrom(back(model, text, { keep: true }))).toBe(text);
   });
 
@@ -518,7 +553,9 @@ describe("a record that can't be relied on", () => {
     const [mine = "", ...objects] = refusal(m, text, options).split("\n");
     const [plain = "", ...same] = refusal(bare(m), text, options).split("\n");
     expect(objects).toEqual(same);
-    expect(mine.startsWith(plain)).toBe(true);
+    // The same words up to what may be behind it: the digest shows that it is the right file.
+    expect(mine.slice(0, 60)).toBe(plain.slice(0, 60));
+    expect(mine).not.toMatch(/[Gg]ive the file|isn't the file|file was edited|If the file is the right one/);
     expect(mine).toContain(`This is the file that was imported, but the rest of the import's record can't be gone by, so the export went on without it: ${why}`);
   };
 
@@ -535,7 +572,7 @@ describe("a record that can't be relied on", () => {
     const r = back(patched(model, stored.id, fields), text);
     expect(textFrom(r)).toBe(text);
     expect(r.report.warnings[0]).toContain(`so the export went on without it: ${why}`);
-    expect({ ...r.report, warnings: r.report.warnings.slice(1) }).toEqual(back(bare(model), text).report);
+    expect({ ...r.report, warnings: r.report.warnings.slice(1) }).toEqual({ ...back(bare(model), text).report, sameFile: true });
   });
 
   it("two records of one import: as without one, but for the digest", () => {
@@ -552,11 +589,42 @@ describe("a record that can't be relied on", () => {
     asWithout(patched(withRecord({}), "L9", { id: "L9", kind: "level", version: 0, authoredRev: {}, name: "Level 1", elevationMm: 20_000 }), "two levels of the model have one name now.");
   });
 
-  it("the link moved: without the option it stops as without a record, and names the kept place", () => {
+  it("the link moved: its place is still taken, and checked", () => {
     const { model: linked, stored: its } = importInto(TWO(), text, "v1", LINK);
-    const m = patched(linked, its.id, { storeysUnknown: [first] });
-    asWithout(m, "it doesn't know which level");
-    expect(refusal(m, text)).toContain("It has the link at 12.3456,-7.0123,0,30, and no other --base-placement is taken.");
+    const file = rec(its).file as object;
+    const twin = as({ ...rec(its), id: "imp.v1.import.0000000000000000" });
+    const two = { ...linked, elements: { ...linked.elements, [twin.id]: twin } };
+    for (const m of [patched(linked, its.id, { storeysUnknown: [first] }), patched(linked, its.id, { leftOut: ["met", "made"], met: undefined }), two]) {
+      const r = back(m, text);
+      expect(textFrom(r)).toBe(text);
+      expect(said(r)).toContain("It has the link at 12.3456,-7.0123,0,30, and no other --base-placement is taken.");
+      expect(back(m, text, { placement: LINK })).toEqual(r);
+      const table = byName(m, text, "Table");
+      const moved = back(move(m, table, 500, 0), text);
+      expect(moved.report.moved).toEqual([expect.objectContaining({ name: "Table" })]);
+      expect(textFrom(moved)).toBe(textFrom(back(move(linked, table, 500, 0), text)));
+    }
+    // Every object moved by one shift can't be told from another place without the rest of the record.
+    const tables = twoTables();
+    const { model: pair, stored: kept } = importInto(hostModel(), tables, "v1", LINK);
+    const shifted = move(move(pair, byName(pair, tables, "One"), 300, 0), byName(pair, tables, "Two"), 300, 0);
+    const both = refusal(patched(shifted, kept.id, { storeysUnknown: [first] }), tables);
+    expect(both).toContain("off by the same shift from where the file has it with the link where the import kept it");
+    expect(both).not.toMatch(/Try --base-placement|[Gg]ive the file/);
+    // A place that is wrong is caught, by its shift, its turn and its height.
+    for (const by of [{ dx: LINK.dx + 700 }, { rotationDeg: 75 }, { dz: LINK.dz + 400 }]) for (const keep of [false, true]) {
+      const words = refusal(patched(linked, its.id, { storeysUnknown: [first], file: { ...file, placement: { ...LINK, ...by } } }), text, { keep });
+      expect(words).toContain("so the export went on without it: it doesn't know which level");
+      expect(words).not.toMatch(/[Gg]ive the file|isn't the file/);
+    }
+  });
+
+  it("records that have the link at two places: neither is taken unasked", () => {
+    const { model: linked, stored: its } = importInto(TWO(), text, "v1", LINK);
+    const twin = as({ ...rec(its), id: "imp.v1.import.0000000000000000", file: { ...(rec(its).file as object), placement: { ...LINK, dx: LINK.dx + 700 } } });
+    const m = { ...linked, elements: { ...linked.elements, [twin.id]: twin } };
+    const words = refusal(m, text);
+    expect(words).toMatch(/If the link sat at 12\.3456,.* or 13\.0456,.*, give that with --base-placement/);
     expect(textFrom(back(m, text, { placement: LINK }))).toBe(text);
   });
 
