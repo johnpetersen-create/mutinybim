@@ -3550,7 +3550,8 @@ export class ModelSession {
     const save = this.client?.saveState()
     if (save?.unconfirmed && save.message && this.unfoundSaves().size === 0) return save.message
     // Someone else's edit can set the status back to live while ours is still being tried again.
-    if (this.status === 'degraded' || (save && save.retrying > 0)) return "The model server couldn't save your last change yet. It keeps trying. Try again once it is saved."
+    // The client also keeps asking about each edit the server has no record of: that isn't this one.
+    if (this.status === 'degraded' || (save && save.retrying > this.unfoundSaves().size)) return "The model server couldn't save your last change yet. It keeps trying. Try again once it is saved."
     return STILL_SAVING
   }
 
