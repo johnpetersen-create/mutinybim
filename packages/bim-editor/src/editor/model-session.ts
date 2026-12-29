@@ -124,6 +124,10 @@ export interface SessionEvents {
   onSaveState(state: SaveState): void
   onPresence(people: ReadonlyMap<string, Presence>): void
   onActivity(message: string): void
+  /** An edit of yours left a recess uncut or cut off: `edit.note` says so. Without a listener it goes to `onActivity`. */
+  onEditNote?(edit: SentEdit, label: string): void
+  /** An edit that had a note was undone, so its note no longer holds. */
+  onNotedEditUndone?(key: string): void
   /** Why live editing isn't connected (null once it is, or while it's still trying inside the timeout). */
   onProblem(problem: ConnectionProblem | null): void
   onSelection(selection: Selection | null): void
@@ -264,6 +268,8 @@ interface UndoEntry {
 export interface SentEdit {
   readonly key: string
   readonly modelId: string | null
+  /** What the edit did that is easily missed, in words: a recess left uncut or cut off. */
+  readonly note?: string
 }
 
 /** Why an edit wasn't undone. `wait`: it is only still saving, so trying again helps. */
@@ -625,6 +631,12 @@ function touchedIds(written: readonly ElementId[], change: TouchedRecord): Eleme
   return out
 }
 
+/** A room whose walls an edit left open. */
+function isOpenRoom(model: ModelState, id: ElementId): boolean {
+  const el = model.elements[id]
+  return el?.kind === 'space' && el.bounds.kind === 'bounded' && el.bounds.open !== undefined
+}
+
 /** A walker standing on a floor can be this much under its level: a slab set down for a finish. */
 const ON_FLOOR_MM = 100
 
@@ -711,10 +723,15 @@ export class ModelSession {
   private readonly unsaved = new Map<string, { readonly seq: number; readonly kind: 'edit' | 'undo' | 'redo' | 'other' }>()
   /** What `step` is sending right now. */
   private stepping: 'undo' | 'redo' | null = null
+  /** The keys of your edits that had a note (`onEditNote`). */
+  private readonly noted = new Set<string>()
+  /** Rooms that are open because of an edit of yours, each with that edit. */
+  private readonly roomsOpened = new Map<ElementId, SentEdit>()
   /** The place of your newest edit that ends redo: a view or sheet edit when it is sent, a model edit when it is saved. */
   private newestEditSeq = 0
   /** The edit `submitCommand` sent last (`sentEdit`). */
   private lastSent: SentEdit | null = null
+  private lastNote: { readonly key: string; readonly note: string } | null = null
   /** The request keys of your edits the server refused. */
   private readonly refusedEdits = new Set<string>()
   /** Idempotency keys submitted by this session so own edits settle onto the undo stack even across socket reconnects. */
@@ -1416,6 +1433,8 @@ export class ModelSession {
     this.undoing.clear()
     this.putBack.clear()
     this.unsaved.clear()
+    this.noted.clear()
+    this.roomsOpened.clear()
     // The line that would have answered these is closed. A dropped connection keeps its line, and them.
     this.sentKeys.clear()
     this.emitUndoState()
@@ -1513,6 +1532,8 @@ export class ModelSession {
           if (Date.now() - this.openedAt >= LOADING_SHOWN_AFTER_MS) this.events.onProblem(modelArriving(share))
         },
         onView: (view) => {
+          // Closed again: if it opens later, that is someone else's doing or a new edit.
+          if (client === this.client) for (const id of this.roomsOpened.keys()) if (!isOpenRoom(view, id)) this.roomsOpened.delete(id)
           if (this.view !== null || !this.viewer || this.is2dDrawingActive) return show(view)
           const waits = arriving !== null
           arriving = view
@@ -1565,6 +1586,7 @@ export class ModelSession {
           // The client dropped every unsaved edit without answering them one by one.
           this.predictedIds.clear()
           this.unsaved.clear()
+          this.roomsOpened.clear()
           this.opened = Symbol('copy')
           this.answerAll('The model was reloaded before this was saved. Try again.')
           // The model may have gone back to an earlier revision, so a revision number no longer says which edit it was.
@@ -2071,7 +2093,7 @@ export class ModelSession {
    * exists, hence `submittingIds`. `changed`: the ids, when the caller already knows them; null
    * when they can't be known (onModel then reports null until the edit is answered).
    */
-  private sendToClient(client: SyncClient, command: Command, changed?: readonly ElementId[] | null): ReturnType<SyncClient['submit']> {
+  private sendToClient(client: SyncClient, command: Command, changed?: readonly ElementId[] | null, step?: { readonly direction: 'undo' | 'redo'; readonly edit?: string }, label?: string): ReturnType<SyncClient['submit']> {
     if (this.capabilities?.requireWriteGrant || this.copyCanWrite === false) {
       const reason = this.editPausedReason()
       if (reason) return { ok: false, error: { code: 'forbidden', message: reason, elementIds: [] } }
@@ -2095,10 +2117,8 @@ export class ModelSession {
           if (answer === undefined) this.hearing.set(res.request.idempotencyKey, hearer)
           else hearer.hear(answer)
         }
-        // A recess the edit left uncut or cut off is often out of sight: say so.
         const after = client.view()
-        const recesses = before && after && ids && this.kernel ? this.kernel.recessNotes(before, after, ids) : []
-        if (recesses.length > 0) this.events.onActivity(`${recesses.join('. ')}.`)
+        if (before && after && ids) this.noteEffects(before, after, ids, command, step ? { step } : { key: res.request.idempotencyKey, label })
       } else if (
         res.error.code === 'forbidden' &&
         /Strict provenance enforcement refused/i.test(res.error.message) &&
@@ -2115,6 +2135,35 @@ export class ModelSession {
     } finally {
       this.submittingIds = undefined
     }
+  }
+
+  /** What an edit did that the person may not see: recesses it left uncut, and rooms it opened. */
+  private noteEffects(before: ModelState, after: ModelState, ids: readonly ElementId[], command: Command, by: { readonly key: string; readonly label?: string } | { readonly step: { readonly direction: 'undo' | 'redo'; readonly edit?: string } }) {
+    const kernel = this.kernel
+    if (!kernel) return
+    const modelId = this.authority?.modelId ?? null
+    // A redo opens a room again by the edit it brings back. Nothing can undo an undo.
+    const opener = 'key' in by ? by.key : by.step.direction === 'redo' ? by.step.edit : undefined
+    for (const id of ids) {
+      if (!isOpenRoom(after, id) || isOpenRoom(before, id)) continue
+      if (opener === undefined) this.roomsOpened.delete(id)
+      else this.roomsOpened.set(id, { key: opener, modelId })
+    }
+    const recesses = kernel.recessNotes(before, after, ids)
+    if (recesses.length === 0) return
+    const note = `${recesses.join('. ')}.`
+    if (!('key' in by) || command.type === 'restore_document_elements' || !this.events.onEditNote) {
+      this.events.onActivity(note)
+      return
+    }
+    this.noted.add(by.key)
+    this.lastNote = { key: by.key, note }
+    this.events.onEditNote({ key: by.key, modelId, note }, by.label ?? describeCommand(before, command))
+  }
+
+  /** The edit of yours that opened this room. Null when it was opened by someone else, or before you opened the model. */
+  roomOpenedBy(spaceId: ElementId): SentEdit | null {
+    return this.roomsOpened.get(spaceId) ?? null
   }
 
   /** Fit standalone work, including its surroundings on linked sites. False if the view closed while measuring. */
@@ -3523,7 +3572,7 @@ export class ModelSession {
     this.events.onUndoState?.(this.undoState())
   }
 
-  /** Undo the person's latest saved change; the model refuses (and says why) if someone has changed it since. */
+  /** Undo the person's latest saved change; the model refuses if someone has changed it since. The caller shows why. */
   undo(): string | null {
     const wait = this.waitsForSave('undo')
     if (wait) return wait
@@ -3534,7 +3583,6 @@ export class ModelSession {
         this.events.onActivity(`Undid ${res.label}.`)
         return null
       }
-      this.events.onRefused?.(res.message)
       return res.message
     }
     return this.step('undo')
@@ -3589,7 +3637,6 @@ export class ModelSession {
         this.events.onActivity(`Redid ${res.label}.`)
         return null
       }
-      this.events.onRefused?.(res.message)
       return res.message
     }
     return this.step('redo')
@@ -3604,17 +3651,17 @@ export class ModelSession {
     this.stepping = direction
     let res: ReturnType<SyncClient['submit']>
     try {
-      res = this.sendToClient(this.client, { type: 'undo', revision: entry.revision }, undone ? touchedIds(undone.elements.map((e) => e.id), undone) : null)
+      res = this.sendToClient(this.client, { type: 'undo', revision: entry.revision }, undone ? touchedIds(undone.elements.map((e) => e.id), undone) : null, { direction, edit: entry.edit })
     } finally {
       this.stepping = null
     }
     if (!res.ok) {
       this.emitUndoState()
-      this.events.onRefused?.(res.error.message)
       return res.error.message
     }
     stack.pop()
     this.undoing.set(res.request.idempotencyKey, { direction, entry })
+    if (direction === 'undo' && entry.edit !== undefined && this.noted.delete(entry.edit)) this.events.onNotedEditUndone?.(entry.edit)
     this.persistUndoHistory()
     this.emitUndoState()
     return null
@@ -5968,13 +6015,13 @@ export class ModelSession {
     this.hearNext = hear ? { hearer: { hear, tells }, early: new Map() } : null
     let res: ReturnType<SyncClient['submit']>
     try {
-      res = this.sendToClient(client, command, predicted?.ok ? touchedIds(predicted.changedIds, predicted) : null)
+      res = this.sendToClient(client, command, predicted?.ok ? touchedIds(predicted.changedIds, predicted) : null, undefined, undoLabel)
     } finally {
       this.hearNext = previous
     }
     if (!res.ok) return res.error.message
     const edit = res.request.idempotencyKey
-    this.lastSent = { key: edit, modelId: this.authority?.modelId ?? null }
+    this.lastSent = { key: edit, modelId: this.authority?.modelId ?? null, ...(this.lastNote?.key === edit ? { note: this.lastNote.note } : {}) }
     // A change of type that left values out says which, as the agent hears.
     if (command.type === 'set_part_type' && predicted?.ok && predicted.summary && predicted.summary.length > 1) this.events.onActivity(`${predicted.summary.join('. ')}.`)
     if (before && predicted?.ok && isDocumentCommand(kernel, command) && command.type !== 'restore_document_elements') {
