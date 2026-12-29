@@ -1744,7 +1744,10 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     // A user-defined kind named on the type is named in the type's ElementType.
     const objectType = str(e.args[4]) ?? (typed === "USERDEFINED" ? str(type?.args[TYPE_OWN_START - 1]) : null);
     const name = str(e.args[2]);
-    const general = specific ? [...generalEntitiesOf(entity, predefinedType).filter((g) => g !== written), written] : generalEntitiesOf(entity, predefinedType);
+    const typeSets = type ? typeValues(type) : null;
+    const role = typeSets?.values.find((v) => v.parameter.name === "accessory_role")?.value;
+    const homes = generalEntitiesOf(entity, predefinedType, typeof role === "string" ? role : null);
+    const general = specific ? [...homes.filter((g) => g !== written), written] : homes;
     if (!placed && e.type !== "IFCALIGNMENT") {
       const label = name ? `${name} (${sourceId})` : sourceId;
       let reason = `${label} has no placement reference in the file`;
@@ -1846,7 +1849,6 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const verifiedStoreyId = verifiedStoreyOf(e.id);
     const verifiedSystemId = systemAssignments?.get(e.id) ?? undefined;
     const openings = openingsIn.get(e.id) ?? 0;
-    const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const keptSets = keptSetsOf(type, psetsOf.get(e.id) ?? []);
     const ownCodes = codesOf.get(e.id) ?? [];

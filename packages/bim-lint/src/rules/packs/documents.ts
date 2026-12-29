@@ -13,7 +13,7 @@ import {
   scheduleEmptyRow,
   sheetPaper,
   sheetProof,
-  tagsWithoutLeaderEnd,
+  notesOutsideCrop, tagsWithoutLeaderEnd,
   view3dShows,
   viewLevelNames,
   withSheetFieldValues,
@@ -319,7 +319,7 @@ export const documentRules: readonly RuleDef[] = [
     version: 1,
     pack: "documents",
     severity: "warning",
-    title: "A dimension that stopped following its element, a tag in a section or elevation that shows none of it, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there",
+    title: "A dimension that stopped following its element, a tag in a section or elevation that shows none of it, a note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a note standing outside its view's crop",
     scope: "document",
     kinds: ["view"],
     run: (ctx, el: BimElement) => {
@@ -346,6 +346,16 @@ export const documentRules: readonly RuleDef[] = [
               fix: { tool: "bim_run_script", hint: "check what the dimension should measure, then delete it and add it again on points the elements have" },
             });
           }
+        }
+        for (const item of notesOutsideCrop(ctx.model, el)) {
+          ctx.emit({
+            rule: "annotation-lost-anchor",
+            severity: "warning",
+            elementIds: [item.id, el.id],
+            at: noAt(),
+            message: clip(`A note on ${el.name} does not print: it stands outside the view's crop`),
+            fix: { tool: "bim_run_script", hint: "move the note inside the crop, widen the crop, or let notes reach past it with annotationCrop" },
+          });
         }
         for (const item of tagsWithoutLeaderEnd(ctx.model, el)) {
           const target = item.tag && ctx.model.elements[item.tag.elementId];

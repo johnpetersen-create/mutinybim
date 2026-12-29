@@ -387,13 +387,36 @@ function aboveLevel(now: Fields, was: Fields, changed: readonly string[]): numbe
   return most === 0 && at.holes === undefined ? 0 : null;
 }
 
-/** The link's place that would put every object where the model has it, when one does: metres and degrees, as the app keeps it. */
-function betterPlacement(pairs: ReadonlyArray<readonly [was: Vec2, now: Vec2]>, link: BasePlacement | undefined): string | null {
+/** The app shows where the link is now, which is where it was at the import only if nobody moved it since. */
+const EXACT_PLACE = "read the link's exact place in the app (Linked models, Adjust position), if it wasn't moved since the import";
+
+type LinkShift = readonly [x: number, y: number, z: number, turnDeg: number];
+
+/** Which of `shifts` are the most that agree, by index: to 1 mm, on grids half a step apart, so that no group is split by where a step ends. */
+function largestAlike(shifts: readonly LinkShift[]): readonly number[] {
+  let most: readonly number[] = [];
+  for (let grid = 0; grid < 8; grid += 1) {
+    const at = new Map<string, number[]>();
+    shifts.forEach(([x, y, z, turnDeg], i) => {
+      // Equal origin shifts do not imply the same transform. moveOf already normalized the turn.
+      const step = [x, y, z].map((v, axis) => Math.round(v + ((grid >> axis) & 1) / 2)).join() + "," + turnDeg;
+      const alike = at.get(step);
+      if (alike) alike.push(i);
+      else at.set(step, [i]);
+    });
+    for (const alike of at.values()) if (alike.length > most.length) most = alike;
+  }
+  return most;
+}
+
+/** The link's place that would put every object where the model has it, when one does: metres and degrees, as the app keeps it. `up`: how far above it they all are, mm. */
+function betterPlacement(pairs: ReadonlyArray<readonly [was: Vec2, now: Vec2]>, link: BasePlacement | undefined, up = 0): string | null {
   const first = pairs[0];
   if (!first) return null;
   const far = (p: readonly [Vec2, Vec2]) => Math.hypot(p[0].x - first[0].x, p[0].y - first[0].y);
   const last = pairs.reduce((a, b) => (far(b) > far(a) ? b : a), first);
-  if (far(last) < 100) return null;
+  // The first point may lie between two centres that meet the required separation.
+  if (far(last) < 100 && !hasPointPairAtLeast(pairs.map(([was]) => was), 100)) return null;
   const angle = (i: 0 | 1) => Math.atan2(last[i].y - first[i].y, last[i].x - first[i].x);
   const measured = ((angle(1) - angle(0)) * 180) / Math.PI + (link?.rotationDeg ?? 0);
   // Objects keep their place to a tenth of a millimetre or so, so the roundest numbers that fit are the ones it was given.
@@ -405,9 +428,9 @@ function betterPlacement(pairs: ReadonlyArray<readonly [was: Vec2, now: Vec2]>, 
     const o = { x: off.reduce((s, v) => s + v.x, 0) / off.length, y: off.reduce((s, v) => s + v.y, 0) / off.length };
     if (off.some((v) => Math.hypot(v.x - o.x, v.y - o.y) > 0.3)) continue;
     // The place that was tried already.
-    if (Math.hypot(o.x, o.y) < 0.3 && Math.abs(a) < 1e-6) return null;
+    if (Math.hypot(o.x, o.y, up) < 0.3 && Math.abs(a) < 1e-6) return null;
     const from = spin({ x: link?.dx ?? 0, y: link?.dy ?? 0 });
-    return [...[from.x + o.x, from.y + o.y, link?.dz ?? 0].map((v) => Number((v / 1000).toFixed(4)) + 0), deg + 0].join(",");
+    return [...[from.x + o.x, from.y + o.y, (link?.dz ?? 0) + up].map((v) => Number((v / 1000).toFixed(4)) + 0), deg + 0].join(",");
   }
   return null;
 }
@@ -621,6 +644,11 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   const offLevel: Fields[] = [];
   const editedHere: Fields[] = [];
   let placeProved = false;
+  /** Whether something nobody can have moved there shows it: a mark that fits. Without one, an object can also have been moved to where the file has it. */
+  let surelyProved = false;
+  let unmarkedInPlace = 0;
+  /** Objects that are elsewhere than in the file, each with the move of the whole link that would put it there. */
+  const elsewhere: Array<{ readonly pair: readonly [Vec2, Vec2]; readonly shift: LinkShift }> = [];
   /** The middles of squared-off slabs whose box is where the file has it, and whether another is but for its sides. */
   const boxesFit: Vec2[] = [];
   let nearlyFits = false;
@@ -811,6 +839,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     if (a && b && was.kind !== "opening" && globalIdsOf(was).length > 0) {
       pairs.push([a, b]);
       if (changed.length === 0 || untouched || (asImported && provenance(was).ifcSetsOf !== undefined) || then?.asMade(made, again.elements)) placeProved = true;
+      if (untouched || (asImported && provenance(was).ifcSetsOf !== undefined)) surelyProved = true;
+      else if (changed.length === 0) unmarkedInPlace += 1;
     }
     let move = untouched ? null : moveOf(now, was, changed);
     if (untouched) {
@@ -828,7 +858,10 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     if (!marked && move !== null && slid && roundingApart(now, was, changed)) {
       unsure.push({ object: words(was), why: `within ${IMPORT_ROUNDING_MM} mm of the file's place: rounded by the import, or moved here` });
       for (const id of globalIdsOf(was)) unsureIds.add(id);
-      if (was.kind !== "opening") placeProved = true;
+      if (was.kind !== "opening") {
+        placeProved = true;
+        unmarkedInPlace += 1;
+      }
       move = was.kind === "opening" ? byId.get(String(was.hostId)) ?? null : null;
     }
     if (move === "changed") {
@@ -839,6 +872,10 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       continue;
     }
     byId.set(made.id, move);
+    if (move && a && b && was.kind !== "opening" && globalIdsOf(was).length > 0) {
+      const turned = rotatePlanVector(a, move.turnDeg);
+      elsewhere.push({ pair: [a, b], shift: [b.x - turned.x, b.y - turned.y, move.by.z, move.turnDeg] });
+    }
     for (const id of globalIdsOf(was)) claim(id, move, was);
   }
 
@@ -893,6 +930,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   // one middle, shows where the link sat only when nothing would be written as moved.
   const [middle] = boxesFit;
   const apartEnough = hasPointPairAtLeast(boxesFit, 100);
+  if (apartEnough) surelyProved = true;
   if (apartEnough || ((middle !== undefined || nearlyFits) && ![...moves.values()].some((m) => m.move))) placeProved = true;
   const noneInPlace = middle !== undefined || nearlyFits ? "only the box of a slab is where the file has it, which a turned link can leave as it is" : "not one object is where the file has it";
 
@@ -901,9 +939,19 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     throw new RecordContradicted(`${count(marksOff.length + placedOff.length, "imported object")} ${marksOff.length + placedOff.length === 1 ? "doesn't" : "don't"} read back beside the levels and materials it kept${off.length > 0 ? `, such as ${listed(off)}` : ""}`);
   }
   if (then && !placeProved && pairs.length > 0) throw new RecordContradicted(`${noneInPlace}, with the link there`);
+  // Without the record, no more than objects without a mark shows the link's place.
+  const placeUnsure = !sameFile && placeProved && !surelyProved;
+  const together = placeUnsure && !placement ? largestAlike(elsewhere.map((o) => o.shift)).flatMap((i) => elsewhere[i] ?? []) : [];
+  const stayed = unmarkedInPlace + boxesFit.length;
+  const likelier = together.length > stayed ? betterPlacement(together.map((o) => o.pair), undefined, together[0]?.shift[2]) : null;
+  if (likelier !== null) {
+    // Marks that don't fit speak against 0,0,0,0, and it would stop there.
+    const orMoved = marksOff.length === 0;
+    throw new IfcBaseRefusal(`${together.length} imported objects are moved or turned together from where the file has them, and only ${stayed} ${stayed === 1 ? "is" : "are"} in place.${orMoved ? " Nothing in the model shows whether the link was moved or the objects were." : ""} The link's place is where the linked IFC sat in the model when it was imported. If the link was moved or turned before the import, try --base-placement ${likelier} (x, y, z in metres, then degrees), or ${EXACT_PLACE}. That number is wrong if those objects were also moved in the model.${orMoved ? " If the link was never moved, and you moved those objects together, give --base-placement 0,0,0,0." : ""} No file was written.`);
+  }
   const better = placeProved ? null : betterPlacement(pairs, placement);
   if (better !== null && places) throw new IfcBaseRefusal(`Every object is off by the same shift${asKept ? " from where the file has it with the link where the import kept it" : `. If the link sat at ${keptPlaces(places)}, give that with --base-placement`}. If you moved every object yourself, it can't be exported this way yet. No file was written.`);
-  if (better !== null) throw new IfcBaseRefusal(`Every object is off by the same shift, so the link seems to have been placed elsewhere when it was imported. Try --base-placement ${better} (x, y, z in metres, then degrees), or read the link's exact place in the app. That is right only if the link was moved or turned in the app: if it wasn't, the file was edited since the import, so give the file that was imported. If you moved every object yourself, this can't be told from a link that was moved, and it can't be exported this way yet.`);
+  if (better !== null) throw new IfcBaseRefusal(`Every object is off by the same shift, so the link seems to have been placed elsewhere when it was imported. Try --base-placement ${better} (x, y, z in metres, then degrees), or ${EXACT_PLACE}. That number is right only if the link was moved or turned in the app: if it wasn't, the file was edited since the import, so give the file that was imported. If you moved every object yourself, this can't be told from a link that was moved, and it can't be exported this way yet.`);
   // Not something a person changed, as far as can be told, so it isn't called that.
   const differ = [...onlyMark, ...refused].slice(0, 5).map((o) => ({ ...o, why: o.why.replace(/^changed: /, "differs in: ") }));
   // The model's own levels the file's storeys were put on: where the import puts the objects of each storey.
@@ -958,7 +1006,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     throw new IfcBaseRefusal(`${start} Either ${sameFile ? "" : "this isn't the file that was imported, or it was edited since, or "}${asKept ? "" : "the link was placed elsewhere (--base-placement), or "}another version of MutinyBIM imported it, or a level or material the model had before the import was changed or deleted. No file was written. ${sameFile ? "Import it" : "If the file is the right one, import it"} again into a new model and make your changes there, or export without --base, which writes a new file.`, differ);
   }
   const sentence = noneInPlace.replace(/^./, (c) => c.toUpperCase());
-  if (!placeProved && pairs.length > 0) throw new IfcBaseRefusal(sameFile ? `${sentence}, so nothing shows that the link sat there.` : `${sentence}, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement.`, refused.slice(0, 5));
+  if (!placeProved && pairs.length > 0) throw new IfcBaseRefusal(sameFile ? `${sentence}, so nothing shows that the link sat there.` : `${sentence}, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement, and ${EXACT_PLACE}.`, refused.slice(0, 5));
 
   // ------------------------------------------------------------ what the file doesn't have
   const notAgain = own.filter((el) => !again.elements[el.id] && !gone(el));
@@ -1061,7 +1109,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     const them = unsure.length + edits.length === 1 ? "it" : "them";
     throw new IfcBaseRefusal(`${count(unsure.length + edits.length, "difference")} from the original file can't be written onto it yet: ${what}. To keep the file's own version of ${them} and leave out any edit to ${them}, add --keep-original. No file was written.`, [...edits.map(({ object, why }) => ({ object, why: `edited since the import: ${why}` })), ...unsure]);
   }
-  if (unsure.length > 0 && !input.keepOriginal) throw new IfcBaseRefusal(`${count(unsure.length, "difference")} from the original file can't be told from an edit: made in the model, ${sameFile ? "" : "made in the file, "}or read differently by another version of MutinyBIM. To keep the file's own version of ${unsure.length === 1 ? "it" : "them"} and leave out any edit to ${unsure.length === 1 ? "it" : "them"}, add --keep-original. No file was written.`, unsure);
+  if (unsure.length > 0 && !input.keepOriginal) throw new IfcBaseRefusal(`${count(unsure.length, "difference")} from the original file can't be told from an edit: made in the model, ${sameFile ? "" : "made in the file, "}or read differently by another version of MutinyBIM. To keep the file's own version of ${unsure.length === 1 ? "it" : "them"} and leave out any edit to ${unsure.length === 1 ? "it" : "them"}, add --keep-original.${placement && !sameFile ? ` A rounded --base-placement can cause this too, so give the link's exact place first: ${EXACT_PLACE}.` : ""} No file was written.`, unsure);
 
   // ------------------------------------------------------------ write
   const wanted = new Map([...moves].flatMap(([id, { move }]) => (move ? [[id, move] as const] : [])));
@@ -1092,7 +1140,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       warnings: [
         ...flowWarnings,
         ...(edits.length + levelEdits.length > 0 ? [`Edited in the model, and not in the new file: ${[...edits.map((o) => `${o.object}: ${o.why}`), ...levelEdits].join("; ")}.`] : []),
-        ...(placement && sameFile ? [`The link sat at ${placeText(placement)} (x, y, z in metres, then degrees) when the file was imported, as the import kept it.`] : placement ? [`Compared with the link placed at ${[placement.dx, placement.dy, placement.dz].map((v) => tidy(v / 1000)).join(",")},${placement.rotationDeg} (--base-placement: x, y, z in metres, then degrees). If the link wasn't there in the app when the file was imported, this isn't the file that was imported, or it was edited since.`] : []),
+        ...(placement && sameFile ? [`The link sat at ${placeText(placement)} (x, y, z in metres, then degrees) when the file was imported, as the import kept it.`] : placement ? [`Compared with the link placed at ${[placement.dx, placement.dy, placement.dz].map((v) => tidy(v / 1000)).join(",")},${placement.rotationDeg} (--base-placement: x, y, z in metres, then degrees). If the link wasn't there in the app when the file was imported, this isn't the file that was imported, or it was edited since.${placeUnsure && elsewhere.length > 0 ? " Nothing certain in the model shows that it was there. If it wasn't, objects nobody touched are written as moved, and real moves can be missing." : ""}`] : []),
+        ...(placeUnsure && !placement && elsewhere.length > 0 ? [`The link was taken to sit at 0,0,0,0, and nothing certain in the model shows that. If it was moved or turned before the import, ${EXACT_PLACE}, and export again with it: --base-placement x,y,z,degrees (metres, then degrees).`] : []),
         ...(unsure.length > 0 ? [`Kept as the original file has ${unsure.length === 1 ? "it" : "them"}, so any edit to ${unsure.length === 1 ? "it" : "them"} isn't in the file: ${unsure.map((o) => o.object).join(", ")}.`] : []),
         ...(more.length > 0 ? [`The file gives more for ${count(more.length, "object")} nobody touched in the model than when it was imported: another version of MutinyBIM read it${sameFile ? "" : ", or the file was edited since"}. ${more.length === 1 ? "It is" : "They are"} as the file has ${more.length === 1 ? "it" : "them"}: ${listed(more.map(objectWords))}.`] : []),
         ...(rereads.length > 0 ? [`Not edited since the import, but this version of MutinyBIM reads ${rereads.length === 1 ? "it" : "them"} otherwise: ${listed(rereads)}. The file keeps its own.`] : []),

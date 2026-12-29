@@ -95,6 +95,16 @@ describe("agent ergonomics on a large model (#1117)", () => {
         const narrowed = await call(env.client, "bim_script_reference", { namespace: "routes", search: "route a drain" });
         const all = whole.body.functions as { name: string }[];
         const hits = narrowed.body.functions as { name: string; signature?: string; example?: string }[];
+        let offset = narrowed.body.next_offset;
+        while (typeof offset === "number") {
+          const next = await call(env.client, "bim_script_reference", { namespace: "routes", search: "route a drain", offset });
+          hits.push(...next.body.functions as typeof hits);
+          const after = next.body.next_offset;
+          expect(after === undefined || (typeof after === "number" && after > offset)).toBe(true);
+          offset = after;
+        }
+        expect(new Set(hits.map((h) => h.name)).size).toBe(hits.length);
+        expect(hits.map((h) => h.name)).toContain("routes.setBranchSystem");
         expect(hits.length).toBeGreaterThan(0);
         expect(hits.length).toBeLessThan(all.length);
         expect(narrowed.body.matched).toBe(hits.length);

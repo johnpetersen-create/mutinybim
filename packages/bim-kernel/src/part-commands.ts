@@ -958,7 +958,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
       return;
     }
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts, beams, columns and components`, [id]);
-    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, castInId, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     // A copied assembly keeps its local mount. A guest copied alone stays on the original carrier.
     const host = src.host;
@@ -966,6 +966,8 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     working[newId] = {
       ...unconnected,
       ...(mount ? { host: mount } : {}),
+      // A copied cage belongs to the copied pier. Copied alone, it is in no pier yet.
+      ...(castInId && idMap.has(castInId) ? { castInId: idMap.get(castInId) } : {}),
       values,
       id: newId,
       version: 0,

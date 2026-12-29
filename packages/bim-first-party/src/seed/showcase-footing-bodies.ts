@@ -73,6 +73,9 @@ export const FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW = "view-s505-pedestals";
 export const PEDESTAL_IDS: readonly string[] = ["s505-ped-sq", "s505-ped-rd"];
 export const PEDESTAL_PAD_IDS: readonly string[] = ["s505-ped-sq-pad", "s505-ped-rd-pad"];
 
+/** The reinforcing cage inside PD-1, cast into it (`set_cast_in`): a clash check reads the two as meant to overlap. */
+export const PEDESTAL_CAGE_ID = "s505-ped-sq-cage";
+
 /** Pedestals only, apart from the footings: what the pedestal schedule shows. */
 export const PEDESTAL_SCHEDULE_DEFINITION: ScheduleDefinitionV2 = {
   name: "FOUNDATION PEDESTAL SCHEDULE",
@@ -171,6 +174,22 @@ export function showcaseFootingBodies(): readonly Command[] {
     { ...footing("s505-ped-rd-pad", "PF-2", "struct.footing_pad", 12, -7, 5, 5, 18, -32) },
     pedestal("s505-ped-sq", "PD-1", 0, -7, false),
     pedestal("s505-ped-rd", "PD-2", 12, -7, true),
+    // Four #8 bars and three ties, 3 in. of cover at each side and 2 in. at each end of the 24 in. pedestal.
+    {
+      type: "place_part", partId: PEDESTAL_CAGE_ID, typeId: "type-s505-column-cage", levelId: "L1", mark: "CG-1", position: at(0, -7), offsetMm: Math.round(-30 * IN), rotationDeg: 0,
+      partType: {
+        familyName: "Column cage", typeName: "18 x 18 x 20, 4 #8", category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+        geometry: [
+          ...([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([x, y]) => ({ kind: "cylinder" as const, center: [x * 8 * IN, y * 8 * IN, 10 * IN] as [number, number, number], radius: IN / 2, height: 20 * IN, axis: "z" as const })),
+          ...[3, 10, 17].flatMap((z) => [-1, 1].flatMap((side) => [
+            { kind: "box" as const, center: [0, side * 8.75 * IN, z * IN] as [number, number, number], size: [18 * IN, IN / 2, IN / 2] as [number, number, number] },
+            { kind: "box" as const, center: [side * 8.75 * IN, 0, z * IN] as [number, number, number], size: [IN / 2, 18 * IN, IN / 2] as [number, number, number] },
+          ])),
+        ],
+        symbol: [{ kind: "rect", center: [0, 0], size: [18 * IN, 18 * IN] }], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "showcase" },
+      },
+    },
+    { type: "set_cast_in", partIds: [PEDESTAL_CAGE_ID], hostId: "s505-ped-sq" },
     ...padBars,
     footing("s505-pad", "FB-P1", "struct.footing_pad", 0, 0, 6, 6, 24),
     footing("s505-strip", "FB-S1", "struct.footing", 26, 0, 32, 2, 12),
@@ -184,7 +203,7 @@ export function showcaseFootingBodies(): readonly Command[] {
 
 /** The plan, the section, the schedule and sheet S-505. Run after `showcaseFootingBodies`. */
 export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[] {
-  const ids = [...FOOTING_BODY_IDS, ...PEDESTAL_PAD_IDS, ...PEDESTAL_IDS, ...padBars.map(bar => bar.elementId)].filter((id) => model.elements[id] !== undefined);
+  const ids = [...FOOTING_BODY_IDS, ...PEDESTAL_PAD_IDS, ...PEDESTAL_IDS, PEDESTAL_CAGE_ID, ...padBars.map(bar => bar.elementId)].filter((id) => model.elements[id] !== undefined);
   const show = { [FOOTING_BODIES_GROUP]: "show" as const };
   return [
     { type: "create_group", groupId: FOOTING_BODIES_GROUP, name: "S-505 Footings", description: "Footings of every kind drawn at their thickness, shown only on S-505.", defaultVisibility: "hide" },
@@ -255,7 +274,7 @@ export function showcaseFootingBodiesSheet(model: ModelState): readonly Command[
         { runs: [{ text: "4. FB-L1 IS AN L-SHAPED FOOTING: ITS AREA AND VOLUME ARE THE L'S, NOT ITS BOUNDING RECTANGLE'S. TWO OVERLAPPING FOOTINGS JOIN INTO ONE ONLY BY AN EXPLICIT JOIN." }] },
         { runs: [{ text: "5. FB-J1 JOINS AN 18 IN. FOOTING TO A 24 IN. ONE AT THE SAME TOP: ITS BOTTOM STEPS. EACH DEPTH KEEPS ITS OWN AREA, THE OVERLAP IS COUNTED ONCE AT THE DEEPER DEPTH, AND NO SINGLE THICKNESS IS INVENTED." }] },
         { runs: [{ text: "6. FB-S2 IS A STRIP LINKED TO THE PAD FB-P2: THEY STAY TWO FOOTINGS WITH THEIR OWN MARKS AND ROWS, THE STRIP'S CONCRETE LEAVES OUT THE PART UNDER THE PAD, AND THE LINK STATES NOTHING ABOUT LOAD TRANSFER." }] },
-        { runs: [{ text: "7. FOUNDATION PEDESTALS PD-1 (SQUARE) AND PD-2 (ROUND) ARE POSITIONED FROM THEIR BOTTOM ELEVATION UP BY THEIR STATED HEIGHT. THEY ARE KEPT OUT OF THE FOOTING TAKEOFF AND LISTED IN THEIR OWN SCHEDULE." }] },
+        { runs: [{ text: "7. FOUNDATION PEDESTALS PD-1 (SQUARE) AND PD-2 (ROUND) ARE POSITIONED FROM THEIR BOTTOM ELEVATION UP BY THEIR STATED HEIGHT. THEY ARE KEPT OUT OF THE FOOTING TAKEOFF AND LISTED IN THEIR OWN SCHEDULE. THE CAGE IN PD-1 NAMES PD-1 AS ITS HOST, SO A CLASH CHECK REPORTS ONLY WHAT COMES OUT OF IT." }] },
         { runs: [{ text: "8. SYNTHETIC DEMONSTRATION FOOTINGS, NOT FOR CONSTRUCTION." }] },
       ],
     },

@@ -1,4 +1,4 @@
-import { necCite, type NecEdition, CONDUCTOR_SIZES, sizeIndex, sizeLabel, type ConductorMaterial, type ConductorSize, type ConduitSize, type ConduitType, type InsulationType, type Table9Raceway, type TempColumns, type Citation, SQRT3, q, type Quantity } from "@permitzip/bim-calc";
+import { necCite, type NecEdition, CONDUCTOR_SIZES, sizeIndex, sizeLabel, type ConductorMaterial, type ConductorSize, type ConduitSize, type FillConduitType, type InsulationType, type Table9Raceway, type TempColumns, type Citation, SQRT3, q, type Quantity } from "@permitzip/bim-calc";
 
 /**
  * NEC building blocks, each returning its number with the clause it came
@@ -243,7 +243,7 @@ export function conductorInventory(nec: NecEdition, conductors: readonly Omit<Fi
   return { area, n, missing };
 }
 
-function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]) {
+function fillInventory(nec: NecEdition, type: FillConduitType, conductors: readonly FillConductor[]) {
   const t = nec.tables;
   const { area, n, missing } = conductorInventory(nec, conductors);
   const pct = n === 1 ? t.FILL_PERCENT.one : n === 2 ? t.FILL_PERCENT.two : t.FILL_PERCENT.overTwo;
@@ -261,17 +261,17 @@ function allowableAreaIn2(size: ConduitSize, fill: ReturnType<typeof fillInvento
   return fill.conductors > 2 ? size.fill40In2 : (size.totalIn2 * fill.fillPercent) / 100;
 }
 
-export function conduitFill(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]): FillResult {
+export function conduitFill(nec: NecEdition, type: FillConduitType, conductors: readonly FillConductor[]): FillResult {
   const fill = fillInventory(nec, type, conductors);
-  const conduit = fill.missing.length ? null : nec.tables.CONDUIT_AREAS[type].find((s) => allowableAreaIn2(s, fill) >= fill.areaIn2 - 1e-9) ?? null;
+  const conduit = fill.missing.length ? null : nec.tables.conduitAreas(nec.edition, type).find((s) => allowableAreaIn2(s, fill) >= fill.areaIn2 - 1e-9) ?? null;
   return { ...fill, conduit, usedPct: conduit ? (fill.areaIn2 / conduit.totalIn2) * 100 : null };
 }
 
 /** Ordinary individual conductors only. Check the specified Table 4 row, never
  * the minimum selected by sizing. Check built-in table values against the adopted edition. */
-export function installedConduitFill(nec: NecEdition, type: ConduitType, metricDesignator: number, conductors: readonly FillConductor[]) {
+export function installedConduitFill(nec: NecEdition, type: FillConduitType, metricDesignator: number, conductors: readonly FillConductor[]) {
   const unknown = (reason: string) => ({ status: "unverified" as const, reason });
-  const conduit = nec.tables.CONDUIT_AREAS[type].find((s) => s.metric === metricDesignator);
+  const conduit = nec.tables.conduitAreas(nec.edition, type).find((s) => s.metric === metricDesignator);
   if (!conduit) return unknown(`No Table 4 row for ${conduitLabel(type)} metric designator ${metricDesignator}.`);
   if (!conductors.length || conductors.some((c) => !Number.isSafeInteger(c.count) || c.count < 1)) {
     return unknown("A complete inventory with positive conductor counts is required.");
@@ -283,8 +283,8 @@ export function installedConduitFill(nec: NecEdition, type: ConduitType, metricD
   return { ...fill, status, conduit, allowedIn2, usedPct: 100 * fill.areaIn2 / conduit.totalIn2 };
 }
 
-export function conduitLabel(type: ConduitType): string {
-  return type === "emt" ? "EMT" : type === "pvc40" ? "PVC Schedule 40" : "PVC Schedule 80";
+export function conduitLabel(type: FillConduitType): string {
+  return type === "fmc" ? "FMC" : type === "emt" ? "EMT" : type === "pvc40" ? "PVC Schedule 40" : "PVC Schedule 80";
 }
 
 const round1 = (v: number) => Math.round(v * 10) / 10;

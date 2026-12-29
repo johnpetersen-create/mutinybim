@@ -755,6 +755,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly feeds?: readonly ElementId[];
   /** One straight run this hardware bears against. A contact declaration, never a network port or motion constraint. */
   readonly supportedRunId?: ElementId;
+  /** The one element this part is cast into (reinforcing in its pier). They overlap by design where it stands inside. Authored (`set_cast_in`). */
+  readonly castInId?: ElementId;
   /** The slab or roof it stands on (spatial.ts). Authored. */
   readonly host?: PartHost;
   /** Curb or rail height between its host and its base, mm. Authored. */

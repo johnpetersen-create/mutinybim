@@ -132,4 +132,12 @@ describe("annotation-lost-anchor on a section", () => {
     expect(found.map((f) => f.elementIds)).toEqual([["t-w-b", "v-s", "w-b"]]);
     expect(found[0]?.message).toMatch(/^A tag on Section A prints without its leader: the view shows none of .+, which it points at$/);
   });
+
+  it("names a plan's note standing wholly outside the crop, and leaves one inside it alone", () => {
+    const note = (itemId: string, x: number) => ({ type: "create_text_note" as const, itemId, ownerId: "v-crop", at: { x, y: 0 }, width: 30, paragraphs: [{ runs: [{ text: "BY OTHERS" }] }] });
+    let m = commit(createDemoModel(), { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, { type: "create_view", viewId: "v-crop", name: "Cropped plan", viewType: "floor_plan", crop: { min: { x: 0, y: -5000 }, max: { x: 10_000, y: 5000 } }, props: { level: "Level 1", scale: 50 } });
+    m = commit(commit(m, note("n-in", 2000)), note("n-out", 40_000));
+    expect(lost(m)).toEqual(["A note on Cropped plan does not print: it stands outside the view's crop"]);
+  });
 });
