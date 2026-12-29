@@ -1,7 +1,7 @@
-import { typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
+import { hostIdOf, hostVoidsOf, typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportApproximation, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
-import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
+import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, partitionLevels, skippedKinds, type IfcExportReport } from "./export";
 import type { IfcWorkScheduleReport } from "./work-schedule";
 import { readIfcSource } from "./import";
 import { BCF_EXPORT_TARGET } from "./bcf";
@@ -11,8 +11,8 @@ import { BCF_EXPORT_TARGET } from "./bcf";
  * `IMPORT_SOURCE_POINT` and the first writer on `EXPORT_TARGET_POINT`. Both
  * call the existing reader and writer, so a file read or a whole model written
  * through a point is exactly what `readIfcSource` / `exportIfc` give. An
- * `elements` scope writes only the chosen slabs and run segments, with their
- * storeys and the site context.
+ * `elements` scope writes only the chosen slabs, walls and what is cut in them,
+ * parts, run segments and fittings, with their storeys and the site context.
  */
 
 const STEP_HEADER = /^\uFEFF?\s*ISO-10303-21\s*;/;
@@ -30,36 +30,53 @@ export interface IfcTargetOutput extends ExportTargetOutput {
   readonly report: IfcExportReport<typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>;
 }
 
-/** The kinds an `elements` scope can name, for now. */
-const SELECTABLE_KINDS: ReadonlySet<BimElement["kind"]> = new Set(["slab", "run_segment"]);
+/** The kinds an `elements` scope can name, for now. A door, window or opening goes with the wall it is cut in. */
+const SELECTABLE_KINDS: ReadonlySet<BimElement["kind"]> = new Set(["slab", "run_segment", "wall", "opening", "part", "run_fitting"]);
+
+const quoted = (ids: readonly string[]) => ids.map((id) => `"${id}"`).join(", ");
 
 /**
  * The exact records an `elements` scope writes: each chosen product and its level, checked before anything is
- * written. A level can hold other buildings; it gives the chosen product its storey but never adds products.
+ * written. A level can hold other buildings; it gives the chosen product its storey but never adds products. A host
+ * and what is cut in it are chosen together, so a wall is never written uncut and a door never without its wall.
  */
 function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "scope">): BimElement[] | undefined {
   if (scope.kind === "model") return undefined;
-  if (scope.kind !== "elements" || scope.ids.length === 0) throw new ExportTargetError("Select one or more slab or run segment ids for IFC. Nothing was written.");
+  if (scope.kind !== "elements" || scope.ids.length === 0) throw new ExportTargetError("Select one or more slab, wall, part, run segment or fitting ids for IFC. Nothing was written.");
   const records = new Map<string, BimElement>();
-  let legacyLevel: ReturnType<typeof legacySlabLevels> | undefined;
+  let levelOf: ReturnType<typeof partitionLevels> | undefined;
   for (const id of scope.ids) {
     const el = model.elements[id];
     if (!el || el.id !== id || !SELECTABLE_KINDS.has(el.kind)) {
-      throw new ExportTargetError(`IFC can write chosen slabs and run segments only, for now. "${id}" is not one. Nothing was written.`);
+      throw new ExportTargetError(`IFC can write chosen slabs, walls and what is cut in them, parts, run segments and fittings only, for now. "${id}" is not one. Nothing was written.`);
     }
     if (typicalOfGroup(model.elements, el.groupId)) {
-      throw new ExportTargetError(`"${id}" is a copy inside a repeated group. Choose the group's own slab or segment, or export the whole model. Nothing was written.`);
+      throw new ExportTargetError(`"${id}" is a copy inside a repeated group. Choose the group's own piece, or export the whole model. Nothing was written.`);
+    }
+    if (el.kind === "part" && el.planned) {
+      throw new ExportTargetError(`"${id}" is planned and not placed yet, so it has no shape to write. Place it, then export again. Nothing was written.`);
     }
     // An explicit but stale placement must still fail, even if the partition names a valid floor.
-    const levelId = el.kind === "slab" && el.placement === undefined
-      ? (legacyLevel ??= legacySlabLevels(model))(el)
-      : el.kind === "slab" ? el.placement?.levelId : el.kind === "run_segment" ? el.levelId : undefined;
+    const levelId = el.kind === "slab" && el.placement !== undefined ? el.placement?.levelId
+      : el.kind === "run_segment" || el.kind === "run_fitting" ? el.levelId
+      : (levelOf ??= partitionLevels(model))(el);
     const level = levelId ? model.elements[levelId] : undefined;
     if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) {
       throw new ExportTargetError(`"${id}" has no valid level. Put it on a level, then export again. Nothing was written.`);
     }
     records.set(level.id, level);
     records.set(id, el);
+  }
+  const chosen = new Set<string>(scope.ids);
+  for (const id of scope.ids) {
+    const left = hostVoidsOf(model.elements, id).map((v) => v.elementId).filter((cut) => !chosen.has(cut));
+    if (left.length > 0) {
+      throw new ExportTargetError(`"${id}" has ${quoted(left)} cut in it. Choose ${left.length === 1 ? "it" : "them"} too, so "${id}" is written cut as it is in the model. Nothing was written.`);
+    }
+    const host = hostIdOf(model.elements[id]);
+    if (host && !chosen.has(host) && hostVoidsOf(model.elements, host).some((v) => v.elementId === id)) {
+      throw new ExportTargetError(`"${id}" is cut in "${host}", which isn't chosen. Choose "${host}" too. Nothing was written.`);
+    }
   }
   return [...records.values()];
 }
@@ -102,9 +119,11 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
     throw new ExportTargetError(`IFC could not write ${missed.map((id) => `"${id}"`).join(", ")}. Nothing was written.`);
   }
   const chosen = records ? records.length - c.storeys : 0;
-  const extra = c.elements - chosen;
+  // What the chosen products bring with them: their insulation, and the pieces a truss or other assembly is made of.
+  const { coverings = 0, pieces = 0 } = result.report.carried ?? {};
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const summary = records
-    ? `${chosen} chosen product${chosen === 1 ? "" : "s"}${extra > 0 ? ` and ${extra} covering${extra === 1 ? "" : "s"} they carry` : ""} on ${c.storeys} storey${c.storeys === 1 ? "" : "s"}, with the site`
+    ? `${plural(chosen, "chosen product")}${coverings > 0 ? ` and ${plural(coverings, "covering")} they carry` : ""}${pieces > 0 ? `${coverings > 0 ? "," : ""} and ${plural(pieces, "piece")} they are made of` : ""} on ${plural(c.storeys, "storey")}, with the site`
     : `${c.elements} elements on ${c.storeys} storeys, ${c.spaces} spaces, ${c.zones} zones and ${c.systems} systems`;
   const ws = "workSchedule" in result.report ? result.report.workSchedule : undefined;
   const fourD = ws ? workScheduleWords(ws) : null;

@@ -6,6 +6,7 @@ import {
 import { canonicalJson, unitSystemOf, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { refuseExtraUnit } from "./length-option";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking, onWorkingIfAny, withWorkingEdits } from "./working";
 
@@ -142,6 +143,7 @@ function lengthMm(given: unknown, what: string): number | undefined {
   if (given === undefined) return undefined;
   if (typeof given !== "object" || given === null || !("kind" in given) || !("value" in given)) return refuse(`\`${what}\` is a length with its unit, such as units.mm(124), and it was given ${shown(given)}. Give a length, or leave it out.`);
   if (given.kind !== "length") return refuse(`\`${what}\` is a length such as units.mm(124); the value given is a ${String(given.kind).replace(/_/g, " ")}.`);
+  refuseExtraUnit(given, `${HELPER}: \`${what}\``);
   if (typeof given.value !== "number" || !Number.isFinite(given.value)) return refuse(`\`${what}\` is a length with no number in it (${shown(given.value)}). Give one such as units.mm(124).`);
   // A measure is kept in meters. Rounding here gives back the size that was typed.
   return Math.round(measureIn({ kind: "length", value: given.value }, "mm") * 1e6) / 1e6;

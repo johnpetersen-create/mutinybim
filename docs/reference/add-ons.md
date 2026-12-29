@@ -201,7 +201,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 3 |
-| Calculation sheets | 16 |
+| Calculation sheets | 17 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
@@ -235,7 +235,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | --- | --- |
 | Add-on library rows | 21 |
 | Block dependencies | 28 |
-| Bodies by class | 25 |
+| Bodies by class | 26 |
 | Built-in part types | 83 |
 | Calculation sheets | 32 |
 | Calculations | 50 |
@@ -243,7 +243,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Commands | 6 |
 | Derived-zone rules | 1 |
 | Detailed part models | 83 |
-| Element classes | 51 |
+| Element classes | 52 |
 | Element completion on drawing | 1 |
 | Element kinds | 3 |
 | Field providers | 4 |
@@ -259,7 +259,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Parameter sets | 1 |
 | Parametric detail components | 17 |
 | Part behaviours | 1 |
-| Plan graphics by class | 32 |
+| Plan graphics by class | 33 |
 | Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
@@ -268,7 +268,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Surface faces | 1 |
 | Symbols | 17 |
 | Tag style presets | 7 |
-| Values a guest's walk reads | 11 |
+| Values a guest's walk reads | 12 |
 | View graphics | 1 |
 | Zone purposes | 1 |
 

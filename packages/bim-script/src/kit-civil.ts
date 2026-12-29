@@ -10,7 +10,7 @@ import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, t
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
 import { documents } from "./kit-documents";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { lengthOptionIn } from "./length-option";
+import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
 import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -1248,6 +1248,7 @@ const YIELD_OPTIONS = knownOptionKeys<CivilYieldStudySpec>({ display: true, cont
 
 function yieldLength(value: Measure, what: string, fn = "civil.yieldStudy"): number {
   if (value?.kind !== "length") throw new ScriptRunError(`${fn}: ${what} must be a length measure such as units.ft(10.5).`);
+  refuseExtraUnit(value, `${fn}: ${what}`);
   return measureIn(value, "mm");
 }
 
@@ -1335,6 +1336,7 @@ function yieldSheetOptions(input: YieldReadInput): Record<string, string | numbe
 
 function evidenceLength(value: Measure, what: string): number {
   if (value?.kind !== "length") throw new ScriptRunError(what + " must be a length measure.");
+  refuseExtraUnit(value, what);
   return measureIn(value, "mm");
 }
 

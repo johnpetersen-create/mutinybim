@@ -290,3 +290,10 @@ it("distinguishes quantities that need a default unit using the measurement gram
   for (const value of ["1e0/2 m", "3 ft", "2 1/2 in", "10'-6\""]) expect(isBareMeasure(value, "length")).toBe(false);
   expect(isBareMeasure("$25", "money")).toBe(false);
 });
+
+it("does not silently reinterpret a labelled length as a canonical SI measure", () => {
+  const labelled = { kind: "length", value: 10, unit: "ft" } as const;
+  expect(() => measureIn(labelled, "mm")).toThrow(/extra unit field/);
+  expect(() => measureIn(Object.defineProperty({ ...labelled }, "unit", { get() { throw new Error("do not evaluate me"); } }), "mm")).toThrow(/extra unit field/);
+  expect(measureIn(measure("length", 10, "ft"), "mm")).toBeCloseTo(3048);
+});

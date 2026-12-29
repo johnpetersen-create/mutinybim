@@ -1,6 +1,7 @@
 import { glazingMaterialProblem, MATERIAL_GLAZING_ID_KEY, materialIn, type ClearanceFace, type MaterialDef, type MaterialPaint, type MaterialPattern, type MaterialTextureMaps, type PaintFit } from "@permitzip/bim-kernel";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { refuseExtraUnit } from "./length-option";
 import { onWorking } from "./working";
 
 /**
@@ -121,6 +122,7 @@ export function mm(m: Measure, what: string): number {
   if (!m || typeof m !== "object" || m.kind !== "length") {
     throw new ScriptRunError(`${what} must be a length Measure (e.g. units.m(...) or units.ft(...)).`);
   }
+  refuseExtraUnit(m, what);
   const value = measureIn(m, "mm");
   if (!Number.isFinite(value)) {
     throw new ScriptRunError(`${what} must be a finite length.`);

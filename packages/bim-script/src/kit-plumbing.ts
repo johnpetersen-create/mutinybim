@@ -56,6 +56,7 @@ import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type MovedRiser, type RouteHandle, type RoutePoint, type SlopeRunOptions } from "./kit-routes";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
 import { previewPipeGrade, type PipeGradePreview } from "./pipe-grade-preview";
@@ -87,6 +88,7 @@ function lengthMm(value: Measure | number, what: string): number {
     return Math.round(value * 1000) / 1000;
   }
   if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
+  refuseExtraUnit(value, what);
   return Math.round(measureIn(value, "mm") * 1000) / 1000;
 }
 
@@ -96,6 +98,7 @@ function lengthIn(value: Measure | number, what: string): number {
     return value;
   }
   if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
+  refuseExtraUnit(value, what);
   return Math.round(measureIn(value, "in") * 10000) / 10000;
 }
 
@@ -105,6 +108,7 @@ function lengthFt(value: Measure | number, what: string): number {
     return value;
   }
   if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
+  refuseExtraUnit(value, what);
   return Math.round(measureIn(value, "ft") * 10000) / 10000;
 }
 
@@ -1564,13 +1568,18 @@ export interface DrainFallReport {
 
 function readFallBasis(basis: FallBasis | undefined, field: string) {
   if (basis === undefined) return null;
+  // Each is read once, so the ratio comes from the lengths that were checked.
+  const drop = basis?.drop, per = basis?.per;
+  const fall = drop?.value, run = per?.value;
   if (!basis || typeof basis.source !== "string" || !basis.source.trim() ||
-      basis.drop?.kind !== "length" || basis.per?.kind !== "length" ||
-      !Number.isFinite(basis.drop.value) || !Number.isFinite(basis.per.value) ||
-      basis.drop.value < 0 || basis.per.value <= 0 || !Number.isFinite(basis.drop.value / basis.per.value)) {
+      drop?.kind !== "length" || per?.kind !== "length" ||
+      !Number.isFinite(fall) || !Number.isFinite(run) ||
+      fall < 0 || run <= 0 || !Number.isFinite(fall / run)) {
     throw new ScriptRunError(`plumbing.drainFall needs a sourced ${field} with a nonnegative drop and positive horizontal length (per).`);
   }
-  return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
+  refuseExtraUnit(drop, `plumbing.drainFall ${field} drop`);
+  refuseExtraUnit(per, `plumbing.drainFall ${field} per`);
+  return { ratio: fall / run, source: basis.source.trim() };
 }
 
 /** Where a proposed cleanout goes along its pipe: the fields the cleanout proposer adds to a general proposal. */

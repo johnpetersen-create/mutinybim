@@ -33,6 +33,7 @@ import { drawCountertop, reportCountertops, type CountertopReportSpec, type Coun
 import { classificationOf, type ClassificationRead } from "./kit-classification";
 import type { CountertopReport } from "@permitzip/bim-pack-architecture";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit, refuseLabel } from "./length-option";
 import {
   activeClassRegistry,
   classSolidsOf,
@@ -199,7 +200,7 @@ import {
   BOTTOM_RAIL_KEY, doorLeafSizeProblem, doorLeafSizes, encodeGlazingDividers, LEAF_SIZE_KEYS, leafDoorOf, leafSizeProblem, STILE_KEY,
   hasLeafSizes, isCurtainWall, curtainWallPanels, type CurtainWallPanels, type CurtainWallPanelsProblem, ratedOpenings, type RatedOpenings, type RatedOpeningsRow, roomFinishSchedule, type RoomFinishSchedule, mullionValues, readGlazingDividers, resolveDoorOperation, type GlazingDividers, type LeafSize, type LeafSizes, type MullionSettings,
 } from "@permitzip/bim-pack-architecture";
-import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, hasKeySide, KEY_SIDE_KEY, KEY_SIDES, type KeySide, SLAB_TYPE_KEYS, deckOf, deckSpanCommand, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineChords, outlineCornersText, outlineProblem, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
+import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, hasKeySide, KEY_SIDE_KEY, KEY_SIDES, type KeySide, SLAB_TYPE_KEYS, METAL_DECK_CLASS, deckOf, deckSpanCommand, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineChords, outlineCornersText, outlineProblem, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
 import { elementRatings } from "@permitzip/bim-kernel/rated-routes";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly, type AssemblySurface } from "@permitzip/bim-pack-thermal";
@@ -242,6 +243,8 @@ export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } fro
 import { ScriptReadError, sliceHoldsAll, unreadLinksWords } from "./slice";
 import { makeCompartment, reportCompartments, type CompartmentReportSpec, type CompartmentSpec } from "./kit-compartments";
 import type { CompartmentReport } from "@permitzip/bim-pack-architecture";
+import { readRatedCrossings, type RatedCrossingSpec } from "./kit-rated-crossings";
+import type { RatedCrossingReport } from "@permitzip/bim-pack-architecture";
 import { zoneCeilingAssembly, type ZoneCeilingAssemblyReport, type ZoneCeilingAssemblySpec } from "./zone-ceiling-assembly";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-preview";
@@ -249,6 +252,7 @@ export type { SpaceImpact } from "./space-impact";
 export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
 import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, reportKeys, sliceOf, withWorkingEdits } from "./working";
+import { units } from "./define";
 import { partTypeRef } from "./part-type-ref";
 import { readRoomAssembly, type RoomAssemblyReport, type RoomAssemblySpec } from "./room-assembly";
 export type { RoomAssemblyFinish, RoomAssemblyLayer, RoomAssemblyLayers, RoomAssemblyOrigin, RoomAssemblyReport, RoomAssemblySpec, RoomAssemblySurface, RoomAssemblyUnavailable, RoomAssemblyValue } from "./room-assembly";
@@ -449,6 +453,7 @@ export type SavedLevelCoverage = NativeLevelCoverage & { readonly snapshot: { re
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
@@ -524,6 +529,7 @@ function ownWideFlange(ctx: ScriptContext, fn: string, spec: WideFlangeSpec): { 
     const m = spec[key];
     if (m === undefined || typeof m === "string") throw new ScriptRunError(`building.${fn}: "${spec.name}" is missing its ${key}. Give the published value (${example}).`);
     if (m.kind !== kind) throw new ScriptRunError(`building.${fn}: "${spec.name}"'s ${key} is a ${kind.replace(/_/g, " ")} (${example}); the value given is a ${m.kind}.`);
+    if (kind === "length") refuseExtraUnit(m, `building.${fn}: "${spec.name}"'s ${key}`);
     return qty(kind, measureIn(m, unit), unit);
   };
   const def: WideFlangeDefinition = {
@@ -736,8 +742,11 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /** An optional offset as mm; refused in words when it isn't a length. */
 function offsetMmOf(given: unknown, what: string): number | undefined {
   if (given === undefined) return undefined;
-  if (!isRecord(given) || typeof given.kind !== "string" || !isKind(given.kind) || typeof given.value !== "number") throw new ScriptRunError(`${what} is a length (units.in(-2), units.mm(150)); ${said(given)} isn't one.`);
-  return mm({ kind: given.kind, value: given.value }, what);
+  // Read once, so the length that is checked is the one that is used.
+  const { kind, value } = isRecord(given) ? given : {};
+  if (!isRecord(given) || typeof kind !== "string" || !isKind(kind) || typeof value !== "number") throw new ScriptRunError(`${what} is a length (units.in(-2), units.mm(150)); ${said(given)} isn't one.`);
+  if (kind === "length") refuseLabel(given, what);
+  return mm({ kind, value }, what);
 }
 
 function surfaceTo(given: unknown): SurfaceBindingFields["to"] | null {
@@ -2078,6 +2087,29 @@ export interface DeckAnnotationSpec {
   /** The sheet its general notes are on. */
   readonly reference?: string | null;
   readonly instructions?: string | null;
+  /** The deck's own weight and what it always carries, lb per sq ft. Both count as dead load. */
+  readonly selfWeightPsf?: number | null;
+  readonly superimposedDeadPsf?: number | null;
+  /** The allowable total uniform load, lb per sq ft, and the span it is for, from the maker's table. */
+  readonly allowableLoadPsf?: number | null;
+  readonly maxSpan?: Measure | null;
+  /** The table those came from. Without it the deck is reported as not checked. */
+  readonly capacitySource?: string | null;
+}
+/** A bare steel deck over an area, as `building.metalDeck` takes it. */
+export interface MetalDeckSpec extends Omit<DeckAnnotationSpec, "spanDirectionDeg"> {
+  readonly level: string;
+  readonly points: readonly PlanPoint[];
+  readonly holes?: readonly (readonly PlanPoint[])[];
+  /** The way it spans, degrees: 0 left to right on the plan, 90 up it. */
+  readonly spanDirectionDeg: number;
+  /** The deck's depth; 1 1/2 in. without one. */
+  readonly depth?: Measure;
+  /** The use its live load comes from, e.g. `struct.roof_ordinary`. */
+  readonly occupancy?: string;
+  readonly baseOffset?: Measure;
+  readonly id?: string;
+  readonly mark?: string;
 }
 /** How a concrete slab's plan note reads, as `building.annotateSlab` takes it. */
 export interface SlabAnnotationSpec {
@@ -2096,7 +2128,8 @@ export interface SlabAnnotationSpec {
   readonly onGrade?: boolean | null;
 }
 const SLAB_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["tag", "barSize", "barSpacing", "barDirection", "barLayer", "reference", "notes", "instructions", "onGrade"]);
-const DECK_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["spanDirectionDeg", "profile", "gauge", "deckType", "reference", "instructions"]);
+const DECK_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["spanDirectionDeg", "profile", "gauge", "deckType", "reference", "instructions", "selfWeightPsf", "superimposedDeadPsf", "allowableLoadPsf", "maxSpan", "capacitySource"]);
+const METAL_DECK_OPTIONS = knownOptionKeys<MetalDeckSpec>({ level: true, points: true, holes: true, spanDirectionDeg: true, depth: true, occupancy: true, baseOffset: true, id: true, mark: true, profile: true, gauge: true, deckType: true, reference: true, instructions: true, selfWeightPsf: true, superimposedDeadPsf: true, allowableLoadPsf: true, maxSpan: true, capacitySource: true });
 const COLUMN_ANNOTATION_OPTIONS: ReadonlySet<string> = new Set(["footing", "basePlate", "basePlateSize", "note", "gradeNote"]);
 
 const GROUP_REVIEW_OPTIONS = knownOptionKeys<{ ids: readonly string[]; group: string }>({ ids: true, group: true });
@@ -2569,6 +2602,10 @@ export const building = {
   /** Each compartment's rooms, the walls, doors and windows round them with their fire ratings, and what is beyond. Edits nothing. */
   compartmentReport(ctx: ScriptContext, spec: CompartmentReportSpec = {}): CompartmentReport {
     return reportCompartments(ctx, spec);
+  },
+  /** What goes through each fire-rated wall and floor, and the firestop note typed for it. Edits nothing. */
+  ratedCrossings(ctx: ScriptContext, spec: RatedCrossingSpec = {}): RatedCrossingReport {
+    return readRatedCrossings(ctx, spec);
   },
   /** One short straight wall extension that closes the room at the point, or why none can be offered. Never writes. */
   wallGapRepairPreview(ctx: ScriptContext, spec: Pick<SpaceInWallsSpec, "level" | "inside">): WallGapRepairPreview {
@@ -3706,17 +3743,27 @@ export const building = {
     const ids = typeof deckIds === "string" ? [deckIds] : [...deckIds];
     if (ids.length === 0) throw new ScriptRunError("building.annotateDeck: name the decks to annotate.");
     assertKnownOptions(spec, DECK_ANNOTATION_OPTIONS, "annotateDeck");
-    const values: Record<string, string | null> = {};
-    for (const [key, v] of [["profile", spec.profile], ["gauge", spec.gauge], ["type", spec.deckType], ["reference", spec.reference], ["instructions", spec.instructions]] as const) {
+    const values: Record<string, string | number | null> = {};
+    for (const [key, v] of [["profile", spec.profile], ["gauge", spec.gauge], ["type", spec.deckType], ["reference", spec.reference], ["instructions", spec.instructions], ["capacity_source", spec.capacitySource]] as const) {
       if (v !== undefined) values[`struct.deck_${key}`] = v === null || v.trim() === "" ? null : v.trim();
     }
+    for (const [key, v, name] of [["self_weight", spec.selfWeightPsf, "selfWeightPsf"], ["superimposed_dead", spec.superimposedDeadPsf, "superimposedDeadPsf"], ["allowable_load", spec.allowableLoadPsf, "allowableLoadPsf"]] as const) {
+      if (v === undefined) continue;
+      if (v !== null && (!Number.isFinite(v) || v < 0)) throw new ScriptRunError(`building.annotateDeck: ${name} is zero or more, in pounds per square foot, or null.`);
+      values[`struct.deck_${key}`] = v;
+    }
+    if (spec.maxSpan !== undefined) {
+      const span = spec.maxSpan === null ? null : mm(spec.maxSpan, "Maximum span");
+      if (span !== null && span <= 0) throw new ScriptRunError("building.annotateDeck: maxSpan is above zero, or null.");
+      values["struct.deck_max_span"] = span;
+    }
     const deg = spec.spanDirectionDeg;
-    if (deg === undefined && Object.keys(values).length === 0) throw new ScriptRunError("building.annotateDeck: give at least one of spanDirectionDeg, profile, gauge, deckType, reference, instructions.");
+    if (deg === undefined && Object.keys(values).length === 0) throw new ScriptRunError("building.annotateDeck: give at least one of spanDirectionDeg, profile, gauge, deckType, reference, instructions, selfWeightPsf, superimposedDeadPsf, allowableLoadPsf, maxSpan, capacitySource.");
     if (deg !== undefined && (!Number.isFinite(deg) || Math.abs(deg) > 360)) throw new ScriptRunError("building.annotateDeck: spanDirectionDeg is a number of degrees from -360 to 360.");
     withWorkingEdits(ctx, "building.annotateDeck", () => {
       for (const id of ids) {
         const el = ctx.model.find(id);
-        if (el && !deckOf(el)) throw new ScriptRunError(`building.annotateDeck: ${id} is not a structural deck (a floor of class struct.roof_deck or struct.floor_deck).`);
+        if (el && !deckOf(el)) throw new ScriptRunError(`building.annotateDeck: ${id} is not a structural deck (class struct.metal_deck, struct.roof_deck or struct.floor_deck).`);
         if (deg === undefined) continue;
         const turn = deckSpanCommand(el, deg);
         if (!turn) throw new ScriptRunError(`building.annotateDeck: ${id} isn't in what this script read, so it can't be turned. Include slabs in the script's reads.`);
@@ -3724,6 +3771,23 @@ export const building = {
       }
       if (Object.keys(values).length > 0) editElementValues(ctx, ids, values);
     });
+  },
+  /**
+   * A bare steel deck over an area, on a roof, a floor or a canopy: its own element (`struct.metal_deck`), not a slab.
+   * It spans along `spanDirectionDeg` between the beams square to it and hands its loads to them, and on to girders,
+   * columns and footings. Weights, allowable load and span are what the engineer enters from the maker's table.
+   * Check them with `structural.metalDeckChecks`. Returns its id.
+   */
+  metalDeck(ctx: ScriptContext, spec: MetalDeckSpec): string {
+    assertKnownOptions(spec, METAL_DECK_OPTIONS, "metalDeck");
+    if (!Number.isFinite(spec.spanDirectionDeg)) throw new ScriptRunError("building.metalDeck: give spanDirectionDeg, the way the deck spans.");
+    const { level, points, holes, spanDirectionDeg, depth, occupancy, baseOffset, id, mark, ...tag } = spec;
+    const deck = building.floor(ctx, {
+      level, points, spanDirectionDeg, classId: METAL_DECK_CLASS, thickness: depth ?? units.in(1.5),
+      ...(holes ? { holes } : {}), ...(occupancy ? { occupancy } : {}), ...(baseOffset ? { baseOffset } : {}), ...(id ? { id } : {}), ...(mark ? { mark } : {}),
+    });
+    if (Object.keys(tag).length > 0) building.annotateDeck(ctx, deck, tag);
+    return deck;
   },
   /**
    * Re-section columns or beams in place (`section`: `PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from

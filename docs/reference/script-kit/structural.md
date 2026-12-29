@@ -6,6 +6,7 @@ Read project-level Structural Load Criteria by stable model level ID through the
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`structural.metalDeckChecks`](#structuralmetaldeckchecks): Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span.
 - [`structural.loadCriteria`](#structuralloadcriteria): Read the Structural pack's saved Project gravity criteria by stable model level ID.
 - [`structural.sheetSet`](#structuralsheetset): Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans (foundation S-100, next level S-110, up past the roof), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601).
 - [`structural.equipmentMass`](#structuralequipmentmass): Read the effective operating mass of one modeled part using the structural frame's parameter rules.
@@ -171,6 +172,32 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`structural.saveWoodDesign`](#structuralsavewooddesign): Save a header, stud, floor, roof, load path or sloped member design as a struct.wood_design_record beside the framing.
 - [`structural.applyHeaderDesign`](#structuralapplyheaderdesign): Write a saved header design's selected size into the framing as that opening's header override, keeping every other override and the header's member ids.
 - [`structural.woodDesigns`](#structuralwooddesigns): List the saved wood designs, for one framing set (its id or its wall's), one gravity transfer set or all, each with its status, selected size, governing check, whether the framing or the NDS Code of Record changed since it was saved (stale, with reasons), the NDS edition it ran under, and, for a header, whether the framing uses the selected size.
+
+## structural.metalDeckChecks
+
+Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span. Each result is `ok`, `over` or `not_checked` with the reason; a missing value or source is `not_checked`, never a pass. Wind uplift and diaphragm shear are never checked. Include beams and slabs in the script's reads.
+
+```ts
+metalDeckChecks(ctx: ScriptContext, deckIds?: string | readonly string[]): MetalDeckCheck[]
+```
+
+Topics: metal deck, deck check, allowable load, deck span, capacity, struct.metal_deck, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, structural, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Deck checks", structural.metalDeckChecks(ctx));
+  },
+});
+```
+
+</details>
 
 ## structural.loadCriteria
 

@@ -4,6 +4,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
 import type { CivilPlantSpec } from "./kit-civil";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { onCompleteWorking, withWorkingEdits } from "./working";
 
 /**
@@ -117,6 +118,7 @@ const HELPER = "civil.plantingLayout";
 
 function lengthMm(value: Measure, what: string): number {
   if (value?.kind !== "length") throw new ScriptRunError(`${HELPER}: ${what} must be a length with a unit, such as units.ft(3).`);
+  refuseExtraUnit(value, `${HELPER}: ${what}`);
   return measureIn(value, "mm");
 }
 

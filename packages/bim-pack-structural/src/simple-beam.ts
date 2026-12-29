@@ -3,11 +3,11 @@ import { lookupTableSchema } from "@permitzip/bim-kernel/policy";
 import { z } from "zod";
 
 /**
- * A simply supported beam under one uniform load and any number of point
- * loads: end reactions, the largest bending moment and where it is, and a
+ * A simply supported beam under one uniform load, any number of uniform loads
+ * over part of the span and any number of point loads: end reactions, the largest bending moment and where it is, and a
  * utilisation against a given allowable moment. Statics by superposition of
  * AISC Manual Table 3-23 cases 1 (uniform load) and 8 (concentrated load at
- * any point). One service-level load case: no load factors or combinations
+ * any point; a load over part of the span is case 8 integrated along it). One service-level load case: no load factors or combinations
  * (those are scenarios, round 6).
  *
  * Given both E and I, also the largest elastic deflection and where it is:
@@ -29,10 +29,19 @@ export interface PointLoad {
   readonly label?: string;
 }
 
+/** A uniform load over part of the span, between two distances from the beam's start. */
+export interface PartialLoad {
+  readonly load: Quantity<"line_load">;
+  readonly from: Quantity<"length">;
+  readonly to: Quantity<"length">;
+}
+
 export interface SimpleBeamInput {
   readonly span: Quantity<"length">;
   readonly uniform: Quantity<"line_load">;
   readonly pointLoads?: readonly PointLoad[];
+  /** Added to `uniform`. */
+  readonly partialLoads?: readonly PartialLoad[];
   /** Absent: no utilisation is reported. */
   readonly allowableMoment?: Quantity<"moment">;
   /** Modulus of elasticity, E. Give it with `momentOfInertia`, or neither: absent, no deflection is reported. */
@@ -89,8 +98,16 @@ export function simpleBeamWithShear(input: SimpleBeamInput): { readonly result: 
   for (const p of loads) {
     if (p.at < 0 || p.at > L) throw new SimpleBeamInputError(`A point load${p.label ? ` (${p.label})` : ""} sits ${to(p.at, "ft").toFixed(2)} ft from the start, outside the ${to(L, "ft").toFixed(2)} ft span`);
   }
+  const parts = input.partialLoads ?? [];
+  if (parts.some((q) => !(q.from >= 0 && q.to <= L && q.from < q.to))) throw new SimpleBeamInputError("A load over part of the span must start and end on the span, in that order");
   let rEnd = (w * L) / 2;
   let rStart = (w * L) / 2;
+  for (const q of parts) {
+    const total = q.load * (q.to - q.from);
+    const centre = (q.from + q.to) / 2;
+    rStart += (total * (L - centre)) / L;
+    rEnd += (total * centre) / L;
+  }
   for (const p of loads) {
     rStart += (p.load * (L - p.at)) / L;
     rEnd += (p.load * p.at) / L;
@@ -98,35 +115,35 @@ export function simpleBeamWithShear(input: SimpleBeamInput): { readonly result: 
   const momentAt = (x: number): number => {
     let m = rStart * x - (w * x * x) / 2;
     for (const p of loads) if (p.at < x) m -= p.load * (x - p.at);
+    for (const q of parts) {
+      const covered = Math.min(x, q.to) - q.from;
+      if (covered > 0) m -= q.load * covered * (x - q.from - covered / 2);
+    }
     return m;
   };
-  const breaks = [0, ...loads.map((p) => p.at), L];
+  const breaks = breakpoints(L, loads, parts);
   let best = { m: 0, x: 0 };
   const consider = (x: number) => {
     const m = momentAt(x);
     if (Math.abs(m) > Math.abs(best.m)) best = { m, x };
   };
   let maxShear = 0;
-  let applied = 0;
   for (let i = 0; i < breaks.length - 1; i++) {
     const x0 = breaks[i] ?? 0;
     const x1 = breaks[i + 1] ?? L;
-    // Each breakpoint after zero is one sorted load. Combine coincident
-    // loads before measuring the shear inside the next nonempty interval.
-    if (i > 0) applied += loads[i - 1]?.load ?? 0;
     if (!(x1 > x0)) continue;
     consider(x0);
     // Just right of x0 and just left of x1. Loads exactly on a support
     // contribute to that reaction without creating shear in the span.
-    const v0 = rStart - w * x0 - applied;
-    maxShear = Math.max(maxShear, Math.abs(v0), Math.abs(rStart - w * x1 - applied));
-    if (w !== 0) {
-      const xs = x0 + v0 / w;
+    const { v0, total } = shearFrom(x0, w, loads, parts, rStart);
+    maxShear = Math.max(maxShear, Math.abs(v0), Math.abs(v0 - total * (x1 - x0)));
+    if (total !== 0) {
+      const xs = x0 + v0 / total;
       if (xs > x0 && xs < x1) consider(xs);
     }
   }
   consider(L);
-  const deflection = EI !== undefined ? peakDeflection(L, w, loads, EI, rStart) : null;
+  const deflection = EI !== undefined ? peakDeflection(L, w, loads, parts, EI, rStart) : null;
   const result = {
     startReaction: fromCanonical("force", rStart),
     endReaction: fromCanonical("force", rEnd),
@@ -138,6 +155,41 @@ export function simpleBeamWithShear(input: SimpleBeamInput): { readonly result: 
   return { result, maxShear: fromCanonical("force", maxShear) };
 }
 
+/** Where the shear or the load intensity changes, in order. */
+function breakpoints(L: number, loads: readonly PointLoad[], parts: readonly PartialLoad[]): number[] {
+  return [0, ...loads.map((p) => p.at), ...parts.flatMap((q) => [q.from, q.to]), L].sort((a, b) => a - b);
+}
+
+/** The shear just right of x0 and the load intensity from there to the next breakpoint. */
+function shearFrom(x0: number, w: number, loads: readonly PointLoad[], parts: readonly PartialLoad[], rStart: number): { v0: number; total: number } {
+  let v0 = rStart - w * x0;
+  let total: number = w;
+  for (const p of loads) if (p.at <= x0) v0 -= p.load;
+  for (const q of parts) {
+    const covered = Math.min(x0, q.to) - q.from;
+    if (covered > 0) v0 -= q.load * covered;
+    if (q.from <= x0 && x0 < q.to) total += q.load;
+  }
+  return { v0, total };
+}
+
+/**
+ * A part load as point loads that give the same deflection and slope at x. Both are cubics in the load's position either
+ * side of x, so two-point Gauss quadrature on each side is exact.
+ */
+function pointsFor(parts: readonly PartialLoad[], x: number): { at: number; load: number }[] {
+  const out: { at: number; load: number }[] = [];
+  for (const q of parts) {
+    const cuts = x > q.from && x < q.to ? [q.from, x, q.to] : [q.from, q.to];
+    for (let i = 1; i < cuts.length; i++) {
+      const half = ((cuts[i] ?? 0) - (cuts[i - 1] ?? 0)) / 2;
+      const mid = (cuts[i - 1] ?? 0) + half;
+      for (const side of [-1, 1]) out.push({ at: mid + (side * half) / Math.sqrt(3), load: q.load * half });
+    }
+  }
+  return out;
+}
+
 /**
  * Elastic deflection v(x), positive with the load (down), and its slope, by
  * superposing the closed-form curves of AISC Table 3-23 cases 1 and 8 with
@@ -147,6 +199,7 @@ export function simpleBeamWithShear(input: SimpleBeamInput): { readonly result: 
  *   point P at a, b = L − a:
  *     x ≤ a:        v = P·b·x·(L² − b² − x²) / (6·L·EI)
  *     x ≥ a:        v = P·a·u·(L² − a² − u²) / (6·L·EI),  u = L − x
+ *   part load:      ∫ of the point curves over the loaded length
  *
  * The slope is continuous, v is zero at both supports, so the largest |v| is
  * where the slope is zero. Between load points the slope's own turning points
@@ -154,10 +207,10 @@ export function simpleBeamWithShear(input: SimpleBeamInput): { readonly result: 
  * monotonic, so it holds at most one slope zero, found by bisection to
  * machine precision. No sampling.
  */
-function peakDeflection(L: number, w: number, loads: readonly PointLoad[], EI: number, rStart: number): { v: number; x: number } {
+function peakDeflection(L: number, w: number, loads: readonly PointLoad[], parts: readonly PartialLoad[], EI: number, rStart: number): { v: number; x: number } {
   const deflectionAt = (x: number): number => {
     let v = (w * x * (L ** 3 - 2 * L * x * x + x ** 3)) / 24;
-    for (const p of loads) {
+    for (const p of [...loads, ...pointsFor(parts, x)]) {
       const a = p.at;
       const b = L - a;
       if (x <= a) v += (p.load * b * x * (L * L - b * b - x * x)) / (6 * L);
@@ -172,7 +225,7 @@ function peakDeflection(L: number, w: number, loads: readonly PointLoad[], EI: n
   };
   const slopeAt = (x: number): number => {
     let t = (w * (L ** 3 - 6 * L * x * x + 4 * x ** 3)) / 24;
-    for (const p of loads) {
+    for (const p of [...loads, ...pointsFor(parts, x)]) {
       const a = p.at;
       const b = L - a;
       if (x <= a) t += (p.load * b * (L * L - b * b - 3 * x * x)) / (6 * L);
@@ -188,24 +241,23 @@ function peakDeflection(L: number, w: number, loads: readonly PointLoad[], EI: n
     const v = deflectionAt(x);
     if (Math.abs(v) > Math.abs(best.v)) best = { v, x };
   };
-  const breaks = [0, ...loads.map((p) => p.at), L];
+  const breaks = breakpoints(L, loads, parts);
   for (let i = 0; i < breaks.length - 1; i++) {
     const x0 = breaks[i] ?? 0;
     const x1 = breaks[i + 1] ?? L;
     consider(x0);
     if (!(x1 > x0)) continue;
-    // In (x0, x1) the moment is M(x) = −w/2·x² + (R1 − ΣP)·x + ΣP·a over the loads left of x0.
-    let sumP = 0;
-    let sumPa = 0;
-    for (const p of loads) {
-      if (p.at <= x0) {
-        sumP += p.load;
-        sumPa += p.load * p.at;
-      }
+    // In (x0, x1) the moment is M0 + V0·(x − x0) − W·(x − x0)²/2.
+    const { v0, total } = shearFrom(x0, w, loads, parts, rStart);
+    let m0 = rStart * x0 - (w * x0 * x0) / 2;
+    for (const p of loads) if (p.at < x0) m0 -= p.load * (x0 - p.at);
+    for (const q of parts) {
+      const covered = Math.min(x0, q.to) - q.from;
+      if (covered > 0) m0 -= q.load * covered * (x0 - q.from - covered / 2);
     }
-    const qa = -w / 2;
-    const qb = rStart - sumP;
-    const qc = sumPa;
+    const qa = -total / 2;
+    const qb = v0 + total * x0;
+    const qc = m0 - v0 * x0 - (total * x0 * x0) / 2;
     const zeros = quadraticRoots(qa, qb, qc);
     const knots = [x0, ...zeros.filter((z) => z > x0 && z < x1).sort((p, q) => p - q), x1];
     for (let k = 0; k < knots.length - 1; k++) {

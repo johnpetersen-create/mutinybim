@@ -2147,6 +2147,46 @@ async function planBranchProposal(helpers: ScriptToolHelpers, extra: unknown, pr
   return planned;
 }
 
+// A reconnect can read the render receipt. Keep the script's report, images and preview local to the caller.
+const renderReceipt = Symbol("render receipt");
+type RenderReceipt = { files: readonly ScriptExportedFile[]; note?: string };
+
+/** The caller has resolved the script and its target again. Share only matching presentation exports. */
+async function checkedRender(
+  helpers: ScriptToolHelpers, extra: unknown, target: ModelArgs, run: RunOnModel, callerId: string,
+  retry: { args: unknown; requests: readonly ScriptExportRequest[]; startedAt: number } | null,
+  write: () => Promise<readonly ScriptExportedFile[]>,
+): Promise<{ receipt: RenderReceipt; runId?: string } | { answer: ToolResult }> {
+  const resume = helpers.applyResume;
+  if (!retry || !resume?.scopeId || !resume.renders) return { receipt: { files: await write() } };
+  const access = scriptLandingAccess(run, callerId);
+  const key = createHash("sha384").update(canonicalJson({
+    kind: "render", grant: resume.scopeId, access, args: retry.args, requests: retry.requests,
+    revision: run.head.revision, linked: run.linkedRevisions ?? [],
+  })).digest("hex");
+  const answer = await resume.renders.answer({
+    key, callerId, extra, modelId: target.model_id, left: callerLeft(helpers, extra), elapsedMs: Date.now() - retry.startedAt,
+    stillAllowed: async original => !!original && await canReplayLanding(helpers, extra, target, original) === true,
+    work: async () => {
+      pinApplyAccess(access);
+      // The shared ledger has its own call context. Preserve the original question sources even
+      // when a later poll can only read a partial list and asks for the same picture.
+      if (run.slice.branchQuestions) pinApplyLines(quotedLines(run.slice.branchQuestions.questions, run.branch ?? MAIN_LINE_ID));
+      let receipt: RenderReceipt;
+      try {
+        receipt = { files: await write() };
+      } catch (err) {
+        receipt = { files: [], note: `File export failed: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      return { ...json({ status: "reported" }), [renderReceipt]: receipt };
+    },
+  });
+  if (!(renderReceipt in answer)) return { answer };
+  const first = answer.content[0];
+  const runId = first?.type === "text" && answerFields(first.text)?.run_id;
+  return { receipt: answer[renderReceipt] as RenderReceipt, ...(typeof runId === "string" ? { runId } : {}) };
+}
+
 // Only the ledger sees this value. A pending reply sent over the transport carries no comparison.
 const comparison = Symbol("branch comparison");
 
@@ -3790,6 +3830,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           parsedClashes = parsed.data;
         }
+        // An id and an explicit line allow the same grant to reconnect without carrying a selection or checkout across sessions.
+        const explicit = args.model_id && (effectiveBranch || parseBranchModelId(args.model_id)) && !pin && !args.request && !args.selection && sid &&
+          typeof args.script === "object" && args.script && "id" in args.script && args.script.id === sid && !("replace" in args.script);
         const runSeed = pinnedOutputHash(resolved.script.seed, pin);
         const conv = helpers.scope(extra, args.project_id).conversationId;
         const stopped = STOPPED.get(conv) ?? new Map<string, Extract<ScriptRunResult, { ok: false }>>();
@@ -3876,6 +3919,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         let renderNote: string | undefined;
         let exportedFiles: readonly ScriptExportedFile[] = [];
         let exportNote: string | undefined;
+        let renderRunId: string | undefined;
         let analysisResults: readonly ScriptAnalysisResult[] = [];
         let writebackPreviewCount = 0;
         let hasPreviewWriteback = false;
@@ -3954,13 +3998,21 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           try {
             if (!args.model_id) throw new Error("Give model_id to export a saved model.");
             const target = { project_id: args.project_id, model_id: args.model_id };
-            const model = await confirmedExportModel(helpers, extra, target, run.head);
-            exportedFiles = await writeScriptExports(helpers, extra, target, model, exportRequests, false, {
-              ...(pinnedSheet ? { pinnedSheet } : {}),
-              // A presentation render lives beyond one call. Its presence
-              // must not make an unapproved PDF in the batch uncancellable.
-              ...(!exportRequests.some((r) => r.render) || exportRequests.some((r) => r.target === "pdf" || r.zip) ? { signal: extra.signal } : {}),
-            });
+            const rendersOnly = !analysisRequests.length && !renderRequests.length && exportRequests.every((r) => r.render && !r.zip);
+            const result = await checkedRender(helpers, extra, { ...target, ...(effectiveBranch ? { branch: effectiveBranch } : {}) }, run, lib.callerId,
+              explicit && rendersOnly ? { args, requests: exportRequests, startedAt } : null, async () => {
+                const model = await confirmedExportModel(helpers, extra, target, run.head);
+                return writeScriptExports(helpers, extra, target, model, exportRequests, false, {
+                  ...(pinnedSheet ? { pinnedSheet } : {}),
+                  // A presentation render lives beyond one call. Its presence
+                  // must not make an unapproved PDF in the batch uncancellable.
+                  ...(!exportRequests.some((r) => r.render) || exportRequests.some((r) => r.target === "pdf" || r.zip) ? { signal: extra.signal } : {}),
+                });
+              });
+            if ("answer" in result) return result.answer;
+            exportedFiles = result.receipt.files;
+            exportNote = result.receipt.note;
+            renderRunId = result.runId;
           } catch (err) {
             exportNote = `File export failed: ${err instanceof Error ? err.message : String(err)}`;
           }
@@ -4064,6 +4116,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(coverage ? { linked_slice_coverage: coverage } : {}),
             ...(run.linkedRevisions ? { linked_revisions: run.linkedRevisions } : {}),
             ...exportedFileFields(exportedFiles),
+            ...(renderRunId ? { run_id: renderRunId } : {}),
             ...(plannedExports ? {
               export_manifest: { ...plannedExports, status: payload.apply_with ? "pending_approval" : "not_ready" },
               export_note: "No file was created during preview.",
@@ -4209,8 +4262,6 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           let checkRunId: string | undefined;
           if (got.check.ok && liveProblem === null && effectiveModelId && got.output.branchAction.action === "propose_merge") {
             const target = { project_id: args.project_id, model_id: effectiveModelId, ...(effectiveBranch ? { branch: effectiveBranch } : {}) };
-            const explicit = args.model_id && (effectiveBranch || parseBranchModelId(args.model_id)) && !pin && !args.request && !args.selection && sid &&
-              typeof args.script === "object" && args.script && "id" in args.script && args.script.id === sid && !("replace" in args.script);
             const result = await checkedBranchPreview(helpers, extra, target, run, lib.callerId,
               explicit ? { args, hash: boundHash, startedAt } : null);
             if ("answer" in result) return result.answer;

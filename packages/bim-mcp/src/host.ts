@@ -383,7 +383,9 @@ export interface ScriptToolHost {
   readonly applyResume?: {
     readonly ledger: ApplyLedger;
     readonly scopeId: string;
-    /** Only the host's branch comparison may outlive a conversation. The caller reruns the script and checks access again. */
+    /** Only render receipts cross sessions. Re-run the script and verify its target, inputs and access on every poll. */
+    readonly renders?: ApplyLedger;
+    /** Only the host's branch comparison outlives a proposal preview. The caller reruns the script and checks access again. */
     readonly proposals?: {
       readonly ledger: ApplyLedger;
       current(modelId: string, plan: BranchProposalPlan): Promise<boolean>;

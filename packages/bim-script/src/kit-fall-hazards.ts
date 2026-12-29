@@ -3,6 +3,7 @@ import { fallHazards, type FallHazardReport } from "@permitzip/bim-pack-architec
 import { recordsOfKinds, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { ScriptBuildError } from "./working";
 
 export interface FallHazardsSpec {
@@ -39,6 +40,7 @@ const KEYS = knownOptionKeys<FallHazardsSpec>({
 
 const mm = (m: Measure | undefined, label: string): number | undefined => {
   if (m === undefined) return undefined;
+  refuseExtraUnit(m, `checks.fallHazards: ${label}`);
   try {
     return measureIn(m, "mm");
   } catch {

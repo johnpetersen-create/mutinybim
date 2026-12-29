@@ -53,6 +53,9 @@ import { LATERAL_SYSTEM_CLASS, lateralSystemParameters } from "./lateral/lateral
  */
 export const FRAMING_PART_CLASS_ID = "struct.framing_part";
 
+/** Bare steel deck as its own element. */
+export const METAL_DECK_CLASS = "struct.metal_deck";
+
 /** The class of steel cast in concrete that is placed as a part: a tie, hairpin, rod, embedded plate or mesh. Explicit only, as a framing part is. */
 export const CAST_IN_PART_CLASS_ID = "struct.cast_in_part";
 
@@ -65,6 +68,8 @@ export const STRUCT_CLASSES: readonly PackClass[] = [
   { id: "struct.pile_cap", label: "Pile caps", discipline: "structure", parent: "struct.footing", ifc: { entity: "IfcFooting", predefinedType: "PILE_CAP", typeEntity: "IfcFootingType" }, description: "A concrete cap that a column bears on, standing on piles below it, placed at a point." },
   { id: "struct.roof_deck", label: "Roof decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "ROOF", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way roof deck over an area, spanning between beams in its span direction." },
   { id: "struct.floor_deck", label: "Floor decks", discipline: "structure", parent: "arch.slab", ifc: { entity: "IfcSlab", predefinedType: "FLOOR", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A one-way floor deck over an area, spanning between beams in its span direction." },
+  // Not under `arch.slab`: a deck is its own element, on a roof, a floor or a canopy, and stays out of slab schedules and slab tags.
+  { id: METAL_DECK_CLASS, label: "Metal decks", discipline: "structure", ifc: { entity: "IfcSlab", predefinedType: "USERDEFINED", typeEntity: "IfcSlabType" }, drawsUnder: "structure", description: "A bare steel deck over an area, for a roof, a floor or a canopy. It spans between beams in its span direction and hands its loads to them, and on to girders, columns and footings." },
   { id: ANCHOR_ASSEMBLY_CLASS, label: "Base plate and anchor rod assemblies", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcPlate", predefinedType: "BASE_PLATE", typeEntity: "IfcPlateType", exportOnly: true }, drawsUnder: "structure", embedded: true, description: "A rectangular base plate with anchor rods at explicit coordinates, placed at a point and turned. Every size, length and embedment is entered by the modeler; nothing is designed or checked against a capacity." },
   // A child of the generic model: it lists and schedules with the parts it came from. Written to IFC as the generic model writes it (an imported plate stays an
   // IfcPlate), and export only: no product of a file comes in as structure because it is a proxy.
@@ -114,7 +119,7 @@ export const STRUCTURAL_BOUNDARY_CONDITIONS = [
 
 /** The element kinds a shared section types. */
 export const SECTION_TYPE_KINDS = ["beam", "column"] as const;
-const DECKS = ["struct.roof_deck", "struct.floor_deck"];
+const DECKS = [METAL_DECK_CLASS, "struct.roof_deck", "struct.floor_deck"];
 
 const ANCHOR = [ANCHOR_ASSEMBLY_CLASS];
 const anchorLength = (key: string, label: string, description: string, property: string): PackParameterSet["parameters"][number] => ({ key, label, classes: ANCHOR, valueType: "quantity", kind: "length", unit: "mm", group: "Anchorage", description, ifc: { pset: "MutinyBIM_Anchorage", property } });
@@ -216,6 +221,11 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     { key: "struct.deck_gauge", label: "Deck gauge", classes: DECKS, valueType: "text", group: "Structural", description: "The gauge number, e.g. 22 (the note adds GA).", ifc: { pset: "MutinyBIM_Structural", property: "DeckGauge" } },
     { key: "struct.deck_type", label: "Deck type", classes: DECKS, valueType: "text", group: "Structural", description: "Type or manufacturer reference, e.g. TYPE \"B\".", ifc: { pset: "MutinyBIM_Structural", property: "DeckType" } },
     { key: "struct.deck_reference", label: "General notes sheet", classes: DECKS, valueType: "text", group: "Structural", description: "The sheet the general notes are on, e.g. S0.02.", ifc: { pset: "MutinyBIM_Structural", property: "DeckNotesSheet" } },
+    { key: "struct.deck_self_weight", label: "Deck self-weight", classes: DECKS, valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "The deck's own weight from the maker's table. Counted as dead load.", ifc: { pset: "MutinyBIM_Structural", property: "DeckSelfWeight" } },
+    { key: "struct.deck_superimposed_dead", label: "Superimposed dead load", classes: DECKS, valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "Roofing, insulation, ceiling and anything else the deck always carries.", ifc: { pset: "MutinyBIM_Structural", property: "DeckSuperimposedDeadLoad" } },
+    { key: "struct.deck_allowable_load", label: "Allowable total load", classes: DECKS, valueType: "quantity", kind: "area_load", unit: "psf", group: "Structural", description: "The allowable uniform load from the maker's table at the maximum span. Entered by the engineer with its source.", ifc: { pset: "MutinyBIM_Structural", property: "DeckAllowableLoad" } },
+    { key: "struct.deck_max_span", label: "Maximum span", classes: DECKS, valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "The span the allowable load is for.", ifc: { pset: "MutinyBIM_Structural", property: "DeckMaximumSpan" } },
+    { key: "struct.deck_capacity_source", label: "Deck values source", classes: DECKS, valueType: "text", group: "Structural", description: "The table the allowable load, span and self-weight came from: maker, document, edition and page.", ifc: { pset: "MutinyBIM_Structural", property: "DeckCapacitySource" } },
     { key: "struct.deck_instructions", label: "Deck added instruction", classes: DECKS, valueType: "text", group: "Structural", description: "An added instruction printed under the deck note.", ifc: { pset: "MutinyBIM_Structural", property: "DeckInstruction" } },
     ...anchorParameters(),
     ...wallFramingParameters(),

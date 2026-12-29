@@ -1,3 +1,4 @@
+import { polygonAreaAndCentroid } from "@permitzip/bim-kernel";
 import { fromCanonical, type Quantity } from "@permitzip/bim-units";
 import type { Vec2 } from "@permitzip/bim-kernel/types";
 
@@ -11,8 +12,7 @@ import type { Vec2 } from "@permitzip/bim-kernel/types";
  * Plain geometry in the model frame (millimetres), so the derived-zone rule,
  * the load path and the tests share one answer. Limits, said plainly:
  * rectangular one-way decks (the outline's extent is used), supports square
- * to the span (within 1°), and a support's neighbours are the nearest
- * supports whose extent across the span overlaps its own.
+ * to the span (within 1°). The neighbours can change along a support.
  */
 
 export interface DeckSpan {
@@ -32,14 +32,16 @@ export interface SpanSupport {
 export interface TributaryStrip {
   readonly supportId: string;
   readonly deckId: string;
-  /** Width along the span. */
+  /** Width along the span, averaged over the length for a stepped strip. */
   readonly width: Quantity<"length">;
   /** Length along the support that the deck bears on. */
   readonly length: Quantity<"length">;
   readonly area: Quantity<"area">;
   /** Plan corners, counter-clockwise, mm. */
   readonly outline: readonly Vec2[];
-  /** The supports either side, or null where the strip runs to the deck's edge. */
+  /** All neighbours defining the boundary, including any that end partway along the strip. */
+  readonly neighbourIds: readonly string[];
+  /** The supports either side at the first station, or null at the deck's edge. */
   readonly previousId: string | null;
   readonly nextId: string | null;
 }
@@ -49,7 +51,7 @@ const SQUARE_TOLERANCE = Math.sin((1 * Math.PI) / 180);
 /** A support may sit this far outside the deck's outline and still carry it (an edge beam drawn on the edge). */
 const EDGE_TOLERANCE_MM = 50;
 /** Two supports closer than this along the span are one line. */
-const SAME_LINE_MM = 1;
+export const SAME_LINE_MM = 1;
 
 interface Frame {
   readonly s: Vec2;
@@ -62,7 +64,7 @@ interface Frame {
 
 const dot = (a: Vec2, b: Vec2) => a.x * b.x + a.y * b.y;
 
-function frameOf(deck: DeckSpan): Frame | null {
+function frameOf(deck: Pick<DeckSpan, "outline" | "spanDirectionDeg">): Frame | null {
   if (deck.outline.length < 3 || !Number.isFinite(deck.spanDirectionDeg)) return null;
   const r = (deck.spanDirectionDeg * Math.PI) / 180;
   const s = { x: Math.cos(r), y: Math.sin(r) };
@@ -82,8 +84,9 @@ function frameOf(deck: DeckSpan): Frame | null {
   return { s, p, sMin, sMax, pMin, pMax };
 }
 
-interface Placed {
-  readonly support: SpanSupport;
+type Axis = Pick<SpanSupport, "start" | "end">;
+interface Placed<T extends Axis = SpanSupport> {
+  readonly support: T;
   /** Where it sits along the span. */
   readonly t: number;
   /** Its extent across the span, clipped to the deck. */
@@ -91,7 +94,7 @@ interface Placed {
   readonly p1: number;
 }
 
-function placed(f: Frame, support: SpanSupport): Placed | null {
+function placed<T extends Axis>(f: Frame, support: T): Placed<T> | null {
   const dx = support.end.x - support.start.x;
   const dy = support.end.y - support.start.y;
   const len = Math.hypot(dx, dy);
@@ -113,54 +116,75 @@ export function carriesDeck(deck: DeckSpan, support: SpanSupport): boolean {
   return f !== null && placed(f, support) !== null;
 }
 
-const overlaps = (a: Placed, b: Placed) => Math.min(a.p1, b.p1) - Math.max(a.p0, b.p0) > SAME_LINE_MM;
+function supportLines<T extends Axis>(f: Frame, supports: readonly T[]): Placed<T>[] {
+  return supports.map(s => placed(f, s)).filter((x): x is Placed<T> => x !== null).sort((a, b) => a.t - b.t);
+}
 
-/** The nearest overlapping support either side, scanning out from `i` in `sorted` (ascending `t`). */
-function neighbours(sorted: readonly Placed[], i: number): { prev: Placed | null; next: Placed | null } {
-  const me = sorted[i];
-  if (!me) return { prev: null, next: null };
-  let prev: Placed | null = null;
-  let next: Placed | null = null;
-  for (let k = i - 1; k >= 0 && !prev; k--) {
-    const o = sorted[k];
-    if (o && o.t < me.t - SAME_LINE_MM && overlaps(o, me)) prev = o;
+/** Each support end is a possible change of span and tributary width. Work in
+ * deck coordinates so the check and the load path see the same supports. */
+export function* deckBands<T extends Axis>(deck: Pick<DeckSpan, "outline" | "spanDirectionDeg">, supports: readonly T[]) {
+  const f = frameOf(deck);
+  if (!f) return;
+  const sorted = supportLines(f, supports);
+  const ends = [...new Set([f.pMin, f.pMax, ...sorted.flatMap(l => [l.p0, l.p1])])].sort((a, b) => a - b);
+  for (let i = 1; i < ends.length; i++) {
+    const from = ends[i - 1], to = ends[i];
+    if (from === undefined || to === undefined || to - from < 1e-6) continue;
+    const mid = (from + to) / 2;
+    yield { f, from, to, lines: sorted.filter(l => l.p0 <= mid && mid <= l.p1) };
   }
-  for (let k = i + 1; k < sorted.length && !next; k++) {
-    const o = sorted[k];
-    if (o && o.t > me.t + SAME_LINE_MM && overlaps(o, me)) next = o;
-  }
-  return { prev, next };
 }
 
 const at = (f: Frame, s: number, p: number): Vec2 => ({ x: s * f.s.x + p * f.p.x, y: s * f.s.y + p * f.p.y });
 
-/** Every carrying support's strip on this deck, by support id. Supports that don't carry it are left out. */
+interface Boundary {
+  readonly frame: Frame;
+  readonly from: number;
+  readonly left: Vec2[];
+  readonly right: Vec2[];
+  readonly neighbours: Set<string>;
+  readonly previousId: string | null;
+  readonly nextId: string | null;
+  lo: number;
+  hi: number;
+  to: number;
+}
+
+/** A strip is one derived zone per support, with a step wherever the next support changes. */
 export function tributaryStrips(deck: DeckSpan, supports: readonly SpanSupport[]): Map<string, TributaryStrip> {
+  const boundaries = new Map<string, Boundary>();
+  for (const { f, from, to, lines } of deckBands(deck, supports)) {
+    for (const [i, me] of lines.entries()) {
+      const prev = lines[i - 1], next = lines[i + 1];
+      const lo = prev ? Math.min(f.sMax, Math.max(f.sMin, (prev.t + me.t) / 2)) : f.sMin;
+      const hi = next ? Math.max(f.sMin, Math.min(f.sMax, (me.t + next.t) / 2)) : f.sMax;
+      const id = me.support.id;
+      let b = boundaries.get(id);
+      if (!b) {
+        b = { frame: f, from, left: [], right: [at(f, lo, from), at(f, hi, from)], neighbours: new Set(),
+          previousId: prev?.support.id ?? null, nextId: next?.support.id ?? null, lo, hi, to };
+        boundaries.set(id, b);
+      }
+      if (prev) b.neighbours.add(prev.support.id);
+      if (next) b.neighbours.add(next.support.id);
+      if (b.lo !== lo) b.left.push(at(f, b.lo, from), at(f, lo, from));
+      if (b.hi !== hi) b.right.push(at(f, b.hi, from), at(f, hi, from));
+      b.lo = lo;
+      b.hi = hi;
+      b.to = to;
+    }
+  }
   const out = new Map<string, TributaryStrip>();
-  const f = frameOf(deck);
-  if (!f) return out;
-  const sorted = supports
-    .map((s) => placed(f, s))
-    .filter((x): x is Placed => x !== null)
-    .sort((a, b) => a.t - b.t);
-  for (let i = 0; i < sorted.length; i++) {
-    const me = sorted[i];
-    if (!me) continue;
-    const { prev, next } = neighbours(sorted, i);
-    const lo = Math.max(f.sMin, prev ? (prev.t + me.t) / 2 : f.sMin);
-    const hi = Math.min(f.sMax, next ? (me.t + next.t) / 2 : f.sMax);
-    const width = Math.max(0, hi - lo);
-    const length = me.p1 - me.p0;
-    out.set(me.support.id, {
-      supportId: me.support.id,
-      deckId: deck.id,
-      width: fromCanonical("length", width / 1000),
+  for (const [supportId, b] of boundaries) {
+    const outline = [...b.right, at(b.frame, b.hi, b.to), at(b.frame, b.lo, b.to), ...b.left.reverse()];
+    const length = b.to - b.from;
+    const { areaMm2 } = polygonAreaAndCentroid(outline);
+    out.set(supportId, {
+      supportId, deckId: deck.id, outline,
+      width: fromCanonical("length", areaMm2 / length / 1000),
       length: fromCanonical("length", length / 1000),
-      area: fromCanonical("area", (width * length) / 1e6),
-      // (s, p) is right-handed, so this order is counter-clockwise.
-      outline: [at(f, lo, me.p0), at(f, hi, me.p0), at(f, hi, me.p1), at(f, lo, me.p1)],
-      previousId: prev?.support.id ?? null,
-      nextId: next?.support.id ?? null,
+      area: fromCanonical("area", areaMm2 / 1e6),
+      previousId: b.previousId, nextId: b.nextId, neighbourIds: [...b.neighbours],
     });
   }
   return out;
@@ -192,10 +216,7 @@ function supportIndex(deck: DeckSpan, supports: readonly SpanSupport[]): Support
   const ix = f
     ? {
         f,
-        sorted: supports
-          .map((s) => placed(f, s))
-          .filter((x): x is Placed => x !== null)
-          .sort((a, b) => a.t - b.t),
+        sorted: supportLines(f, supports),
       }
     : null;
   perDeck.set(deck, ix);

@@ -17,8 +17,8 @@ import { onCompleteWorking } from "./working";
  * their vehicle, carry what one person can, and find out for themselves
  * whether they can get there and do it. What stops them is measured here,
  * with the same checks a script asks (`checks.uses`, `games.lean`), and comes
- * back as a list to fix the design from. Running it again after a change
- * brings the same game up to date.
+ * back as a list to fix the design from. Rerun the same view only when no
+ * existing part is claimed as an earlier generated prop without provenance.
  */
 
 type Part = string | PlacedPart;
@@ -74,7 +74,7 @@ export interface ServiceWay {
 }
 
 export interface ServiceCallSpec {
-  /** The 3D view that holds the game. Default: made from the name, so the same name brings the same game up to date. */
+  /** The 3D view that holds the game. Default: made from the name. Existing claimed props must be reviewed and explicitly cleaned up before rerun; choose another name for a new game. */
   readonly id?: string;
   readonly name: string;
   readonly title?: string;
@@ -208,13 +208,13 @@ function board(choices: readonly ServiceChoice[]): PartTypeDefinition {
   return made.build();
 }
 
-/** How the saved game names what it put there itself. */
+/** A binding name this call gives a newly generated part. */
 const madeName = (view: string, id: string): string | null => (id.startsWith(`${view}-`) ? `made-${id.slice(view.length + 1)}` : null);
 
-/** What this view's game put there itself. An id that only looks like one of its own is someone else's. */
-function madeBy(elements: ModelState["elements"], view: string): string[] {
+/** Existing records a prior game claims as generated. This naming is a claim, not proof of ownership. */
+function claimedGameParts(elements: ModelState["elements"], view: string): string[] {
   const saved = elements[view], named = saved?.kind === "view" ? saved.props?.walkGame?.bindings.parts ?? {} : {};
-  return Object.entries(named).flatMap(([name, id]) => (id !== null && name === madeName(view, id) && elements[id] ? [id] : []));
+  return Object.entries(named).flatMap(([name, id]) => (id !== null && name === madeName(view, id) && Object.hasOwn(elements, id) ? [id] : []));
 }
 
 /** What a script asked for, with every name looked up and each step given an id. */
@@ -246,21 +246,6 @@ function readWays(given: readonly ServiceWay[], things: ReadonlySet<string>, cal
   });
 }
 
-/** Put it there: a new one, or the one an earlier run left. What someone made of that one, such as a record about it, stays. */
-function put(ctx: ScriptContext, there: ModelState["elements"][string] | undefined, spec: Parameters<typeof equipment.place>[1] & { readonly id: string; readonly at: PlanPoint }): void {
-  if (there?.kind !== "part" || (there.typeId !== spec.type && there.mount !== spec.mount)) {
-    if (there) ctx.edit({ type: "delete_elements", ids: [spec.id], policy: "disconnect" });
-    equipment.place(ctx, spec);
-    return;
-  }
-  if (there.levelId !== spec.level && spec.level !== undefined) ctx.edit({ type: "set_part_level", ids: [spec.id], levelId: idOf(spec.level) });
-  if (there.typeId !== spec.type) ctx.edit({ type: "set_part_type", partIds: [spec.id], typeId: spec.type });
-  const to = pointMm(spec.at, spec.id), delta = { x: to.x - there.position.x, y: to.y - there.position.y };
-  if (Math.hypot(delta.x, delta.y) > 1) ctx.edit({ type: "move_elements", ids: [spec.id], delta });
-  const turn = (spec.rotationDeg ?? 0) - there.rotationDeg;
-  if (Math.abs(turn % 360) > 0.5) ctx.edit({ type: "rotate_elements", ids: [spec.id], angleDeg: turn });
-}
-
 const stopOf = (says: string, part: string, steps: readonly string[], more: Partial<ServiceStop> = {}): ServiceStop => ({ says, part, elementIds: [], steps, ...more });
 
 /** `save` is `games.save`, which reads everything here once more against the model. */
@@ -281,7 +266,7 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
   // binding is not independent evidence that a physical part is only scenery:
   // another view can bind an existing obstruction under a made-* name. Do not
   // remove any saved part from engineering geometry. Newly planned props do
-  // not exist yet; if a rerun moves/removes a saved prop, save and check again.
+  // not exist yet; if an explicit edit moves/removes a saved prop, save and check again.
   const asked = steps.flatMap(({ id, spec: step }) => ("open" in step ? [{ id, step }] : []));
   const answers = await uses(ctx, asked.map(({ step }): UseCheckSpec => ({
     part: step.open, ...(step.use === undefined ? {} : { use: step.use }), ...(step.state === undefined ? {} : { to: step.state }), ...(step.stand ? { person: { at: step.stand } } : {}),
@@ -289,21 +274,27 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
   const opens = new Map(asked.map(({ id }, i) => [id, answers[i]] as const));
 
   const before = onCompleteWorking(ctx, caller, ({ elements }) => {
-    const ours = new Map(madeBy(elements, view).flatMap((id) => { const el = elements[id]; return el ? [[id, el] as const] : []; }));
-    return { ours, taken: new Set(Object.keys(elements)), types: new Set<string>(elementsOfKind(elements, "part_type").map((t) => t.id)) };
+    // A saved game binding is not independent creation provenance for a
+    // physical model record. Refuse before any edit rather than moving,
+    // retyping or deleting a part that might be someone's authored design.
+    const claimed = [...new Set(claimedGameParts(elements, view))].sort();
+    if (claimed.length > 0) throw new ScriptRunError(
+      `${caller}: saved game "${view}" claims existing model records whose ownership is not proven: ${claimed.slice(0, 12).join(", ")}${claimed.length > 12 ? ", and " + (claimed.length - 12) + " more" : ""}. Nothing changed. Choose another game id, or review and explicitly clean up previous game props before rerunning.`,
+    );
+    return { taken: new Set(Object.keys(elements)), types: new Set<string>(elementsOfKind(elements, "part_type").map((t) => t.id)) };
   });
   const define = (typeId: string, make: () => PartTypeDefinition) => {
     if (!before.types.has(typeId)) ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make() }] });
     before.types.add(typeId);
     return typeId;
   };
-  const kept = new Set<string>();
+  const created = new Set<string>();
   const place = (id: string, at: PlanPoint & On, more: { readonly type: string; readonly mark: string; readonly rotationDeg?: number; readonly mount?: "on_side"; readonly height?: Measure }, what: string) => {
     assertKnownOptions(at, AT_OPTIONS, what);
     pointMm(at, what);
-    kept.add(id);
-    if (!before.ours.has(id) && before.taken.has(id)) throw new ScriptRunError(`${what}: "${id}" is already in the model, and this game didn't put it there. Give the game another id, or that part.`);
-    put(ctx, before.ours.get(id), { id, level: at.level === undefined ? level : levelOf(ctx, at.level, `${what} level`), at: { x: at.x, y: at.y }, ...more });
+    if (before.taken.has(id)) throw new ScriptRunError(`${what}: "${id}" is already in the model. This game will not overwrite an existing record; choose another game id or explicitly reference the existing part.`);
+    equipment.place(ctx, { id, level: at.level === undefined ? level : levelOf(ctx, at.level, `${what} level`), at: { x: at.x, y: at.y }, ...more });
+    created.add(id);
     return id;
   };
 
@@ -406,9 +397,8 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
       do: [{ kind: "sound", sound: choice.right ? "chime" : "buzzer" }, ...(choice.because ? [{ kind: "say" as const, text: choice.because, seconds: 8 }] : []), ...(choice.right ? [] : [{ kind: "set" as const, ...chosen, state: "Not chosen" }])],
     })),
   ];
-  // One of its own that a step uses by id stays its own.
-  for (const part of [...things.map((t) => t.part), ...steps.map(({ spec: step }) => ("open" in step ? step.open : "take" in step ? step.take : undefined))]) if (part !== undefined && before.ours.has(idOf(part))) kept.add(idOf(part));
-  const made = Object.fromEntries([...kept].flatMap((id) => { const name = madeName(view, id); return name ? [[name, id]] : []; }));
+  // Only records actually created by this call get generated binding names.
+  const made = Object.fromEntries([...created].flatMap((id) => { const name = madeName(view, id); return name ? [[name, id]] : []; }));
   const game = (more: readonly GameStopSpec[]): GameSpec => ({
     id: view, name: spec.name, ...(spec.title ? { title: spec.title } : {}), ...(spec.intro ? { intro: spec.intro } : {}), level, parts: made, places: { [FROM]: vehicle },
     ...(spec.timeLimitSeconds !== undefined ? { timeLimitSeconds: spec.timeLimitSeconds } : {}),
@@ -437,9 +427,6 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
     add(stopOf(says, id, kept.map(({ spec: s }) => s.label)), kept.map((s) => s.id));
   }
   if (heavy.length > 0) save(ctx, game(stops));
-  // Last, once the game no longer names them.
-  const stale = [...before.ours.keys()].filter((id) => !kept.has(id));
-  if (stale.length > 0) ctx.edit({ type: "delete_elements", ids: stale, policy: "disconnect" });
 
   const among = (own: readonly Step[], checked: boolean) => { const ids = new Set(stops.filter((s) => (s.checked !== false) === checked).flatMap((s) => s.objectives ?? [])); return own.some(({ id }) => ids.has(id)); };
   return { view, stops: found, notChecked, ways: ways.map(({ label, steps: own }, i) => ({ label, possible: among(own, true) ? false : among(own, false) ? null : true, trips: trips[i] ?? [] })) };

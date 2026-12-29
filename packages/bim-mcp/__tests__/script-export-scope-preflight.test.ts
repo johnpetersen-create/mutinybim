@@ -45,7 +45,7 @@ const script = (edit: boolean, requests: readonly ScriptExportRequest[], command
   ].join("\n"),
 });
 
-const chosenIfc = (id: string) => ({
+const chosenIfc = (...ids: string[]) => ({
   reads: { levels: true },
   source: [
     'import { defineScript } from "@permitzip/bim-script";',
@@ -54,7 +54,8 @@ const chosenIfc = (id: string) => ({
     '    placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }] }, size: { thicknessMm: 200 } });',
     '  ctx.edit({ type: "create_element", kind: "wall", elementId: "new-wall", levelId: "level-1",',
     '    placement: { kind: "line", start: { x: 0, y: 6000 }, end: { x: 5000, y: 6000 } }, size: { thicknessMm: 200, heightMm: 3000 } });',
-    `  ctx.export({ target: "ifc", scope: { kind: "elements", ids: [${JSON.stringify(id)}] }, label: "One piece" });`,
+    '  ctx.edit({ type: "create_hosted", elementId: "new-door", kind: "opening", openingType: "door", hostId: "new-wall", s: 2500, side: 1, size: { widthMm: 900, heightMm: 2100 } });',
+    `  ctx.export({ target: "ifc", scope: { kind: "elements", ids: ${JSON.stringify(ids)} }, label: "One piece" });`,
     "} });",
   ].join("\n"),
 });
@@ -125,20 +126,20 @@ describe("file requests a format can't write", () => {
     expect(exporterCalls).toBe(calls);
   }, 120_000);
 
-  it("refuses a proposed wall selection before approval or saving", async () => {
+  it("refuses a proposed wall chosen without the door proposed in it, before approval or saving", async () => {
     const before = (await models.head("demo"))!.revision;
     const calls = exporterCalls;
     const preview = await call("bim_run_script", { model_id: "demo", script: chosenIfc("new-wall") });
     expect(preview).toMatchObject({ status: "has_issues", export_manifest: { status: "not_ready" } });
-    expect(preview.message).toMatch(/One piece.*slabs and run segments only.*new-wall/);
+    expect(preview.message).toMatch(/One piece.*"new-wall" has "new-door" cut in it\. Choose it too/);
     expect(preview.apply_with).toBeUndefined();
     expect((await models.head("demo"))!.revision).toBe(before);
     expect(exporterCalls).toBe(calls);
   }, 120_000);
 
-  it("checks a chosen slab on the proposed model and exports it only after approval", async () => {
+  it("checks a chosen slab, wall and door on the proposed model and exports them only after approval", async () => {
     const calls = exporterCalls;
-    const preview = await call("bim_run_script", { model_id: "demo", script: chosenIfc("new-slab") });
+    const preview = await call("bim_run_script", { model_id: "demo", script: chosenIfc("new-slab", "new-wall", "new-door") });
     expect(preview).toMatchObject({ status: "previewed", export_manifest: { status: "pending_approval" } });
     expect((await models.head("demo"))!.elements["new-slab"]).toBeUndefined();
     expect(exporterCalls).toBe(calls);
@@ -147,6 +148,7 @@ describe("file requests a format can't write", () => {
     expect(saved.export_note).toBeUndefined();
     expect(saved.exported_files).toHaveLength(1);
     expect((await models.head("demo"))!.elements["new-slab"]?.kind).toBe("slab");
+    expect((await models.head("demo"))!.elements["new-door"]?.kind).toBe("opening");
     expect(exporterCalls).toBe(calls + 1);
   }, 120_000);
 

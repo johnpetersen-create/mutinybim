@@ -82,6 +82,7 @@ import {
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { resolveDrawingOwner } from "./sheet-reference";
 import { hasSliceFeature, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -639,6 +640,7 @@ interface OwnerInfo {
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new ScriptRunError(`${what} is a length; got ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 

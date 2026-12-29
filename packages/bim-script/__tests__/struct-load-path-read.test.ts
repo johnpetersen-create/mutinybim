@@ -175,7 +175,8 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     for (const support of [...lp!.columns, ...lp!.footings]) {
       expect(to(support.load.total, "lbf")).toBeCloseTo(reactionLb + 12 * 33, 2);
     }
-    expect(lp!.basis).toContain("Deck and footing self-weight are excluded");
+    expect(lp!.basis).toContain("stated deck self-weight and superimposed dead load");
+    expect(lp!.basis).toContain("Footing and pedestal self-weight are excluded");
     expect(lp!.basis).toContain("Only equipment with a modeled weight and a load path contributes");
     expect(lp!.basis).toContain("Check the loads and supports");
     expect(lp!.unsupportedBeamEnds).toEqual([]);

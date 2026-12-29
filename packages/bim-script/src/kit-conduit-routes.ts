@@ -12,6 +12,7 @@ import type { PlanPoint } from "./kit-building";
 import { evaluateClashes } from "./kit-checks";
 import type { RouteSpec } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import type { LinkedModelElement } from "./slice";
 import { onCompleteWorking } from "./working";
 
@@ -138,6 +139,7 @@ const planPoint = (p: Vec2): PlanPoint => ({ x: measure("length", p.x, "mm"), y:
 
 function lengthMm(m: Measure | undefined, what: string): number {
   if (!m || typeof m !== "object" || m.kind !== "length") throw new ScriptRunError(`${what} is a length, like units.ft(9).`);
+  refuseExtraUnit(m, what);
   const v = measureIn(m, "mm");
   if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite length.`);
   return v;

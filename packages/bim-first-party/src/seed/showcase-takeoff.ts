@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { METAL_DECK_GROUP } from "./showcase-metal-deck";
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
@@ -114,6 +115,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     WOOD_DESIGN_GROUP,
     FLOOR_FRAMING_GROUP,
     ROOF_FRAMING_GROUP,
+    METAL_DECK_GROUP,
     GRAVITY_TRANSFER_GROUP,
     LATERAL_SHOWCASE_GROUP,
     CONNECTOR_CATALOG_GROUP,

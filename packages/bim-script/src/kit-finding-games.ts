@@ -26,6 +26,7 @@ import type { GameRuleSpec, GameSpec } from "./kit-games";
 import { parts } from "./kit-parts";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { onCompleteWorking } from "./working";
 
 /**
@@ -176,6 +177,7 @@ const keyOf = (id: string): string => sha256HexOf(id).slice(0, 10);
 function lengthMm(value: Measure | undefined, fallback: number, what: string): number {
   if (value === undefined) return fallback;
   if (typeof value !== "object" || value.kind !== "length") throw new ScriptRunError(`games.fromFindings ${what} must be a length, such as units.in(36).`);
+  refuseExtraUnit(value, `games.fromFindings ${what}`);
   const size = measureIn(value, "mm");
   if (!(size > 0)) throw new ScriptRunError(`games.fromFindings ${what} must be more than zero.`);
   return size;

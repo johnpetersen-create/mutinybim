@@ -51,6 +51,39 @@ function turnSegments(loops: readonly Loop[], [au, av]: Vec2Tuple, [du, dv]: Vec
   return Math.min(most, Math.max(MIN_TURN_SEGMENTS, segmentsFor(r, most, CHORD_TOLERANCE_MM)));
 }
 
+/**
+ * A sketch stored to a micron can put the ends of an axis edge on opposite
+ * sides of an oblique line. Repair only an otherwise crossing outline, and
+ * only adjacent vertices whose projections round back to their stored points.
+ * This leaves one-sided bores, holes, isolated crossings and finer data alone.
+ */
+function revolveOutline(outer: Loop, holes: readonly Loop[], a: Uv, b: Uv, d: Uv): Loop | null {
+  const radius = ([u, v]: Vec2Tuple) => (v - a.v) * d.u - (u - a.u) * d.v;
+  const crosses = (outline: Loop) => {
+    let positive = false, negative = false;
+    for (const loop of [outline, ...holes]) for (const point of loop) {
+      const r = radius(point);
+      if (r > 1e-6) positive = true;
+      if (r < -1e-6) negative = true;
+      if (positive && negative) return true;
+    }
+    return false;
+  };
+  if (!crosses(outer)) return outer;
+  const stored = (x: number) => Math.round(1000 * x) / 1000;
+  if (![a.u, a.v, b.u, b.v].every(x => stored(x) === x)) return null;
+  const projected = outer.map((point): Vec2Tuple | null => {
+    const [u, v] = point;
+    const r = radius(point);
+    const x = u + r * d.v, y = v - r * d.u;
+    return stored(x) === u && stored(y) === v ? [x, y] : null;
+  });
+  const n = outer.length;
+  const resolved = outer.map((point, i) =>
+    projected[(i + n - 1) % n] || projected[(i + 1) % n] ? projected[i] ?? point : point);
+  return crosses(resolved) ? null : resolved;
+}
+
 /** Rodrigues: v turned by `rad` about unit axis k. */
 function rotate(v: Vec3Tuple, k: Vec3Tuple, rad: number): Vec3Tuple {
   const c = Math.cos(rad);
@@ -377,13 +410,18 @@ export function resolveSolidFeatures(model: SolidProgramModel, num: (d: Dim, fie
         const endDeg = startDeg + sweep;
         const l = Math.hypot(b.u - a.u, b.v - a.v);
         const d = { u: (b.u - a.u) / l, v: (b.v - a.v) / l };
-        const loops = [p.outer, ...p.holes];
+        const outer = revolveOutline(p.outer, p.holes, a, b, d);
+        if (!outer) {
+          issues.push({ field: f.id, message: `"${f.name}": the profile crosses the revolve axis; keep it on one side` });
+          break;
+        }
+        const loops = [outer, ...p.holes];
         if (visible) steps.push({ id: f.id, operation: f.operation, op: { kind: "revolve", frame: p.rs.frame, loops, axisPoint: [a.u, a.v], axisDirection: [d.u, d.v], startDeg, endDeg, segments: turnSegments(loops, [a.u, a.v], [d.u, d.v], segments) } });
         if (f.operation === "join") {
           const c0 = inFrame(p.rs.frame, a.u, a.v, 0);
           const k = unit(sub(inFrame(p.rs.frame, b.u, b.v, 0), c0));
           const pts: Vec3Tuple[] = [];
-          for (const [u, v] of p.outer) arcExtrema(pts, inFrame(p.rs.frame, u, v, 0), c0, k, startDeg, endDeg);
+          for (const [u, v] of outer) arcExtrema(pts, inFrame(p.rs.frame, u, v, 0), c0, k, startDeg, endDeg);
           bounds.push({ id: f.id, ...arcMeshBounds(pts, len(c0) + len(p.rs.frame.origin)) });
         }
         break;

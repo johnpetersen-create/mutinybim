@@ -42,11 +42,11 @@ describe("c11 IFC on the format points", () => {
   it("a scope IFC doesn't write, and a writer nobody registered, are refused in words", () => {
     const model = syntheticModel();
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(ExportTargetError);
-    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(/Select one or more slab or run segment ids/);
+    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(/Select one or more slab, wall, part, run segment or fitting ids/);
     expect(() => exportTo("c11nope.points", { model, project, timeStamp: TIME_STAMP, scope: { kind: "model" } })).toThrow(/No writer for "c11nope.points"/);
   });
 
-  it("keeps a selected duct without its connected equipment and refuses partial selections", () => {
+  it("keeps a selected duct without its connected equipment, writes the equipment when chosen, and refuses partial selections", () => {
     const model = syntheticModel();
     const base = { model, project, timeStamp: TIME_STAMP };
     const selected = (...ids: string[]) => ({ ...base, scope: { kind: "elements" as const, ids: ids.map(asElementId) } });
@@ -60,9 +60,12 @@ describe("c11 IFC on the format points", () => {
     const roots = rootedEntities(file).map(e => e.globalId);
     expect(roots).toContain(ids["duct-1"]);
     expect(roots).not.toContain(ids["ahu-1"]);
-    for (const bad of ["unknown", "ahu-1", "lvl-1"]) {
+    for (const bad of ["unknown", "lvl-1"]) {
       expect(() => exportTo("ifc", selected("duct-1", bad))).toThrow(/Nothing was written/);
     }
+    // The equipment is a part: chosen too, it is written beside the duct.
+    const both = rootedEntities(readStep(new TextDecoder().decode(exportTo("ifc", selected("duct-1", "ahu-1")).bytes))).map(e => e.globalId);
+    expect(both).toEqual(expect.arrayContaining([ids["duct-1"], ids["ahu-1"]]));
   });
 
   it("import through the point: the same plan as importIfc, landing in a proposal copy by default", () => {

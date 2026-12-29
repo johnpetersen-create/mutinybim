@@ -84,6 +84,7 @@ import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
 export type { AssemblyFireEvidenceInput, AssemblyFireEvidenceReport, AssemblyFireEvidenceSpec } from "./kit-fire-evidence";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { dockLeveller } from "./kit-dock-leveller";
 export type { DockLevellerFixture } from "@permitzip/bim-moves";
 import { steerSlew, type SteerSlewCheck } from "./kit-steer-slew";
@@ -509,6 +510,7 @@ const IN_PER_MM = 1 / 25.4;
 
 function inches(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return measureIn(m, "mm") * IN_PER_MM;
 }
 
@@ -1571,10 +1573,12 @@ export interface SurfaceContactsSpec {
 export type SurfaceContactsResult = ReturnType<typeof referenceSurfaceContacts>;
 
 function contactPointMm(p: Point3Spec) {
-  if (p?.x?.kind !== "length" || p.y?.kind !== "length" || p.z?.kind !== "length") {
+  const [x, y, z] = [p?.x, p?.y, p?.z];
+  if (x?.kind !== "length" || y?.kind !== "length" || z?.kind !== "length") {
     throw new ScriptBuildError("Give x, y and z as lengths in checks.surfaceContacts.");
   }
-  return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
+  for (const [axis, length] of Object.entries({ x, y, z })) refuseExtraUnit(length, `checks.surfaceContacts ${axis}`);
+  return { x: measureIn(x, "mm"), y: measureIn(y, "mm"), z: measureIn(z, "mm") };
 }
 
 export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec, TimedVehicleSpec, TimedVehiclePairSpec, TimedVehiclePairCheck } from "./kit-move";

@@ -78,14 +78,21 @@ it("isn't finished on the roof without the tool bag there", async () => {
   expect(own[1]?.after).toEqual([own[0]?.id]);
 });
 
-it("comes up to date when the screen moves, with nothing left behind", async () => {
+it("requires explicit cleanup of prior generated props before a saved service game is updated", async () => {
   const { model } = await built();
   const moved = applied(model, { ...(await runScript(defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run(ctx) { ctx.edit({ type: "move_elements", ids: [partOf(model, "RTU-2")], delta: { x: 0, y: 700 } }); } }), { slice: slice(model), values: {}, scriptHash: "sha256:move" })) });
   const spec = { name: "Service RTU-2", ways: [{ label: "On the roof", steps: [{ label: "Open RTU-2", open: partOf(model, "RTU-2") }] }] } satisfies Partial<ServiceCallSpec>;
-  const { answer, model: after } = await call(moved, spec);
+  const unchanged = JSON.stringify(moved);
+  await expect(call(moved, spec)).rejects.toThrow(/ownership is not proven: game-service-rtu-2-thing-1/);
+  expect(JSON.stringify(moved)).toBe(unchanged);
+  // These three were actually generated in this test's original call. The
+  // cleanup is a separate, explicit model edit, never inferred by serviceCall.
+  const oldProps = ["game-service-rtu-2-thing-1", "game-service-rtu-2-thing-2", "game-service-rtu-2-thing-3"];
+  oldProps.forEach(id => expect(moved.elements[id]).toBeDefined());
+  const cleaned = await edited(moved, ctx => { ctx.edit({ type: "delete_elements", ids: oldProps, policy: "disconnect" }); });
+  const { answer, model: after } = await call(cleaned, spec);
   expect(answer).toMatchObject({ view: "game-service-rtu-2", stops: [], ways: [{ possible: true }] });
   expect(gameOf(after, "game-service-rtu-2").stops).toEqual([]);
-  // It asks for no things now, so the ones it had are gone, and the other game's are not.
   const things = (id: string) => Object.keys(after.elements).filter((key) => key.startsWith(`${id}-thing-`)).length;
   expect([things("game-service-rtu-2"), things("game-service-rtu-1")]).toEqual([0, 3]);
 });
@@ -94,26 +101,31 @@ const bag = { name: "Bag" }, roof = { label: "Roof", steps: [{ label: "Go", go: 
 const edited = async (model: ModelState, change: (ctx: ScriptContext) => void) => applied(model, await runScript(defineScript({ kind: "layout", parameters: {}, reads: { all: true }, run: change }), { slice: slice(model), values: {}, scriptHash: "sha256:edit" }));
 const put = (model: ModelState, id: string, more: { readonly name?: string } = {}) => edited(model, (ctx) => { equipment.place(ctx, { id, type: "games.tool-bag", level: "Service yard", at: { x: units.ft(-30), y: units.m(97) }, mark: more.name ?? "Mine" }); });
 
-it("takes away only what it put there itself", async () => {
+it("allows no-prop reruns and never infers ownership of saved parts", async () => {
   const others = ["job-thing-existing", "job-board-of-fame", "job-thing-7"];
   let model = (await built()).model;
   for (const id of others) model = await put(model, id);
   const first = await call(model, { id: "job", ways: [roof] });
   for (const id of others) expect(first.model.elements[id]).toEqual(model.elements[id]);
-  // Its own come and go. One it was told to use isn't its own, whatever it is called.
+  // A saved view without generated props can be rerun and can create new props.
+  // The explicitly referenced author's part is never claimed as generated.
   const mine = await call(first.model, { id: "job", ways: [roof], things: [bag, { name: "Theirs", part: "job-thing-existing" }] });
   expect(mine.model.elements["job-thing-1"]).toBeDefined();
-  const last = await call(mine.model, { id: "job", ways: [roof] });
+  const stored = JSON.stringify(mine.model);
+  await expect(call(mine.model, { id: "job", ways: [roof] })).rejects.toThrow(/ownership is not proven: job-thing-1/);
+  expect(JSON.stringify(mine.model)).toBe(stored);
+  const cleaned = await edited(mine.model, ctx => { ctx.edit({ type: "delete_elements", ids: ["job-thing-1"], policy: "disconnect" }); });
+  const last = await call(cleaned, { id: "job", ways: [roof] });
   expect(last.model.elements["job-thing-1"]).toBeUndefined();
   for (const id of others) expect(last.model.elements[id]).toEqual(model.elements[id]);
 });
 
 it("won't put its own where someone else's part has that id", async () => {
   const model = await put((await built()).model, "job-thing-1");
-  await expect(call(model, { id: "job", ways: [roof], things: [bag] })).rejects.toThrow(/"job-thing-1" is already in the model, and this game didn't put it there/);
+  await expect(call(model, { id: "job", ways: [roof], things: [bag] })).rejects.toThrow(/"job-thing-1" is already in the model. This game will not overwrite an existing record/);
 });
 
-it("keeps what someone wrote about one of its things", async () => {
+it("refuses ambiguous board reuse and keeps the authored records and notes intact", async () => {
   const about = (el: object) => { const id: unknown = Reflect.get(el, "about"); return typeof id === "string" ? id : ""; };
   const remark: ElementKindItem = { kind: "note.remark", label: "Remark", nature: "record", describes: (el) => [about(el)] };
   const packs = PackSet.create([definePack({ id: "note", name: "Remarks (test)", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(ELEMENT_KIND_POINT, [remark])])]);
@@ -121,12 +133,15 @@ it("keeps what someone wrote about one of its things", async () => {
   const { model } = await call((await built()).model, { id: "job", ways: decide("Fix it", "Service yard"), things: [bag] });
   const board = "job-board-way-1-1", notes = [board, "job-thing-1"].map((id, i): object => ({ id: `note-${i}`, version: 0, authoredRev: {}, kind: "note.remark", about: id }));
   const noted: ModelState = { ...model, elements: { ...model.elements, ...Object.fromEntries(notes.map((note, i) => [`note-${i}`, note as BimElement])) } };
-    // Other words on the board, on another floor, and no bag.
-    const { model: after } = await call(noted, { id: "job", ways: decide("Replace it", "Service roof") }, packs);
-    expect(after.elements["job-thing-1"]).toBeUndefined();
-    const kept = after.elements[board], was = noted.elements[board];
-    expect(kept?.kind === "part" && was?.kind === "part" && kept.typeId !== was.typeId && kept.levelId !== was.levelId).toBe(true);
-    expect([after.elements["note-0"], after.elements["note-1"]]).toEqual(notes);
+    // Other words on the board, on another floor, and no bag. Neither
+    // retyping/moving the existing board nor deleting the bag is authorized
+    // by the saved binding; the caller receives an explicit refusal.
+    const stored = JSON.stringify(noted);
+    await expect(call(noted, { id: "job", ways: decide("Replace it", "Service roof") }, packs)).rejects.toThrow(/ownership is not proven: job-board-way-1-1, job-thing-1/);
+    expect(JSON.stringify(noted)).toBe(stored);
+    expect(noted.elements["job-thing-1"]).toBeDefined();
+    expect(noted.elements[board]).toBeDefined();
+    expect([noted.elements["note-0"], noted.elements["note-1"]]).toEqual(notes);
 });
 
 it.each([["the blocked way first", false], ["the clear way first", true]])("knows one way of standing there from another, %s", async (_, turned) => {
@@ -171,6 +186,12 @@ it("does not remove an authored obstruction because an unrelated game binds its 
     expect(result.answer?.stops).toEqual(expect.arrayContaining([expect.objectContaining({ elementIds: expect.arrayContaining([screen]) })]));
     expect(result.model.elements[screen]).toEqual(candidate.elements[screen]);
   }
+  // Reusing the ambiguous view itself would previously nominate the actual
+  // authored screen for deletion. Refusal arrives before a preview can exist.
+  const stored = JSON.stringify(rebound);
+  await expect(call(rebound, { id: viewId, ways: [roof] })).rejects.toThrow(/ownership is not proven/);
+  expect(JSON.stringify(rebound)).toBe(stored);
+  expect(rebound.elements[screen]).toEqual(neutral.elements[screen]);
 });
 
 it("keeps saved game props in actual engineering evidence, and refreshes after their cleanup", async () => {
@@ -180,25 +201,32 @@ it("keeps saved game props in actual engineering evidence, and refreshes after t
   // A ladder of its own and one of another game's lie where someone will stand.
   const things = [{ name: "Ladder", ladder: units.ft(6), at: there }];
   const first = await call(model, { id: "job", ways: [roof], things }), second = await call(first.model, { id: "other", name: "Other", ways: [roof], things });
-  const once = await call(second.model, { id: "job", ways: open }), twice = await call(once.model, { id: "job", ways: open });
+  // Rerunning the original saved game refuses instead of guessing ownership.
+  await expect(call(second.model, { id: "job", ways: open })).rejects.toThrow(/ownership is not proven: job-thing-1/);
+  const once = await call(second.model, { id: "probe", name: "Probe", ways: open });
   const blockedBy = (answer: ServiceCall | undefined) => answer?.stops.flatMap(s => s.elementIds) ?? [];
-  // The first measurement sees both existing physical ladders; its cleanup
-  // removes only its saved own ladder. A new measurement sees the remaining
-  // other-game ladder, not an unearned clear.
   expect(once.answer?.ways[0]?.possible).toBe(false);
   expect(blockedBy(once.answer)).toEqual(expect.arrayContaining(["job-thing-1", "other-thing-1"]));
-  expect(once.model.elements["job-thing-1"]).toBeUndefined();
+  expect(once.model.elements["job-thing-1"]).toBeDefined();
   expect(once.model.elements["other-thing-1"]).toBeDefined();
+  // The test genuinely authored those ladders. Explicitly clean up one
+  // through a separate native edit; the no-prop probe remains rerunnable.
+  const cleaned = await edited(once.model, ctx => { ctx.edit({ type: "delete_elements", ids: ["job-thing-1"], policy: "disconnect" }); });
+  const twice = await call(cleaned, { id: "probe", name: "Probe", ways: open });
   expect(twice.answer?.ways[0]?.possible).toBe(false);
   expect(blockedBy(twice.answer)).toContain("other-thing-1");
   expect(blockedBy(twice.answer)).not.toContain("job-thing-1");
   expect(twice.model.elements["other-thing-1"]).toEqual(once.model.elements["other-thing-1"]);
-  // Removing the remaining physical obstruction makes this the clear control.
   const cleared = await edited(twice.model, ctx => { ctx.edit({ type: "delete_elements", ids: ["other-thing-1"], policy: "disconnect" }); });
-  expect((await call(cleared, { id: "job", ways: open })).answer?.ways[0]?.possible).toBe(true);
-  // Someone else's authored part there is still in the way, both times.
+  expect((await call(cleared, { id: "probe", name: "Probe", ways: open })).answer?.ways[0]?.possible).toBe(true);
+  // Someone else's authored part is still in the way, and never removed.
   const crate = await edited(second.model, (ctx) => { equipment.place(ctx, { id: "job-thing-crate", type: "games.ladder-1829", mount: "on_side", height: units.mm(225), at: spot, level: "Service roof", mark: "the crate" }); });
-  for (const from of [crate, (await call(crate, { id: "job", ways: open })).model]) expect(blockedBy((await call(from, { id: "job", ways: open })).answer)).toContain("job-thing-crate");
+  const firstCrate = await call(crate, { id: "crate-probe", name: "Crate probe", ways: open });
+  const secondCrate = await call(firstCrate.model, { id: "crate-probe", name: "Crate probe", ways: open });
+  for (const result of [firstCrate, secondCrate]) {
+    expect(blockedBy(result.answer)).toContain("job-thing-crate");
+    expect(result.model.elements["job-thing-crate"]).toEqual(crate.elements["job-thing-crate"]);
+  }
 });
 
 it("says what is too heavy, too short, or has nobody's room to stand", async () => {

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { MeshCache, type TriangleMesh } from "@permitzip/bim-geometry";
-import { isPartModel2, partMesh, resolveGeometry, localBounds, setPartMeshProvider, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { isPartModel2, partMesh, resolveDim, resolvePartModel, resolveGeometry, localBounds, setPartMeshProvider, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { checkScriptOutput, defineScript, parts, runScript, sliceModel, units } from "../src";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
@@ -174,5 +174,49 @@ describe("g15-script-part-has-pictures", () => {
     expect(t?.pictures.front).toContain("<polygon");
     const def: PartTypeDefinition | undefined = output.types[0]?.definition;
     expect(def?.source).toEqual({ kind: "script" });
+  });
+});
+
+describe("side-view revolve about a sloping axis", () => {
+  function turned(angle: number, innerRadius: number, reverse = false) {
+    const { mm } = units;
+    const t = angle * Math.PI / 180;
+    const point = (along: number, radius: number) => [
+      mm(-140 + along * Math.sin(t) + radius * Math.cos(t)),
+      mm(1482 + along * Math.cos(t) - radius * Math.sin(t)),
+    ] as const;
+    const outer = parts.polygon([point(72, innerRadius), point(72, 54), point(97, 54), point(97, innerRadius)]);
+    const part = parts.part("Turned stock", { type: "Side view", category: "generic" });
+    const start = point(0, 0), end = point(1700, 0);
+    return part.revolve(outer, { on: "side", axis: reverse ? [end, start] : [start, end] });
+  }
+
+  function radii(def: PartTypeDefinition) {
+    if (!def.model || !isPartModel2(def.model)) throw new Error("Expected a solid model");
+    const op = resolvePartModel(def.model, dim => resolveDim(def, {}, dim)).program.steps[0]?.op;
+    if (op?.kind !== "revolve") throw new Error("Expected a revolve");
+    const [x, y] = op.axisPoint, [dx, dy] = op.axisDirection;
+    return op.loops.flat().map(([u, v]) => Math.abs((u - x) * dy - (v - y) * dx));
+  }
+
+  it.each([-35, 35])("turns the axis edge into a closed cylinder at %i degrees", angle => {
+    for (const reverse of [false, true]) {
+      const { definition } = turned(angle, 0, reverse).check();
+      expect(radii(definition).filter(r => r < 1e-9)).toHaveLength(2);
+      const mesh = partMesh(definition);
+      const ratio = volume(mesh) / (Math.PI * 54 ** 2 * 25);
+      expect(ratio).toBeGreaterThan(0.98);
+      expect(ratio).toBeLessThan(1.001);
+    }
+  });
+
+  it.each([-35, 35])("preserves a one-micron bore at %i degrees", angle => {
+    const bore = Math.min(...radii(turned(angle, 0.001).build()));
+    expect(bore).toBeGreaterThan(0.0001);
+    expect(bore).toBeLessThan(0.002);
+  });
+
+  it.each([-35, 35])("refuses a real crossing already at check time at %i degrees", angle => {
+    expect(() => turned(angle, -0.01).check()).toThrow(/crosses.*axis/);
   });
 });

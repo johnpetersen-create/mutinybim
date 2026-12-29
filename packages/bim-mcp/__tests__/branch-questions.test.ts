@@ -15,6 +15,7 @@ import type { AgentSession } from "@permitzip/bim-sync";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { readOrderedVariants } from "../src/ordered-variants";
 import { readBranchQuestions } from "../src/branch-questions";
+import { createApplyLedger, reportLongCallProgress } from "../src/scripts/apply-ledger";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const model_id = "branch-questions-demo";
@@ -219,6 +220,61 @@ describe("questions on a model's other branches", () => {
       expect(JSON.stringify(body)).not.toContain("disconnect");
     } finally {
       f.refuseAfter.clear();
+    }
+  }, 120_000);
+
+  it("retains a pending render when access to a quoted branch is withdrawn before reconnect", async () => {
+    const target = { model_id, branch: "Mechanical" };
+    const source = `import { branches, defineScript, rendering } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { branchQuestions: true }, parameters: {}, run(ctx) {
+        ctx.report("read", branches.questions(ctx));
+        rendering.renderStill(ctx, { width: 64, height: 36, samples: 1, bounces: 1, lighting: "noon", label: "Review" });
+      } });`;
+    const checked = await f.call("bim_check_output", { ...target, script: { source, reads: { branchQuestions: true } } });
+    expect(checked.script_id).toEqual(expect.any(String));
+    const args = { ...target, script: { id: checked.script_id } };
+    const finish = Promise.withResolvers<void>();
+    const exportFiles = jest.fn(async () => {
+      reportLongCallProgress({ done: 0.5, message: "Rendering" });
+      await finish.promise;
+      return [];
+    });
+    const applyResume = { ledger: createApplyLedger(), scopeId: "review", renders: createApplyLedger({ tool: "bim_run_script", answerMs: 50 }) };
+    const electrical = ids.get("Electrical")!;
+    const withModel: typeof f.host.withModel = (extra, input, work) => f.host.withModel(extra, input, async session => {
+      if (f.refuse.has(session.model().modelId)) throw new Error("No access");
+      return work(session);
+    });
+    const poll = async () => {
+      const server = createBimToolServer({ host: { ...f.host, withModel, applyResume, exportFiles }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+      const client = new Client({ name: "render-review", version: "1.0.0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(b), client.connect(a)]);
+      try {
+        const read = await client.callTool({ name: "bim_run_script", arguments: args });
+        return JSON.parse((read.content as { text: string }[])[0]!.text) as Body;
+      } finally {
+        await client.close();
+      }
+    };
+    try {
+      const pending = await poll();
+      expect(pending).toMatchObject({ status: "pending", waiting_for: "rendering" });
+      // The script still succeeds with a partial question list and the same render request.
+      f.refuse.add(electrical);
+      finish.resolve();
+      const denied = await poll();
+      expect(denied.status).toBe("refused");
+      expect(denied).not.toHaveProperty("report");
+      expect(denied).not.toHaveProperty("exported_files");
+      f.refuse.delete(electrical);
+      const permitted = await poll();
+      expect(permitted).toMatchObject({ status: "reported", run_id: pending.run_id });
+      expect(reported(permitted)).toMatchObject({ total: 1 });
+      expect(exportFiles).toHaveBeenCalledTimes(1);
+    } finally {
+      f.refuse.delete(electrical);
+      finish.resolve();
     }
   }, 120_000);
 

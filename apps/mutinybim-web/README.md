@@ -120,6 +120,17 @@ by address and the person signs in; there is no key to paste.
   under a short id, so the assistant names the id to preview it, to fix it
   (exact replacements) and to land it, also after a restart. Only the
   person who sent it can use the id.
+- **Pending stills and flythroughs.** Use the checked script's ID, name the
+  branch explicitly (including `main`) or use the direct copy ID, and request
+  only presentation renders in a read-only script. If the call answers
+  `pending`, repeat exactly those arguments. The same signed-in Web assistant
+  can reconnect under the same grant. Each poll checks access and runs the
+  script again to match its render requests. It joins the original render or
+  reads its finished file links once. Changing the revision or inputs starts
+  new work. Selections, request responses and mixed exports stay in one session.
+  The running app retains at most 256 pending render receipts for up to 24 hours.
+  After a restart, a new sign-in or a lost final reply, check Files on the
+  original model or Saved copy exports on its branch before rendering again.
 - **Pending saves.** Repeat the exact `apply_with.args` from a pending
   `bim_apply_output` to check its result. For an explicit model and branch
   or a direct copy ID, the same signed-in assistant can reconnect under

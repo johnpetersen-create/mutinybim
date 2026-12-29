@@ -138,6 +138,12 @@ export interface FrameDeck {
   readonly outline: readonly Vec2[];
   readonly spanDirectionDeg: number;
   readonly useId: string | null;
+  /** As entered, pounds per square foot; null where unstated. */
+  readonly selfWeightPsf: number | null;
+  readonly superimposedDeadPsf: number | null;
+  readonly allowablePsf: number | null;
+  readonly maxSpanMm: number | null;
+  readonly capacitySource: string | null;
 }
 
 /** What a piece of equipment stands on: a beam at a station from its start, a slab or deck, or nothing the pack reads. */
@@ -183,6 +189,16 @@ function levelAbove(levels: readonly LevelRow[], elevationMm: number): LevelRow 
   let best: LevelRow | null = null;
   for (const l of levels) if (l.elevationMm > elevationMm + 1 && (!best || l.elevationMm < best.elevationMm)) best = l;
   return best;
+}
+
+/** What a deck or its type states about its weight and capacity. */
+function deckValues(elements: Elements, el: BimElement): Pick<FrameDeck, "selfWeightPsf" | "superimposedDeadPsf" | "allowablePsf" | "maxSpanMm" | "capacitySource"> {
+  const number = (key: string): number | null => { const v = elementTypeValue(elements, el, key); return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null; };
+  const source = elementTypeValue(elements, el, "struct.deck_capacity_source");
+  return {
+    selfWeightPsf: number("struct.deck_self_weight"), superimposedDeadPsf: number("struct.deck_superimposed_dead"), allowablePsf: number("struct.deck_allowable_load"),
+    maxSpanMm: number("struct.deck_max_span"), capacitySource: typeof source === "string" && source.trim() ? source.trim() : null,
+  };
 }
 
 const textValue = (el: { readonly values?: Readonly<Record<string, unknown>> }, key: string): string | null => {
@@ -428,7 +444,7 @@ function read(elements: Elements): Frame {
       unplaced.push(sl.id);
       continue;
     }
-    decks.push({ id: sl.id, label: nameOf(sl, sl.id), levelId: p.levelId, outline: sl.outline, spanDirectionDeg: p.spanDirectionDeg, useId: textValue(sl, STRUCT_KEYS.occupancy) });
+    decks.push({ id: sl.id, label: nameOf(sl, sl.id), levelId: p.levelId, outline: sl.outline, spanDirectionDeg: p.spanDirectionDeg, useId: textValue(sl, STRUCT_KEYS.occupancy), ...deckValues(elements, sl) });
   }
 
   for (const part of elementsOfKind(elements, "part")) {

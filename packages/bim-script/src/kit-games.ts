@@ -931,7 +931,7 @@ export const games = {
 
   /**
    * Make a game of someone coming to work on what is already designed: from their vehicle, with what one person can carry, in as many trips as it takes.
-   * What the design keeps them from doing is measured first and comes back as a list to fix it from. Run it again with the same name to bring the game up to date.
+   * What the design keeps them from doing is measured first and comes back as a list to fix it from. Rerun the same game only after reviewing and explicitly cleaning up previously claimed props; no saved binding authorizes moving or deleting a physical part.
    */
   serviceCall(ctx: ScriptContext, spec: ServiceCallSpec): Promise<ServiceCall> {
     return serviceCall(ctx, spec, games.save);

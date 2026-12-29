@@ -379,6 +379,7 @@ import {
 import { dimensionTextFields, drafting, type DetailViewSpec, type DimensionTextSpec } from "./kit-drafting";
 import { resolveDrawingOwner, resolveSheetElement } from "./sheet-reference";
 import { checkKeynoteConsistency } from "./keynote-consistency";
+import { refuseExtraUnit } from "./length-option";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf, withWorkingEdits } from "./working";
 import { DESIGN_OPTION_SHEET_ID, placeOptionComparisonSpec, type PlaceOptionComparisonSpec } from "./kit-design-options";
 import { DESIGN_VALUE_SHEET_ID, designValue, placeDesignValueSpec, type DesignValueLedger, type DesignValueSpec, type PlaceDesignValueSpec } from "./kit-design-value";
@@ -1013,6 +1014,7 @@ export interface TagStyleSummary {
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
@@ -5861,7 +5863,10 @@ export const documents = {
           readonly anchor?: { readonly x: number | Measure; readonly y: number | Measure } | null;
         },
   ): void {
-    const toMm = (v: number | Measure): number => (typeof v === "number" ? v : measureIn(v, "mm"));
+    const toMm = (v: number | Measure): number => {
+      refuseExtraUnit(v, "Diagram label position");
+      return typeof v === "number" ? v : measureIn(v, "mm");
+    };
     const { viewId, nextDiagram } = onWorking(ctx, "documents.setDiagramLabel", (m) => {
       const views = Object.values(m.elements).filter((el): el is Extract<typeof el, { kind: "view" }> => el.kind === "view" && !el.deleted);
       const low = viewRef.trim().toLowerCase();
@@ -7524,7 +7529,8 @@ export const documents = {
    * Queues a 3D mesh, BIM, CAD or sheet export (`glb`, `obj`, `stl`, `ifc`, `dwg`,
    * `dxf`, `pdf`, or an add-on export target) to be written by the host and returned
    * with a download URL or file path in `bim_run_script`'s answer.
-   * IFC writes the whole model, or only chosen slabs and run segments with `scope: { elements }`.
+   * IFC writes the whole model, or only chosen slabs, walls (with the doors, windows and openings cut in them), parts,
+   * run segments and fittings with `scope: { elements }`.
    */
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     assertKnownOptions(spec, EXPORT_MODEL_OPTIONS, "documents.exportModel");

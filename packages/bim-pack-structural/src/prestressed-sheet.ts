@@ -1,5 +1,5 @@
 import { lengthText, unitSystemOf, type ModelState } from "@permitzip/bim-kernel";
-import { to } from "@permitzip/bim-units";
+import { fromCanonical, to } from "@permitzip/bim-units";
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { frameOf, type FrameBeam } from "./frame";
 import { structuralLoadPath } from "./load-path";
@@ -41,7 +41,11 @@ export function prestressedMemberSheetSpec(model: ModelState, request: CalcSheet
       const fromPath = structuralLoadPath(model).beams.find((b) => b.id === found.id);
       if (fromPath) {
         pointLoads = fromPath.pointLoads.map((p) => p.from);
-        options.live_plf = Math.round(to(fromPath.uniformLive, "plf") * 10) / 10;
+        // The member block takes one even load, so a stepped one is given at its heaviest.
+        const parts = fromPath.partialLoads.filter((p) => p.loadCase === "live");
+        const even = fromPath.uniformLive - parts.reduce((sum, p) => sum + p.load * (p.to - p.from), 0) / fromPath.span;
+        const heaviest = Math.max(0, ...parts.map((s) => parts.reduce((sum, p) => sum + (p.from <= s.from && s.from < p.to ? p.load : 0), 0)));
+        options.live_plf = Math.round(to(fromCanonical("line_load", even + heaviest), "plf") * 10) / 10;
         liveFromPath = true;
       }
     }

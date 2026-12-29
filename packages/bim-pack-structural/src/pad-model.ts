@@ -291,7 +291,7 @@ export function padInputFromModel(find: FindElement, spec: PadFromModelSpec): Pa
     plate: plate as PadFootingAssemblyInput["plate"],
     anchors: anchors as PadFootingAssemblyInput["anchors"],
   };
-  notes.push("Reactions are the engineer's: the model's gravity load path is not used for them (its dead load counts only modeled member self-weight).");
+  notes.push("Reactions are the engineer's: the model's gravity load path is not used for them (it omits unstated dead loads).");
   return { input, read, notes };
 }
 
