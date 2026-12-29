@@ -363,7 +363,8 @@ export interface VersionDelta {
   readonly changedCount: number;
   /**
    * Those elements counted as `added`, `modified` and `removed`, in all and per kind (`byKind`), from the model
-   * diff of the same records. An element edited and then put back as it was counts in `changedCount` only.
+   * diff of the same records. An element edited and then put back as it was, and the record an IFC import leaves,
+   * count in `changedCount` only.
    */
   readonly elements: ScriptVersionElementCounts;
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */

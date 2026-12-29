@@ -4,6 +4,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { IFC_IMPORT_KIND, ifcImportSummaries, type IfcImportStorey, type IfcImportSummary } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 export interface IfcProfileRunRead {
@@ -24,6 +25,19 @@ export type { IfcFlexRead, IfcRunFitting, IfcRunFittingsRead } from "./ifc-reads
  * (its type's merged under its own), with lists, ranges, choices, tables and quantities as the file wrote them. An
  * element that came in from a file keeps them when it converts to a native element; one drawn here has none.
  */
+
+/** One IFC import of the model, as `ifc.imports` reads it. */
+export interface IfcImportRead extends Omit<IfcImportSummary, "objects" | "storeys"> {
+  /**
+   * The level each storey of the file went on. `state` is "here" with the level's name now, "gone" when the level was
+   * deleted since, "not read" when the script doesn't read the levels (`reads.levels`), and "not known" when the import
+   * couldn't tell which level it was (then `levelId` is null). The whole list is null when it isn't known: the import had
+   * too much to keep and left it out.
+   */
+  readonly storeys: readonly (Omit<IfcImportStorey, "state"> & { readonly state: IfcImportStorey["state"] | "not read" })[] | null;
+  /** How many objects imported under its key are still in the model (two imports of a file under one key both count them all); null when the script doesn't read the whole model (`reads.all`). */
+  readonly objects: number | null;
+}
 
 /** What an element kept from the file it was imported from, as `ifc.keptSets` reads it. */
 export interface IfcKeptSetsRead {
@@ -480,5 +494,24 @@ export const ifc = {
     if (el.kind !== "room") throw new ScriptRunError(`ifc.roomBody reads a room; ${roomId} is a ${el.kind}.`);
     const body = roomBody(el);
     return { roomId, floorOffsetMm: body.floorOffsetMm, heightMm: body.heightMm };
+  },
+
+  /**
+   * The IFC files this model was imported from: each file's name, digest and schema, where the link sat, the level each
+   * storey went on, and how many of its objects are still here. Imports from before MutinyBIM kept this aren't listed.
+   * Reads the model only.
+   */
+  imports(ctx: ScriptContext): readonly IfcImportRead[] {
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, IFC_IMPORT_KIND)) {
+      throw new ScriptReadError(`To list the model's IFC imports with ifc.imports, include "${IFC_IMPORT_KIND}" in reads.kinds or set reads.all to true. Set reads.levels to true as well for the names of the levels; without it their state is "not read".`);
+    }
+    const levelsRead = !slice || sliceHoldsAll(slice, "level");
+    const whole = !slice || slice.complete || slice.reads.all === true;
+    return onWorking(ctx, "ifc.imports", (model) => ifcImportSummaries(model.elements).map((i) => ({
+      ...i,
+      storeys: i.storeys?.map((s) => (s.state === "gone" && !levelsRead ? { ...s, state: "not read" as const } : s)) ?? null,
+      objects: whole ? i.objects : null,
+    })));
   },
 };

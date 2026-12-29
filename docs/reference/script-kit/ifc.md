@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
 - [`ifc.importChecks`](#ifcimportchecks): Whether an element brought in from an IFC file kept what the file says of it.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
+- [`ifc.imports`](#ifcimports): The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` ("here", "gone", "not read" without `reads.levels`, or "not known"; the whole list is null when the import had too much to keep it), and `objects`, how many imported objects are still in the model (null unless the script reads the whole model). `objects` counts by the import's key, so two imports of one file under the same key report the same objects.
 
 ## ifc.exportReport
 
@@ -747,6 +748,57 @@ export default defineScript({
     }
     ctx.report("Room bodies", bodies.map((b) => ({ room: b.roomId, floorOffsetMm: b.floorOffsetMm, heightMm: b.heightMm })));
     ctx.report("Rooms below their level", bodies.filter((b) => b.floorOffsetMm < 0).map((b) => b.roomId));
+  },
+});
+```
+
+</details>
+
+## ifc.imports
+
+The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` ("here", "gone", "not read" without `reads.levels`, or "not known"; the whole list is null when the import had too much to keep it), and `objects`, how many imported objects are still in the model (null unless the script reads the whole model). `objects` counts by the import's key, so two imports of one file under the same key report the same objects. Needs `ifc_import` in `reads.kinds` or `reads.all`, and `reads.levels` for the level names. Imports from before MutinyBIM kept this aren't listed. Read-only.
+
+```ts
+imports(ctx: ScriptContext): readonly IfcImportRead[]
+```
+
+Topics: ifc, import, imported, linked model, source file, digest, sha384, schema, placement, storey, IfcBuildingStorey, provenance, round trip
+
+Search phrases: which IFC file was this model imported from, digest of the imported IFC file, where was the linked model placed when it was imported, which level did each IFC storey become, how many imported objects are left, list the imports of this model
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-imports --showcase
+ *
+ * Lists the IFC files a model was imported from. An import leaves a record of
+ * what it knew when it ran: the file's digest and schema, where the link sat,
+ * and the level each of the file's storeys went on. Showcase sheet G-912 shows
+ * the one behind its imported partition.
+ *
+ * `ifc.imports` reads them. Compare `digest` with the SHA-384 of a file to
+ * tell whether it is the one that was imported. On a model with no import, or
+ * one from before this was kept, the list is empty and the script says so.
+ * Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const imports = ifc.imports(ctx);
+    if (imports.length === 0) {
+      ctx.report("No IFC imports", "This model has no record of an IFC import. Run with --showcase.");
+      return;
+    }
+    for (const i of imports) {
+      ctx.report(i.label, { schema: i.schema, digest: i.digest, movedBy: i.placement, objectsLeft: i.objects });
+      ctx.report(`${i.label}: storeys`, i.storeys?.map((s) => ({ storey: s.ifcGlobalId, level: s.levelName ?? s.state })) ?? "Not known: the import had too much to keep this list.");
+    }
   },
 });
 ```
