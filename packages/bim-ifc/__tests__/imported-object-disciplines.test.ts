@@ -10,9 +10,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, playCopy, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, updatePlayCopy, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback, scheduleCellAt } from "@permitzip/bim-kernel/schedules";
-import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
+import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { partTypeItemSchema } from "@permitzip/bim-library";
 import { nodeNoteFonts } from "../../bim-sheets/src/pdf";
 import { issueDrawingSet, renderDrawingSet } from "../../bim-sheets/src/set-issue";
@@ -242,6 +242,83 @@ describe("an imported object stored under general", () => {
       expect([nothing, read({ ...older, predefinedType: nothing, exportClass: { occurrence: "BRACE", type: "BRACE" } })]).toEqual([nothing, [S]]);
     }
     expect(read({ ...older, predefinedType: "brace" })).toEqual([S]);
+  });
+});
+
+describe("someone who came in by a guest link", () => {
+  /** What every discipline's live 3D view does with each part, on whichever copy of the model. */
+  const looks = (host: ModelState, of: ModelState) => VIEW_DISCIPLINES.flatMap((discipline) => {
+    const look = liveDisplayOf(of, null, view(host, `3d-${discipline}`));
+    return Object.values(host.elements).filter((e) => e.kind === "part").map((e) => {
+      const own = of.elements[e.id];
+      return `${discipline} ${e.id} ${own ? look?.(own).halftone ? "faded" : "plain" : "not sent"}`;
+    });
+  });
+  const guestPart = (of: ModelState, id: string) => of.elements[id] as PartInstance;
+  const expectSame = (host: ModelState, guest: ModelState) => expect(looks(host, guest)).toEqual(looks(host, host));
+
+  it("sees every discipline's view as the host does, copies on other levels included", () => {
+    const own = playCopy(copied).model;
+    expectSame(copied, own);
+    expect(new Set(looks(copied, own).map((l) => l.split(" ").at(-1)))).toEqual(new Set(["faded", "plain"]));
+    expect([el("railing").id, copyId("railing")].map((id) => [guestPart(own, id).drawnFor, partitionOf(guestPart(own, id)).discipline])).toEqual([[[A], "general"], [[A], "general"]]);
+  });
+
+  it("goes on seeing the same when a type's class or subtype changes while they are in", () => {
+    let host = copied;
+    let guest = playCopy(host);
+    const type = typeOf(host, part("brace"));
+    const steps = [{ predefinedType: "MULLION" }, { entity: "IfcNoSuchThing" }, { entity: "IfcBuildingElementProxy" }, { entity: "IfcRailing" }].map((change) => ({ ...type.definition.source, exportClass: undefined, predefinedType: undefined, ...change }));
+    for (const source of steps) {
+      host = { ...host, elements: { ...host.elements, [type.id]: { ...type, definition: { ...type.definition, source } as PartTypeElement["definition"] } } };
+      const next = updatePlayCopy(guest, host, [type.id]);
+      if (!next) throw new Error("a fresh copy was asked for");
+      guest = next.copy;
+      expectSame(host, guest.model);
+      expect(guest.model.elements).toEqual(playCopy(host).model.elements);
+      expect(next.change.put.map((e) => e.id as string)).toEqual(expect.arrayContaining([el("brace").id, copyId("brace")]));
+    }
+  });
+
+  it("sees a part filed under a discipline somebody made up as the host does, whatever class its type names", () => {
+    const p = part("railing");
+    const host: ModelState = { ...copied, elements: { ...copied.elements, [p.id]: { ...p, partition: { ...partitionOf(p), discipline: "firm:behind_the_bar" as never } } } };
+    const own = playCopy(host).model;
+    expectSame(host, own);
+    expect([partitionOf(guestPart(own, p.id)).discipline, guestPart(own, p.id).drawnFor]).toEqual(["general", undefined]);
+  });
+
+  it("is sent registered disciplines and nothing the file said", () => {
+    const MARK = "ZQMARK";
+    const p = part("brace");
+    const type = typeOf(model, p);
+    const given = (source: object, more: object = {}) => {
+      const own = playCopy({ ...model, elements: { ...model.elements, [p.id]: { ...p, ...more }, [type.id]: { ...type, definition: { ...type.definition, source } as unknown as PartTypeElement["definition"] } } }).model;
+      expect(JSON.stringify(own)).not.toContain(MARK);
+      expect(JSON.stringify(own)).not.toMatch(/ifc(?:member|railing|slab|plate|covering|beam|buildingelement)/i);
+      expect((own.elements[type.id] as PartTypeElement).definition.source).toEqual({ kind: "builtin", libraryVersion: "guest" });
+      return guestPart(own, p.id).drawnFor;
+    };
+    const rest = { kind: "ifc", typeName: MARK, boundingBoxGeometry: false, future: MARK };
+    expect(given({ ...rest, entity: "IfcMember", predefinedType: "BRACE", exportClass: { occurrence: MARK, type: MARK } })).toEqual([S]);
+    expect(given({ ...rest, entity: "IfcMember", predefinedType: MARK })).toEqual([A, S]);
+    expect(given({ ...rest, entity: `Ifc${MARK}`, predefinedType: "BRACE" })).toBeUndefined();
+    expect(given({ ...rest, entity: MARK })).toBeUndefined();
+    // The answer is worked out, never copied: a record that already claims one changes nothing here or for them.
+    expect(given({ kind: "script", key: MARK }, { drawnFor: [MARK, A] })).toBeUndefined();
+    const claims = { ...p, typeId: "own" as PartInstance["typeId"], drawnFor: [A] };
+    const own = { ...type, id: "own", definition: OWN_TYPE } as unknown as PartTypeElement;
+    expect(disciplineDraws(A, { ...model.elements, own }, claims)).toBe(false);
+  });
+
+  it("hears which disciplines an add-on's list names, whether or not their page has that add-on", () => {
+    const zz = definePack({ id: "zz", name: "Gizmos", version: "1.0.0", kernel: "^1.0.0" }, [contribute(DISCIPLINE_POINT, [{ id: "zz.gizmos", label: "Gizmos", display: { colour: "#112233" }, importedClasses: [{ entity: "IfcRailing" }] }])]);
+    const p = part("railing");
+    const own = (bindModelPacks(model.modelId, PackSet.create([zz])), playCopy(model).model);
+    unbindModelPacks(model.modelId);
+    expect(guestPart(own, p.id).drawnFor).toEqual([A, "zz.gizmos"]);
+    // Read here with no such add-on in force, as on a guest's page that hasn't got it.
+    expect(["zz.gizmos", A, S].map((d) => disciplineDraws(d, own.elements, guestPart(own, p.id)))).toEqual([true, true, false]);
   });
 });
 

@@ -13,6 +13,7 @@
  */
 import { disciplineCovers, importedClassDisciplines } from "../disciplines/registry";
 import { partitionOf } from "../partition";
+import { GUEST_SOURCE } from "../play/guest-source";
 import { isRecord } from "../stored-record";
 import type { BimElement, ModelState, PartTypeElement } from "../types";
 
@@ -38,18 +39,26 @@ function ifcClassOf(type: PartTypeElement): { readonly entity: string; readonly 
   return { entity: source.entity, subtype };
 }
 
+/** Whether a type is one a guest's copy holds, which says nothing of where it came from. */
+function isGuestType(type: PartTypeElement): boolean {
+  const definition: unknown = type.definition;
+  const source = isRecord(definition) ? definition.source : undefined;
+  return isRecord(source) && source.kind === GUEST_SOURCE.kind && source.libraryVersion === GUEST_SOURCE.libraryVersion;
+}
+
 /**
  * The disciplines a part stored under none belongs to by the IFC class its
  * type names (`"all"`: every one). Null for everything else: stored under a
  * discipline, its type not here or not from IFC, or of a class no discipline
- * names. Those keep their stored discipline.
+ * names. Those keep their stored discipline. In a guest's copy the part itself
+ * brings the answer (`drawnFor`), because its type names no class there.
  */
 export function importedDisciplinesOf(elements: ModelState["elements"], el: BimElement): readonly string[] | null {
   if (el.kind !== "part" || partitionOf(el).discipline !== UNPLACED) return null;
   const type = elements[el.typeId];
-  const named = type?.kind === "part_type" ? ifcClassOf(type) : null;
-  if (!named) return null;
-  const found = importedClassDisciplines(named.entity, named.subtype);
+  if (type?.kind !== "part_type") return null;
+  const named = ifcClassOf(type);
+  const found = named ? importedClassDisciplines(named.entity, named.subtype) : isGuestType(type) ? el.drawnFor ?? [] : [];
   return found.length > 0 ? found : null;
 }
 
