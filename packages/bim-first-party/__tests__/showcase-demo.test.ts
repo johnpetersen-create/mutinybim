@@ -1686,6 +1686,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1159",
       "A-1165",
       "A-1170",
+      "A-1171",
       "A-1260",
       "A-151",
       "A-201",
@@ -1695,6 +1696,7 @@ describe("createShowcaseDemoModel", () => {
       "A-205",
       "A-206",
       "A-207",
+      "A-208",
       "A-301",
       "A-302",
       "A-501",
@@ -1726,6 +1728,7 @@ describe("createShowcaseDemoModel", () => {
       "C-114",
       "C-116",
       "C-118",
+      "C-117",
       "C-120",
       "C-124",
       "C-121",
@@ -1735,6 +1738,7 @@ describe("createShowcaseDemoModel", () => {
       "C-129",
       "C-131",
       "C-133",
+      "C-134",
       "C-135",
       "C-301",
       "C-302",
@@ -1748,6 +1752,7 @@ describe("createShowcaseDemoModel", () => {
       "E-152",
       "E-153",
       "E-154",
+      "E-155",
       "E-170",
       "E-201",
       "E-202",
@@ -1760,6 +1765,7 @@ describe("createShowcaseDemoModel", () => {
       "E-209",
       "FP-601",
       "FP-602",
+      "FP-604",
       "G-011",
       "G-012",
       "G-019",
@@ -1872,6 +1878,7 @@ describe("createShowcaseDemoModel", () => {
       "G-940",
       "G-941",
       "G-942",
+      "G-943",
       "G-945",
       "G-946",
       "G-947",
@@ -1986,6 +1993,7 @@ describe("createShowcaseDemoModel", () => {
       "P-133",
       "P-134",
       "P-135",
+      "P-140",
       "P-501",
       "Q-001",
       "Q-005",
@@ -2130,6 +2138,11 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "FP-602") {
         const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const label of ["FP602-A", "14.82", "FP602-B", "17.71", "35.418 gpm at 14.356 psi", "Tee losses omitted", "No supply or compliance assessment"])
+          expect(plan).toContain(label);
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+      } else if (sh.number === "FP-604") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["FP604-A", "FP604-B", "35.632 gpm at 14.761 psi", "MAIN", "BRANCH", "K = 0.35", "K = 1.25", "No supply or compliance assessment"])
           expect(plan).toContain(label);
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "G-059") {
@@ -2507,6 +2520,8 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("FALL-HAZARD DESIGN REVIEW");
         expect(text).toContain("FH-1");
+        // The terrace guard goes up in a later stage, so its edges are open only during construction.
+        expect(text).toContain("CONSTRUCTION ONLY");
         expect(text).toContain("not a code compliance check");
       } else if (sh.number === "A-501") {
         // A small sample pavilion in plan and in a realistic 3D view beside the assemblies' printed R and U.
@@ -2676,6 +2691,9 @@ describe("createShowcaseDemoModel", () => {
         // A plan of the imported ducts and an elevation of the supply trunk, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)");
+      } else if (sh.number === "G-943") {
+        // A text sheet: the IFC4 equipment witness read from its own small model, no views.
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("IFC4 HANDOFF   |   EQUIPMENT ON A SUPPLY DUCT");
       } else if (sh.number === "G-938") {
         // A plan and an elevation of the imported manhole, reducer and drain, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(30);
@@ -2800,6 +2818,11 @@ describe("createShowcaseDemoModel", () => {
         // One short sanitary branch, its tags and the preview note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p117-pipe-grade")).toBe(true);
         expect(scene.primitives.length).toBeGreaterThan(50);
+      } else if (sh.number === "P-140") {
+        // Native synthetic off-grid spokes: the plan labels are measured from saved segments.
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["10 DEG", "15 DEG", "21.3 DEG"]) expect(printed).toContain(label);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-120") {
         // Two short runs, their tags, one angular dimension and the measurement note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p120-run-ends")).toBe(true);
@@ -2917,6 +2940,10 @@ describe("createShowcaseDemoModel", () => {
         // One live schedule: the long-lead timeline, two dated rows (showcase-long-lead-timeline.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(40);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-e154-long-lead-timeline")).toBe(true);
+      } else if (sh.number === "E-155") {
+        // One live schedule: busway and tray by length, two long-lead busways (showcase-run-bill-of-materials.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(40);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-e155-run-bill-of-materials")).toBe(true);
       } else if (sh.number === "E-170") {
         // One live block: LP-1's declared load scenarios, totals worked out as it draws (showcase-load-scenarios.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
@@ -3070,7 +3097,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "C-116") {
         // This sheet contains one schedule. Verify all the tasks and both directions of lag.
         const cells = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-        expect(cells.filter((v) => v === "Task")).toHaveLength(9);
+        expect(cells.filter((v) => v === "Task")).toHaveLength(11);
         expect(cells.filter((v) => v === "Milestone")).toHaveLength(2);
         for (const label of ["IFC WORK SCHEDULE", "esc-stage-1 FS +5 d", "stage-campus-b-shell FS -14 d", "stage-g908-phase-2", "224"]) {
           expect(cells).toContain(label);
@@ -3114,12 +3141,21 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(60);
         for (const text of ["FIRE EVIDENCE BY ASSEMBLY", "W-R1", "unverified"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g942-engineering-handoffs")).toBe(true);
+        // The second table: the electrical load basis, read on the saved model (showcase-load-basis.test.ts in the script kit).
+        for (const text of ["ELECTRICAL LOAD BASIS BY CONSUMER", "R-04", "CONNECTED SUBTOTALS"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g942-load-basis")).toBe(true);
       } else if (sh.number === "G-947") {
         // One small plan of G-940's rooms, each boxed where Issue 2 changed it and labeled with both counts (risk-report-showcase.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["3 FINDINGS", "2 CHANGED", "NO FINDINGS", "1 CHANGED"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g947-risk-changes")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "C-134") {
+        // A received control list against the saved benchmarks, worked by reviewSurveyControlList (survey-control-list.test.ts).
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["MATCHES", "DIFFERS", "NEW POINT", "NOT COMPARABLE", "BM-4"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "c134-review")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
@@ -3310,11 +3346,15 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Review/Grid.dxf: source-unavailable (link)");
       }
       if (sh.number === "Q-211") {
-        expect(svg.replace(/\u00a0/g, " ")).toContain("TWO PLAN REGIONS");
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("TWO PLAN REGIONS");
+        expect(plainSvg).toContain("Way out BLOCKED: pump skid P-Q211");
         const fit = technicalRoomFitSchedule(model, SHOWCASE_TECHNICAL_ROOM_FIT);
         expect(fit.variants).toMatchObject([
-          { regionId: "region-fit-a", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"inside_plan" }, {id:"headroom",status:"unmeasurable"}] },
-          { regionId: "region-fit-b", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"crosses_plan" }, {id:"headroom",status:"unmeasurable"}] },
+          { regionId: "region-fit-a", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"inside_plan" }, {id:"headroom",status:"unmeasurable"}],
+            removal: { status: "clear", pathInRegion: true, reachesDoor: true, doorWideEnough: true, blockedBy: [], swingSweeps: { clearances: [], parts: [] } } },
+          { regionId: "region-fit-b", footprint: {status:"inside_plan"}, clearances: [{ id:"service",status:"crosses_plan" }, {id:"headroom",status:"unmeasurable"}],
+            removal: { status: "blocked", pathInRegion: true, reachesDoor: true, doorWideEnough: true, blockedBy: ["q211-skid"] } },
         ]);
       }
       if (sh.number === "G-707") {

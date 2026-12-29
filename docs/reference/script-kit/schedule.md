@@ -494,13 +494,13 @@ export default defineScript({
 
 ## schedule.billOfMaterials
 
-Bill of materials by product type: one row per part type with placed parts, with its count, product (or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. Nothing is guessed; reads part, part_type and submittal.
+Bill of materials by product type: one row per part type with placed parts, with its count, product (or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. With runs ({} for every run, or { systemKinds }), runs bought by length (busway, cable tray, duct, pipe) are listed too in runs: one row per system with its centreline length by size and the product stored with routes.setSystemProduct. Nothing is guessed; reads part, part_type and submittal (and run_segment and mep_system with runs).
 
 ```ts
 billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials
 ```
 
-Topics: bill of materials, bom, procurement, long lead, lead time, cut sheet, submittal, product type, count, quantities
+Topics: bill of materials, bom, procurement, long lead, lead time, cut sheet, submittal, product type, count, quantities, busway, by length
 
 <details><summary>Example script</summary>
 

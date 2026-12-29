@@ -1460,15 +1460,15 @@ export default defineScript({
 
 ## checks.fallHazards
 
-A fall-hazard design review of slabs and roofs: walks every outer edge and opening edge, measures the drop to the surface below (the highest floor, roof deck or stair within reach outward, else grade), and finds what stands at the edge (walls, parapets, railings within band of it, stacked from the walking surface up). Reports each unguarded run where the drop is more than minDrop and nothing reaches guardHeight: surface, level, edge or opening, from/to points (mm), length, drop, guard none or low (with its height and ids), and nearby parts (rooftop units, disconnects) and other openings within nearEquipment. Openings report size, drop, covered (something modelled fills it), guarded all/partly/none and a hazard flag. surfaces gives each slab or roof its guarded and unguarded length. A slab under a roof laid on it is skipped and the roof walked, with its sloped top. guardHeight and minDrop are required: no height is assumed. Tags FH-n and FO-n are for a plan. Uses the same edge scan as the guard rule in checks.buildingCode, so the two agree. Needs reads: { all: true }. Read-only. It is a design review of what is modelled, not a code compliance check, a site safety plan or a safety certification.
+A fall-hazard design review of slabs and roofs: walks every outer edge and opening edge, measures the drop to the surface below (the highest floor, roof deck or stair within reach outward, else grade), and finds what stands at the edge (walls, parapets, railings within band of it, stacked from the walking surface up). Reports each unguarded run where the drop is more than minDrop and nothing reaches guardHeight: surface, level, edge or opening, from/to points (mm), length, drop, guard none or low (with its height and ids), and nearby parts (rooftop units, disconnects) and other openings within nearEquipment. Openings report size, drop, covered (something modelled fills it), guarded all/partly/none and a hazard flag. surfaces gives each slab or roof its guarded and unguarded length. Where the model has construction stages, each run and opening also gets timing: permanent (open in the finished model) or construction_only (the finished model guards it, but with a piece in a later stage than the surface's own, such as a railing or curtain wall put up after the slab), with openWhile naming the surface's stage, the stage that finishes the guard and the later pieces; stages are compared by sequence order, a piece in no stage counts as there all along, and unstaged lists walked surfaces in no stage. stages: false turns this off. A roof laid on a slab replaces it in the finished totals. A slab built earlier is still checked for construction exposure. Exposure ends at the first stage with adequate protection, including a lower landing within the drop limit. guardHeight and minDrop are required: no height is assumed. Tags FH-n and FO-n are for a plan. Uses the same edge scan as the guard rule in checks.buildingCode, so the two agree. Needs reads: { all: true }. Read-only. It is a design review of what is modelled, not a code compliance check, a site safety plan or a safety certification.
 
 ```ts
 fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport
 ```
 
-Topics: fall hazard, fall protection, unguarded edge, open edge, leading edge, slab edge, roof edge, parapet, low parapet, guard, guardrail, railing, floor opening, roof opening, roof hatch, skylight, drop, rooftop unit, rtu, safety review, design for safety, prevention through design, constructability
+Topics: fall hazard, fall protection, unguarded edge, open edge, leading edge, slab edge, roof edge, parapet, low parapet, guard, guardrail, railing, floor opening, roof opening, roof hatch, skylight, drop, rooftop unit, rtu, safety review, design for safety, prevention through design, constructability, construction stage, temporary edge, temporary guardrail, open during construction, permanent or temporary, 4d, phasing
 
-Search phrases: unguarded roof edges, fall hazards near rooftop equipment
+Search phrases: unguarded roof edges, fall hazards near rooftop equipment, edges open only during construction
 
 <details><summary>Example script</summary>
 
@@ -1481,6 +1481,10 @@ Search phrases: unguarded roof edges, fall hazards near rooftop equipment
  * rooftop unit 3 ft in from the open edge. checks.fallHazards reports the open
  * north edge (with the unit near it), the low parapet and the opening.
  *
+ * The floor and walls go in a "frame" construction stage and the railing in a
+ * later "guards" stage, so the south edge is guarded in the finished model but
+ * open while the frame goes up: it is listed with timing "construction_only".
+ *
  * The guard height and the drop are the script's to supply: none is assumed.
  * This is a design review of what is modelled, not a code compliance check or
  * a safety certification.
@@ -1489,7 +1493,7 @@ Search phrases: unguarded roof edges, fall hazards near rooftop equipment
  * Level 2 floor, south terrace and east roof instead.
  * Run locally with `npm run example -- fall-hazards`.
  */
-import { building, checks, defineScript, equipment, units } from "@permitzip/bim-script";
+import { building, checks, defineScript, equipment, schedule, units } from "@permitzip/bim-script";
 
 const { ft } = units;
 const inch = units.in;
@@ -1518,9 +1522,14 @@ export default defineScript({
       const upper = building.level(ctx, { name: "Fall review deck", elevation: ft(12) });
       building.floor(ctx, { level: ground, points: rect(-10, -10, 40, 30), thickness: inch(6), mark: "FALL REVIEW GROUND" });
       const floor = building.floor(ctx, { level: upper, points: rect(0, 0, 30, 20), holes: [rect(20, 6, 24, 10)], thickness: inch(8), mark: "FALL REVIEW DECK" });
-      building.railing(ctx, { level: upper, from: at(0, 0.25), to: at(30, 0.25), height: inch(42), style: "glass" });
-      building.wall(ctx, { level: upper, from: at(30, 0), to: at(30, 20), thickness: inch(8), height: ft(3) });
-      building.wall(ctx, { level: upper, from: at(0, 0), to: at(0, 20), thickness: inch(8), height: ft(10) });
+      const rail = building.railing(ctx, { level: upper, from: at(0, 0.25), to: at(30, 0.25), height: inch(42), style: "glass" });
+      const parapet = building.wall(ctx, { level: upper, from: at(30, 0), to: at(30, 20), thickness: inch(8), height: ft(3) });
+      const wall = building.wall(ctx, { level: upper, from: at(0, 0), to: at(0, 20), thickness: inch(8), height: ft(10) });
+      // The railing goes up after the frame: its edge is open until then.
+      const stages = schedule.stages(ctx);
+      const next = stages.length === 0 ? 0 : Math.max(...stages.map((s) => s.order)) + 1;
+      schedule.addStage(ctx, { name: "Fall review: frame", order: next, elementIds: [floor, parapet, wall] });
+      schedule.addStage(ctx, { name: "Fall review: guards", order: next + 1, elementIds: [rail] });
       equipment.place(ctx, {
         id: "fall-rtu-1", type: "example.fall.rtu", level: upper, at: at(10, 15), height: ft(0), mark: "RTU-1",
         definition: {
@@ -1538,14 +1547,15 @@ export default defineScript({
     ctx.report("Fall hazards: unguarded edges", {
       basis: `Guard ${inches(review.basis.guardHeightMm)} in where the drop is over ${inches(review.basis.minDropMm)} in`,
       summary: review.summary,
-      edges: review.edges.map((e) => `${e.tag} ${e.surfaceId} edge ${e.edge}: ${feet(e.lengthMm)} ft, drop ${feet(e.dropMm)} ft, ${e.guard === "low" ? `guard ${inches(e.guardMm ?? 0)} in (${e.guardIds.join(", ")})` : "no guard"}${e.nearby.length ? `; near ${e.nearby.map((n) => `${n.id} ${feet(n.distanceMm)} ft`).join(", ")}` : ""}`),
+      edges: review.edges.map((e) => `${e.tag} ${e.surfaceId} edge ${e.edge}: ${feet(e.lengthMm)} ft, drop ${feet(e.dropMm)} ft, ${e.guard === "low" ? `guard ${inches(e.guardMm ?? 0)} in (${e.guardIds.join(", ")})` : "no guard"}${e.nearby.length ? `; near ${e.nearby.map((n) => `${n.id} ${feet(n.distanceMm)} ft`).join(", ")}` : ""}; ${e.openWhile ? `open during construction, from ${e.openWhile.from.name} until ${e.openWhile.until.name} (${e.openWhile.laterIds.join(", ")})` : "permanent"}`),
       note: review.note,
     });
     ctx.report("Fall hazards: openings", review.openings.map((o) => ({
-      tag: o.tag, surface: o.surfaceId, size_ft: `${feet(o.widthMm)} x ${feet(o.depthMm)}`, drop_ft: feet(o.dropMm), covered: o.covered, guarded: o.guarded, hazard: o.hazard,
+      tag: o.tag, surface: o.surfaceId, size_ft: `${feet(o.widthMm)} x ${feet(o.depthMm)}`, drop_ft: feet(o.dropMm), covered: o.covered, guarded: o.guarded, hazard: o.hazard, timing: o.timing ?? "never open",
     })));
     ctx.report("Fall hazards: guarded length per surface", review.surfaces.map((s) => ({ surface: s.id, kind: s.kind, guarded_ft: feet(s.guardedMm), unguarded_ft: feet(s.unguardedMm), guards: s.guardIds.join(", ") })));
     if (review.skipped.length > 0) ctx.report("Fall hazards: left out", review.skipped);
+    if (review.unstaged.length > 0) ctx.report("Fall hazards: surfaces in no construction stage", review.unstaged);
   },
 });
 ```

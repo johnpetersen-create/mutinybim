@@ -41,7 +41,7 @@ export function auditWet(model: ModelState, systemId: string, edges: Edge[], sol
     record(p.id,"riseFt",p.riseFt,"ft","end.z - start.z");
     record(p.id,"insideIn",p.insideIn,"in","pipeDims");
   }
-  const cumulative: { frictionPsi: number; staticPsi: number }[] = [];
+  const cumulative: { frictionPsi: number; staticPsi: number; minorPsi?: number }[] = [];
   let maxFlowErrorGpm = 0, maxPressureErrorPsi = 0;
   let maxFlowErrorRelative = 0, maxPressureErrorRelative = 0, maxHeadDeficitRelative = 0;
   const relative = (a: number, b: number) => a === b ? 0 : Math.abs(a-b) / Math.max(Math.abs(a),Math.abs(b));
@@ -56,7 +56,9 @@ export function auditWet(model: ModelState, systemId: string, edges: Edge[], sol
   const sections = edges.map((e,i) => {
     const row = wetSection(solved.rows, i);
     const parent = cumulative[e.parent];
+    const minor = (parent?.minorPsi ?? 0) + (row.minorPsi ?? 0);
     const sums = {
+      ...(parent?.minorPsi !== undefined || row.minorPsi !== undefined ? { minorPsi:minor } : {}),
       frictionPsi: (parent?.frictionPsi ?? 0) + row.frictionPsi,
       staticPsi: (parent?.staticPsi ?? 0) + row.staticPsi,
     };
@@ -66,7 +68,7 @@ export function auditWet(model: ModelState, systemId: string, edges: Edge[], sol
     if (![row.flowGpm,row.inletPsi,row.outletPsi].every(x => Number.isFinite(x) && x > 0))
       throw Error("Invalid solved pressure or flow");
     if (e.children.length) flowCheck(row.flowGpm,e.children.reduce((s,j) => s + wetSection(solved.rows, j).flowGpm,0));
-    const loss = sums.frictionPsi + sums.staticPsi;
+    const loss = sums.frictionPsi + (sums.minorPsi ?? 0) + sums.staticPsi;
     pressureCheck(solved.entryPsi-loss,row.outletPsi);
     return { index:i,parent:e.parent,runId:e.id,fromMm:row.fromMm,toMm:row.toMm,
       lengthFt:e.lengthFt,riseFt:e.riseFt,insideIn:e.insideIn,c:e.c,velocityFps,
@@ -79,7 +81,7 @@ export function auditWet(model: ModelState, systemId: string, edges: Edge[], sol
     if (part?.kind !== "part") throw Error("Missing outlet " + h.id);
     record(part.typeId,"fp_k_gpm_sqrt_psi",h.k,"gpm/psi^0.5","part_type.typeValues");
     record(part.typeId,"fp_min_psi",h.min,"psi","part_type.typeValues");
-    const lossPsi = sums.frictionPsi + sums.staticPsi;
+    const lossPsi = sums.frictionPsi + (sums.minorPsi ?? 0) + sums.staticPsi;
     const marginPsi = row.outletPsi - h.min;
     pressureCheck(row.outletPsi,(row.flowGpm/h.k)**2);
     maxHeadDeficitRelative = Math.max(maxHeadDeficitRelative,Math.max(0,-marginPsi)/h.min);
@@ -100,7 +102,24 @@ export function auditWet(model: ModelState, systemId: string, edges: Edge[], sol
     return { headId:h.id,sectionIds:sectionIds.reverse(),...wetSection(cumulative, h.section),
       lossPsi:h.lossPsi,requiredAtScenarioFlowPsi:h.requiredAtScenarioFlowPsi };
   });
-  return { basis:"wet-tree scenario", methods:{ friction:"Hazen-Williams", staticPsiPerFt:0.433, tiePsi:1e-7, tieRelative:1e-7 },
+  const teeLosses = solved.rows.flatMap((row,section) => {
+    const loss = row.teeLoss;
+    if (!loss) return [];
+    const edge = wetSection(edges,section);
+    const marker = model.elements[loss.markerId];
+    const tee = model.elements[loss.id];
+    if (marker?.kind !== "part" || tee?.kind !== "run_fitting" || !tee.host ||
+        edge.tee?.id !== loss.id || edge.tee.role !== loss.role || edge.tee.k !== loss.k ||
+        edge.insideIn !== loss.referenceIn || !loss.source.trim())
+      throw Error("Invalid tee loss provenance " + loss.id);
+    const velocityFps = 0.4085 * row.flowGpm / edge.insideIn ** 2;
+    const expected = 0.433 * loss.k * velocityFps ** 2 / (2 * 32.174);
+    if (!Number.isFinite(loss.psi) || relative(loss.psi,expected) > 1e-9 ||
+        relative(row.minorPsi ?? NaN,expected) > 1e-9)
+      throw Error("Invalid tee loss " + loss.id);
+    return [{...loss,section,runId:row.runId,flowGpm:row.flowGpm,velocityFps,markerVersion:marker.version ?? null}];
+  });
+  return { ...(teeLosses.length ? { teeLosses } : {}), basis:"wet-tree scenario", methods:{ friction:"Hazen-Williams", staticPsiPerFt:0.433, tiePsi:1e-7, tieRelative:1e-7 },
     inputs, products, sections, outlets, criticalPaths,
     maxFlowErrorGpm,maxPressureErrorPsi,maxFlowErrorRelative,maxPressureErrorRelative,maxHeadDeficitRelative,governingRelative };
 }

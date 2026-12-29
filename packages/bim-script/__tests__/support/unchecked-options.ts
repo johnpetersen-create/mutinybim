@@ -58,7 +58,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   mechanical: `
     airBalance connectDiffusers createSchematicView designDayLoads ductAcoustics energyCodeCheck envelopeSchedule fabricDuct fabricDuctOutlets
     indoorAirQuality linkSystems loadCalculationReport mountRegister outdoorAirDelivery placeAccessory placeDamper placeLoadReport psychrometrics
-    roomCrosstalk selectUnit setAirDistribution setPressureDrop setSpaceThermalLoads setSystemDesign setTerminalAirflow sizeDucts unitFlows
+    roomCrosstalk selectUnit setAirDistribution setPressureDrop setSpaceThermalLoads setTerminalAirflow sizeDucts unitFlows
     ventilationMultiZone`,
   parts: `
     previewParameterDefinitions previewTypeReload refreshBuiltins setPlanSymbol`,

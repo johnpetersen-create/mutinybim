@@ -1841,8 +1841,9 @@ export const checks = {
   /**
    * A fall-hazard design review: unguarded slab and roof edges and openings where the drop is more
    * than `minDrop` and nothing modelled reaches `guardHeight`, with parts near each run. Both are
-   * the person's to supply. Uses the guard rule's edge scan. Needs `reads: { all: true }`. Not a
-   * code compliance check or a safety certification.
+   * the person's to supply. Uses the guard rule's edge scan. With construction stages, each run
+   * and opening says whether it is open in the finished model or only until a later stage guards
+   * it (`timing`). Needs `reads: { all: true }`. Not a code compliance check or a safety certification.
    */
   fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport {
     assertFallHazardsSpec(spec);

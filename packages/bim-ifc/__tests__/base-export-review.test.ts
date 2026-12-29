@@ -645,6 +645,25 @@ describe("a wall another edit reaches, or with a recess", () => {
     }
   });
 
+  it("a recess made with set_wall_cut: stops and names only that wall, and goes through once it is removed", () => {
+    const { id: cutId, ...cut } = cuts[0]!;
+    const set = (x: ModelState, el: BimElement, value: object | null): ModelState => run(x, { type: "set_wall_cut", wallId: el.id, cutId, cut: value });
+    for (const [el, name, other] of [[free, "Wall B", "Wall A"], [wall, "Wall A", "Wall B"]] as const) {
+      const made = set(m, el, { ...cut, fromMm: 100, toMm: 400 });
+      expect(rec(made.elements[el.id]!).cuts).toEqual([{ ...cut, id: cutId, fromMm: 100, toMm: 400 }]);
+      for (const keep of [false, true]) {
+        const said = refusal(made, text, keep);
+        expect(said).toMatch(new RegExp(`"${name}" \\(${String(rec(el).provenance?.ifcGlobalId)}\\): changed: cuts$`, "m"));
+        expect(said).not.toContain(other);
+        expect(textOfBytes(back(set(made, el, null), text, keep).bytes)).toBe(text);
+      }
+    }
+    // Another edit still goes out after the recess is gone, and nothing else with it.
+    const moved = run(set(m, free, cut), { type: "move_elements", ids: [free.id], delta: { x: 100, y: 0 } });
+    expect(refusal(moved, text)).toMatch(/Wall B.*changed: .*cuts/);
+    expect(went(text, textOfBytes(back(set(moved, free, null), text).bytes))).toEqual({ "Wall B": [100, 0, 0, 0, 0], Recess: [100, 0, 0, 0, 0] });
+  });
+
   it("a wall of the model's own with a recess: stops and names it", () => {
     const { provenance: _from, ...own } = rec(free);
     expect(refusal({ ...m, elements: { ...m.elements, mine: { ...own, id: "mine", mark: "Own", cuts } as unknown as BimElement } }, text, true)).toMatch(/"Own" \(mine\): in the model, but not in the file/);

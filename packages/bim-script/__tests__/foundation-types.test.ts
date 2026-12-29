@@ -1,6 +1,9 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { serverProtocol } from "@permitzip/bim-sync";
+import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import example from "../examples/foundation-types";
 import { building, defineScript, runScript, sliceModel, units } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -35,4 +38,27 @@ it("requires the existing types to allocate marks and guards assignments with th
   };
   await expect(run(false)).rejects.toThrow(/element_type/);
   await expect(run(true)).resolves.toMatchObject({ kind: "edits" });
+});
+
+it("replays the example and assigns a new pad to its matching reinforced schedule row", async () => {
+  const log = new Log({ modelId: "footing-example", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+  const run = async (script: typeof example) => {
+    const slice = sliceModel(log.head, script.manifest.reads, [], serverProtocol().features);
+    const output = await runScript(script, { slice, values: {}, scriptHash: "sha256:footing-example" });
+    if (output.kind !== "edits") throw Error("Expected foundation edits");
+    for (const batch of output.batches) log.ok(batch);
+  };
+  await run(example);
+  const source = log.head.elements["EXAMPLE-FND-F5"];
+  const more = defineScript({
+    kind: "layout", reads: { levels: true, kinds: ["component", "element_type"] }, parameters: {},
+    run(ctx) {
+      building.footing(ctx, { id: "extra", level: "EXAMPLE-FND-L1", at: { x: units.ft(100), y: units.ft(100) }, width: units.ft(5), thickness: units.in(18), values: { "struct.fnd_mark": "F5.0" } });
+      building.footing(ctx, { id: "plain", level: "EXAMPLE-FND-L1", at: { x: units.ft(110), y: units.ft(100) }, width: units.ft(5), thickness: units.in(18) });
+    },
+  });
+  await run(more);
+  expect(log.head.elements.extra).toMatchObject({ typeId: "EXAMPLE-FND-F5" });
+  expect(log.head.elements.plain).not.toMatchObject({ typeId: "EXAMPLE-FND-F5" });
+  expect(log.head.elements["EXAMPLE-FND-F5"]).toEqual(source);
 });

@@ -1,4 +1,4 @@
-import { clipSegmentToPolygon, elementsOfKind, outlineAreaMm2, type Vec2, type Zone } from "@permitzip/bim-kernel";
+import { areaRingsProblem, clipSegmentToPolygon, isLiveElement, elementsOfKind, outlineAreaMm2, type Vec2, type Zone } from "@permitzip/bim-kernel";
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
@@ -160,10 +160,11 @@ function blocked(base: Pick<SiteYieldResult, "parcelId" | "parcelName" | "builda
 export function findBuildable(model: ModelState, parcelOutline: readonly Vec2[], request: { readonly buildableZoneId?: string | undefined }, scope: PackReadScope | undefined) {
   if (request.buildableZoneId !== undefined) {
     const record = model.elements[request.buildableZoneId];
-    if (record?.kind !== "zone") return { error: `No zone "${request.buildableZoneId}" in the script's reads. Add its id to reads.ids.` } as const;
+    if (!isLiveElement(record) || record.kind !== "zone") return { error: `No zone "${request.buildableZoneId}" in the script's reads. Add its id to reads.ids.` } as const;
     if (!isZoneOfCivilClass(record, SITE_LAYOUT_CLASS.setback)) return { error: `Zone "${request.buildableZoneId}" is not a building setback zone (civil.setback).` } as const;
     const outline = zoneOutlineOf(record);
     if (!outline) return { error: `Setback zone "${request.buildableZoneId}" has no outline.` } as const;
+    if (areaRingsProblem(outline)) return { error: `Setback zone "${request.buildableZoneId}" has an invalid outline.` } as const;
     if (!containsOutline(parcelOutline, outline)) return { error: `Setback zone "${request.buildableZoneId}" is not inside the parcel.` } as const;
     return { zone: record, outline } as const;
   }
@@ -173,7 +174,7 @@ export function findBuildable(model: ModelState, parcelOutline: readonly Vec2[],
   const inside = ([...elementsOfKind(model.elements, "zone")] as Zone[]).flatMap((z) => {
     if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.setback)) return [];
     const outline = zoneOutlineOf(z);
-    return outline && containsOutline(parcelOutline, outline) ? [{ zone: z, outline }] : [];
+    return outline && !areaRingsProblem(outline) && containsOutline(parcelOutline, outline) ? [{ zone: z, outline }] : [];
   });
   if (inside.length === 0) return { error: "No building setback zone (civil.setback) is drawn inside the parcel. Draw the buildable footprint with civil.siteZone first." } as const;
   if (inside.length > 1) return { error: `More than one setback zone is inside the parcel (${inside.map((s) => s.zone.id).join(", ")}). Pass buildableZone to choose one.` } as const;

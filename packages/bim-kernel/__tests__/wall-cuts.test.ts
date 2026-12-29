@@ -288,12 +288,22 @@ describe("the wall's body", () => {
     expect(plain).toBeCloseTo(4 * 2.7 * 0.2, 9);
     expect(measured({ cuts: [NICHE] })).toBeCloseTo(4 * 2.7 * 0.2 - 1.2 * 1.5 * 0.12, 9);
     expect(measured({ cuts: [NICHE] }, "qto.area_net")).toBe(measured({}, "qto.area_net"));
+    // Two in one face that overlap take what they share once, down to the deeper back.
+    const both = [recess("r", "left", [1000, 2200], [600, 2100], 60), recess("q", "left", [1800, 3000], [1100, 2600], 120)];
+    for (const cuts of [both, [...both].reverse()]) expect(measured({ cuts })).toBeCloseTo(4 * 2.7 * 0.2 - 1.2 * 1.5 * (0.06 + 0.12) + 0.4 * 1 * 0.06, 9);
     // Where the window already took the wall, the recess takes nothing more.
     expect(measured({ cuts: [recess("r", "left", [1000, 2200], [600, 2400], 100)], window: true })).toBeCloseTo((4 * 2.7 - 1.2 * 1.5) * 0.2 - 1.2 * 0.3 * 0.1, 9);
   });
 });
 
 describe("in plan", () => {
+  it("draws two in one face that overlap as one hollow with a step, each part to the deeper back", () => {
+    const { fills, lines } = plan(model({ cuts: [recess("r", "left", [1000, 2200], [600, 2100], 60), recess("q", "left", [1800, 3000], [600, 2100], 120)] }));
+    expect(fills).toHaveLength(1);
+    expect(lines).toEqual(expect.arrayContaining([[1000, 40, 1000, 100], [1000, 40, 1800, 40], [1800, -20, 1800, 40], [3000, -20, 3000, 100]]));
+    expect(lines.filter((l) => l[0] === 2200 || l[2] === 2200).every((l) => l[1] === l[3])).toBe(true);
+  });
+
   it("draws the back and sides of a recess, and one fill with no seam", () => {
     const { fills, lines } = plan(model({ cuts: [NICHE] }));
     expect(fills).toHaveLength(1);

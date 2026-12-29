@@ -14,11 +14,11 @@ const HINT = {
 } as const;
 
 /**
- * Recesses that aren't there as stored: not cut, cut off by the wall's edge, under a door or window, or where another
- * wall stops. An edit that causes one says so once; this keeps saying it, also for what a merge or an import left.
+ * Recesses that aren't there as stored: not cut, cut off by the wall's edge, over another recess on the same face, under a
+ * door or window, or where another wall stops. An edit that causes one says so once; this keeps saying it, also for what a merge or an import left.
  */
 export const wallRecessFitRule: RuleDef = {
-  id: WALL_RECESS_FIT, title: "A wall recess that isn't cut, is cut off, or is in the way of an opening or another wall", version: 1,
+  id: WALL_RECESS_FIT, title: "A wall recess that isn't cut, is cut off, or is in the way of an opening, a wall or another recess", version: 1,
   pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"], reads: ["element_type"],
   run(ctx, wall) {
     if (wall.kind !== "wall" || !wall.cuts) return;

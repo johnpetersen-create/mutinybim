@@ -2,12 +2,13 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
 import { clipSegmentToPolygon, pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
-import { partFootprint } from "../parts";
+import { isPlaced } from "../placement/types";
 import { portInfoIn } from "../routing/levels-across";
 import { outlineProblem, spaceLabel } from "../spaces/space-geometry";
 import { partBaseMm, partClearances, partFloorMm } from "../spatial";
 import { placeClearance, type PlacedClearance } from "../part-model/clearance";
 import type { BimElement, ModelState, PartInstance, Vec2 } from "../types";
+import { checkRemoval, checkRemovalSpec, roomPartFootprint, type TechnicalRoomRemoval } from "./technical-room-removal";
 
 export interface TechnicalRoomFitSpec {
   readonly equipmentId: string;
@@ -16,7 +17,13 @@ export interface TechnicalRoomFitSpec {
   readonly inletIds: readonly string[];
   /** Requested native clearance ids. An empty list means no stated service envelope, not unrestricted fit. */
   readonly clearanceIds: readonly string[];
-  readonly variants: readonly { readonly name: string; readonly regionId: string }[];
+  /** Two plan alternatives. Each may declare one way out for the equipment (`removal`). */
+  readonly variants: readonly { readonly name: string; readonly regionId: string; readonly removal?: TechnicalRoomRemoval }[];
+}
+
+/** What the caller could read. A script that did not read every part says so here, and the aisle is reported "not_checked". */
+export interface TechnicalRoomFitReads {
+  readonly partsRead?: boolean;
 }
 
 type FitStatus = "inside_plan" | "crosses_plan" | "unmeasurable";
@@ -62,7 +69,7 @@ function fitClearance(model: ModelState, native: PlacedClearance, equipment: Par
 }
 
 /** Compare two native regions in one unaltered model. No calculation of code clearance, fabrication fit or approval. */
-export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomFitSpec) {
+export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomFitSpec, reads: TechnicalRoomFitReads = {}) {
   if (!goodKeys(spec.drawingBasisIds, 1, 16) || !goodKeys(spec.inletIds, 1, 32) || !goodKeys(spec.clearanceIds, 0, 64) ||
       !isReadonlyArray(spec.variants) || spec.variants.length !== 2 ||
       !goodKeys(spec.variants.map((row) => row.name.trim().toLowerCase()), 2, 2) ||
@@ -79,10 +86,10 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
   if (!live(equipment) || equipment?.kind !== "part") throw new Error("Choose one live placed equipment part for both regions.");
   const type = model.elements[equipment.typeId];
   const level = model.elements[equipment.levelId];
-  const placed = live(type) && type?.kind === "part_type" && level?.kind === "level" && equipment.planned === undefined &&
+  const placed = live(type) && type?.kind === "part_type" && level?.kind === "level" && isPlaced(equipment) &&
     readable(equipment.position) && Number.isFinite(equipment.rotationDeg);
   // The model's existing plan bounds are a conservative envelope, not a clash calculation against a solid.
-  const footprint = placed ? partFootprint(type, equipment) : null;
+  const footprint = placed ? roomPartFootprint(model, equipment) : null;
   const requiredClearances = placed ? partClearances(model, equipment) : [];
   const clearances = spec.clearanceIds.map((id) => {
     const native = requiredClearances.find((row) => row.id === id);
@@ -101,7 +108,8 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
     footprint: footprint && areaOk(footprint) ? footprint : null, inlets,
     clearances: clearances.map(({ id, envelope, heightBandMm }) => ({ id, envelope, heightBandMm })) };
   const basisId = `sha256:${sha256HexOf(canonicalize(["room-fit-v1", basis]))}`;
-  const variants = spec.variants.map(({name, regionId}) => {
+  for (const { removal } of spec.variants) if (removal !== undefined) checkRemovalSpec(model, removal, equipment.levelId);
+  const variants = spec.variants.map(({name, regionId, removal}) => {
     const row = model.elements[regionId];
     const space = live(row) && row?.kind === "space" ? row : null;
     const zone = live(row) && row?.kind === "zone" && row.purpose === "firm:fit_review_region" ? row : null;
@@ -117,8 +125,13 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
       } : { id, status: pointInPolygon(atMm, outline, EPS_MM) ? "inside_plan" : "crosses_plan" }),
       clearances: clearances.length ? clearances.map(({ id, envelope, missing }) => ({ id, ...checkEnvelope(outline, envelope, missing) }))
         : [{ id: null, status: "unmeasurable" as const, reason: "No service clearance was declared." }],
+      removal: removal === undefined ? null : checkRemoval(model, removal, {
+        equipment, footprint: basis.footprint, outline, clearances: basis.clearances, partsRead: reads.partsRead !== false,
+      }),
     };
   });
+  const declared = spec.variants.some(({ removal }) => removal !== undefined);
   return { basis, basisId, variants, review: "geometry_only" as const,
-    notChecked: ["clear height and obstructions", "access and removal path", "service routing and connection", "code compliance and approval"] };
+    notChecked: ["clear height and obstructions", declared ? "removal beyond the declared plan path, door width, aisle and leaf swing" : "access and removal path",
+      "service routing and connection", "code compliance and approval"] };
 }

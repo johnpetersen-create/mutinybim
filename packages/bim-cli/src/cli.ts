@@ -527,7 +527,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
-  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services and site).");
+  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services, equipment and site).");
   const model = remote ?? await readModel(io, file);
   if (!remote && file && (resolve(file) === resolve(target) || await io.sameFile?.(file, target))) {
     throw new Refusal("The IFC output would replace the input model. Choose another filename.");

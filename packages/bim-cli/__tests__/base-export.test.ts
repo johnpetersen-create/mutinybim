@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc, importIfc } from "@permitzip/bim-ifc";
-import { executeCommand, landImport, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, landImport, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { IfcText, hostModel } from "../../bim-ifc/__tests__/i9-fixtures";
 import { runMutiny } from "../src/cli";
 import { modelFileText, parseModelFile } from "../src/model-file";
@@ -128,6 +128,24 @@ it("a change it can't write: names the object, exits 1 and leaves the output fil
   expect(r.code).toBe(1);
   expect(r.err).toMatch(/IfcFurnishingElement "Table" \(\w+\): changed: height/);
   expect(bytes("new.ifc").toString()).toBe("keep");
+});
+
+it("a recess added to an imported wall: names the wall and writes nothing, and once it is removed gives the original back", async () => {
+  const set = (m: ModelState, cut: object | null): ModelState => {
+    const wall = Object.values(m.elements).find((e) => e.kind === "wall")!;
+    const r = withUpgradePolicy(() => true, () => executeCommand(m, { type: "set_wall_cut", wallId: wall.id, cutId: "r", cut } as Command));
+    if (!r.ok) throw new Error(r.error.message);
+    return r.model;
+  };
+  const recessed = set(imported(file()), { kind: "recess", face: "left", fromMm: 1000, toMm: 1800, bottomMm: 500, topMm: 1500, depthMm: 100 });
+  save("recessed.model.json", recessed);
+  const r = await run("recessed.model.json");
+  expect(r.code).toBe(1);
+  expect(r.err).toMatch(/IfcWall\w* "Wall A" \([^)]+\): changed: cuts/);
+  expect(existsSync(at("new.ifc"))).toBe(false);
+  save("removed.model.json", set(recessed, null));
+  expect(await run("removed.model.json")).toMatchObject({ code: 0, err: "" });
+  expect(bytes("new.ifc")).toEqual(bytes("original.ifc"));
 });
 
 it("a link that was moved: --base-placement in metres, as the app keeps it", async () => {

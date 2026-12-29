@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "pipe-plan-headings", title: "Straight pipe in a skewed plan",
+    builds: "Draws 10, 15 and 21.3 degree straight cold-water spokes on one opted-in pipe system, shows resetting and restoring its policy, and reports unchanged discrete elbow turn rules. The matching synthetic saved pipes are on Showcase P-140; no connected network or sizing claim.",
+    topics: ["pipe", "routing", "plan headings", "working angle", "skewed", "spokes", "P-140"] },
   { name: "envelope-compiler-notes", title: "Where the EnergyPlus input uses defaults", fixture: "showcase",
     builds: "Reads the Showcase envelope schedule and lists the EnergyPlus compiler's notes: surfaces on a category default construction, and doors and windows on the default U-factor or SHGC or left off adiabatic surfaces, each with a count and at most five element ids. The number of notes is on sheet M-303. Runs no solver and changes nothing.",
     topics: ["envelope", "energyplus", "compiler notes", "compilerWarnings", "default construction", "default U-factor", "default SHGC", "door", "window", "M-303"] },
@@ -253,6 +256,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "copy-wall-to-typical-floor", title: "Copy a wall with its door and window to another level",
     builds: "Draws a 24 ft wall on Level 1 with a door and two windows, then copies the wall, the door and the first window to Level 2 in one edit with building.copyToLevels: the copy keeps the wall's plan line, type and height above its level, each opening keeps its station along the wall and its sill, ids and marks follow the level token (w-1c-north-1 to w-2c-north-1, 1C-D1 to 2C-D1), and leftBehind names the second window, left out on purpose.",
     topics: ["copy wall", "copy walls", "copy wall to level", "copy wall with doors", "copy wall with windows", "copy doors and windows", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "station", "sill", "paste aligned"] },
+  { name: "copy-joined-walls-to-typical-floor", title: "Copy several joined walls to another level",
+    builds: "Draws three walls on Level 1 meeting at two corners, a door in one and a partition teeing into another, plus a core wall already on Level 2, then copies the three walls and the door to Level 2 in one edit with building.copyToLevels: the corners join again on Level 2 in the same style (each copied end's rewired copies in wallEnds), the partition is named in leftBehind as a joined wall that isn't copied, and the copied north wall's start reports the core wall it now meets.",
+    topics: ["copy joined walls", "copy several walls", "copy room walls", "copy walls to level", "wall joins", "wall corners", "rewire joins", "wall ends", "wallEnds", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "joined wall"] },
   {
     name: "level-area-coverage",
     title: "Check area by level",
@@ -587,8 +593,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "keynotes", "coordination", "contradictions", "drawing review", "keynote conflict", "cross-sheet"],
   },
   { name: "technical-room-fit", title: "Technical room fit",
-    builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
-    topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
+    builds: "One fixed equipment instance, a pump skid, a back wall with one door and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit, and checks each option's declared way out: the wide one goes round the skid, the tight one is blocked by it.",
+    topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination", "equipment removal", "door swing"] },
   {
     name: "sprinklered-evidence",
     title: "Station 0 sprinkler evidence on code notes",
@@ -946,6 +952,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["IFC4", "interchange", "duct offset", "fittings", "storm pipe", "site datum", "terrain"],
   },
   {
+    name: "ifc-interchange-equipment",
+    title: "Equipment on a supply duct in an IFC4 file",
+    builds: "A synthetic air handler and a ceiling diffuser joined by one straight supply duct, each with its own type and duct connector. Queues the bounded IFC4 export after approval.",
+    topics: ["IFC4", "interchange", "equipment", "air terminal", "air handler", "ports", "supply air", "IFC handoff", "save an air handler to IFC", "export a diffuser to IFC", "ifc-interchange-equipment"],
+  },
+  {
     name: "ifc-interchange-architecture",
     title: "Native and IFC interchange witness",
     builds: "One elevated wall with a hosted door and window, an authored shared frame, and explicit sizes and opening metadata for independent IFC readback.",
@@ -998,6 +1010,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bill of materials by product type",
     builds: "Places two switchboards with a product and a cut sheet reference and one generic fan, stores the switchboard's lead time with its source, then reads the bill and creates a live schedule that flags it long-lead and says the fan is generic, not selected.",
     topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "schedule"],
+  },
+  {
+    name: "bill-of-materials-runs",
+    title: "Busway and cable tray in the bill of materials, by length",
+    builds: "Routes a busway and a cable tray, stores the busway's product, cut sheet reference and lead time with its source on its system, then reads the runs by length (one row per system, length by size) and creates a live schedule that flags the busway long-lead and says the tray is generic, not selected.",
+    topics: ["bill of materials", "bom", "busway", "cable tray", "by length", "run length", "procurement", "long lead", "lead time", "cut sheet", "schedule"],
   },
   {
     name: "long-lead-timeline",
@@ -1170,6 +1188,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Lists the Showcase east parapet wall and its roof join for a fire engineer: ratings written in the model, the stated requirement and its pin, the declared assembly and its evidence. Nothing is edited; rows with gaps stay unverified.",
     fixture: "showcase",
     topics: ["fire evidence handoff for rated assemblies", "fire resistance", "assembly evidence", "missing evidence", "source pin"],
+  },
+  {
+    name: "electrical-load-basis",
+    title: "Electrical load basis for a handoff",
+    builds: "Lists three consumers for an electrical engineer on the Showcase: receptacle R-04 read from its part and connector (180 VA at 120 V), a pump declared on a schedule page that is not linked (its pin is missing, so nothing of it is counted) and a future line left out with its reason. Real power, apparent power, frequency, coincidence and inrush stay separate, and the connected subtotals say how many rows fed them. Nothing is edited.",
+    fixture: "showcase",
+    topics: ["electrical load basis handoff", "load list", "consumer list", "connected load", "apparent power", "real power", "coincidence", "inrush", "missing inputs", "source pin"],
   },
   {
     name: "power-scenario",
@@ -1976,6 +2001,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil.reviewCadastralParcel", "cadastral", "parcel", "survey file", "wkt", "grid scale", "site coordinates", "C-133"],
   },
   {
+    name: "survey-control",
+    title: "Check a received survey control list against the saved benchmarks (C-134)",
+    builds: "Compares a made-up owner's control list (EPSG:2283, NAD83, NAVD88, US survey feet) with the site's saved benchmarks: BM-2 matches, BM-3 is 30 mm off, CP-10 is new and BM-4 came in international feet, so it is not compared. Stages CP-10 as a site benchmark, saved only when the run is applied. On a new model it first saves the same made-up site frame.",
+    topics: ["building.reviewSurveyControl", "building.addSurveyBenchmark", "survey control", "control points", "benchmark", "crs", "datum", "us survey feet", "tolerance", "survey", "C-134"],
+  },
+  {
     name: "cadastral-parcel",
     title: "Bring a parcel boundary from a survey file",
     builds: "Sets a made-up base point and NAD83 State Plane CRS in US survey feet, reads a 100 ft by 60 ft parcel from WKT after checking its recorded SHA-512, and proposes it as one civil.parcel zone, saved only when the run is applied.",
@@ -1987,6 +2018,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     builds: "Works the most floor area, units and stalls Parcel B-1's zoning envelope allows from stated controls, names the binding control, and shows a missing input stopping the study. Reads only.",
     topics: ["civil.yieldStudy", "site yield", "yield study", "zoning envelope", "far", "lot coverage", "height cap", "units", "parking", "C-118"],
+  },
+  {
+    name: "zoning-envelope",
+    title: "Buildable footprint of Parcel B-1 from its setbacks (C-117)",
+    fixture: "showcase",
+    builds: "Derives Parcel B-1's buildable footprint from a setback per edge (front, side, rear) with their sources, one taken unverified from the parcel, checks the drawn setback zone against it, then shows a deeper front setback making that drawn zone stale. Reads only.",
+    topics: ["civil.zoningEnvelope", "zoning envelope", "buildable footprint", "setbacks", "edge roles", "stale setback line", "C-117"],
   },
   { name: "road-corridor", title: "Lay a street along a centreline", builds: "A centreline with a curve and a height profile, lanes, curbs, sidewalks and a cycle lane on one side, and a sheet with its plan, a section and live quantities. The cycle lane has no depth, and the report says so.", topics: ["civil.alignment", "civil.road", "civil.roadReport", "road", "street", "corridor", "cross-section", "road quantities", "stationing", "live block", "C-123"] },
   { name: "road-grading", title: "Grade a road into sloping ground", builds: "A street over a slope, a graded surface to the underside of its layers with side slopes, and a sheet with contours and the live cut and fill at each station. It checks the total against the triangle-to-triangle earthwork calculation.", topics: ["civil.roadGround", "civil.gradeRoad", "civil.earthwork", "civil.road", "road", "grading", "cut and fill", "earthwork", "side slopes", "live block", "C-131"] },
@@ -2356,6 +2394,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Minimum demand at a wet sprinkler outlet",
     builds: "Declares a synthetic sprinkler using metric K and pressure, connects it to a wet branch and places its live per-outlet schedule on FP-901. See Showcase FP-601 for unrated and suppression cases.",
     topics: ["fp_minimum_demand", "fire protection", "sprinkler", "K factor", "minimum pressure", "FP-601"],
+  },
+  {
+    name: "fp-tee-study",
+    title: "Outgoing wet tee losses",
+    builds: "Authors a synthetic wet tee and prints both outgoing losses on FP-603. Compare with the unmarked FP-602 in Showcase.",
+    topics: ["plumbing.markWetTee", "tee loss", "FP-603", "wet sprinkler"],
   },
   {
     name: "fp-wet-tree",
@@ -2844,6 +2888,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Space above a panel that hangs on its own wires",
     builds: "A 24 x 48 in. ceiling panel on four modeled hanger wires, each marked support: true, with 6 in. to keep clear above it for wiring. The zone starts at the housing: two purlins at the wire tops, 10 ft over it, are no finding, and a 12 x 10 in. duct 2 in. above the housing is one until it moves up. A section draws the zone at the housing.",
     topics: ["hanger wire", "hanger rod", "support", "hung panel", "suspended equipment", "ceiling panel", "radiant panel", "clearance", "clearance-intrusion", "wiring space", "false finding", "PartBuilder.clearance"],
+  },
+  {
+    name: "wall-cuts",
+    title: "Recess a wall for a cabinet",
+    builds: "An 8 in. wall with a door. building.wallRecess cuts a 24 x 30 in. recess 5 1/2 in. deep for a cabinet, and one 2 in. deep that runs to the wall's end. Reports the wall's volume before and after, and the refusals for a recess over the door and one over the cabinet's.",
+    topics: ["recess", "wall recess", "niche", "alcove", "notch in wall", "cut part way into a wall", "pocket in wall", "cabinet in wall", "recessed panel", "recessed cabinet", "hose cabinet", "fire extinguisher cabinet", "thinner wall", "building.wallRecess", "building.wallRecesses", "wall volume", "architecture"],
   },
   {
     name: "wall-stud-space",

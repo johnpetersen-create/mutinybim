@@ -349,6 +349,23 @@ import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_M
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { DuplicateMark, TagAuditRow, TagAuditPlacement, TagAuditSchedule, TaggedNotScheduled } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
+
+/** One declared way out for the equipment in `documents.technicalRoomFit`: a door, the plan path to it, and its leaf. */
+export interface TechnicalRoomRemovalSpec {
+  /** A live door in a wall on the equipment's level. */
+  readonly doorId: string;
+  /** 2 to 64 plan points from inside the equipment's footprint to the door's face on the region's side. */
+  readonly path: readonly { readonly x: Measure; readonly y: Measure }[];
+  /** The jamb that holds the hinges: toward the host wall's start or its end. */
+  readonly hinge: "start" | "end";
+  /** The side of the host wall the leaf opens to, looking from the wall's start to its end. */
+  readonly swingsTo: "left" | "right";
+}
+
+/** `documents.technicalRoomFit` input: `TechnicalRoomFitSpec`, where each variant may declare one way out. */
+export interface TechnicalRoomFitInput extends Omit<TechnicalRoomFitSpec, "variants"> {
+  readonly variants: readonly { readonly name: string; readonly regionId: string; readonly removal?: TechnicalRoomRemovalSpec }[];
+}
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues, MAX_SCRIPT_PDF_SHEETS, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
 import {
@@ -383,7 +400,7 @@ import { underlayControlReview, type UnderlayControlReview, type UnderlayControl
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
-import { billOfMaterialsSchedule, longLeadTimelineSchedule } from "./kit-bill-of-materials";
+import { billOfMaterialsSchedule, longLeadTimelineSchedule, runBillOfMaterialsSchedule } from "./kit-bill-of-materials";
 import { ffeScheduleView } from "./kit-ffe";
 import { spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
@@ -3769,6 +3786,8 @@ export const documents = {
   },
   /** Creates a live bill of materials schedule: one row per part type, linked cut sheets, LONG LEAD against `longLeadOver`. */
   billOfMaterialsSchedule,
+  /** Creates a live bill of materials by length: runs (busway, tray, duct, pipe) by system and size, with the product stored on the system. */
+  runBillOfMaterialsSchedule,
   /** Creates a live long-lead timeline schedule: long-lead types by 4D stage, with NEED BY (stage start) and ORDER BY dates. */
   longLeadTimelineSchedule,
   /** Creates a live FF&E schedule: furniture by tag, item, item code and room, with vendor, finish, fabric, the vendor's size and a count. */
@@ -3848,10 +3867,21 @@ export const documents = {
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
   issuedDeliverableReceipt: issuedSheetDeliverableReceipt,
   /** Compare fixed native equipment against two named technical-room plans. This is measured plan evidence, not approval. */
-  technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec) {
+  technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitInput) {
     ctx.model.get(input.equipmentId);
     for (const id of input.drawingBasisIds) ctx.model.get(id);
-    return onWorking(ctx, "documents.technicalRoomFit", (model) => technicalRoomFitSchedule(model, structuredClone(input)));
+    const variants = (isReadonlyArray(input.variants) ? input.variants : []).map(({ removal, ...variant }, i) => {
+      if (removal === undefined) return variant;
+      const door = ctx.model.get(removal.doorId);
+      if (door.kind === "opening") ctx.model.get(door.hostId);
+      const path = isReadonlyArray(removal.path) ? planPolyMm(removal.path, `variants[${i}].removal.path`) : removal.path;
+      return { ...variant, removal: { ...removal, path } };
+    });
+    const slice = sliceOf(ctx);
+    // A part the script could not read may stand in the aisle: the check says so instead of passing it.
+    const partsRead = slice === undefined || sliceHoldsAll(slice, "part");
+    return onWorking(ctx, "documents.technicalRoomFit", (model) =>
+      technicalRoomFitSchedule(model, structuredClone({ ...input, variants }) as TechnicalRoomFitSpec, { partsRead }));
   },
 
   /** Pure validated builder/normalizer for graphic or firm `TitleBlockDefinition` rows (accepts typed `Measure` or mm), ready for `documents.sheet` / `documents.setSheet`. */

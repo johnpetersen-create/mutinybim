@@ -1491,7 +1491,11 @@ class Session implements ScheduleSession {
       this.inPhase = phaseMembership(change.model, after);
       for (const key of this.rowsByKey.keys()) recheck.add(key);
     }
-    if (phaseChanged || this.definition.source.kind === "related") for (const el of this.sourceElements()) recheck.add(el.id);
+    // A filter with a kind-wide dependency can admit an excluded candidate on
+    // the first related record. At that point there was no individual id to track.
+    if (phaseChanged || (all && this.filters.length > 0) || this.definition.source.kind === "related") {
+      for (const el of this.sourceElements()) recheck.add(el.id);
+    }
 
     const prevOrderKeys = this.definition.itemize ? null : this.out.map((r) => r.key);
     const itemize = this.definition.itemize;

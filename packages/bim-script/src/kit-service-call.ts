@@ -6,7 +6,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { equipment, type PlacedPart, type PlanPoint } from "./kit-building";
 import type { GameCarriesSpec, GameItemSpec, GameObjectiveSpec, GamePenaltySpec, GameRuleSpec, GameSpec, GameStopSpec, GameWaySpec } from "./kit-games";
-import { usesWithout, type UseCheckSpec } from "./kit-move";
+import { uses, type UseCheckSpec } from "./kit-move";
 import { parts } from "./kit-parts";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -109,7 +109,7 @@ export interface ServiceStop {
 export interface ServiceCall {
   /** The 3D view with the game. */
   readonly view: string;
-  /** What will stop them, measured. Empty: nothing that was measured does. The way there isn't measured: they walk it. */
+  /** What will stop them, measured on the complete current model before this game is authored or updated. Empty: nothing measured does. The way there is not measured. */
   readonly stops: readonly ServiceStop[];
   /** What nobody could measure, and why. It is neither passed nor failed. */
   readonly notChecked: readonly ServiceStop[];
@@ -277,15 +277,15 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
   const ways = readWays(spec.ways, names, caller);
   const steps = ways.flatMap((way) => way.steps);
 
-  // First what the design allows, without what any of these games put in it, on this visit or an earlier one.
+  // Measure the actual complete model before this game's edits. A saved game's
+  // binding is not independent evidence that a physical part is only scenery:
+  // another view can bind an existing obstruction under a made-* name. Do not
+  // remove any saved part from engineering geometry. Newly planned props do
+  // not exist yet; if a rerun moves/removes a saved prop, save and check again.
   const asked = steps.flatMap(({ id, spec: step }) => ("open" in step ? [{ id, step }] : []));
-  const answers = await usesWithout(ctx, asked.map(({ step }): UseCheckSpec => ({
+  const answers = await uses(ctx, asked.map(({ step }): UseCheckSpec => ({
     part: step.open, ...(step.use === undefined ? {} : { use: step.use }), ...(step.state === undefined ? {} : { to: step.state }), ...(step.stand ? { person: { at: step.stand } } : {}),
-  })), ({ elements }) => {
-    const props = new Set(elementsOfKind(elements, "view").flatMap(({ id }) => madeBy(elements, id)));
-    for (const { step } of asked) props.delete(idOf(step.open));
-    return props;
-  });
+  })));
   const opens = new Map(asked.map(({ id }, i) => [id, answers[i]] as const));
 
   const before = onCompleteWorking(ctx, caller, ({ elements }) => {

@@ -171,7 +171,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
 | Unit settings from a sequence of operation | 1 |
-| View graphics | 1 |
+| View graphics | 2 |
 | What follows what | 1 |
 
 ### Fire protection
@@ -185,7 +185,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 | Disciplines | 3 |
 | Form schedules | 1 |
 | Linked model categories in plans | 1 |
-| Pack reads | 2 |
+| Pack reads | 3 |
 | Service inline codes | 2 |
 | Services | 2 |
 
@@ -283,7 +283,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Add-on library rows | 11 |
 | Block dependencies | 1 |
 | Built-in part types | 17 |
-| Calculation sheets | 9 |
+| Calculation sheets | 10 |
 | Calculations | 17 |
 | Commands | 13 |
 | Element classes | 51 |
@@ -295,7 +295,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 5 |
 | Network adapters | 1 |
-| Pack reads | 27 |
+| Pack reads | 28 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 1 |

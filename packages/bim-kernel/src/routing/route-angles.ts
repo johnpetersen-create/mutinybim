@@ -240,6 +240,8 @@ export type RouteSnapMode = "90" | "45" | "snap" | "free";
 export interface RunAngleConstraintsInput {
   readonly domain: RunDomain;
   readonly systemKind?: SystemKind | undefined;
+  /** The system's own `design.pipe.planHeadings`. */
+  readonly planHeadings?: "any" | null | undefined;
   readonly size?: RunSize | undefined;
   /** Optional explicit override of discrete elbow turn angles (degrees), e.g. `[45, 90]`. */
   readonly discreteTurnAngles?: readonly number[] | undefined;
@@ -317,14 +319,16 @@ export function legalRunAngles(input: RunAngleConstraintsInput): LegalRunAngles 
   return { ...base, headingsDeg: shiftHeadings(base.headingsDeg, frame), workFrameDeg: frame };
 }
 
-export function arbitraryPipeHeadings(domain: RunDomain, systemKind?: SystemKind): boolean {
-  return domain === "pipe" && !!systemKind && serviceById(systemKind, activeServiceRegistry())?.arbitraryPipeHeadings === true;
+/** True when straight pipe may head any way in plan: the service says so, or this system does. */
+export function arbitraryPipeHeadings(domain: RunDomain, systemKind?: SystemKind, planHeadings?: "any" | null): boolean {
+  if (domain !== "pipe") return false;
+  return planHeadings === "any" || (!!systemKind && serviceById(systemKind, activeServiceRegistry())?.arbitraryPipeHeadings === true);
 }
 
 function modelAxisRunAngles(input: RunAngleConstraintsInput): LegalRunAngles {
   if (input.domain === "profile") return { allowsAnyAngle: false, arbitraryHeadings: true, turnAnglesDeg: [90],
     planStepsDeg: [], headingsDeg: routeSnapHeadings(), maxTurnDeg: 90 };
-  if (arbitraryPipeHeadings(input.domain, input.systemKind)) {
+  if (arbitraryPipeHeadings(input.domain, input.systemKind, input.planHeadings)) {
     const turns = input.discreteTurnAngles ?? pipeTurnAngles(input.systemKind, input.size?.shape === "pipe" ? input.size : undefined);
     return { allowsAnyAngle: false, arbitraryHeadings: true, turnAnglesDeg: turns,
       planStepsDeg: [], headingsDeg: routeSnapHeadings(), maxTurnDeg: Math.max(...turns, 90) };
@@ -625,6 +629,9 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
 
   const inDir = input.incomingDir ? unitVec2(input.incomingDir) : null;
   const inDeg = inDir ? normalizeDeg((Math.atan2(inDir.y, inDir.x) * 180) / Math.PI) : null;
+  // A rotated discrete route has its own heading frame after the first leg.
+  // The work-frame axes constrain the first snapped leg only, not fitting turns.
+  const relative = legal.arbitraryHeadings === true && !legal.allowsAnyAngle && inDeg !== null;
 
   // 1. Anchor that must leave straight out (branch takeoff, part connector, fitting open port):
   if (input.mustLeaveAlongIncoming && inDir && inDeg !== null) {
@@ -632,7 +639,7 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
     const along = dx * inDir.x + dy * inDir.y;
     const perp = dx * left.x + dy * left.y;
     const nearlyStraight = along > 0 && Math.abs(perp) < minLeg * 0.65 && Math.abs(perp) < along * 0.35;
-    if (autoL === "off" || nearlyStraight) {
+    if (autoL === "off" || nearlyStraight || (relative && !isLegalTurnAngle(legal, 90))) {
       const dist = snapLengthMm(along, gridMm, gridMm > 0 ? gridMm : 1);
       const pt = { x: round3Mm(from.x + inDir.x * dist), y: round3Mm(from.y + inDir.y * dist) };
       return { points: [pt], headingDeg: inDeg, autoBent: false };
@@ -650,9 +657,16 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
     ? (requestedFrame !== undefined && Number.isFinite(requestedFrame) ? normalizeWorkingAngleDeg(requestedFrame) : 0)
     : effectiveFrameDeg(legal, requestedFrame ?? 0);
   const rawModelDeg = normalizeDeg((Math.atan2(dy, dx) * 180) / Math.PI);
-  const headings = effectiveSnapHeadings(legal, mode);
+  // In free mode an opted-in run may start anywhere, but further legs still
+  // need a straight continuation or an actual fitting. Under 90/45 snapping
+  // keep that increment relative to the incoming leg, not to the world.
+  const increment = mode === "90" ? 90 : mode === "45" ? 45 : null;
+  const headings = relative
+    ? [0, ...legal.turnAnglesDeg.filter((turn) => Number.isFinite(turn) && turn > 0 && turn <= 180 &&
+      (increment === null || Math.abs(turn / increment - Math.round(turn / increment)) < 1e-6)).flatMap((turn) => [turn, -turn])]
+    : effectiveSnapHeadings(legal, mode);
 
-  // 2. Arbitrary angle allowed (only when mode === "free" AND fittings allow any angle):
+  // 2. Arbitrary first heading or genuinely any-angle fittings in free mode:
   if (headings === null) {
     let chosenDeg = rawModelDeg;
     if (inDeg !== null && !isLegalTurnAngle(legal, angularDiffDeg(inDeg, chosenDeg))) {
@@ -674,7 +688,7 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
   }
 
   // 3. Discrete snap headings: filter to headings that make a legal turn from `inDir` (if present).
-  const candidates = headings.map((h) => normalizeDeg(h + frameDeg));
+  const candidates = headings.map((h) => normalizeDeg(h + (relative ? inDeg : frameDeg)));
   let pool = candidates;
   if (inDeg !== null) {
     const valid = candidates.filter((h) => isLegalTurnAngle(legal, angularDiffDeg(inDeg, h)));
@@ -697,12 +711,12 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
   }
 
   // 4. Optional 2-leg L-route fallback when clicking clearly off-axis (or turning back past maxTurnDeg):
-  if (autoL === "off_axis" && (mode === "90" || mode === "45") && bestGap > 10) {
+  if (autoL === "off_axis" && (mode === "90" || mode === "45") && bestGap > 10 && (!relative || isLegalTurnAngle(legal, 90))) {
     const lpts = planOrthogonalLRoute({
       from,
       to: raw,
       ...(inDir && inDeg !== null && !isLegalTurnAngle(legal, angularDiffDeg(inDeg, rawModelDeg)) ? { startDir: { x: -inDir.y, y: inDir.x } } : {}),
-      workFrameDeg: frameDeg,
+      workFrameDeg: relative ? inDeg : frameDeg,
       gridMm,
       minLegMm: minLeg,
       legal,

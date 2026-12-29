@@ -1,5 +1,5 @@
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
-import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
+import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type PartTypeDefinition, type ResolvedConnector, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { deviceSupplyLink } from "./host-supply";
@@ -100,12 +100,17 @@ function partOf(elements: Elements, id: string): PartInstance | null {
 export function connectorLoadVa(elements: Elements, part: PartInstance, connector: string): number | null {
   const type = typeOf(elements, part);
   if (!type) return null;
-  const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connector);
-  if (typeof c?.flow !== "number" || !Number.isFinite(c.flow) || c.flow < 0) return null;
+  const [c] = resolveConnectors(type.definition, part.values, connector);
+  return c ? recordedConnectorVa(type.definition, part, c) : null;
+}
+
+/** A missing parameter resolves geometrically to zero, but supplies no electrical rating. */
+export function recordedConnectorVa(def: PartTypeDefinition, part: PartInstance, c: ResolvedConnector): number | null {
+  if (typeof c.flow !== "number" || !Number.isFinite(c.flow) || c.flow < 0) return null;
   if (c.flow > 0) return c.flow;
   // An unfilled load parameter can also resolve to zero. Only count a zero recorded for this connector.
-  const flow = type.definition.connectors.find((x) => x.id === connector)?.flow;
-  return typeof flow === "object" && "param" in flow && (part.values[flow.param] ?? type.definition.typeValues[flow.param]) === 0 ? 0 : null;
+  const flow = def.connectors.find((x) => x.id === c.id)?.flow;
+  return typeof flow === "object" && "param" in flow && (part.values[flow.param] ?? def.typeValues[flow.param]) === 0 ? 0 : null;
 }
 
 /** Use the circuit's member load once linked, otherwise the connector's declared VA. */

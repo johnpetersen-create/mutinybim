@@ -8,6 +8,7 @@ const X0 = 1_170_000;
 const Y0 = 1_170_000;
 const at = (dx: number, dy: number) => ({ x: Math.round(X0 + dx * FT), y: Math.round(Y0 + dy * FT) });
 
+/** Shared by the wall copy studies on A-1170 and A-1171 (one entry in the schedules' exclusion list, which is full). */
 export const WALL_COPY_GROUP = "group-a1170-wall-copy";
 export const WALL_COPY_SHEET = "sheet-a1170-wall-copy";
 export const WALL_COPY_WALL = "a1170-w-1c-north";
@@ -59,7 +60,7 @@ export function showcaseWallCopySheet(model: ModelState, leftBehind: readonly Co
   });
   const behind = leftBehind.map((l) => `${l.id}: ${l.reason}`).join("; ") || "nothing";
   return [
-    { type: "create_group", groupId, name: "A-1170 Wall Copy", description: "Wall 1C-N on Level 1 and its copy, 2C-N, on Level 2; shown only on A-1170.", defaultVisibility: "hide" },
+    { type: "create_group", groupId, name: "Wall Copy Studies", description: "The wall copy studies: wall 1C-N and its copy 2C-N (A-1170), walls 1J-N, 1J-E and 1J-S and their copies (A-1171). Shown only on those sheets.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
     view(WALL_COPY_VIEWS.L1, "Wall 1C-N — Level 1 (source)", "Level 1"),
     view(WALL_COPY_VIEWS.L2, "Wall 2C-N — Level 2 (copied)", "Level 2"),

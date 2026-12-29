@@ -60,6 +60,8 @@ export interface PipeDesign {
   readonly demandTable?: ReadonlyArray<{ readonly fu: number; readonly gpm: number }>;
   /** Fixture values by fixture family name (as the part type names it): water supply FU, drainage FU, gas input. */
   readonly fixtureTable?: ReadonlyArray<{ readonly fixture: string; readonly wsfu?: number; readonly dfu?: number; readonly mbh?: number }>;
+  /** Straight pipe may head any way in plan. Elbow turns stay the angles the fittings make. Absent: headings follow the building, the working angle or what the run joins. */
+  readonly planHeadings?: "any" | null;
   // ---------------------------------------------------------------- drainage
   /** Minimum slope by size, smallest size band first. */
   readonly slopes?: ReadonlyArray<{ readonly maxNominalIn: number; readonly inPerFt: number }>;
@@ -98,6 +100,7 @@ const allowance = z.union([z.boolean(), z.object({ minIn: z.number().positive().
 const fu = z.number().finite().min(0).max(100_000);
 
 export const pipeDesignSchema = z.object({
+  planHeadings: z.literal("any").nullable().optional(),
   frictionMethod: z.enum(["hazen_williams", "darcy"]).optional(),
   fittingMethod: z.enum(["k", "equivalent_length"]).optional(),
   hazenC: z.number().finite().min(40).max(160).optional(),

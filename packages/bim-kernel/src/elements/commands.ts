@@ -37,10 +37,11 @@ import "../placement/anchor-follow";
 import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { EDGE_THICKENINGS_MAX, edgeThickeningDimensionProblem, readSlabEdgeThickenings, rebindEdgeThickenings, runFromStoredEdges } from "../placement/slab-edge-thickening";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { recessesOnPlacement } from "../joins/keep-recesses";
+import { wallWithCut } from "../hosting/wall-cut-command";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
@@ -199,6 +200,31 @@ export const elementCommandSchemas = strictCommands([
         profile: z.enum(["rectangular", "tapered"]).optional(),
         /** Tapered only: its width at the bottom, mm. */
         bottomWidthMm: z.number().finite().optional(),
+      })
+      .strict()
+      .nullable(),
+  }),
+  z.object({
+    type: z.literal("set_wall_cut"),
+    wallId: idSchema,
+    /** Names the cut within the wall: setting an id it already has replaces that one; a new id adds one. */
+    cutId: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/, "a cut id of letters, digits, _ . - (at most 40)"),
+    /** Null removes it. The wall's line, thickness and height don't change. */
+    cut: z
+      .object({
+        /** A box cut part way into one face. */
+        kind: z.literal("recess"),
+        /** Looking from the wall's start to its end. */
+        face: z.enum(["left", "right"]),
+        /** Where it starts along the wall, mm from the wall's start. Leave it out to run to the wall's start, wherever that goes. */
+        fromMm: z.number().finite().optional(),
+        /** Where it stops along the wall, mm from the wall's start. Leave it out to run to the wall's end, wherever that goes. */
+        toMm: z.number().finite().optional(),
+        /** Above the wall's foot, as a door's sill is, mm. */
+        bottomMm: z.number().finite(),
+        topMm: z.number().finite(),
+        /** In from that face, mm. At least 5, and at least 5 of wall must be left behind it. */
+        depthMm: z.number().finite(),
       })
       .strict()
       .nullable(),
@@ -1124,6 +1150,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         : `Removed the edge thickening ${command.thickeningId} from ${name}`;
       const edit = { elementId: slab.id, field: `edgeThickenings.${command.thickeningId}`, value: canonicalJson(next) };
       return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
+    }
+    if (command.type === "set_wall_cut") {
+      const wall = requireKind(reader.get(asElementId(command.wallId)), "wall");
+      writable(wall);
+      if (!peerReads(WALLS_CUTS_FEATURE)) refuse("invalid_value", "Recesses in walls can't be saved yet: the model server, or a page open on this model, is an older version. Try again once it is updated", [wall.id]);
+      const { next, cut, summary } = wallWithCut(model, current(wall), command.cutId, command.cut);
+      write(wall, next);
+      // No intent: dragging the wall's start measures its recesses again, and that must not read as undoing this.
+      return finish(reader, working, touched, [{ elementId: wall.id, field: `cuts.${command.cutId}`, value: canonicalJson(cut) }], () => [], { summary: [summary] });
     }
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");

@@ -554,7 +554,7 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     }
     offCampus.push(...eastWalls, ...storefrontWalls);
     // These isolated studies sit east of the campus DWG, including the G-058 device host. Check each wall’s actual location before counting it.
-    for (const [groupId, count] of [["group-g058-trial", 1], ["group-g441-playable-parts", 2], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1103-renovation", 10], ["group-a203-shell", 5], ["group-a204-studs", 4], ["group-a205-indoor-decks", 14], ["group-a1104-furniture-plans", 4], ["group-a1105-headers", 3], ["group-a1108-wall-type-thickness", 6], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-m409-dryer-exhaust", 1], ["group-s604-frame-parts", 2], ["group-s531-stem-walls", 6], ["group-s606-wood-trusses", 2], ["group-a206-ceiling-crossings", 1]] as const) {
+    for (const [groupId, count] of [["group-g058-trial", 1], ["group-g441-playable-parts", 2], ["group-a1096-basin", 8], ["group-a1095-water", 4], ["group-a1098-door-holes", 1], ["group-a1103-renovation", 10], ["group-a203-shell", 5], ["group-a204-studs", 4], ["group-a205-indoor-decks", 14], ["group-a1104-furniture-plans", 4], ["group-a1105-headers", 3], ["group-a1108-wall-type-thickness", 6], ["group-a1110-mediterranean", 4], ["group-a1102-landscape", 4], ["group-g917-ifc-layers", 3], ["group-m307-thermal-shell", 6], ["group-m409-dryer-exhaust", 1], ["group-s604-frame-parts", 2], ["group-s531-stem-walls", 6], ["group-s606-wood-trusses", 2], ["group-a206-ceiling-crossings", 1], ["group-a208-recesses", 2]] as const) {
       const exampleWalls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === groupId);
       expect(exampleWalls).toHaveLength(count);
       for (const wall of exampleWalls) {
@@ -607,6 +607,14 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     expect(Math.min(copySource.start.x, copySource.end.x) - copySource.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     expect(Math.min(copySource.start.y, copySource.end.y) - copySource.thickness / 2).toBeGreaterThan(extents.max.y + searchRadiusMm);
     offCampus.push(copySource.id);
+    // A-1171's walls stand next to A-1170's, in the same group; again only the Level 1 walls are in range.
+    const joinedCopy = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.id.startsWith("a1171-") && levelOf(showcase.elements, el)?.id === "L1");
+    expect(joinedCopy.map((el) => el.id).sort()).toEqual(["a1171-w-1j-east", "a1171-w-1j-north", "a1171-w-1j-south", "a1171-w-1j-tee"]);
+    for (const wall of joinedCopy) {
+      if (wall.kind !== "wall" || wall.groupId !== "group-a1170-wall-copy") throw new Error(`A-1171 wall ${wall.id} isn't in the wall copy group`);
+      expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // The G-035 door-tag study stands 1,020 m north of the origin.
     // G-443's walk game and G-448's chase are each played in a shell north of the plan, and G-447's powered room and G-460’s door frame and G-461’s three walk study walls stand further north.
     // A-1260's walls read from a vector PDF stand at (-240 m, 600 m), north and west of the plan.

@@ -4,9 +4,12 @@ import {
   isPlannedDate,
   longLeadTimeline,
   longLeadTimelineScheduleDefinition,
+  runBillOfMaterialsScheduleDefinition,
+  runProductValues,
   type BillOfMaterials,
   type BillOfMaterialsOptions,
   type LongLeadTimeline,
+  type RunProductInput,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -28,16 +31,24 @@ export interface BillOfMaterialsReadOptions {
   readonly longLeadOver?: { readonly weeks: number };
   /** Only these families (case-insensitive). Absent: every part type with placed parts. */
   readonly families?: readonly string[];
+  /**
+   * Also list runs bought by length (busway, cable tray, duct, pipe): one row per system and size, with the
+   * centreline length and the product stored on the system (`routes.setSystemProduct`). `systemKinds`: only
+   * those kinds (`electrical.busway_path`). Absent: no runs.
+   */
+  readonly runs?: { readonly systemKinds?: readonly string[] };
 }
 
 /** What `documents.billOfMaterialsSchedule` takes. */
-type BillOfMaterialsScheduleOptions = BillOfMaterialsReadOptions & { readonly name?: string; readonly id?: string };
+type BillOfMaterialsScheduleOptions = Omit<BillOfMaterialsReadOptions, "runs"> & { readonly runs?: never; readonly name?: string; readonly id?: string };
 
 const THRESHOLD_OPTIONS = knownOptionKeys<NonNullable<BillOfMaterialsReadOptions["longLeadOver"]>>({ weeks: true });
-const READ_OPTIONS = knownOptionKeys<BillOfMaterialsReadOptions>({ longLeadOver: true, families: true });
-const SCHEDULE_OPTIONS = knownOptionKeys<BillOfMaterialsScheduleOptions>({ longLeadOver: true, families: true, name: true, id: true });
+const READ_OPTIONS = knownOptionKeys<BillOfMaterialsReadOptions>({ longLeadOver: true, families: true, runs: true });
+const RUNS_OPTIONS = knownOptionKeys<NonNullable<BillOfMaterialsReadOptions["runs"]>>({ systemKinds: true });
+const SCHEDULE_OPTIONS = knownOptionKeys<BillOfMaterialsScheduleOptions>({ longLeadOver: true, families: true, runs: true, name: true, id: true });
 
 const KINDS = ["part", "part_type", "submittal"] as const;
+const RUN_KINDS = ["run_segment", "mep_system"] as const;
 
 function kernelOptions(helper: string, options: BillOfMaterialsReadOptions): BillOfMaterialsOptions {
   const weeks = options.longLeadOver?.weeks;
@@ -51,6 +62,20 @@ function kernelOptions(helper: string, options: BillOfMaterialsReadOptions): Bil
   return { ...(weeks !== undefined ? { longLeadOverWeeks: weeks } : {}), ...(options.families ? { families: options.families } : {}) };
 }
 
+function kindsList(helper: string, value: unknown): readonly string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((k) => typeof k !== "string")) throw new ScriptRunError(`${helper}: systemKinds must be a list of system kinds, for example ["electrical.busway_path"].`);
+  return value as readonly string[];
+}
+
+function runsOption(helper: string, runs: BillOfMaterialsReadOptions["runs"]): { systemKinds?: readonly string[] } | undefined {
+  if (runs === undefined) return undefined;
+  if (runs === null || typeof runs !== "object" || Array.isArray(runs)) throw new ScriptRunError(`${helper}: runs must be an object, for example runs: { systemKinds: ["electrical.busway_path"] } (or runs: {} for every run).`);
+  assertKnownOptions(runs, RUNS_OPTIONS, `${helper}.runs`);
+  const systemKinds = kindsList(`${helper}.runs`, runs.systemKinds);
+  return systemKinds ? { systemKinds } : {};
+}
+
 /** `schedule.billOfMaterials`: one row per part type with placed parts, with counts, product, cut sheet, basis, submittals and lead time. */
 export function billOfMaterialsRead(ctx: ScriptContext, options: BillOfMaterialsReadOptions = {}): BillOfMaterials {
   assertKnownOptions(options, READ_OPTIONS, "schedule.billOfMaterials");
@@ -59,13 +84,19 @@ export function billOfMaterialsRead(ctx: ScriptContext, options: BillOfMaterials
   if (missing.length > 0) {
     throw new ScriptReadError(`schedule.billOfMaterials counts every placed part and its submittals: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
   }
+  const runs = runsOption("schedule.billOfMaterials", options.runs);
+  const missingRuns = slice && runs ? RUN_KINDS.filter((k) => !sliceHoldsAll(slice, k)) : [];
+  if (missingRuns.length > 0) {
+    throw new ScriptReadError(`schedule.billOfMaterials with runs measures every run and reads its system: add ${missingRuns.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
+  }
   const opts = kernelOptions("schedule.billOfMaterials", options);
-  return onWorking(ctx, "schedule.billOfMaterials", (model) => billOfMaterials(model.elements, opts));
+  return onWorking(ctx, "schedule.billOfMaterials", (model) => billOfMaterials(model.elements, { ...opts, ...(runs ? { runs } : {}) }));
 }
 
 /** `documents.billOfMaterialsSchedule`: a live schedule view printing the same rows, with linked cut sheets. Returns its view id. */
 export function billOfMaterialsSchedule(ctx: ScriptContext, input: BillOfMaterialsScheduleOptions = {}): string {
   assertKnownOptions(input, SCHEDULE_OPTIONS, "documents.billOfMaterialsSchedule");
+  if (input.runs !== undefined) throw new ScriptRunError("documents.billOfMaterialsSchedule lists part types by count. For runs by length, use documents.runBillOfMaterialsSchedule.");
   const opts = kernelOptions("documents.billOfMaterialsSchedule", input);
   const definition = onWorking(ctx, "documents.billOfMaterialsSchedule", () =>
     billOfMaterialsScheduleDefinition({ ...(input.name ? { name: input.name } : {}), ...opts }),
@@ -73,6 +104,60 @@ export function billOfMaterialsSchedule(ctx: ScriptContext, input: BillOfMateria
   const viewId = input.id ?? ctx.id("bill-of-materials");
   ctx.edit({ type: "create_view", viewId, name: definition.name, viewType: "schedule", props: { scheduleV2: definition } });
   return viewId;
+}
+
+/** What `documents.runBillOfMaterialsSchedule` takes. */
+export interface RunBillOfMaterialsScheduleOptions {
+  /** LONG LEAD marks a system whose stored lead time, with its source, is over this. Absent: no LONG LEAD column. */
+  readonly longLeadOver?: { readonly weeks: number };
+  /** Only systems of these kinds (`electrical.busway_path`). Absent: every run. */
+  readonly systemKinds?: readonly string[];
+  readonly name?: string;
+  readonly id?: string;
+}
+
+const RUN_SCHEDULE_OPTIONS = knownOptionKeys<RunBillOfMaterialsScheduleOptions>({ longLeadOver: true, systemKinds: true, name: true, id: true });
+
+/** `documents.runBillOfMaterialsSchedule`: a live schedule of runs by length, one row per system and size, with the product stored on the system. Returns its view id. */
+export function runBillOfMaterialsSchedule(ctx: ScriptContext, input: RunBillOfMaterialsScheduleOptions = {}): string {
+  const helper = "documents.runBillOfMaterialsSchedule";
+  assertKnownOptions(input, RUN_SCHEDULE_OPTIONS, helper);
+  const { longLeadOverWeeks } = kernelOptions(helper, { ...(input.longLeadOver ? { longLeadOver: input.longLeadOver } : {}) });
+  const systemKinds = kindsList(helper, input.systemKinds);
+  const definition = onWorking(ctx, helper, () =>
+    runBillOfMaterialsScheduleDefinition({ ...(input.name ? { name: input.name } : {}), ...(longLeadOverWeeks !== undefined ? { longLeadOverWeeks } : {}), ...(systemKinds ? { systemKinds } : {}) }),
+  );
+  const viewId = input.id ?? ctx.id("run-bill-of-materials");
+  ctx.edit({ type: "create_view", viewId, name: definition.name, viewType: "schedule", props: { scheduleV2: definition } });
+  return viewId;
+}
+
+const PRODUCT_OPTIONS = knownOptionKeys<RunProductInput>({ manufacturer: true, model: true, cutSheet: true, leadTime: true });
+const LEAD_OPTIONS = knownOptionKeys<NonNullable<RunProductInput["leadTime"]>>({ weeks: true, source: true, basis: true });
+
+/**
+ * `routes.setSystemProduct`: store the product a system's runs are bought as (busway, tray, duct, pipe):
+ * manufacturer, model, cut sheet and a lead time with its source. A field left out keeps what is stored;
+ * null clears it. A lead time with no source is refused. One undo step.
+ */
+export function setSystemProduct(ctx: ScriptContext, systemId: string, input: RunProductInput): { readonly systemId: string } {
+  const helper = "routes.setSystemProduct";
+  if (input === null || typeof input !== "object") throw new ScriptRunError(`${helper}: give { manufacturer, model, cutSheet, leadTime: { weeks, source } }.`);
+  assertKnownOptions(input, PRODUCT_OPTIONS, helper);
+  if (input.leadTime) assertKnownOptions(input.leadTime, LEAD_OPTIONS, `${helper}.leadTime`);
+  const name = onWorking(ctx, helper, (model) => {
+    const el = model.elements[systemId];
+    if (el?.kind !== "mep_system") throw new ScriptRunError(`${helper}: ${systemId} is not a system in the model (add "mep_system" to reads.kinds).`);
+    return el.name;
+  });
+  let values;
+  try {
+    values = runProductValues(input);
+  } catch (err) {
+    throw new ScriptRunError(`${helper}: ${name}: ${err instanceof Error ? err.message : String(err)}.`);
+  }
+  ctx.edit({ type: "set_element_values", elementIds: [systemId], values });
+  return { systemId };
 }
 
 /** What `schedule.longLeadTimeline` takes. */
@@ -131,4 +216,4 @@ export function longLeadTimelineSchedule(ctx: ScriptContext, input: LongLeadTime
 }
 
 export type { LongLeadTimeline, LongLeadTimelineRow, LongLeadUndated } from "@permitzip/bim-kernel";
-export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsRow, BillSubmittal, LeadTimeInput } from "@permitzip/bim-kernel";
+export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsRow, BillOfMaterialsRunRow, BillRunSize, BillRunSubmittal, BillSubmittal, LeadTimeInput, RunProductInput } from "@permitzip/bim-kernel";

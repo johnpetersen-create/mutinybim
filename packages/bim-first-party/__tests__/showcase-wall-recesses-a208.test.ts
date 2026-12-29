@@ -1,0 +1,48 @@
+/**
+ * @jest-environment node
+ *
+ * Showcase A-208: two walls made alike with a door and two recesses, one after its end was moved. The recess beside the
+ * door stays there, the one that runs to the end follows it, and the sheet prints clean.
+ */
+import { buildSheetSceneFor, measureElement, recessProblems, sceneToSvg, sheetProof, wallCutsOf } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { isShowcaseStudyGroup } from "../src/seed/showcase-takeoff";
+import { WALL_RECESS_GROUP, WALL_RECESS_IDS, WALL_RECESS_SHEET, WALL_RECESS_VOLUMES_CF } from "../src/seed/showcase-wall-recesses";
+
+const FT = 304.8;
+const model = createShowcaseDemoModel("showcase-a208");
+const { made, dragged, doors } = WALL_RECESS_IDS;
+const wallOf = (id: string) => {
+  const el = model.elements[id];
+  if (el?.kind !== "wall") throw new Error(`${id} is not a wall`);
+  return el;
+};
+/** Where a wall's door and recesses are from the west end of WR-1, ft. */
+const inPlan = (id: string, doorId: string) => {
+  const wall = wallOf(id), door = model.elements[doorId];
+  if (door?.kind !== "opening") throw new Error(`${doorId} is not an opening`);
+  const from = (mm: number): number => Math.round((wall.start.x - wallOf(made).start.x + mm) / FT * 100) / 100;
+  const { recesses, unfit } = wallCutsOf(model.elements, wall);
+  return { door: from(door.offset), recesses: Object.fromEntries(recesses.map((r) => [r.id, [from(r.a), from(r.b)]])), unfit };
+};
+
+describe("Showcase A-208: recesses in a wall", () => {
+  it("keeps one beside the door when the wall's end moves, and lets the other follow the end", () => {
+    expect(inPlan(made, doors[0])).toEqual({ door: 8, recesses: { cabinet: [11, 13], shelves: [0, 4] }, unfit: [] });
+    expect(inPlan(dragged, doors[1])).toEqual({ door: 8, recesses: { cabinet: [11, 13], shelves: [-4, 4] }, unfit: [] });
+    for (const id of [made, dragged]) expect(recessProblems(model.elements, wallOf(id))).toEqual([]);
+  });
+
+  it("takes the recesses out of each wall's volume", () => {
+    const volume = (id: string): number => (measureElement(model.elements, wallOf(id))?.values["qto.volume"] ?? NaN) / 0.3048 ** 3;
+    expect(volume(made)).toBeCloseTo(WALL_RECESS_VOLUMES_CF.made, 1);
+    expect(volume(dragged)).toBeCloseTo(WALL_RECESS_VOLUMES_CF.dragged, 1);
+  });
+
+  it("stays out of the building's door and quantity schedules and prints with no overlaps", () => {
+    expect(isShowcaseStudyGroup(WALL_RECESS_GROUP)).toBe(true);
+    const svg = sceneToSvg(buildSheetSceneFor(model, WALL_RECESS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    for (const text of ["RECESSES IN A WALL", "WR-1", "WR-2"]) expect(svg).toContain(text);
+    expect(sheetProof(model, WALL_RECESS_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
+  });
+});

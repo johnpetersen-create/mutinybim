@@ -131,6 +131,7 @@ describe("civil pack contract", () => {
       "civil.slope_tie_in",
       "civil.site_yield_study",
       "civil.massing_fit",
+      "civil.zoning_envelope",
       "civil.feature_line_exchange",
       "civil.road_report",
       "civil.street_references",

@@ -403,7 +403,10 @@ export function applyVentilation(input: VentilationExportInput): VentilationExpo
 
   // ---- Each unit's control.
   const units: CompiledUnitVentilation[] = [];
-  const zoneWithSetpoint = new Set<string>();
+  // EnergyPlus 26.1 ZoneControl:ContaminantController has one schedule per
+  // contaminant per zone, even when several air loops supply that zone.
+  interface Target { readonly mark: string; readonly ppm: number; readonly schedule: string }
+  const targetsByZone = new Map<string, { co2?: Target; other?: Target }>();
   for (const { index: i, loop, stated, controllerName, controller, rooms, bounds, notes: planNotes } of plans) {
     const mark = markOf(loop);
     const floor = bounds?.cool ?? null;
@@ -552,16 +555,17 @@ export function applyVentilation(input: VentilationExportInput): VentilationExpo
     if (iaq) {
       const setpoint = (stated.control === "iaq_co2" ? stated.setpointPpm : stated.contaminantSetpointPpm) ?? 0;
       const schedule = constant(`${loop.name}_ContaminantSetpoint`, setpoint);
+      const kind = stated.control === "iaq_co2" ? "co2" : "other";
       for (const r of rooms) {
-        if (zoneWithSetpoint.has(r.zoneName)) continue;
-        zoneWithSetpoint.add(r.zoneName);
-        put("ZoneControl:ContaminantController", `ContaminantControl_${r.zoneName}`, {
-          zone_name: r.zoneName,
-          ...(stated.control === "iaq_co2"
-            ? { carbon_dioxide_control_availability_schedule_name: "AlwaysOn", carbon_dioxide_setpoint_schedule_name: schedule }
-            // EnergyPlus wants a CO2 setpoint on the object even when only the other contaminant is controlled.
-            : { carbon_dioxide_control_availability_schedule_name: constant("Ventilation_Off", 0), carbon_dioxide_setpoint_schedule_name: constant("Ventilation_CO2Unused", 2000), generic_contaminant_control_availability_schedule_name: "AlwaysOn", generic_contaminant_setpoint_schedule_name: schedule }),
-        });
+        const targets = targetsByZone.get(r.zoneName) ?? {};
+        const previous = targets[kind];
+        if (previous && previous.ppm !== setpoint) {
+          const name = kind === "co2" ? "CO2" : contaminant?.name;
+          problems.push(`${r.label}: ${previous.mark} calls for ${previous.ppm} ppm of ${name} and ${mark} calls for ${setpoint} ppm. Give both units the same setpoint for this shared room.`);
+        } else if (!previous) {
+          targets[kind] = { mark, ppm: setpoint, schedule };
+          targetsByZone.set(r.zoneName, targets);
+        }
       }
       if (rooms.length > 1) notes.push("EnergyPlus adds up what each room needs and sends it through one supply, so a room with more source for its supply air than the others can stay above the setpoint. Read each room's own result.");
       const outdoors = stated.control === "iaq_co2" ? options.outdoorCo2Ppm : (contaminant?.outdoorPpm ?? 0);
@@ -578,6 +582,20 @@ export function applyVentilation(input: VentilationExportInput): VentilationExpo
     });
   }
   if (problems.length > 0) throw new VentilationControlRefusal([...new Set(problems)]);
+
+  for (const [zoneName, { co2, other }] of targetsByZone) {
+    put("ZoneControl:ContaminantController", `ContaminantControl_${zoneName}`, {
+      zone_name: zoneName,
+      // EnergyPlus 26.1 reads a setpoint for each simulated species even
+      // with its controller off (InitZoneContSetPoints).
+      carbon_dioxide_control_availability_schedule_name: co2 ? "AlwaysOn" : constant("Ventilation_Off", 0),
+      carbon_dioxide_setpoint_schedule_name: co2?.schedule ?? constant("Ventilation_CO2Unused", 2000),
+      ...(contaminant ? {
+        generic_contaminant_control_availability_schedule_name: other ? "AlwaysOn" : constant("Ventilation_Off", 0),
+        generic_contaminant_setpoint_schedule_name: other?.schedule ?? constant("Ventilation_OtherUnused", 0),
+      } : {}),
+    });
+  }
 
   // ---- What the run reports.
   const peopled = new Set(Object.values(people).map((p) => p.zone_or_zonelist_or_space_or_spacelist_name));

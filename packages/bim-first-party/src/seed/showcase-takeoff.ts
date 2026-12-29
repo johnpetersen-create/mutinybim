@@ -2,6 +2,7 @@
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
+import { PIPE_PLAN_HEADINGS_GROUP } from "./showcase-pipe-plan-headings";
 import { CSV_FILL_GROUP } from "./showcase-csv-fill";
 import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
@@ -35,6 +36,7 @@ import { MASONRY_GROUP } from "./showcase-masonry";
 import { STEEL_FRAMING_GROUP } from "./showcase-steel-framing";
 import { STEEL_DECKS_GROUP } from "./showcase-steel-decks";
 import { FEEDBACK_LOG_GROUP } from "./showcase-finding-trace";
+import { WALL_RECESS_GROUP } from "./showcase-wall-recesses";
 import { SHELL_CROSSINGS_GROUP } from "./showcase-shell-crossings";
 import { BARRIER_GROUP } from "./showcase-barrier-laps";
 import { GIVEN_STAIR_GROUP } from "./showcase-stair-given-sizes";
@@ -153,12 +155,14 @@ export const EXCLUDE_FRAMING_STUDIES = {
 export const SHOWCASE_STUDY_GROUPS = [
   WALL_DEVICE_TRIAL_GROUP,
   PONDING_GROUP,
+  PIPE_PLAN_HEADINGS_GROUP,
   CSV_FILL_GROUP,
   DEFAULT_CROP_GROUP,
   FURNITURE_PLANS_GROUP,
   CEILING_PLAN_HEADERS_GROUP,
   CEILING_CLEARANCE_GROUP,
   CEILING_CROSSINGS_GROUP,
+  WALL_RECESS_GROUP,
   EQUIPMENT_AIR_GROUP,
   HUNG_PANELS_GROUP,
   POWERED_ROOM_GROUP,

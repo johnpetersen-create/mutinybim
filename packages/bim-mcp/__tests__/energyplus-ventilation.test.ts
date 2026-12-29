@@ -277,6 +277,20 @@ describe("energyplus-ventilation", () => {
       expect(other.result.rooms.every((r) => r.contaminant?.hoursAboveLimit === 0)).toBe(true);
     }, 300_000);
 
+    it("runs two IAQ loops controlling different contaminants in the shared gym", () => {
+      const shared = withSecondUnit(model, 550);
+      const gym = Object.values(shared.elements).find((e) => e.kind === "space" && e.number === "G101");
+      if (!gym) throw new Error("the shared gym isn't there");
+      const contaminant = { name: "Tracer", outdoorPpm: 0, rooms: [{ spaceId: gym.id, generationM3PerS: 4e-8 }] };
+      const { result } = simulate(shared, {
+        contaminant, control: { control: "iaq_co2", setpointPpm: 900, maximumM3PerS: 0.9 },
+        units: { "RTU-G2": { control: "iaq_contaminant", contaminantSetpointPpm: 0.15, maximumM3PerS: 0.9 } },
+      }, [share(0.5), noEconomizer]);
+      const last = result.rooms.find((r) => r.spaceId === gym.id && /^SUMMER/i.test(r.designDay))?.hours.at(-1);
+      expect(last?.co2Ppm).toBeLessThan(930);
+      expect(last?.contaminantPpm).toBeLessThan(0.16);
+    }, 300_000);
+
     it("matches the Showcase's recorded CO2 run to a fresh one", () => {
       const showcase = createShowcaseDemoModel("energyplus-ventilation-recorded");
       const compiled = compileModelToEpJson(showcase, { hvacMode: "auto", ventilation: SHOWCASE_CO2_RUN });

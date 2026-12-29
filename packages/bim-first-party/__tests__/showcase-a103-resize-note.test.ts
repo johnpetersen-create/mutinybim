@@ -67,13 +67,19 @@ it.each([
   expect(otherNotes.map((b) => b.itemId)).toEqual([]);
 });
 
-it.each(["imperial", "metric"] as const)("keeps the isolated A-1170 walls and openings out of the building schedules in %s", (units) => {
+// A-1170: two walls, two doors, and three windows including the one left on Level 1.
+// A-1171: four walls, a door and a window on Level 1, the core wall on Level 2, and the three walls and two openings copied.
+it.each([
+  ["A-1170", "a1170-", 7, "imperial"],
+  ["A-1170", "a1170-", 7, "metric"],
+  ["A-1171", "a1171-", 12, "imperial"],
+  ["A-1171", "a1171-", 12, "metric"],
+] as const)("keeps the isolated %s walls and openings (%s, %i) out of the building schedules in %s", (_sheet, prefix, count, units) => {
   const model = showcaseInUnits(showcase, units);
   const study = Object.values(model.elements)
-    .filter((el) => (el.kind === "wall" || el.kind === "opening") && el.groupId === WALL_COPY_GROUP)
+    .filter((el) => (el.kind === "wall" || el.kind === "opening") && el.id.startsWith(prefix) && el.groupId === WALL_COPY_GROUP)
     .map((el) => el.id);
-  // Two walls, two doors, and three windows including the one left on Level 1.
-  expect(study).toHaveLength(7);
+  expect(study).toHaveLength(count);
   const members = (id: string) => {
     const view = model.elements[id];
     if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing schedule " + id);

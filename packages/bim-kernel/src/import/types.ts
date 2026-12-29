@@ -643,6 +643,8 @@ export interface ImportGroupStated {
   readonly classId: string | null;
   /** Source-declared size bands. The planner withholds them unless this exact group was reviewed. */
   readonly pipeSlopeBands?: NonNullable<PipeDesign["slopes"]>;
+  /** Exact native group metadata, independent of geometry and slope-review choices. */
+  readonly pipePlanHeadings?: "any" | null;
 }
 
 export interface ImportSource {
