@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
-import { openSchedule } from "@permitzip/bim-kernel/schedules";
+import { openScheduleWithFallback, scheduleCellAt } from "@permitzip/bim-kernel/schedules";
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { partTypeItemSchema } from "@permitzip/bim-library";
 import { nodeNoteFonts } from "../../bim-sheets/src/pdf";
@@ -284,13 +284,19 @@ describe("where else a view's own work counts", () => {
     // A schedule left open is told only that the type changed, and reads the same as one opened now.
     const definition = view(m, "where").props?.scheduleV2;
     if (!definition) throw new Error("no schedule");
-    const open = (of: ModelState) => openSchedule(of, definition, { viewId: "where", revision: of.revision });
-    const cells = (s: ReturnType<typeof open>) => s.rows().rows.map((row) => row.cells);
+    const open = (of: ModelState) => openScheduleWithFallback(of, definition, { viewId: "where", revision: of.revision });
+    const cells = (s: ReturnType<typeof open>) => {
+      const rows = s.rows();
+      return rows.elementIds.map((id, i) => [id, scheduleCellAt(rows.values.get("sheet"), i)]);
+    };
     const session = open(m);
+    // And it says it needs the types, so a caller that loads only what a schedule reads gets the right sheet.
+    expect(session.reads?.().kinds).toContain("part_type");
     const first = cells(session);
     session.apply({ model: edited, revision: edited.revision, changedIds: [type.id] });
     expect(cells(session)).toEqual(cells(open(edited)));
-    expect(cells(session)).not.toEqual(first);
+    expect(first).toContainEqual([el("brace").id, structure]);
+    expect(cells(session)).toContainEqual([el("brace").id, architecture]);
   });
 });
 
