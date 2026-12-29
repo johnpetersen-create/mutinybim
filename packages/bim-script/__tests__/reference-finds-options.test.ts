@@ -7,7 +7,7 @@
  * while a script can export IFC. Each case fails on the reference before this change.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { KIT_ENTRIES, KIT_RECIPES, nearCommandNames, nearTopicNames, searchReference, type ReferenceHit } from "../src/reference";
+import { KIT_ENTRIES, KIT_RECIPES, nearCommandNames, nearTopicNames, referenceTopic, searchReference, type ReferenceHit } from "../src/reference";
 
 const names = (hits: readonly ReferenceHit[]) => hits.map((h) => h.name);
 const CAP_RECIPE = "Cap an open duct or pipe end";
@@ -19,6 +19,23 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
+
+  it.each([
+    ["documents.plan", "create a floor plan", "documents.planView"],
+    ["documents.viewport", "place a view on a sheet", "documents.place"],
+  ])("resolves %s to the callable function and its example", (guess, request, target) => {
+    const topic = referenceTopic(guess);
+    expect(topic).toMatchObject({ kind: "function", name: target });
+    expect(topic?.example).toContain(`${target}(ctx,`);
+    expect(topic?.example).toContain("ctx.note({ publicNote:");
+    expect(names(searchReference(guess, 3))).toContain(target);
+    expect(names(searchReference(request, 3))).toContain(target);
+  });
+
+  it("keeps viewport edits separate from placing a view", () => {
+    expect(referenceTopic("documents.moveViewport")?.name).toBe("documents.moveViewport");
+    expect(referenceTopic("documents.viewportUnknown")).toBeNull();
+  });
 
   it.each(["ceiling space", "ceiling space id", "link ceiling to room", "ceiling room outline"])("explains the optional ceiling link for %s", (query) => {
     const [first] = searchReference(query, 3);

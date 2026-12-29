@@ -126,6 +126,7 @@ import {
   type ServiceRow,
   type Space,
   type Zone,
+  keptFlowWarning,
   keptQuantitiesHold,
   keptSetsOf,
   roomBody,
@@ -1431,6 +1432,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (element && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) baseQuantities(bag, els, element, entity, current ? kept : [], warn);
     if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
     else if (element && kept.length > 0) {
+      const warning = keptFlowWarning(element);
+      if (warning) warn(`${element.id}: ${warning}`);
       const sizes: string[] = [];
       for (const set of kept) {
         if (current) bag.keep(set);

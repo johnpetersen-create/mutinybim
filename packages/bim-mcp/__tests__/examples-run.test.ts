@@ -1469,6 +1469,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(counts.byLevel.map(([level]) => level)).toEqual(["Level 1"]);
   }, 120_000);
 
+  it("raceway-cost agrees with E-104 after the electrical code is recorded", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["raceway-cost"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.[0]?.value).toMatchObject({ winner: "split", edition: "2023" });
+    expect(result.report?.[1]?.value).toMatchObject([
+      { id: "bundled", total: null },
+      { id: "upsized", total: { minor: 4390, currency: "USD" } },
+      { id: "split", total: { minor: 3764, currency: "USD" } },
+    ]);
+    expect(JSON.stringify(result.model.elements["note-hp1-contact"])).toContain("split wins");
+  }, 120_000);
+
   it("service-runs distinguishes an assigned span from an unassigned feeder without claiming coverage", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["service-runs"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

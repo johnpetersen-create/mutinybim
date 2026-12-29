@@ -68,7 +68,7 @@ export interface HotWaterLoopReview {
 
 const NOT_CHECKED = [
   "Loop flow, pipe size, heat loss and pump head. plumbing.sizeSystem works those out for the return.",
-  "Balance between return branches. A balancing valve is stored as a ball valve, so it can't be told apart.",
+  "Balance between return branches and balancing valve settings.",
   "Pump controls, timers and heat tape.",
   "Water inside fixtures, hoses and valves.",
   "Water temperature at the outlets, and scald protection.",

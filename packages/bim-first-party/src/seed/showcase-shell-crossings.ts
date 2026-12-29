@@ -10,7 +10,7 @@ import type { Command, PartTypeDefinition } from "@permitzip/bim-kernel";
  *   Beam B-1 on two posts cuts an inch into the same slope. Reported
  *   (`clash-hard`). Tray CT-1 runs through the high end of brick BR-1, whose
  *   top follows the roof 2 ft under it. Reported (`clash-hard`).
- * - Bay 2: the same ceiling, ended where it meets the slope, and beam B-2
+ * - Bay 2: a soffit whose ends meet the slope, and beam B-2
  *   touching it. Tray CT-2, at CT-1's height, passes over the low end of
  *   brick BR-2. Clear.
  * - Bay 3: truss T-1 (a part classed as structure) carries on through the
@@ -124,7 +124,7 @@ export function showcaseShellCrossings(): readonly Command[] {
       position: at(bay(i) + fromFt + length / 2, DEPTH_FT / 2), offsetMm: Math.round(bottomFt * FT), mark,
     };
   };
-  const ceiling = (i: number, id: string, fromFt: number) => ({ ceilingId: id, levelId: "L1", heightMm: Math.round(CEILING_FT * FT), form: "flat" as const, outline: rect(bay(i) + fromFt, 0.5, bay(i) + BAY_FT - 0.5, DEPTH_FT - 0.5) });
+  const ceiling = (i: number, id: string, fromFt: number) => ({ ceilingId: id, levelId: "L1", heightMm: Math.round(CEILING_FT * FT), form: i === 1 ? "soffit" as const : "flat" as const, outline: rect(bay(i) + fromFt, 0.5, bay(i) + BAY_FT - 0.5, DEPTH_FT - 0.5) });
   /** A 4 x 12 in. beam across a bay on two posts, its square top edge `intoIn` past the slope where the slope is lowest over it. */
   const beam = (i: 0 | 1, intoIn: number): Command[] => {
     const width = Math.round(4 * IN), depth = Math.round(12 * IN), x = bay(i) + BEAM_FT;
@@ -160,7 +160,7 @@ export function showcaseShellCrossings(): readonly Command[] {
       type: "place_part", partId: id, typeId: "showcase.shell-tray", partType: TRAY, levelId: "L1",
       position: at(bay(i) + (TRAY_AT_FT[i] ?? 0), DEPTH_FT - 1), offsetMm: Math.round(TRAY_FT * FT), mark: `CT-${i + 1}`,
     })),
-    { type: "create_ceiling", ceilings: [ceiling(0, ids.ceilings[0], 0.5), ceiling(1, ids.ceilings[1], MEETS_FT)] },
+    { type: "create_ceiling", ceilings: [ceiling(0, ids.ceilings[0], 0.5), ceiling(1, ids.ceilings[1], MEETS_FT + 0.5)] },
     ...beam(0, 1),
     ...beam(1, 0),
     truss(2, ids.trusses[0], "T-1", -2, EAVE_FT - TRUSS_DEPTH_FT),
@@ -180,12 +180,8 @@ export function showcaseShellCrossings(): readonly Command[] {
       crop: { min: { x: 0, y: -1.5 * FT }, max: { x: (end + 11) * FT, y: 21.5 * FT } },
       props: { scale: 64, discipline: "architecture", groupDisplay: { [groupId]: "show" }, section: { start: at(-3, DEPTH_FT / 2 - 0.5), end: at(end + 3, DEPTH_FT / 2 - 0.5), depthMm: Math.round(7 * FT), direction: 1 } },
     },
-    // A section draws no ceiling outside a room, so mark each one at its own height, and name what each bay holds.
-    ...ids.ceilings.map((id, i): Command => {
-      const y = Math.round(CEILING_FT * FT), from = i === 0 ? 0.5 : MEETS_FT;
-      return { type: "add_drawing_item", itemId: `line-${id}`, ownerId: sectionId, shape: "line", points: [{ x: (bay(i) + from + 3) * FT, y }, { x: (bay(i) + BAY_FT - 0.5 + 3) * FT, y }], lineStyle: { weight: "heavy" } };
-    }),
-    ...([["Ceiling", 0, 11, 14.4], ["Ceiling", 1, 11, 14.4], ["B-1", 0, 8.8, 15.1], ["B-2", 1, 8.8, 15.1], ["CT-1", 0, 12.2, 11.5], ["CT-2", 1, 2.2, 10.4], ["BR-1", 0, 11, 7.4], ["BR-2", 1, 11, 7.4], ["T-1", 2, 9, 7.4], ["T-2", 3, 9, 7.4], ["T-3", 4, 9, 7.4]] as const).map(([text, i, x, y]): Command => ({
+    // Both ceiling boards and the second bay's skirt are native section cuts.
+    ...([["Ceiling", 0, 11, 14.4], ["Soffit", 1, 11, 14.4], ["B-1", 0, 8.8, 15.1], ["B-2", 1, 8.8, 15.1], ["CT-1", 0, 12.2, 11.5], ["CT-2", 1, 2.2, 10.4], ["BR-1", 0, 11, 7.4], ["BR-2", 1, 11, 7.4], ["T-1", 2, 9, 7.4], ["T-2", 3, 9, 7.4], ["T-3", 4, 9, 7.4]] as const).map(([text, i, x, y]): Command => ({
       type: "add_drawing_item", itemId: `tag-a203-${text.toLowerCase()}-${i + 1}`, ownerId: sectionId, shape: "text", points: [{ x: (bay(i) + x + 3) * FT, y: y * FT }], text, textSize: 2.4,
     })),
     {
@@ -203,7 +199,7 @@ export function showcaseShellCrossings(): readonly Command[] {
         { runs: [{ text: "CEILINGS AND FRAMING AGAINST THE SHELL", bold: true, size: 4.5 }] },
         line("Read the five bays from left to right in section."),
         line("BAY 1   ERROR   THE FLAT CEILING COMES OUT THROUGH THE LOW SIDE OF ROOF R-1. THE TOP EDGE OF BEAM B-1 CUTS INTO ITS UNDERSIDE. TRAY CT-1 RUNS THROUGH THE HIGH END OF BRICK BR-1."),
-        line("BAY 2   CLEAR   THE SAME CEILING ENDS WHERE IT MEETS THE SLOPE. BEAM B-2 TOUCHES IT. TRAY CT-2, AT THE SAME HEIGHT, PASSES OVER THE LOW END OF BRICK BR-2."),
+        line("BAY 2   CLEAR   BOTH ENDS OF THE SOFFIT MEET THE SLOPE. BEAM B-2 TOUCHES THE ROOF. TRAY CT-2, AT THE SAME HEIGHT, PASSES OVER THE LOW END OF BRICK BR-2."),
         line("BAY 3   ERROR   TRUSS T-1 RUNS OUT THROUGH BRICK BR-3."),
         line("BAY 4   ERROR   THE TOP CHORD OF TRUSS T-2 COMES OUT THROUGH ROOF R-4."),
         line("BAY 5   CLEAR   TRUSS T-3 ENDS INSIDE ITS WALLS, ITS TOP AT THE UNDERSIDE OF THE ROOF."),

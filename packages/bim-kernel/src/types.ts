@@ -237,6 +237,8 @@ export interface ImportProvenance {
    * shape: once the element no longer matches it, they are no longer written to IFC (`keptQuantitiesHold`).
    */
   readonly ifcSetsOf?: string;
+  /** A run's derived flow when its joined records landed. Older imports have no baseline. */
+  readonly ifcFlowAtImport?: number;
   /** What the person chose at import where the file was unclear; absent when nothing was. */
   readonly importChoices?: readonly ImportDecision[];
 }

@@ -89,7 +89,7 @@ From an add-on.
 | `civil.esc_perimeter_control_missing` | error | 1 | `default`, `issue` | none | Disturbed area (LOD) exceeds threshold with no perimeter sediment control |
 | `civil.landscape_compliance` | warning | 1 | `default`, `issue` | none | Site parking lot landscaping area or peripheral buffer tree count below ordinance minimum |
 | `civil.swept_path_conflict` | error | 2 | `default`, `issue` | none | Vehicle swept-path envelope clips a curb, island, parking bay, building footprint or a solid above the pavement |
-| `civil.swept_path_terrain` | error | 3 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
+| `civil.swept_path_terrain` | error | 4 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
 
 ## clearance
 
@@ -158,7 +158,7 @@ Built in.
 | `view-shows-nothing` | warning | 2 | `default`, `documents`, `issue` | none | A plan whose crop holds no model or linked content |
 | `empty-schedule-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A schedule placed on a sheet with no rows, or one that couldn't be checked |
 | `title-field-not-printing` | warning | 1 | `default`, `documents`, `issue` | none | A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked |
-| `viewport-off-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A viewport outside the paper, or two viewports overlapping |
+| `viewport-off-sheet` | warning | 2 | `default`, `documents`, `issue` | none | A viewport outside the paper, or two viewports overlapping |
 | `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other, or the sheet couldn't be checked |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
@@ -206,6 +206,7 @@ Built in.
 | `slab-opening-invalid` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A slab opening outside the slab, duplicated, overlapping another or crossing itself |
 | `lighting-control-plan-symbol` | warning | 1 | `default`, `coordination`, `issue` | none | A lighting control with no plan symbol at any detail level |
 | `electrical-plan-symbol-review` | warning | 2 | `default`, `coordination`, `issue` | none | A wall outlet resembling a floor box, a boxed disconnect label or a fixture drawn over a downlight |
+| `wall-receptacle-host` | warning | 1 | `default`, `coordination`, `issue` | none | A wall receptacle with no attached host |
 | `client-layout-drift` | warning | 1 | `default`, `coordination`, `issue` | none | Room layout differs from the client review or cannot be verified |
 
 ## process
@@ -296,7 +297,7 @@ Built in.
 | `parallel-supply-flow` | warning | 1 | `default`, `issue` | none | Stored pipe flow counts from one source on a shared supply header |
 | `zero-flow-terminal` | warning | 2 | `default`, `issue` | none | An air terminal with no airflow |
 | `open-validation-issue` | warning | 1 | `default`, `issue` | none | An open validation issue near the edit (it can block later saves that touch it) |
-| `unit-sanity` | warning | 1 | `default`, `issue` | none | A value outside any plausible range for its kind (often a unit mix-up) |
+| `unit-sanity` | warning | 2 | `default`, `issue` | none | A value outside any plausible range for its kind (often a unit mix-up) |
 | `part-draws-nothing` | error | 1 | `default`, `issue` | none | A part whose geometry doesn't resolve or draws nothing in 3D and print |
 | `load-unserved` | info | 1 | `default`, `issue` | none | A load typed before it is drawn that names no source (panel, meter, heater, unit) yet |
 | `load-status-mismatch` | warning | 1 | `default`, `issue` | none | A load whose drawing disagrees with its source, or whose source, space or fixture was deleted |
@@ -314,7 +315,7 @@ Built in.
 | `grease-authority-unknown` | info | 1 | `default`, `issue` | none | A grease-laden fixture, and no sewer authority to say whether it goes through a grease interceptor |
 | `stack-base-branch-too-close` | warning | 1 | `default`, `issue` | none | A branch joins too close to a stack's base or offset bend (firm rule, off unless turned on) |
 | `clear-water-in-grease-waste` | error | 1 | `default`, `issue` | none | Clear-water fixture, equipment or condensate drain piped into grease waste or upstream of a grease interceptor |
-| `vtr-air-intake-clearance` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).drainage (set with plumbing.configureCodeRules) | Vent roof termination (VTR) within 10 ft horizontally and less than 3 ft above an outdoor air intake, RTU or operable opening (IPC 903.5) |
+| `vtr-air-intake-clearance` | error | 2 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).drainage (set with plumbing.configureCodeRules) | Vent roof termination (VTR) within 10 ft horizontally and less than 3 ft above an outdoor air intake, RTU or operable opening (IPC 903.5) |
 | `water-heater-condensate-neutralizer` | warning | 1 | `default`, `issue` | none | Condensing gas water heater lacks a condensate neutralizer or acid-neutralizing specification (IPC 803.2 / IFGC 307.2) |
 | `closed-water-expansion-tank` | error | 1 | `default`, `issue` | none | Closed domestic water system (backflow preventer, PRV or check valve + water heater) has no thermal expansion tank connected (IPC 607.3) |
 | `gas-appliance-venting-check` | warning | 1 | `default`, `issue` | none | Gas-fired water heater, furnace or boiler has an unconnected flue/combustion-air connector or missing venting specification (IFGC 501.2 / 304) |

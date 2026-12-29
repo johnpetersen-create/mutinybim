@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { Trash2 } from 'lucide-react'
 import { renderFieldBlock, type DrawingItem, type FieldBlockSpec, type ModelState, type SheetTableGraphics } from '@permitzip/bim-kernel'
 import { calcSheetTemplate } from '@permitzip/bim-kernel/calc-sheets'
@@ -31,6 +31,33 @@ const WATER_CURVE_CHOICES = [
   { id: 'ashrae_c', label: 'ASHRAE Curve C (Apartments)' },
   { id: 'ashrae_d', label: 'ASHRAE Curve D (Offices / Schools)' },
 ] as const
+
+/**
+ * An optional positive number, saved when the box is left. It shows the saved value except while someone types, so it
+ * follows Undo and other people's changes. Blank clears it; text that is no positive number, or ends as the number it started from, saves nothing.
+ */
+function OptionalNumberInput({ saved, onSave, ...props }: Omit<ComponentProps<typeof Input>, 'type' | 'value' | 'defaultValue' | 'onInput' | 'onChange' | 'onBlur'> & { readonly saved: unknown; readonly onSave: (next: number | undefined) => void }) {
+  const value = typeof saved === 'number' ? String(saved) : ''
+  const [draft, setDraft] = useState<{ readonly text: string; readonly from: string } | null>(null)
+  const numberOf = (text: string) => (text === '' ? undefined : Number(text))
+  return (
+    <Input
+      {...props}
+      type="number"
+      value={draft?.text ?? value}
+      // Not onChange, which misses text the browser can't read yet, such as the "." of ".5".
+      onInput={(e) => setDraft({ text: e.currentTarget.value, from: draft?.from ?? value })}
+      onBlur={(e) => {
+        // The browser gives text it can't read, such as "-", as blank and leaves it in the box.
+        const unreadable = e.target.validity.badInput
+        if (unreadable) e.target.value = value
+        const next = numberOf(draft?.text ?? value)
+        if (draft && !unreadable && next !== numberOf(draft.from) && next !== numberOf(value) && (next === undefined || next > 0)) onSave(next)
+        setDraft(null)
+      }}
+    />
+  )
+}
 
 /**
  * Properties of a calculation on a sheet: which calculation it is, its
@@ -71,12 +98,6 @@ export function CalcBlockProperties({
     if (value === undefined || value === '' || value === 'model') delete next[key]
     else next[key] = value
     onEditOptions(next, label)
-  }
-  const parseOptionalPositive = (raw: string): number | undefined => {
-    const trimmed = raw.trim()
-    if (!trimmed) return undefined
-    const n = Number(trimmed)
-    return Number.isFinite(n) && n > 0 ? n : undefined
   }
   const remove = (
     <Button variant="outline" size="sm" disabled={!canEdit} onClick={() => setConfirm(true)} data-testid="calc-block-delete">
@@ -120,40 +141,37 @@ export function CalcBlockProperties({
           <div className="grid grid-cols-3 gap-1.5">
             <Field>
               <FieldLabel htmlFor="calc-supply-psi">Static (psi)</FieldLabel>
-              <Input
+              <OptionalNumberInput
                 id="calc-supply-psi"
-                type="number"
                 step="1"
                 placeholder="Model"
                 disabled={!canEdit}
-                defaultValue={typeof opts.supplyPsi === 'number' ? String(opts.supplyPsi) : ''}
-                onBlur={(e) => updateOpt('supplyPsi', parseOptionalPositive(e.target.value), `set street static pressure on ${name}`)}
+                saved={opts.supplyPsi}
+                onSave={(n) => updateOpt('supplyPsi', n, `set street static pressure on ${name}`)}
                 className="h-7 text-xs"
               />
             </Field>
             <Field>
               <FieldLabel htmlFor="calc-max-vel">Vel. limit (fps)</FieldLabel>
-              <Input
+              <OptionalNumberInput
                 id="calc-max-vel"
-                type="number"
                 step="0.5"
                 placeholder="8"
                 disabled={!canEdit}
-                defaultValue={typeof opts.maxVelocityFps === 'number' ? String(opts.maxVelocityFps) : ''}
-                onBlur={(e) => updateOpt('maxVelocityFps', parseOptionalPositive(e.target.value), `set velocity limit on ${name}`)}
+                saved={opts.maxVelocityFps}
+                onSave={(n) => updateOpt('maxVelocityFps', n, `set velocity limit on ${name}`)}
                 className="h-7 text-xs"
               />
             </Field>
             <Field>
               <FieldLabel htmlFor="calc-max-fric">Loss limit (psi)</FieldLabel>
-              <Input
+              <OptionalNumberInput
                 id="calc-max-fric"
-                type="number"
                 step="1"
                 placeholder="15"
                 disabled={!canEdit}
-                defaultValue={typeof opts.maxFrictionPsi === 'number' ? String(opts.maxFrictionPsi) : ''}
-                onBlur={(e) => updateOpt('maxFrictionPsi', parseOptionalPositive(e.target.value), `set friction loss limit on ${name}`)}
+                saved={opts.maxFrictionPsi}
+                onSave={(n) => updateOpt('maxFrictionPsi', n, `set friction loss limit on ${name}`)}
                 className="h-7 text-xs"
               />
             </Field>

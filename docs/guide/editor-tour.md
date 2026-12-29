@@ -135,6 +135,15 @@ box** to see the full members again. The crop only changes the view.
   <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
 </picture>
 
+### Check a soffit under a pitched roof
+
+In **Views and sheets**, open Showcase sheet **A-203**. Zoom in on the
+second bay in the top section. The bottom of the soffit stays level.
+The two ends rise different distances to meet the underside of the roof.
+Open **Shell Crossings, 3D** to check the joint from another angle.
+
+[Section in light mode](images/soffit-section-light.png) · [Dark mode](images/soffit-section-dark.png) · [3D view](images/soffit-roof-3d.png)
+
 ## Opening doors in Walk
 
 In first-person **Walk**, face a door within 2.4 m and press **E** when

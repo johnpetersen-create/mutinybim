@@ -17,6 +17,7 @@ import {
   MARK_MAX_LENGTH,
   parameterUnitForKind,
   paramsOfDims,
+  paramValue,
   partConnectionTypeLoad,
   partConnectionTypeName,
   partNode,
@@ -61,6 +62,7 @@ import {
   SPACE_GAIN_PARAM,
   designHumidity,
   selectionBasisParam,
+  unitSelectionTarget,
   compareNativeDesignDayRuns,
   thermalLoadBag,
   roomLoadIsSaved,
@@ -594,7 +596,7 @@ export interface UnitSelectionSpec {
     readonly maxRelativeHumidityPct?: number;
     /** Where that limit comes from, printed beside it: "owner's questionnaire", or "assumed". */
     readonly maxRelativeHumiditySource?: string;
-    /** Humidity that calls for the unit's subcooling or hot gas reheat. Default: `maxRelativeHumidityPct`, else `relativeHumidityPct`. */
+    /** Humidity that calls for subcooling or hot gas reheat. When saving, an omitted value uses the unit's existing setpoint if present. Otherwise it defaults to `maxRelativeHumidityPct`, else `relativeHumidityPct`. */
     readonly humiditySetpointPct?: number;
     /** Change in the room's own sensible load per °F it warms, Btu/h per °F. It only sizes the temperature drift (default 0). */
     readonly uaBtuhPerF?: number;
@@ -2500,29 +2502,36 @@ export const mechanical = {
       fan_w: spec.fan.watts,
       fan_position: spec.fan.position,
     } satisfies Partial<Record<SelectionBasisKey, number | string>>;
-    const setpoint = spec.room.humiditySetpointPct;
+    // The schematic reads the placed unit's control setting when it solves the saved load again.
+    const { unit, saveToUnit } = spec;
+    const override = spec.room.humiditySetpointPct;
+    const found = saveToUnit
+      ? onWorking(ctx, "mechanical.selectUnit:unit", (m) => {
+          const part = unitSelectionTarget(m, unit);
+          if (typeof part === "string" || part.kind !== "part") return null;
+          const type = m.elements[part.typeId];
+          if (type?.kind !== "part_type") return null;
+          const stored = paramValue(type.definition, part.values, DEHUMIDIFICATION_SETPOINT_PARAM);
+          return { id: part.id, params: new Set(type.definition.instanceParams.map((p) => p.name)), setpoint: typeof stored === "number" ? stored : undefined };
+        })
+      : null;
+    const setpoint = override ?? found?.setpoint;
     const res = ctx.calc({
       calc: "mech.unit_selection",
-      inputs: { unit: spec.unit, ...cooling, ...(setpoint !== undefined ? { humidity_setpoint_pct: setpoint } : {}), ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}), ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}), ...(heating ? { heating } : {}) },
+      inputs: { unit, ...cooling, ...(setpoint !== undefined ? { humidity_setpoint_pct: setpoint } : {}), ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}), ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}), ...(heating ? { heating } : {}) },
     });
     const detail = res.ok ? res.run.detail : null;
     if (!isSelectionDetail(detail)) {
       const summary = res.ok ? (res.run.issues[0]?.message ?? "The selection check returned nothing.") : res.reason;
       return { ok: false, verdict: "not_verified", summary, source: null, checks: [], states: [], stages: [], balance: null, dehumidification: null, heating: null, issues: [summary] };
     }
-    if (spec.saveToUnit) {
-      const found = onWorking(ctx, "mechanical.selectUnit:unit", (m) => {
-        const own = m.elements[spec.unit];
-        const part = own?.kind === "part" ? own : elementsOfKind(m.elements, "part").find((p) => p.mark === spec.unit);
-        const type = part ? m.elements[part.typeId] : undefined;
-        return part && type?.kind === "part_type" ? { id: part.id, params: new Set(type.definition.instanceParams.map((p) => p.name)) } : null;
-      });
-      if (!found) throw new ScriptRunError(`mechanical.selectUnit: saveToUnit needs a placed unit; "${spec.unit}" is not one.`);
+    if (saveToUnit) {
+      if (!found) throw new ScriptRunError(`mechanical.selectUnit: saveToUnit needs a placed unit; "${unit}" is not one.`);
       // Every value is written, an unused one cleared, so none is left from an earlier load.
       const values: Record<string, number | string | null> = Object.fromEntries(SELECTION_BASIS_PARAM_DEFS.map((d) => [d.name, null]));
       for (const [key, v] of Object.entries(cooling)) values[selectionBasisParam(key as SelectionBasisKey)] = typeof v === "number" ? Math.round(v * 1000) / 1000 : v;
-      if (setpoint !== undefined && found.params.has(DEHUMIDIFICATION_SETPOINT_PARAM)) values[DEHUMIDIFICATION_SETPOINT_PARAM] = setpoint;
-      if (!found.params.has(selectionBasisParam("room_db_f"))) throw new ScriptRunError(`mechanical.selectUnit: the type of "${spec.unit}" can't keep a design load. Save the type again with PartBuilder.coolingCapacityTables.`);
+      if (override !== undefined && found.params.has(DEHUMIDIFICATION_SETPOINT_PARAM)) values[DEHUMIDIFICATION_SETPOINT_PARAM] = override;
+      if (!found.params.has(selectionBasisParam("room_db_f"))) throw new ScriptRunError(`mechanical.selectUnit: the type of "${unit}" can't keep a design load. Save the type again with PartBuilder.coolingCapacityTables.`);
       ctx.edit({ type: "set_parameters", id: found.id, scope: "instance", values });
     }
     return { ok: true, ...detail };

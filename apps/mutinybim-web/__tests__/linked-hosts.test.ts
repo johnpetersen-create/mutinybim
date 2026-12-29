@@ -25,6 +25,7 @@ import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
 import { readLinkKeys, type LinkKeys } from "../src/linked-hosts";
+import { linkedScriptCheck } from "../src/linked-script-check";
 
 const PROJECT = "11111111-2222-4333-8444-555555555555";
 const VIEW_PROJECT = "66666666-7777-4888-8999-000000000000";
@@ -79,6 +80,7 @@ async function startHost(): Promise<FakeHost> {
     for (const tool of ["bim_model_summary", "bim_run_script", "bim_apply_output"]) {
       server.registerTool(tool, { inputSchema: { project_id: z.string(), model_id: z.string(), label: z.string().optional() }, annotations: {} }, record(tool) as never);
     }
+    server.registerTool("bim_check_output", { inputSchema: { project_id: z.string(), model_id: z.string(), script: z.looseObject({}) } }, record("bim_check_output"));
     return server;
   };
   const server: Server = createServer((req, res) => {
@@ -435,6 +437,77 @@ test("a source that omits its optional subject still works from the same signed-
   host.subject = null;
   const cookie = await signInWithHost();
   expect(await page("/models", cookie)).toContain("9901 Sample Warehouse");
+});
+
+test("a linked check stops when the host lacks a function from this reference, without hiding ordinary warnings", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app!.db.userByEmail("pat@example.com");
+  const row = (await app!.db.linkedModelsOf(user!.id, "example"))[0]!;
+  const model_id = `${row.alias_id}~sample`;
+  const client = await assistant(cookie, null);
+  const call = async (name: string, args: Record<string, unknown>) => z.looseObject({}).parse(JSON.parse(textOf(await client.callTool({ name, arguments: args }))));
+  try {
+    const topic = "routes.reviewPipeBody";
+    const { example } = z.looseObject({ example: z.string() }).parse(await call("bim_script_reference", { topic }));
+    const script = { source: example };
+    expect(example.split("\n")[6]).toContain(topic);
+    const local = await call("bim_check_output", { script });
+    expect(local).toMatchObject({ status: "ok", findings: [] });
+    expect(local.warnings).toBeUndefined();
+    expect(host.calls).toHaveLength(0);
+
+    const check = () => call("bim_check_output", { model_id, script });
+    const missing = (member: string) => ({
+      line: 7, rule: "kit", message: `Line 7 calls routes.${member}, but the kit's routes has no ${member}. Near: routes.pipe, routes.reviewSelection. bim_script_reference({ search: "routes" }) lists what it has.`,
+    });
+    const advice = { line: 2, rule: "reads", message: "Read fewer elements.", next: "Check the reads." };
+    const ok = { status: "ok", findings: [], script_id: "host-script", next: "Run it with bim_run_script." };
+    host.answer = { ...ok, warnings: [advice, missing("reviewPipeBody")] };
+    const blocked = await check();
+    expect(host.calls).toMatchObject([{ tool: "bim_check_output", args: { script, model_id: `${row.remote_model_id}~sample` } }]);
+    expect(blocked).toMatchObject({
+      status: "has_issues", model_id, script_id: "host-script", warnings: [advice],
+      findings: [{ line: 7, rule: "kit", code: "linked_kit_mismatch", name: topic, message: expect.stringContaining(topic) }],
+      next: expect.stringContaining("bim_check_output"),
+    });
+    expect(JSON.stringify(blocked)).not.toMatch(/bim_run_script|bim_script_reference/);
+
+    const second = { line: 7, rule: "kit", message: "Line 7 calls units.mm, but the kit's units has no mm.", next: 'bim_script_reference({ search: "units" })' };
+    host.answer = { ...ok, warnings: [missing("reviewPipeBody"), second] };
+    const both = await check();
+    expect(both.findings).toMatchObject([{ name: topic }, { name: "units.mm" }]);
+    expect(both.warnings).toBeUndefined();
+    expect(JSON.stringify(both)).not.toMatch(/bim_run_script|bim_script_reference/);
+
+    const typo = { ...missing("reviewPipeBodY"), next: 'bim_script_reference({ search: "routes" })' };
+    const context = { line: 7, rule: "kit", message: "Line 7 calls routes.reviewSelection with no arguments where the script context belongs." };
+    for (const answer of [ok, { ...ok, warnings: [typo, missing("unknown"), context] }, { status: "refused", code: "forbidden", warnings: [missing("reviewPipeBody")] }]) {
+      host.answer = answer;
+      expect(await check()).toMatchObject(answer);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test("a linked mismatch reaches text and structured clients without changing the host payload or a refusal", () => {
+  const warning = { line: 3, rule: "kit", message: "Line 3 calls building.wall, but the kit's building has no wall." };
+  const check = { status: "ok", findings: [], warnings: [warning], next: "Run it with bim_run_script." };
+  const structuredContent = { ...check, metadata: { source: "sample" } };
+  const content = [{ type: "text" as const, text: JSON.stringify(check) }];
+  const result = linkedScriptCheck({ content, structuredContent });
+  const finding = { code: "linked_kit_mismatch", line: 3, name: "building.wall" };
+  expect(result.structuredContent).toMatchObject({ status: "has_issues", findings: [finding], metadata: structuredContent.metadata });
+  expect(JSON.parse(textOf(result))).toMatchObject({ status: "has_issues", findings: [finding] });
+  expect(JSON.stringify(result)).not.toContain("bim_run_script");
+  expect(structuredContent).toMatchObject(check);
+  expect(linkedScriptCheck({ content: [], structuredContent }).structuredContent).toEqual(result.structuredContent);
+  const refused = { content, structuredContent: { status: "refused", code: "forbidden" } };
+  expect(linkedScriptCheck(refused)).toBe(refused);
+  const error = { isError: true, content, structuredContent };
+  expect(linkedScriptCheck(error)).toBe(error);
 });
 
 test("an assistant works on linked models through the host, in this app's ids; view-only and other families stay out", async () => {

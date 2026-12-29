@@ -4,6 +4,9 @@ import type { BimElement } from "./types";
 import type { AuthoredValue } from "./command-core";
 import { noteFieldValue } from "./annotation/text-note-commands";
 
+export const isDocument = (el: BimElement | undefined): el is Extract<BimElement, { kind: "view" | "view_template" | "sheet" | "viewport" | "drawing_item" }> =>
+  el !== undefined && (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "viewport" || el.kind === "drawing_item");
+
 /** Field names for conflict detection, kept apart from the network's (`text`, `offset`, …). */
 export const DOCUMENT_FIELDS = {
   name: "doc.name",

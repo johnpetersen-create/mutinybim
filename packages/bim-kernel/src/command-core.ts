@@ -3,11 +3,12 @@ import { shareLoadIndex } from "./requirements/load-index";
 import { distance } from "./geometry";
 import type { StoryRead } from "./story-reads";
 import { KernelError, type KernelErrorCode, type TrackedReader } from "./model";
-import { recomputeDerivedAfter } from "./derived";
-import { markKnownIssues } from "./network";
+import { isFullyDerived, recomputeDerivedAfter, type DerivedResult } from "./derived";
+import { knownConsistent, markKnownIssues, shareNetwork } from "./network";
 import { canonicalJson } from "./canonical";
 import { checkEdit, placedPoseIssue, refreshValidationMessages, type ValidationIssue } from "./validate";
-import { documentFieldValue } from "./document-fields";
+import { changedTagPosition } from "./annotation/tag-position";
+import { documentFieldValue, isDocument } from "./document-fields";
 import { organizationFieldValue } from "./organization/fields";
 import { lockRefusal, stampNewElements } from "./organization/rules";
 import { carryOrganization } from "./organization/model";
@@ -293,6 +294,35 @@ export function nextConnections(current: readonly Connection[], changes: Structu
   return [...kept, ...added.filter((c) => !present.has(c.id))];
 }
 
+function isDrawingOrAbsent(el: BimElement | undefined): boolean {
+  return !el || el.kind === "tag" || isDocument(el);
+}
+
+/** A drawing edit or its undo can be the first write to an older model.
+ * Leave pre-existing repairs to the next engineering edit. Check both sides
+ * so replacing a physical element or restoring a connection still derives. */
+export function deriveForCommand(
+  base: ModelState,
+  working: Record<string, BimElement>,
+  touched: readonly ElementId[],
+  connectionsChanged = false,
+): DerivedResult & { readonly derivation?: "preserved" } {
+  const documentsOnly = !connectionsChanged && touched.length > 0 && touched.every(id => isDrawingOrAbsent(base.elements[id]) && isDrawingOrAbsent(working[id]));
+  if (documentsOnly && !knownConsistent(base, () => isFullyDerived(base))) {
+    // A standalone tag stores a derived position. Follow its current host on moves and undo,
+    // without refreshing other annotations or engineering values.
+    for (const id of touched) {
+      const el = working[id];
+      if (el?.kind !== "tag") continue;
+      const position = changedTagPosition(working[el.targetId], el);
+      if (position) working[id] = { ...el, position };
+    }
+    shareNetwork(base.elements, working, touched);
+    return { model: { ...base, elements: working }, changedIds: [], derivation: "preserved" };
+  }
+  return recomputeDerivedAfter(base, working, touched);
+}
+
 /** Re-derive, validate and package a command's working copy. Every command ends here. */
 export function finish(
   reader: TrackedReader,
@@ -312,17 +342,17 @@ export function finish(
   const base: ModelState = connections === reader.model.connections ? reader.model : { ...reader.model, connections };
   // The command has written all its loads: carry the load index so the walks below read it without a pass.
   shareLoadIndex(reader.model.elements, working, touchedIds);
-  const derived = recomputeDerivedAfter(base, working, touchedIds);
+  const derived = deriveForCommand(base, working, touchedIds, connections !== reader.model.connections);
   const changed = new Set<ElementId>([...touchedIds, ...derived.changedIds]);
   // An element whose only change is its airflow total can't raise an issue: no validation rule reads airflow.
   const airflowOnly = derived.airflowOnlyIds && derived.airflowOnlyIds.length > 0 ? new Set(derived.airflowOnlyIds) : null;
   // They keep their kind too, so carrying the organization index can skip them.
   const checkedIds = airflowOnly ? [...changed].filter((id) => !airflowOnly.has(id)) : [...changed];
   const stored = changes.storedIds && changes.storedIds.length > 0 ? new Set(changes.storedIds) : null;
-  const check = checkEdit(reader.model, base, derived.model, checkedIds, stored ? touchedIds.filter((id) => !stored.has(id)) : touchedIds);
+  const check = checkEdit(reader.model, base, derived.model, checkedIds, stored ? touchedIds.filter((id) => !stored.has(id)) : touchedIds, derived.derivation);
   const err = issueError(check.refusal ?? placedPoseIssue(derived.model, checkedIds));
   if (err) return err;
-  markKnownIssues(derived.model, check.open);
+  markKnownIssues(derived.model, check.open, derived.derivation !== "preserved");
   carryOrganization(reader.model.elements, derived.model.elements, checkedIds);
   carryClassIndexes(reader.model.elements, derived.model.elements, changed);
   carryRevision(reader.model.elements, derived.model.elements, changed);

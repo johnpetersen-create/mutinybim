@@ -72,7 +72,21 @@ export const interactionLevelSchema = z.object({
 }).refine((l) => l.min < l.max && l.start >= l.min && l.start <= l.max, "min must be below max, with start between them");
 export type InteractionLevel = z.infer<typeof interactionLevelSchema>;
 
+const waterCoordinate = z.number().finite().min(-100000).max(100000);
+const waterPoint = z.tuple([waterCoordinate, waterCoordinate, waterCoordinate]);
+
+/** A visual outlet on a part. Positions are in its own frame in mm. */
+export const walkWaterSchema = z.object({
+  param: z.string().regex(PARAM_NAME),
+  fromMm: waterPoint,
+  toMm: waterPoint,
+  diameterMm: z.number().finite().positive().max(100),
+  flightSeconds: z.number().finite().min(0.02).max(2),
+}).strict().refine(jet => jet.fromMm.some((n, i) => n !== jet.toMm[i]), "Choose a different end point for the water.");
+export type WalkWater = z.infer<typeof walkWaterSchema>;
+
 export const partInteractionSchema = z.looseObject({
+  waterJet: walkWaterSchema.optional(),
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/, "lower case letters, digits, - and _, starting with a letter (40 at most)"),
   /** What a person uses: "Front door", "Switch 3". */
   name,

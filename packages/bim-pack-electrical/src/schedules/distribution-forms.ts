@@ -12,7 +12,7 @@ import { electricalEngineForNode, electricalNodeDisplayReport } from "../fields/
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
 import { isLightingController } from "../controls/switch-groups";
-import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
+import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
 
 const { COLLATOR, cell, empty, headerOf, listForm, options, partOf, titleOf, typeOf } = formScheduleSupport;
 
@@ -397,10 +397,7 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
       if (/daylight/i.test(fam)) hasDaylight = true;
       if (/dimmer/i.test(fam)) hasDimmer = true;
       if (/three-way|four-way/i.test(fam)) hasThreeWay = true;
-      const norm = readControlProtocol(p, t);
-      if (norm) {
-        if (!protocol || (protocol === "line_voltage" && norm !== "line_voltage")) protocol = norm;
-      }
+      protocol = preferZoneProtocol(protocol, readControlProtocol(p, t));
       const emMode = readControlEmergencyMode(p, t);
       if (emMode === "switched") hasSwitched = true;
       else if (emMode === "unswitched") hasUnswitched = true;

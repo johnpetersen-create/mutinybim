@@ -4610,7 +4610,8 @@ export const documents = {
       ...(sectionUpdate ? { section: sectionUpdate } : {}),
     });
   },
-  /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
+  /** Single-line service codes move along a run to clear fittings, crossings, labels and pinned leader dots. A span too crowded for a code stays continuous.
+   * Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
     if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
@@ -5755,7 +5756,7 @@ export const documents = {
       }
     });
   },
-  /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. */
+  /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. A template about a space, zone or element needs `subject`: what it is about, or `{ kind: "model" }`. */
   applyDecisionTemplate(
     ctx: ScriptContext,
     template: DecisionTemplateItem,
@@ -5772,7 +5773,11 @@ export const documents = {
     },
   ): string {
     const determinationId = spec.id ?? ctx.id("det");
-    const subject = spec.subject ?? { kind: template.subjectKind === "model" ? "model" : "model" };
+    const subject = spec.subject ?? { kind: template.subjectKind ?? "model" };
+    // An unknown kind is refused by the command, which lists the ones there are.
+    if (["space", "zone", "element"].includes(subject.kind) && (typeof subject.id !== "string" || !subject.id.trim())) {
+      throw new ScriptRunError(`documents.applyDecisionTemplate: subject with kind "${subject.kind}" requires a non-empty string id. Pass subject: { kind: "${subject.kind}", id: "..." }, or { kind: "model" } to record it for the whole model.`);
+    }
     const privateNotes: PartyPrivateNote[] =
       template.firmPrivateNote && spec.firmPartyId
         ? [{ partyId: spec.firmPartyId, text: template.firmPrivateNote, updatedBy: spec.decidedBy, updatedAt: spec.decidedAt }]

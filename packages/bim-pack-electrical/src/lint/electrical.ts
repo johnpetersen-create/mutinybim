@@ -2,10 +2,11 @@ import { NEC_IGNITABLE_MATERIAL } from "@permitzip/bim-calc";
 import { faultCurrentAt, faultCurrentKA } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
+import { isReceptacleType } from "../propose/accept";
 import { planSymbolConcern } from "./plan-symbol";
 import { distributionOf } from "../connections/systems";
 import { electricalDiagramGraph } from "../diagrams/electrical-graph";
-import { containsPoint, elementsOfKind, evaluateDiagram, hasPartPlanSymbol, lengthText, paramValue, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { containsPoint, elementsOfKind, evaluateDiagram, hasPartPlanSymbol, lengthText, paramValue, partHosting, linkAdapterId, linkServing, pinnedUse, spaceLabel, spaceOutlines, spacesOnLevel, unitSystemOf, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { clip, emitNotChecked, feet, firstOf, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -71,6 +72,32 @@ const electricalPlanSymbol: RuleDef = {
       rule: "electrical-plan-symbol-review", severity: "warning", elementIds: [el.id], at: atOf(ctx, el.id),
       message: `${clip(el.mark || type.definition.typeName, 34)} ${concern}. Compare the plan with the source legend and schedule.`,
       fix: { tool: "bim_run_script", hint: "For wall receptacles check the legend for a GFI dot or label and keep the specified protection. Confirm the symbol before updating the shared type. For a stock disconnect, scope parts.refreshBuiltins to that type. For a fixture, keep only the intended plan layers." },
+    });
+  },
+};
+
+// An outlet can be drawn flush without following the wall when it moves.
+// Check the stored attachment. Never choose a support by proximity, especially
+// at a counter where the actual host may be casework or another part.
+const wallReceptacleHost: RuleDef = {
+  id: "wall-receptacle-host",
+  version: 1,
+  pack: "placement",
+  severity: "warning",
+  title: "A wall receptacle with no attached host",
+  scope: "element",
+  kinds: ["part"],
+  previewOnPlacement: true,
+  dependencyIds: (_, el) => el.kind === "part" ? [el.typeId] : [],
+  run(ctx, el) {
+    if (el.kind !== "part" || el.host || el.planned !== undefined) return;
+    const type = ctx.model.elements[el.typeId];
+    if (type?.kind !== "part_type" || !isReceptacleType(type) || partHosting(type.id, type.definition, el.mount)?.mode !== "wall_face") return;
+    const name = clip(el.mark || type.definition.typeName, 34);
+    ctx.emit({
+      rule: "wall-receptacle-host", severity: "warning", elementIds: [el.id], at: atOf(ctx, el.id),
+      message: `${name} is a wall receptacle with no host. It can float when the wall moves. Attach it to its support or choose the correct mounting type.`,
+      fix: { tool: "bim_run_script", hint: "Use equipment.hostOnWall with the intended wall and side. For a floor outlet, check the plan and use a floor box." },
     });
   },
 };
@@ -424,7 +451,7 @@ const demandAreaReview: RuleDef = {
 };
 
 /** Distribution, then NEC 240.24(D), then fault current, then local equipment disconnects (the order the Coordination panel groups them). */
-export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview, controlPlanSymbol, electricalPlanSymbol];
+export const electricalRules: readonly RuleDef[] = [...distributionRules, ...ignitableMaterialRules, ...faultCurrentRules, ...disconnectRules, demandAreaReview, loadEvidenceReview, controlPlanSymbol, electricalPlanSymbol, wallReceptacleHost];
 
 export const processRules: readonly RuleDef[] = [
   {

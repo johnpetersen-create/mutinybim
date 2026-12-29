@@ -43,7 +43,7 @@ export function ParameterInput({ def, id, value, onChange, fallback, disabled }:
               {value ? formatParameterValue(def, value) : <span className="text-muted-foreground">{fallback ? `From project: ${fallback}` : 'Pick a date'}</span>}
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
+          <PopoverContent className="max-h-(--radix-popover-content-available-height) w-auto max-w-(--radix-popover-content-available-width) overflow-auto p-0" align="start">
             <Calendar
               mode="single"
               captionLayout="dropdown"

@@ -897,7 +897,7 @@ export function sweptPathPrimitives(
 
 const TERRAIN_CRITERIA: Citation = {
   source: "design_criteria", code: "Project vehicle limits", edition: null, clause: "civil.swept_path terrain",
-  text: "At each solved pose, Civil grading checks coverage through both bumpers and breakover between axles. Wheel supports, overhang angles and other surface kinds are sampled. Check the limits against the project's vehicle.",
+  text: "At each solved pose, Civil grading checks coverage and angle envelopes through both bumpers and breakover between axles. Different axle cross slopes can leave an angle clearance unproven. Wheel supports and other surface kinds are sampled. Check the limits against the project's vehicle.",
 };
 
 const wheelSpacingText = (v: { readonly widthFt: number; readonly trackWidthFt?: number }): string =>
@@ -910,6 +910,7 @@ function terrainMessage(c: SweptPathTerrainConflict, units: UnitSystem): string 
   if (c.kind === "sampled_support_budget") {
     return `Sampled ground support at ${civilStationText(c.stationMm, units)} (${c.body}) has too many candidate faces on ${c.surfaceId}; not evaluated.`;
   }
+  if (c.kind === "overhang_clearance_unproven") return `The full-width overhang clearance at ${civilStationText(c.stationMm, units)} (${c.body}) cannot be proved where axle cross slopes differ on ${c.surfaceId}. Check the vehicle and terrain there.`;
   const margin = c.marginMm === null ? "not evaluated" : `margin ${fineLengthText(c.marginMm, units)}`;
   return `${c.kind} at ${civilStationText(c.stationMm, units)} (${c.body}), ${margin} on ${c.surfaceId}.`;
 }
@@ -943,7 +944,7 @@ export const sweptPathInput = z
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.5.1",
+  version: "1.6.0",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
@@ -1204,7 +1205,7 @@ export const SWEPT_PATH_LINT_RULES: readonly RuleDef[] = [
   },
   {
     id: "civil.swept_path_terrain",
-    version: 3,
+    version: 4,
     pack: CIVIL_PACK_ID,
     severity: "error",
     title: "Vehicle exceeds a terrain limit or lacks ground coverage",

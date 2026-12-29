@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { RunningWater } from "./walk-water";
 import type { OBB } from "three/examples/jsm/math/OBB.js";
 import { isLineSegments, isMesh } from "./scene-objects";
 import {
@@ -305,7 +306,7 @@ class Rig {
 
   /** Put every body where these values place it. False when the part can't stand there. */
   pose(values: PartInstance["values"]): boolean {
-    if (!this.poser) return true;
+    if (!this.poser) { this.values = values; return true; }
     const poses = this.poser(values);
     // A joint at its limit: the part jams where it is.
     if (!poses) return false;
@@ -518,6 +519,31 @@ class Rig {
     return found && frame ? { grip: handGrip(found.grip, this.place, (dim) => resolveDim(this.definition, now, dim)), frame, seconds } : null;
   }
 
+  private readonly water = new Map<string, RunningWater>();
+
+  updateWater(root: THREE.Object3D): boolean {
+    if (!this.placed || !this.restore) return false;
+    for (const use of this.definition.interactions ?? []) {
+      const jet = use.waterJet;
+      if (!jet) continue;
+      const value = this.values[jet.param];
+      if (typeof value === "number" && value > 0) {
+        if (!this.water.has(use.id)) {
+          const mount = new THREE.Matrix4().multiplyMatrices(this.placed, this.place);
+          this.water.set(use.id, new RunningWater(jet, mount, root));
+        }
+      } else {
+        this.water.get(use.id)?.dispose();
+        this.water.delete(use.id);
+      }
+    }
+    return this.water.size > 0;
+  }
+
+  stepWater(seconds: number): void {
+    for (const jet of this.water.values()) jet.step(seconds);
+  }
+
   /** Swap the part's still drawing for this one. False when the part isn't showing. */
   show(root: THREE.Object3D): boolean {
     if (this.restore) return true;
@@ -567,6 +593,8 @@ class Rig {
   dispose(restoreStill: boolean): void {
     if (restoreStill) for (const back of this.restore ?? []) back();
     this.restore = null;
+    for (const jet of this.water.values()) jet.dispose();
+    this.water.clear();
     this.skins?.worn.dispose();
     this.skins?.shapes.dispose();
     dropMeshes(this.meshes);
@@ -591,6 +619,7 @@ export class WalkPlay implements SharedDriving {
   /** What the model's links turn on and off in this walk. */
   private links: EffectRun | null = null;
   private readonly rigs = new Map<string, Rig>();
+  private readonly flowing = new Set<Rig>();
   private readonly ray = new THREE.Raycaster();
   private readonly direction = new THREE.Vector3();
   private sinceAim = Infinity;
@@ -1356,13 +1385,15 @@ export class WalkPlay implements SharedDriving {
       this.aim(walker, camera);
     }
     const painted = this.paint.follow(this.ride && this.rig(this.ride.driven.id), this.ride?.driven.floorNow());
-    return painted || drove || followed || moved.length > 0;
+    for (const rig of this.flowing) rig.stepWater(seconds);
+    return this.flowing.size > 0 || painted || drove || followed || moved.length > 0;
   }
 
   /** The model was drawn again: put the parts still in use back where play has them. */
   redraw(walker: GameWalkController): void {
     this.paint.drop();
     for (const rig of this.rigs.values()) rig.dispose(false);
+    this.flowing.clear();
     this.rigs.clear();
     this.standable = null;
     this.standingOn = null;
@@ -1426,6 +1457,7 @@ export class WalkPlay implements SharedDriving {
     this.approached.clear();
     this.drivable = null;
     for (const rig of this.rigs.values()) rig.dispose(true);
+    this.flowing.clear();
     this.rigs.clear();
     this.standable = null;
     this.followers = null;
@@ -1469,6 +1501,8 @@ export class WalkPlay implements SharedDriving {
     const shown = rig.shown();
     if (rig.show(this.root) && !shown) this.host.settled();
     rig.pose(this.play.valuesOf(id));
+    if (rig.updateWater(this.root)) this.flowing.add(rig);
+    else this.flowing.delete(rig);
     return true;
   }
 

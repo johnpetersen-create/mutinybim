@@ -19,6 +19,7 @@ import { createElectricalDemoModel } from '@permitzip/bim-devserver/src/electric
 import { ModelDrawingLayer } from '../src/editor/view-input/ModelDrawingLayer'
 import { syncLuminaireEmergencyEdits } from '../src/editor/electrical/emergency-sync'
 import { EditControlsDialog } from '../src/editor/electrical/EditControlsDialog'
+import { PortalContainerProvider } from '../src/ui/overlay-boundary'
 import type { ModelEditBridge } from '../src/editor/view-input/bridge'
 
 installFirstPartyAddOns()
@@ -28,7 +29,7 @@ if (typeof globalThis.PointerEvent === 'undefined') {
   ;(globalThis as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent = MouseEvent
 }
 
-function setupDemoLayer(viewId: 'v-e101' | 'v-e102' | 'v-e103' = 'v-e102', graphics?: CircuitGraphicsProps) {
+function setupDemoLayer(viewId: 'v-e101' | 'v-e102' | 'v-e103' = 'v-e102', graphics?: CircuitGraphicsProps, fullscreenRoot: HTMLElement | null = null) {
   let model = createElectricalDemoModel()
   if (graphics) {
     const result = withUpgradePolicy(() => true, () => executeCommand(model, {
@@ -95,9 +96,11 @@ function setupDemoLayer(viewId: 'v-e101' | 'v-e102' | 'v-e103' = 'v-e102', graph
   // Pass paper coords straight through clientX/clientY in jsdom.
   const paperOf = (e: { readonly clientX: number; readonly clientY: number }) => ({ x: e.clientX, y: e.clientY })
   const view = render(
-    <svg>
-      <ModelDrawingLayer model={model} view={vop} bridge={bridge} paperOf={paperOf} paperMmPerPx={0.3} onSelectWire={onSelectWire} />
-    </svg>,
+    <PortalContainerProvider container={fullscreenRoot}>
+      <svg>
+        <ModelDrawingLayer model={model} view={vop} bridge={bridge} paperOf={paperOf} paperMmPerPx={0.3} onSelectWire={onSelectWire} />
+      </svg>
+    </PortalContainerProvider>,
   )
   const hit = screen.getByTestId('model-drawing-hit')
   // jsdom lacks setPointerCapture on SVG elements.
@@ -167,6 +170,16 @@ describe('ModelDrawingLayer electrical wire and home-run interactions inside roo
     fireEvent.click(screen.getByRole('button', { name: 'Insert spline vertex here' }))
     expect(submitted).toHaveLength(1)
     expect(submitted[0]?.label).toBe('insert spline vertex on wire')
+  })
+
+  it.each(['the full screen element', 'the page'])('opens the wire menu inside %s', (where) => {
+    const root = where === 'the page' ? null : document.body.appendChild(document.createElement('div'))
+    const { hit, joins } = setupDemoLayer('v-e103', undefined, root)
+    const wire = joins.find((j) => j.linkId === 'ckt-hp-1' && j.a === 'lt-t1' && j.b === 'lt-t2')!
+    const mid = wire.points[Math.floor(wire.points.length / 2)]!
+    fireEvent.contextMenu(hit, { clientX: mid.x, clientY: mid.y })
+    expect(screen.getByTestId('wire-context-menu').parentElement).toBe(root ?? document.body)
+    root?.remove()
   })
 
   it('drags a home-run arrow tip and label inside a room', () => {

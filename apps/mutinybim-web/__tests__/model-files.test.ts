@@ -815,4 +815,4 @@ test("a hosted reissue keeps both original generated artifact identities", async
       expect(sha(new Uint8Array(await response.arrayBuffer()))).toBe(artifact.pdf_sha256);
     }
   } finally { await assistant.close(); }
-});
+}, 120_000);

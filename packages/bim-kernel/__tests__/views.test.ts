@@ -12,8 +12,10 @@ import {
   documentIndex, viewPlacement,
   executeCommand,
   isKind,
+  lengthLabelText,
   missingInputsOf,
   planCommit,
+  resolveNote,
   toDocumentRecord,
   type BimElement,
   type Changeset,
@@ -312,6 +314,26 @@ describe("collaborative undo (restore_document_elements)", () => {
     const created = commit(m, { type: "create_view", viewId: "v-3d", name: "3D", viewType: "three_d" }).model;
     const undone = commit(created, { type: "restore_document_elements", items: [{ elementId: "v-3d", before: null, expectedVersion: created.elements["v-3d"]?.version ?? 0 }] }).model;
     expect(el(undone, "v-3d", "view").deleted).toBe(true);
+  });
+
+  test.each([
+    ["move", { type: "update_drawing_item", itemId: "cap", points: [{ x: 90, y: 60 }] }],
+    ["delete", { type: "delete_drawing_item", itemId: "cap" }],
+  ])("undo and redo a %s keep a measured caption's length", (_what, edit) => {
+    const lengthLabel = { kind: "length", mm: 2032, prefix: "HEAD HEIGHT ", suffix: "", units: "imperial" } as const;
+    let m = withPlanAndSheet();
+    const step = (command: RawCommand) => {
+      m = commit(m, command).model;
+      return el(m, "cap", "drawing_item");
+    };
+    // The editor's own undo: the record comes from toDocumentRecord.
+    const restore = (to: BimElement) => step({ type: "restore_document_elements", items: [{ elementId: "cap", before: toDocumentRecord(to), expectedVersion: el(m, "cap", "drawing_item").version }] });
+    const content = (item: BimElement) => ({ ...item, version: 0, authoredRev: {} });
+
+    const first = step({ type: "add_drawing_item", itemId: "cap", ownerId: "s-m101", shape: "text", points: [{ x: 50, y: 60 }], text: lengthLabelText(lengthLabel), lengthLabel });
+    const edited = step(edit);
+    for (const target of [first, edited, first]) expect(content(restore(target))).toEqual(content(target));
+    expect(resolveNote(el(m, "cap", "drawing_item"), "metric")?.note.paragraphs[0]?.runs[0]?.text).toBe(lengthLabelText(lengthLabel, "metric"));
   });
 
   test("undo never touches network elements", () => {

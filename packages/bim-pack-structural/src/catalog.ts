@@ -117,8 +117,6 @@ export const STRUCTURAL_BOUNDARY_CONDITIONS = [
   "Cantilever",
 ] as const;
 
-/** The element kinds a shared section types. */
-export const SECTION_TYPE_KINDS = ["beam", "column"] as const;
 const DECKS = [METAL_DECK_CLASS, "struct.roof_deck", "struct.floor_deck"];
 
 const ANCHOR = [ANCHOR_ASSEMBLY_CLASS];

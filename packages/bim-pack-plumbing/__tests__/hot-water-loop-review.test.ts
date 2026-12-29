@@ -77,6 +77,7 @@ const lengths = (r: HotWaterLoopReview) => Object.fromEntries(r.outlets.map((o) 
 describe("plumbing.review_hot_water_loop", () => {
   it("measures each outlet from the heater while nothing moves", () => {
     const r = review(new House());
+    expect(r.notChecked).toContain("Balance between return branches and balancing valve settings.");
     expect(r).toMatchObject({ loop: "none", returnBranches: 0, problems: [] });
     expect(r.outlets.map((o) => [o.mark, o.from, o.status])).toEqual([["TAP-2", "heater", "no_limit"], ["TAP-1", "heater", "no_limit"]]);
     expect(lengths(r)["TAP-1"]).toBeCloseTo(RISE_FT + 20 + 6 + DROP_FT, 2);

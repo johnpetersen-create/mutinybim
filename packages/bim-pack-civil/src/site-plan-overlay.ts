@@ -908,7 +908,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         prims.push({
           kind: "text",
           at: { x: topMid.x, y: topMid.y - 1.2 },
-          text: "BUILDING SETBACK LINE (15' FRONT / 10' SIDE / 12' REAR)",
+          text: "BUILDING SETBACK LINE",
           size: 1.4,
           anchor: "middle",
           bold: true,
