@@ -230,14 +230,16 @@ describe("c6x-lint-order", () => {
       // Then parts with cuts, slopes and bends measured as their real shape, and what lies along a slope inside a roof.
       // Circular sections at square ends and parallel barrels use the actual outside radius.
       // Round and oval sections near the clearance are read as a range between what holds them and their sampled corners.
-      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 12, row[4], row[5]];
+      // A slab part read by its body, a solid part through one no clash.
+      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 13, row[4], row[5]];
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
-      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 12, row[4], row[5]];
-      if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 9, ["wall", "room", "space"], row[5]];
+      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 13, row[4], row[5]];
+      if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 4, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 10, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
-      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 7, ["space"], row[5]];
-      if (row[0] === "buried-equipment" || row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 8, ["space"], row[5]];
+      if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 3, row[4], row[5]];
+      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
       if (row[0] === "title-field-not-printing") return [row[0], row[1], row[2], row[3], row[4], "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked"];
@@ -350,9 +352,9 @@ describe("c6x-lint-order", () => {
     const rules = activeLintRules();
     const door = rules.filter((r) => ADDED_DOOR_CLEARANCE.includes(r.id));
     expect(door.map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
-      ["architecture.door_clearance", "warning", "architecture", 6, 1296],
-      ["architecture.exterior_door_landing", "error", "architecture", 6, 1296],
-      ["architecture.door_landing_side", "info", "architecture", 1, 1296],
+      ["architecture.door_clearance", "warning", "architecture", 7, 1296],
+      ["architecture.exterior_door_landing", "error", "architecture", 7, 1296],
+      ["architecture.door_landing_side", "info", "architecture", 2, 1296],
     ]);
     expect(rules.findIndex((r) => r.id === "architecture.stair_arrival")).toBeLessThan(rules.indexOf(door[0]!));
   });

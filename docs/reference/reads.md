@@ -57,6 +57,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.luminaire_source_evidence` | The distribution and aiming used by selected native luminaires |
 | `electrical.outage` | What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why |
 | `electrical.planned_row_facts` | A planned part's circuit |
+| `electrical.raceway_product` | Build a conduit body or sweep part definition from a drawing |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |
 | `electrical.supply_path` | Positive modeled path from a named distribution source to selected loads; single-path radial connectivity only |
@@ -70,7 +71,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.control_points` | Control points |
 | `mechanical.control_points_list` | Points list schedule |
 | `mechanical.control_starter_points` | Starter control points |
-| `mechanical.duct_blanks` | Rectangular duct laid flat, with its cut list |
+| `mechanical.duct_blanks` | Rectangular and straight round duct laid flat, with a cut list |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
 | `mechanical.energy_code` | Energy code |
 | `mechanical.library_use_loads` | Heat per person, lights and equipment for room uses matched by name, linked or unresolved |

@@ -33,7 +33,7 @@ export {
   type BuildingCodeCheck, type CodeCheckItem, type CodeMarker, type CodeParams, type CodeStatus, type EdgeScan, type EdgeSpec, type EdgeStation, type TierOpenness,
 } from "./building-code";
 export { LAYER_THICKNESS_RULE, layerThicknessRule } from "./layer-thickness-rule";
-export { fallHazards, FALL_HAZARD_NOTE, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardReport, type FallHazardSpec, type FallHazardSurface } from "./fall-hazards";
+export { fallHazards, FALL_HAZARD_NOTE, SLAB_PART_NOT_WALKED, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardReport, type FallHazardSpec, type FallHazardSurface } from "./fall-hazards";
 export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spaces-form";
 export { roomConstraints, roomConstraintName, type RoomConstraints, type RoomConstraintsQuery, type RoomDoor, type RoomDoorLeaf, type RoomKeepOut, type RoomObstruction, type RoomWindow } from "./room-constraints";
 export { checkRoomLayout, type LayoutClash, type LayoutClashKind, type LayoutPiece, type LayoutPieceCheck, type LayoutStatus, type RoomLayoutCheck, type RoomLayoutQuery } from "./room-layout";
@@ -81,6 +81,8 @@ export { SWEEP_KIND, SWEEP_KIND_ROW, SWEEP_PATH_KEY, SWEEP_SECTION_KEY, SWEEP_SE
 export { roofShapeZones, type RoofShape } from "./roof-shapes";
 export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./roof-zones";
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
+export { egressRoutes, type EgressLeg, type EgressReport, type EgressRoute, type EgressRouteOptions, type EgressRouteSpec, type EgressStatus } from "./egress-routes";
+export { EGRESS_ROUTE_SHEET, EGRESS_ROUTE_SHEET_ID, egressRouteSheetSpec, parseEgressRoutes } from "./egress-routes-sheet";
 export { ratedCrossings, type RatedCrossing, type RatedCrossingHost, type RatedCrossingOptions, type RatedCrossingReport, type RatedCrossingStatus, type RatedCrossingWay } from "./rated-crossings";
 export { RATED_CROSSING_SHEET, RATED_CROSSING_SHEET_ID, ratedCrossingSheetSpec } from "./rated-crossings-sheet";
 export { RATED_OPENINGS_SHEET, RATED_OPENINGS_SHEET_ID, ratedOpeningsSheetSpec } from "./rated-openings-sheet";

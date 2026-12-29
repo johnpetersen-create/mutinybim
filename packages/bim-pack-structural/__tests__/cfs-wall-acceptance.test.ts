@@ -157,7 +157,7 @@ describe("accepting a steel wall", () => {
   });
 
   describe("bracing, checked by hand against the anchored rows at each stud", () => {
-    // Carter's case: a 9 ft wall, two drawn rows, only bridge-2-start anchored. With one effective row a stud's
+    // Single-row case: a 9 ft wall, two drawn rows, only bridge-2-start anchored. With one effective row a stud's
     // reach is half its height, about 54 in, not the ~30 in measured to the unanchored row. Hand check, this
     // fixture: 500 lb axial, 15 psf over 16 in = 20 plf, m/d for 600S162-54 = 0.67/6.
     //   F = 0.02 * 500 + 1.5 * (0.67 / 6) * 20 * reach_ft

@@ -13,7 +13,7 @@ import { building, defineScript, mechanical, routes, runScript, searchReference,
 
 const packs = PackSet.create([MECHANICAL_PACK]);
 
-async function inScript<T>(body: (ctx: ScriptContext, duct: string) => T, kinds = ["mep_system", "run_segment", "run_fitting", "service_catalog"]) {
+async function inScript<T>(body: (ctx: ScriptContext, duct: string) => T, kinds = ["mep_system", "run_segment", "run_fitting", "service_catalog"], circular = false) {
   const model = createDemoModel();
   bindModelPacks(model.modelId, packs);
   let value: T | undefined;
@@ -23,7 +23,7 @@ async function inScript<T>(body: (ctx: ScriptContext, duct: string) => T, kinds 
     parameters: {},
     run(ctx) {
       const level = building.level(ctx, { name: "Shop level", elevation: units.ft(0) });
-      const run = routes.along(ctx, { level, id: "flat", domain: "duct", system: { id: "flat-sa", kind: "supply_air" }, insulation: null, size: routes.rect(units.in(24), units.in(12)), height: units.ft(10), points: [{ x: units.ft(900), y: units.ft(0) }, { x: units.ft(910), y: units.ft(0) }] });
+      const run = routes.along(ctx, { level, id: "flat", domain: "duct", system: { id: "flat-sa", kind: "supply_air" }, insulation: null, size: circular ? routes.round(units.mm(300)) : routes.rect(units.in(24), units.in(12)), height: units.ft(10), points: [{ x: units.ft(900), y: units.ft(0) }, { x: units.ft(910), y: units.ft(0) }] });
       value = body(ctx, run.segment(1));
       ctx.report("done", true);
     },
@@ -62,6 +62,24 @@ describe("duct cut lists from a script", () => {
     expect(r.output).toMatchObject({ exports: [file] });
   });
 
+  it("saves a round list with explicit diameter basis, reads it back and queues the patterns", async () => {
+    const result = await inScript((ctx, duct) => {
+      const list: DuctCutListSettings = {
+        ...shop(duct), round: { seam: "longitudinal", ends: "plain", diameter: "outside", minimumJointLength: units.in(6), maxBlankWidth: units.in(48) },
+        connector: { name: "Sleeve", allowance: units.mm(0), cornerNotch: units.mm(0) },
+      };
+      const saved = mechanical.saveDuctCutList(ctx, "Round", list);
+      mechanical.exportDuctBlanks(ctx, { saved: saved.name, unit: "mm" });
+      return { direct: saved.report, reread: mechanical.ductCutList(ctx, { saved: saved.name }) };
+    }, undefined, true);
+    expect(result.error).toBeUndefined();
+    expect(result.value?.reread).toEqual(result.value?.direct);
+    expect(result.value?.direct.rows).toMatchObject([{ piece: "Round joint", mark: "K-R1", qty: 2, length: units.mm(1524) }]);
+    const neutral = result.value?.direct.rows[0]?.neutralDiameter;
+    expect(neutral && units.in_(neutral, "mm")).toBeCloseTo(300 - 0.70104, 7);
+    expect(result.output).toMatchObject({ exports: [{ target: "mechanical.duct_blanks" }] });
+  });
+
   it("refuses a missing size, a wrong measure, an empty list and too few reads", async () => {
     const missing = await inScript((ctx, duct) => { const { seam: _seam, ...rest } = shop(duct); return mechanical.ductCutList(ctx, rest as never); });
     expect(missing.error).toMatch(/needs sheet, seam and connector.*none is assumed/);
@@ -78,6 +96,7 @@ describe("duct cut lists from a script", () => {
   });
 
   it.each([
+    ["round duct flat pattern", "mechanical.ductCutList"],
     ["duct fabrication cut list", "mechanical.ductCutList"],
     ["export duct for plasma cutter", "mechanical.exportDuctBlanks"],
   ])("is found by %s", (words, name) => {

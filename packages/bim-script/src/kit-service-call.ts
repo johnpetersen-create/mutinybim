@@ -240,7 +240,16 @@ function readWays(given: readonly ServiceWay[], things: ReadonlySet<string>, cal
           spec.decide.forEach((choice, i) => assertKnownOptions(choice, CHOICE_OPTIONS, `${at} decide[${i}]`));
           if (spec.decide.length < 2 || spec.decide.length > MAX_CHOICES || spec.decide.filter((c) => c.right).length !== 1) throw new ScriptRunError(`${at} decide needs 2 to ${MAX_CHOICES} answers, one of them right: true.`);
         }
-        return { id: `way-${w + 1}-${n + 1}`, ...(n > 0 ? { after: `way-${w + 1}-${n}` } : {}), spec, kind };
+        // Save exactly the target and state measured before the asynchronous use check.
+        let checked = spec;
+        if ("open" in spec) {
+          const { label, open, use, state, stand } = spec;
+          const part = typeof open === "string" ? open : open?.id;
+          if (typeof part !== "string" || !part) throw new ScriptRunError(`${at} open needs a placed part or its id.`);
+          checked = { label, open: part,
+            ...(use === undefined ? {} : { use }), ...(state === undefined ? {} : { state }), ...(stand === undefined ? {} : { stand }) };
+        }
+        return { id: `way-${w + 1}-${n + 1}`, ...(n > 0 ? { after: `way-${w + 1}-${n}` } : {}), spec: checked, kind };
       }),
     };
   });
@@ -248,7 +257,7 @@ function readWays(given: readonly ServiceWay[], things: ReadonlySet<string>, cal
 
 const stopOf = (says: string, part: string, steps: readonly string[], more: Partial<ServiceStop> = {}): ServiceStop => ({ says, part, elementIds: [], steps, ...more });
 
-/** `save` is `games.save`, which reads everything here once more against the model. */
+/** Save through the game reader using physical part ids throughout. */
 export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, save: (ctx: ScriptContext, spec: GameSpec) => string): Promise<ServiceCall> {
   const caller = "games.serviceCall";
   assertKnownOptions(spec, CALL_OPTIONS, caller);
@@ -256,7 +265,12 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
   assertKnownOptions(spec.from, FROM_OPTIONS, `${caller} from`);
   const view = spec.id?.trim() || `game-${spec.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "service-call"}`;
   const level = levelOf(ctx, spec.from.level, `${caller} from level`), from = pointMm(spec.from, `${caller} from`);
-  const things = [...spec.things ?? []];
+  const things = [...spec.things ?? []].map((thing, i) => {
+    assertKnownOptions(thing, THING_OPTIONS, `${caller} things[${i}]`);
+    return { thing, name: thing.name, part: thing.part };
+  });
+  const thingId = (i: number) => `${view}-thing-${i + 1}`;
+  const boardId = (id: string) => `${view}-board-${id}`;
   const names = new Set(things.map(({ name }) => name));
   if (names.size !== things.length) throw new ScriptRunError(`${caller}: two of the things have the same name.`);
   const ways = readWays(spec.ways, names, caller);
@@ -273,7 +287,7 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
   })));
   const opens = new Map(asked.map(({ id }, i) => [id, answers[i]] as const));
 
-  const before = onCompleteWorking(ctx, caller, ({ elements }) => {
+  const types = onCompleteWorking(ctx, caller, ({ elements }) => {
     // A saved game binding is not independent creation provenance for a
     // physical model record. Refuse before any edit rather than moving,
     // retyping or deleting a part that might be someone's authored design.
@@ -281,31 +295,36 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
     if (claimed.length > 0) throw new ScriptRunError(
       `${caller}: saved game "${view}" claims existing model records whose ownership is not proven: ${claimed.slice(0, 12).join(", ")}${claimed.length > 12 ? ", and " + (claimed.length - 12) + " more" : ""}. Nothing changed. Choose another game id, or review and explicitly clean up previous game props before rerunning.`,
     );
-    return { taken: new Set(Object.keys(elements)), types: new Set<string>(elementsOfKind(elements, "part_type").map((t) => t.id)) };
+    // Check every proposed id before creating even the first type or prop.
+    // The script can catch a refusal and still preview the rest of its edits.
+    const checkId = (id: string) => {
+      if (Object.hasOwn(elements, id)) throw new ScriptRunError(`${caller}: "${id}" is already in the model. This game will not overwrite an existing record; choose another game id or explicitly reference the existing part.`);
+    };
+    things.forEach(({ part }, i) => { if (part === undefined) checkId(thingId(i)); });
+    for (const step of steps) if (step.kind === "decide") checkId(boardId(step.id));
+    return new Set<string>(elementsOfKind(elements, "part_type").map((t) => t.id));
   });
   const define = (typeId: string, make: () => PartTypeDefinition) => {
-    if (!before.types.has(typeId)) ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make() }] });
-    before.types.add(typeId);
+    if (!types.has(typeId)) ctx.edit({ type: "save_part_types", types: [{ typeId, definition: make() }] });
+    types.add(typeId);
     return typeId;
   };
   const created = new Set<string>();
   const place = (id: string, at: PlanPoint & On, more: { readonly type: string; readonly mark: string; readonly rotationDeg?: number; readonly mount?: "on_side"; readonly height?: Measure }, what: string) => {
     assertKnownOptions(at, AT_OPTIONS, what);
     pointMm(at, what);
-    if (before.taken.has(id)) throw new ScriptRunError(`${what}: "${id}" is already in the model. This game will not overwrite an existing record; choose another game id or explicitly reference the existing part.`);
     equipment.place(ctx, { id, level: at.level === undefined ? level : levelOf(ctx, at.level, `${what} level`), at: { x: at.x, y: at.y }, ...more });
     created.add(id);
     return id;
   };
 
-  const items = things.map((thing, i): GameItemSpec & { readonly name: string } => {
+  const items = things.map(({ thing, name, part }, i): GameItemSpec & { readonly name: string } => {
     const what = `${caller} things[${i}]`;
-    assertKnownOptions(thing, THING_OPTIONS, what);
-    const { name, part, hands, kg } = thing;
+    const { hands, kg } = thing;
     if ([thing.ladder, thing.type, part].filter((v) => v !== undefined).length > 1) throw new ScriptRunError(`${what}: say ladder, type or part, not two of them.`);
     const own = { name, ...(hands !== undefined ? { hands } : thing.ladder ? { hands: 2 } : {}), ...(kg !== undefined ? { kg } : {}) };
     if (part !== undefined) return { ...own, part, ...(thing.at ? { at: thing.at } : {}) };
-    const at = thing.at ?? { x: mm(from.x), y: mm(from.y - ROW_MM * (i + 1)) }, id = `${view}-thing-${i + 1}`;
+    const at = thing.at ?? { x: mm(from.x), y: mm(from.y - ROW_MM * (i + 1)) }, id = thingId(i);
     if (!thing.ladder) return { ...own, part: place(id, at, { type: thing.type ?? define(BAG_TYPE, bag), mark: name }, `${what} at`) };
     const length = measureIn(thing.ladder, "mm"), spot = pointMm(at, `${what} at`);
     if (!(length >= 1500 && length <= 15_000)) throw new ScriptRunError(`${what} ladder must be from 5 ft to 49 ft long.`);
@@ -366,7 +385,7 @@ export async function serviceCall(ctx: ScriptContext, spec: ServiceCallSpec, sav
   const boards = new Map(steps.flatMap(({ id, spec: step }) => {
     if (!("decide" in step)) return [];
     const type = define(`games.answers-${sha256HexOf(JSON.stringify(step.decide.map((c) => c.says))).slice(0, 10)}`, () => board(step.decide));
-    return [[id, place(`${view}-board-${id}`, step.at, { type, mark: "Decide", rotationDeg: step.turnDeg ?? 0 }, `${caller} ${step.label} at`)] as const];
+    return [[id, place(boardId(id), step.at, { type, mark: "Decide", rotationDeg: step.turnDeg ?? 0 }, `${caller} ${step.label} at`)] as const];
   }));
 
   const vehicle = { x: spec.from.x, y: spec.from.y, level, radius: spec.from.radius ?? mm(FROM_RADIUS_MM) };

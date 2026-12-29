@@ -166,3 +166,33 @@ describe("what the file says about holes, parts and placements (moves given by G
     expect(after.text.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
   });
 });
+
+describe("comments inside the records a move changes", () => {
+  const by = (turnDeg: number): BaseMove => ({ by: { x: 1000, y: 0, z: 0 }, turnDeg, about: { x: 4000, y: 2000 } });
+  const plain = scene();
+  const moveTable = (text: string, turnDeg = 0) => moveInFile(text, new Map([[names(text).get("Table") ?? "", by(turnDeg)]]), new Set(names(text).values()), undefined).text;
+  const point = "IFCCARTESIANPOINT((4000.,2000.,0.))";
+  it.each([
+    ["after the number", "IFCCARTESIANPOINT((4000./*x*/,2000.,0.))"],
+    ["before the number", "IFCCARTESIANPOINT((/* 1,2 */ 4000.,2000.,0.))"],
+    ["with a bracket and a quote", "IFCCARTESIANPOINT((4000./* ')( */,2000./*y*/,0.))"],
+    ["before the list", "IFCCARTESIANPOINT(/*here*/(4000.,2000.,0.))"],
+  ])("%s: moved as without it", (_name, written) => {
+    expect(plain.split(point)).toHaveLength(2);
+    const text = plain.replace(point, written);
+    for (const turn of [0, 30]) {
+      const after = moveTable(text, turn);
+      expect(went(text, after)).toEqual(went(plain, moveTable(plain, turn)));
+      expect(after).toContain("2000.");
+    }
+    // What didn't change in the record keeps its comments.
+    if (written.includes("/*y*/")) expect(moveTable(text)).toContain("2000./*y*/");
+  });
+
+  it("beside the references of the placement", () => {
+    const id = Number(/#(\d+)=IFCCARTESIANPOINT\(\(4000\.,2000\.,0\.\)\)/.exec(plain)?.[1]);
+    const text = plain.replace(`IFCAXIS2PLACEMENT3D(#${id},`, `IFCAXIS2PLACEMENT3D(/*at*/#${id}/*!*/,`);
+    expect(text).not.toBe(plain);
+    for (const turn of [0, 30]) expect(went(text, moveTable(text, turn))).toEqual(went(plain, moveTable(plain, turn)));
+  });
+});

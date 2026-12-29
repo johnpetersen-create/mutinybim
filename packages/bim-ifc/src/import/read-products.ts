@@ -128,15 +128,17 @@ export function lengthScale(file: StepFile): number {
   return 1000;
 }
 
-/** One unambiguous, measured length unit for an edit in the file's own coordinates. */
-export function resolvedLengthScale(file: StepFile): number | null {
+/** One unambiguous, measured length unit for an edit in the file's own coordinates, or why there is none. */
+export function resolvedLengthScale(file: StepFile): number | string {
   const projects = [...file.entities.values()].filter(e => e.type === "IFCPROJECT");
-  const ref = projects.length === 1 ? projects[0]?.args[8] : undefined;
+  if (projects.length !== 1) return `it has ${projects.length} projects`;
+  const ref = projects[0]?.args[8];
   const assignment = ref?.kind === "ref" ? file.entities.get(ref.id) : undefined;
   const list = assignment?.type === "IFCUNITASSIGNMENT" ? assignment.args[0] : undefined;
-  if (list?.kind !== "list" || list.items.some(t => t.kind !== "ref" || !file.entities.has(t.id))) return null;
+  if (list?.kind !== "list" || list.items.some(t => t.kind !== "ref" || !file.entities.has(t.id))) return "its list of units can't be read";
   const units = refs(list).map(id => file.entities.get(id)).filter(u => enumOf(u?.args[1]) === "LENGTHUNIT");
-  return units.length === 1 ? lengthUnitScale(file, units[0], true) : null;
+  if (units.length !== 1) return `it has ${units.length === 0 ? "no length unit" : `${units.length} length units`}`;
+  return lengthUnitScale(file, units[0], true) ?? "its length unit doesn't say how long it is";
 }
 
 /** Millimetres per file length, following conversion factors rather than trusting a display name. */
@@ -434,8 +436,8 @@ function partClassOf(e: ReadEntity, entity: string, type: ReadEntity | undefined
   if (e.args.slice(8, index).some((v) => v.kind !== "null")) return;
   const legacy = schema.startsWith("IFC2X3");
   if (type && (!isIfcGuid(globalIdOf(type)) || !str(type.args[2])?.trim() || (legacy && entity === "IfcBuildingElementPart"))) return;
-  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering and a railing did.
-  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing";
+  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering, a railing and a slab did.
+  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing" && entity !== "IfcSlab";
   if (e.args.length !== index + (omitted ? 0 : 1)) return;
   const slot = e.args[index];
   if (!omitted && slot?.kind !== "null" && slot?.kind !== "enum") return;

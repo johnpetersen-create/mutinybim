@@ -36,7 +36,7 @@
  * the element in the way, so an edit to that element re-checks it, and the check's scope radius re-checks elements
  * near a door that moved.
  */
-import { lengthText, unitSystemOf, elementsOfKind, componentBoxSpanMm, componentPlanOutline, elementMarkText, hostLineOf, keepsOwnHeight, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, openingFillOffsetMm, readRecordedCode, type BimElement, type Component, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
+import { lengthText, unitSystemOf, elementsOfKind, componentBoxSpanMm, componentPlanOutline, elementMarkText, hostLineOf, keepsOwnHeight, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, openingFillOffsetMm, readRecordedCode, type BimElement, type Component, type ModelState, type Opening, type Vec2, partIsSlab } from "@permitzip/bim-kernel";
 import { clip, convexHull2, feet, isAccessoryOfOpening, UniformGrid, type BodyRecord, type LinkedRef, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { doorLeafSweeps, resolveDoorOperation, type DoorLeafSweep } from "./graphics";
 import { FRAME_FACE_MM } from "./opening-dimensions";
@@ -538,9 +538,9 @@ function doorRule(id: keyof typeof SEVERITY, title: string, version: number): Ru
   };
 }
 
-export const doorClearanceRule = doorRule(DOOR_CLEARANCE_RULE, "Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5)", 6);
-export const exteriorDoorLandingRule = doorRule(EXTERIOR_DOOR_LANDING_RULE, "Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5)", 6);
-export const doorLandingSideRule = doorRule(DOOR_LANDING_SIDE_RULE, "Beam, pipe, duct, part or floor-standing component close beside a door's landing, clear of the door's width", 1);
+export const doorClearanceRule = doorRule(DOOR_CLEARANCE_RULE, "Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5)", 7);
+export const exteriorDoorLandingRule = doorRule(EXTERIOR_DOOR_LANDING_RULE, "Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5)", 7);
+export const doorLandingSideRule = doorRule(DOOR_LANDING_SIDE_RULE, "Beam, pipe, duct, part or floor-standing component close beside a door's landing, clear of the door's width", 2);
 
 interface DoorHit {
   readonly d: DoorZones;
@@ -578,6 +578,9 @@ function standingHits(ctx: RuleContext, el: Component): DoorHit[] {
 
 /** Every door whose swing or landing the element stands in, below the head. */
 function doorHits(ctx: RuleContext, el: BimElement): DoorHit[] {
+  // A slab brought in from IFC as a part is floor, as a native slab is (which this rule never checks): a stoop or a
+  // balcony at a door is where one stands, not something in the way.
+  if (partIsSlab(ctx.model.elements, el)) return [];
   const body = ctx.body(el.id);
   if (!body) return el.kind === "component" ? standingHits(ctx, el) : [];
   const index = doorIndex(ctx);

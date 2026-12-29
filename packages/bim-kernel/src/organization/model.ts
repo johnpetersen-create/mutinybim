@@ -282,6 +282,8 @@ export interface GraphicStyleEntry {
   readonly cutPen?: string;
   readonly projectionPen?: string;
   readonly linePattern?: string;
+  /** A line role of a graphics profile (`GraphicsProfile.roleMm`): on a view that selects the profile, its width. */
+  readonly lineRole?: string;
   readonly order?: number;
 }
 

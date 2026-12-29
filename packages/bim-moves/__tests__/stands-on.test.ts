@@ -2,6 +2,8 @@
 // What a part stands on touches it all the way. Naming it excuses that touch and nothing else. Distances worked by hand.
 import { DEFAULT_SETTINGS, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { showcaseDrivablePartsSheet } from "../../bim-first-party/src/seed/showcase-drivable-parts";
+import { boxConvex } from "@permitzip/bim-lint";
+import { underfoot } from "../src/moves";
 import { checkStraightMove, type MoveAnswer, type StraightMove } from "../src";
 
 type Data = Record<string, unknown>;
@@ -127,4 +129,14 @@ it("holds a forklift's wheels at their saved turn: it does not roll them", () =>
 it("counts a load on the forks as in the way, since nothing travels with the truck", () => {
   const load = part("load", [box([0, 0, 402.5], [1200, 1000, 805])], 1500, 95);
   expect(drive(TRUCK, [FLOOR, ...load], ["deck"])).toMatchObject({ state: "blocked", firstContactMm: 0, contacts: [{ obstacleId: "load" }] });
+});
+
+it("never excuses geometry graded as unknown or reference, even with a box under the mover", () => {
+  const part = { pieces: [boxConvex({ min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } })], grade: "exact" as const, reason: "part" };
+  const support = { pieces: [boxConvex({ min: { x: 0, y: 0, z: -5 }, max: { x: 5, y: 5, z: 0 } })], reason: "support" };
+  const below = underfoot(part, 0, 0, 10);
+  expect(below({ ...support, grade: "exact" })).toBe(true);
+  expect(below({ ...support, grade: "outer" })).toBe(true);
+  expect(below({ ...support, grade: "unknown" })).toBe(false);
+  expect(below({ ...support, grade: "reference" })).toBe(false);
 });

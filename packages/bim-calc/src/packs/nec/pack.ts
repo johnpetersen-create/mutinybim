@@ -11,7 +11,7 @@ import * as tables from "./tables";
 export const NEC_EDITIONS = ["2020", "2023"] as const;
 export type NecEditionYear = (typeof NEC_EDITIONS)[number];
 
-export const NEC_PACK_VERSION = "2026.10.26";
+export const NEC_PACK_VERSION = "2026.12.29";
 
 export type NecClause =
   | "ampacity_table"
@@ -68,6 +68,12 @@ export type NecClause =
   | "dedicated_space_ceiling"
   | "ignitable_material"
   | "interrupting_rating"
+  | "wireway_fill"
+  | "wireway_splices"
+  | "wireway_ampacity"
+  | "gutter_fill"
+  | "gutter_splices"
+  | "gutter_ampacity"
   | "box_volume"
   | "box_fill"
   | "box_fill_table"
@@ -134,6 +140,12 @@ const COMMON: Readonly<Record<NecClause, string>> = {
   dedicated_space_ceiling: "110.26(E)(1)(a) Exception",
   ignitable_material: "240.24(D)",
   interrupting_rating: "110.9",
+  wireway_fill: "376.22(A)",
+  wireway_splices: "376.56",
+  wireway_ampacity: "376.22(B)",
+  gutter_fill: "366.22(A)",
+  gutter_splices: "366.56",
+  gutter_ampacity: "366.23(A)",
   box_volume: "314.16(A)",
   box_fill: "314.16(B)",
   box_fill_table: "Table 314.16(B)",

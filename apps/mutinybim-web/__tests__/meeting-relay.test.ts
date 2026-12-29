@@ -24,3 +24,11 @@ test("a malformed or expired provider does not downgrade guests to direct voice"
     iceServers: [{ urls: ["turn:relay.test"] }], expiresAt: expiry,
   });
 });
+
+test("missing TURN credentials leave voice waiting instead of constructing an invalid browser connection", async () => {
+  const invalid = readConfig({ MUTINYBIM_WEB_ICE_SERVERS: '[{"urls":["stun:discovery.test","turn:relay.test"]}]' });
+  expect(invalid.meetingIce).toBeDefined();
+  await expect(meetingRelayAnswer(invalid.meetingIce, Date.now() + 60_000)).resolves.toBeNull();
+  const discovery = [{ urls: "stun:discovery.test" }];
+  await expect(meetingRelayAnswer(async () => discovery, 100)).resolves.toEqual({ iceServers: discovery, expiresAt: 100 });
+});

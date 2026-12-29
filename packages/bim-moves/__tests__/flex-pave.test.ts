@@ -13,6 +13,21 @@ const met=()=>proveFlexPave(flexBlindFixture);
 const short=()=>proveFlexPave({...flexBlindFixture,heightLimit:40});
 const unknown=()=>proveFlexPave({...flexBlindFixture,obstacles:[[[0,3],[0,3]]]});
 describe("declared driver-dependent flex paving",()=>{
+  it("keeps assumptions private to each receipt even when a JavaScript caller edits one", () => {
+    const saved = met();
+    const edited = short();
+    const original = saved.assumptions[0];
+    try {
+      Reflect.set(edited.assumptions, "0", "changed by a caller");
+      const fresh = proveFlexPave(flexShadeFixture);
+      expect(saved.assumptions[0]).toBe(original);
+      expect(checkDeclaredFlexPaveWitness(saved, flexBlindFixture).ok).toBe(true);
+      expect(fresh.assumptions[0]).toBe(original);
+      expect(checkDeclaredFlexPaveWitness(fresh, flexShadeFixture).ok).toBe(true);
+    } finally {
+      Reflect.set(edited.assumptions, "0", original);
+    }
+  });
   it("proves both models over complete closed driver boxes",()=>{
     for(const x of [flexBlindFixture,flexShadeFixture]){
       const w=proveFlexPave(x);

@@ -60,6 +60,17 @@ it("splits the measured time evenly and keeps the longest suites apart", () => {
   }
 });
 
+it("separates split suites and the nested Jest run that loads them when there are enough jobs", () => {
+  const nested = "tools/jest/__tests__/parts.test.js";
+  const isolated = [examples, assistant, nested, "unmeasured/new.part-1-of-2.test.ts", "unmeasured/new.part-2-of-2.test.ts"];
+  const files = [...isolated, ...others, "packages/bim-editor/__tests__/play-copy.test.ts"];
+  const shards = partition(files, isolated.length);
+  const jobs = isolated.map(file => shards.findIndex(shard => shard.includes(file)));
+  expect(jobs).not.toContain(-1);
+  expect(new Set(jobs).size).toBe(isolated.length);
+  expect(partition([...files].reverse(), isolated.length)).toEqual(shards);
+});
+
 it("starts the long suites first, after any that failed last time, and keeps Jest's order for the rest", () => {
   const sequencer = new Sequencer();
   sequencer.hasFailed = (test) => relative(test) === others[1];
@@ -84,6 +95,9 @@ it("runs every suite Jest finds exactly once across CI's unit-test shards", () =
   expect(Object.keys(examplesBySuite).filter(file => !all.includes(file))).toEqual([]);
 
   const shards = partition(all, count);
+  const isolated = all.filter(file => file === "tools/jest/__tests__/parts.test.js" || /\.part-\d+-of-\d+\.test\./.test(file));
+  const jobs = isolated.map(file => shards.findIndex(shard => shard.includes(file)));
+  expect(new Set(jobs).size).toBe(Math.min(count, isolated.length));
   const s3 = "apps/mutinybim-web/__tests__/model-files.test.ts";
   expect(shards[0]).toContain(s3);
   expect(workflow).toContain("image: ${{ matrix.shard == 1 && 'quay.io/rustfs/");

@@ -136,7 +136,7 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Unit tests (${{ matrix.shard }}/16)
+    name: Unit tests (${{ matrix.shard }}/20)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # Pull requests test on ARM, where the suite finishes sooner. Pushes to main test on x64, which
     # most people run, and the Main CI report opens an issue when that fails.
@@ -149,14 +149,13 @@ jobs:
         # tools/jest/sequencer.cjs splits the suites by their CI time (tools/jest/durations.json;
         # refresh it with `node tools/jest/durations.cjs --from-ci`).
         # The "Unit tests" job below passes only when every shard passed, whatever their number.
-        # To change the number, edit this list and each "16" in this job. Pushes to main need this many:
-        # their x64 runners take about 530 minutes of suites, two at a time. Pull requests use the same
-        # number because they read the compiled code that main saves for each shard. More than 20 won't
-        # finish sooner while the longest suite takes about 11 minutes by itself.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        # Recent x64 runs on main had about 700 minutes of suites, two workers per runner.
+        # Leave room for cold compilation, setup and variation under the 30-minute limit.
+        # PRs use the same split to read the compiled code that main saves for each shard.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     env:
       CI_JOB_KEY: test-${{ matrix.shard }}
-      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/16)
+      CI_JOB_NAME: Unit tests (${{ matrix.shard }}/20)
       MUTINYBIM_TEST_S3_ENDPOINT: http://127.0.0.1:19000
       MUTINYBIM_TEST_S3_KEY: &s3key testkey
       MUTINYBIM_TEST_S3_SECRET: &s3secret testsecret123
@@ -204,7 +203,7 @@ jobs:
               'node_modules/convert-source-map/package.json',
               'node_modules/jsesc/package.json'
             ) }}
-          KEY: ${{ steps.node.outputs.node-version }}-${{ matrix.shard }}of16-
+          KEY: ${{ steps.node.outputs.node-version }}-${{ matrix.shard }}of20-
         run: echo "key=jest-$COMPILER-$KEY" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         if: github.event_name != 'push'
@@ -224,7 +223,7 @@ jobs:
         run: |
           WORKERS=$([ "$RUNNER_ARCH" = ARM64 ] && echo 3 || echo 2)
           $REPORT --kind jest --name "Jest" --json "$RUNNER_TEMP/ci-artifacts/jest-results.json" -- \
-            npx jest --shard=${{ matrix.shard }}/16 --maxWorkers="$WORKERS" --workerIdleMemoryLimit=1GB \
+            npx jest --shard=${{ matrix.shard }}/20 --maxWorkers="$WORKERS" --workerIdleMemoryLimit=1GB \
               --cacheDirectory="$RUNNER_TEMP/jest-cache" \
               --json --testLocationInResults --outputFile="$RUNNER_TEMP/ci-artifacts/jest-results.json"
       # Once a day per shard, and again if the key above changes. Other runs find the key taken and save nothing.
@@ -259,7 +258,7 @@ jobs:
           RESULT: ${{ needs.test.result }}
         run: |
           if [ "$RESULT" != "success" ]; then
-            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/16)\" job above."
+            echo "::error title=Unit tests::A unit-test shard did not pass (result: $RESULT). Open the failing \"Unit tests (N/20)\" job above."
             exit 1
           fi
           echo "Every unit-test shard passed."

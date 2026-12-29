@@ -4809,6 +4809,27 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value.assumed).toHaveLength(5);
   }, 120_000);
 
+  it("round-duct-flat-patterns: exports the developed mid-surface with plain ends and separate marks", async () => {
+    const r = await run("round-duct-flat-patterns");
+    const zip = readZip(await readFile(r.exported?.[0]?.filePath ?? ""));
+    expect([...zip.keys()].sort()).toEqual(["RS-R1.dxf", "RS-R2.dxf", "cut-list.csv", "settings.txt"]);
+    const settings = new TextDecoder().decode(zip.get("settings.txt"));
+    expect(settings).toContain("modeled inside diameter");
+    expect(settings).toContain("1 200 mm maximum blank width");
+    expect(settings).toContain("Plain ends");
+    const rows = new TextDecoder().decode(zip.get("cut-list.csv"));
+    expect(rows).toContain('"RS-R1","2","Round joint"');
+    expect(rows).toContain('"RS-R2","1","Round joint"');
+    for (const [mark, length] of [["RS-R1", 1500], ["RS-R2", 400]] as const) {
+      const { cadUnit, vectors } = parseCadFile(zip.get(mark + ".dxf") ?? new Uint8Array(), { format: "dxf" });
+      expect(cadUnit).toBe("mm");
+      expect(vectors.texts?.map(t => t.text)).toContain("Roll Dn 300.7 mm");
+      expect(vectors.bounds.maxX - vectors.bounds.minX).toBeCloseTo(Math.PI * 300.7 + 26, 3);
+      expect(vectors.bounds.maxY - vectors.bounds.minY).toBeCloseTo(length, 3);
+      expect(vectors.texts?.[0]?.text).toBe(mark);
+    }
+  }, 120_000);
+
   it("duct-flat-patterns: a true-size DXF for each mark, the cut list beside them, and the joint with the tap named", async () => {
     const r = await run("duct-flat-patterns");
     const value = <T>(label: string) => r.report?.find((x) => x.label === label)?.value as T;

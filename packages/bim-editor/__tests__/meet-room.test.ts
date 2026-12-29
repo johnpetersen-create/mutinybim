@@ -26,7 +26,7 @@ class MockMesh {
   receive = jest.fn(() => Promise.resolve())
   microphone = () => this.mic
   muted = () => this.mic === null
-  state = (id: string) => (this.failed.includes(id) ? 'failed' : 'connected')
+  state = (id: string) => (this.failed.includes(id) ? 'failed' : this.people.includes(id) ? 'connected' : undefined)
   toggleMic = () => {
     this.mic = this.mic ? null : {}
     this.callbacks.state()
@@ -429,4 +429,109 @@ test.each([
   expect(room.snapshot()?.voiceHint).toMatch(expected)
   room.receive({ kind: 'gone', id: 'b' })
   expect(room.snapshot()?.voiceHint).toBeNull()
+})
+
+test('rejoining as a member does not reuse direct guest voice when the relay check fails', async () => {
+  const relay = jest.fn().mockResolvedValueOnce({ ...turn, iceServers: [] }).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(turn)
+  const room = relayRoom(relay)
+  const guest = person('g', { guest: true })
+  await room.join(false)
+  room.receive(entered('b', [person('a'), person('b'), guest]))
+  expect(room.snapshot()?.direct).toBe(true)
+  room.dropped()
+  await room.join(false)
+  room.receive(entered('b2', [person('a'), person('b2'), guest]))
+  const mesh = meshes.at(-1)!
+  expect(mesh.people).toEqual(['a'])
+  expect(room.snapshot()).toMatchObject({ direct: false, failed: ['g'] })
+  expect(room.say('Still here')).toBe(true)
+  await room.retry()
+  expect(mesh.relayed).toEqual(['g'])
+  expect(room.snapshot()).toMatchObject({ direct: false, failed: [] })
+})
+
+test('rejoining as a guest waits for permission again, even after direct voice', async () => {
+  const fresh = Promise.withResolvers<typeof turn>()
+  const relay = jest.fn().mockResolvedValueOnce({ ...turn, iceServers: [] }).mockReturnValueOnce(fresh.promise)
+  const room = new MeetRoom({ send: () => true, gather: jest.fn(), hear: () => null, over: jest.fn(), voiceWorker: () => new EventTarget() as Worker, relay, relayInside: true })
+  await room.join(false)
+  room.receive(entered('g', [person('a'), person('g', { guest: true })]))
+  await jest.advanceTimersByTimeAsync(0)
+  expect(room.snapshot()?.direct).toBe(true)
+  room.dropped()
+  await room.join(false)
+  expect(relay).toHaveBeenCalledTimes(1)
+  room.receive(entered('g2', [person('a'), person('g2', { guest: true })]))
+  const mesh = meshes.at(-1)!
+  expect(mesh.people).toEqual([])
+  const offer = { type: 'offer', sdp: 'v=0' } as const
+  room.receive({ kind: 'signal', from: 'a', data: offer })
+  expect(mesh.receive).not.toHaveBeenCalled()
+  fresh.resolve(turn)
+  await jest.advanceTimersByTimeAsync(0)
+  expect(mesh.relayed).toEqual(['a'])
+  expect(mesh.receive).toHaveBeenCalledWith({ sender: 'a', payload: offer })
+})
+
+test('rejoining never coalesces a relay check with the dropped session', async () => {
+  const old = Promise.withResolvers<{ iceServers: RTCIceServer[]; expiresAt: number }>()
+  const relay = jest.fn().mockReturnValueOnce(old.promise).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(turn)
+  const room = new MeetRoom({ send: () => true, gather: jest.fn(), hear: () => null, over: jest.fn(), voiceWorker: () => new EventTarget() as Worker, relay, relayInside: true })
+  await room.join(false)
+  room.receive(entered('g', [person('a'), person('g', { guest: true })]))
+  room.dropped()
+  await room.join(false)
+  room.receive(entered('g2', [person('a'), person('g2', { guest: true })]))
+  old.resolve({ ...turn, iceServers: [] })
+  await jest.advanceTimersByTimeAsync(0)
+  const mesh = meshes.at(-1)!
+  expect(mesh.people).toEqual([])
+  expect(room.snapshot()).toMatchObject({ direct: false, failed: ['a'] })
+  await room.retry()
+  expect(mesh.relayed).toEqual(['a'])
+})
+
+test('rejoining after a drop before admission ignores the abandoned join and its relay result', async () => {
+  const pending = Promise.withResolvers<{ iceServers: RTCIceServer[]; expiresAt: number }>()
+  const relay = jest.fn().mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error('offline'))
+  const sent: MeetingAct[] = []
+  const room = new MeetRoom({ send: (act) => { sent.push(act); return true }, gather: jest.fn(), hear: () => null, over: jest.fn(), voiceWorker: () => new EventTarget() as Worker, relay })
+  const abandoned = room.join(true)
+  room.dropped()
+  const fresh = room.join(false)
+  pending.resolve({ ...turn, iceServers: [] })
+  await Promise.all([abandoned, fresh])
+  expect(sent).toEqual([{ kind: 'join', start: false }])
+  expect(relay).toHaveBeenCalledTimes(2)
+  room.receive(entered('a', [person('a'), person('g', { guest: true })]))
+  expect(meshes.at(-1)?.people).toEqual([])
+  expect(room.snapshot()).toMatchObject({ direct: false, failed: ['g'] })
+})
+
+test('refresh loss keeps an established call but grants no new direct guest connections', async () => {
+  const relay = jest.fn().mockResolvedValueOnce({ iceServers: [], expiresAt: Date.now() + 360_000 })
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(turn)
+  const sent: MeetingAct[] = []
+  const room = new MeetRoom({ send: (act) => { sent.push(act); return true }, gather: jest.fn(), hear: () => null, over: jest.fn(), voiceWorker: () => new EventTarget() as Worker, relay })
+  await room.join(false)
+  room.receive(entered('a', [person('a'), person('b'), person('g', { guest: true })]))
+  const mesh = meshes.at(-1)!
+  await jest.advanceTimersByTimeAsync(60_000)
+  expect(relay).toHaveBeenCalledTimes(2)
+  room.receive({ kind: 'person', person: person('h', { guest: true }) })
+  expect(mesh.people).toEqual(['b', 'g'])
+  expect(room.snapshot()).toMatchObject({ direct: true, failed: ['h'] })
+  const retry = { type: 'retry', generation: 0 } as const
+  room.receive({ kind: 'signal', from: 'g', data: retry })
+  mesh.callbacks.signal({ to: 'g', data: retry })
+  mesh.callbacks.signal({ to: 'b', data: retry })
+  expect(mesh.receive).not.toHaveBeenCalled()
+  expect(sent.filter((a) => a.kind === 'signal')).toEqual([{ kind: 'signal', to: 'b', data: retry }])
+  room.receive({ kind: 'person', person: person('g', { guest: true, voice: 'replacement' }) })
+  expect(mesh.people).toEqual(['b'])
+  expect(room.snapshot()).toMatchObject({ direct: false, failed: ['g', 'h'] })
+  expect(room.say('Still here')).toBe(true)
+  await room.retry()
+  expect(mesh.relayed).toEqual(['g', 'h'])
+  expect(room.snapshot()).toMatchObject({ direct: false, failed: [] })
 })

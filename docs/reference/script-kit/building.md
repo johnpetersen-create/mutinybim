@@ -94,6 +94,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.measurePathOfTravel`](#buildingmeasurepathoftravel): Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched.
 - [`building.pathOfTravelInPhases`](#buildingpathoftravelinphases): Check fixed plan endpoints and the same width at selected construction checkpoints in saved phase order.
 - [`building.daylight`](#buildingdaylight): A daylight study of rooms, typed: per room the mean and minimum daylight factor (meanDf, minDf as fractions, 0.02 = 2 %) under a CIE overcast sky, the illuminance on a workplane grid (mean, minimum, maximum and every point as measures), and shareAboveThreshold: the share of grid points at or above a threshold you supply (threshold: { daylightFactor } or { illuminance }; no rating-scheme threshold is built in). sky: "overcast" (default) or { kind: "sunny", at: "2027-03-21T12:00" }, the sun placed from the site's location at that local standard time (sky.sun gives altitude and azimuth).
+- [`building.egressRoutes`](#buildingegressroutes): Walks ways out that you name stop by stop, such as a room, its door, a stair and the last door, and measures each.
 - [`building.checkLayout`](#buildingchecklayout): Checks whether furniture and casework fit in a room, before or after you place them.
 - [`building.countertop`](#buildingcountertop): Draws a countertop or vanity top with its cutouts and returns its id.
 - [`building.countertopReport`](#buildingcountertopreport): Reads each countertop (building.countertop) as it stands now: net and gross area in m2, volume, outer and cutout edge lengths, the casework whose top meets its underside, how much of it has no casework under it and how far its furthest spot reaches, each cutout's size, its narrowest strip and the elements standing in it, and what stands on top. problems names a top with nothing under it, an empty cutout, something running into the top where there is no cutout, a missing material, and, if you give maxReach or minStrip, a longer reach or a thinner strip.
@@ -3933,6 +3934,84 @@ export default defineScript({
       sunAltitudeDeg: sun ? Math.round(units.in_(sun.altitude, "deg") * 10) / 10 : null,
       sunAzimuthDeg: sun ? Math.round(units.in_(sun.azimuth, "deg") * 10) / 10 : null,
       office: { mean: lux(sunny.rooms[0]?.meanIlluminance ?? null), at2000lx: sunny.rooms[0]?.shareAboveThreshold ?? null },
+    });
+  },
+});
+```
+
+</details>
+
+## building.egressRoutes
+
+Walks ways out that you name stop by stop, such as a room, its door, a stair and the last door, and measures each. Stops are ids, room numbers, or door and stair marks. A stair must be named between two levels. Each stretch on a floor is walked for a body of the width you give, past everything modeled from 50 mm to 2 m above the floor and round holes in it; each stair is measured up its slope. Status, for each stretch and the whole route: continuous (a clear way was found), obstructed (something in blockedBy closes it, or a stair is narrower than width) or unknown (neither is shown, or something on the level couldn't be read), with the basis in words. lengthMm is null until every stretch is continuous. shared says how far two routes from one place run together. Give longest and longestShared to compare; no code limit is assumed. unreadIds makes a walk unknown until you look at each and list it in setAside. Not read: locks, swings, headroom, rails, ramps and signs. It is not a code check. To find the nearest door on one level use building.pathOfTravel. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.egress_routes", at, { options: { routes: "Office: 201 > ST-1 > D9", widthMm: 915 } }). Set reads: { all: true }. Edits nothing.
+
+```ts
+egressRoutes(ctx: ScriptContext, spec: EgressRoutesSpec): EgressReport
+```
+
+Topics: egress route, egress, exit route, way out, travel distance, common path, exit access, evacuation route, route through a stair, escape route, blocked exit, A-1150
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Two ways out of an upstairs office, down one stair to two doors, before and after a cabinet is moved out of the way.
+ *
+ * You name the stops in order. The report walks each stretch and measures it, or says what is in the way. The widths
+ * and lengths are yours to give: it knows no code limit.
+ *
+ * Run it: `npm run example -- egress-routes`.
+ */
+import { building, defineScript, documents, units, type EgressRoutesSpec } from "@permitzip/bim-script";
+
+const { mm, ft } = units;
+const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+const shell = [at(0, 0), at(12_000, 0), at(12_000, 6000), at(0, 6000)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "A-1151", maxLength: 20 },
+    width: { type: "number", label: "Clear width of a route, mm", default: 915 },
+    doorWidth: { type: "number", label: "Clear width in a doorway, mm", default: 813 },
+    longest: { type: "number", label: "Longest route allowed, m, from your code analysis", default: 40 },
+  },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Model a small two-story sample and walk two named ways out of its upstairs office." });
+    const ground = building.level(ctx, { name: "Egress sample ground", elevation: ft(600) });
+    const upper = building.level(ctx, { name: "Egress sample upper", elevation: mm(182_880 + 3000) });
+    const walls = building.walls(ctx, { id: "eg-g", level: ground, points: shell, closed: true, height: mm(2800) });
+    building.walls(ctx, { id: "eg-u", level: upper, points: shell, closed: true, height: mm(2800) });
+    building.floor(ctx, { id: "eg-floor", level: upper, points: shell, holes: [[at(5240, 500), at(10_000, 500), at(10_000, 1500), at(5240, 1500)]], thickness: mm(200) });
+    const inner = building.wall(ctx, { id: "eg-inner", level: upper, from: at(4000, 0), to: at(4000, 6000), height: mm(2800) });
+    building.door(ctx, { id: "eg-door-office", wall: inner, along: mm(2550), width: mm(900), height: mm(2100), mark: "EG-1" });
+    building.door(ctx, { id: "eg-door-east", wall: walls.element(2), along: mm(2550), width: mm(900), height: mm(2100), mark: "EG-2" });
+    building.door(ctx, { id: "eg-door-south", wall: walls.element(1), along: mm(11_000), width: mm(900), height: mm(2100), mark: "EG-3" });
+    const stair = building.stair(ctx, { id: "eg-stair", level: ground, topLevel: upper, from: at(10_000, 1000), to: at(5240, 1000), risers: 18, width: mm(1000) });
+    const office = building.spaceInWalls(ctx, { id: "eg-office", level: upper, inside: at(2000, 3000), number: "E201", name: "SAMPLE OFFICE" });
+
+    const cabinet = "eg-cabinet";
+    ctx.edit({ type: "create_element", kind: "component", elementId: cabinet, levelId: upper, label: "File cabinets", category: "equipment", placement: { kind: "point", position: { x: 8000, y: 1850 } }, size: { widthMm: 7800, depthMm: 300, heightMm: 1200 } });
+    const spec: EgressRoutesSpec = {
+      routes: [{ name: "East", stops: [office, "EG-1", stair, "EG-2"] }, { name: "South", stops: [office, "EG-1", stair, "EG-3"] }],
+      width: mm(params.width), doorWidth: mm(params.doorWidth), longest: units.m(params.longest),
+    };
+    const tell = (title: string) => {
+      const read = building.egressRoutes(ctx, spec);
+      ctx.report(title, {
+        routes: read.routes.map((r) => ({ name: r.name, status: r.status, meters: r.lengthMm === null ? null : Math.round(r.lengthMm / 10) / 100, inTheWay: r.legs.flatMap((l) => l.blockedBy), overLongest: r.overLongest })),
+        together: read.shared.map((s) => ({ until: s.until, meters: Math.round(s.lengthMm / 10) / 100 })), unread: read.unreadIds.length,
+      });
+    };
+    tell("With cabinets across the way");
+    ctx.edit({ type: "delete_elements", ids: [cabinet], policy: "refuse" });
+    tell("With the cabinets gone");
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "EGRESS ROUTES", discipline: "architecture" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.egress_routes", { x: mm(20), y: mm(20) }, {
+      title: "SAMPLE WAYS OUT",
+      options: { routes: `East: ${office} > EG-1 > ${stair} > EG-2; South: ${office} > EG-1 > ${stair} > EG-3`, widthMm: params.width, doorWidthMm: params.doorWidth, longestMm: params.longest * 1000 },
     });
   },
 });

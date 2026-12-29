@@ -2627,7 +2627,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       layerWriter.add(product.ref, layers, layerThickness, layerPlace, fromIfc);
     }
     // An element all of one of the model's own materials names it, with its colour.
-    const solid = el.kind === "wall" || el.kind === "slab" || layerThickness !== null || el.kind === "beam" || el.kind === "column" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category));
+    // A part (a generic model, such as a slab no slab record holds) is one solid too: its material goes out the same way.
+    const solid = el.kind === "wall" || el.kind === "slab" || el.kind === "part" || layerThickness !== null || el.kind === "beam" || el.kind === "column" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category));
     // A column's stated structural material (steel, concrete) is what other programs and the checks read: it stays.
     const stated = el.kind === "column" && el.material !== "unspecified";
     const plain = !layers && solid && !stated && schema !== IFC4_ARCHITECTURE_SCHEMA ? elementTypeValue(els, el, MATERIAL_ID_KEY) : undefined;

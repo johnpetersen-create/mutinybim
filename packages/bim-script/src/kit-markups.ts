@@ -10,6 +10,7 @@ import {
   layoutMarkupLabels,
   markupBounds,
   orphanedMarkups,
+  pdfMarkupCommands, pdfMarkupOf, questionsIn, questionAt, type PdfMarkup, type PdfMarkupSpec,
   markupOwnerWarning,
   markupViewportContext,
   sheetPaperSize,
@@ -34,6 +35,26 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { resolveSheetElement } from "./sheet-reference";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { comparingResults, onCompleteWorking, onWorking, queuedRenderCount, queueWorkingRender, reportKeys, sliceOf } from "./working";
+
+export type { PdfMarkup, PdfMarkupSpec, PdfMarkupStyle, PdfMarkupEvidence } from "@permitzip/bim-kernel";
+export interface PdfMarkupFilter {
+  readonly assetRef?: string;
+  readonly digest?: string;
+  readonly page?: number;
+  readonly elementId?: string;
+}
+const PDF_OPTIONS = knownOptionKeys<PdfMarkupSpec>({ elementIds: true, note: true, style: true, evidence: true });
+const PDF_FILTER = knownOptionKeys<PdfMarkupFilter>({ assetRef: true, digest: true, page: true, elementId: true });
+function readPdf(ctx: ScriptContext, id: string, expectedVersion?: number) {
+  return onWorking(ctx, "PDF markup", model => {
+    const q = questionAt(model.elements, id);
+    const mark = pdfMarkupOf(q);
+    if (!q || !mark) throw new ScriptReadError("Read the PDF markup question by id. Check its page region and evidence before editing.");
+    if (expectedVersion !== undefined && mark.version !== expectedVersion)
+      throw new ScriptRunError("This PDF markup changed. Read the latest version before editing.");
+    return { q, mark };
+  });
+}
 
 type ClearOptions = { readonly status?: MarkupStatus };
 const CLEAR_OPTIONS = knownOptionKeys<ClearOptions>({ status: true });
@@ -433,6 +454,50 @@ function buildCommentPinPoints(at: Vec2, radiusMm = 4): Vec2[] {
  * points, then `markups.markAddressed` to yellow-line them after modelling.
  */
 export const markups = {
+  /** Pin a cut sheet region and a review question to existing elements in this branch. */
+  addPdf(ctx: ScriptContext, spec: PdfMarkupSpec): string {
+    assertKnownOptions(spec, PDF_OPTIONS, "markups.addPdf");
+    const id = ctx.id("pdf-mark");
+    for (const command of pdfMarkupCommands(id, spec)) ctx.edit(command);
+    return id;
+  },
+
+  /** Return public annotations only. File access and checking the exact bytes belong to the host. */
+  listPdf(ctx: ScriptContext, filter: PdfMarkupFilter = {}): readonly PdfMarkup[] {
+    assertKnownOptions(filter, PDF_FILTER, "markups.listPdf");
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "question")) throw new ScriptReadError('Add "question" to reads.kinds to list PDF markups.');
+    return onWorking(ctx, "markups.listPdf", model => {
+      const rows: PdfMarkup[] = [];
+      for (const q of questionsIn(model.elements)) {
+        const mark = pdfMarkupOf(q);
+        if (!mark) continue;
+        const { assetRef, digest, locator } = mark.evidence;
+        if (filter.assetRef !== undefined && filter.assetRef !== assetRef) continue;
+        if (filter.digest !== undefined && filter.digest !== digest) continue;
+        if (filter.page !== undefined && filter.page !== locator.page) continue;
+        if (filter.elementId !== undefined && !mark.elementIds.includes(filter.elementId)) continue;
+        rows.push(mark);
+      }
+      return rows;
+    });
+  },
+
+  /** Move or revise the existing question in place. A new evidence pin replaces the entire old one. */
+  updatePdf(ctx: ScriptContext, id: string, changes: Partial<PdfMarkupSpec>, expectedVersion?: number): void {
+    assertKnownOptions(changes, PDF_OPTIONS, "markups.updatePdf");
+    const { q, mark } = readPdf(ctx, id, expectedVersion);
+    const commands = pdfMarkupCommands(id, { ...mark, ...changes }, q);
+    if (!commands.length) throw new ScriptRunError("Nothing changed on this PDF markup.");
+    for (const command of commands) ctx.edit(command);
+  },
+
+  /** Remove the markup's native review question. Only accepts an unambiguous PDF markup. */
+  removePdf(ctx: ScriptContext, id: string, expectedVersion?: number): void {
+    readPdf(ctx, id, expectedVersion);
+    ctx.edit({ type: "delete_questions", questionIds: [id] });
+  },
+
   /** Whole-model preflight. Orphans cannot be found by enumerating active sheets. */
   orphaned(ctx: ScriptContext) {
     return onCompleteWorking(ctx, "markups.orphaned", model => orphanedMarkups(model, "whole-model"));

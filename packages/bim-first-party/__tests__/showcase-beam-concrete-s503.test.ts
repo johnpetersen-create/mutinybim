@@ -92,4 +92,6 @@ it("lists the project rule's check on each tie beam, though the beams stand in n
   // The page's words, without the markup between them.
   const page = sceneToSvg(buildSheetSceneFor(model, BEAM_CONCRETE_SHEET, { projectName: "Showcase" })).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   expect(page).toContain("LISTS IT AS NOT MET");
+  expect(page).toMatch(/Synthetic Showcase brief 1 §S-503/i);
+  expect(page).toMatch(/proposed/i);
 });

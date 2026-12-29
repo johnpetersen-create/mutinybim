@@ -14,7 +14,7 @@ export { importLevelSource } from "./field-evidence";
 export { checkImportFields, checkImportObjects, checkImportedObject, importObjectCheckRows, importObjectSourceReads, isObjectCheckProbe, type ImportObjectCheck, type ImportObjectSourceReads } from "./field-evidence";
 export { IFC_SET_KIND, hasKeptSets, hostedCuts, hostedOpenings, keptProperty, keptQuantitiesHold, keptSetKey, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, keptValueText, mergeKeptSets, sharedKeptSetIds, withoutGroupPhasesAndStage, type IfcSetRecord } from "./kept-sets";
 export { IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, IFC_IMPORT_RECORD_LABEL, ifcImportOf, ifcImportSummaries, ifcImportsOf, importFingerprint, importIdPrefix, withoutIfcImports, type IfcImportFile, type IfcImportRecord, type IfcImportStorey, type IfcImportSummary, type ReadImportSource } from "./import-record";
-export { ifcImportRecord, type IfcImportRecordInput } from "./write-import-record";
+export { ifcImportRecord, importStoreyLevels, importedAssetRefs, type IfcImportRecordInput } from "./write-import-record";
 export { simpleRing as simplePrismRing } from "./prism-evidence";
 export { SOLID_COMPONENTS, UNNAMED_MATERIAL, ifcLayerCategoryOf, layerFunctionOf } from "./material-layers";
 export { IMPORTED_MATERIAL_COLOR, type ImportMaterial, type ImportMaterialLook } from "./material-look";

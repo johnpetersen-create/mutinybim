@@ -45,3 +45,21 @@ it("charges both copies of a shared record and copies values before later mutati
     expect(() => copyPlainData(out, invalid, { ...limits, ...less })).toThrow("invalid data");
   }
 });
+
+it("omits only the selected own undefined root field when explicitly requested", () => {
+  const input = Object.freeze({ name: "cart", optional: undefined });
+  expect(() => copyPlainData(input, invalid)).toThrow("invalid data");
+  const copy = copyPlainData(input, invalid, undefined, "optional");
+  expect(copy).toEqual({ name: "cart" });
+  expect(Object.hasOwn(copy, "optional")).toBe(false);
+  expect(Object.hasOwn(input, "optional")).toBe(true);
+  const read = jest.fn(() => undefined);
+  for (const item of [
+    { optional: undefined, another: undefined },
+    { optional: { optional: undefined } },
+    { optional: [undefined] },
+    Object.defineProperty({ optional: undefined }, "optional", { enumerable: false }),
+    { get optional() { return read(); } },
+  ]) expect(() => copyPlainData(item, invalid, undefined, "optional")).toThrow("invalid data");
+  expect(read).not.toHaveBeenCalled();
+});

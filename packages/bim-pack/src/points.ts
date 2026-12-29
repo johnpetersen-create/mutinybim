@@ -56,6 +56,7 @@ import { EXPORT_TARGET_POINT, IMPORT_SOURCE_POINT, exportTargetRowProblems, impo
 import { UNIT_KIND_POINT, unitKindRowProblems } from "@permitzip/bim-units/kinds";
 import { LOAD_SECTION_POINT, loadSectionRowProblems } from "@permitzip/bim-kernel";
 import { CATALOG_ENTRY_POINT, DIAGRAM_LAYOUT_POINT, FITTING_FAMILY_POINT, VIEW_GRAPHICS_POINT, catalogEntryRowProblems, diagramLayoutRowProblems, fittingFamilyRowProblems, viewGraphicsRowProblems } from "@permitzip/bim-kernel";
+import { GRAPHICS_PROFILE_POINT, graphicsProfileRowProblems } from "@permitzip/bim-kernel";
 import { RATING_KIND_POINT, ROUTE_CONSTRAINT_POINT, ratingKindRowProblems, routeConstraintRowProblems } from "@permitzip/bim-kernel/rated-routes";
 import { CALC_SHEET_POINT, calcSheetRowProblems } from "@permitzip/bim-kernel/calc-sheets";
 import { CLASS_PLAN_GRAPHICS_POINT, PART_BEHAVIOR_POINT, classPlanGraphicsRowProblems, partBehaviorRowProblems } from "@permitzip/bim-kernel";
@@ -414,6 +415,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(CATALOG_ENTRY_POINT, (items) => catalogEntryRowProblems(items), null),
   known(DIAGRAM_LAYOUT_POINT, (items) => diagramLayoutRowProblems(items), null),
   known(VIEW_GRAPHICS_POINT, (items) => viewGraphicsRowProblems(items), null),
+  known(GRAPHICS_PROFILE_POINT, (items) => graphicsProfileRowProblems(items), null),
   known(RATING_KIND_POINT, (items) => ratingKindRowProblems(items), null),
   known(ROUTE_CONSTRAINT_POINT, (items) => routeConstraintRowProblems(items), null),
   known(PART_BEHAVIOR_POINT, (items) => partBehaviorRowProblems(items), null),

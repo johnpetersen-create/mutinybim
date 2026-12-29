@@ -19,6 +19,7 @@ import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
+import { ExactSlabs } from "./slab-shape";
 import { samePoint } from "../routing/geometry";
 import { joinRuns, partConnectorAt } from "./joins";
 import type { PlannedFitting } from "./extension-origins";
@@ -85,6 +86,8 @@ export interface PlanImportOptions {
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
   readonly rules?: readonly ImportRuleDef[];
+  /** Override the steps this plan may spend checking slab meshes (tests); default `SLAB_MESH_CHECK_STEPS`. */
+  readonly meshCheckSteps?: number;
 }
 
 const LEVEL_MATCH_MM = 50;
@@ -648,6 +651,9 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
 
   // Parts a product came in with (a roof's slabs), by the part's id: the product's id.
   const cameWith = new Map<string, string>();
+  // A slab its rule refuses is asked for again, at the end, as a generic model of its exact shape.
+  const exactSlabs = new ExactSlabs(map.unclassed, partIds, opts.meshCheckSteps);
+
   const fallbackRulesByEntity = new Map<string, ImportRuleDef[]>();
   for (const rule of rules) {
     if (!rule.fallbackForEntities?.length) continue;
@@ -673,8 +679,9 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     // A part rule can reserve a shared type. Refuse before that happens if no instance could land.
     const blocked = choice.rule.id === "kernel.part" && opts.blockedPartDisciplines?.get(cls.discipline);
     if (blocked) {
-      stay(cls.id, cls.id, cls.label, blocked);
-      linkedEvidence(product, blocked);
+      const left = exactSlabs.staying(product, choice, blocked);
+      stay(left.cls.id, left.cls.id, left.cls.label, left.reason);
+      linkedEvidence(product, left.reason);
       continue;
     }
     let selectedGroup: SizeGroup | undefined;
@@ -743,6 +750,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       converted: convertedRecord,
       product: productOf,
       joinedTo,
+      meshChecks: exactSlabs.meshChecks,
       sameType,
       group: (sourceId) => groups.get(sourceId) ?? null,
       shared: <T extends BimElement>(key: string, make: () => T | string): T | string => {
@@ -796,13 +804,21 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       }
     }
     if (!result.ok) {
+      // A slab its rule refused is asked for once more as a generic model of its exact shape.
+      const again = exactSlabs.again(product, choice, result.reason);
+      if (again) {
+        chosen.push(again);
+        continue;
+      }
+      const left = exactSlabs.staying(product, choice, result.reason);
       // A subclass can inherit the parent’s IFC home and win the rule lookup on depth alone.
       // With no native record to recognize, report the inherited home unless the file proves
       // the more specific class.
       const parent = !cls.ifc && cls.parent ? registry.getClass(cls.parent) : undefined;
-      const reported = parent && !parent.abstract && ctx.saysClass?.(product, parent.id) === false ? parent : cls;
-      stay(reported.id, reported.id, reported.label, result.reason);
-      linkedEvidence(product, result.reason);
+      // A slab asked for twice is reported as its own class (`staying`), not the generic one asked the second time.
+      const reported = left.cls !== cls ? left.cls : parent && !parent.abstract && ctx.saysClass?.(product, parent.id) === false ? parent : cls;
+      stay(reported.id, reported.id, reported.label, left.reason);
+      linkedEvidence(product, left.reason);
       continue;
     }
     const named = namedClass(result.records, convertedClass, product, registry, planned);
@@ -1018,7 +1034,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
+    notes: [...(floors ? [floors.note] : []), ...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes(), ...[exactSlabs.layersNote(converted), exactSlabs.edgesNote(converted)].filter((n): n is string => n !== null)],
     summary,
     ...(sizeGroups.size ? { pipeSizeReview: {
       total: sizeGroups.size,

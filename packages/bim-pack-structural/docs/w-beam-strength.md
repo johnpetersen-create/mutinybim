@@ -267,7 +267,7 @@ design.
   refuse to use them until each required property's provenance-bound evidence
   is explicitly reviewed and recorded.
 
-## Kernel integration questions for Kenny
+## Open kernel integration questions
 
 The standalone calculation and explicit script path need no kernel changes.
 Library-backed Inspector access is blocked by the current field contract:
@@ -298,6 +298,6 @@ actor/approval semantics, and a stable record of the sizing inputs the
 proposal read. The existing `COMMAND_POINT` dispatches only when a script or
 user invokes a command, while `registerEditHook` is internal and is not a
 published add-on extension contract. These lifecycle gaps prevent safe
-automatic initial sizing. Until Kenny chooses that shared contract, sizing
+automatic initial sizing. Until that shared contract is chosen, sizing
 remains explicit; no polling, hidden mutation, or parallel event system is
 introduced.

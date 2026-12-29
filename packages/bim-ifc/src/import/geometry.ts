@@ -2,7 +2,7 @@ import { geometryAt, MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTr
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { indexedLinePath, indexedRun } from "./indexed-path";
 import { IndexedFaces } from "./indexed-faces";
-import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-faces";
+import { closedMesh, mergeCoplanar, overLimit, windingKept, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
@@ -467,6 +467,8 @@ export class GeometryReader {
       : faces.some(face => face.loops.reduce((size, loop) => size + loop.length, 0) > MESH_FACE_CORNERS);
     if (tooLarge) return { unread: `a face of it has more than ${MESH_FACE_CORNERS.toLocaleString("en-US")} corners` };
     if (faces instanceof IndexedFaces) faces = this.placedFaces(faces, frame);
+    // Wound as the file winds them, also through a frame that mirrors.
+    faces = windingKept(faces, frame.x, frame.y, frame.z);
     const triangles: number[] = [];
     for (const face of faces) {
       const tris = faceTriangles(face.loops);

@@ -18,7 +18,7 @@ function plainPrototype(value: object, array: boolean): boolean {
 /** Undefined signals rejection. Check descriptors once, without invoking getters,
  * iterators or serializers. A shared reference costs its full size on each use.
  * Validation alone keeps only the active path and key lists. */
-function plainData(value: unknown, copy: boolean, limits: DataLimits): unknown {
+function plainData(value: unknown, copy: boolean, limits: DataLimits, omitUndefinedKey?: string): unknown {
   if (![limits.depth, limits.entries, limits.characters].every(n => Number.isSafeInteger(n) && n >= 0)) return undefined;
   const active = new Set<object>();
   let entries = limits.entries, characters = limits.characters;
@@ -40,6 +40,9 @@ function plainData(value: unknown, copy: boolean, limits: DataLimits): unknown {
       if (typeof key !== "string" || (array ? key !== String(i) : (characters -= key.length) < 0)) return undefined;
       const field = Object.getOwnPropertyDescriptor(v, key);
       if (!field?.enumerable || !Object.hasOwn(field, "value")) return undefined;
+      // Only a declared optional data field of the root record can stand for omission.
+      // Accessors, hidden fields, array slots and nested undefined values remain invalid.
+      if (depth === 0 && !array && key === omitUndefinedKey && field.value === undefined) continue;
       const data = visit(field.value, depth + 1);
       if (data === undefined) return undefined;
       // A literal "__proto__" must remain an own data property.
@@ -56,8 +59,8 @@ export function isPlainData(value: unknown, limits: DataLimits = DEFAULTS): bool
 }
 
 /** Keep the inspected values even if the caller changes the original afterwards. */
-export function copyPlainData<T>(value: T, invalid: () => never, limits: DataLimits = DEFAULTS): T {
-  const result = plainData(value, true, limits);
+export function copyPlainData<T>(value: T, invalid: () => never, limits: DataLimits = DEFAULTS, omitUndefinedKey?: keyof T & string): T {
+  const result = plainData(value, true, limits, omitUndefinedKey);
   if (result === undefined) return invalid();
   return result as T;
 }

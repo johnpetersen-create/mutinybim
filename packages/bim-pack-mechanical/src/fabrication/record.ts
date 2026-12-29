@@ -3,7 +3,7 @@ import type { CatalogEntryTypeRow } from "@permitzip/bim-kernel";
 import { z } from "zod";
 
 /**
- * What a sheet metal shop works to for one group of rectangular duct, and the
+ * What a sheet metal shop works to for one group of ducts, and the
  * catalog record (`mechanical.duct_cut_list`) that keeps it in the model. The drawings,
  * the list and the view all read the one record, so they can't disagree.
  *
@@ -23,6 +23,13 @@ const fields = {
     densityKgM3: z.number().gt(0).max(25_000).describe("For the weight."),
   }),
   jointLengthMm: z.number().min(50).max(20_000).describe("Finished length of a full joint of straight duct."),
+  round: z.strictObject({
+    seam: z.literal("longitudinal"),
+    diameter: z.enum(["inside", "neutral", "outside"]),
+    ends: z.literal("plain"),
+    minimumJointLengthMm: z.number().min(1).max(20_000),
+    maxBlankWidthMm: z.number().positive(),
+  }).optional().describe("Opt in to straight, rolled round duct with a longitudinal seam and plain ends."),
   seam: z.strictObject({
     name: words(60),
     pocketMm: allowance.describe("Sheet added along the edge that holds the pocket half of the seam."),

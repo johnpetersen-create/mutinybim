@@ -1,6 +1,6 @@
 import { ADDON_HOSTED_ELEMENT_KINDS, DEDICATED_SPACE_RULE, forEachRingEdge, clearanceDepth, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, hostWord, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
-import { linkedTopAt, openingKeepOutZones, type Opening } from "@permitzip/bim-kernel";
+import { linkedTopAt, openingKeepOutZones, partIsSlab, type Opening } from "@permitzip/bim-kernel";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import { linkedClearanceMiss } from "../../geometry/linked-faces";
 import type { BodyRecord } from "../../index-state";
@@ -60,8 +60,8 @@ function intruders(ctx: RuleContext, part: PartInstance, box: Aabb): BodyRecord[
     const el = ctx.model.elements[b.elementId];
     // The linked wall is the physical obstacle. Its analytical copy only bounds rooms for loads.
     if (isAnalyticalStandIn(el)) return false;
-    // A run connected to this part meets it by design; a slab or room is what the zone stands on, not in it.
-    return el !== undefined && el.kind !== "slab" && el.kind !== "room" && !ctx.joined(part.id, b.elementId);
+    // A run connected to this part meets it by design; a slab (a part that stands for one too) or room is what the zone stands on, not in it.
+    return el !== undefined && el.kind !== "slab" && el.kind !== "room" && !partIsSlab(ctx.model.elements, el) && !ctx.joined(part.id, b.elementId);
   });
 }
 
@@ -269,7 +269,7 @@ function checkOpeningZones(ctx: RuleContext, opening: Opening): void {
 export const clearanceRules: readonly RuleDef[] = [
   {
     id: "clearance-intrusion",
-    version: 3,
+    version: 4,
     pack: "clearance",
     constructability: "no service clearance",
     severity: "error",

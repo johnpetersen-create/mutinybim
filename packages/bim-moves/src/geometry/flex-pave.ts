@@ -99,7 +99,7 @@ export function proveFlexPave(value:FlexPaveInput) {
     status:met?"met":witness?.row===id?"short":"not_proven"}));
   const travel={input:i,verified:met?i.driver:null};
   const obstacles={verdict,stop,rows,failure:witness};
-  const declared={schema:FLEX_PAVE_SCHEMA,kind:"flex-pave" as const,assumptions,travelDigest:sha(travel),obstacleDigest:sha(obstacles)};
+  const declared={schema:FLEX_PAVE_SCHEMA,kind:"flex-pave" as const,assumptions:[...assumptions] as const,travelDigest:sha(travel),obstacleDigest:sha(obstacles)};
   const stored={...declared,travel,obstacles,tree};
   return {...stored,digest:sha(declared),storedDigest:sha(stored)};
 }

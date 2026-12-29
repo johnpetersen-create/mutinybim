@@ -543,7 +543,7 @@ interface Tables {
 class GameReader {
   readonly tables: Tables;
 
-  constructor(private readonly ctx: ScriptContext, private readonly model: ModelState, private readonly caller: string, private readonly level: string | null, from: WalkBindings = {}) {
+  constructor(private readonly ctx: ScriptContext, private readonly model: ModelState, private readonly caller: string, private readonly level: string | null, from: WalkBindings = {}, private readonly partRefs: "names-or-ids" | "ids" = "names-or-ids") {
     this.tables = { levels: { ...from.levels }, parts: { ...from.parts }, places: { ...from.places } };
   }
 
@@ -597,7 +597,7 @@ class GameReader {
   }
 
   part(given: GamePart, what: string): string {
-    if (typeof given === "string" && Object.hasOwn(this.tables.parts, given)) return given;
+    if (this.partRefs === "names-or-ids" && typeof given === "string" && Object.hasOwn(this.tables.parts, given)) return given;
     const id = typeof given === "string" ? given : given?.id;
     const { id: known, mark } = this.thing(id, what);
     return this.named(this.tables.parts, known, mark || known);
@@ -835,14 +835,18 @@ function startCamera(game: WalkGame, model: ModelState): View3dCamera | null {
   return { eye: { x, y, z: z + EYE_MM }, target: { ...target, z: z + EYE_MM }, up: { x: 0, y: 0, z: 1 }, fovDeg: 60, orthoHeightMm: 3000 };
 }
 
+function saveGame(ctx: ScriptContext, spec: GameSpec, partRefs: "names-or-ids" | "ids"): string {
+  const caller = "games.save";
+  assertKnownOptions(spec, GAME_OPTIONS, caller);
+  if (typeof spec.level !== "string") throw new ScriptRunError(`${caller} needs the level the game is on.`);
+  return store(ctx, caller, spec, (model, name) => checked(caller, new GameReader(ctx, model, caller, spec.level, {}, partRefs).game(spec, spec.title ?? name)));
+}
+
 /** Games people play while walking through the model in 3D. The rules are data saved on a view: no script runs while someone plays. */
 export const games = {
   /** Save a game on a 3D view. Returns the view's id. */
   save(ctx: ScriptContext, spec: GameSpec): string {
-    const caller = "games.save";
-    assertKnownOptions(spec, GAME_OPTIONS, caller);
-    if (typeof spec.level !== "string") throw new ScriptRunError(`${caller} needs the level the game is on.`);
-    return store(ctx, caller, spec, (model, name) => checked(caller, new GameReader(ctx, model, caller, spec.level).game(spec, spec.title ?? name)));
+    return saveGame(ctx, spec, "names-or-ids");
   },
 
   /** A saved game as data, to look at, change, or hand to `games.reuse` in another project. */
@@ -934,7 +938,8 @@ export const games = {
    * What the design keeps them from doing is measured first and comes back as a list to fix it from. Rerun the same game only after reviewing and explicitly cleaning up previously claimed props; no saved binding authorizes moving or deleting a physical part.
    */
   serviceCall(ctx: ScriptContext, spec: ServiceCallSpec): Promise<ServiceCall> {
-    return serviceCall(ctx, spec, games.save);
+    // A measured element id can also be the binding name of an earlier part.
+    return serviceCall(ctx, spec, (context, game) => saveGame(context, game, "ids"));
   },
 
   /** The games saved in the model. */

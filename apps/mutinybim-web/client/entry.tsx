@@ -120,9 +120,10 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
   },
   drawingFiles: {
     list: (_project, signal) => listDrawingFiles(filesBase.slice(0, -1), signal),
-    async read(_project, id) {
+    uploadPdf: data.access === 'view' ? undefined : (_project, file, signal) => uploadFile(data.modelId, file, signal),
+    async read(_project, id, signal) {
       if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
-      const reply = await fetch(filesBase + id)
+      const reply = await fetch(filesBase + id, { signal, cache: 'no-store' })
       if (!reply.ok || Number(reply.headers.get('content-length')) > 150 * 1024 ** 2) throw new Error('Unable to open this drawing.')
       return reply.blob()
     },

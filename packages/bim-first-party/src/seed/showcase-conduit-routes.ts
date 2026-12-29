@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_SETTINGS, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { racewayProductDefinition } from "@permitzip/bim-pack-electrical";
 import { showcaseTable } from "./showcase-table";
 
 /**
@@ -45,6 +46,19 @@ export function showcaseConduitRoutes(): readonly Command[] {
   const [west, east] = WAY_ROUND_X;
   const north = start.y + OFFSET_MM;
   return [
+    // A separate product study outside the route search region. See the raceway-product script.
+    {
+      type: "place_part", partId: "e207-ll", typeId: "showcase-e207-ll", levelId: "L1", mark: "LL-1",
+      position: at(2, 0), offsetMm: 1000, partType: racewayProductDefinition({
+        maker: "Synthetic", catalog: "LL-1", source: "Example drawing A, page 1", conduitType: "emt",
+        tradeInches: 0.75, outsideDiameterMm: 23.42, internalAreaMm2: 343,
+        kind: "LL", widthMm: 48, lengthMm: 160, depthMm: 55,
+        hubs: [
+          { face: "top", offsetMm: [0, 0], projectionMm: 20, diameterMm: 30 },
+          { face: "left", offsetMm: [0, 0], projectionMm: 20, diameterMm: 30 },
+        ],
+      }),
+    },
     {
       type: "create_element", elementId: "e207-footing", kind: "component", category: "footing", classId: "struct.footing_pad", levelId: "L1",
       placement: { kind: "point", position: at(10, 9.5) }, size: { widthMm: 5 * FT, depthMm: 5 * FT }, values: { "struct.footing_thickness_mm": 1.5 * FT },
@@ -75,6 +89,17 @@ export function showcaseConduitRoutesSheet(model: ModelState): readonly Command[
     },
     { type: "create_sheet", sheetId: CONDUIT_ROUTES_SHEET, number: "E-207", name: "CONDUIT ROUTE SUGGESTIONS", discipline: "electrical", group: "Electrical", sortOrder: 509 },
     { type: "place_viewport", viewportId: "vp-e207-plan", sheetId: CONDUIT_ROUTES_SHEET, viewId: PLAN, center: { x: 402, y: 330 } },
+    {
+      type: "create_view", viewId: "view-e207-body", name: "LL conduit body", viewType: "floor_plan",
+      crop: { min: at(1.7, -0.4), max: at(2.3, 0.4) },
+      props: { level: "Level 1", discipline: "electrical", scale: 2, showLineCodes: false, groupDisplay: { [CONDUIT_ROUTES_GROUP]: "show" } },
+    },
+    { type: "place_viewport", viewportId: "vp-e207-body", sheetId: CONDUIT_ROUTES_SHEET, viewId: "view-e207-body", center: { x: 670, y: 107 } },
+    {
+      type: "create_text_note", itemId: "note-e207-body", ownerId: CONDUIT_ROUTES_SHEET, at: { x: 595, y: 203 }, width: 155, textSize: 3.2,
+      paragraphs: [{ runs: [{ text: "LL-1   /   3/4 IN. EMT CONDUIT BODY", bold: true }] },
+        { runs: [{ text: "Separate fitting study from synthetic dimensions. See the raceway-product script." }] }],
+    },
     showcaseTable(CONDUIT_ROUTES_SHEET, CONDUIT_ROUTES_TABLE, 5, 45, 45, 520, "1 IN. EMT ROUND A 24 IN. COLUMN, 3 IN. CLEAR", [
       "Route | Result | Length (ft) | Bends | Total bend (deg)",
       ...CONDUIT_ROUTES_ROWS.map((r) => `${r.route} | ${r.result} | ${r.length} | ${r.bends} | ${r.bendDeg}`),

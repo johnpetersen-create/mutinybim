@@ -160,6 +160,11 @@ export interface DeterminationElement extends ModelElementBase {
 
 // ── Rules (what a source supplies; record kind `rule` for the local source) ─
 
+/** The same section label for the decision timeline, schedules and script queries. */
+export function ruleCitationLabel(citation: RuleCitation): string {
+  return `${citation.instrument} ${citation.edition} §${citation.section}`;
+}
+
 export interface RuleCitation {
   /** The instrument ("IBC", "a standard", "a local code"). */
   readonly instrument: string;

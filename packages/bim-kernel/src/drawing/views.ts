@@ -110,6 +110,7 @@ import { annotation3dState, noteIn3dView } from "../annotation/view3d-anchors";
 import { annotationReads, leadersOf, noteIn2dView, noteReferenceProblems } from "../annotation/anchor-resolution";
 import { obstaclesFromScene, reportLeaderRoute, routeLeader } from "../annotation/leader-routing";
 import { sheetAnnotationReferenceProblems } from "./annotation-ref-check";
+import { graphicsProfileOf, profiledPrimitive, sheetGraphicsProfileProblems, type GraphicsProfile } from "./graphics-profile";
 import { PATTERN_DASH, categoryOf, drawDetailItem, hatchSegments, inkDrawingLines } from "../annotation/detailing";
 import { isAnnotationShape, styledItemPlan, type StyledItemPlan } from "./graphic-style-items";
 import type { SheetRevision } from "../documents";
@@ -4048,6 +4049,7 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
  * result does not depend on drawing order. Only the leader primitives of those notes are replaced; nothing else moves.
  */
 function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, routes: PendingRoute[]): void {
+  const profile = graphicsProfileOf(model, view);
   const skip = new Set<number>();
   for (const r of routes) for (let i = r.start; i < r.start + r.count; i++) skip.add(i);
   const shapes = new Map<string, string>();
@@ -4079,7 +4081,10 @@ function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, rout
     }
     const drawn = noteDrawing(r.item, p.toPaper, undefined, unitSystemOf(model), paths);
     if (!drawn) continue;
-    replaced.set(r, drawn.primitives.map((prim) => (r.halftone && !(prim.kind === "fill" && prim.grey >= 0.99) ? halftoned(prim) : prim)));
+    replaced.set(r, drawn.primitives.map((prim) => {
+      const sized = profile ? profiledPrimitive(model, profile, r.item, prim) : prim;
+      return r.halftone && !(sized.kind === "fill" && sized.grey >= 0.99) ? halftoned(sized) : sized;
+    }));
   }
   for (const r of [...routes].sort((a, b) => b.start - a.start)) {
     const next = replaced.get(r);
@@ -4097,6 +4102,7 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
   // Detailing linework clips to the view's window on paper, like the model's own.
   const window = boxAround(boxCorners(p).map(p.toPaper));
   const tagPrints = placedTagFilter(model, view, p);
+  const profile = graphicsProfileOf(model, view);
   const aboveCut = hostsDrawn ? planCutLeavesOut(model, view) : null;
   // A tag on an element hidden by id still takes the tone the view gives its category.
   const shown = view.props?.hiddenElementIds?.length ? { ...view, props: { ...view.props, hiddenElementIds: [] } } : view;
@@ -4127,8 +4133,15 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
     if (item.shape === "tag" && !tagPrints(item)) continue;
     const from = p.prims.length;
     drawing(p, { item: item.shape });
-    drawItemInModel(p, drawn, a, b, ctx, window, model);
+    drawItemInModel(p, drawn, a, b, ctx, window, model, profile);
     drawing(p);
+    // The stored item decides the width, not the plan a style drew it through.
+    if (profile) {
+      for (let i = from; i < p.prims.length; i++) {
+        const prim = p.prims[i];
+        if (prim) p.prims[i] = keepUnclipped(p, prim, profiledPrimitive(model, profile, item, prim));
+      }
+    }
     let makeHalftone = look.halftone === true || halftoneById(view.props, item.id);
     // Preserve host-category / discipline halftone when a room/space or underlay element is tagged (so moving a halftoned room label stays halftoned).
     if (!makeHalftone && item.shape === "tag" && item.tag) {
@@ -4185,9 +4198,15 @@ function halftoned(prim: Primitive): Primitive {
   return prim.kind === "line" || prim.kind === "circle" || prim.kind === "fill" || prim.kind === "text" ? { ...prim, tone: "halftone" } : prim;
 }
 
-function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState): void {
+/** A replaced annotation primitive stays exempt from the model crop. */
+function keepUnclipped(p: Painter, before: Primitive, after: Primitive): Primitive {
+  if (before !== after && p.unclipped?.has(before)) p.unclipped.add(after);
+  return after;
+}
+
+function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState, profile: GraphicsProfile | null = null): void {
   const drawnDetail: Primitive[] = [];
-  if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: p.toPaper, scale: p.scale, prims: drawnDetail }, item)) {
+  if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: p.toPaper, scale: p.scale, prims: drawnDetail, ...(profile ? { patternMm: profile.patternMm } : {}) }, item)) {
     inkDrawingLines(drawnDetail, 0, item.lineStyle);
     for (const prim of drawnDetail) {
       if (prim.kind === "line") {
@@ -5384,12 +5403,17 @@ export function buildSheetBaseScene(
 ): SheetScene {
   // Resolve model-specific fields before choosing the sheet cache key.
   const capitals = organizationOf(model).printCapitals;
-  const scene = withDrawingCapitals(capitals, () => withModelStatePacks(model, () => buildSheetBaseSceneInScope(model, sheetId, opts, capitals)));
+  // Check the same add-ons that supplied the actual strokes, even when the caller is viewing another model.
+  const { scene, graphicsProfileProblems } = withModelStatePacks(model, () => ({
+    scene: withDrawingCapitals(capitals, () => buildSheetBaseSceneInScope(model, sheetId, opts, capitals)),
+    graphicsProfileProblems: sheetGraphicsProfileProblems(model, sheetId),
+  }));
   // Only when something on the sheet names a style, so every other scene (and its hash) is untouched.
   const graphicStyleUse = sheetGraphicStyleUse(model, sheetId, (view) => sectionStyleGaps(model, view));
   const annotationRefProblems = sheetAnnotationReferenceProblems(model, sheetId);
   const withStyle = graphicStyleUse ? { ...scene, graphicStyleUse } : scene;
-  return annotationRefProblems ? { ...withStyle, annotationRefProblems } : withStyle;
+  const checked = annotationRefProblems ? { ...withStyle, annotationRefProblems } : withStyle;
+  return graphicsProfileProblems ? { ...checked, graphicsProfileProblems } : checked;
 }
 
 function buildSheetBaseSceneInScope(

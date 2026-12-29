@@ -41,6 +41,7 @@ draftingCallouts = drafting:callouts
 draftingComponentOptions = drafting:component_options
 draftingDetailSource = drafting:detail_source
 draftingGraphicStyles = drafting:graphic_styles
+draftingGraphicsProfile = drafting:graphics_profile
 draftingLineColour = drafting:line_colour
 elementTypes = elements:types
 elementsCeilings = elements:ceilings
@@ -262,6 +263,7 @@ drafting:callouts
 drafting:component_options
 drafting:detail_source
 drafting:graphic_styles
+drafting:graphics_profile
 drafting:line_colour
 elements:ceilings
 elements:core
@@ -460,6 +462,7 @@ drafting:callouts
 drafting:component_options
 drafting:detail_source
 drafting:graphic_styles
+drafting:graphics_profile
 drafting:line_colour
 elements:ceilings
 elements:core

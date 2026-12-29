@@ -208,7 +208,8 @@ export const GRAPHIC_STYLE_FIELDS_DRAWN: Readonly<Record<string, readonly string
   ...Object.fromEntries(LINEWORK_ITEM_SHAPES.map((shape) => [`item:detail:${shape}`, LINEWORK_ITEM_FIELDS])),
 };
 
-const NON_VISUAL_STYLE_FIELDS: ReadonlySet<string> = new Set(["type", "name", "order"]);
+// `lineRole` draws only where a graphics profile does, which reads it from the stored style (`drawing/graphics-profile.ts`).
+const NON_VISUAL_STYLE_FIELDS: ReadonlySet<string> = new Set(["type", "name", "order", "lineRole"]);
 
 /** Fields a style sets that this surface does not draw, in the style's own order. */
 export function undrawnStyleFields(style: GraphicStyleEntry, surface: string): string[] {

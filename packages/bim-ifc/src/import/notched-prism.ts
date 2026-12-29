@@ -16,10 +16,26 @@ export interface NotchedPrismFace {
 }
 
 /**
+ * How far the head of a side may stand from over its foot and the side still count as upright, mm: as far as a notch
+ * may already reach past the outline (`MESH_NOTCH_WIDTH_MM`), so a lean squared off is never moved further than a
+ * notch filled in. File noise is hundredths of a millimetre; an edge cut on a slant (a hip, a bevel) leans tens to
+ * hundreds of millimetres, and is the slab's own shape.
+ */
+const MESH_LEAN_MM = MESH_NOTCH_WIDTH_MM;
+
+/** Whether a face taller than a notch is out of upright: its head further than `MESH_LEAN_MM` from over its foot. */
+function leans(f: NotchedPrismFace, maxNotchDepth: number): boolean {
+  const zs = f.loops.flat().map((p) => p.z);
+  const height = Math.max(...zs) - Math.min(...zs);
+  return height > maxNotchDepth && height * Math.abs(f.normal.z) > MESH_LEAN_MM * Math.hypot(f.normal.x, f.normal.y);
+}
+
+/**
  * A closed shell that is one flat footprint pushed straight up but for shallow notches, slots and rebates cut into
  * it, as the prism without them: its larger flat cap (the bottom or the top, one face, holes and all) is the outline,
  * every corner is within `min(MESH_NOTCH_DEPTH_MM, thickness * MESH_NOTCH_DEPTH_RATIO)` of the bottom or the top,
- * every corner is over that outline or within `MESH_NOTCH_WIDTH_MM` of its edge, and the shell's own volume
+ * every corner is over that outline or within `MESH_NOTCH_WIDTH_MM` of its edge, no side taller than a notch leans
+ * (a slanted edge is the slab's own shape, not a notch to fill), and the shell's own volume
  * (origin-shifted for georeferenced coordinates) is within `MESH_NOTCH_VOLUME` of the prism's.
  */
 export function notchedPrismFromFaces(faces: readonly NotchedPrismFace[], volumeFaces: readonly NotchedPrismFace[] = faces): ImportExtrusion | string {
@@ -34,6 +50,7 @@ export function notchedPrismFromFaces(faces: readonly NotchedPrismFace[], volume
   const lying = faces.filter((f) => Math.max(...zs(f)) - Math.min(...zs(f)) <= MESH_PRISM_MM);
   // Every corner near the bottom or the top: a step, pocket or channel reaching deeper isn't a notch.
   if (!all.every((p) => p.z - zMin <= maxNotchDepth || zMax - p.z <= maxNotchDepth)) return "a step deeper than a notch";
+  if (faces.some((f) => leans(f, maxNotchDepth))) return "a side that isn't upright";
   const area = (loop: readonly ImportPoint[]): number =>
     Math.abs(
       loop.reduce((sum, p, i) => {

@@ -9228,13 +9228,15 @@ export default defineScript({
 
 ## documents.codeReferences
 
-List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id.
+List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id. For a live schedule of local records, use documents.schedule with classes: ["doc.code_reference"] and columns such as citation, section, title, summary, discipline, verification, scope and anchors. Use groups: ["instrument", "edition"] with sort: ["section"] for natural digit ordering (A.2 before A.10). Sorting follows the section text, without interpreting ranges or legal hierarchy. Verification describes the reference itself. Bound external snapshots are excluded from the schedule. See code-reference-schedule.
 
 ```ts
 codeReferences(ctx: ScriptContext, options?: { readonly discipline?: string; readonly elementId?: string }): readonly CodeReferenceSummary[]
 ```
 
-Topics: code, code study, codemap, rule, citation, requirements source, compliance
+Topics: code, code study, codemap, rule, citation, requirements source, compliance, doc.code_reference, code reference schedule
+
+Search phrases: print code references, schedule local rules, schedule citations, code study schedule, code references on a sheet, schedule code references
 
 <details><summary>Example script</summary>
 

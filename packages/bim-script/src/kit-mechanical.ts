@@ -2786,7 +2786,7 @@ export const mechanical = {
   },
 
   /**
-   * Rectangular duct laid flat for the sheet metal shop: straight duct split
+   * Rectangular and opted-in straight round duct laid flat: straight duct split
    * into joints, and flat-sided transitions, each with its mark, quantity,
    * gauge, blank size, area and weight. The gauge, joint length, seam and
    * connector sizes are yours to give; none is assumed. Whatever can't be laid

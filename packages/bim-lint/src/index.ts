@@ -63,7 +63,7 @@ export { UniformGrid } from "./spatial/grid";
 export { aabbOfPoints, aabbOverlap, visitConvexEdges, clearanceGap, facetDepthMm, type ClearanceGap } from "./geometry/convex";
 export { p3 } from "./geometry/convex";
 export { classSolidConvexes, measuredOnOutline, partPieces, partPrimitives, placedFloor } from "./shapes";
-export { elementShape, elementName, linkedStraightSolid, convexHull2, isTangentJoint, partApproximation } from "./shapes";
+export { elementShape, elementName, linkedStraightSolid, convexHull2, isTangentJoint, partApproximation, coarsePieces } from "./shapes";
 export { bodiesNear, bodyReadKinds, type NearbyBodies, type NearbyBody, type UnreadBody } from "./nearby-bodies";
 export { clearanceEvidence, clearanceReadings, type ClearanceEvidence, type ClearanceEvidenceBody, type ClearanceEvidenceStatus, type ClearanceReading, type ClearanceReadingOptions, type ClearanceReadings } from "./clearance-readings";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";

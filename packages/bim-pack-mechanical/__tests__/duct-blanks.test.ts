@@ -212,3 +212,53 @@ describe("a modeled run", () => {
     expect(write([])).toThrow(/Choose one saved duct cut list/);
   });
 });
+
+describe("rolled round straight joints", () => {
+  const round = { seam: "longitudinal", ends: "plain", diameter: "inside", minimumJointLengthMm: 100, maxBlankWidthMm: 1200 } as const;
+  const settings = {
+    round, jointLengthMm: 1500, seam: { name: "Longitudinal lock", pocketMm: 20, flangeMm: 6 },
+    connector: { name: "Separate sleeve", allowanceMm: 0, cornerNotchMm: 0 },
+  };
+  const model = build(main({ shape: "round", diameter: 300 }, 10));
+
+  it.each([["inside", 300.7], ["neutral", 300], ["outside", 299.3]] as const)("develops the mid-thickness wrap from %s diameter", (diameter, neutral) => {
+    // Two 1500 mm joints. The final 48 mm is shorter than the shop limit.
+    const made = list({ ...model, settings: { ...model.settings, unitSystem: "metric" } }, { ...settings, round: { ...round, diameter } });
+    expect(made.notLaidOut).toMatchObject([{ what: expect.stringContaining("joint 3 of 3"), reason: expect.stringContaining("joint limits") }]);
+    expect(made.blanks).toHaveLength(1);
+    const [b] = made.blanks;
+    if (!b) throw new Error("Missing round blank");
+    const wrap = Math.PI * neutral;
+    expect(b).toMatchObject({ mark: "A-R1", qty: 2, piece: "Round joint", neutralDiameterMm: neutral, blankLengthMm: 1500 });
+    expect(b.blankWidthMm).toBeCloseTo(wrap + 26, 3);
+    expect(b.areaM2).toBeCloseTo((wrap + 26) * 1500 / 1e6, 10);
+    expect(made.totals.weightKg).toBeCloseTo(2 * b.areaM2 * 0.0007 * 7850, 9);
+    expect(b.pattern.slits).toEqual([]);
+    expect(b.pattern.outline).toHaveLength(4);
+    expect(b.pattern.bends).toEqual([0, wrap].map(x => [{ x, y: 0 }, { x, y: 1500 }]));
+    expect(flatPatternDxf(b.pattern, "mm")).toContain("Roll Dn " + neutral + " mm");
+  });
+
+  it("keeps unsuitable material and processes off the cut list", () => {
+    for (const change of [
+      { seam: { ...settings.seam, name: "Spiral lock" } }, { seam: { ...settings.seam, pocketMm: 0 } },
+      { connector: { ...settings.connector, cornerNotchMm: 2 } }, { connector: shop.connector },
+      { round: { ...round, maxBlankWidthMm: 950 } }, { round: { ...round, minimumJointLengthMm: 1501 } },
+    ]) expect(list(model, { ...settings, ...change }).blanks).toEqual([]);
+    expect(list(build(main({ shape: "oval", width: 400, height: 300 }, 10)), settings).blanks).toEqual([]);
+    const entry = { ...shop, ...settings, elements: ids(model) };
+    expect(DUCT_BLANKS_READ.run(model, { list: { ...entry, round: { ...round, seam: "spiral" } } })).toMatchObject({ refused: expect.stringMatching(/round.seam/) });
+    expect(list(build(main({ shape: "round", diameter: 20 }, 10)), {
+      ...settings, sheet: { ...shop.sheet, thicknessMm: 10 }, round: { ...round, diameter: "outside" },
+    }).notLaidOut[0]?.reason).toMatch(/inside diameter/);
+  });
+
+  it("withholds joints crossing a branch cut and excludes the fitting", () => {
+    const tapped = build(main({ shape: "round", diameter: 300 }, 10), { ...run, idPrefix: "tap", size: { shape: "round", diameter: 150 },
+      from: { kind: "run_branch", segmentId: "a-s1" }, points: [{ x: 700, y: 0 }, { x: 700, y: 1000 }] });
+    const result = list(tapped, { ...settings, jointLengthMm: 1524 });
+    expect(result.notLaidOut.some(n => n.elementId === "a-s1")).toBe(true);
+    expect(result.notLaidOut.some(n => n.reason.includes("Lay this fitting out in the shop"))).toBe(true);
+    expect(result.blanks.find(b => b.elementIds.includes("a-s1"))?.qty ?? 0).toBeLessThan(2);
+  });
+});

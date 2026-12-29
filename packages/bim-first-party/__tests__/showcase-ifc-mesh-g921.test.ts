@@ -13,7 +13,7 @@ const model: ModelState = createShowcaseDemoModel("showcase-g921");
 const partOf = (id: string) => model.elements[id] as PartInstance;
 const typeOf = (id: string) => model.elements[partOf(id).typeId] as PartTypeElement;
 
-it("lands the three objects as parts whose shape is a mesh file, the planters sharing one", () => {
+it("lands the four objects as parts whose shape is a mesh file, the planters sharing one", () => {
   const digests = IFC_MESH_PART_IDS.map((id) => {
     expect(partOf(id)?.kind).toBe("part");
     return meshFileBodyOf(typeOf(id).definition)?.contentHash;
@@ -22,8 +22,14 @@ it("lands the three objects as parts whose shape is a mesh file, the planters sh
   expect(digests[1]).toBe(digests[0]);
   expect(digests[2]).not.toBe(digests[0]);
   const records = Object.values(model.elements).filter((e) => String(e.kind) === MESH_FILE_KIND && digests.includes(meshFileInfoOf(e)?.digest));
-  expect(records).toHaveLength(2);
+  expect(records).toHaveLength(3);
   expect(partOf(IFC_MESH_PART_IDS[1]).rotationDeg).toBe(45);
+});
+
+it("keeps the roof plate, an IFC slab with slanted edges, as a generic model that exports as an IfcSlab ROOF", () => {
+  const type = typeOf(IFC_MESH_PART_IDS[3]);
+  expect(type.definition).toMatchObject({ category: "generic", source: { kind: "ifc", entity: "IfcSlab", exportClass: { occurrence: "ROOF" } } });
+  expect(partOf(IFC_MESH_PART_IDS[3])).toMatchObject({ mark: "RP-1", rotationDeg: 90 });
 });
 
 it("draws each from its loaded file: the planter's volume is a tapered box's", () => {
@@ -58,7 +64,7 @@ it("puts G-921 in the sheet list with the table of the meshes on it", () => {
   expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-921")).toHaveLength(1);
   const table = model.elements["view-g921-ifc-mesh"];
   const rows = Reflect.get(Reflect.get(Reflect.get(Reflect.get(table ?? {}, "props") ?? {}, "scheduleV2") ?? {}, "source") ?? {}, "rows") as Record<string, string>[];
-  expect(rows.map((r) => [r.mark, r.triangles])).toEqual([["PL-1", "12"], ["PL-2", "12"], ["BL-1", "8"]]);
+  expect(rows.map((r) => [r.mark, r.triangles])).toEqual([["PL-1", "12"], ["PL-2", "12"], ["BL-1", "8"], ["RP-1", "12"]]);
   expect(rows[0]?.volume).toBe("0.399 m³");
 });
 

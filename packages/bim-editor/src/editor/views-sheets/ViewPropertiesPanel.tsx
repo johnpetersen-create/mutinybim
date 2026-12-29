@@ -48,12 +48,13 @@ import {
   DraftingCategoriesFields,
   FT,
   HeightRangeFields,
+  GraphicsProfileField,
   LinesFields,
   NumberField,
   viewDisciplineChoices,
   type QuickProps,
 } from './ViewPropertyFields'
-import { heldByTemplate } from './template-lock'
+import { heldByTemplate, templateHolds } from './template-lock'
 import { TemplateLockNotice, ViewTemplateSection, type ManageTemplateRequest } from './ViewTemplateSection'
 import { LinkedModelDisplayFields } from '../linked-display/LinkedModelDisplayControls'
 import { makeLinkedDisplay } from '../linked-display/use-linked-display'
@@ -74,6 +75,7 @@ const SMALL_OBJECT_CHOICES_IN = [0, 3, 6, 12, 18] as const
 export type ViewDisplay = 'model' | 'drawing'
 
 interface Props {
+  readonly model?: ModelState | null
   readonly units?: UnitSystem
   readonly view: ViewElement
   readonly canEdit: boolean
@@ -184,7 +186,7 @@ function hiddenElementLabel(elements: ModelState['elements'] | undefined, id: st
   return id
 }
 
-export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
+export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [manageTemplateReq, setManageTemplateReq] = useState<ManageTemplateRequest | null>(null)
   const quick = useQuickViewProps(saved, setError)
@@ -198,6 +200,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
     [rawView, resolvedTemplate],
   )
   const props = resolvedTemplate.props
+  const profileLock = view.viewType === 'detail' && elements && templateHolds(elements, rawView, 'graphicsProfile')
   const { schedule: scheduleV1, scheduleV2 } = props
   const boundTemplate = resolvedTemplate.template
   const locked = resolvedTemplate.lockedGroups
@@ -418,6 +421,7 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
       <LayoutSection surface={PROPERTIES_SURFACE} id="vp-general" title="General & scale">
         {!props.diagram && (
           <ViewTemplateSection
+            model={model}
             units={units}
             view={view}
             resolvedProps={props}
@@ -445,6 +449,18 @@ export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, 
           </Field>
         )}
 
+        {view.viewType === 'detail' && (!props.diagram || props.graphicsProfile) && (
+          <>
+            <GraphicsProfileField
+              id="vp-graphics-profile"
+              model={model}
+              value={props.graphicsProfile}
+              disabled={!canEdit || Boolean(profileLock)}
+              onChange={(graphicsProfile) => set({ graphicsProfile }, 'change the graphics profile')}
+            />
+            {profileLock && <FieldDescription className="text-xs">{profileLock}</FieldDescription>}
+          </>
+        )}
         {view.viewType !== 'detail' && (
           <Field className={PROPERTY_ROW}>
             <FieldLabel className="text-xs" htmlFor="vp-disc">Discipline</FieldLabel>

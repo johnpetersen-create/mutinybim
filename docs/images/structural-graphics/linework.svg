@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 118 94" width="590" height="470" role="img" aria-label="Line widths by role, and a pad footing drawn with them" font-family="Liberation Sans, Arial, sans-serif" stroke-linecap="round">
+<title>Line widths by role, and a pad footing drawn with them</title>
+<rect width="118" height="94" fill="#fff"/>
+<line x1="6.00" y1="8.00" x2="40.00" y2="8.00" stroke="#000" stroke-width="0.5" />
+<text x="44" y="9.1" font-size="3.3" text-anchor="start" fill="#000">0.50  reinforcement; primary member in plan</text>
+<line x1="6.00" y1="15.00" x2="40.00" y2="15.00" stroke="#000" stroke-width="0.35" />
+<text x="44" y="16.1" font-size="3.3" text-anchor="start" fill="#000">0.35  cut outline; finished grade</text>
+<line x1="6.00" y1="22.00" x2="40.00" y2="22.00" stroke="#000" stroke-width="0.25" />
+<text x="44" y="23.1" font-size="3.3" text-anchor="start" fill="#000">0.25  secondary, hidden, existing</text>
+<line x1="6.00" y1="29.00" x2="40.00" y2="29.00" stroke="#000" stroke-width="0.13" />
+<text x="44" y="30.1" font-size="3.3" text-anchor="start" fill="#000">0.13  leader, dimension, datum, break</text>
+<line x1="6.00" y1="36.00" x2="40.00" y2="36.00" stroke="#000" stroke-width="0.09" />
+<text x="44" y="37.1" font-size="3.3" text-anchor="start" fill="#000">0.09  material pattern</text>
+<rect x="24" y="50" width="22" height="20" fill="none" stroke="#000" stroke-width="0.35"/>
+<rect x="10" y="70" width="50" height="14" fill="none" stroke="#000" stroke-width="0.35"/>
+<line x1="2.00" y1="70.00" x2="24.00" y2="70.00" stroke="#000" stroke-width="0.35" />
+<line x1="46.00" y1="70.00" x2="68.00" y2="70.00" stroke="#000" stroke-width="0.35" />
+<line x1="14.00" y1="80.00" x2="56.00" y2="80.00" stroke="#000" stroke-width="0.5" />
+<line x1="28.00" y1="53.00" x2="28.00" y2="77.00" stroke="#000" stroke-width="0.5" />
+<line x1="42.00" y1="53.00" x2="42.00" y2="77.00" stroke="#000" stroke-width="0.5" />
+<circle cx="18" cy="77" r="0.8" fill="#000" stroke="#000" stroke-width="0"/>
+<circle cx="27" cy="77" r="0.8" fill="#000" stroke="#000" stroke-width="0"/>
+<circle cx="35" cy="77" r="0.8" fill="#000" stroke="#000" stroke-width="0"/>
+<circle cx="43" cy="77" r="0.8" fill="#000" stroke="#000" stroke-width="0"/>
+<circle cx="52" cy="77" r="0.8" fill="#000" stroke="#000" stroke-width="0"/>
+<line x1="2.00" y1="70.50" x2="3.90" y2="73.40" stroke="#777" stroke-width="0.09" />
+<line x1="3.00" y1="70.50" x2="4.90" y2="73.40" stroke="#777" stroke-width="0.09" />
+<line x1="4.00" y1="70.50" x2="5.90" y2="73.40" stroke="#777" stroke-width="0.09" />
+<line x1="6.90" y1="73.40" x2="8.80" y2="70.50" stroke="#777" stroke-width="0.09" />
+<line x1="7.90" y1="73.40" x2="9.80" y2="70.50" stroke="#777" stroke-width="0.09" />
+<line x1="8.90" y1="73.40" x2="10.80" y2="70.50" stroke="#777" stroke-width="0.09" />
+<line x1="60.00" y1="70.50" x2="61.90" y2="73.40" stroke="#777" stroke-width="0.09" />
+<line x1="61.00" y1="70.50" x2="62.90" y2="73.40" stroke="#777" stroke-width="0.09" />
+<line x1="62.00" y1="70.50" x2="63.90" y2="73.40" stroke="#777" stroke-width="0.09" />
+<line x1="64.90" y1="73.40" x2="66.80" y2="70.50" stroke="#777" stroke-width="0.09" />
+<line x1="65.90" y1="73.40" x2="67.80" y2="70.50" stroke="#777" stroke-width="0.09" />
+<line x1="66.90" y1="73.40" x2="68.80" y2="70.50" stroke="#777" stroke-width="0.09" />
+<line x1="10.00" y1="84.50" x2="11.90" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="11.00" y1="84.50" x2="12.90" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="12.00" y1="84.50" x2="13.90" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="14.90" y1="87.40" x2="16.80" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="15.90" y1="87.40" x2="17.80" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="16.90" y1="87.40" x2="18.80" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="19.50" y1="84.50" x2="21.40" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="20.50" y1="84.50" x2="22.40" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="21.50" y1="84.50" x2="23.40" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="24.10" y1="87.40" x2="26.00" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="25.10" y1="87.40" x2="27.00" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="26.10" y1="87.40" x2="28.00" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="29.00" y1="84.50" x2="30.90" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="30.00" y1="84.50" x2="31.90" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="31.00" y1="84.50" x2="32.90" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="33.60" y1="87.40" x2="35.50" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="34.60" y1="87.40" x2="36.50" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="35.60" y1="87.40" x2="37.50" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="38.20" y1="84.50" x2="40.10" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="39.20" y1="84.50" x2="41.10" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="40.20" y1="84.50" x2="42.10" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="43.10" y1="87.40" x2="45.00" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="44.10" y1="87.40" x2="46.00" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="45.10" y1="87.40" x2="47.00" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="47.70" y1="84.50" x2="49.60" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="48.70" y1="84.50" x2="50.60" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="49.70" y1="84.50" x2="51.60" y2="87.40" stroke="#777" stroke-width="0.09" />
+<line x1="52.30" y1="87.40" x2="54.20" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="53.30" y1="87.40" x2="55.20" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="54.30" y1="87.40" x2="56.20" y2="84.50" stroke="#777" stroke-width="0.09" />
+<line x1="46.00" y1="58.00" x2="66.00" y2="54.00" stroke="#000" stroke-width="0.13" />
+<line x1="66.00" y1="54.00" x2="69.00" y2="54.00" stroke="#000" stroke-width="0.13" />
+<polygon points="46.00,58.00 49.00,56.86 49.21,57.90" fill="#000"/>
+<text x="70" y="55.2" font-size="2.8" text-anchor="start" fill="#000">PEDESTAL</text>
+</svg>

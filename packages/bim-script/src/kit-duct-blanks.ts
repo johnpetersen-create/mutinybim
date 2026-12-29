@@ -7,7 +7,7 @@ import type { ScriptExportRequest } from "./output";
 
 /**
  * `mechanical.ductCutList`, `saveDuctCutList` and `exportDuctBlanks`:
- * rectangular duct laid flat for a sheet metal shop. The layout, the list and
+ * rectangular or rolled round duct laid flat for a sheet metal shop. The layout, the list and
  * every reason a piece has no blank are the Mechanical add-on's.
  */
 
@@ -24,6 +24,16 @@ export interface DuctCutListSettings {
   };
   /** Finished length of a full joint of straight duct. The last joint takes what is left. */
   readonly jointLength: Measure;
+  /** Opt in for rolled round straights only. Both seam additions must be positive.
+   * Use separate couplings, zero connector allowance and zero corner notch.
+   * The neutral surface is at mid-thickness. jointLength is the longest piece. */
+  readonly round?: {
+    readonly seam: "longitudinal";
+    readonly diameter: "inside" | "neutral" | "outside";
+    readonly ends: "plain";
+    readonly minimumJointLength: Measure;
+    readonly maxBlankWidth: Measure;
+  };
   readonly seam: {
     readonly name: string;
     /** Sheet added along the edge with the pocket half of the seam. */
@@ -43,7 +53,9 @@ export interface DuctCutListSettings {
 export interface DuctBlankRow {
   readonly mark: string;
   readonly qty: number;
-  /** "Straight joint", or the sides of a transition this shape is cut for. */
+  /** Diameter of the developed mid-surface, for round joints only. */
+  readonly neutralDiameter?: Measure;
+  /** A straight, round or transition blank. */
   readonly piece: string;
   readonly size: string;
   readonly length: Measure;
@@ -86,7 +98,7 @@ export interface ExportDuctBlanksSpec {
 /** The parts of the add-on's answer used here (`DuctBlanks`). */
 interface Answer {
   readonly blanks: readonly {
-    readonly mark: string; readonly qty: number; readonly piece: string; readonly size: string; readonly lengthMm: number; readonly gauge: string;
+    readonly mark: string; readonly qty: number; readonly piece: string; readonly size: string; readonly lengthMm: number; readonly neutralDiameterMm?: number; readonly gauge: string;
     readonly blankWidthMm: number; readonly blankLengthMm: number; readonly areaM2: number; readonly weightKg: number; readonly elementIds: readonly string[];
   }[];
   readonly totals: { readonly blanks: number; readonly areaM2: number; readonly weightKg: number };
@@ -99,7 +111,10 @@ function amount(m: Measure, kind: Measure["kind"], unit: UnitCode, what: string)
   return measureIn(m, unit);
 }
 
-const LIST_KEYS = knownOptionKeys<DuctCutListSettings>({ elements: true, marks: true, sheet: true, jointLength: true, seam: true, connector: true });
+const LIST_KEYS = knownOptionKeys<DuctCutListSettings>({ elements: true, marks: true, sheet: true, jointLength: true, round: true, seam: true, connector: true });
+const ROUND_KEYS = knownOptionKeys<NonNullable<DuctCutListSettings["round"]>>({
+  seam: true, diameter: true, ends: true, minimumJointLength: true, maxBlankWidth: true,
+});
 const SAVED_KEYS = new Set(["saved"]);
 const SHEET_KEYS = knownOptionKeys<DuctCutListSettings["sheet"]>({ gauge: true, thickness: true, density: true });
 const SEAM_KEYS = knownOptionKeys<DuctCutListSettings["seam"]>({ name: true, pocket: true, flange: true });
@@ -107,7 +122,8 @@ const CONNECTOR_KEYS = knownOptionKeys<DuctCutListSettings["connector"]>({ name:
 
 /** The settings as the model stores them. Every size has to be there: none has a default. */
 function stored(list: DuctCutListSettings) {
-  const { sheet, seam, connector } = list;
+  const { sheet, seam, connector, round } = list;
+  if (round !== undefined) assertKnownOptions(round, ROUND_KEYS, "duct cut list round");
   if (!sheet || !seam || !connector) throw new ScriptRunError("A duct cut list needs sheet, seam and connector. They are the shop's own sizes, so none is assumed.");
   assertKnownOptions(sheet, SHEET_KEYS, "duct cut list sheet");
   assertKnownOptions(seam, SEAM_KEYS, "duct cut list seam");
@@ -118,6 +134,11 @@ function stored(list: DuctCutListSettings) {
     marks: list.marks,
     sheet: { gauge: sheet.gauge, thicknessMm: mm(sheet.thickness, "sheet.thickness"), densityKgM3: amount(sheet.density, "density", "kg/m3", "sheet.density") },
     jointLengthMm: mm(list.jointLength, "jointLength"),
+    ...(round === undefined ? {} : { round: {
+      seam: round.seam, diameter: round.diameter, ends: round.ends,
+      minimumJointLengthMm: mm(round.minimumJointLength, "round.minimumJointLength"),
+      maxBlankWidthMm: mm(round.maxBlankWidth, "round.maxBlankWidth"),
+    } }),
     seam: { name: seam.name, pocketMm: mm(seam.pocket, "seam.pocket"), flangeMm: mm(seam.flange, "seam.flange") },
     connector: { name: connector.name, allowanceMm: mm(connector.allowance, "connector.allowance"), cornerNotchMm: mm(connector.cornerNotch, "connector.cornerNotch") },
   };
@@ -131,6 +152,7 @@ function read(ctx: ScriptContext, input: { readonly saved: string } | { readonly
   return {
     rows: made.blanks.map((b) => ({
       mark: b.mark, qty: b.qty, piece: b.piece, size: b.size, length: mm(b.lengthMm), gauge: b.gauge,
+      ...(b.neutralDiameterMm === undefined ? {} : { neutralDiameter: mm(b.neutralDiameterMm) }),
       blankWidth: mm(b.blankWidthMm), blankLength: mm(b.blankLengthMm), area: m2(b.areaM2), weight: kg(b.weightKg), elementIds: b.elementIds,
     })),
     totals: { blanks: made.totals.blanks, area: m2(made.totals.areaM2), weight: kg(made.totals.weightKg) },

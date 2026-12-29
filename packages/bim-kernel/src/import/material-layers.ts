@@ -50,7 +50,10 @@ function layerHost(product: ImportProduct, own: BimElement): { readonly host: "a
   if (own.kind === "wall") return { host: "across", what: "wall" };
   if (own.kind === "slab") return { host: "up", what: "slab" };
   const entity = product.entity.toUpperCase();
-  if (entity.startsWith("IFCROOF") || (entity.startsWith("IFCSLAB") && product.predefinedType?.toUpperCase() === "ROOF")) return { host: "up", what: "roof" };
+  const roof = product.predefinedType?.toUpperCase() === "ROOF";
+  if (entity.startsWith("IFCROOF") || (entity.startsWith("IFCSLAB") && roof)) return { host: "up", what: "roof" };
+  // A slab that came in as a part of its exact shape is one body whatever its type: a floor, a landing, a base slab.
+  if (entity.startsWith("IFCSLAB") && own.kind === "part") return { host: "up", what: "slab" };
   return null;
 }
 

@@ -49,7 +49,8 @@ export const DUCT_BLANKS_EXPORT_TARGET: ExportTargetDef = {
     if (asked !== "mm" && asked !== "in") throw new ExportTargetError("Duct flat patterns are written in \"in\" or \"mm\". Nothing was written.");
     const saved = savedCutList(model.elements, ref);
     if (typeof saved === "string") throw new ExportTargetError(`${saved}. Nothing was written.`);
-    const made = ductBlanks(model, saved.spec);
+    // Use the requested output units for sizes in the DXF notes and settings, too.
+    const made = ductBlanks({ elements: model.elements, settings: { unitSystem: asked === "mm" ? "metric" : "imperial" } }, saved.spec);
     const warnings = made.notLaidOut.map((n) => `${n.what} (${n.elementId}) has no blank. ${n.reason}`);
     if (made.blanks.length === 0) throw new ExportTargetError(`Nothing on "${saved.name}" can be laid flat. ${warnings.join(" ")} Nothing was written.`);
     const file = (name: string, text: string) => ({ name, data: utf8Bytes(text) });

@@ -2,7 +2,7 @@ import type { ConvexPieceOptions, ConvexPieces, Vec3Tuple, Mat4Tuple, SolidProgr
 import { canonicalJson } from "../canonical";
 import { modelShapeParams, paramValue, resolveDim, type PartTypeDefinition } from "../parts";
 import type { ParamValue } from "../types";
-import { effectiveImportedBody } from "./bodies";
+import { effectiveImportedBody, partGeometryChanged } from "./bodies";
 import { convexCells, type CutBlock } from "./convex-cells";
 import { meshFileBodyOf } from "./mesh-file";
 import { bodiesMeshKey, modelMeshKey, partMeshProvider as provider, registerPartMeshProvider, type PartMeshProvider } from "./mesh-provider";
@@ -58,6 +58,8 @@ export function setPartMeshProvider(next: PartMeshProvider | null): void {
   posedPieces.clear();
   posedSurfaces.clear();
   clashPieces.clear();
+  // After the caches are cleared, so a listener reads the new shapes.
+  partGeometryChanged();
 }
 
 export function partGeometryReady(): boolean {

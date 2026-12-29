@@ -6,7 +6,9 @@
  * G-921 has two planters and a faceted boulder whose shape in their file was a
  * free-form mesh (triangles, not a box or an extrusion). Each came in as a
  * native part whose shape is a mesh file: named by its content digest, kept
- * beside the model, never inside it. The two planters share one file.
+ * beside the model, never inside it. The two planters share one file. RP-1,
+ * a roof plate from an IFC slab with slanted edges that no slab or roof here
+ * holds, came in the same way and is written back as an IfcSlab.
  *
  * `ifc.mesh` gives the file's digest, its triangle and corner counts, its box,
  * the volume and surface measured from the mesh, and whether this host has it
@@ -18,10 +20,11 @@ import { defineScript, ifc } from "@permitzip/bim-script";
 
 const PLANTERS = ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002"];
 const BOULDER = "imp.showcase-mesh.3mEsH0Boulder000000003";
+const ROOF_PLATE = "imp.showcase-mesh.3mEsH0RoofPlate0000004";
 
 export default defineScript({
   kind: "layout",
-  reads: { ids: ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003"] },
+  reads: { ids: ["imp.showcase-mesh.3mEsH0PlanterA00000001", "imp.showcase-mesh.3mEsH0PlanterB00000002", "imp.showcase-mesh.3mEsH0Boulder000000003", "imp.showcase-mesh.3mEsH0RoofPlate0000004"] },
   parameters: {},
   run(ctx) {
     let planters;
@@ -35,6 +38,8 @@ export default defineScript({
     ctx.report("Planter mesh", planters[0] && { triangles: planters[0].triangles, vertices: planters[0].vertices, volumeM3: planters[0].volumeMm3 / 1e9, bounds: planters[0].bounds });
     ctx.report("Planters share one file", planters[0]?.digest === planters[1]?.digest);
     ctx.report("Boulder mesh", boulder && { triangles: boulder.triangles, volumeM3: boulder.volumeMm3 / 1e9, areaM2: boulder.areaMm2 / 1e6 });
+    const roofPlate = ifc.mesh(ctx, ROOF_PLATE);
+    ctx.report("Roof plate RP-1 mesh", roofPlate && { triangles: roofPlate.triangles, volumeM3: roofPlate.volumeMm3 / 1e9, areaM2: roofPlate.areaMm2 / 1e6 });
     ctx.report("Shape editable", planters[0]?.shapeEditable);
   },
 });

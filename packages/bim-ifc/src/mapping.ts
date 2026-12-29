@@ -172,6 +172,7 @@ const BOX_CLASSES = new Map<string, ReadonlySet<string> | null>([
   ["IfcRampFlight", olderClasses("SPIRAL STRAIGHT")],
   ["IfcStairFlight", olderClasses("CURVED FREEFORM SPIRAL STRAIGHT WINDER")],
   ["IfcDiscreteAccessory", olderClasses("ANCHORPLATE BRACKET SHOE")],
+  ["IfcSlab", olderClasses("BASESLAB FLOOR LANDING ROOF")],
   ["IfcTrackElement", null],
   ["IfcCourse", null],
   ["IfcRailing", olderClasses("BALUSTRADE GUARDRAIL HANDRAIL")],

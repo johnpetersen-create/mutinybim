@@ -8,7 +8,7 @@
 import { componentPlanOutline, elementValues, isAnalyticalStandIn, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { aabbOfPoints, facetDepthMm, growAabb, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { leastNeighborGapMm, measureNeighborPair, type MeasuredBody } from "./measure-bodies";
-import { elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
+import { coarsePieces, elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { bodyJoint, coexist } from "./body-pairs";
 import { expectsBody } from "./nearby-bodies";
@@ -155,7 +155,7 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
   let pieces;
   try {
     pieces = own.shape.pieces();
-    if (!pieces.length || partShapeBasis(pieces) === "features") return { readings: [], unread: isTangentJoint(elements, own.el) ? [] : [id] };
+    if (!pieces.length || coarsePieces(pieces)) return { readings: [], unread: isTangentJoint(elements, own.el) ? [] : [id] };
   } catch {
     // not skipped: the subject is the unread body, so its schedule cannot report a clear gap.
     return { readings: [], unread: [id] };
@@ -171,7 +171,7 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
     try {
       if (joined(id, other.el.id)) continue;
       theirs = other.shape.pieces();
-      if (!theirs.length || partShapeBasis(theirs) === "features") {
+      if (!theirs.length || coarsePieces(theirs)) {
         if (!isTangentJoint(elements, other.el)) unread.push(other.el.id);
         continue;
       }
@@ -285,8 +285,8 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
     const pieces = piecesOf(id);
     if (pieces === null) return { id, name, role, read: "box", box: boxOf(id) };
     if (pieces === "unread") return { id, name, role, read: "unread" };
+    if (coarsePieces(pieces)) return { id, name, role, read: "box", box: boxOf(id) };
     const basis = partShapeBasis(pieces);
-    if (basis === "features") return { id, name, role, read: "box", box: boxOf(id) };
     if (basis === "loft envelopes") return { id, name, role, read: "envelope", box: boxOf(id), pieces };
     const facet = facetDepthMm(pieces);
     return { id, name, role, read: basis === "mesh" ? "mesh" : facet > 0 ? "sampled" : "exact", ...(facet > 0 ? { facetMm: facet } : {}), pieces };

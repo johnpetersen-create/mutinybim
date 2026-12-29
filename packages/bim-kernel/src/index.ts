@@ -88,6 +88,7 @@ export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
 export * from "./drawing/graphic-style";
+export * from "./drawing/graphics-profile";
 export * from "./drawing/linked-3d";
 export * from "./drawing/plan-visibility";
 export { hasPartPlanSymbol, planSymbolResize, type SymbolSizeAxis } from "./drawing/part-outline";

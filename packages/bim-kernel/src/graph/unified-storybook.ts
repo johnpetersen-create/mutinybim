@@ -1,3 +1,4 @@
+import { ruleCitationLabel } from "./types";
 import type { ChangeOrder } from "../change-orders/types";
 import { constructionStages } from "../construction/members";
 import { QUESTION_ANSWER_KIND, type QuestionAnswerElement } from "../questions/records";
@@ -226,7 +227,7 @@ export function unifiedStorybook(model: ModelState, options: UnifiedStorybookOpt
   for (const r of elementsOfKind(model.elements, "rule")) {
     if (!isRuleRecordElement(r)) continue;
     const rule = r.rule;
-    const citationLabel = `${rule.citation.instrument} ${rule.citation.edition} §${rule.citation.section}`;
+    const citationLabel = ruleCitationLabel(rule.citation);
     const anchorIds = uniqueStrings((rule.appliesAt?.anchors ?? []).map((a) => (a.id ? a.id : undefined)));
     register({
       id: r.id,

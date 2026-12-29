@@ -30,7 +30,7 @@ const entryOf = (el: BimElement): Readonly<Record<string, unknown>> =>
  * The records of the project materials and layer sets an imported record names. A column also shows the material its own
  * `material` text names (`resolveElementMaterial`), and an import writes the file's text there.
  */
-function importedAssetRefs(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly ElementId[] {
+export function importedAssetRefs(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly ElementId[] {
   const refs = projectAssetRecordRefs(el);
   const shown = el.kind === "column" ? materialIn(elements, el.material) : null;
   return shown ? [...refs, projectMaterialRecordId(shown.id)] : refs;
@@ -84,7 +84,7 @@ const PROBE: ImportProduct = {
  * model: what landed can't say it when two levels share a name, since a wall carries only its level's name. A storey
  * whose id another one has too isn't in it, for then nothing says which of them an object was on.
  */
-function importStoreyLevels(source: ImportSource, input: { readonly main: ModelState; readonly referenceId: string; readonly sourceKey: string }): ReadonlyMap<string, string> {
+export function importStoreyLevels(source: ImportSource, input: { readonly main: ModelState; readonly referenceId: string; readonly sourceKey: string }): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   const [ids, twice] = [new Set<string>(), new Set<string>()];
   for (const { sourceId } of source.storeys) (ids.has(sourceId) ? twice : ids).add(sourceId);

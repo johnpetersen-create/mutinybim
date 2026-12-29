@@ -15,7 +15,7 @@ export { HATCH_PATTERNS, LINE_PATTERNS };
 
 /** A style that says nothing would be a no-op reference; refuse it. */
 export function graphicStyleIsEmpty(style: GraphicStyleEntry): boolean {
-  return (["fill", "hatch", "hatchSpacingMm", "tone", "grey", "cutPen", "projectionPen", "linePattern"] as const).every((k) => style[k] === undefined);
+  return (["fill", "hatch", "hatchSpacingMm", "tone", "grey", "cutPen", "projectionPen", "linePattern", "lineRole"] as const).every((k) => style[k] === undefined);
 }
 
 /** Cross-field problems of a style being written (the field types are checked by the command schema). */

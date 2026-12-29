@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ChartDataSpec } from "./kit-charts";
+import { sequence } from "./kit-sequence";
+export type { DesignDayImport } from "@permitzip/bim-pack-thermal";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   SPACE_ROLE_KEY,
@@ -22,6 +25,9 @@ import {
 import {
   BUILT_IN_WEATHER_STATIONS,
   EPJSON_VERSION,
+  designDayImport,
+  designDayImportKeys,
+  type DesignDayImport,
   GAIN_KIND_SCHEDULE_PARAM,
   GAIN_SCHEDULE_PARAM,
   GAINS_ALWAYS_ON,
@@ -446,6 +452,7 @@ export interface VentilationChartSpec {
 }
 
 /** What `placeStagedRunChart` draws. */
+const DESIGN_DAY_IMPORT_OPTIONS = new Set(designDayImportKeys);
 const STAGED_CHART_OPTIONS = knownOptionKeys<StagedRunChartSpec>({ unit: true, show: true, designDay: true, id: true, title: true });
 
 export interface StagedRunChartSpec {
@@ -972,6 +979,29 @@ export const thermal = {
       if (!found) throw new ScriptRunError(`${what}: there is no placed unit ${id} in the model.`);
       return found;
     });
+  },
+
+  /**
+   * Import one external EnergyPlus design day. Give an unquoted two-column
+   * extract of eplusout.csv, Date/Time and one KEY:Variable [unit](TimeStep)
+   * column for 00:15 through 24:00. Use reads: { all: true }. Reimport with
+   * the same equipment, controller, step and seriesId to refresh every view.
+   * Input changes are tracked from import. The external model is not verified.
+   */
+  importDesignDay(ctx: ScriptContext, spec: DesignDayImport): ChartDataSpec {
+    const what = "thermal.importDesignDay";
+    assertKnownOptions(spec, DESIGN_DAY_IMPORT_OPTIONS, what);
+    const plan = onCompleteWorking(ctx, what, model => {
+      const step = sequence.review(ctx, spec.controllerId ?? spec.equipmentId).steps.find(s => s.id === spec.sequenceId);
+      if (!step) throw new ScriptRunError(`${what}: choose a sequence step on the specified controller or equipment.`);
+      try {
+        return designDayImport(model, spec, Object.values(step.refs));
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the import and its equipment."}`);
+      }
+    });
+    ctx.edit(plan.command);
+    return plan.data;
   },
 
   /**

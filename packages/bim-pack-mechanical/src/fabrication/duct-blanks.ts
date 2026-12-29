@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  asElementId, catalogElementId, fittingBody, lengthText, sizeLabel, straightPiece, takeoffRimSpan, unitSystemOf,
+  asElementId, catalogElementId, fittingBody, lengthText, sizeLabel, stockSizeText, straightPiece, takeoffRimSpan, unitSystemOf,
   type ElementId, type ModelState, type RunFitting, type RunSegment, type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { flatPatternAreaMm2, flatPatternBounds, flatPatternGeometryKey, type FlatPattern } from "@permitzip/bim-kernel/formats";
 import { z } from "zod";
 import type { MechanicalPackRead } from "../agent-tools";
 import { cutListOfRecord, ductCutListSchema, DUCT_CUT_LIST_TYPE, issueWords, type DuctCutListSpec } from "./record";
-import { sideBlank, straightBlank, transitionSides, type BlankShape } from "./unfold";
+import { roundBlank, sideBlank, straightBlank, transitionSides, type BlankShape } from "./unfold";
 
 /** One line of the cut list: every blank cut to the same shape, and its flat pattern. */
 export interface DuctBlank {
   readonly mark: string;
   /** How many to cut. */
   readonly qty: number;
-  /** "Straight joint", or the side of a transition. */
+  /** A straight, round or transition blank. */
   readonly piece: string;
   /** Duct size, near end then far end for a transition. */
   readonly size: string;
   /** Finished length along the duct, without the connector sheet. */
   readonly lengthMm: number;
   readonly gauge: string;
+  readonly neutralDiameterMm?: number;
   /** The rectangle of sheet it is cut from. */
   readonly blankWidthMm: number;
   readonly blankLengthMm: number;
@@ -66,7 +67,7 @@ export function jointLengths(lengthMm: number, jointMm: number): number[] {
 
 interface PieceBlank { readonly name: string; readonly suffix: string; readonly shape: BlankShape }
 /** Something made as one: a joint, or a fitting and its sides. Pieces with the same key get the same mark. */
-interface Piece { readonly elementId: string; readonly letter: "S" | "T"; readonly dimensionsMm: readonly number[]; readonly size: string; readonly lengthMm: number; readonly blanks: readonly PieceBlank[] }
+interface Piece { readonly elementId: string; readonly letter: "S" | "T" | "R"; readonly neutralDiameterMm?: number; readonly dimensionsMm: readonly number[]; readonly size: string; readonly lengthMm: number; readonly blanks: readonly PieceBlank[] }
 
 /** What the blanks are read from: the elements and the units its words print in. */
 interface DuctModel { readonly elements: ModelState["elements"]; readonly settings: Partial<ModelState["settings"]> }
@@ -77,8 +78,9 @@ function segmentPieces(model: DuctModel, seg: RunSegment, spec: DuctCutListSpec,
   const none = (reason: string) => ({ pieces: [], refused: [{ elementId: seg.id, what: label, reason }] });
   if (seg.domain !== "duct") return none("Only duct is laid flat here.");
   if (seg.flex) return none("Flexible duct isn't cut from sheet.");
-  if (size.shape !== "rect") return none("Only rectangular duct is laid flat so far. Order round and flat oval duct, or lay it out in the shop.");
-  if (size.openWallMm !== undefined) return none("It is open along one side, and only closed duct is laid flat so far.");
+  if (size.shape === "round" && !spec.round) return none("Only rectangular duct is enabled. For rolled straight round duct, specify the longitudinal seam and shop limits.");
+  if (size.shape !== "rect" && size.shape !== "round") return none("Only rectangular duct and opted-in straight round duct can be laid flat. Order flat oval separately.");
+  if (size.shape === "rect" && size.openWallMm !== undefined) return none("It is open along one side, and only closed duct is laid flat so far.");
   const { lengthMm, cutStart } = straightPiece(model.elements, seg);
   if (lengthMm < 1) return none("The fittings at its ends take up its whole length.");
 
@@ -102,6 +104,14 @@ function segmentPieces(model: DuctModel, seg: RunSegment, spec: DuctCutListSpec,
     from = to;
     if (cut.length > 0) {
       refused.push({ elementId: seg.id, what, reason: `Its opening for the ${[...new Set(cut.map((o) => o.what))].join(" and ")} isn't laid out yet. Cut it in the shop.` });
+      continue;
+    }
+    if (size.shape === "round") {
+      const made = roundBlank(size.diameter, length, spec);
+      if (typeof made === "string") refused.push({ elementId: seg.id, what, reason: `It can't be laid flat: ${made}.` });
+      else pieces.push({ elementId: seg.id, letter: "R", dimensionsMm: [size.diameter], size: `Dia ${stockSizeText(size.diameter, units)}`,
+        lengthMm: length, neutralDiameterMm: made.neutralDiameterMm,
+        blanks: [{ name: "Round joint", suffix: "", shape: made.shape }] });
       continue;
     }
     const shape = straightBlank(size, length, spec, units);
@@ -152,7 +162,7 @@ export function ductBlanks(model: DuctModel, spec: DuctCutListSpec): DuctBlanks 
   }
 
   const marks = new Map<string, string>();
-  const counts = { S: 0, T: 0 };
+  const counts = { S: 0, T: 0, R: 0 };
   const rows = new Map<string, { readonly piece: Piece; readonly shape: BlankShape; readonly names: Set<string>; readonly ids: Set<string>; qty: number }>();
   for (const piece of pieces) {
     // The printed size can round dimensions. Compare the finished part and every shop operation.
@@ -177,17 +187,24 @@ export function ductBlanks(model: DuctModel, spec: DuctCutListSpec): DuctBlanks 
     const areaM2 = flatPatternAreaMm2(shape) / 1e6;
     return {
       mark, qty,
-      piece: piece.letter === "S" ? "Straight joint" : `Transition, ${[...names].join(" and ")}`,
+      ...(piece.neutralDiameterMm === undefined ? {} : { neutralDiameterMm: piece.neutralDiameterMm }),
+      piece: piece.letter === "S" ? "Straight joint" : piece.letter === "R" ? "Round joint" : `Transition, ${[...names].join(" and ")}`,
       size: piece.size, lengthMm: piece.lengthMm, gauge,
       blankWidthMm: cleanMm(max.x - min.x), blankLengthMm: cleanMm(max.y - min.y),
       areaM2, weightKg: areaM2 * (thicknessMm / 1000) * densityKgM3,
       elementIds: [...ids],
       // The mark alone tells a shop which line of the list it is. The quantity lives on the list, where it can change.
-      pattern: { ...shape, mark, notes: [`${piece.size}  ${gauge}`] },
+      pattern: { ...shape, mark, notes: [`${piece.size}  ${gauge}`, ...(piece.neutralDiameterMm ? [`Roll Dn ${stockSizeText(piece.neutralDiameterMm, units)}`] : [])] },
     };
   });
   const sum = (of: (b: DuctBlank) => number): number => blanks.reduce((n, b) => n + b.qty * of(b), 0);
-  return { spec, blanks, totals: { blanks: sum(() => 1), areaM2: sum((b) => b.areaM2), weightKg: sum((b) => b.weightKg) }, notLaidOut, basis: DUCT_BLANK_BASIS };
+  const basis = spec.round ? [
+    "Outside view. Exclude liner and insulation. Rectangular pieces use no bend deduction.",
+    `Round: modeled ${spec.round.diameter} diameter. Roll at mid-thickness. Width = pi x neutral diameter + pocket + flange.`,
+    `Round limits: ${stockSizeText(spec.round.minimumJointLengthMm, units)} to ${stockSizeText(spec.jointLengthMm, units)} long, ${stockSizeText(spec.round.maxBlankWidthMm, units)} maximum blank width.`,
+    "One longitudinal seam. Plain ends with separate couplings. Confirm shop allowances before cutting.",
+  ] : DUCT_BLANK_BASIS;
+  return { spec, blanks, totals: { blanks: sum(() => 1), areaM2: sum((b) => b.areaM2), weightKg: sum((b) => b.weightKg) }, notLaidOut, basis };
 }
 
 /** The model records the blanks come from, for redrawing when one changes. */
@@ -219,7 +236,7 @@ const INPUT = z.union([z.strictObject({ saved: z.string().trim().min(1).max(200)
 /** `mechanical.duct_blanks`: a cut list and its flat patterns, from a saved record or from settings given here. Nothing is saved. */
 export const DUCT_BLANKS_READ: MechanicalPackRead = {
   id: "mechanical.duct_blanks",
-  label: "Rectangular duct laid flat, with its cut list",
+  label: "Rectangular and straight round duct laid flat, with a cut list",
   run(model, input, scope) {
     const missing = ["run_segment", "run_fitting", "mep_system"].filter((kind) => scope && !scope.holdsAll(kind));
     if (missing.length > 0) return { refused: `cut lengths depend on what each duct joins. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds and run it again.` };

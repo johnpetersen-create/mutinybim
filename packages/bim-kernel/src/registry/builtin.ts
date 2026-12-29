@@ -73,6 +73,7 @@ export const BUILTIN_CLASSES: readonly BuiltinClass[] = [
   { id: "gen.zone", label: "Zones", discipline: "general", ifc: { entity: "IfcZone" }, recognize: { elementKinds: ["zone"] }, description: "Spaces grouped for a purpose (thermal, ventilation, lighting control), optionally served by one piece of equipment." },
   { id: "doc.drawing_underlay", label: "Underlays", discipline: "documentation", recognize: { elementKinds: ["drawing_underlay"] }, description: "PDF pages, images and CAD files placed on a level to trace over." },
   { id: "gen.level", label: "Levels", discipline: "general", ifc: { entity: "IfcBuildingStorey" }, recognize: { elementKinds: ["level"] } },
+  { id: "doc.code_reference", label: "Code references", discipline: "documentation", recognize: { elementKinds: ["rule"], where: [{ path: "deleted", op: "not_equals", value: true }] }, description: "Local rule records. Verification describes the citation. Check compliance separately." },
   { id: "doc.view", label: "Views", discipline: "documentation", recognize: { elementKinds: ["view"] } },
   { id: "doc.sheet", label: "Sheets", discipline: "documentation", recognize: { elementKinds: ["sheet"], where: [{ path: "deleted", op: "not_equals", value: true }] } },
   { id: "gen.element_type", label: "Element types", discipline: "general", recognize: { elementKinds: ["element_type"] }, description: "Shared types for walls, beams, columns, slabs and components: a class, a name and type values." },
