@@ -3294,6 +3294,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "property set", "pset", "quantity set", "qto", "IfcElementQuantity", "type properties", "kept data", "source data", "round trip"],
   },
   {
+    name: "imported-object-disciplines",
+    title: "See whose plans draw an imported object in ink",
+    builds: "Draws the objects imported on Showcase G-921 on an architectural, a structural and a plumbing plan and reports, for each object, the discipline it is stored under, the disciplines its IFC class belongs to and its tone on each plan. The planters and the boulder, which their file calls only objects, are in ink on all three; the roof plate, an IFC slab, is grey on the plumbing plan.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "generic model", "discipline", "trade", "halftone", "grey", "faded", "plan visibility", "drawnFor", "IfcBuildingElementProxy", "IfcSlab"],
+  },
+  {
     name: "ifc-mesh",
     title: "Read the mesh file of an object imported as a free-form mesh",
     builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",

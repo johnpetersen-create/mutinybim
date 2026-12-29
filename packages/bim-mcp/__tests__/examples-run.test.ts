@@ -2313,6 +2313,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Shape editable"]).toBe(false);
   }, 120_000);
 
+  it("imported-object-disciplines reports whose plans draw the objects imported on Showcase G-921 in ink", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["imported-object-disciplines"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    const unidentified = { storedUnder: "general", drawnFor: ["general", "all"], tones: { architecture: "ink", structure: "ink", plumbing: "ink" } };
+    expect(report["PL-1"]).toEqual(unidentified);
+    expect(report["PL-2"]).toEqual(unidentified);
+    expect(report["BL-1"]).toEqual(unidentified);
+    expect(report["RP-1"]).toEqual({ storedUnder: "general", drawnFor: ["general", "architecture", "structure"], tones: { architecture: "ink", structure: "ink", plumbing: "halftone" } });
+  }, 120_000);
+
   it("ifc-imports lists the import behind the partition on Showcase G-912, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-imports"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),

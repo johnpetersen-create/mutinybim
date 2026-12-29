@@ -7,7 +7,7 @@ import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type D
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
 import { submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput } from "@permitzip/bim-kernel";
-import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
+import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, importedTypeMissing, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
   isLiveElement,
@@ -5143,13 +5143,23 @@ export const documents = {
    * level) whether it is drawn, in ink or as halftone reference, or the reason it isn't; each placed tag and whether its
    * element is drawn; and findings that name the view setting responsible (no view range, no discipline, another
    * discipline's reference, other levels reaching in). The script must read the plan's elements and the views and
-   * placed tags: `reads.kinds` with `view`, `drawing_item` and the kinds in the plan.
+   * placed tags: `reads.kinds` with `view`, `drawing_item` and the kinds in the plan. `drawnFor` lists the disciplines
+   * whose plans draw an element in ink; one stored under "general" takes them from the IFC class its type names.
    */
   planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport {
     return onWorking(ctx, "documents.planVisibility", (model) => {
       const view = viewIn(model, plan, "plan");
       const report = explainPlanVisibility(model, view.id);
       if (!report) throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a floor or ceiling plan.`);
+      // A part stored under no discipline takes its own from its type's IFC class. Without the type the report could call it grey where the sheet prints it dark.
+      const slice = sliceOf(ctx);
+      const untyped = slice && !sliceHoldsAll(slice, "part_type")
+        ? report.elements.find((e) => {
+            const el = model.elements[e.id];
+            return el !== undefined && importedTypeMissing(model.elements, el);
+          })
+        : undefined;
+      if (untyped) throw new ScriptReadError(`documents.planVisibility: the type of "${untyped.id}", which is stored under "general", isn't in what this script reads, so its disciplines can't be told. Add "part_type" to reads.kinds.`);
       return report;
     });
   },
