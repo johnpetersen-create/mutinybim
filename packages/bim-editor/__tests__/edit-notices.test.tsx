@@ -181,8 +181,6 @@ const notices = () => [...document.querySelectorAll<HTMLElement>('[data-sonner-t
 const said = () => notices().map((el) => el.textContent)
 /** Undo in the notice of the height edit. Undefined once that notice is closed or offers none. */
 const undoHeight = () => notices().find((el) => el.textContent?.startsWith('Set the wall height'))?.querySelector('button[data-action]') ?? undefined
-/** A mouse over the notices stops their time, so a slow machine doesn't close one before the test presses it. */
-const hold = () => fireEvent.mouseEnter(document.querySelector('[data-sonner-toaster]') ?? document.body)
 /** Press it if it is still there: a notice may close, but it must never take back another edit. */
 async function pressUndoHeight() {
   const button = undoHeight()
@@ -269,7 +267,6 @@ describe('its Undo never takes back another edit', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
-    hold()
     p.slow(true)
     p.drag()
     await pressUndoHeight()
@@ -287,7 +284,6 @@ describe('its Undo never takes back another edit', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
-    hold()
     await p.goTo(OTHER)
     // The newest edit there, made in the other branch.
     p.drag()
@@ -348,7 +344,6 @@ describe('its Undo never takes back another edit', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
-    hold()
     const client = p.session.syncChannel() as unknown as { events: { onModelReset(info: object): void } }
     act(() => client.events.onModelReset({ fromRevision: 9, toRevision: 8, droppedEdits: 0 }))
     await pressUndoHeight()
@@ -611,7 +606,6 @@ describe('after an edit by someone else', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
-    hold()
     await p.alex({ type: 'move_elements', ids: ['x'], delta: { x: 0, y: 500 } })
     expect(undoHeight()).toBeDefined()
     await pressUndoHeight()
@@ -624,7 +618,6 @@ describe('after an edit by someone else', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
-    hold()
     await p.alex({ type: 'set_element_thickness', elementIds: ['w'], thicknessMm: 300 })
     await pressUndoHeight()
     await p.saved()
