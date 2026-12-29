@@ -125,16 +125,27 @@ function nameOf(elements: Elements, el: BimElement): string {
   return typeof mark === "string" && mark.trim() ? `${el.kind.replace(/_/g, " ")} ${mark.trim()}` : name;
 }
 
+/** A body to measure; `asItIs` for a wall with recesses (`ElementShape.asItIs`). */
+type ReadBody = MeasuredBody & Pick<ElementShape, "asItIs">;
+
 /** Put the floor second for the same seam-aware reading in either order.
  * Nearest searches stop beyond the clearance. Direct inspection asks for
  * the full distance and overlap depth. */
-function pairReading(elements: Elements, first: MeasuredBody, second: MeasuredBody, clearanceMm: number, nearest: boolean) {
+function pairReading(elements: Elements, first: ReadBody, second: ReadBody, clearanceMm: number, nearest: boolean) {
   const isSlab = (body: MeasuredBody) => body.elementId && elements[body.elementId]?.kind === "slab" && body.pieces().length > 1;
   const [a, b] = isSlab(first) && !isSlab(second) ? [second, first] : [first, second];
   const slack = facetDepthMm(a.pieces()) + facetDepthMm(b.pieces());
   const m: PairMeasure = measureNeighborPair({ elements }, a, b, nearest ? clearanceMm + slack + 1 : Infinity, nearest ? 0 : Infinity);
-  if (m.kind === "overlap") return { gapMm: 0, leastMm: 0, overlapMm: m.depthMm };
-  return { gapMm: m.gapMm, leastMm: leastNeighborGapMm({ elements }, a, b, m.gapMm, clearanceMm, slack) };
+  const leastMm = m.kind === "overlap" ? 0 : leastNeighborGapMm({ elements }, a, b, m.gapMm, clearanceMm, slack);
+  // The check goes by a recessed wall a little thicker than it is. The gap is the one to the wall as it is, and the least stays the check's.
+  if (a.asItIs || b.asItIs) {
+    const [one, two] = [(a.asItIs ?? a.pieces)(), (b.asItIs ?? b.pieces)()];
+    if (!one || !two) return { gapMm: leastMm, leastMm, atLeast: true };
+    const real = measureNeighborPair({ elements }, { ...a, pieces: () => one }, { ...b, pieces: () => two }, Infinity, Infinity);
+    const gapMm = real.kind === "gap" ? real.gapMm : 0;
+    if (real.kind === "gap" || real.depthMm < 1e-6) return { gapMm, leastMm, ...(gapMm - (m.kind === "gap" ? m.gapMm : 0) > 1e-3 ? { thickened: true } : {}) };
+  }
+  return m.kind === "overlap" ? { gapMm: 0, leastMm: 0, overlapMm: m.depthMm } : { gapMm: m.gapMm, leastMm };
 }
 
 /**
@@ -181,8 +192,8 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
       continue;
     }
     const { gapMm, leastMm } = pairReading(elements,
-      { elementId: id, box: own.shape.box, pieces: () => pieces },
-      { elementId: other.el.id, box: other.shape.box, pieces: () => theirs }, clearanceMm, true);
+      { elementId: id, box: own.shape.box, pieces: () => pieces, asItIs: own.shape.asItIs },
+      { elementId: other.el.id, box: other.shape.box, pieces: () => theirs, asItIs: other.shape.asItIs }, clearanceMm, true);
     if (leastMm >= clearanceMm) continue;
     out.push({ id: other.el.id, name: nameOf(elements, other.el), clearanceMm, gapMm, leastMm });
   }
@@ -225,7 +236,7 @@ export interface ClearanceEvidence {
    * envelopes, the least it can be. Full precision: round it only to print it.
    */
   readonly gapMm?: number;
-  /** `measured`: the least the real gap can be; equal to `gapMm` when both bodies are exact. */
+  /** `measured`: the least the real gap can be; equal to `gapMm` when both bodies are exact, but less beside thin wall that a recess leaves, which the check takes as 12.8 mm thick. */
   readonly leastMm?: number;
   /** `measured`: how deep the solids overlap, when they do (then there is no gap). */
   readonly overlapMm?: number;
@@ -311,13 +322,13 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
     const gapMm = a && b ? boxGapMm(a, b) : undefined;
     return out("broad_phase_only", `Only the box of ${boxed} is known, so the gap is between boxes: the real gap is at least that.`, { clearanceMm, ...(gapMm !== undefined ? { gapMm } : {}) });
   }
-  const record = (id: string, pieces: readonly Convex[]): MeasuredBody | undefined => {
+  const record = (id: string, pieces: readonly Convex[]): ReadBody | undefined => {
     const box = boxOf(id);
-    return box ? { elementId: id, box, pieces: () => pieces } : undefined;
+    return box ? { elementId: id, box, pieces: () => pieces, asItIs: byId.get(id)?.shape?.asItIs } : undefined;
   };
   const a = record(firstId, first.pieces), b = record(secondId, second.pieces);
   if (!a || !b) return out("unread", "Where one of the two stands could not be worked out, so the gap is not known. It is not clear.");
-  const { gapMm, leastMm, overlapMm } = pairReading(elements, a, b, clearanceMm, false);
+  const { gapMm, leastMm, overlapMm, thickened, atLeast } = pairReading(elements, a, b, clearanceMm, false);
   const envelope = [first, second].filter((x) => x.read === "envelope").map((x) => x.name).join(" and ");
   if (envelope) {
     // An envelope encloses the part: a gap to it is the least the real gap can be, and an overlap with it proves none.
@@ -327,6 +338,8 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
   if (overlapMm !== undefined) {
     return out("measured", overlapMm > 0 ? `The solids overlap by ${r(overlapMm)} mm.` : "The solids touch.", { clearanceMm, gapMm: 0, leastMm: 0, ...(overlapMm > 0 ? { overlapMm } : {}) });
   }
+  if (atLeast) return out("broad_phase_only", `A wall has more recesses than the clash check can follow, so some count as wall: the real gap is at least ${r(leastMm)} mm.`, { clearanceMm, gapMm: leastMm });
+  if (thickened) return out("measured", `The gap is to the wall as it is. The clash check takes wall that a recess leaves thinner than 12.8 mm as that thick, so it goes by the least, ${r(leastMm)} mm.`, { clearanceMm, gapMm, leastMm });
   const exact = !first.facetMm && !second.facetMm;
   return out("measured", exact ? "Measured on both solids: the gap is exact." : "A round or oval section is measured on corners on its curve, so the real gap is between the least and the measured gap.", { clearanceMm, gapMm, leastMm });
 }

@@ -86,7 +86,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { storedDuct, storedEquipment, storedMark } from "./stored-mechanical";
-import { PAST_SEAM_MM, recessedWallPieces } from "./geometry/recessed-wall";
+import { PAST_SEAM_MM, recessedWallAsItIs, recessedWallPieces } from "./geometry/recessed-wall";
 import { profiledWallOutlines, profiledWallPieces } from "./geometry/wall-pieces";
 import { aabbOfPoints, boxConvex, growAabb, hullConvex, lessCut, loftConvex, p3, planarHull, prismConvex, type Aabb, type Convex, type ConvexCorners, type P3 } from "./geometry/convex";
 
@@ -128,6 +128,12 @@ export interface ElementShape {
    * file isn't loaded, or the mesh gives no clear answer at that point. Unset for any other element.
    */
   readonly line?: () => MeshLineReader | null;
+  /**
+   * A wall with recesses, as it is left. `pieces` are up to 12.7 mm thicker than that where little wall is left, so that
+   * no clash with it is missed; its real distance to something is read here. Null when it has too many recesses to follow, and `pieces`
+   * take some of them as wall. Unset for any other element.
+   */
+  readonly asItIs?: () => readonly Convex[] | null;
 }
 
 const sub3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -1340,6 +1346,10 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         { x: el.start.x - nx, y: el.start.y - ny },
       ];
       const along = (s: number, offset: number) => ({ x: el.start.x + w.u.x * s - w.u.y * offset, y: el.start.y + w.u.y * s + w.u.x * offset });
+      const recessed = (outlines: Parameters<typeof recessedWallPieces>[0]): Pick<ElementShape, "pieces" | "asItIs"> => ({
+        pieces: () => recessedWallPieces(outlines, w.half, w.recesses, w.floor, along),
+        asItIs: () => recessedWallAsItIs(outlines, w.half, w.recesses, w.floor, along),
+      });
       // A top or base that slopes or steps along the wall is its real shape: a part over the low end is clear of it.
       const profile = wallBodyProfile(el.height > 0 ? el : { ...el, height: DEFAULT_WALL_HEIGHT_MM });
       const first = profile?.[0];
@@ -1349,16 +1359,14 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         return {
           role: "architecture", ...w.layer,
           box: aabbOfPoints(outline.flatMap((q) => [p3(q.x, q.y, w.floor + base), p3(q.x, q.y, w.floor + top)])),
-          pieces: () => w.recesses.length > 0
-            ? recessedWallPieces(profiledWallOutlines(profile, w.length), w.half, w.recesses, w.floor, along)
-            : profiledWallPieces(profile, w.length, w.floor, plan),
+          ...(w.recesses.length > 0 ? recessed(profiledWallOutlines(profile, w.length)) : { pieces: () => profiledWallPieces(profile, w.length, w.floor, plan) }),
         };
       }
       const piece = prismConvex(outline, w.baseZ, w.topZ);
       const whole = [{ s: 0, z: w.baseZ - w.floor }, { s: w.length, z: w.baseZ - w.floor }, { s: w.length, z: w.topZ - w.floor }, { s: 0, z: w.topZ - w.floor }];
       return {
         role: "architecture", ...w.layer, box: aabbOfPoints(piece.points),
-        pieces: () => (w.recesses.length > 0 ? recessedWallPieces([whole], w.half, w.recesses, w.floor, along) : [piece]),
+        ...(w.recesses.length > 0 ? recessed([whole]) : { pieces: () => [piece] }),
       };
     }
     case "opening": {

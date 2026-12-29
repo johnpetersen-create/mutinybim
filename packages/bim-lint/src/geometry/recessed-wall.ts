@@ -104,15 +104,10 @@ function grown({ outline, box }: Slab, seams: readonly Box[], half: number): Box
   return { ...to, s0: to.s0 - ds, s1: to.s1 + ds, z0: to.z0 - dz, z1: to.z1 + dz };
 }
 
-/**
- * The convex solids of a wall with recesses. `outlines` are the wall's own solids in elevation, `at` the plan point at a
- * station and an offset from the centre line, and the recesses are the ones the kernel cuts (`wallCutsOf`).
- *
- * As in `profiledWallPieces`, the solids overlap: each runs as far as the wall does. At a seam between two, a pipe
- * would measure only the part of it on one side, and a real clash could pass as a touch. Where a recess in each face
- * meets, the solids on the two sides have no depth in common to run on in, so they run a little way into the recesses.
- */
-export function recessedWallPieces(outlines: readonly (readonly WallCorner[])[], half: number, recesses: readonly CutRecess[], floorMm: number, at: (station: number, offset: number) => { readonly x: number; readonly y: number }): Convex[] {
+type At = (station: number, offset: number) => { readonly x: number; readonly y: number };
+
+/** The wall's solids less its recesses, and the recesses taken out: all of them, unless that would make too many solids. */
+function lessRecesses(outlines: readonly (readonly WallCorner[])[], half: number, recesses: readonly CutRecess[]): { readonly slabs: readonly Slab[]; readonly cut: readonly Box[] } {
   const everywhere: Box = { s0: -1e9, s1: 1e9, z0: -1e9, z1: 1e9, d0: -half, d1: half };
   let slabs: readonly Slab[] = outlines.flatMap((outline) => slabIn(outline, everywhere) ?? []);
   const cut: Box[] = [];
@@ -130,11 +125,32 @@ export function recessedWallPieces(outlines: readonly (readonly WallCorner[])[],
     slabs = kept;
     cut.push(r);
   }
+  return { slabs, cut };
+}
+
+/** The part of an outline inside a box, as thick as the box. */
+function solidOf(outline: readonly WallCorner[], box: Box, floorMm: number, at: At): Convex | null {
+  const kept = clip(outline, box);
+  const face = (offset: number): P3[] => kept.map(({ s, z }) => ({ ...at(s, offset), z: floorMm + z }));
+  return kept.length < 3 ? null : loftConvex(face(box.d0), face(box.d1));
+}
+
+/**
+ * The convex solids of a wall with recesses. `outlines` are the wall's own solids in elevation, `at` the plan point at a
+ * station and an offset from the centre line, and the recesses are the ones the kernel cuts (`wallCutsOf`).
+ *
+ * As in `profiledWallPieces`, the solids overlap: each runs as far as the wall does. At a seam between two, a pipe
+ * would measure only the part of it on one side, and a real clash could pass as a touch. Where a recess in each face
+ * meets, the solids on the two sides have no depth in common to run on in, so they run a little way into the recesses.
+ */
+export function recessedWallPieces(outlines: readonly (readonly WallCorner[])[], half: number, recesses: readonly CutRecess[], floorMm: number, at: At): Convex[] {
+  const { slabs, cut } = lessRecesses(outlines, half, recesses);
   const seams = atSeams(cut, half);
-  return slabs.flatMap((slab) => {
-    const to = grown(slab, seams, half);
-    const kept = clip(slab.outline, to);
-    const face = (offset: number): P3[] => kept.map(({ s, z }) => ({ ...at(s, offset), z: floorMm + z }));
-    return kept.length < 3 ? [] : [loftConvex(face(to.d0), face(to.d1))];
-  });
+  return slabs.flatMap(({ outline, box }) => solidOf(outline, grown({ outline, box }, seams, half), floorMm, at) ?? []);
+}
+
+/** The same solids with none made thicker or run on, for the real distance to the wall. Null when a recess had to count as wall. */
+export function recessedWallAsItIs(outlines: readonly (readonly WallCorner[])[], half: number, recesses: readonly CutRecess[], floorMm: number, at: At): Convex[] | null {
+  const { slabs, cut } = lessRecesses(outlines, half, recesses);
+  return cut.length < recesses.length ? null : slabs.flatMap(({ outline, box }) => solidOf(outline, box, floorMm, at) ?? []);
 }
