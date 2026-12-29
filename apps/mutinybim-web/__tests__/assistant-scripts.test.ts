@@ -3265,6 +3265,16 @@ test("a branch sheet draws the same linked plan underlay as Main, and a copy tha
     const pdf = 'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });';
     expect(answer(await run(pdf, { branch }))).toMatchObject({ exported_files: [{ metadata: { counts: { linkedPlans: 1 } } }] });
 
+    // One file drawn and one left out: the picture keeps the first and names the second. No PDF is made without it.
+    plans.mockImplementation(async (...args) => ({ ...await cuts(...args), skipped: [{ referenceId: "services", label: "Services", reason: "The file could not be read." }] }));
+    const without = await run(proof, { branch });
+    expect(answer(without).render_note).toMatch(/"Mechanical plan".*"Services": The file could not be read\./);
+    expect(picture(without)).toBe(picture(onMain));
+    const stopped = answer(await run(pdf, { branch }));
+    expect(stopped.exported_files).toBeUndefined();
+    expect(stopped.export_note).toMatch(/"Services": The file could not be read\..*hide it in the view/);
+    plans.mockImplementation(cuts);
+
     // A private copy may not read Main's links. Its picture says what it leaves out, and its PDF is withheld.
     const principal = (await app.db.userByEmail("owner@example.com"))!;
     const session = await openMain(owner, main, principal);

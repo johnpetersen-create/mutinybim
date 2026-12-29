@@ -15252,6 +15252,7 @@ Run it: `npm run example -- check-showcase-moves --showcase`, or paste it to an 
  * angle covers the whole path up to that limit. If something could get
  * in the way sooner, the first contact stays unknown.
  *
+ * For the stand beside DOOR-A, run check-turn-supports.
  * It reads the Showcase and changes nothing. Move RAIL-A, COLUMN-A or
  * PALLET-A1, then run it again. The Showcase also holds things a check can't
  * read yet, so a move with no confirmed contact reads "not-proven".
@@ -15327,6 +15328,53 @@ export default defineScript({
       unresolved: forklift.unresolved.includes(parked.id),
       contacts: forklift.contacts.filter((contact) => contact.obstacleId === parked.id).length,
     });
+  },
+});
+```
+
+## Turn a stand on supports at two heights
+
+On G-451, check which supports STAND-A can turn on at 40 and 60 degrees and when it meets POST-A. Reports contacts without changing the model.
+
+Run it: `npm run example -- check-turn-supports --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/check-turn-supports.ts`](../../packages/bim-script/examples/check-turn-supports.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * On G-451, the feet of STAND-A run on supports at 100 and 135 mm.
+ * The short turn misses POST-A. The long turn reaches it. Unread parts
+ * elsewhere in the Showcase can still keep the short turn unproven.
+ *
+ * Run with `npm run example -- check-turn-supports --showcase`.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const angle = (deg: number) => units.of("angle", deg, "deg");
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Checked the two-height turning stand on G-451." },
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const parts = ctx.model.ofKind("part");
+    const [stand, low, high] = ["STAND-A", "LOW-A", "HIGH-A"].map((mark) => parts.find((part) => part.mark === mark));
+    if (!stand || !low || !high) {
+      ctx.report("Open Showcase", "Use STAND-A and its two supports beside DOOR-A on G-451.");
+      return;
+    }
+    const named = (id: string | undefined) => parts.find((part) => part.id === id)?.mark ?? id ?? "Nothing found in the way.";
+    const restsOn = [low.id, high.id];
+    for (const degrees of [40, 60]) {
+      const answer = await checks.move(ctx, {
+        kind: "turn", partId: stand.id, localAxis: [0, 0, 1], from: angle(0), to: angle(degrees), restsOn,
+      });
+      ctx.report(`STAND-A turns ${degrees} degrees on two supports`, {
+        state: answer.state, meets: named(answer.contacts[0]?.obstacleId),
+        supportsExcused: restsOn.filter(id => answer.coverage.some(row => row.id === id && row.reason.endsWith("; stood-on-and-excused"))).map(named),
+        touchingByDeg: answer.contacts[0]?.hiDeg ?? null, unresolvedCount: answer.unresolved.length,
+      });
+    }
   },
 });
 ```
@@ -35991,6 +36039,84 @@ export default defineScript({
       envelope: option.envelope,
       breaches: option.breaches.map((b) => b.message),
       checks: option.fit?.checks.map((c) => `${c.label}: ${c.value} against ${c.limit} (${c.result})`),
+    });
+  },
+});
+```
+
+## Massing options compared in one table (C-138)
+
+Compares the bar, the L and the podium with a tower on Lot M-1 in one read: gross floor area, storeys, height, lot coverage, pass or fail in the zoning envelope and the worst breach per option, with cost from cost.proForma on each option's group with placeholder assumptions and units not available (the options hold no dwellings). Places the same table on a new sheet as a live block that reads every option again each time the sheet draws or prints.
+
+Run it: `npm run example -- massing-compare --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/massing-compare.ts`](../../packages/bim-script/examples/massing-compare.ts).
+
+```ts
+/**
+ * Massing compare: the three massing options on Showcase Lot M-1 (the bar, the
+ * L and the podium with a tower of C-121), side by side in one read and one
+ * table. Each row is the option's own massing fit against the same lot,
+ * setback zone and controls: gross floor area, storeys, height, lot coverage,
+ * pass or fail, and the breach furthest over its limit. Units and cost come
+ * from cost.proForma on each option's group with the PLACEHOLDER assumptions
+ * below; the options hold no modelled dwellings, so units read "not available"
+ * with the reason. Then the same table goes on a new sheet as a live block.
+ * The zoning figures and the assumptions are made up.
+ *
+ * Run: npm run example -- massing-compare --showcase
+ */
+import { civil, defineScript, documents, units, type ProFormaInput } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const table = "Synthetic zoning table for the Showcase massing lot (made-up figures)";
+const controls = {
+  maxHeight: { value: ft(75), source: table + ", maximum height", verified: true },
+  maxFar: { fromParcel: true, verified: true },
+  maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+} as const;
+const options = ["massing-opt-bar", "massing-opt-l", "massing-opt-tower"];
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+
+// PLACEHOLDER assumptions, for illustration only. Replace every figure with your own.
+const proForma: Omit<ProFormaInput, "groups"> = {
+  currency: "USD",
+  columns: "none",
+  capRate: 0.055,
+  vacancy: 0.05,
+  opex: { shareOfIncome: 0.35 },
+  softCostShare: 0.25,
+  uses: {
+    retail: { label: "Retail", hardCost: { amount: usd(210), per: "ft2" }, rent: { amount: usd(38), per: "ft2", period: "year" } },
+    residential: { label: "Residential", hardCost: { amount: usd(185), per: "ft2" }, rent: { amount: usd(36), per: "ft2", period: "year" } },
+  },
+};
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "C-139", maxLength: 20 } },
+  notes: { publicNote: "Compare the three massing options on Lot M-1 in one table and place the live table on a sheet." },
+  run(ctx, { sheet: number }) {
+    ctx.label("Massing options on Lot M-1, compared in one table");
+    const cmp = civil.compareMassing(ctx, "massing-lot", { options, controls, target: units.of("area", 40_000, "ft2"), proForma });
+    // On a model without Lot M-1 every row is blocked and says why; the sheet needs something to read.
+    if (cmp.rows.some((r) => r.state !== "blocked")) {
+      const sheet = documents.sheet(ctx, { number, name: "MASSING OPTIONS COMPARED (LIVE)", discipline: "civil" });
+      civil.placeMassingComparison(ctx, sheet, { x: units.mm(45), y: units.mm(60) }, "massing-lot", { options, controls, target: units.of("area", 40_000, "ft2") }, { title: "LOT M-1 MASSING OPTIONS" });
+    }
+    ctx.report("Massing options compared", {
+      revision: cmp.basis.revision,
+      rows: cmp.rows.map((r) => ({
+        option: r.label,
+        grossSf: sf(r.grossArea),
+        storeys: r.storeys,
+        coveragePct: r.coveragePct === null ? null : Math.round(r.coveragePct * 10) / 10,
+        envelope: r.envelope === "inside" ? "pass" : r.envelope === "outside" ? "fail" : "unknown",
+        worstBreach: r.worstBreach?.message ?? null,
+        units: r.units,
+        totalDevelopmentCostUsd: r.cost ? Math.round(r.cost.totalDevelopmentCost.minor / 100) : null,
+        notAvailable: r.notAvailable.map((n) => `${n.column}: ${n.reason}`),
+      })),
     });
   },
 });

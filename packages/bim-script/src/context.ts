@@ -82,6 +82,7 @@ import {
   MAX_SCRIPT_REPORTS,
   chunkEdits,
   jsonBytes,
+  notOffered,
   stepRefusal,
   type EditStep,
   type ScriptAnalysisRequest,
@@ -1205,7 +1206,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error, site);
-        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error, site);
+        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${notOffered(step) ?? result.error.message}${missingTradesWords(input.slice)}`), result.error, site);
       }
       if (step.type === "undo") {
         // What the undo puts back, by id (#1335): restored elements keep their original ids.

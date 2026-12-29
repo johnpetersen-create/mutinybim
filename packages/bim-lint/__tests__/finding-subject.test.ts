@@ -38,6 +38,27 @@ function check(model: Model, rules: readonly RuleDef[], accepted: readonly strin
 }
 
 describe("lint finding subject invalidation (#512 / #446)", () => {
+  it("carries the active rule version to the ledger without renaming the finding", () => {
+    const model = new Model();
+    model.ok(save("edition A"));
+    const [original] = check(model, [reviewsTable]);
+    const [changed] = check(model, [{ ...reviewsTable, version: 2 }]);
+    expect(original).toBeDefined();
+    expect(original?.ruleVersion).toBeUndefined();
+    expect(changed?.id).toBe(original?.id);
+    expect(changed?.ruleVersion).toBe("2");
+  });
+
+  it("keeps a rule's explicit finding version", () => {
+    const rule: RuleDef = {
+      ...reviewsTable, version: 2,
+      run(ctx, el) {
+        ctx.emit({ rule: reviewsTable.id, ruleVersion: "2a", severity: "warning", elementIds: [el.id], at, message: "Review" });
+      },
+    };
+    expect(check(new Model(), [rule])[0]?.ruleVersion).toBe("2a");
+  });
+
   it("invalidates prior acceptance when the reviewed subject changes", () => {
     const model = new Model();
     model.ok(save("edition A"));

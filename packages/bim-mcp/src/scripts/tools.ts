@@ -60,6 +60,7 @@ import {
   undoOfBatch,
   readsWarnings,
   recipesForStage,
+  notOffered,
   DISCOVERY_LIMIT,
   INLINE_SCRIPT_HELP,
   SCRIPT_RULES,
@@ -2522,9 +2523,16 @@ function examplePageAnswer(offset = 0, extra?: Parameters<typeof examplePage>[2]
   return { content: [{ type: "text", text: JSON.stringify(page) }] };
 }
 
+/** Why a script can't send a command that exists, its name typed as loosely as `commandNamed` reads one, or null. */
+function commandRefusal(name: string): string | null {
+  return notOffered({ type: name.trim().toLowerCase().replace(/[\s-]+/g, "_") });
+}
+
 function referenceDetailBody(args: ReferenceLookup, programmable: boolean, reservedBytes: number): object | null {
   if (typeof args.command === "string" && args.command) {
     const found = commandFields(commandNamed(args.command) ?? args.command);
+    const why = found ? null : commandRefusal(args.command);
+    if (why) return { found: false, command: args.command, message: why };
     if (!found) {
       const query = args.command.replace(/_/g, " ");
       const nearCommands = [...nearCommandNames(args.command, 6)];
@@ -2555,6 +2563,8 @@ function referenceDetailBody(args: ReferenceLookup, programmable: boolean, reser
     if (asCommand) {
       return { topic: args.topic, message: `"${args.topic}" is a ctx.edit command, not a kit function. Its fields follow.`, ...commandAnswer(asCommand) };
     }
+    const why = found ? null : commandRefusal(args.topic);
+    if (why) return { found: false, topic: args.topic, message: why };
     if (!found) {
       const near = searchReference(args.topic, 5).map((h) => h.name);
       const meant = nearTopicNames(args.topic, 5);

@@ -18,6 +18,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.grading_diagnostics` | Civil feature lines, live grading spot/slope annotations, and ADA/drainage/ponding findings |
 | `civil.grading_surfaces` | Civil LandXML grading TIN surfaces (metadata, bounds, plan area, and what bucket cuts hauled) |
 | `civil.junction_report` | Read a road junction's corners, paving, quantities and what is wrong with it |
+| `civil.massing_compare` | Compare massing options (groups of slabs) on one parcel: gross area, storeys, height, lot coverage and envelope fit with the worst breach |
 | `civil.massing_fit` | Check one massing option (a group of slabs) against a parcel's zoning envelope: setbacks, height, coverage and FAR |
 | `civil.plant_list` | Count the placed plants by key, species and size, and say what the list lacks |
 | `civil.plant_spread` | Where plants' stored mature spreads overlap each other or cross a parcel line, and the plants with no usable spread |

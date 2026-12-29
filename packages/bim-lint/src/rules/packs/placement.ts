@@ -88,7 +88,9 @@ const HOSTED_DEVICES: ReadonlySet<string> = new Set(["lighting_fixture", "electr
 /** Whether the part, or its type, says it belongs outdoors: `site` true (or "yes"), or `location` "site". */
 function isSite(part: PartInstance, type: PartTypeElement): boolean {
   const flag = (v: unknown) => v === true || (typeof v === "string" && /^(site|true|yes)$/i.test(v));
-  return flag(part.values.site) || flag(type.definition.typeValues.site) || flag(part.values.location);
+  const defaults = type.definition.typeValues;
+  const location = part.values.location ?? defaults.location;
+  return flag(part.values.site) || flag(defaults.site) || (typeof location === "string" && location.toLowerCase() === "site");
 }
 
 interface Placed {
@@ -242,7 +244,7 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "floating-equipment",
-    version: 8,
+    version: 9,
     pack: "placement",
     constructability: "unsupported",
     severity: "warning",
@@ -286,7 +288,7 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "buried-equipment",
-    version: 3,
+    version: 4,
     pack: "placement",
     severity: "warning",
     title: "Standing equipment sunk into the surface under it",

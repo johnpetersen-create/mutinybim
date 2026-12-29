@@ -8,6 +8,7 @@ import {
   asElementId,
   asRevision,
   bakeResolvedTemplateProps,
+  commandSchema,
   executeCommand,
   extractTemplateProps,
   resolveViewProps,
@@ -154,6 +155,19 @@ describe("view template lock-group helpers & non-destructive detach (#1057)", ()
     expect(bakeResolvedTemplateProps({}, orphanView)).toEqual({
       level: "Level 1",
       detailLevel: "coarse",
+    });
+  });
+
+  it("saves a template from a 3D view with a walk profile, leaving the profile on the view and keeping add-on settings", () => {
+    withTestEnv(() => {
+      const model = run(blankModel(), { type: "create_3d_view", viewId: "walk", name: "Walk", walkProfile: { eyeHeightMm: 1200 } });
+      const view = model.elements["walk"] as ViewElement;
+      expect(view.props?.walkProfile).toEqual({ eyeHeightMm: 1200 });
+      const props = extractTemplateProps({ ...view.props, customPackDisplay: { mode: "schematic", density: 2 } } as ViewProps, VIEW_TEMPLATE_LOCK_KEYS);
+      expect(props).toMatchObject({ customPackDisplay: { mode: "schematic", density: 2 } });
+      const saved = run(model, commandSchema.parse({ type: "create_view_template", viewTemplateId: "vt-walk", name: "From walk", locks: [...VIEW_TEMPLATE_LOCK_KEYS], props }));
+      expect(saved.elements["vt-walk"]).toMatchObject({ kind: "view_template", props });
+      expect(props).not.toHaveProperty("walkProfile");
     });
   });
 

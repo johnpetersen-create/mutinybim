@@ -1011,6 +1011,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("massing-compare reads the three Lot M-1 options in one table and places it live on a sheet", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["massing-compare"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const units = "units: The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
+    expect(result.report).toMatchObject([
+      { label: "Massing options compared", value: { rows: [
+        { option: "Option A: bar", grossSf: 38_400, storeys: 4, coveragePct: 40, envelope: "pass", worstBreach: null, units: null, totalDevelopmentCostUsd: 9_180_000, notAvailable: [units] },
+        { option: "Option B: L", grossSf: 42_500, storeys: 5, envelope: "pass", worstBreach: null, units: null, notAvailable: [units] },
+        { option: "Option C: podium and tower", grossSf: 45_200, storeys: 7, envelope: "fail", worstBreach: "The top is 87 ft above the lowest floor, 12 ft over the 75 ft height cap.", units: null, notAvailable: [units] },
+      ] } },
+    ]);
+    const block = Object.values(result.model.elements).find((el) => el.kind === "drawing_item" && el.shape === "field_block" && el.block?.calc?.template === "civil.massing_compare" && el.block?.title === "LOT M-1 MASSING OPTIONS");
+    expect(block).toMatchObject({ block: { subjectId: "massing-lot", calc: { options: { group1: "massing-opt-bar", group2: "massing-opt-l", group3: "massing-opt-tower", maxFar: "parcel", maxCoveragePct: 60 } } } });
+    expect(Object.values(result.model.elements).some((el) => el.kind === "sheet" && el.number === "C-139")).toBe(true);
+  }, 120_000);
+
   it("hosted-finish draws the approved patch and the upper slab on the G-915 section", async () => {
     const { model } = await run("hosted-finish");
     const source = KIT_EXAMPLE_SOURCES["hosted-finish"] ?? "";
@@ -1931,6 +1946,17 @@ describe("examples: every showcase script runs through the core tools", () => {
         part: "PLAY-1", grade: "outer", reason: "saved-modeled-convex-extrusion-envelope",
         unresolved: false, contacts: 0,
       } },
+    ]);
+  }, 120_000);
+
+  it("check-turn-supports excuses both supports and reports the post on G-451 without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["check-turn-supports"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { value: { state: "not-proven", supportsExcused: ["LOW-A", "HIGH-A"], touchingByDeg: null } },
+      { value: { state: "blocked", supportsExcused: ["LOW-A", "HIGH-A"], meets: "POST-A" } },
     ]);
   }, 120_000);
 

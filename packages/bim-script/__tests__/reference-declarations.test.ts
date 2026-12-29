@@ -33,6 +33,9 @@ const NEEDS_MODEL_CONTENT = new Set([
   "documents.editSchedule",
   "documents.keynote",
   "civil.terrainWallContact",
+  // These compare massing options already on Showcase Lot M-1: examples-run runs them on a fresh Showcase.
+  "civil.compareMassing",
+  "civil.placeMassingComparison",
 ]);
 
 function head(): ModelState {

@@ -17,7 +17,7 @@ import { commandSchema, planCommit, unbindRequirementsSnapshot, withUpgradePolic
 import { FindingLedger, lintFindingChange, lintFindingSource, mergeWaitFindings } from "../../bim-kernel/src/findings/api";
 import { bindModelPacks, PackSet } from "../../bim-kernel/src/packs";
 import { bindStudy, floor, FT as G7_FT, ZT_PACK } from "../../bim-kernel/__tests__/g7-fixtures";
-import type { Finding } from "../src";
+import { ALL_RULES, type Finding } from "../src";
 import { config, engineFor, Model, RETURN, SUPPLY } from "./fixtures";
 
 const ID = "f11-one-ledger";
@@ -77,7 +77,9 @@ describe("f11-one-ledger", () => {
     expect([...kinds.keys()].sort()).toEqual(["divergence", "lint_rule", "question", "reliance", "requirement"]);
 
     const clash = ledger.findings().find((f) => f.source.kind === "lint_rule" && f.source.id === "clash-hard");
-    expect(clash).toMatchObject({ severity: "blocking", lineageId: "main", revision: m.revision, source: { version: "1" } });
+    const rule = ALL_RULES.find(r => r.id === "clash-hard");
+    expect(rule).toBeDefined();
+    expect(clash).toMatchObject({ severity: "blocking", lineageId: "main", revision: m.revision, source: { version: String(rule?.version) } });
     expect(clash?.id).toMatch(/^lint_rule:clash-hard:/);
     expect(clash?.subjects.length).toBe(2);
 

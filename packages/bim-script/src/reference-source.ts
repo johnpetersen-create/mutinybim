@@ -3,7 +3,7 @@ import { COMMAND_POINT, MARKUP_KINDS, LEGACY_PART_GEOMETRY_LIMIT, PART_GEOMETRY_
 import { MAX_SCRIPT_SOURCE_CHARS, scriptParameterSchema } from "@permitzip/bim-library";
 import { z } from "zod";
 import type { Json, ReferenceSource } from "./lookup-catalog";
-import { stepRefusal } from "./output";
+import { notOffered } from "./output";
 
 /**
  * The one place the reference reads the kernel's commands, bim-calc and the
@@ -37,7 +37,7 @@ export const REFERENCE_SOURCE: ReferenceSource = {
   commandPoint: COMMAND_POINT,
   kernelCommands: () => commandSchema.options.flatMap((option) => {
     const type = typeOf(option);
-    return type && stepRefusal({ type }) === null ? [{ type, schema: option }] : [];
+    return type && notOffered({ type }) === null ? [{ type, schema: option }] : [];
   }),
   jsonSchemaOf,
 };
