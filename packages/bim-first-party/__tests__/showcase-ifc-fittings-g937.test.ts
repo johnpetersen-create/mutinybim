@@ -55,7 +55,10 @@ it("lands the drain at exactly its least slope, its end heights on the grid a dr
 
 it("puts G-937 in the sheet list once, with its plans and elevation showing only the demo", () => {
   expect(model.elements[IFC_FITTINGS_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-937" });
-  expect(sheetProof(model, IFC_FITTINGS_SHOWCASE_SHEET).findings).toEqual([]);
+  for (const unitSystem of ["imperial", "metric"] as const) {
+    const switched = { ...model, settings: { ...model.settings, unitSystem } };
+    expect(sheetProof(switched, IFC_FITTINGS_SHOWCASE_SHEET).findings).toEqual([]);
+  }
   expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-937")).toHaveLength(1);
   expect(model.elements[IFC_FITTINGS_SHOWCASE_GROUP]).toMatchObject({ kind: "organization", entry: { type: "group", defaultVisibility: "hide" } });
   expect(Object.values(model.elements).filter((e) => Reflect.get(e, "groupId") === IFC_FITTINGS_SHOWCASE_GROUP).map((e) => e.id).sort()).toEqual([...demoIds].sort());

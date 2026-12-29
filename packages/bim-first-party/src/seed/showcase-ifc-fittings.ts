@@ -205,7 +205,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "A DRAIN AT ITS LEAST SLOPE", bold: true }] },
-        { runs: [{ text: "The 2 in. PVC drain falls exactly 1/4\" per ft, the least it may. It comes in, its end heights rounded to a thousandth of a millimetre as a drawn drain's are. A flatter one is refused." }] },
+        { runs: [{ text: "This PVC drain has a 1:48 slope, the minimum for its size. The import rounds both end heights to 0.001 mm. A drain below the minimum by more than the rounding allowance is refused." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-drain", sheetId: SHEET, viewId: DRAIN_PLAN, center: { x: 77, y: 168 }, scale: 50, title: "none" },

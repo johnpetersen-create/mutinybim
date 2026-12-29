@@ -129,6 +129,60 @@ describe("a drain at exactly its least slope", () => {
     expect(settled).toBeLessThan(43);
   });
 
+  it.each([0.5, 0.5002])("keeps the sound adjoining pipe with a connector tolerance of %f mm", connectorToleranceMm => {
+    const d = new Drains();
+    const top: P3 = [0, 0, 2900.000333];
+    const end = add(top, along(0, QUARTER), 4800.07);
+    const a = d.pipe("At minimum", top, end);
+    // A 0.5 mm joint. Rounding the first pipe's lower end up would push the gap over tolerance.
+    const start = add(end, [0, 0, -0.5]);
+    const b = d.pipe("Unchanged", start, add(start, along(0, QUARTER), 4800));
+    join(d.t, a.ports[1]!, b.ports[0]!);
+    const host = hostModel();
+    const r = land(readText(d.text()), { ...host, settings: { ...host.settings, connectorToleranceMm } });
+    expect(r.planned("At minimum")?.links.end?.elementId).toBe(r.planned("Unchanged")?.id);
+    expect(r.run("Unchanged")).toBeDefined();
+    if (connectorToleranceMm === 0.5) {
+      expect(r.run("At minimum")).toBeUndefined();
+      expect(r.plan.report.notes.join()).toContain("preserve connections");
+      expect(r.planned("At minimum")?.start.z).toBeCloseTo(top[2], 6);
+      expect(r.run("Unchanged")?.links.start).toBeFalsy();
+    } else {
+      expect(r.plan.report.notes.join()).not.toContain("preserve connections");
+      expect(r.run("Unchanged")?.links.start?.elementId).toBe(r.run("At minimum")!.id);
+    }
+    expect(validateModel(r.landed.model)).toEqual([]);
+  });
+
+  it.each([false, true])("checks both adjusted ends together at a shared joint (tight downstream connection %s)", tight => {
+    const d = new Drains();
+    const top: P3 = [0, 0, 2900.000333];
+    const middle: P3 = [4800.07, 0, 2799.998875];
+    const a = d.pipe("Upper", top, middle);
+    const b = d.pipe("Lower", middle, add(middle, along(0, QUARTER), 4800.07));
+    join(d.t, a.ports[1]!, b.ports[0]!);
+    if (tight) {
+      // The lower end cannot move past the tail. Restoring it also requires rechecking the upper pipe.
+      const from: P3 = [9600.14, 0, 2699.9975];
+      const tail = d.pipe("Tail", from, add(from, along(0, QUARTER), 4800));
+      join(d.t, b.ports[1]!, tail.ports[0]!);
+    }
+    const host = hostModel();
+    const r = land(readText(d.text()), { ...host, settings: { ...host.settings, connectorToleranceMm: 0.0001 } });
+    if (tight) {
+      expect(r.plan.report.notes.join()).toContain("2 drains");
+      expect(r.run("Tail")).toBeDefined();
+      expect(r.planned("Upper")?.end.z).toBe(middle[2]);
+      expect(validateModel(r.landed.model)).toEqual([]);
+      return;
+    }
+    expect(r.landed.dropped).toEqual([]);
+    expect(r.run("Upper")?.end.z).toBe(2799.999);
+    expect(r.run("Lower")?.start).toEqual(r.run("Upper")?.end);
+    expect(r.run("Lower")?.links.start?.elementId).toBe(r.run("Upper")!.id);
+    expect(validateModel(r.landed.model)).toEqual([]);
+  });
+
   it("stays joined through a line of bends, some drains put on the grid and some not", () => {
     const next = numbers(11);
     const d = new Drains();
