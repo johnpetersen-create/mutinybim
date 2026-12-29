@@ -918,8 +918,7 @@ function systemColorName(system: MepSystem): string {
 }
 
 /** The material of one piece of an element: the surface the 3D editor and printed drawings show there. */
-function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface): ExportMaterial {
-  const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
+function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface, mat: MaterialDef | null): ExportMaterial {
   const look = surfaceLook(surface, mat);
   const system = surface.tint !== undefined && "systemId" in el && typeof el.systemId === "string" ? model.elements[el.systemId] : undefined;
   const hexColor = mat && surface.tint === undefined ? mat.color : `#${look.color.toString(16).padStart(6, "0")}`;
@@ -1276,13 +1275,17 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
+  let omitsPaint = false;
   const materialIndexesOf = (el: BimElement): ((ref: PieceRef) => number) => {
     let surfaceOf: ReturnType<typeof elementSurfaces> | undefined;
     return (ref) => {
       surfaceOf ??= elementSurfaces(model, el);
       // A piece naming a material the model doesn't have shows the element's own.
       const materialId = ref.materialId && (isPartMaterialRef(ref.materialId) || materialIn(model.elements, ref.materialId)) ? ref.materialId : undefined;
-      const material = exportMaterialOf(model, el, surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) }));
+      const surface = surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) });
+      const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
+      if (mat?.textures?.paint?.color) omitsPaint = true;
+      const material = exportMaterialOf(model, el, surface, mat);
       let index = materialMap.get(material.id);
       if (index === undefined) {
         index = materials.push(material) - 1;
@@ -1403,6 +1406,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       };
     }
   }
+  if (omitsPaint) warn("This mesh leaves out surface artwork. Check the 3D view for painted lettering, logos and other details.");
   const [ox, oy, oz] = originMm ?? [0, 0, 0];
   // Account for both the scene in mm and the converted writer coordinates.
   const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];

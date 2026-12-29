@@ -36,6 +36,7 @@ import {
   mechanicalAdapter,
   partPressureEntry,
   partPressureLabel,
+  renderVentilationTable,
   scheduledUnitAirflows,
   unitDescription,
 } from "../src";
@@ -312,6 +313,12 @@ describe("multi-zone ventilation and recirculation with soft-deleted part types"
     // A truly missing type keeps the intentional minimal-model fallback (part.values.airflow).
     const missingSupply = omitElement(live, "t-sd");
     expect(run(missingSupply).zones.find((z) => z.zoneId === "z-class")?.primaryAirflowVpzCfm).toBe(1200);
+
+    // An edit to the instance alone still changes a type-less diffuser's contribution.
+    const changedSupply = { ...missingSupply, "sd-1": makePart("sd-1", "t-sd", 10, { airflow: 900 }) };
+    expect(run(changedSupply).zones.find((z) => z.zoneId === "z-class")?.primaryAirflowVpzCfm).toBe(900);
+    const table = renderVentilationTable(emptyModel("zones", missingSupply), { kind: "ventilation", scope: { kind: "model" } }, engine);
+    expect(table.dependsOn).toEqual(expect.arrayContaining(["sd-1", "t-sd"]));
 
     // Type-only restoration brings SD-1 back.
     const restoredSupply = restoreElement(deletedSupply, live, "t-sd");

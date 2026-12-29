@@ -9,6 +9,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { asElementId, executeCommand, openEndsOf, validateModel, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import {
+  OPEN_ENDS_BRANCH,
   OPEN_ENDS_CAPPED,
   OPEN_ENDS_LEFT,
   OPEN_ENDS_PLAN,
@@ -41,6 +42,13 @@ describe("Showcase P-116: the end a removal opens (idea 191)", () => {
     const r = executeCommand(m, { type: "delete_elements", ids: ext, policy: "disconnect", openEnds: "refuse" });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.message).toMatch(new RegExp(`^Nothing deleted: this would leave 1 open end: .*\\(${OPEN_ENDS_REFUSED}-s1\\) at its end\\.`));
+  });
+
+  it("C: its branch is gone and the tee stays with that port open", () => {
+    expect(m.elements[`${OPEN_ENDS_BRANCH}-s1`]).toBeUndefined();
+    const [tee] = main(OPEN_ENDS_REFUSED).branches;
+    expect(m.elements[tee!]).toMatchObject({ kind: "run_fitting", host: { segmentId: `${OPEN_ENDS_REFUSED}-s1` }, branchKept: true });
+    expect(openEndsOf(m.elements, { ids: [tee!] })).toHaveLength(1);
   });
 
   it("the model holds the three mains and P-116 shows their plan and note", () => {

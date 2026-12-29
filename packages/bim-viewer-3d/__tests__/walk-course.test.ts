@@ -94,3 +94,24 @@ it("counts a narrow checkpoint crossed between frames on the right storey only",
     expect(progress).toHaveBeenLastCalledWith(0);
   } finally { run.dispose(); }
 });
+
+it("keeps the ring but clears the view of a nearby destination on this floor", () => {
+  const camera = new THREE.PerspectiveCamera();
+  const progress = jest.fn();
+  const run = new WalkCourseRun(new THREE.Scene(), route, progress);
+  const marker = run.group.children[0]!;
+  const [ring, diamond] = marker.children;
+  // Same plan position one storey down is still far away.
+  run.step({ ...lobby, y: 0 }, camera, .05);
+  expect(diamond!.visible).toBe(true);
+  // Outside the 800 mm scoring radius, close enough to read a door sign.
+  run.step({ ...lobby, x: 2.4 }, camera, .05);
+  expect(marker.visible && ring!.visible).toBe(true);
+  expect(diamond!.visible).toBe(false);
+  expect(progress.mock.calls).toEqual([[0]]);
+  // Advancing moves the marker before measuring the distance.
+  run.step(lobby, camera, .05);
+  expect(diamond!.visible).toBe(true);
+  expect(progress).toHaveBeenLastCalledWith(1);
+  run.dispose();
+});

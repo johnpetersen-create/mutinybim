@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import { SunCsmController } from "../src/csm-shadows";
 import { GameWalkController } from "../src/game-walk";
-import { ShadowPace, walkPixelRatio } from "../src/walk-frame";
+import { bufferRatio, ShadowPace, walkPixelRatio } from "../src/walk-frame";
 import { WalkSign } from "../src/walk-sign";
 import { WalkTogether } from "../src/walk-together";
 
@@ -18,6 +18,14 @@ it("draws a walk with no more pixels than a 1080p screen has, and never more tha
   expect(retina).toBeGreaterThan(1.25);
   expect(1440 * 844 * retina ** 2).toBeCloseTo(1920 * 1080, 0);
   expect(walkPixelRatio(2, 0, 0)).toBe(2);
+});
+
+it("keeps each detail step distinct even when the walk already caps a 4K screen at half resolution", () => {
+  const base = walkPixelRatio(2, 3840, 2160);
+  expect(base).toBe(0.5);
+  expect(bufferRatio(base * 0.5, 3840, 2160, true)).toBe(0.25);
+  expect(bufferRatio(base * 0.5, 3840, 2160, false)).toBe(0.5);
+  expect(bufferRatio(base * 0.5, 2, 128, true)).toBe(0.5);
 });
 
 it("draws the near shadows every other frame while things move, the far ones less often, and every one once they stop", () => {

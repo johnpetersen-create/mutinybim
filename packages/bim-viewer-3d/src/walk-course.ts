@@ -69,7 +69,7 @@ export class WalkCourseRun {
     const feet = foot ? new Map([[WALK_COURSE_WALKER, { ...sceneToKernel(foot), z: foot.y / MM }]]) : undefined;
     const playing = play.playing();
     const done = play.step(feet ? dt : 0, feet).some((e) => e.type === "done");
-    if (!feet || !playing) return false;
+    if (!foot || !playing) return false;
     if (done) {
       this.report(++this.reached);
       const [next] = play.marks(WALK_COURSE_WALKER);
@@ -81,7 +81,9 @@ export class WalkCourseRun {
       this.mark(next.at);
     }
 
-    this.marker.step(dt, this.guide ? 2.55 : 1.35);
+    // Measure to the current stop, including elevation so another storey stays visible.
+    const at = this.beacon.position;
+    this.marker.step(dt, this.guide ? 2.55 : 1.35, Math.hypot(foot.x - at.x, foot.y - at.y, foot.z - at.z));
     const guide = play.npc(WALK_COURSE_GUIDE);
     if (this.guide && guide) {
       const [x, y, z] = kernelToScene(guide.at.x, guide.at.y, guide.at.z);

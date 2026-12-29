@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, copySourceLevelId, executeCommand, planCopyToLevels, type Command, type CopiedOpening, type CopiedWallEnd, type CopyDetached, type CopyLeftBehind, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
+import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, copySourceLevelId, executeCommand, planCopyToLevels, type Command, type CopiedMountedPart, type CopiedOpening, type CopiedWallEnd, type CopyDetached, type CopyLeftBehind, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
@@ -37,8 +37,9 @@ export interface CopyTargetSpec {
 export interface CopyToLevelsSpec {
   /**
    * Parts, run segments, run fittings, ceilings or soffits, and straight walls with the doors and windows chosen in
-   * them (#2325), all on one level. A tap goes with its host segment; a door or window goes with its wall, and the
-   * wall's other openings, mounted parts, drawing tags and group stay behind (`leftBehind`).
+   * them (#2325), all on one level. A tap goes with its host segment; a door or window goes with its wall, and so
+   * does a part mounted on the wall (on a finish face or its line) listed with it: its copy is mounted on the wall's
+   * copy (`mountedParts`). The wall's other openings and mounted parts, drawing tags and group stay behind (`leftBehind`).
    */
   readonly ids?: readonly string[];
   /** Also copy every part, run segment, run fitting, ceiling, wall and opening the script reads or made whose id starts with one of these (`"sa-1b-"`). Read those kinds. */
@@ -75,6 +76,8 @@ export interface LevelCopyResult {
   readonly stretched: readonly string[];
   /** Doors and windows copied with their walls: each keeps its station along the wall and its sill, mm. */
   readonly openings: readonly CopiedOpening[];
+  /** Parts mounted on a copied wall and listed with it: each copy is mounted on the wall's copy at the same station, face and height (#2325). */
+  readonly mountedParts: readonly CopiedMountedPart[];
   /**
    * Each copied wall end that meets another wall, here or at the source (#2325): its join `style` here and the
    * source's `sourceStyle`, the copies it meets in place of the source's partners (`rewired`), the source's
@@ -142,7 +145,8 @@ function derivedToken(fromToken: string, sourceName: string, targetName: string)
  * a target's `linkTo` or `rejoin: "coincident"` joins them to the equipment
  * already on that level (#1372). A straight wall copies with the doors and
  * windows chosen in it, each at its station and sill, and `leftBehind` lists
- * what stays (#2325). Several walls copy together: the corners and tees among
+ * what stays (#2325). A part mounted on a copied wall and listed with it is
+ * mounted on the wall's copy (`mountedParts`). Several walls copy together: the corners and tees among
  * them join again on each target and `wallEnds` reports each copied end. The
  * kernel's `copy_to_levels` refuses, in words, an id that already exists,
  * the source level as a target and a riser that crosses a floor.
@@ -229,6 +233,7 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
     return plan.copies.map((c, i) => {
       const dzMm = heights[i] ?? 0;
       let stretched: readonly string[] = [];
+      let mountedParts = c.mountedParts;
       if (dzMm !== 0) {
         const at = `building.copyToLevels levels[${i}].dzMm`;
         const copied = new Set(Object.values(c.ids));
@@ -249,9 +254,15 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
         if (stationary) throw new ScriptRunError(`${at} cannot stretch ${stationary}. Include the run it meets or omit dzMm.`);
         stretched = set.stretchIds;
         trial = result.model;
+        // The copy plan predates the height edit. Report the actual offsets from the previewed model.
+        mountedParts = c.mountedParts.map((row) => {
+          const part = trial.elements[row.copyId];
+          if (part?.kind !== "part") throw new ScriptRunError(`${at} could not read the mounted copy ${row.copyId}.`);
+          return { ...row, offsetMm: part.offsetMm };
+        });
         moves.push(move.data);
       }
-      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings, wallEnds: c.wallEnds };
+      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings, mountedParts, wallEnds: c.wallEnds };
     });
   });
   ctx.edit(command);

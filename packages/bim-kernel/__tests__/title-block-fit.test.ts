@@ -17,6 +17,7 @@ import {
   executeCommand,
   fitTitleBlockText,
   frameForViewport,
+  noteContentFingerprint,
   sheetProof,
   sheetViewportOverlaps,
   titleBlockDefinitionSchema,
@@ -206,6 +207,25 @@ describe("library title block", () => {
     expect(sheetProof(note(40, "left", 90), "s1").counts.note_overhang).toBe(1);
     const line = run(base, { type: "add_drawing_item", ownerId: "s1", itemId: "border", shape: "line", points: [{ x: 28, y: 50 }, { x: 80, y: 50 }] });
     expect(sheetProof(line, "s1").findings).toEqual([]);
+  });
+
+  it("reports detail text that grows past the border inside a fitting viewport", () => {
+    let m = sheet("PLAN", {}, { titleBlockRow: row });
+    m = run(m, { type: "create_view", viewId: "detail", name: "Detail", viewType: "detail", props: { scale: 1 }, crop: { min: { x: -40, y: -30 }, max: { x: 40, y: 30 } } });
+    m = run(m, { type: "create_text_note", itemId: "label", ownerId: "detail", at: { x: 0, y: 0 }, width: 65, paragraphs: [{ runs: [{ text: "SECTION" }] }] });
+    m = run(m, { type: "place_viewport", viewportId: "vp", sheetId: "s1", viewId: "detail", center: { x: 410, y: 450 } });
+    expect(sheetProof(m, "s1").findings).toEqual([]);
+    const note = m.elements.label;
+    if (note?.kind !== "drawing_item") throw new Error("Missing note");
+    m = run(m, { type: "edit_text_note", itemId: "label", expectedContent: noteContentFingerprint(note),
+      paragraphs: Array.from({ length: 105 }, () => ({ runs: [{ text: "VERIFY CLEARANCE" }] })) });
+    const block = buildSheetSceneFor(m, "s1", { projectName: "Test" }).textBlocks?.find(b => b.itemId === "label");
+    if (!block) throw new Error("Missing printed note");
+    expect(block.origin.y + block.layout.lines.reduce((sum, line) => sum + line.height, 0)).toBeGreaterThan(596.9);
+    const proof = sheetProof(m, "s1");
+    expect(proof.counts).toMatchObject({ viewport_overhang: 0, note_overhang: 1 });
+    expect(proof.findings).toContainEqual(expect.objectContaining({ kind: "note_overhang", viewId: "detail", ids: ["label", "vp"], message: expect.stringContaining("bottom") }));
+    expect(sheetProof(m, "s1", { labelsOnly: true }).counts.note_overhang).toBe(0);
   });
 
   it("leaves a detail note to its viewport's overhang check", () => {

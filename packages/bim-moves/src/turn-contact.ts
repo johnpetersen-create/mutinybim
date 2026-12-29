@@ -118,8 +118,9 @@ export function turnsAway(a: Convex, b: Convex, pivot: P3, axis: P3, deg: number
  * GAP_WIDTH_MM. Any proven gap will do once no point of A moves that far in the
  * interval, or once half the poses are spent.
  * This precision never acts as a contact tolerance.
- * `withinMm` is a gap already found elsewhere: a wider one here is proven, not measured. */
-export function sweepTurn(a: Convex, b: Convex, pivot: P3, axis: P3, fromDeg: number, toDeg: number, withinMm = INF): TurnResult {
+ * `withinMm` is a gap already found elsewhere: a wider one here is proven, not measured.
+ * `offMm` is how far the two may already stand from where they are given: no gap or overlap that small is proven. */
+export function sweepTurn(a: Convex, b: Convex, pivot: P3, axis: P3, fromDeg: number, toDeg: number, withinMm = INF, offMm = 0): TurnResult {
   const unknown = (reason: string, travelDeg = 0): TurnResult => ({ state: "not-proven", reason, travelDeg });
   if (!(abs(length(axis)-1) < 1e-12) || !(max(abs(fromDeg), abs(toDeg)) <= 360_000))
     return unknown("invalid-turn-axis-or-angle");
@@ -135,7 +136,7 @@ export function sweepTurn(a: Convex, b: Convex, pivot: P3, axis: P3, fromDeg: nu
   for (const p of a.points) magnitude = max(magnitude, length(p));
   for (const p of b.points) magnitude = max(magnitude, length(p));
   // Roundoff is uncertainty, not free space. Reduce angles before taking trig.
-  const guard = 512 * EPSILON * magnitude;
+  const guard = 512 * EPSILON * magnitude + offMm;
   if (!isFin(guard)) return unknown("non-finite-turn-geometry");
   let poses = 0, upperMm = withinMm, atDeg = fromDeg, lowerMm = INF;
   let hit: { atDeg: number; overlapMm: number } | undefined;

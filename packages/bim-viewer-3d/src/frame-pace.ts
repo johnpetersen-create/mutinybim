@@ -26,6 +26,8 @@ const TRY_AFTER_MOST_MS = 300_000;
 const LOOK_AT_START = 15;
 /** Where even the least is slow, how long to walk with it before finding out whether a richer picture is any slower. */
 const COMPARE_AFTER_MS = 8_000;
+/** At ten frames per second or below a comparison itself can stall the walk for several seconds. */
+const STALL_MS = 100;
 /** Leaving everything out has to make frames at least this much shorter, or the picture isn't what makes them slow. */
 const WORTH_IT = 0.85;
 /** Then the whole picture comes back, and slow frames change nothing for this long. */
@@ -49,8 +51,14 @@ export class FramePace {
   /** Going up from the least at the start of a walk, until something is too slow. */
   private starting = true;
   private slowMs = 0;
+  private stalledAtLeast = false;
   /** What a frame takes with the least, while a richer picture is looked at to compare. */
   private comparedMs = 0;
+
+  /** Even the cheapest step couldn't keep up. */
+  get stalled(): boolean {
+    return this.stalledAtLeast;
+  }
 
   /** `steps`: how many steps down there are. It starts with the least, so the first pictures come soonest. */
   constructor(private readonly steps: number) {
@@ -63,12 +71,12 @@ export class FramePace {
   }
 
   /**
-   * One frame that was drawn right after another took `ms`. True when `step`
+   * One frame that was drawn right after another took `ms`. True when `step` or `stalled`
    * changed. Costs the same whatever is drawn. `ready` is asked on each frame
    * while a richer step is wanted, and that waits until it says yes.
    */
   frame(ms: number, ready: (step: number) => boolean = () => true): boolean {
-    if (this.wanted !== null) return ready(this.wanted) && this.go(this.wanted);
+    if (this.wanted !== null && ready(this.wanted)) return this.go(this.wanted);
     if (!(ms > 0) || ms > NOT_A_FRAME_MS) return false;
     this.spentMs += ms;
     if (this.settling) {
@@ -84,6 +92,23 @@ export class FramePace {
     const usual = looked[looked.length >> 1] ?? 0;
     const lookedMs = this.spentMs;
     this.seen = this.spentMs = 0;
+    if (this.stalledAtLeast) {
+      // Recover at 20 fps so even a screen capped at 30 fps can regain its normal detail.
+      if (usual > STALL_MS / 2) return false;
+      this.stalledAtLeast = false;
+      return true;
+    }
+    if (usual >= STALL_MS) {
+      // The picture can become too slow while shaders for a richer one are still building.
+      this.wanted = null;
+      this.leaveItMs = this.comparedMs = this.slowMs = 0;
+      if (this.now === this.steps) {
+        this.stalledAtLeast = true;
+        return true;
+      }
+      return this.down(usual, lookedMs, ready);
+    }
+    if (this.wanted !== null) return false;
     if (this.leaveItMs > 0) {
       this.leaveItMs -= lookedMs;
       return false;
@@ -106,6 +131,7 @@ export class FramePace {
 
   /** From the least again, with nothing learned: a walk starts. */
   reset(): void {
+    this.stalledAtLeast = false;
     this.tryAfterMs = TRY_AFTER_MS;
     this.trying = false;
     this.leaveItMs = this.slowMs = this.richerMs = this.comparedMs = 0;

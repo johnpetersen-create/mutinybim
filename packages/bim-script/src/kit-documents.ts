@@ -6,7 +6,7 @@ import { runClashCheck } from "./kit-checks";
 import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type DecisionReachSpec } from "./finding-trace";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
-import { submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput } from "@permitzip/bim-kernel";
+import { compareSubmittalRevisions, submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput, type SubmittalRevisionCompareInput, type SubmittalRevisionComparison } from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
@@ -73,6 +73,7 @@ import {
   checkUnderlayAlignment,
   compareUnderlayLinework,
   reviewUnderlayVectorMarks, type VectorMarkReview, type VectorMarkReviewSpec, type VectorMarkTransform,
+  findUnderlayVectorMarks, type VectorMarkSearch, type VectorMarkSearchSpec,
   readRegisteredPlan, type PlanFrame, type RegisteredPlan,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -300,6 +301,7 @@ import {
 } from "@permitzip/bim-kernel";
 export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 export type { VectorMarkFit, VectorMarkReview, VectorMarkReviewSpec, VectorMarkTransform } from "@permitzip/bim-kernel";
+export type { VectorMarkCopy, VectorMarkRegion, VectorMarkSearch, VectorMarkSearchSpec } from "@permitzip/bim-kernel";
 import {
   builtinLibraryBundle,
   decisionTemplateFromDetermination,
@@ -1958,6 +1960,13 @@ export interface ViewChanges {
    * grey what earlier steps put in this way.
    */
   readonly halftoneElements?: readonly string[];
+  /**
+   * Replaces the individual element ids whose seen faces this view hatches (`[]` clears them): diagonal lines, as a
+   * drafting region draws them, hidden where something nearer covers the face, so the elements read on a black and
+   * white print. 3D views, sections and elevations draw it; a hidden element stays hidden. Install sheets hatch each
+   * step's own elements this way.
+   */
+  readonly hatchedElements?: readonly string[];
   /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
   readonly showClearanceOutlines?: boolean;
   /** Show text inside visible clearance zones. Default true. */
@@ -2004,7 +2013,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2700,6 +2709,9 @@ const COVERAGE_OPTIONS = knownOptionKeys<{ readonly scope: SubmittalCoverageScop
 const COVERAGE_SCOPE_OPTIONS = knownOptionKeys<SubmittalCoverageScope>({ typeIds: true, elementIds: true, categories: true, classes: true, requirementRefs: true });
 const LINE_REVIEW_OPTIONS = knownOptionKeys<SubmittalLineReviewInput>({ submittalId: true, lines: true, cover: true, selection: true, catalog: true, condition: true });
 const LINE_OPTIONS = knownOptionKeys<SubmittalLineReviewInput["lines"][number]>({ id: true, label: true, partIds: true, typeId: true, variantId: true, quantity: true, need: true });
+const REVISION_COMPARE_OPTIONS = knownOptionKeys<SubmittalRevisionCompareInput>({ previous: true, current: true, reviewDate: true, selection: true, catalog: true, condition: true });
+const REVISION_SIDE_OPTIONS = knownOptionKeys<SubmittalRevisionCompareInput["previous"]>({ submittalId: true, revision: true, lines: true, cover: true, documents: true });
+const REVISION_DOCUMENT_OPTIONS = knownOptionKeys<NonNullable<SubmittalRevisionCompareInput["previous"]["documents"]>[number]>({ id: true, label: true, validFrom: true, validUntil: true });
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
@@ -2868,6 +2880,16 @@ function applyScheduleCells(ctx: ScriptContext, commands: readonly Command[]): v
 const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match: true, columns: true, apply: true });
 const VECTOR_MARK_OPTIONS = knownOptionKeys<VectorMarkReviewSpec>({ underlayId: true, exemplar: true, candidate: true, allow: true });
 const VECTOR_MARK_TRANSFORMS: readonly VectorMarkTransform[] = ["quarter_turn", "uniform_scale", "mirror"];
+const VECTOR_MARK_SEARCH_OPTIONS = knownOptionKeys<VectorMarkSearchSpec>({ underlayId: true, exemplar: true, allow: true, region: true });
+
+function assertVectorMarkAllow(allow: readonly VectorMarkTransform[] | undefined, fn: string): void {
+  for (const t of allow ?? []) {
+    if (!VECTOR_MARK_TRANSFORMS.includes(t)) {
+      const near = nearestOf(String(t), VECTOR_MARK_TRANSFORMS);
+      throw new ScriptRunError(`${fn}: allow holds "${String(t)}"${near ? ` (did you mean "${near}"?)` : ""}. Use ${VECTOR_MARK_TRANSFORMS.join(", ")}.`);
+    }
+  }
+}
 const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
 const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
 
@@ -3287,6 +3309,8 @@ export interface ViewSettingsReport {
   readonly hiddenElementIds: readonly string[];
   /** Elements this view draws halftone by id (`setView`'s `halftoneElements`). */
   readonly halftoneElementIds: readonly string[];
+  /** Elements whose seen faces this view hatches by id (`setView`'s `hatchedElements`). */
+  readonly hatchedElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
 }
 
@@ -3686,8 +3710,8 @@ export const documents = {
    * a finding) and `viewport_overhang` (a viewport whose printed frame runs past the drawing area, inside the border
    * and left of the title block: the same rule and words as the warning an edit gets, and as
    * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
-   * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags a sheet's
-   * own notes, keynote lists, tables and blocks printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
+   * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet notes,
+   * notes inside fitting detail frames, keynote lists, tables and blocks printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
    * surfaces passing through each other to put in order, so some may print over nearer ones. `labelsOnly` skips these
    * layout checks.
    * `printHash` names the sheet's native drawing as it prints now (not the model revision, nor linked backgrounds).
@@ -4669,6 +4693,7 @@ export const documents = {
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
+        ...(changes.hatchedElements !== undefined ? { hatchedElementIds: [...changes.hatchedElements] } : {}),
         ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
@@ -4883,6 +4908,7 @@ export const documents = {
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         halftoneElementIds: props.halftoneElementIds ?? [],
+        hatchedElementIds: props.hatchedElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
       };
     });
@@ -5495,6 +5521,49 @@ export const documents = {
     return onCompleteWorking(ctx, helper, (model) => {
       try {
         return submittalLineReview(model.elements, input);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  },
+  /**
+   * Two revisions of one supplier submittal, line by line (#2346). `previous` and `current` each give a submittalId,
+   * the bill lines (as documents.submittalLineReview takes them), an optional cover and optional documents with their
+   * validity dates (`{ id, label, validFrom, validUntil }`, YYYY-MM-DD). The two are one record read twice (each side
+   * then gives its `revision` label) or a later record that supersedes the earlier one through a `supersedes` link.
+   * Both bills are read against one selection (what the current record is offered for, unless given), one pinned
+   * catalog and one design condition. Lines match by id: `added`, `removed`, `changed` (with each field that differs)
+   * or `unchanged`, each with its standing before and after and an `effect` (`improves`, `worsens`, `mixed`,
+   * `neutral`). Also lists selected parts and types `nowBilled` and `noLongerBilled`, and each document's status at
+   * `reviewDate`: `valid`, `expired`, `not_yet_valid` or `no_dates`. Reads only; it never sets a review state or
+   * approves a revision. Needs `reads: { all: true }`.
+   */
+  compareSubmittalRevisions(ctx: ScriptContext, spec: SubmittalRevisionCompareInput): SubmittalRevisionComparison {
+    const helper = "documents.compareSubmittalRevisions";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, REVISION_COMPARE_OPTIONS, helper);
+    for (const which of ["previous", "current"] as const) {
+      const side: unknown = spec[which];
+      if (typeof side !== "object" || side === null || Array.isArray(side)) throw new ScriptRunError(`${helper} takes ${which}: { submittalId, revision, lines, cover, documents }.`);
+      assertKnownOptions(side, REVISION_SIDE_OPTIONS, `${helper} ${which}`);
+      const { lines, documents } = side as SubmittalRevisionCompareInput["previous"];
+      if (!Array.isArray(lines)) throw new ScriptRunError(`${helper}: ${which}.lines is a list of bill lines.`);
+      for (const line of lines) {
+        if (typeof line !== "object" || line === null || Array.isArray(line)) throw new ScriptRunError(`${helper}: each ${which} line is an object.`);
+        assertKnownOptions(line, LINE_OPTIONS, `${helper} ${which} line`);
+      }
+      if (documents !== undefined) {
+        if (!Array.isArray(documents)) throw new ScriptRunError(`${helper}: ${which}.documents is a list.`);
+        for (const doc of documents) {
+          if (typeof doc !== "object" || doc === null || Array.isArray(doc)) throw new ScriptRunError(`${helper}: each ${which} document is an object.`);
+          assertKnownOptions(doc, REVISION_DOCUMENT_OPTIONS, `${helper} ${which} document`);
+        }
+      }
+    }
+    const input = structuredClone(spec);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return compareSubmittalRevisions(model.elements, input);
       } catch (error) {
         throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -8264,17 +8333,28 @@ export const documents = {
    */
   reviewUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkReviewSpec): VectorMarkReview {
     assertKnownOptions(spec, VECTOR_MARK_OPTIONS, "documents.reviewUnderlayVectorMarks");
-    for (const t of spec.allow ?? []) {
-      if (!VECTOR_MARK_TRANSFORMS.includes(t)) {
-        const near = nearestOf(String(t), VECTOR_MARK_TRANSFORMS);
-        throw new ScriptRunError(`documents.reviewUnderlayVectorMarks: allow holds "${String(t)}"${near ? ` (did you mean "${near}"?)` : ""}. Use ${VECTOR_MARK_TRANSFORMS.join(", ")}.`);
-      }
-    }
+    assertVectorMarkAllow(spec.allow, "documents.reviewUnderlayVectorMarks");
     return onWorking(ctx, "documents.reviewUnderlayVectorMarks", (model) => {
       if (!model.elements[spec.underlayId]) {
         throw new ScriptRunError(`documents.reviewUnderlayVectorMarks: "${spec.underlayId}" is no linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
       }
       return reviewUnderlayVectorMarks(model, spec);
+    });
+  },
+  /**
+   * Finds every copy of a chosen exemplar on a linked vector PDF page, or in a region of it, with each copy's
+   * segments, transform and position (page points, and model millimetres when the drawing is calibrated and its
+   * level was read). Each candidate goes through the same exact review as reviewUnderlayVectorMarks, so a turned,
+   * scaled or mirrored copy is listed under needsOptIn until `allow` names that transform. Read only (#2356).
+   */
+  findUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkSearchSpec): VectorMarkSearch {
+    assertKnownOptions(spec, VECTOR_MARK_SEARCH_OPTIONS, "documents.findUnderlayVectorMarks");
+    assertVectorMarkAllow(spec.allow, "documents.findUnderlayVectorMarks");
+    return onWorking(ctx, "documents.findUnderlayVectorMarks", (model) => {
+      if (!model.elements[spec.underlayId]) {
+        throw new ScriptRunError(`documents.findUnderlayVectorMarks: "${spec.underlayId}" is no linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
+      }
+      return findUnderlayVectorMarks(model, spec);
     });
   },
   /** Checks only the persisted input snapshot, never an unapplied opening or drawing. */

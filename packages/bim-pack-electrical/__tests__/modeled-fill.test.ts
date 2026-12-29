@@ -73,6 +73,27 @@ function fixture() {
 }
 
 describe("fill of a shared physical raceway", () => {
+  it("uses FMC area independently of its unknown OD and labels an overload correctly", () => {
+    const { model, segment, c3 } = fixture();
+    const size = { shape: "conduit", conduitType: "fmc", tradeSizeMm: 12.7 } as const;
+    const elements = { ...model.elements, [id]: { ...segment, size } };
+    // 6 × 0.0211 = 0.1266 in², between the half-inch EMT and FMC limits.
+    expect(conduitFillReader({ elements })(id)).toMatchObject({
+      status: "within_limit", conduitType: "fmc", conductors: 6, allowedIn2: 0.127,
+      adjustment: { currentCarrying: 4, factor: 0.8 },
+    });
+    const engine = new LintEngine([...conduitRules]);
+    engine.build({ ...model, elements }, []);
+    const findings = () => engine.check({ config: DEFAULT_LINT_CONFIG }).filter(f => f.rule === "conduit-fill");
+    expect(findings()).toHaveLength(0);
+    engine.advance({ ...model, elements: { ...elements, c3: { ...c3, electrical: { feederType: "LT", conductors: conductorSet("8") } } } }, [c3.id]);
+    expect(findings()).toMatchObject([{ elementIds: [id], message: expect.stringMatching(/1\/2 in FMC uses .*limit 0.1270/) }]);
+    for (const tradeSizeMm of [9.525, 127, 152.4]) {
+      expect(conduitFillReader({ elements: { ...elements, [id]: { ...segment, size: { ...size, tradeSizeMm } } } })(id).status).toBe("unverified");
+    }
+    expect(conduitFillReader({ elements: { ...elements, nec: { ...code, determination: { ...code.determination, edition: "2020" } } } })(id).status).toBe("unverified");
+  });
+
   it("warns for four carrying wires even when all six fit, then clears after reassignment", () => {
     const { model, c3 } = fixture();
     const shared = { ...model, elements: { ...model.elements, c3: { ...c3, electrical: { feederType: "LT", conductors: conductorSet("12") } } } };
@@ -231,7 +252,7 @@ describe("fill of a shared physical raceway", () => {
     check({ c3: { ...c3, source: { ...c3.source, positions: [0] } } });
     check({ c3: { ...c3, source: { ...c3.source, positions: [3, 5] } } });
     check({ [id]: { ...segment, end: { ...segment.start, x: segment.start.x + 500 } } });
-    for (const conduitType of ["ser", "seu", "rmc", "pvc", "imc", "fmc"] as const) {
+    for (const conduitType of ["ser", "seu", "rmc", "pvc", "imc"] as const) {
       check({ [id]: { ...segment, size: { shape: "conduit", conduitType, tradeSizeMm: 25.4 } } });
     }
     for (const patch of [{ status: "draft" }, { status: "superseded" }, { edition: "2017" }, { key: "jurisdiction", value: "VA" }]) {

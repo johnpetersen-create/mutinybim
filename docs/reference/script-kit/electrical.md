@@ -33,7 +33,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.reviewBranchWires`](#electricalreviewbranchwires): Review connected 15, 20 and 30 A copper branches (single set) and estimated voltage drop in the working copy with reads: { all: true }.
 - [`electrical.setBranchWire`](#electricalsetbranchwire): Set a single-set branch wire size for voltage drop.
 - [`electrical.compareRacewayCosts`](#electricalcompareracewaycosts): Compare installed cost of splitting conduit runs vs upsizing wire.
-- [`electrical.conduitReview`](#electricalconduitreview): Read electrical.conduit_fill for one assigned EMT segment.
+- [`electrical.conduitReview`](#electricalconduitreview): Read electrical.conduit_fill for one assigned EMT or FMC segment.
 - [`electrical.wirewayFill`](#electricalwirewayfill): Screen one metal wireway or sheet metal auxiliary gutter cross section under NEC 376 or 366.
 - [`electrical.boxFill`](#electricalboxfill): Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition).
 - [`electrical.supplyFromHost`](#electricalsupplyfromhost): Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`).
@@ -1096,13 +1096,13 @@ export default defineScript({
 
 ## electrical.conduitReview
 
-Read electrical.conduit_fill for one assigned EMT segment. Chapter 9 fill counts all wires. Check adjustment separately for the NEC Table 310.15(C)(1) factor under simultaneous use. Multipole neutrals return conditional counts for review. Use complete reads of run_segment, service_link, service_catalog and determination. Needs one supported NEC record, ordinary EMT over 24 inches and one complete set per link. No automatic path inference, ambient correction or final ampacity.
+Read electrical.conduit_fill for one assigned EMT or FMC segment. Flexible metal conduit (FMC) fill and nec.conduit_fill sizing support NEC 2023 only, 1/2 through 1-1/4 in. Check built-in areas before permit use. Chapter 9 fill counts all wires. Check adjustment separately for the NEC Table 310.15(C)(1) factor under simultaneous use. Multipole neutrals return conditional counts for review. Use complete reads of run_segment, service_link, service_catalog and determination. Needs one supported NEC record, ordinary runs over 24 inches and one complete set per link. No automatic path inference, ambient correction or final ampacity.
 
 ```ts
 conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview
 ```
 
-Topics: conduit fill, current carrying conductors, CCC, conduit derating, shared raceway, ampacity adjustment, neutral duty, 310.15(C)(1), EMT, electrical.conduit_fill
+Topics: conduit fill, current carrying conductors, CCC, conduit derating, shared raceway, ampacity adjustment, neutral duty, 310.15(C)(1), EMT, FMC, FMC fill, flexible metal conduit, flexible conduit fill, nec.conduit_fill, electrical.conduit_fill
 
 <details><summary>Example script</summary>
 
@@ -1113,11 +1113,15 @@ import { defineScript, electrical } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { kinds: ["run_segment", "service_link", "service_catalog", "determination"] },
+  reads: { calc: ["nec.conduit_fill"], kinds: ["run_segment", "service_link", "service_catalog", "determination"] },
   parameters: {
     segmentId: { type: "text", label: "Conduit segment id", default: "hp1-raceway-s1", maxLength: 200 },
   },
   run(ctx, { segmentId }) {
+    // Compare a separate synthetic six-wire example with the E-104 note.
+    const sample = ctx.calc({ calc: "nec.conduit_fill", necEdition: "2023",
+      inputs: { conduit: "fmc", conductors: [{ size: "10", count: 6 }] } });
+    ctx.report("FMC fill example (NEC 2023)", sample.ok ? sample.run.values : sample.reason);
     const review = electrical.conduitReview(ctx, segmentId);
     ctx.report("Assigned circuits and fill", { links: review.linkIds, fill: review.status, edition: review.edition });
     ctx.report("Current-carrying conductors", review.adjustment);

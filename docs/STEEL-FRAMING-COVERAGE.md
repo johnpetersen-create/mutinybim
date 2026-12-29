@@ -15,7 +15,7 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 
 | Capability | What there is, and its tests | Status | Limits |
 | --- | --- | --- | --- |
-| Editions | AISI S100-16 (2020) with S2-20, S240-15, S400-15, S230-19. Each needs its own [Code of Record](STRUCTURAL-CODE-OF-RECORD.md); `cfs-wall-systems`, `structural-editions` | Complete for these | S100-12, S100-24, S240-20 and S400-20 are refused by name. The program never infers an edition from the IBC's. [What the later ones change](review/cfs-verification/EDITIONS.md) |
+| Editions | AISI S100-16 (2020) with S2-20, S240 and S400 of 2015 or 2020, S230-19. Each needs its own [Code of Record](STRUCTURAL-CODE-OF-RECORD.md); `cfs-wall-systems`, `cfs-edition`, `cfs-2020`, `structural-editions` | Complete for these | S100-12, S100-24, S240-26 and S400-26 are refused by name. So is S240 of one year with S400 of the other, for a seismic panel. The program never infers an edition from the IBC's. [What each one changes](review/cfs-verification/EDITIONS.md) |
 | Prescriptive limits | `structural.steelPrescriptive`; `cfs-strength` | Complete | S230-19. Spans and thicknesses are typed in with table and row. The tables are not in the code. Category F is outside; D0 to E add the high seismic limits |
 | Products | `products` on a set, `structural.steelRollFormers`; `cfs-products` | Partial | No maker's product ships, for lack of permission to redistribute one. "Verified" can carry how, when and where it is recorded |
 | Roll formers | 27 published rows with their conflicts noted; `cfs-products` | Partial | Every row is unverified, so none can answer "can make it". Closing the conflicts takes the maker or the machine |
@@ -37,10 +37,10 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 | --- | --- | --- | --- |
 | Framing from the wall | `structural.steelWall`; `cfs-wall-members`, `cfs-wall-model`, `showcase-steel-framing-s631` | Complete | Straight walls. A corner or tee that isn't square is reported |
 | Track, headers, uplift, anchors | `cfs-track.ts`, `cfs-wall-systems.ts`; `cfs-systems`, `cfs-wall-systems` | Complete | Connection and anchor strengths are stated |
-| Type I and II sheathed walls, strength | `struct.cfs_shear_wall`; `cfs-systems` | Complete | The table's nominal strength is typed in with its row |
-| Drift by the standard's equation | S400-15 E1.4.1.4 and E2.4.1.4; `cfs-verification` | Complete | Blocked wood panels or steel sheet, Type I. Checked against published calculations for six walls |
+| Type I and II sheathed walls, strength | `struct.cfs_shear_wall`; `cfs-systems` | Complete | The table's nominal strength is typed in with its row. Under 2020 a seismic wall of wood or steel sheet states its finish, and every wall says how the building's lean gets into its shear. [How the rule is applied](review/cfs-verification/S400-20-WALLS.md#sheathed-walls) |
+| Drift by the standard's equation | S400 E1.4.1.4 and E2.4.1.4, the same in both years; `cfs-verification` | Complete | Blocked wood panels or steel sheet, Type I. Checked against published calculations for six walls |
 | Drift of other walls | A stated test or analysis (`measured`); `cfs-systems` | Complete | Gypsum, fiberboard, unblocked and Type II have no equation in the standard. The value is never scaled |
-| Strap walls | `struct.cfs_strap_wall`; `cfs-systems` | Complete | One story each, with tall frames, chord bending, hold-downs and drift |
+| Strap walls | `struct.cfs_strap_wall`; `cfs-systems` | Partial | One story each, with tall frames, chord bending, hold-downs and drift, to S400 or S240 B5.3 of either year. A seismic wall, any under 2020, or one with straps on one face or a frame stays open until it says how the building's lean gets into its shear, by a sourced B2 or an analysis that has it. Working B2 out isn't covered |
 | Several stories | The wall below takes `above`; `cfs-systems` | Partial | Overturning and its drift pass down. The building's own analysis, the sum of drifts and the diaphragms are the engineer's |
 
 ## Floors and roofs

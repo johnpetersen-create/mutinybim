@@ -30,16 +30,19 @@ Beside it:
 
 - [matrix.csv](matrix.csv): every comparison, one row each, with the reference,
   both numbers, the tolerance and what it leaves out. `matrix.mts` writes it.
-- [EDITIONS.md](EDITIONS.md): what S240-20, S400-20 and later editions change.
+- [EDITIONS.md](EDITIONS.md): what S240-20, S400-20 and later editions change, clause
+  by clause, and what the program does with each.
+- [SWAY.md](SWAY.md): what a wall says of the building's lean (B2), and what the
+  program does with it.
 - [S400-20-WALLS.md](S400-20-WALLS.md): which force each part of an S400-20 wall
-  has to hold, and which walls its rule fits.
+  has to hold, and how its rule is applied to each kind of wall.
 - [EXTERNAL-PROGRAMS.md](EXTERNAL-PROGRAMS.md): the outside projects looked at,
   their licenses and what each was used for.
 
 ## Editions and sources
 
-The program follows AISI S100-16 (reaffirmed 2020) with S2-20, S240-15,
-S400-15 and S230-19. The published numbers come from:
+The program follows AISI S100-16 (reaffirmed 2020) with S2-20, S240-15 or -20,
+S400-15 or -20, and S230-19. The published numbers come from:
 
 | Source | Used for | Read |
 | --- | --- | --- |
@@ -198,12 +201,15 @@ not a calculation, and it doesn't show that a clause was the right one to use.
 | S100 H3(a), H3(b) | bending with web crippling, one web and two | agree |
 | S100 I1.2 | columns of two sections | agree |
 | S100 J4.3.1, J4.4.1, J4.4.2, J4.5 | screws | agree |
-| S240-15 B3.2.5.1(a), (b) | stud ends in track, beside openings too | coefficients, factors and stud ranges agree. The rule's limits on the track's flange (1-1/4 to 2-3/8 in), its yield and the screw size are not asked for |
+| S240-15 B3.2.5.1 | stud ends in track, beside openings too | coefficients and stud ranges agree. The factors do since two studs were given 1.90 under S240-15 too (CFS-P2-21). (c), for jambs back to back, was left out until CFS-P2-26. The rule's limits on the track's yield and the screw size are not asked for, nor its flange (1-1/4 to 2-3/8 in) except for those jambs |
 | S240-15 B3.2.5.2 | slip track | agree. The stud's least distance from the track's end is not checked |
 | S400-15 E1.3, E2.3, E6.3 | seismic factors and expected strength | agree |
 | S400-15 E3.4.1 | strap walls: grade, net section, height limit | agree |
 
-Not read this way: S230-19, S240-15's L-headers and B1.2.2, S400-15's strength
+S240-20 and S400-20 were then read beside the 2015 ones, for every clause the program
+checks. [EDITIONS.md](EDITIONS.md) says which changed. The other clauses are the same.
+
+Not read this way: S230-19, S240-15's L-headers, S400's strength
 tables (the program has none: they are typed in), and S100 clauses not listed.
 
 ## Checked elsewhere, by hand arithmetic in the tests

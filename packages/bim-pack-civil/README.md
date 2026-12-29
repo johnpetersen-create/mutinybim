@@ -92,6 +92,12 @@ is not measured as zero depth. Check the reported overlap area against the area 
 grade before you use the volume. The test `counts only the overlap, not either surface's full
 area` in `__tests__/c5v-landxml-cutfill.test.ts` holds these numbers.
 
+**Worked example: topsoil stripping + subgrade excavation.** For a staged earthwork walkthrough on
+a synthetic 10 m × 10 m pad (`0.20 m` strip = `20 bank m³`, plus `0.50 m` subgrade cut below the
+stripped surface = `50 bank m³`, total `70 bank m³` rather than `90 bank m³`), including bank vs.
+loose/compacted volume notes and a missing-coverage check, see
+[`docs/guide/topsoil-stripping-subgrade.md`](../../docs/guide/topsoil-stripping-subgrade.md).
+
 **Preliminary.** This calculation is not for a permit set or a bid. Check the surfaces, the
 overlap area and the volumes first. The calc repeats the warning on every run.
 

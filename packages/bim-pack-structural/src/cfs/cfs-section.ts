@@ -191,7 +191,7 @@ export const STEEL_LB_PER_IN3 = 490 / 1728;
 /** The one spelling of a designation: two that differ only in case or outer spaces are the same section. */
 export const designationKey = (designation: string): string => designation.trim().toUpperCase();
 
-/** How far a stud's web may be over its track's before it doesn't go in, and under it before it is loose: the web tolerances of AISI S240-15 Table A5-1. */
+/** How far a stud's web may be over its track's before it doesn't go in, and under it before it is loose: the web tolerances of AISI S240-15 Table A5-1, which S240-20 prints as Table A5-3. */
 const TIGHT_IN = 1 / 32;
 const LOOSE_IN = 1 / 8;
 

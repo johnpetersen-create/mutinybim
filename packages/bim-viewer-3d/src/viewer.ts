@@ -5,6 +5,7 @@
  * discipline visibility and picking.
  */
 import * as THREE from "three";
+import { ScalarField, type ScalarFieldFrame } from "./scalar-field";
 import { VectorField, type VectorSymbol } from "./vector-field";
 import { holdStill, isLineSegments, isMesh } from "./scene-objects";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
@@ -109,7 +110,7 @@ import { matchCamera, orthoZoomFor, type Projection, type ViewCamera } from "./p
 import { makeCameraControls, pinOrbitPoint, zoomFloorFor, type PointZoomControls, type ZoomAnchorQuery } from "./navigation";
 import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
-import { ShadowPace, walkPixelRatio } from "./walk-frame";
+import { bufferRatio, ShadowPace, walkPixelRatio } from "./walk-frame";
 import { WalkEffects } from "./walk-effects";
 import { metName, type DriveCheck, type DriveGuard, type JointCheck } from "./walk-guard";
 import type { DrivePaint } from "./walk-paint";
@@ -749,6 +750,9 @@ export class ModelViewer3D {
   private readonly insideShaders = new ShadersAhead();
   private insideAsked: { readonly looks: readonly InsideLook[]; readonly probes: THREE.Group } | null = null;
   private readonly walkDetail = new WalkDetail((detail) => this.stepBuilt(detail));
+  /** The view's own pixel ratio while a walk draws directly into a smaller buffer. */
+  private beforeWalkRatio?: number;
+  private captures = 0;
   private readonly openSky = new OpenSky();
   private readonly shadowPace = new ShadowPace();
   private readonly walkLighting = new WalkLighting(this.scene, {
@@ -960,6 +964,7 @@ export class ModelViewer3D {
   private cropCaps: CropCaps | null = null;
   private assetCapsDirty = false;
   private field: VectorField | null = null;
+  private scalarField: ScalarField | null = null;
   private readonly overlayScene = new THREE.Scene();
   private readonly cropOutline: CropBoxOutline;
   private readonly cameraListeners = new Set<() => void>();
@@ -1338,6 +1343,20 @@ export class ModelViewer3D {
     return style && { renderer, scene, camera, width, height, pixelRatio, style, quality, dirty, walking, ...(detail && { detail }) };
   }
 
+  /** Shaded and draft draw straight to the canvas. Its CSS size and pointer coordinates stay put. */
+  private walkBuffer(width: number, height: number, resolution: number): void {
+    const renderer = this.renderer;
+    const native = (this.beforeWalkRatio ??= renderer.getPixelRatio());
+    const ratio = bufferRatio(walkPixelRatio(native, width, height) * resolution, width, height, true);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+  }
+
+  private restoreWalkBuffer(): void {
+    if (this.beforeWalkRatio === undefined) return;
+    if (this.renderer.getPixelRatio() !== this.beforeWalkRatio) this.renderer.setPixelRatio(this.beforeWalkRatio);
+    this.beforeWalkRatio = undefined;
+  }
+
   /** Start on the shaders of all that is in the scene, for where it will be drawn. */
   private buildPicture(camera: THREE.Camera, frame: RenderBackendFrame | null): void {
     if (frame && this.activeBackend?.prepare) this.activeBackend.prepare(frame);
@@ -1365,6 +1384,7 @@ export class ModelViewer3D {
    * without a stop. The first time starts them. Ask in each frame until it is.
    */
   stepBuilt(detail: FrameDetail): boolean {
+    if (this.visualStyle !== "realistic" || this.renderQuality === "draft") return true;
     const { renderer, activeBackend } = this, { width, height } = this.size();
     const frame = this.backendFrame(this.perspective, width, height, false, this.walkDetail.shown);
     if (!frame || !activeBackend?.prepareDetail) return true;
@@ -1477,6 +1497,10 @@ export class ModelViewer3D {
       this.walkDetail?.rest();
       return;
     }
+    const adapt = this.gameWalkOn && !this.captures && this.renderQuality !== "high" && !this.renderer.xr?.enabled;
+    const detail = adapt ? this.walkDetail?.frame(true, performance.now()) : undefined;
+    if (detail && (!realisticFrame || this.renderQuality === "draft")) this.walkBuffer(width, hPx, detail.resolution);
+    else this.restoreWalkBuffer();
     // Still water mirrors who stands by it.
     if (this.together) this.together.group.visible = true;
     if (this.mode === "3d" && cam instanceof THREE.PerspectiveCamera && this.planarReflectionController.activePlaneCount() > 0) {
@@ -1485,16 +1509,17 @@ export class ModelViewer3D {
     this.walkUse?.warm(this.renderer, Boolean(realisticFrame));
     this.peopleInFrame(true);
     this.renderScene(cam, realisticFrame && this.activeBackend
-      ? this.backendFrame(cam, width, hPx, frameDirty, this.walkDetail?.frame(this.gameWalkOn && this.renderQuality === "standard", performance.now()))
+      ? this.backendFrame(cam, width, hPx, frameDirty, detail)
       : null);
     this.peopleInFrame(false);
     this.origin.visible = originShown;
     this.walkLightInFrame(false, cam);
     // Draw the analysis through the building, with its own depth for overlapping samples.
-    if (this.field && this.mode !== "plan" && !this.gameWalkOn) {
+    if ((this.field || this.scalarField) && this.mode !== "plan" && !this.gameWalkOn) {
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
-      this.renderer.render(this.field.scene, cam);
+      if (this.field) this.renderer.render(this.field.scene, cam);
+      if (this.scalarField) this.renderer.render(this.scalarField.scene, cam);
       this.renderer.autoClear = true;
     }
     if (this.cropToolShown) {
@@ -3069,6 +3094,7 @@ export class ModelViewer3D {
     if (style === this.visualStyle) return;
     const wasRealistic = this.visualStyle === "realistic";
     const wasWire = this.visualStyle === "wireframe";
+    this.restoreWalkBuffer();
     this.visualStyle = style;
     const nowRealistic = style === "realistic";
     for (const entry of this.materials.values()) this.styleMaterial(entry);
@@ -3221,6 +3247,8 @@ export class ModelViewer3D {
       this.activeBackend.resize(width, height, this.renderer.getPixelRatio());
     };
 
+    this.restoreWalkBuffer();
+    this.captures++;
     try {
       await patternsPainted();
       return await captureViewerStill(
@@ -3284,6 +3312,7 @@ export class ModelViewer3D {
         opts,
       );
     } finally {
+      this.captures--;
       this.setAtmosphere(prevAtmosphere);
       if (prevStyle !== this.visualStyle) this.setVisualStyle(prevStyle);
       if (prevMode !== this.mode) this.setMode(prevMode);
@@ -3336,6 +3365,8 @@ export class ModelViewer3D {
     const prevAtmosphere = this.atmosphere;
     const prevMode = this.mode;
     if (this.mode !== "3d") this.setMode("3d");
+    this.restoreWalkBuffer();
+    this.captures++;
     try {
       await picturesSettled();
       return await record(
@@ -3379,6 +3410,7 @@ export class ModelViewer3D {
         },
       );
     } finally {
+      this.captures--;
       this.setAtmosphere(prevAtmosphere);
       if (prevMode !== this.mode) this.setMode(prevMode);
       const { width, height } = this.size();
@@ -4434,6 +4466,7 @@ export class ModelViewer3D {
 
   /** Switch 3D visual rendering quality (`draft` = fast matte, `standard` = balanced PBR + shadows, `high` = crisp 4K shadow map + rich studio exposure). */
   setRenderQuality(quality: "draft" | "standard" | "high") {
+    this.beforeWalkRatio = undefined; // The new quality sets its own ratio below.
     this.renderQuality = quality;
     const shadowsActive = this.mode === "3d" && this.shadowsEnabled && quality !== "draft";
     if (quality === "draft") {
@@ -5641,6 +5674,7 @@ export class ModelViewer3D {
   private finishGameWalk(): void {
     if (!this.gameWalkOn) return;
     this.gameWalkOn = this.drawsWalk = false;
+    this.restoreWalkBuffer();
     this.wallPull?.dispose();
     this.wallPull = null;
     this.behind.stop();
@@ -7066,6 +7100,22 @@ export class ModelViewer3D {
     if (box && !box.isEmpty() && this.mode !== "plan" && !this.gameWalkOn) await this.frame(box);
   }
 
+  /** Display one volume sample in model coordinates, or clear it. */
+  setScalarField(frame: ScalarFieldFrame | null): void {
+    if (this.disposed) return;
+    if (frame && this.scalarField?.fits(frame)) this.scalarField.update(frame);
+    else {
+      this.scalarField?.dispose();
+      this.scalarField = frame ? new ScalarField(frame) : null;
+    }
+    this.requestRedraw();
+  }
+
+  async frameScalarField(): Promise<void> {
+    const box = this.scalarField?.bounds();
+    if (box && !box.isEmpty() && this.mode !== "plan" && !this.gameWalkOn) await this.frame(box, false);
+  }
+
   /** Display or clear a trade-agnostic 3D false-color scalar heatmap overlay over floors/workplanes. */
   setScalarHeatmap(overlay: ScalarHeatmapOverlay | null): void {
     disposeObject(this.scalarHeatmapRoot);
@@ -7114,6 +7164,8 @@ export class ModelViewer3D {
     disposeObject(this.scalarHeatmapRoot);
     this.field?.dispose();
     this.field = null;
+    this.scalarField?.dispose();
+    this.scalarField = null;
     this.lightingController?.dispose();
     this.roomLight?.dispose();
     disposeObject(this.selectedRoot);
@@ -7295,7 +7347,7 @@ function shownInScene(object: THREE.Object3D): boolean {
 export const READS: ReadonlySet<string> = new Set([
   // The shared walk decides during step whether a received pose changes the picture.
   "updateWalker", "hearWalker", "tintSolidsOf", "tintedElements",
-  "requestRedraw", "tick", "walkLightInFrame", "peopleInFrame", "waitsForShaders", "backendFrame", "stepBuilt", "outlineDraws", "makeDraws", "finishDrawing", "walkAhead", "coverFloors", "aimLights", "lookNear", "fileHost", "fileReady", "fileParts", "dressTufts", "shadowsFollow", "followWithShadows", "renderScene", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
+  "requestRedraw", "tick", "walkBuffer", "restoreWalkBuffer", "walkLightInFrame", "peopleInFrame", "waitsForShaders", "backendFrame", "stepBuilt", "outlineDraws", "makeDraws", "finishDrawing", "walkAhead", "coverFloors", "aimLights", "lookNear", "fileHost", "fileReady", "fileParts", "dressTufts", "shadowsFollow", "followWithShadows", "renderScene", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
   "hasReference", "referenceShown", "referenceToneOf", "categoryItems", "referenceProperties", "hiddenElementCount", "hasTravelGhost",
   "authoredScreenBoxes", "elementScreenBox", "getVisualStyle", "getRenderStyle", "progressiveStudio", "renderProgress", "exportGlb",
   "batchedNear", "modelNear", "drawnNow", "looksOf", "canDraw", "wholeDrawing", "layerMaterial", "buildPicture", "aimInside", "hitElementId", "inModel", "markOf", "usablesNow", "rideOn", "batchOf", "planSymbolCount", "cadUnderlaySegmentCount", "getMode", "getProjection", "getFovDeg", "getOrthoHeightMm",

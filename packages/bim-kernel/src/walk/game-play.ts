@@ -14,7 +14,7 @@ import {
   type WalkActivity, type WalkChase, type WalkGame, type WalkGameObjective, type WalkGamePenalty, type WalkMove, type WalkRole,
   type WalkStop,
 } from "./game";
-import { WalkFlight, releaseFor, type WalkThrow } from "./flight";
+import { WalkFlight, releaseFor, returnPassPitch, type Release, type WalkThrow } from "./flight";
 import { WalkNearWatch } from "./near";
 import { walkCheckpointReached, walkDistanceMm } from "./place";
 import { walkActions, walkHappened, walkHolds, WalkRules } from "./rules";
@@ -858,13 +858,13 @@ export class WalkGamePlay {
     this.stood(this.roles.get(roleId), at);
     const held = this.tossOf(roleId, partId);
     if (!held) return false;
-    this.launch(held, headingDeg, pitchDeg, this.elapsed);
+    this.launch(held, headingDeg, pitchDeg, this.elapsed, releaseFor(held.spec, pitchDeg));
     return true;
   }
 
-  private launch(held: NonNullable<ReturnType<WalkGamePlay["tossOf"]>>, headingDeg: number, pitchDeg: number, at: number): void {
+  private launch(held: NonNullable<ReturnType<WalkGamePlay["tossOf"]>>, headingDeg: number, pitchDeg: number, at: number, release: Release): void {
     const { role, feet, part, item, spec, target } = held;
-    const path = new WalkFlight(spec, target, feet, headingDeg, pitchDeg, releaseFor(spec, pitchDeg));
+    const path = new WalkFlight(spec, target, feet, headingDeg, pitchDeg, release);
     this.replies.delete(part);
     letGo(role, part);
     item.heldBy = null;
@@ -887,12 +887,12 @@ export class WalkGamePlay {
         continue;
       }
       const x = to.x - from.at.x, y = to.y - from.at.y;
-      // Low ballistic arc to the receiver's position at release. No homing after release.
-      const ratio = Math.hypot(x, y) * 9810 / held.spec.handling.passSpeedMmPerSec ** 2;
-      const pitch = Math.min(19, Math.asin(Math.min(1, ratio)) * 90 / Math.PI);
+      // The partner has already chosen to pass. A high arc must not turn it
+      // into a shot just because a player would look up to select one.
+      const pitch = returnPassPitch(Math.hypot(x, y), held.spec.handling.passSpeedMmPerSec);
       // A slow frame can span both the catch and the return. Advance the new
       // flight from the scheduled release, including the rest of that frame.
-      this.launch(held, Math.atan2(y, x) * 180 / Math.PI, pitch - 16, reply.due);
+      this.launch(held, Math.atan2(y, x) * 180 / Math.PI, pitch, reply.due, "Pass");
     }
   }
 

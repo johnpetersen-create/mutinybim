@@ -8,6 +8,7 @@
  */
 import { VIEW_TITLE_BAND_MM, buildSheetSceneFor, elementsAabb, evaluateScheduleV2, fieldProviderRegistry, frameForViewport, measureElement, planGraphicsContext, planGraphicsOf, sceneToSvg, sheetDrawingArea, sheetProof, sheetViewports, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
 import { FOOTING_BODIES_CROSS_SECTION_VIEW, FOOTING_BODIES_PEDESTAL_SCHEDULE_VIEW, FOOTING_BODIES_PLAN_VIEW, FOOTING_BODIES_SECTION_VIEW, FOOTING_BODIES_SHEET, FOOTING_BODIES_SCHEDULE_VIEW, FOOTING_BODY_IDS, FOOTING_CONCRETE_SCHEDULE } from "../src/seed/showcase-footing-bodies";
 
@@ -126,6 +127,21 @@ describe("S-505 foundation pedestals", () => {
     const printed = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(printed).toContain("GRAND TOTAL 496.2 ft³");
     expect(printed).toContain("GRAND TOTAL 14.3 ft³");
+  });
+
+  it("has a cage cast into PD-1 that a clash check leaves alone until it is moved (#274)", () => {
+    const clashes = (state: ModelState) => {
+      const engine = new LintEngine();
+      engine.build(state);
+      return engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["clash-hard", "cast-in-host"] }).filter((f) => f.elementIds.includes(ped.PEDESTAL_CAGE_ID)).map((f) => f.rule);
+    };
+    const cage = model.elements[ped.PEDESTAL_CAGE_ID];
+    if (cage?.kind !== "part") throw new Error("missing the PD-1 cage");
+    expect(cage.castInId).toBe("s505-ped-sq");
+    expect(clashes(model)).toEqual([]);
+    const { castInId: _host, ...loose } = cage;
+    expect(clashes({ ...model, elements: { ...model.elements, [cage.id]: loose as BimElement } })).toContain("clash-hard");
+    expect(clashes({ ...model, elements: { ...model.elements, [cage.id]: { ...cage, offsetMm: cage.offsetMm + 6 * IN } } })).toEqual(["cast-in-host"]);
   });
 
   it("keeps pedestals and their pads out of the footing takeoff", () => {

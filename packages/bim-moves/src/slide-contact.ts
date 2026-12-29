@@ -17,8 +17,17 @@ export function slideRoundoff(solids: Iterable<Convex>, stroke: number): number 
  * axis moves linearly. Intersect those intervals, including contact at either end.
  * A gap no wider than `slideRoundoff` counts as touching. All projections must touch
  * at the same travel distance, even when one drifts by less than that allowance.
+ * `offMm` widens that allowance: then only a null answer proves anything.
  * The caller supplies valid convex solids and a unit translation direction. */
-export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number): [number, number] | null {
+export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number, offMm = 0): [number, number] | null {
+  return slideContactBounds(a, b, d, stroke, offMm)?.span ?? null;
+}
+
+/** After an inexact turn, require overlap on every axis even when both bodies drift apart by the
+ * rounding bound. The widened interval still limits how far we can prove clear. Compute both
+ * intervals together so they use the same axes and a common travel distance. */
+export function slideContactBounds(a: Convex, b: Convex, d: P3, stroke: number, offMm: number, heightOffMm?: number):
+  { span: [number, number] | null; possible: [number, number] } | null {
   let lo = 0, hi = stroke;
   // The same interval with the rounding allowance. Only its absence proves the solids stay apart.
   let from = 0, to = stroke;
@@ -27,7 +36,7 @@ export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number
   const origin = ap[0];
   if (!origin || !bp[0]) throw new RangeError("Slide contact requires two nonempty convex solids");
   const ox = origin.x, oy = origin.y, oz = origin.z;
-  const slack = slideRoundoff([a, b], stroke);
+  const rounding = slideRoundoff([a, b], stroke);
   const dx = d.x, dy = d.y, dz = d.z;
   const on = (nx: number, ny: number, nz: number): boolean => {
     const l = hypot(nx, ny, nz);
@@ -45,16 +54,27 @@ export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number
       bmin = min(bmin, val); bmax = max(bmax, val);
     }
     const v = dx * ax + dy * ay + dz * az;
-    if (v === 0) return amax + slack >= bmin && bmax + slack >= amin;
+    // An upright turn can shift a part sideways without changing its height. Do not hide a
+    // genuine overlap with a high support behind the much larger horizontal error.
+    const slack = rounding + (heightOffMm === undefined ? offMm : min(offMm, hypot(ax, ay) * offMm + abs(az) * heightOffMm));
+    if (v === 0) {
+      if (heightOffMm !== undefined && (amax - slack < bmin || bmax - slack < amin)) hi = -INF;
+      return amax + slack >= bmin && bmax + slack >= amin;
+    }
     // Measure along the direction of motion. Widen before division so even a tiny
     // nonzero speed can bound the contact interval without subtracting infinities.
     const speed = abs(v);
     const enter = v > 0 ? bmin - amax : amin - bmax;
     const leave = v > 0 ? bmax - amin : amax - bmin;
     const early = (enter - slack) / speed, late = (leave + slack) / speed;
-    const widen = speed * stroke <= slack || slack / speed > 1e-6;
-    lo = max(lo, widen ? early : enter / speed);
-    hi = min(hi, widen ? late : leave / speed);
+    if (heightOffMm !== undefined) {
+      lo = max(lo, (enter + slack) / speed);
+      hi = min(hi, (leave - slack) / speed);
+    } else {
+      const widen = speed * stroke <= slack || slack / speed > 1e-6;
+      lo = max(lo, widen ? early : enter / speed);
+      hi = min(hi, widen ? late : leave / speed);
+    }
     from = max(from, early);
     to = min(to, late);
     return from <= to;
@@ -66,5 +86,5 @@ export function slideContactInterval(a: Convex, b: Convex, d: P3, stroke: number
       if (!on(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)) return null;
     }
   }
-  return lo <= hi ? [lo, hi] : [from, to];
+  return { span: lo <= hi ? [lo, hi] : heightOffMm === undefined ? [from, to] : null, possible: [from, to] };
 }
