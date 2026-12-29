@@ -77,8 +77,8 @@ describe("checks.rules: the rule ids a script can name", () => {
     for (const r of layout) {
       expect(r.title).toMatch(/IPC/);
       expect(r.version).toBe(({
-        "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
-        "vent-roof-review": 2, "vent-header-sizing": 2,
+        "wet-vent-connections": 2, "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
+        "vent-roof-review": 3, "vent-header-sizing": 2,
       } as Record<string, number>)[r.id] ?? 1);
       expect(r.rulesets).toEqual(["default", "issue"]);
     }

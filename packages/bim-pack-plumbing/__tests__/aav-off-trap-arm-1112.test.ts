@@ -13,7 +13,8 @@
 import { asElementId, DEFAULT_SETTINGS, elementsOfKind, executeCommand, openEndsOf, runNeighbours, validateModel, withUpgradePolicy, type Command, type DiagramNode, type MepSystem, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import type { PipeSystemSizing } from "../src";
-import { checkTrapVenting, checkVentConnections } from "../src/checks/venting";
+import { checkTrapVenting } from "../src/checks/trap-venting";
+import { checkVentConnections } from "../src/checks/venting";
 import { analyzeVentLayout } from "../src/checks/vent-layout";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { plumbingRules } from "../src/lint/plumbing";

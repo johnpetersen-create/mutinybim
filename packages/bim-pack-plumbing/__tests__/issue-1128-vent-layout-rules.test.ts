@@ -81,8 +81,8 @@ describe("the rules as lint sees them", () => {
     expect(ventLayoutRules.map((r) => r.id)).toEqual([...VENT_LAYOUT_RULES]);
     for (const r of ventLayoutRules) {
       expect(r.version).toBe(({
-        "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
-        "vent-roof-review": 2, "vent-header-sizing": 2,
+        "wet-vent-connections": 2, "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
+        "vent-roof-review": 3, "vent-header-sizing": 2,
       } as Record<string, number>)[r.id] ?? 1);
       // The roof terminal rule applies no code clause: it only compares an outlet with the modeled roof.
       expect(r.title).toMatch(r.id === "common-vent" ? /IPC 706\.3/ : r.id === "vent-roof-terminal" ? /roof/ : /IPC (Table )?9\d\d/);
@@ -860,6 +860,41 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
       const b = scene(2, 14, "cap");
       const messages = of(checkVentLayout(b.head), rule).map((f) => f.message);
       expect(messages).toEqual([expect.stringContaining("no modeled outlet to the open air")]);
+    });
+
+    it("leaves a capped header to the trap check where fixtures rely on it: one cap, one finding", () => {
+      const found = lint(scene(3, 14, "cap").head).filter((f) => f.rule === rule || f.rule === "unvented-fixture-trap");
+      expect(found.map((f) => [f.rule, f.subject])).toEqual([["unvented-fixture-trap", "fixture_vent_capped"]]);
+    });
+
+    it("keeps the capped header's warning where the trap check says nothing of it: not asked for, turned off, or its drains out of scope", () => {
+      const TRAP = "unvented-fixture-trap";
+      const rules = (model: ModelState, opts: { readonly onlyRules?: readonly string[]; readonly off?: readonly string[]; readonly ids?: readonly string[] } = {}): string[] => {
+        const e = new LintEngine(plumbingRules);
+        e.build(model);
+        const { onlyRules, off = [], ids } = opts;
+        return e.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue", disabled_rules: [...DEFAULT_LINT_CONFIG.disabled_rules, ...off] }, onlyRules, ids }).map((f) => f.rule).filter((r) => r === rule || r === TRAP);
+      };
+      const model = scene(3, 14, "cap").head;
+      expect(rules(model, { onlyRules: [rule] })).toEqual([rule]);
+      expect(rules(model, { off: [TRAP] })).toEqual([rule]);
+      expect(rules(model, { onlyRules: [rule, TRAP] })).toEqual([TRAP]);
+
+      // The cap is 60 ft up, far from any drain: an edit there checks the vent system alone.
+      const tall = scene(3, 60, "cap").head;
+      const cap = Object.values(tall.elements).find((el) => el.kind === "run_fitting" && el.fittingType === "cap");
+      if (!cap) throw new Error("no cap on the header");
+      expect(rules(tall)).toEqual([TRAP]);
+      expect(rules(tall, { ids: [cap.id] })).toEqual([rule]);
+
+      // A lavatory whose own vent joins the header, first by id: the trap finding is then filed under the vent system as well.
+      const b = scene(3, 60, "cap");
+      const across = Object.values(b.head.elements).find((el) => el.kind === "run_segment" && el.id.startsWith("sv-a") && Math.abs(el.end.x - el.start.x) > 1000);
+      b.place("a-lav", "pt-a-lav", LAV, { x: 0, y: -4 * FT }, 3 * FT);
+      b.ok({ type: "route_run", idPrefix: "a-lav-d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 2 * FT, slopeInPerFt: 0.25, system: SAN, from: { kind: "part", partId: "a-lav", connectorId: "waste" }, points: [{ x: 0, y: -4 * FT }, { x: 0, y: 0 }], to: { kind: "run_branch", segmentId: "stk-a-s1" } });
+      b.ok({ type: "route_run", idPrefix: "a-lav-v", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 11 * FT, system: VENT, from: { kind: "part", partId: "a-lav", connectorId: "v" }, points: [{ x: 0, y: -4 * FT }, { x: 2.5 * FT, y: -4 * FT }, { x: 2.5 * FT, y: 0 }], to: { kind: "run_branch", segmentId: across?.id ?? "" } });
+      expect(rules(b.head)).toEqual([TRAP]);
+      expect(rules(b.head, { ids: [cap.id] })).toEqual([rule]);
     });
 
     it("requires a declared outlet before using a terminal part to size the header", () => {

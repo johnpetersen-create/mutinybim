@@ -9,7 +9,8 @@
  */
 import { elementsOfKind, insertPartOnRun, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type RunSegment, type RunSize } from "@permitzip/bim-kernel";
 import { isPackRefusal } from "@permitzip/bim-kernel/packs";
-import { checkCircuitVenting, checkTrapVenting, throughInlineDrainPart } from "../src/checks/venting";
+import { checkCircuitVenting, throughInlineDrainPart } from "../src/checks/venting";
+import { checkTrapVenting } from "../src/checks/trap-venting";
 import { cleanoutInlineType } from "../src";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
 

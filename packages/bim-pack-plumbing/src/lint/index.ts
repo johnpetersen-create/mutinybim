@@ -29,8 +29,8 @@ export {
   type VentLayoutFinding,
   type VentLayoutRule,
 } from "../checks/vent-layout";
+export { checkAllPlumbingVenting } from "../checks/trap-venting";
 export {
-  checkAllPlumbingVenting,
   checkCircuitVenting,
   checkIslandVenting,
   checkStackVenting,
