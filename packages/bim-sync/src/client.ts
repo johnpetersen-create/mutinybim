@@ -149,6 +149,8 @@ export interface SyncClientEvents {
   /** An edit of ours was taken in, whoever sent it (a schedule grid sends its own). Before anything can answer it. */
   onSubmitted?(request: CommandRequest): void;
   onOutcome?(request: CommandRequest, outcome: CommitOutcome, recovered?: boolean): void;
+  /** The server has no record of an edit whose save is being checked (`unfoundSaves`). It is asked again. */
+  onSaveUnfound?(request: CommandRequest): void;
   /** `guest`: let in by a link under a name nobody checked. */
   onPresence?(connectionId: string, presence: Presence | null, guest?: boolean): void;
   /** The meeting on this model: how many are in, and (once joined) what happens in it. */
@@ -335,6 +337,8 @@ export class SyncClient implements SyncAdapter {
   private readonly submitted = new Map<string, CommandRequest>();
   /** After losing write access, earlier edits can only ask for their own receipt, even on a later promotion. */
   private readonly receiptOnly = new Set<string>();
+  /** Those of `receiptOnly` the server said it has no record of, on this connection. */
+  private readonly unfound = new Set<string>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   /** Confirmed revision at each unanswered head check: an answer may be older than newer live updates. */
   private headChecks: { revision: number; refused: number }[] = [];
@@ -715,6 +719,8 @@ export class SyncClient implements SyncAdapter {
         this.durableRevision = msg.durableRevision ?? welcomeRevision;
         this.serverProtocol = msg.protocol;
         this.markReceiptOnly(msg.canWrite);
+        // This copy may hold them after all: ask again before saying they are missing.
+        this.unfound.clear();
         this.confirmed = sliceModel(withReadableSettings(msg.model), this.interest);
         this.copyGeneration = peerHas(msg.protocol, PROTOCOL_FEATURES.exactBatchCopyGeneration) ? msg.copyGeneration : undefined;
         // A fresh copy: earlier changesets stay true unless the model went backwards or the branch rebased.
@@ -827,6 +833,8 @@ export class SyncClient implements SyncAdapter {
         if (msg.type === "save_receipt") {
           if (!req || !this.receiptOnly.has(msg.idempotencyKey)) return;
           if (!msg.outcome) {
+            this.unfound.add(msg.idempotencyKey);
+            this.events.onSaveUnfound?.(req);
             this.emitSaveState();
             return;
           }
@@ -836,6 +844,7 @@ export class SyncClient implements SyncAdapter {
         // On this host an in-memory commit and a saved snapshot are separate.
         if (outcome.status === "committed" && peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts) && (msg.type !== "outcome" || !msg.savedSnapshot)) return;
         const recovering = this.receiptOnly.delete(msg.idempotencyKey);
+        this.unfound.delete(msg.idempotencyKey);
         this.submitted.delete(msg.idempotencyKey);
         this.stopRetry(msg.idempotencyKey);
         const firstSent = this.sentAt.get(msg.idempotencyKey);
@@ -1085,6 +1094,14 @@ export class SyncClient implements SyncAdapter {
     return this.pending.length + this.receiptOnly.size;
   }
 
+  /**
+   * Keys of edits whose save is being checked, that the server has no record of and that our model doesn't show.
+   * They can stay so for good, so nothing should wait for them.
+   */
+  unfoundSaves(): readonly string[] {
+    return [...this.unfound].filter((key) => !this.history.some((cs) => cs.idempotencyKey === key));
+  }
+
   saveState(): SaveState {
     const waiting = this.retrying.size > 0 || this.status === "degraded";
     const explicitReceipts = peerHas(this.serverProtocol, PROTOCOL_FEATURES.saveReceipts) || peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts);
@@ -1285,6 +1302,7 @@ export class SyncClient implements SyncAdapter {
     this.pendingArea = null;
     this.submitted.clear();
     this.receiptOnly.clear();
+    this.unfound.clear();
     this.sentAt.clear();
   }
 

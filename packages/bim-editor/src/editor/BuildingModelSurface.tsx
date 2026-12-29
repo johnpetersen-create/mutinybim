@@ -1521,7 +1521,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Undo your newest edit, whether a part, ductwork, view or sheet change (Ctrl+Z does the same). */
   const undo = useCallback(() => {
     const refused = sessionRef.current?.undo() ?? null
-    if (refused) toast.error(refused)
+    if (refused) toast.error(refused, { id: 'undo-refused' })
   }, [])
 
   const openItem = useCallback(
@@ -2933,7 +2933,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     const session = sessionRef.current
     if (!session) return
     const refused = direction === 'undo' ? session.undo() : session.redo()
-    if (refused) toast.error(refused)
+    // One message, however often it is pressed.
+    if (refused) toast.error(refused, { id: 'undo-refused' })
   }, [])
 
   /** Keys whose press began as a nudge: only those go on nudging while held. */

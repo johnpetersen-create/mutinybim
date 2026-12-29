@@ -6,12 +6,15 @@
  * Undo used to take back the one before it. Live sessions on a real model server, whose answers can be held up.
  */
 import { once } from 'node:events'
-import { waitFor } from '@testing-library/react'
+import { waitFor as waitForBriefly } from '@testing-library/react'
 import * as kernel from '@permitzip/bim-kernel'
 import * as sync from '@permitzip/bim-sync'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { describeCommand, ModelSession, type SessionEvents } from '../src/editor/model-session'
+
+/** A busy computer can take a while. */
+const waitFor = <T,>(check: () => T | Promise<T>) => waitForBriefly(check, { timeout: 20_000 })
 
 const OTHER = 'other-branch'
 const SAVING = 'Your last change is still saving. Try again in a moment.'
@@ -42,6 +45,8 @@ async function open() {
   /** While slow, answers wait. While deaf, edits never reach the server; nor does the one with the `lost` key. */
   let slow = false, deaf = false, lost = ''
   const held: (() => void)[] = []
+  /** What the server says when Sam's page asks whether an edit was saved. */
+  let receipt: kernel.CommitOutcome | null = null
   let samSocket: WebSocket | undefined
   server.on('connection', (socket, request) => {
     if (request.url?.endsWith('sam')) samSocket = socket
@@ -49,7 +54,12 @@ async function open() {
     const hub = (request.url?.includes(OTHER) ? other : main).hub
     hub.join(conn)
     let queue = Promise.resolve()
-    socket.on('message', (raw) => { if (String(raw).includes('"type":"command"') && (deaf || (lost && String(raw).includes(lost)))) return; queue = queue.then(() => hub.handle(conn, String(raw))) })
+    socket.on('message', (raw) => {
+      const asked = JSON.parse(String(raw))
+      if (asked.type === 'read_save_receipt') { socket.send(JSON.stringify({ type: 'save_receipt', idempotencyKey: asked.idempotencyKey, outcome: receipt })); return }
+      if (String(raw).includes('"type":"command"') && (deaf || (lost && String(raw).includes(lost)))) return
+      queue = queue.then(() => hub.handle(conn, String(raw)))
+    })
     socket.on('close', () => void queue.then(() => hub.leave(conn)))
   })
   const modelId = m.head.modelId
@@ -68,7 +78,7 @@ async function open() {
     for (const client of server.clients) client.terminate()
     await new Promise<void>((done) => server.close(() => done()))
   }
-  const live = (session: ModelSession) => waitFor(() => expect(session.confirmedModel()).not.toBeNull(), { timeout: 20_000 })
+  const live = (session: ModelSession) => waitFor(() => expect(session.confirmedModel()).not.toBeNull())
   await live(sam)
   await live(alex)
   const send = (command: kernel.Command, label?: string) => { expect(sam.submitCommand(command, label)).toBeNull(); return sam.sentEdit()?.key ?? '' }
@@ -88,7 +98,7 @@ async function open() {
       await waitFor(async () => {
         expect(sam.syncChannel()?.saveState().pending).toBe(0)
         expect(sam.confirmedModel()?.revision).toBe((await (sam.liveModelId() === OTHER ? other : main).sequencer.head()).revision)
-      }, { timeout: 20_000 })
+      })
     },
     /** Alex's edit reaches the server; Sam hears of it once the line isn't slow. */
     alex: async (command: kernel.Command) => { expect(await alex.submitAndHear(command)).toBeNull() },
@@ -96,11 +106,24 @@ async function open() {
     deaf: (on: boolean) => { deaf = on },
     loseEdit: (key: string) => { lost = key },
     tellSam: (message: object) => samSocket?.send(JSON.stringify(message)),
+    /** Sam may only view for a while, on a server that can be asked whether an edit was saved. The unanswered ones stay unknown. */
+    viewOnlyForAWhile: async () => {
+      const client = sam.syncChannel()
+      if (!client) throw new Error('no client')
+      Object.assign(client, { serverProtocol: sync.serverProtocol([sync.PROTOCOL_FEATURES.saveReceipts]) })
+      samSocket?.send(JSON.stringify({ type: 'model_access', canWrite: false }))
+      await waitFor(() => expect(client.saveState().unconfirmed).toBe(true))
+      await waitFor(() => expect(client.unfoundSaves()).toHaveLength(client.saveState().pending))
+      samSocket?.send(JSON.stringify({ type: 'model_access', canWrite: true }))
+      await waitFor(() => expect(sam['copyCanWrite']).toBe(true))
+    },
+    /** The server finds the edit it had no record of. */
+    found: (key: string, outcome: kernel.CommitOutcome) => { receipt = outcome; samSocket?.send(JSON.stringify({ type: 'save_receipt', idempotencyKey: key, outcome })) },
     /** The connection drops, with every answer on its way. */
     lose: () => { held.length = 0; samSocket?.terminate() },
     goTo: async (id: string) => {
       expect(sam.reconnect({ modelId: id, url: id === OTHER ? `${url}${OTHER}/sam` : `${url}sam` })).toBeNull()
-      await waitFor(() => expect(sam.confirmedModel()?.modelId).toBe(id), { timeout: 20_000 })
+      await waitFor(() => expect(sam.confirmedModel()?.modelId).toBe(id))
     },
   }
 }
@@ -197,6 +220,25 @@ describe('pressed quickly', () => {
   })
 })
 
+describe('pressed quickly on the same wall', () => {
+  it('waits for the first Undo, then takes the next; Redo too', async () => {
+    const p = await open()
+    const y = () => { const w = p.sam.syncChannel()?.view()?.elements.a; return w?.kind === 'wall' ? w.start.y : null }
+    for (let i = 0; i < 2; i++) { p.move('a'); await p.saved() }
+    for (const [press, ys] of [[() => p.sam.undo(), [500, 0]], [() => p.sam.redo(), [500, 1000]]] as const) {
+      p.slow(true)
+      expect([press(), press()]).toEqual([null, SAVING])
+      expect(y()).toBe(ys[0])
+      p.slow(false)
+      await p.saved()
+      expect(press()).toBeNull()
+      await p.saved()
+      expect(y()).toBe(ys[1])
+    }
+    expect(p.said.filter((words) => words.includes("wasn't saved"))).toEqual([])
+  })
+})
+
 describe('view and sheet edits between model edits', () => {
   it('are undone and redone in the order they were sent, not saved', async () => {
     const p = await open()
@@ -268,6 +310,23 @@ describe('view and sheet edits between model edits', () => {
     expect(p.sam.redo()).toBe('Nothing to redo.')
     expect(p.now()).toBe('Plan 1')
   })
+})
+
+it('an undo that is stored after a newer edit does not bring redo back', async () => {
+  const p = await open()
+  for (const id of ['a', 'b']) { p.move(id); await p.saved() }
+  p.deaf(true)
+  expect(p.sam.undo()).toBeNull()
+  const key = [...p.sam['undoing'].keys()][0] ?? ''
+  p.loseEdit(key)
+  p.deaf(false)
+  p.move('c')
+  await waitFor(() => expect(p.sam.syncChannel()?.saveState().pending).toBe(1))
+  p.loseEdit('')
+  p.tellSam({ type: 'unsaved', idempotencyKey: key, message: 'The disk is full.' })
+  await p.saved()
+  expect(p.now()).toBe('a c Plan 0')
+  expect(p.sam.redo()).toBe('Nothing to redo.')
 })
 
 it("undoes your own newest edit when someone else's is saved in between", async () => {
@@ -413,6 +472,89 @@ describe('is never held up for good', () => {
     const stopped = "Your last change isn't saved, and live editing has stopped. Nothing was undone or redone."
     await waitFor(() => expect(p.sam.undo()).toBe(stopped))
     expect(p.sam.undoEdit({ key, modelId: p.modelId })).toEqual({ message: stopped, wait: false })
+  })
+
+  it('when it was lost while this person could only view: the server has no record of it', async () => {
+    const p = await open()
+    p.move('a')
+    await p.saved()
+    p.deaf(true)
+    const key = p.move('b')
+    await p.viewOnlyForAWhile()
+    p.deaf(false)
+    expect(p.now()).toBe('a Plan 0')
+    expect(p.sam.undoEdit({ key, modelId: p.modelId })).toEqual({ message: 'Checking your earlier save. Keep this tab open.', wait: true })
+    expect(p.sam.undo()).toBeNull()
+    await waitFor(() => expect(p.now()).toBe('Plan 0'))
+    await waitFor(() => expect(p.sam.undoState().redo).not.toBeNull())
+    expect(p.sam.redo()).toBeNull()
+    await waitFor(() => expect(p.sam.undoState().undo).not.toBeNull())
+    expect(p.now()).toBe('a Plan 0')
+  })
+
+  it('when someone waits to hear how that lost edit went', async () => {
+    const p = await open()
+    p.move('a')
+    await p.saved()
+    p.deaf(true)
+    void p.sam.submitAndHear({ type: 'move_elements', ids: ['b'], delta: { x: 0, y: 500 } })
+    await waitFor(() => expect(p.sam.undo()).toBe(SAVING))
+    await p.viewOnlyForAWhile()
+    p.deaf(false)
+    expect(p.sam.undo()).toBeNull()
+    expect(p.now()).toBe('Plan 0')
+  })
+
+  it('when the undo itself was lost that way: it can be undone again', async () => {
+    const p = await open()
+    for (const id of ['a', 'b']) { p.move(id); await p.saved() }
+    p.deaf(true)
+    expect(p.sam.undo()).toBeNull()
+    await p.viewOnlyForAWhile()
+    p.deaf(false)
+    expect(p.now()).toBe('a b Plan 0')
+    expect(p.sam.undo()).toBeNull()
+    expect(p.now()).toBe('a Plan 0')
+  })
+
+  it('when the lost undo turns out to be saved: it is listed once, for redo', async () => {
+    const p = await open()
+    for (const id of ['a', 'b']) { p.move(id); await p.saved() }
+    p.deaf(true)
+    expect(p.sam.undo()).toBeNull()
+    const key = [...p.sam['undoing'].keys()][0] ?? ''
+    await p.viewOnlyForAWhile()
+    const revision = p.sam.confirmedModel()?.revision ?? 0
+    p.found(key, { status: 'committed', revision, rebased: false })
+    await waitFor(() => expect(p.sam.undoState().redo).not.toBeNull())
+    expect(p.sam['undoStack']).toHaveLength(1)
+    expect(p.sam['redoStack']).toHaveLength(1)
+  })
+
+  it('when Retry is pressed and the server is still away: it says the connection is lost', async () => {
+    const p = await open()
+    p.deaf(true)
+    p.move('a')
+    p.sam.retry()
+    expect(p.sam.undo()).toMatch(/^The connection is lost/)
+    p.deaf(false)
+    await p.saved()
+    await undoes(p, 'Plan 0')
+  })
+
+  it("when it is still being tried again after someone else's edit was saved", async () => {
+    const p = await open()
+    const key = p.move('a')
+    p.loseEdit(key)
+    p.tellSam({ type: 'unsaved', idempotencyKey: key, message: 'The disk is full.' })
+    await waitFor(() => expect(p.sam.syncChannel()?.saveState().retrying).toBe(1))
+    await p.alex({ type: 'move_elements', ids: ['c'], delta: { x: 0, y: 500 } })
+    await waitFor(() => expect(p.now()).toContain('c'))
+    expect(p.sam['status']).toBe('live')
+    expect(p.sam.undo()).toMatch(/^The model server couldn't save/)
+    p.loseEdit('')
+    await p.saved()
+    await undoes(p, 'c Plan 0')
   })
 
   it('when a view edit is answered before sending it is done', async () => {

@@ -343,6 +343,16 @@ describe('its Undo never takes back another edit', () => {
   }, 120_000)
 })
 
+it('says once that an edit is still saving, however often Ctrl+Z is pressed', async () => {
+  const p = await open()
+  p.slow(true)
+  p.drag()
+  for (let i = 0; i < 3; i++) act(() => void p.ctrlZ())
+  await waitFor(() => expect(said().filter((words) => words?.includes('is still saving'))).toHaveLength(1))
+  await settle()
+  expect(said().filter((words) => words?.includes('is still saving'))).toHaveLength(1)
+}, 120_000)
+
 describe('an edit sent twice', () => {
   /** Sam's undo list holds the drag, then the height edit once, under the key it was first sent with. */
   const once = (p: Awaited<ReturnType<typeof open>>, key: string | undefined) => {
