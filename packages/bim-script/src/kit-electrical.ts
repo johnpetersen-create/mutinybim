@@ -1,6 +1,6 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { partMountState, isReadonlyArray, elementsOfKind, type ConduitType, type ModelState, type ParamValue, type PartTypeDefinition, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { refuseExtraUnit } from "./length-option";
-import { partMountState, isReadonlyArray, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
@@ -50,6 +50,35 @@ export interface ExteriorPhotometricsSpec {
   /** Cast 3D building shadows across exterior grids (default true). */
   readonly includeBuildingShadows?: boolean;
 }
+
+/** One drawing record. All section and hub dimensions use mm, except the nominal inch trade size. */
+export type RacewayProductSpec = {
+  readonly maker: string;
+  readonly catalog: string;
+  readonly source: string;
+  readonly conduitType: Exclude<ConduitType, "ser" | "seu">;
+  readonly tradeInches: number;
+  readonly outsideDiameterMm: number;
+  readonly internalAreaMm2: number;
+} & ({
+  readonly kind: "LB" | "LL" | "LR" | "T" | "C";
+  readonly widthMm: number;
+  readonly lengthMm: number;
+  readonly depthMm: number;
+  readonly hubs: readonly {
+    readonly face: "top" | "bottom" | "left" | "right" | "back";
+    readonly offsetMm: readonly [number, number];
+    readonly projectionMm: number;
+    readonly diameterMm: number;
+  }[];
+  readonly pullPointSource?: string;
+} | {
+  readonly kind: "sweep";
+  readonly angleDeg: number;
+  readonly radiusMm: number;
+  readonly inletStraightMm: number;
+  readonly outletStraightMm: number;
+});
 
 export interface LuminaireSourceEvidenceSpec {
   /** Exact placed native lighting fixture IDs, at most eight. */
@@ -229,6 +258,10 @@ function designatedExitDoors(ctx: ScriptContext): string[] {
 export interface PhotometricOverlaySpec {
   readonly mode: PhotometricOverlayMode;
   readonly showContours?: boolean;
+  /** Show a filled footcandle heatmap and color key on normal lighting plans (default false). */
+  readonly showHeatmap?: boolean;
+  /** Limit normal lighting to these space or room IDs on the view level. */
+  readonly spaceIds?: readonly string[];
   readonly showGridValues?: boolean;
   readonly showFailingHighlights?: boolean;
   readonly gridSpacing?: Measure | number;
@@ -462,9 +495,25 @@ export interface BranchWireResult {
   readonly conductors: { readonly sets: number; readonly phaseSize: string; readonly material: "cu" | "al"; readonly neutralSize?: string; readonly groundSize: string };
 }
 
+const RACEWAY_BASE = {
+  maker: true, catalog: true, source: true, conduitType: true, tradeInches: true,
+  outsideDiameterMm: true, internalAreaMm2: true, kind: true,
+} as const satisfies Record<keyof RacewayProductSpec, true>;
+const SWEEP_OPTIONS = knownOptionKeys<Extract<RacewayProductSpec, { kind: "sweep" }>>({
+  ...RACEWAY_BASE, angleDeg: true, radiusMm: true, inletStraightMm: true, outletStraightMm: true,
+});
+const BODY_OPTIONS = knownOptionKeys<Exclude<RacewayProductSpec, { kind: "sweep" }>>({
+  ...RACEWAY_BASE, widthMm: true, lengthMm: true, depthMm: true, hubs: true, pullPointSource: true,
+});
+
 const BRANCH_WIRE_OPTIONS = knownOptionKeys<Parameters<typeof electrical.setBranchWire>[1]>({ linkId: true, phaseSize: true, necEdition: true });
 
 export const electrical = {
+  /** Compile one documented conduit body or sweep. Saving and placing it are separate edits. */
+  racewayProduct(ctx: ScriptContext, spec: RacewayProductSpec): PartTypeDefinition {
+    assertKnownOptions(spec, spec.kind === "sweep" ? SWEEP_OPTIONS : BODY_OPTIONS, "electrical.racewayProduct");
+    return ctx.read<PartTypeDefinition>("electrical.raceway_product", spec);
+  },
   /** Override a single-set branch for voltage drop, keeping its breaker and material. */
   setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult {
     assertKnownOptions(spec, BRANCH_WIRE_OPTIONS, "electrical.setBranchWire");
@@ -887,6 +936,8 @@ export const electrical = {
     const workplaneHeightIn = asIn(spec.workplaneHeight);
     const photometrics: Record<string, unknown> = {
       photometricsMode: spec.mode,
+      ...(spec.showHeatmap !== undefined ? { showHeatmap: spec.showHeatmap } : {}),
+      ...(spec.spaceIds !== undefined ? { spaceIds: [...spec.spaceIds] } : {}),
       ...(spec.showContours !== undefined ? { showContours: spec.showContours } : {}),
       ...(spec.showGridValues !== undefined ? { showGridValues: spec.showGridValues } : {}),
       ...(spec.showFailingHighlights !== undefined ? { showFailingHighlights: spec.showFailingHighlights } : {}),

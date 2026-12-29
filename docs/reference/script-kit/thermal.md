@@ -19,6 +19,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`thermal.placeVentilationChart`](#thermalplaceventilationchart): Place a live chart of a unit's saved EnergyPlus run on a sheet, over one design day. `show: "co2"` draws its CO2 sensor against its most crowded room. `show: "outdoor_air"` draws the outdoor airflow against what the rooms need for the people in them, and the minimum the control asks for. `designDay` defaults to the one with the most CO2.
 - [`thermal.stagedRunResult`](#thermalstagedrunresult): Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: "auto"`, `stagedUnits: [mark or id]` and `writeback: true`.
 - [`thermal.placeStagedRunChart`](#thermalplacestagedrunchart): Place a live chart of a unit's saved staged run on a sheet, over one design day. `show: "modes"` draws the minutes of each hour in each mode, its stages added together. `show: "temperature"` and `show: "humidity"` draw its control room's hourly average. `designDay` defaults to the one with the most compressor hours.
+- [`thermal.setTracerSlice`](#thermalsettracerslice): Plot local tracer concentration after a release on a floor plan and its sheets.
+- [`thermal.setVelocitySlice`](#thermalsetvelocityslice): Draw one external CFD speed grid on a floor plan and its sheets.
 - [`thermal.verifyEquipmentCutSheet`](#thermalverifyequipmentcutsheet): Synchronously verify every `PerformanceCurve` authored on a `part_type` and its composable `sections` (structural validity, physical bounds, monotonicity, and optional manufacturer cut-sheet operating points).
 - [`thermal.listWeatherStations`](#thermallistweatherstations): Return the 8 built-in offline ASHRAE 169 climate-zone EPW starter weather station descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`, `longitudeDeg`).
 - [`thermal.siteClimate`](#thermalsiteclimate): The climate zone every thermal read uses for this model's site, and where it came from: `authored` (site.climate.climateZone), `weather_station` (the pinned built-in station), `nearest_reference_station` (estimated from the site's latitude/longitude, within 150 km), or `assumed_default` (4A, with a loud CLIMATE ZONE NOT SET warning).
@@ -1303,6 +1305,114 @@ export default defineScript({
       day: day.designDay, room, wholeDay: v.hours_above_humidity_setpoint, occupiedHours: v.occupied_hours_above_humidity_setpoint, unitScheduledFor: day.values.hours_occupied,
     }))));
     ctx.label(`RTU-S1: ${staged.stages} whole stages, on at least ${staged.minimumOnMinutes} min and off at least ${staged.minimumOffMinutes} min`);
+  },
+});
+```
+
+</details>
+
+## thermal.setTracerSlice
+
+Plot local tracer concentration after a release on a floor plan and its sheets. Supply an external CFD grid of C/Cref ratios, e.g. 0.1 for 10% of the reference concentration. These are local values, not total mass remaining or exposure limits. Give the same reference and basis across plans. S marks the source cell (zero-based column, row). Use reads: { all: true }. Up to 64 by 64 cells, null outside the air domain, first centre at x0Mm, y0Mm. Columns advance in +X, rows in +Y, zMm absolute. Leave 34 mm of paper below the grid, plan at least 170 by 50 mm. Fixed percentage boundaries are 0, 2, 5, 10, 20, 50 and 100. Refresh with the displayed replacesRunId, a new ID and later UTC ranAt on the same grid, source and reference. The space, level, site and explicit watchedIds are tracked for changes after import.
+
+```ts
+setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string }): void
+```
+
+Topics: thermal, CFD, passive tracer, concentration map, purge
+
+Search phrases: tracer heatmap, tracer concentration, passive tracer, gas dispersion map, purge map, tracer slice, CFD tracer, concentration grid, plot tracer on sheet
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- tracer-slice. A synthetic test grid only. */
+import { building, defineScript, documents, thermal, units } from "@permitzip/bim-script";
+
+function samples(factor: number) {
+  return Array.from({ length: 32 }, (_, j) => Array.from({ length: 40 }, (_, i) => {
+    if (j >= 22 && i >= 30) return null;
+    const distance = ((i - 9) / 10) ** 2 + ((j - 12) / 8) ** 2;
+    return factor * Math.exp(-distance);
+  }));
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added synthetic tracer samples to M-793 for testing the import. No solver was run." });
+    const level = building.level(ctx, { name: "Tracer sample", elevation: units.mm(3000) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test space", number: "DEMO-793",
+      outline: [point(0, 0), point(10000, 0), point(10000, 5500), point(7500, 5500), point(7500, 8000), point(0, 8000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic tracer example", viewType: "floor_plan",
+      props: { level: "Tracer sample", scale: 50 }, crop: { min: { x: -1200, y: -2200 }, max: { x: 11200, y: 8800 } } });
+    const basis = { spaceId, solver: "Synthetic test", unit: "C/Cref" as const, reference: "Mixed room at steady release", minutesAfterStop: 10, sourceColumn: 9, sourceRow: 12, source: "Sample bench", x0Mm: 125, y0Mm: 125, zMm: 4100, dxMm: 250, dyMm: 250 };
+    thermal.setTracerSlice(ctx, plan, { ...basis, runId: "sample-A", ranAt: "2026-01-01T00:00:00Z", rows: samples(0.9) });
+    const sheet = documents.sheet(ctx, { number: "M-793", name: "Air tracer sample only" });
+    documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
+    // A later run needs only this update with its own provenance and cell values.
+    thermal.setTracerSlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.12) });
+    ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
+    ctx.label("Refresh synthetic tracer overlay on M-793");
+  },
+});
+```
+
+</details>
+
+## thermal.setVelocitySlice
+
+Draw one external CFD speed grid on a floor plan and its sheets. Use reads: { all: true }. Give a rectangular grid up to 64 by 64, cell centre speeds in m/s, null for masked or outside cells. The first centre is (x0Mm, y0Mm). Columns advance by dxMm in model +X, rows by dyMm in +Y. zMm is absolute elevation. Leave 22 mm of paper clear below the grid in a plan at least 170 by 50 mm. The default 'low' scale starts bands at 0, 0.002, 0.005, 0.01, 0.02, 0.05 and 0.1 m/s. Set scale to 'room' for 0, 0.05, 0.1, 0.15, 0.2, 0.3 and 0.5 m/s. A refresh keeps the scale unless you change it. These fixed bands describe speed only. To refresh, give the displayed replacesRunId, a new runId, a later UTC ranAt and the same space and grid. The external simulation and mask are supplied by you. Changes since import to the space, level, site or watchedIds hide the field until refreshed.
+
+```ts
+setVelocitySlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string, scale?: "low" | "room" }): void
+```
+
+Topics: thermal, CFD, speed slice, velocity heatmap, external CFD, airflow map
+
+Search phrases: velocity heatmap, external CFD slice, plot CFD on sheet, air speed grid, velocity slice, airflow heat map, CFD heatmap, masked velocity grid, room air speed, velocity color scale, CFD speed bands, room speed heatmap
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- velocity-slice. A synthetic test grid only. */
+import { building, defineScript, documents, thermal, units } from "@permitzip/bim-script";
+
+function samples(factor: number) {
+  return Array.from({ length: 32 }, (_, j) => Array.from({ length: 40 }, (_, i) => {
+    if (j >= 22 && i >= 30) return null;
+    const distance = ((i - 9) / 10) ** 2 + ((j - 12) / 8) ** 2;
+    return factor * Math.exp(-distance);
+  }));
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added synthetic speed samples to M-792 for testing the import. No solver was run." });
+    const level = building.level(ctx, { name: "Slice example", elevation: units.mm(3000) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test space", number: "DEMO-792",
+      outline: [point(0, 0), point(10000, 0), point(10000, 5500), point(7500, 5500), point(7500, 8000), point(0, 8000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic speed example", viewType: "floor_plan",
+      props: { level: "Slice example", scale: 50 }, crop: { min: { x: -1200, y: -1800 }, max: { x: 11200, y: 8800 } } });
+    const basis = { spaceId, solver: "Synthetic test", unit: "m/s" as const, x0Mm: 125, y0Mm: 125, zMm: 4100, dxMm: 250, dyMm: 250 };
+    thermal.setVelocitySlice(ctx, plan, { ...basis, scale: "room", runId: "sample-A", ranAt: "2026-01-01T00:00:00Z", rows: samples(0.42) });
+    const sheet = documents.sheet(ctx, { number: "M-792", name: "Air speed sample only" });
+    documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
+    // A later run keeps the room scale. Set scale to "low" to restore the original bands.
+    thermal.setVelocitySlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.62) });
+    ctx.report("Synthetic velocity field", { spaceId, plan, sheet, runId: "sample-B" });
+    ctx.label("Refresh synthetic speed overlay on M-792");
   },
 });
 ```

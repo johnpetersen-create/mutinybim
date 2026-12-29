@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  collectHeightChange, isPumpedSegment, collectRiserElements, elementsOfKind, fineLengthText, isPlumbRiserSegment, levelOf, linksOf, minSlopeFor, serviceOf, unitSystemOf,
+  collectHeightChange, isPumpedSegment, collectRiserElements, elementsOfKind, fineLengthText, isPlumbRiserSegment, levelOf, linksOf, leastSlopeFor, serviceOf, unitSystemOf,
   type BimElement, type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, elementShape, measurePair, type Aabb, type Convex } from "@permitzip/bim-lint";
@@ -200,7 +200,7 @@ function fallProblems(elements: Elements, ids: readonly string[], least: number 
     if (kind === "drainage") for (const s of runs) {
       if (isPumpedSegment(s) || s.flex || isPlumbRiserSegment(s) || planLength(s) < 25) continue;
       const system = elements[s.systemId], old = was[s.id];
-      const need = least ?? (s.size.shape === "pipe" && system?.kind === "mep_system" ? minSlopeFor(s.size.nominalMm / 25.4, system.design?.pipe) : 0);
+      const need = least ?? (s.size.shape === "pipe" && system?.kind === "mep_system" ? leastSlopeFor(elements, system, s.size.nominalMm / 25.4) : 0);
       // Heights are kept to the thousandth of an inch, so a short piece's slope is only that good.
       if (pitch(s) < need - 0.002 - 0.3 / planLength(s) * 12 && !(least === null && old?.kind === "run_segment" && pitch(s) >= pitch(old) - 0.002)) out.push({ ids: [s.id], key: `slope|${s.id}`, text: `a drain would fall ${pitch(s).toFixed(3)} in per ft: ${need.toFixed(3)} is the least` });
     }

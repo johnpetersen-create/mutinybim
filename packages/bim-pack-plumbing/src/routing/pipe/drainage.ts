@@ -1,5 +1,7 @@
-import type { BimElement, MepSystem, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef } from "@permitzip/bim-kernel";
-import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import type { BimElement, MepSystem, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
+import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import { projectPlumbingSettings } from "./plumbing-catalog";
+import { resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
 
 /**
  * Drainage rules: slope on horizontal drains, which fittings may change the
@@ -145,12 +147,34 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
   return null;
 }
 
+/** IPC 704.1 (2018, 2021 and 2024 editions): drainage pipe upstream of a grease interceptor falls at least 1/4 in. per ft, whatever its size. */
+const GREASE_MIN_SLOPE_IN_PER_FT = 0.25;
+
+/** A settings record's slope bands, smallest size first; worked out once per record, as every drain asks. */
+const BANDS = new WeakMap<object, readonly DrainMinSlopeBand[]>();
+function minSlopeBands(entry: ReturnType<typeof projectPlumbingSettings>): readonly DrainMinSlopeBand[] {
+  let bands = BANDS.get(entry);
+  if (!bands) BANDS.set(entry, (bands = [...resolvePlumbingCodeRulesFromEntry(entry).drainage.minSlopes].sort((a, b) => a.maxNominalIn - b.maxNominalIn)));
+  return bands;
+}
+
+/**
+ * Unless the system specifies its own slope bands, use the project's plumbing rules: its `codeRules.drainage.minSlopes`, else its code
+ * basis's own (`drainSlopeEditionDefaults`), and never under 1/4 in. per ft in a grease waste system, which is
+ * the pipe upstream of the interceptor. Null for a system that isn't drainage, or a size past the last band.
+ */
+export function drainMinSlope(read: PipeSlopeRead, system: SlopedSystem, nominalIn: number): number | null {
+  if (serviceOf(system.systemKind) !== "drainage") return null;
+  const byCode = minSlopeBands(projectPlumbingSettings(read)).find((b) => nominalIn <= b.maxNominalIn + 1e-6)?.inPerFt ?? null;
+  return system.systemKind === "grease_waste" ? Math.max(byCode ?? 0, GREASE_MIN_SLOPE_IN_PER_FT) : byCode;
+}
+
 /** Slope a gravity drain needs, or the reason it falls short. */
 export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   const system = systemOf(elements, seg);
   if (!system || serviceOf(system.systemKind) !== "drainage" || seg.size.shape !== "pipe" || !isPitchedOrLevel(seg)) return null;
   const inches = nominalInOf(seg.size);
-  const need = minSlopeFor(inches, system.design?.pipe);
+  const need = leastSlopeFor(elements, system, inches);
   const has = slopeInPerFt(seg);
   const grade = slopeAssessment(seg, need);
   // The routing command checks an explicit input before drawing. An ambiguous
@@ -166,6 +190,7 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
 /** Drainage's pipe run checks (`PIPE_RUN_CHECK_POINT`): slope on a drain, direction and flow through its fittings. */
 export const DRAINAGE_RUN_CHECK: PipeRunCheckDef = {
   id: "drainage",
+  minSlope: drainMinSlope,
   segment(elements, seg) {
     const slope = slopeIssue(elements, seg);
     return slope ? [{ code: "invalid_value", message: slope, elementIds: [seg.id] }] : [];

@@ -43,6 +43,7 @@ export interface MyModels {
   readonly large?: ReadonlyMap<string, LargeModelFile>;
   /** The starting point New model opens with: a starter's kind, or `template:` and a template's id. */
   readonly start?: string | null;
+  readonly templatesAvailable?: boolean;
 }
 
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,16.5rem),1fr))] gap-x-6 gap-y-8";
@@ -497,6 +498,7 @@ const newest = (a: ModelRow, b: ModelRow) => Date.parse(b.updated_at) - Date.par
 export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): string {
   const { models, shared, linked = { sections: [], keyMissing: [] }, pending = [], inbox = [], invitations = [], large } = view;
   const atLimit = models.length + pending.length >= config.modelLimit;
+  const templatesAvailable = view.templatesAvailable !== false;
   const templates = models.filter((m) => m.is_template);
   const projects = models.filter((m) => !m.is_template);
   const counted = [...(templates.length > 0 ? ["templates"] : []), ...(pending.length > 0 ? ["unfinished models"] : [])];
@@ -516,7 +518,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
       <section className="flex flex-col gap-6" data-find-section="">
         <h2 className="sr-only">Models</h2>
         <ul id="models" className={cn(GRID, "scroll-mt-24")} data-testid="models">
-          {atLimit ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} /> : <NewModel templates={templates} start={view.start ?? null} first={first} />}
+          {atLimit ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} /> : <NewModel templates={templatesAvailable ? templates : []} start={view.start ?? null} first={first} />}
           {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} atLimit={atLimit} />)}
           {invitations.map((invite) => <InvitationSheet key={invite.id} invite={invite} />)}
           {pending.map((request) => <UnfinishedSheet key={request.model_id} request={request} />)}
@@ -527,7 +529,8 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
         </p>
       </section>
       <p hidden role="status" className="text-sm text-(--mutiny-muted)" data-find-none="" />
-      <Templates templates={templates} projects={projects} canMake={!atLimit} />
+      {(templatesAvailable || templates.length > 0) &&
+        <Templates templates={templates} projects={projects} canMake={templatesAvailable && !atLimit} />}
       {linked.sections.map((section) => <LinkedSection key={section.provider.id} view={section} />)}
       {linked.keyMissing.map((p) => (
         <p key={p.id} className="text-sm text-(--mutiny-muted)">Projects from {providerName(p)} can&apos;t be shown on this server yet: its operator hasn&apos;t set the key it keeps those connections under. Your own models are fine.</p>

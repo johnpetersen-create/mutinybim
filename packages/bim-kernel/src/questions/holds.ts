@@ -1,6 +1,6 @@
 import { cropIsOn, viewCrop } from "../crop";
 import { levelOf } from "../fields/providers/spatial";
-import { sameFloor } from "../levels";
+import { viewLevelNamesIn } from "../levels";
 import { elementsOfKind } from "../store";
 import { anchorOf } from "../model";
 import { DEFAULT_PARTITION, type BimElement, type ElementId, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
@@ -51,9 +51,7 @@ function isPlan(view: ViewElement): boolean {
 function viewNames(model: ModelState, view: ViewElement): ReadonlySet<string> | null {
   const level = view.props?.level;
   if (!level) return null;
-  const names = new Set<string>([level]);
-  for (const l of elementsOfKind(model.elements, "level")) if (sameFloor(l, level, view.props?.levelElevationMm)) names.add(l.name);
-  return names;
+  return viewLevelNamesIn(elementsOfKind(model.elements, "level"), level, view.props?.levelElevationMm);
 }
 
 function onViewLevel(elements: Elements, names: ReadonlySet<string> | null, el: BimElement): boolean {

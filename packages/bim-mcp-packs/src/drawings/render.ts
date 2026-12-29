@@ -29,7 +29,7 @@ const pt = z.object({ x: z.number().finite(), y: z.number().finite() });
 const box = z.object({ min: pt, max: pt });
 const imageInput = {
   dpi: z.number().min(20).max(RENDER_MAX_DPI).optional().describe(`Resolution in dots per paper inch (default ${RENDER_DEFAULT_DPI}). Lowered automatically to stay within max_px.`),
-  max_px: z.number().int().min(200).max(RENDER_MAX_PX).optional().describe(`Longest side of the picture in pixels (default ${RENDER_DEFAULT_MAX_PX}).`),
+  max_px: z.number().int().min(200).max(RENDER_MAX_PX).optional().describe(`Most pixels on the picture's longest side (default ${RENDER_DEFAULT_MAX_PX}). A ceiling: it never enlarges a picture; raise dpi for a bigger one.`),
   highlight_ids: z.array(z.string().min(1).max(200)).max(50).optional().describe("Element or drawn item ids to outline in red."),
   keep_copy: z.boolean().optional().describe("Also store the PNG in the project's files and return a 5-minute link (for a person)."),
 };

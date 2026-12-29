@@ -166,7 +166,7 @@ Task: pipe routing
 
 Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.
 
-1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once.
+1. One route script: routes.along with slope { rise, per } (absent: 1/4 in. per ft up to 3 in., 1/8 above; a 3 in. drain may be given 1/8 under IPC Table 704.1; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 

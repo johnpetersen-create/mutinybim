@@ -122,7 +122,7 @@ weld, PEX crimp / expansion, fusion, CSST).
 
 | Tool | Use it to |
 | --- | --- |
-| `bim_set_slope` (approval) | Pitch one drain segment to inches per foot (default: the system's minimum, 1/4" per ft up to 3", 1/8" larger); what is connected follows |
+| `bim_set_slope` (approval) | Pitch one drain segment to inches per foot (default: 1/4" per ft up to 3", 1/8" larger); what is connected follows |
 | `bim_place_pipe_accessory` (approval) | Put a valve, union, cleanout, test tee, P-trap, gas cock or drip leg inline on a pipe |
 
 `bim_list_fitting_types` with `domain: "pipe"` and `service` (`water`,

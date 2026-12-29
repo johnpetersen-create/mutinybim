@@ -1,7 +1,8 @@
 /** @jest-environment node */
 // A small truck drawn by hand: a body, a wheel each side, and a plate that lifts on a mast that tilts. Forward is its y.
-import { DEFAULT_SETTINGS, partDefinition, type BimElement, type ModelState, type PartModel3, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { applyMat4, inFrame, mountPoint, partBaseMm, partToWorld, resolveDim, resolvePartModel, DEFAULT_SETTINGS, partDefinition, type BimElement, type ModelState, type PartModel3, type PartTypeDefinition, type Vec3 } from "@permitzip/bim-kernel";
 import { checkStraightMove, type MoveAnswer } from "../src";
+import { moveParkedModeledPart } from "../src/move-parked-part";
 
 type Data = Record<string, unknown>;
 type Pair = readonly [number, number];
@@ -208,19 +209,84 @@ it("stays not proven when any one feature can't be read, even far from the obsta
   expect(drive([5000, 5100], FAR, [0, 100], { more: { curbMm: 100 } })).toMatchObject({ state: "not-proven", unresolved: ["truck"] });
 });
 
-it("a parked truck still only limits what drives at it: never a witness, and unread with its wheels on or a plate drawn with lines", () => {
+it("a parked truck still only limits what drives at it: never a witness, with circles or a plate drawn with lines", () => {
   const unwheeled = truck(m => ({ ...m, features: m.features.filter(f => f.id !== "left" && f.id !== "right") }));
   const at = { partId: "box", axis: [0, -1, 0] as [number, number, number] } as const;
   const answer = drive(WIDE, FAR, [60, 90], { ...at, def: unwheeled });
   expect(answer).toMatchObject({ state: "not-proven", contacts: [], unresolvedEvidence: [{ obstacleId: "truck", reason: "saved-modeled-rectangular-extrusion-envelope" }] });
   expect(answer.clearBeforeMm).toBeLessThan(4000);
   expect(answer.clearBeforeMm).toBeCloseTo(4000, 0);
-  // The same plate drawn with four lines can be read when it moves, but not when it is parked.
+  // The same plate drawn with four lines can be read when it moves and bounded when parked.
   const corners = [0, 1, 2, 3], lined = { ...unwheeled, model: unwheeled.model && "schema" in unwheeled.model && unwheeled.model.schema === 3 ? { ...unwheeled.model,
     sketches: unwheeled.model.sketches.map(s => s.id === "plate" ? { ...s, entities: corners.map(i => ({ kind: "line" as const, id: `plate_l${i}`, a: `plate_${i}`, b: `plate_${(i + 1) % 4}` })) } : s),
     profiles: unwheeled.model.profiles.map(p => p.id === "plate_p" ? { ...p, outer: { edges: corners.map(i => `plate_l${i}`) } } : p) } : undefined };
   expect(drive(WIDE, FAR, [60, 90], { def: lined }).firstContactMm).toBeCloseTo(4000, 7);
-  for (const more of [{}, { def: lined }]) {
-    expect(drive(WIDE, FAR, [60, 90], { ...at, ...more })).toMatchObject({ state: "not-proven", contacts: [], unresolved: ["truck"], clearBeforeMm: 0 });
+  for (const def of [truck(), lined]) {
+    const near = drive(WIDE, FAR, [60, 90], { ...at, def });
+    expect(near).toMatchObject({ state: "not-proven", contacts: [], unresolved: ["truck"],
+      unresolvedEvidence: expect.arrayContaining([expect.objectContaining({ obstacleId: "truck", reason: "saved-modeled-convex-extrusion-envelope" })]) });
+    expect(near.clearBeforeMm).toBeGreaterThan(3999);
+    expect(near.clearBeforeMm).toBeLessThanOrEqual(4000);
+    const far = drive([5000, 5100], FAR, [60, 90], { ...at, def });
+    expect(far).toMatchObject({ state: "clear", contacts: [], unresolved: [], clearBeforeMm: 8000 });
+    expect(far.coverage).toContainEqual({ id: "truck", grade: "outer", reason: "saved-modeled-convex-extrusion-envelope" });
   }
+  // The parked pose is part of the geometry receipt even on the same revision.
+  expect(drive(WIDE, FAR, [60, 90], at).basis.geometryKey).not.toBe(drive(WIDE, FAR, [60, 90], { ...at, values: { lift: 1450 } }).basis.geometryKey);
+});
+
+it("still refuses every mixed unsupported parked feature, even far away", () => {
+  const at = { partId: "box", axis: [0, -1, 0] as [number, number, number] } as const;
+  const malformed = (m: PartModel3): PartModel3 => ({ ...m, sketches: m.sketches.map(s => s.id === "plate" ? {
+    ...s, points: [[-200,1100],[200,2000],[200,1100],[-200,2000]].map(([u,v],i)=>({id:`plate_${i}`,u:u!,v:v!})), constraints: [],
+    entities: [0,1,2,3].map(i=>({kind:"line" as const,id:`plate_l${i}`,a:`plate_${i}`,b:`plate_${(i+1)%4}`})),
+  } : s), profiles: m.profiles.map(p=>p.id==="plate_p"?{...p,outer:{edges:[0,1,2,3].map(i=>`plate_l${i}`)}}:p) });
+  const cut = (m: PartModel3): PartModel3 => ({...m,features:m.features.map(f=>f.id==="plate"&&f.kind==="extrude"?{...f,operation:"cut" as const}:f)});
+  const hidden = (m: PartModel3): PartModel3 => ({...m,features:m.features.map(f=>f.id==="plate"?{...f,visibility:["fine" as const]}:f)});
+  const emptyCircle = (m: PartModel3): PartModel3 => ({...m,sketches:m.sketches.map(s=>s.id==="left"?{...s,entities:s.entities.map(e=>e.kind==="circle"?{...e,radius:0}:e)}:s)});
+  for(const change of [malformed,cut,hidden,emptyCircle]) {
+    expect(drive([5000,5100],FAR,[60,90],{...at,def:truck(change)})).toMatchObject({state:"not-proven",contacts:[],clearBeforeMm:0,unresolved:["truck"]});
+  }
+  expect(drive([5000,5100],FAR,[60,90],{...at,values:{lift:9000}})).toMatchObject({state:"not-proven",contacts:[],clearBeforeMm:0,unresolved:["truck"]});
+});
+
+it("contains analytic circle surfaces between sampled vertices in the saved tilted body, including mount and large placement", () => {
+  const def=truck(m=>({...m,bodies:[...m.bodies,{id:"roller",name:"Roller",features:["left"]}],joints:[...m.joints,
+    {kind:"revolute",id:"roller-turn",name:"Roller tilt",parent:"ground",child:"roller",axis:{at:{x:-500,y:0,z:300},along:"y"},value:{param:"tilt"}}]}));
+  for(const [deg,mount,px] of [[37,undefined,3000],[123,"on_side",1e6],[19,"turned_over",-1e8]] as const) {
+    const list=[rec("floor","level",{name:"floor",elevationMm:0}),rec("type","part_type",{definition:def}),rec("parked","part",{typeId:"type",levelId:"floor",position:{x:px,y:-2000},offsetMm:1200,rotationDeg:deg,values:{tilt:7.3},mark:"Parked",...(mount?{mount}:{})})];
+    const model:ModelState={modelId:"circle-envelope",revision:1 as ModelState["revision"],elements:Object.fromEntries(list.map(e=>[e.id,e])),connections:[],settings:DEFAULT_SETTINGS};
+    const part=model.elements["parked"];
+    if(part?.kind!=="part" || !def.model) throw new Error("missing parked test body");
+    const envelope=moveParkedModeledPart(model,part,def);
+    const pose=resolvePartModel(def.model,d=>resolveDim(def,part.values,d),{detail:"fine"});
+    const body=pose.bodies?.find(b=>b.id==="roller"), op=body?.program.steps[0]?.op;
+    const piece=envelope?.pieces[pose.featureBounds.findIndex(b=>b.id==="left")];
+    if(!body || op?.kind!=="extrude" || !piece || !envelope) throw new Error("circle envelope missing");
+    expect(envelope.reason).toBe("saved-modeled-convex-extrusion-envelope");
+    expect(envelope.pieces).toHaveLength(pose.featureBounds.length);
+    const dot=(a:{x:number;y:number;z:number},b:{x:number;y:number;z:number})=>a.x*b.x+a.y*b.y+a.z*b.z;
+    const spans=piece.normals.map(n=>({n,min:Math.min(...piece.points.map(p=>dot(n,p))),max:Math.max(...piece.points.map(p=>dot(n,p)))}));
+    // Circle source is radius 300, UV centre (0,300); test 1024 angles
+    // including between the resolver's tessellated vertices at both ends.
+    for(const w of [op.start,op.end]) for(let i=0;i<1024;i++) {
+      const t=(i+0.37)*2*Math.PI/1024;
+      const local:Vec3=applyMat4(body.transform,inFrame(op.frame,300*Math.cos(t),300+300*Math.sin(t),w));
+      const [x,y,z]=mountPoint(part.mount,local),world=partToWorld(part,{x,y}),q={...world,z:partBaseMm(model,part)+z};
+      for(const {n,min,max} of spans) { const v=dot(n,q); expect(v).toBeGreaterThanOrEqual(min-1e-6); expect(v).toBeLessThanOrEqual(max+1e-6); }
+    }
+  }
+});
+
+it("bounds a far parked mechanism without suppressing a confirmed screen strike or any unresolvable obstacle", () => {
+  const box=(typeName:string,size:[number,number,number])=>partDefinition("Test",{typeName,category:"generic",typeParams:[],typeValues:{},instanceParams:[],connectors:[],symbol:[],tagFields:["mark"],source:{kind:"builtin",libraryVersion:"test"},geometry:[{kind:"box",center:[0,0,size[2]/2],size}]});
+  const list=[rec("floor","level",{name:"floor",elevationMm:0}),rec("truck-type","part_type",{definition:truck()}),
+    rec("mover-type","part_type",{definition:box("Cassette",[200,200,200])}),rec("screen-type","part_type",{definition:box("Screen",[100,1000,600])}),
+    ...[["mover","mover-type",0,0],["screen","screen-type",1500,0],["truck","truck-type",10000,10000],["unread","missing-type",20000,20000]].map(([id,typeId,x,y])=>rec(String(id),"part",{
+      typeId,levelId:"floor",position:{x,y},offsetMm:0,rotationDeg:0,values:{},mark:id}))];
+  const model:ModelState={modelId:"parked-and-screen",revision:1 as ModelState["revision"],elements:Object.fromEntries(list.map(e=>[e.id,e])),connections:[],settings:DEFAULT_SETTINGS};
+  const answer=checkStraightMove(model,{partId:"mover",kind:"slide",localAxis:[1,0,0],fromMm:0,toMm:3000},[]);
+  expect(answer).toMatchObject({state:"blocked",contacts:[{obstacleId:"screen",enterMm:1350,exitMm:1650}],firstContactMm:null,unresolved:["unread"],clearBeforeMm:0});
+  expect(answer.coverage).toContainEqual({id:"truck",grade:"outer",reason:"saved-modeled-convex-extrusion-envelope"});
+  expect(answer.coverage).toContainEqual({id:"unread",grade:"unknown",reason:"part-placement-or-type-missing"});
 });

@@ -49,7 +49,10 @@ export interface ScriptRenderedImage {
   readonly revision: number;
   readonly widthPx: number;
   readonly heightPx: number;
+  /** The resolution drawn at, after any limit. */
   readonly dpi: number;
+  /** What decided the size: the dpi asked for or the default, the `maxPx` ceiling, the `longEdgePx` target, or the dpi limit. */
+  readonly sizedBy?: "dpi" | "max_px" | "long_edge_px" | "dpi_limit";
   readonly regionMm: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
   /** Placed PDF pages shown as labeled frames inside this PNG crop. */
   readonly pdfPlaceholderCount?: number;

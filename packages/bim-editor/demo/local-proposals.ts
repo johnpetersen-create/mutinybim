@@ -26,6 +26,7 @@ export function createDemoProposals(person: { readonly userId: string; readonly 
         projectId, referenceId, agreementVersion: b.agreementVersion, name: b.name, personName, userId,
         reviewPipeSizesFromRun: b.reviewPipeSizesFromRun,
         choosePipeMaterialsFromRun: b.choosePipeMaterialsFromRun,
+        floorPlans: b.floorPlans,
       })
     },
     progress: ({ projectId, runId }) => fetcher(`${ROUTE}run/${encodeURIComponent(runId)}?${new URLSearchParams({ projectId })}`, { cache: 'no-store' }),

@@ -6,7 +6,7 @@ import {
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import {
-  CONNECTED_LOAD_ONLY, ElectricalLoadEngine, electricalCheck, powerPickable, racewayProductDefinition, uncircuitedLoads, type RacewayProduct,
+  CONNECTED_LOAD_ONLY, ELECTRICAL_SCRIPT_READS, ElectricalLoadEngine, electricalCheck, powerPickable, racewayProductDefinition, uncircuitedLoads, type RacewayProduct,
 } from "@permitzip/bim-pack-electrical";
 
 // Synthetic fixtures exercise the drawing and routing contract. These are not catalog records.
@@ -23,6 +23,21 @@ function body(kind: Body["kind"], ...faces: Body["hubs"][number]["face"][]): Bod
 }
 const sweep = { ...sample, kind: "sweep", radiusMm: 157, angleDeg: 90, inletStraightMm: 30, outletStraightMm: 50 } as const;
 const size: RunSize = { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" };
+
+it("offers the same validated body and sweep to scripts without reading or editing a model", () => {
+  const read = ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.raceway_product");
+  expect(read).toBeDefined();
+  const model: ModelState = { modelId: "products", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const ll = body("LL", "top", "left");
+  for (const record of [ll, sweep]) {
+    expect(read?.run(model, record)).toEqual(racewayProductDefinition(record));
+  }
+  expect(read?.run(model, { ...sweep, source: "" })).toMatchObject({ refused: expect.any(String) });
+  expect(read?.run(model, { ...sweep, radiusMm: 9 })).toEqual({ refused: expect.stringContaining("radius") });
+  expect(read?.run(model, { ...ll, extraHub: true })).toMatchObject({ refused: expect.any(String) });
+  expect(read?.run(model, body("LL", "top", "right"))).toEqual({ refused: expect.stringContaining("left") });
+  expect(model.elements).toEqual({});
+});
 
 it("preserves the view facing the cover, hub offsets, material and separate pull point documentation", () => {
   for (const [record, port] of [

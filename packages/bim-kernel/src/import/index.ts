@@ -9,6 +9,8 @@ export * from "./reverse-map";
 export * from "./plan";
 export * from "./apply";
 export { importSourceOf } from "./source-of";
+export { IMPORT_CLASSIFICATION_LEFT_OUT_NAMED, importedClassificationSystem, type ImportedClassification } from "./classification-codes";
+export * from "./replaced-links";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, ambiguousImportSourceIds, recordImportObjectEvidence } from "./object-evidence";
 export { importLevelSource } from "./field-evidence";
 export { checkImportFields, checkImportObjects, checkImportedObject, importObjectCheckRows, importObjectSourceReads, isObjectCheckProbe, type ImportObjectCheck, type ImportObjectSourceReads } from "./field-evidence";

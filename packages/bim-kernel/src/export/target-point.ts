@@ -102,6 +102,8 @@ export interface ExportClassCoverage {
  * counts and skipped kinds as `write` gives, plus what only the report carries.
  */
 export interface ExportTargetReportOutput {
+  /** Model record id to the identity actually assigned by the writer. Absent for skipped records. */
+  readonly elementIdentities?: Readonly<Record<string, string>>;
   readonly summary: string;
   readonly warnings: readonly string[];
   readonly counts?: Readonly<Record<string, number>>;
@@ -293,6 +295,7 @@ export function exportReportOf(target: string, input: ExportTargetInput, unavail
       summary: out.summary,
       warnings: out.warnings,
       counts: out.counts ?? {},
+      ...(out.elementIdentities ? { elementIdentities: out.elementIdentities } : {}),
       ...(out.byEntity ? { byEntity: out.byEntity } : {}),
       ...(out.skipped ? { skipped: out.skipped } : {}),
       ...(out.schema !== undefined ? { schema: out.schema } : {}),

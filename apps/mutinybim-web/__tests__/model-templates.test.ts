@@ -173,7 +173,7 @@ test("nobody can start from, or make a template of, a model that isn't theirs", 
   expect(start.status).toBe(400);
   expect(await start.text()).toContain("That template is no longer yours to use.");
   expect((await send("/models/templates", { creation_key: randomUUID(), name: "Copy", from: project, keeps: "setup" }, ben)).status).toBe(403);
-  expect(await app.db.markTemplate(project, "ben")).toBe(false);
+  expect(await app.db.markTemplate?.(project, "ben")).toBe(false);
   // An ordinary model of one's own is not offered as a template either.
   expect((await send("/models", { creation_key: randomUUID(), name: "Copy", start: `template:${project}` })).status).toBe(400);
   expect(await app.db.modelsOf("ben")).toEqual([]);
@@ -187,7 +187,7 @@ test("a model handed over while it loads can't be copied by the person who gave 
     const model = await read(id);
     await app.db.deleteModel(id, "ana");
     await app.db.createModel({ id, ownerId: "ben", name: "Handed over" });
-    await app.db.markTemplate(id, "ben");
+    expect(await app.db.markTemplate?.(id, "ben")).toBe(true);
     return model;
   });
   const start = await send("/models", { creation_key: randomUUID(), name: "Copy", start: `template:${template}` });
@@ -232,6 +232,28 @@ test("a form that already made a model refuses another start and repeats its own
       await app.db.deleteModel(model, "ana");
     }
   }
+});
+
+test("a template handed over before marking is never opened or marked for the former owner", async () => {
+  const form = { creation_key: randomUUID(), name: "Handed over" };
+  if (!app.db.markTemplate) throw new Error("Missing template storage");
+  const mark = app.db.markTemplate.bind(app.db);
+  const handover = jest.spyOn(app.db, "markTemplate").mockImplementationOnce(async (modelId: string, owner: string) => {
+    const offer = randomUUID();
+    await app.db.share({ modelId, userId: "ben", role: "edit", invitedBy: owner });
+    expect(await app.db.transfers.offer(offer, modelId, owner, "ben", "none")).toMatchObject({ state: "open" });
+    expect(await app.db.transfers.respond(offer, "ben", "accept", 4)).toMatchObject({ state: "accepted" });
+    return mark(modelId, owner);
+  });
+  const response = await send("/models/templates", form);
+  handover.mockRestore();
+  expect(response.status).toBe(400);
+  expect(response.headers.has("location")).toBe(false);
+  expect(await response.text()).toContain("no longer yours to save as a template");
+  const retry = await send("/models/templates", form);
+  expect(retry.status).toBe(400);
+  expect(await app.db.modelsOf("ana")).toEqual([]);
+  expect(await app.db.modelsOf("ben")).toEqual([expect.objectContaining({ name: form.name, is_template: false })]);
 });
 
 test("a template saved but not marked is marked when the form is sent again", async () => {

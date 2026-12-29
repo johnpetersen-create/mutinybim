@@ -16,3 +16,6 @@ export function availableViewName(base: string, taken: ReadonlySet<string>): str
   }
   return null;
 }
+
+/** What a new floor plan of a level showing every trade is called: "Level 1 plan". The New floor plan window, an import and a script all ask this. */
+export const floorPlanName = (level: string): string => `${level.trim() || "Level"} plan`;

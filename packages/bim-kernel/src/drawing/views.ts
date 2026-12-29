@@ -135,7 +135,7 @@ import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChai
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
 import { layerJointPoint, layerJointsOf } from "../joins/layer-joints";
 import { lineJoinsOf } from "../joins/solve";
-import { BUILDING_ROLE, drawnSolid, elementSolid, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
+import { BUILDING_ROLE, drawnSolid, elementSolid, hasSolidBody, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
 import { readableSlab, slabSlopeGradient } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { planBoxesMeet, planBoxOf, solidInPlanBox, reachesPlanBox, type PlanBox } from "./plan-bounds";
@@ -144,6 +144,8 @@ import { SurfaceInks, type FaceInk } from "./surface-ink";
 import { boxAabb, boxAtEveryHeight, boxKeepPlanes, boxOverRect, defaultCamera, elementFloorMm, viewCropBox3d } from "../view3d";
 import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { linkedContextSolids } from "./linked-3d";
+import { replacedGlobalIds } from "../import/replaced-links";
+import { importSourceOf } from "../import/source-of";
 import { drawViewGraphics } from "../layout/view-graphics-point";
 import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
 import { drawCallout, drawElevationMark, drawSectionMark, GRID_BUBBLE_RADIUS_MM, gridBubbleEndpoints, planMarkTest, planReferenceClip, planReferenceViews, referencingSheet, viewTitleInk } from "../annotation/callouts";
@@ -3920,7 +3922,14 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     if (shown.dashed) dashed.add(el.id);
   }
   const context: ProjectedSolid[] = [];
-  for (const solid of linkedContextSolids(linked3d, view, bounds)) {
+  // Any body of ours counts, drawn in this view or not: a view that hides ours must not bring its linked copy back.
+  // Only for copies that reach this picture, so a small view doesn't build the body of everything converted.
+  const replaced = (copies: ReadonlySet<string>) => replacedGlobalIds(model, (el) => {
+    const tie = importSourceOf(el);
+    if (!tie || !(copies.has(tie.globalId) || tie.partGlobalIds.some((id) => copies.has(id)))) return false;
+    return hasSolidBody(drawn.get(el.id)) || hasSolidBody(viewSolid3d(model, el, elementFloorMm(model, el)));
+  });
+  for (const solid of linkedContextSolids(linked3d, view, bounds, replaced)) {
     const proj = projectSolidInBox(solid, projector, planes);
     if (proj.faces.length > 0 || proj.edges.length > 0) context.push(proj);
   }
@@ -5191,6 +5200,13 @@ function backgroundsEqual(a: ViewBackgrounds | undefined, b: ViewBackgrounds | u
   return true;
 }
 
+/** A converted element, or something hosted in one: a window can take a wall's whole body away. */
+function decidesLinkedCopy(el: BimElement, elements: Elements): boolean {
+  if (importSourceOf(el)) return true;
+  const host = elements[hostIdOf(el) ?? ""];
+  return !!host && importSourceOf(host) !== null;
+}
+
 registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
   const prev = sheetBaseCache.get(from);
   if (!prev || prev.size === 0 || sheetBaseCache.has(to)) return;
@@ -5226,7 +5242,8 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
       for (const id of changedIds) {
         const [a, b] = [from[id], to[id]];
         // Ask only about the sides that exist: a new element was nothing before, and a removed one is judged by what it was.
-        if ((a && entry.dependsOn(id, a, from)) || (b && entry.dependsOn(id, b, to))) {
+        // A converted element decides whether its linked copy prints in a 3D view, whatever level or discipline the view shows.
+        if ((a && entry.dependsOn(id, a, from)) || (b && entry.dependsOn(id, b, to)) || (entry.linked3dKey && ((a && decidesLinkedCopy(a, from)) || (b && decidesLinkedCopy(b, to))))) {
           dirty = true;
           break;
         }

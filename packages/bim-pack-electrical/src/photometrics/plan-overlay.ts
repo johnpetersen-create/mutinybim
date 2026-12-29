@@ -1,6 +1,10 @@
 import { z } from "zod";
 import {
   PartLabelIndex,
+  clipPolygonToConvex,
+  clipPolygonToPieces,
+  decomposePolygonConvex,
+  signedPolygonArea,
   estimatedTextBox,
   geometryAt,
   VIEW_ANALYSIS_OVERLAY_FEATURE,
@@ -12,6 +16,7 @@ import {
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
 import {
+  collectModelSpaces,
   egressGridUse,
   evaluateEgressPhotometrics,
   evaluateNormalPhotometrics,
@@ -32,6 +37,10 @@ export interface PhotometricsViewProps {
   readonly photometricsMode?: PhotometricsOverlayMode;
   /** Draw iso-contour lines (default true). */
   readonly showContours?: boolean;
+  /** Show a filled footcandle heatmap and color key on normal lighting plans (default false). */
+  readonly showHeatmap?: boolean;
+  /** Limit normal lighting to these space or room IDs on the view level. */
+  readonly spaceIds?: readonly string[];
   /** Draw numeric footcandle grid labels (default true). */
   readonly showGridValues?: boolean;
   /** Highlight sub-threshold failing points in bold crimson (default true). */
@@ -55,6 +64,8 @@ export const photometricsViewPropsSchema = z
   .object({
     photometricsMode: z.enum(PHOTOMETRICS_OVERLAY_MODES).optional(),
     showContours: z.boolean().optional(),
+    showHeatmap: z.boolean().optional(),
+    spaceIds: z.array(z.string().min(1)).min(1).readonly().optional(),
     showGridValues: z.boolean().optional(),
     showFailingHighlights: z.boolean().optional(),
     gridSpacingFt: z.number().finite().min(0.5).max(25).optional(),
@@ -222,6 +233,66 @@ function formatFcValue(fc: number, mode: "normal" | "egress" | "site"): string {
 // In-memory proof metadata survives the renderer's clip copies. No PDF, SVG or model fields change.
 export const measuredOverlay = Symbol("measuredOverlay");
 
+// Paper colors run from cool to warm. The same band drives the cell and its key.
+const HEATMAP_COLORS = [
+  "#b8d5f7", "#a5d7fa", "#92d8f3", "#93dce9", "#9de2dc", "#afe8d0", "#c9edbb",
+  "#e7f1af", "#fff0a8", "#ffe09d", "#ffce92", "#fdbc90", "#f6a895",
+];
+
+function heatmapBands(hints: PhotometricsViewProps) {
+  if (hints.photometricsMode !== "normal" || !hints.showHeatmap) return [];
+  const levels = [...new Set(hints.contourLevels ?? DEFAULT_NORMAL_CONTOURS)].sort((a, b) => a - b);
+  if (!levels.length) return [];
+  return [0, ...levels].map((lower, i) => ({
+    lower,
+    color: geometryAt(HEATMAP_COLORS, Math.round(i * (HEATMAP_COLORS.length - 1) / levels.length)),
+    label: i === 0 ? `<${levels[0]} fc` : `${lower}+ fc`,
+  }));
+}
+
+// Both drawing passes use the same cached detailed workplane calculation.
+function normalGrid(ctx: ViewGraphicsContext, hints: PhotometricsViewProps) {
+  const level = ctx.view.props?.level;
+  return evaluateNormalPhotometrics(ctx.model, {
+    ...(level ? { level } : {}),
+    ...(hints.spaceIds ? { spaceIds: hints.spaceIds } : {}),
+    gridSpacingFt: hints.gridSpacingFt ?? 2,
+    includeTaskSurfaces: !hints.spaceIds,
+    ...(hints.workplaneHeightIn !== undefined ? { workplaneHeightIn: hints.workplaneHeightIn } : {}),
+  });
+}
+
+function square(x: number, y: number, half: number): Vec2[] {
+  return [{ x: x - half, y: y - half }, { x: x + half, y: y - half },
+    { x: x + half, y: y + half }, { x: x - half, y: y + half }];
+}
+
+/** Paint a sample's own footprint only. Never bridge missing points or extend a cell through a room edge. */
+function drawHeatmap(ctx: ViewGraphicsContext, rawHints: unknown): void {
+  const hints = (rawHints ?? {}) as PhotometricsViewProps;
+  const bands = heatmapBands(hints);
+  if (!bands.length) return;
+  const result = normalGrid(ctx, hints);
+  const outlines = new Map(collectModelSpaces(ctx.model, ctx.view.props?.level, hints.spaceIds).map(s => [s.id, s.outline]));
+  const { min, max } = ctx.window;
+  const window = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }];
+  const half = result.gridSpacingFt * 304.8 / 2;
+  for (const space of result.spaces) {
+    const outline = outlines.get(space.spaceId);
+    if (!outline) continue;
+    const pieces = decomposePolygonConvex(outline);
+    for (const pt of space.gridPoints) {
+      const band = bands.findLast(b => pt.fc >= b.lower);
+      if (!band) continue;
+      for (const cell of clipPolygonToPieces(square(pt.xMm, pt.yMm, half), pieces)) {
+        const points = clipPolygonToConvex(cell.map(ctx.toPaper), window);
+        if (points.length < 3 || Math.abs(signedPolygonArea(points)) < 1e-6) continue;
+        ctx.prims.push(Object.assign({ kind: "fill" as const, points, grey: 0.9, color: band.color }, { [measuredOverlay]: ctx.view.id }));
+      }
+    }
+  }
+}
+
 function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void {
   const hints = (rawHints ?? {}) as PhotometricsViewProps;
   const mode = hints.photometricsMode ?? "off";
@@ -286,12 +357,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     legendTitle = overallChecked ? `EGRESS LIGHTING (NFPA 101) — ${res.pass ? "PASS PER PATH" : "FAIL"}` : "MODELED EGRESS LIGHTING - NOT CHECKED";
     legendMetrics = !overallChecked ? "Preview only. Verify routes and emergency fixture ratings." : `INIT ${res.overallAvgFc.toFixed(1)} AVG / ${res.overallMinFc.toFixed(2)} MIN FC | 90-MIN ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} FC`;
   } else {
-    const res = evaluateNormalPhotometrics(ctx.model, {
-      ...(levelFilter ? { level: levelFilter } : {}),
-      gridSpacingFt,
-      includeTaskSurfaces: true,
-      ...(hints.workplaneHeightIn !== undefined ? { workplaneHeightIn: hints.workplaneHeightIn } : {}),
-    });
+    const res = normalGrid(ctx, hints);
     // Include 3D stair tread summaries on the normal photometrics plan so stairs are never left blank!
     for (const st of res.stairSummaries) {
       zones.push({
@@ -304,7 +370,8 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     overallPass = res.pass;
     overallChecked = res.status !== "not_checked";
     legendTitle = !overallChecked ? "NORMAL LIGHTING - NOT CHECKED" : `PHOTOMETRICS (NORMAL) — ${res.pass ? "PASS" : "FAIL"}`;
-    legendMetrics = !overallChecked ? "Preview only. Verify photometric profiles and input watts." : `AVG ${res.overallAvgFc.toFixed(1)} FC | MIN ${res.overallMinFc.toFixed(1)} FC | LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/SF`;
+    legendMetrics = res.unresolvedSpaceIds?.length ? "Incomplete selection. Verify room IDs and view level."
+      : !overallChecked ? "Preview only. Verify photometric profiles and input watts." : `AVG ${res.overallAvgFc.toFixed(1)} FC | MIN ${res.overallMinFc.toFixed(1)} FC | LPD ${res.overallLpdWPerSqFt.toFixed(2)} W/SF`;
   }
 
   if (zones.length === 0 && overallChecked) return;
@@ -499,8 +566,10 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
 
   // 3. Compact status badge tucked inside the top-right margin of the view window
   const badgeW = Math.min(ctx.window.max.x - ctx.window.min.x - 4, 78);
-  const badgeH = 7.8;
-  if (badgeW >= 36 && ctx.window.max.y - ctx.window.min.y >= 20) {
+  const bands = heatmapBands(hints);
+  const columns = Math.max(1, Math.floor((badgeW - 3) / 15));
+  const badgeH = 7.8 + 3.6 * Math.ceil(bands.length / columns);
+  if (badgeW >= 36 && ctx.window.max.y - ctx.window.min.y >= Math.max(20, badgeH + 3)) {
     const right = ctx.window.max.x - badgeW - 2;
     let bx = right;
     const by = ctx.window.min.y + 1.5;
@@ -533,7 +602,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     prims.push({
       kind: "text",
       at: { x: bx + 1.8, y: by + 3.1 },
-      text: legendTitle,
+      text: mode === "normal" && hints.spaceIds ? legendTitle + " (SELECTED SPACES)" : legendTitle,
       size: 1.6,
       anchor: "start",
       bold: true,
@@ -547,6 +616,13 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       anchor: "start",
       color: "#334155",
     });
+    for (const [i, band] of bands.entries()) {
+      const x = bx + 3 + (i % columns) * ((badgeW - 3) / columns);
+      const y = by + 8.8 + Math.floor(i / columns) * 3.6;
+      prims.push({ kind: "fill", points: square(x, y, 1.25), grey: 0.9, color: band.color });
+      prims.push({ kind: "text", at: { x: x + 2, y: y + 0.5 }, text: band.label,
+        size: 1.25, anchor: "start", color: "#334155" });
+    }
   }
 }
 
@@ -554,9 +630,10 @@ export const PHOTOMETRIC_GRID_ROW: ViewGraphicsRow = {
   id: "electrical.photometric_grid",
   label: "Photometric grid & contours",
   hintsKey: "photometrics",
-  layer: "over_parts",
+  layer: "under_parts",
   order: 45,
-  draw: drawPhotometricOverlay,
+  draw: drawHeatmap,
+  drawOver: drawPhotometricOverlay,
   hintsSchema: photometricsViewPropsSchema,
   hintsRefusal: photometricsViewRefusal,
 };

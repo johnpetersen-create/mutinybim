@@ -254,7 +254,7 @@ export const plumbingCodeRulesSchema = z
     /** Drainage minimum slopes & VTR clearances (IPC Table 704.1 / 903.5). */
     drainage: z
       .object({
-        /** Minimum horizontal drain slopes by size (default IPC Table 704.1). */
+        /** Minimum horizontal drain slopes by size (default by `codeBasis`: IPC Table 704.1, or UPC 708.1). */
         minSlopes: z.array(drainMinSlopeBandSchema).min(1).max(20).optional(),
         /** VTR horizontal clearance to outdoor air intake / operable opening (ft; default 10 ft). */
         vtrIntakeHorizClearanceFt: z.number().finite().positive().max(100).optional(),
@@ -423,10 +423,27 @@ export type PlumbingSettingsEntry = z.infer<typeof plumbingSettingsEntrySchema>;
  * `codeRules.cleanouts.requireAtStackBase` / `requireAtUpperEnd`.
  */
 export function cleanoutEditionDefaults(codeBasis: string): { readonly requireAtStackBase: boolean; readonly requireAtUpperEnd: boolean; readonly stackBaseCite: string } {
-  const upc = /\bUPC\b|uniform plumbing/i.test(codeBasis);
+  const upc = isUpc(codeBasis);
   const year = Number(/\b(19|20)\d{2}\b/.exec(codeBasis)?.[0] ?? NaN);
   const stackBase = !upc && Number.isFinite(year) && year <= 2015;
   return { requireAtStackBase: stackBase, requireAtUpperEnd: upc, stackBaseCite: upc ? "UPC 707" : "IPC 2015 708.3.4" };
+}
+
+/** The code basis names the Uniform Plumbing Code. */
+const isUpc = (codeBasis: string): boolean => /\bUPC\b|uniform plumbing/i.test(codeBasis);
+
+/**
+ * UPC 708.1: 1/4 in. per ft, and 1/8 in. per ft for 4 in. and larger where the authority having jurisdiction
+ * approves it. The model can't record that approval, so 4 in. and larger stay at 1/8 as before.
+ */
+const UPC_MIN_SLOPES: readonly DrainMinSlopeBand[] = [
+  { maxNominalIn: 3, inPerFt: 0.25 },
+  { maxNominalIn: 1000, inPerFt: 0.125 },
+];
+
+/** The minimum drain slopes of a code basis with no project slopes of its own. */
+export function drainSlopeEditionDefaults(codeBasis: string): readonly DrainMinSlopeBand[] {
+  return isUpc(codeBasis) ? UPC_MIN_SLOPES : DEFAULT_PLUMBING_CODE_RULES.drainage.minSlopes;
 }
 
 /** Resolve effective plumbing code rules by merging `plumbing_settings` overrides over IPC 2021 / ASPE defaults. */
@@ -498,7 +515,7 @@ export function resolvePlumbingCodeRulesFromEntry(entry: PlumbingSettingsEntry |
       maxStaticPressurePsi: cr?.water?.maxStaticPressurePsi ?? DEFAULT_PLUMBING_CODE_RULES.water.maxStaticPressurePsi,
     },
     drainage: {
-      minSlopes: cr?.drainage?.minSlopes ?? DEFAULT_PLUMBING_CODE_RULES.drainage.minSlopes,
+      minSlopes: cr?.drainage?.minSlopes ?? drainSlopeEditionDefaults(codeBasis),
       vtrIntakeHorizClearanceFt: cr?.drainage?.vtrIntakeHorizClearanceFt ?? DEFAULT_PLUMBING_CODE_RULES.drainage.vtrIntakeHorizClearanceFt,
       vtrIntakeVertClearanceFt: cr?.drainage?.vtrIntakeVertClearanceFt ?? DEFAULT_PLUMBING_CODE_RULES.drainage.vtrIntakeVertClearanceFt,
     },

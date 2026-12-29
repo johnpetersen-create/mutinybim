@@ -1,4 +1,4 @@
-import { commandSchema, displayProfileOf, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
+import { commandSchema, displayProfileOf, hasElementTypeFields, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
 import { beginScheduleEdits, gridColumnDisplay, ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
 import { PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
 import { createScheduleUnits, type ScheduleUnits } from '@permitzip/bim-schedules-ui'
@@ -65,11 +65,17 @@ function mergeParameterWrites(commands: readonly Command[]): Command[] {
 /**
  * One command for the whole batch: itself when there is one, otherwise the
  * kernel's model-edit batch when this kernel has one. Null with no batch.
+ * With `reviewedRevision` it is always a batch pinned to that head: the model
+ * server refuses it, rather than rebasing it, if anything committed after the
+ * revision it was planned on.
  */
-export function combineCommands(commands: readonly Command[], label: string): Command | null {
+export function combineCommands(commands: readonly Command[], label: string, reviewedRevision?: number): Command | null {
   const merged = mergeParameterWrites(commands)
-  if (merged.length === 1) return merged[0] ?? null
-  const batch = commandSchema.safeParse({ type: 'batch_edits', label, commands: merged })
+  if (merged.length === 1 && reviewedRevision === undefined) return merged[0] ?? null
+  const batch = commandSchema.safeParse({
+    type: 'batch_edits', label, commands: merged,
+    ...(reviewedRevision === undefined ? {} : { expectedHeadRevision: reviewedRevision }),
+  })
   return batch.success ? batch.data : null
 }
 
@@ -105,7 +111,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
     }
   }
 
-  plan(rows: RowSet, batch: CellEditBatch): { readonly command: Command | null; readonly typeScope: readonly TypeScopeImpact[]; readonly groupedRows?: readonly GroupedRowImpact[]; readonly refusals: readonly CellRefusal[] } {
+  plan(rows: RowSet, batch: CellEditBatch): ReturnType<CellCommandPlanner['plan']> {
     const model = this.options.model()
     if (!model) return { command: null, typeScope: [], refusals: batch.edits.map((e) => refusal(e, "The model hasn't loaded yet. Try again in a moment.")) }
     return withModelPacks(model.modelId, () => this.planInModel(model, rows, batch))
@@ -115,6 +121,8 @@ export class KernelCellPlanner implements CellCommandPlanner {
     const session = this.session(model, rows)
     if (typeof session === 'string') return { command: null, typeScope: [], refusals: batch.edits.map((e) => refusal(e, session)) }
     const commands: Command[] = []
+    const affected = new Set<string>()
+    const typeTargets = new Set<string>()
     const refusals: CellRefusal[] = []
     const typeScope: TypeScopeImpact[] = []
     const groupedRows: GroupedRowImpact[] = []
@@ -130,8 +138,10 @@ export class KernelCellPlanner implements CellCommandPlanner {
         continue
       }
       commands.push(...plan.commands)
+      for (const id of plan.affectedElementIds) affected.add(id)
       const heading = rows.columns.find((c) => c.id === edit.columnId)?.heading ?? edit.columnId
       if (plan.scope === 'type' && plan.confirm) {
+        for (const id of plan.affectedElementIds) typeTargets.add(id)
         typeScope.push({ typeLabel: plan.typeLabel, instanceCount: plan.affectedElementIds.length, columnHeading: heading })
       } else if (plan.scope === 'instance' && plan.confirm) {
         groupedRows.push({ rowKey: edit.rowKey, itemCount: plan.affectedElementIds.length, columnHeading: heading, message: plan.confirm, ...(plan.lockedCount ? { lockedCount: plan.lockedCount } : {}) })
@@ -139,9 +149,19 @@ export class KernelCellPlanner implements CellCommandPlanner {
     }
     if (refusals.length > 0 || commands.length === 0) return { command: null, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals }
     const label = batch.edits.length === 1 ? 'Schedule cell edit' : `Schedule edit (${batch.edits.length} cells)`
-    const command = combineCommands(commands, label)
+    // An edit the person is asked to confirm (a type or a grouped row) is pinned to the head it was
+    // planned on, so a change that lands after this plan and before the save refuses it instead.
+    const reviewed = typeScope.length > 0 || groupedRows.length > 0
+    const command = combineCommands(commands, label, reviewed ? model.revision : undefined)
     if (!command) return { command: null, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals: [...refusals, ...batch.edits.filter((e) => !refusals.some((r) => r.rowKey === e.rowKey && r.columnId === e.columnId)).map((e) => refusal(e, SEVERAL_COMMANDS_NOT_YET))] }
-    return { command, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals }
+    const affectedElementIds = reviewed ? [...affected].sort() : undefined
+    // A paste can swap hidden siblings between two edited types without
+    // changing either count or the union of ids. Record each binding once.
+    const affectedTypeIds = typeTargets.size ? affectedElementIds?.map(id => {
+      const el = typeTargets.has(id) ? model.elements[id] : undefined
+      return el && (el.kind === 'part' || hasElementTypeFields(el)) ? el.typeId ?? null : null
+    }) : undefined
+    return { command, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals, affectedElementIds, affectedTypeIds }
   }
 
   explain(rows: RowSet, cell: CellRef): string | null {

@@ -64,6 +64,13 @@ describe("Showcase M-208: lower a duct network with its terminals (#1377)", () =
     expect(r.ok ? "" : r.error.message).toMatch(/\(m208-a-sa-riser-s1\)/);
   });
 
+  it("the north bearer follows its trunk only when requested", () => {
+    expect(get<PartInstance>("m208-a-bearer").offsetMm).toBe(CHANGE_HEIGHT_TRUNK_MM);
+    expect(get<PartInstance>("m208-b-bearer")).toMatchObject({
+      supportedRunId: "m208-b-sa-north-s1", offsetMm: CHANGE_HEIGHT_TRUNK_MM - CHANGE_HEIGHT_DROP_MM,
+    });
+  });
+
   it("adds no error to the model", () => {
     const ids = new Set([...tree("a"), ...tree("b")]);
     expect(validateModel(m).filter((i) => i.elementIds.some((id) => ids.has(id)))).toEqual([]);
@@ -86,6 +93,8 @@ describe("Showcase M-208: lower a duct network with its terminals (#1377)", () =
     const print = (id: string) => sceneToSvg(buildSheetSceneFor(m, id, { projectName: "Showcase" }));
     const detail = print(CHANGE_HEIGHT_SHEET);
     expect(detail).toContain("CHANGE HEIGHT OF A DUCT NETWORK");
+    const text = detail.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toMatch(/routes\.changeHeight\(ctx, .*carrySupports: true/i);
     expect(print("sheet-m202")).not.toContain("B-BT");
   });
 });

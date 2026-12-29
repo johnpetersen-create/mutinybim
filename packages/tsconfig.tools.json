@@ -3,6 +3,7 @@
   "extends": "./tsconfig.bim.json",
   "compilerOptions": { "allowImportingTsExtensions": true, "allowJs": true },
   "include": [
+    "../docs/review/**/*.mts",
     "../tools/**/*.ts", "../tools/**/*.tsx", "../tools/**/*.mts", "../eslint/__tests__/**/*.ts",
     "../benchmarks/**/*.ts", "../benchmarks/**/*.mts", "bim-formal/**/*.ts", "bim-formal/**/*.mts"
   ],

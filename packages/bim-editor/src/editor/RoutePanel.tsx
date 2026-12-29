@@ -1,7 +1,7 @@
 'use client'
 
 import { Check, CircleAlert, Pipette, X } from 'lucide-react'
-import { defaultPipeSpec, inPerFtLabel, isGravity, minSlopeFor, takesSlope, pipeTurnAngles, runSlopeAngles, type Level, type SystemKind } from '@permitzip/bim-kernel'
+import { defaultPipeSpec, inPerFtLabel, isGravity, usualSlopeFor, takesSlope, pipeTurnAngles, runSlopeAngles, type BimElement, type Level, type SystemKind } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../ui/field'
@@ -32,6 +32,7 @@ import {
 export * from './route-config'
 
 const SYSTEM_DEFAULT = 'default'
+const NO_CATALOG: Readonly<Record<string, BimElement>> = {}
 const BY_MATERIAL = '__by_material__'
 
 function angleText(a: number): string {
@@ -39,12 +40,12 @@ function angleText(a: number): string {
 }
 
 /** The slope the system's rule gives this size, in words. */
-function systemSlopeText(c: RouteChoices, kind: SystemKind, systems: readonly ExistingSystem[]): string {
+function systemSlopeText(c: RouteChoices, kind: SystemKind, systems: readonly ExistingSystem[], catalog: Readonly<Record<string, BimElement>>): string {
   // A vent (IPC 905.2 grades it back to the drain) or a site drain has no slope rule: it stays level unless given one.
   if (!isGravity(kind)) return 'level'
   const n = Number(c.nominalIn)
   if (!Number.isFinite(n) || n <= 0) return 'by size'
-  return inPerFtLabel(minSlopeFor(n, systems.find((s) => s.id === c.system && s.kind === kind)?.design?.pipe))
+  return inPerFtLabel(usualSlopeFor(catalog, { systemKind: kind, design: systems.find((s) => s.id === c.system && s.kind === kind)?.design }, n))
 }
 
 function materialValue(c: Pick<RouteChoices, 'material' | 'pipeSpec'>): string {
@@ -63,6 +64,8 @@ interface Props {
   choices: RouteChoices
   onChange: (next: RouteChoices) => void
   systems: readonly ExistingSystem[]
+  /** The project's catalog records by id: the adopted slope rule is one of them. */
+  catalog?: Readonly<Record<string, BimElement>>
   levels: readonly Level[]
   levelId: string | null
   onLevel: (levelId: string) => void
@@ -93,7 +96,7 @@ export interface RouteCheckLine {
 }
 
 /** Left drawer while the Route tool is on: what to route, its system, size and height, on which level. */
-export function RoutePanel({ choices, onChange, systems, levels, levelId, onLevel, pointCount, finishBlocked, onFinish, onStop, myDefaults, checks, pipeTypes = null, inheritArmed = false, onInherit, onAddLevel, onUseArchitectLevels }: Props) {
+export function RoutePanel({ choices, onChange, systems, levels, catalog, levelId, onLevel, pointCount, finishBlocked, onFinish, onStop, myDefaults, checks, pipeTypes = null, inheritArmed = false, onInherit, onAddLevel, onUseArchitectLevels }: Props) {
   const snapGridMm = useSnapGridMm()
   const angleSnap = useAngleSnap()
   const set = (patch: Partial<RouteChoices>) => onChange({ ...choices, ...patch })
@@ -326,7 +329,7 @@ export function RoutePanel({ choices, onChange, systems, levels, levelId, onLeve
               </SelectTrigger>
               <SelectContent className={CLOSES_AT_ONCE}>
                 <SelectGroup>
-                  <SelectItem value={SYSTEM_DEFAULT}>System rule ({systemSlopeText(choices, kindNow, systems)})</SelectItem>
+                  <SelectItem value={SYSTEM_DEFAULT}>System rule ({systemSlopeText(choices, kindNow, systems, catalog ?? NO_CATALOG)})</SelectItem>
                   {SLOPE_CHOICES.map((s) => (
                     <SelectItem key={s.value} value={s.value}>
                       {s.label}

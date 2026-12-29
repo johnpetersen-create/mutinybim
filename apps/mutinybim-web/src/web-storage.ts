@@ -58,7 +58,9 @@ export interface WebModels extends Pick<ModelStore,
   changesSinceOn?(baseModelId: string, modelId: string, revision: number): Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>;
 }
 
-export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "fromTemplate" | "template" | "forkReceipt" | "recover" | "cancel">;
+/** Hosts that support templates supply both operations and the records marker. */
+export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel"> &
+  Partial<Pick<ModelCreator, "fromTemplate" | "template">>;
 
 /** One cohesive backend. A host must supply every member; no local fallback is mixed in. */
 export interface WebStorage<Models extends WebModels = WebModels> {
@@ -92,7 +94,7 @@ export type WebStorageFactory<Models extends WebModels = WebModels> = (context: 
 /** The existing personal/self-hosted storage layout and durability behavior. */
 export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?: ObjectStore,
   hosted?: { uploads: WebUploads & { content?: ModelContent }; ifc?: ReturnType<typeof ifcReferences>; library?: ObjectStore | { blobs: LibraryBlobStore }; catalog?: LibraryCatalog },
-  checks = hostedChecks(), drawPicture?: DrawModelPicture, offered?: OfferedFigures): WebStorage<ModelStore> {
+  checks = hostedChecks(), drawPicture?: DrawModelPicture, offered?: OfferedFigures): WebStorage<ModelStore> & { readonly creator: Required<WebModelCreator> } {
   const touches = new Set<Promise<void>>();
   const models: ModelStore = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
     pictures.changed(modelId);

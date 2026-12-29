@@ -115,11 +115,23 @@ export function auditWet(model: ModelState, systemId: string, edges: Edge[], sol
     const velocityFps = 0.4085 * row.flowGpm / edge.insideIn ** 2;
     const expected = 0.433 * loss.k * velocityFps ** 2 / (2 * 32.174);
     if (!Number.isFinite(loss.psi) || relative(loss.psi,expected) > 1e-9 ||
-        relative(row.minorPsi ?? NaN,expected) > 1e-9)
+        relative(row.minorPsi ?? NaN,(row.fittings ?? []).reduce((sum,f) => sum+f.psi,expected)) > 1e-9)
       throw Error("Invalid tee loss " + loss.id);
     return [{...loss,section,runId:row.runId,flowGpm:row.flowGpm,velocityFps,markerVersion:marker.version ?? null}];
   });
-  return { ...(teeLosses.length ? { teeLosses } : {}), basis:"wet-tree scenario", methods:{ friction:"Hazen-Williams", staticPsiPerFt:0.433, tiePsi:1e-7, tieRelative:1e-7 },
+  const fittings = solved.rows.flatMap((row,section) => (row.fittings ?? []).map(loss => {
+    const item = model.elements[loss.id];
+    if (item?.kind !== "run_fitting" || !item.coefficientOverride ||
+        item.coefficientOverride.c !== loss.k || loss.referenceIn !== wetSection(edges,section).insideIn)
+      throw Error("Invalid fitting provenance " + loss.id);
+    const velocityFps = 0.4085 * row.flowGpm / loss.referenceIn ** 2;
+    if (!Number.isFinite(loss.psi) || relative(loss.psi,0.433*loss.k*velocityFps**2/(2*32.174)) > 1e-9)
+      throw Error("Invalid fitting loss " + loss.id);
+    return { ...loss, section, flowGpm:row.flowGpm, velocityFps, family:item.family, version:item.version ?? null,
+      coefficient:{...item.coefficientOverride}, state:item.params?.valve_state ?? null,
+      hostStationMm:item.host?.s ?? null, ports:item.ports.map(p => p.id) };
+  }));
+  return { ...(fittings.length ? { fittings } : {}), ...(teeLosses.length ? { teeLosses } : {}), basis:"wet-tree scenario", methods:{ friction:"Hazen-Williams", staticPsiPerFt:0.433, tiePsi:1e-7, tieRelative:1e-7 },
     inputs, products, sections, outlets, criticalPaths,
     maxFlowErrorGpm,maxPressureErrorPsi,maxFlowErrorRelative,maxPressureErrorRelative,maxHeadDeficitRelative,governingRelative };
 }
