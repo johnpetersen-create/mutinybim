@@ -36,7 +36,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
   documents: `
     addCodeReference addQuestion addSubmittal applyDecisionTemplate applyNativeStageDateRebase applyViewTemplate attachEvidence autoDimension autoTag
     callout captureDetailAssembly ceilingView checkUnderlayAlignment codeReferences compareUnderlayLinework componentFootprints detachViewTemplate
-    detailAssemblies detailView diagram dimension drawDesignOptionPair editStaticTable editUnderlay elevationView enlargedPlan floorPlans
+    detailAssemblies detailView diagram dimension drawDesignOptionPair editStaticTable editUnderlay elevationView enlargedPlan
     formSchedule gridHeads hideLinkedElements keynoteList keynoteTag linkCad linkRecords mapConstructionActivities moveTag oneLine packSheet
     placeCalcBlock placeChart placeDetailAssembly placeImage placeLegend placePdf placeSpecSheet placeStandardNotes planPicks planView
     previewPublicationMetadata profileView proofSheet readDrawingSchedule readDrawingTags recordDivergence recordIssuedArtifact recordOpeningReview

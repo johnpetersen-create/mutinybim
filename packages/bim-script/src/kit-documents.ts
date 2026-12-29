@@ -1746,6 +1746,8 @@ export interface FloorPlansSpec {
   readonly levels?: readonly string[];
 }
 
+const FLOOR_PLANS_OPTIONS = knownOptionKeys<FloorPlansSpec>({ levels: true });
+
 export interface FloorPlansResult {
   /** The new plans, lowest floor first. */
   readonly made: readonly { readonly id: string; readonly name: string; readonly level: string }[];
@@ -3845,6 +3847,7 @@ export const documents = {
    * since renamed or deleted isn't made again. Linked models don't count. Needs `reads: { all: true }`.
    */
   floorPlans(ctx: ScriptContext, spec: FloorPlansSpec = {}): FloorPlansResult {
+    assertKnownOptions(spec, FLOOR_PLANS_OPTIONS, "documents.floorPlans");
     const plans = onCompleteWorking(ctx, "documents.floorPlans", (model) => {
       const levels = modelLevels(model);
       const chosen = !spec.levels ? levels : spec.levels.map((ref) => {
