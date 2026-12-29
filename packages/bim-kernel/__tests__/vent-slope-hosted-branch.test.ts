@@ -8,7 +8,7 @@
  * follows its own opening, both of a double fitting: level branch runs move,
  * plumb runs stretch, a fixed part refuses with the reason.
  */
-import { slopeInPerFt, type RunFitting, type RunPoint, type RunSegment } from "../src";
+import { asElementId, collectBranchElements, validateModel, slopeInPerFt, type RunFitting, type RunPoint, type RunSegment } from "../src";
 import { FT, K15Model, LAV, PVC, SAN } from "./k15-fixtures";
 
 const VENT = { id: "sys-vent", kind: "vent" as const, name: "Vent" };
@@ -92,4 +92,21 @@ describe("set_slope grades a header that hosts a branch fitting", () => {
     // Steeper, keeping the outlet end: the tee rises and the trap arm would have to drag the lavatory with it.
     expect(m.refused({ type: "set_slope", segmentId: "main-s1", inPerFt: 0.5, flow: "toward_end", keep: "downstream" })).toMatch(/LAV-1 is connected and stays where it is/);
   });
+});
+
+it("keeps the opposite arm of a double vent tee when removing one branch from a graded header", () => {
+  const m = header([1, -1]);
+  m.ok({ type: "set_slope", segmentId: "vh-s1", inPerFt: 0.125, flow: "toward_start", keep: "upstream" });
+  const before = teeOn(m, "vh-s1");
+  const other = m.seg("b2-s1");
+  const branch = collectBranchElements(m.head.elements, asElementId("b1-s1"), { keepTakeoffs: true });
+  expect(branch.takeoffIds).toEqual([before.id]);
+  expect(branch.segmentIds).not.toContain(other.id);
+  m.ok({ type: "delete_elements", ids: branch.elementIds.filter((id) => !branch.takeoffIds.includes(id)), policy: "disconnect", takeoffs: "keep" });
+  const after = teeOn(m, "vh-s1");
+  expect(after.id).toBe(before.id);
+  expect(after.ports.filter((p) => p.link)).toHaveLength(1);
+  expect(after.ports.find((p) => p.link)?.link?.elementId).toBe(other.id);
+  expect(m.seg("b2-s1").links).toEqual(other.links);
+  expect(validateModel(m.head)).toEqual([]);
 });

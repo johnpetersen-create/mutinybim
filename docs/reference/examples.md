@@ -5807,6 +5807,73 @@ export default defineScript({
 });
 ```
 
+## Copy a wall with the parts mounted on it to another level
+
+Draws a 24 ft wall on Level 1 with a door and three duplex receptacles on its room face at 18 in, then copies the wall, the door and the first two receptacles to Level 2 in one edit with building.copyToLevels: each receptacle's copy is mounted on the wall's copy at the same station, face and height (copies[0].mountedParts), so it follows that wall, ids and marks follow the level token (rec-1k-1 to rec-2k-1, 1K-R1 to 2K-R1), and leftBehind names the third receptacle as a wall-mounted part left on Level 1.
+
+Run it: `npm run example -- copy-wall-with-mounted-parts`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/copy-wall-with-mounted-parts.ts`](../../packages/bim-script/examples/copy-wall-with-mounted-parts.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Typical floors for walls with devices on them (#2325): copy one straight
+ * wall, its door and two of the three receptacles mounted on it from Level 1
+ * to Level 2 in one edit with `building.copyToLevels`.
+ *
+ * Demonstrates:
+ * - a part mounted on a wall's finish face, named beside the wall in `ids`,
+ *   going with it: the copy is mounted on the wall's copy at the same station,
+ *   face and height above its level (`copies[0].mountedParts`), so it follows
+ *   that wall when it moves;
+ * - a mounted part left out of `ids` staying on Level 1, listed in
+ *   `leftBehind` as `wall_mounted_part`;
+ * - ids following the level token (`rec-1k-1` → `rec-2k-1`) and marks
+ *   renumbered the same way (`1K-R1` → `2K-R1`).
+ *
+ * Run it: `npm run example -- copy-wall-with-mounted-parts`.
+ */
+import { building, defineScript, equipment, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// An isolated demonstration area, away from the building and other Showcase units.
+const at = (x: number, y: number) => ({ x: ft(1380 + x), y: ft(1380 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "element_type", "drawing_item"] },
+  parameters: {},
+  notes: { publicNote: "Copy wall 1K-N with its door and receptacles 1K-R1 and 1K-R2 to Level 2; receptacle 1K-R3 stays on Level 1." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+
+    // 1. On Level 1: a 24 ft wall with a door and three receptacles at 18 in on its room face.
+    const wall = building.wall(ctx, { id: "w-1k-north", level: l1, from: at(0, 0), to: at(24, 0), thickness: units.in(6), height: ft(10), label: "1K-N" });
+    const door = building.door(ctx, { id: "d-1k-1", wall, along: ft(4), width: units.in(36), height: units.in(84), mark: "1K-D1" });
+    const receptacle = (n: number, along: number) => equipment.place(ctx, {
+      id: `rec-1k-${n}`, level: l1, type: "builtin:duplex-receptacle@1", mark: `1K-R${n}`,
+      height: units.in(18), onWall: { wall, along: ft(along), side: 1 },
+    });
+    const r1 = receptacle(1, 9);
+    const r2 = receptacle(2, 15);
+    receptacle(3, 21);
+
+    // 2. Copy the wall, the door and the first two receptacles to Level 2. The third is left out on purpose.
+    const copy = building.copyToLevels(ctx, { ids: [wall, door, r1.id, r2.id], levels: [l2], fromToken: "1k", marks: "renumber" });
+    const up = copy.copies[0];
+
+    ctx.report("copied", {
+      from: copy.sourceLevelName,
+      to: up?.levelName,
+      ids: up?.ids,
+      mounted: up?.mountedParts.map((p) => `${p.copyId} on ${p.hostId}: station ${p.stationMm} mm, face ${p.side ?? "line"}, ${p.offsetMm} mm above ${up.levelName}`),
+    });
+    ctx.report("left behind", copy.leftBehind.map((l) => `${l.id} (${l.kind}): ${l.reason}`));
+    ctx.label(`Copied wall 1K-N with ${up?.mountedParts.length ?? 0} mounted receptacles to ${up?.levelName ?? "Level 2"}; left ${copy.leftBehind.length} behind`);
+  },
+});
+```
+
 ## Check area by level
 
 Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.
@@ -5924,6 +5991,52 @@ export default defineScript({
     ctx.report("Plan mode", building.floorRoomCoverage(ctx, deck, [workshop, office, store]));
     // Contact mode reads the deck's top: the office and store claim 24 m², the workshop floor is 2700 mm below.
     ctx.report("Contact mode", building.floorRoomCoverage(ctx, deck, [workshop, office, store], { mode: "horizontal_contact" }));
+  },
+});
+```
+
+## Check a slab against target room areas and a reserve
+
+Builds an 80 m² floor with a 48 m² office and a 20 m² store and reads it with three budgets: 45 and 22 m² targets with an 8 m² reserve (within, 5 m² unprogrammed, the office 3 m² over its target), the same with a 55 m² office target (over allocated) and an office target only (underdetermined: the store has none). With showcase on it reads the saved Level 2 terrace slab and the balcony terrace (204) against a 78 ft² target and a 4 ft² reserve, as G-472 prints, without editing.
+
+Run it: `npm run example -- floor-area-budget`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/floor-area-budget.ts`](../../packages/bim-script/examples/floor-area-budget.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// A stated area budget for a slab: a target area for each room and a reserve, set against the slab's net plan area.
+// One 80 m² floor with an office and a store, read with a budget that fits, one that needs too much and one with a
+// room left without a target. Set showcase to true to read the saved Level 2 terrace slab on G-472 instead.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const rect = (x0: number, x1: number, y0: number, y1: number) =>
+  ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const).map(([x, y]) => ({ x: units.mm(x), y: units.mm(y) }));
+const m2 = (v: number) => units.of("area", v, "m2");
+const ft2 = (v: number) => units.of("area", v, "ft2");
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { showcase: { type: "boolean", label: "Read the Showcase Level 2 terrace without edits", default: false } },
+  run(ctx, { showcase }) {
+    ctx.label("Check a slab against target room areas and a reserve");
+    if (showcase) {
+      // The balcony terrace (204) against a 78 ft² target, with 4 ft² held in reserve.
+      const budget = { targets: [{ roomId: "sp-204", area: ft2(78) }], reserve: ft2(4) };
+      ctx.report("Level 2 terrace budget", building.floorRoomCoverage(ctx, "slab-l2-terrace", ["sp-204"], { budget }));
+      return;
+    }
+    ctx.note({ publicNote: "Build an 80 m² floor with two rooms, then read it against three area budgets." });
+    const level = building.level(ctx, { name: "Ground", elevation: units.mm(0) });
+    const floor = building.floor(ctx, { level, thickness: units.mm(200), points: rect(0, 10000, 0, 8000) });
+    const office = building.room(ctx, { level, name: "Office", number: "101", outline: rect(0, 6000, 0, 8000) }); // 48 m²
+    const store = building.room(ctx, { level, name: "Store", number: "102", outline: rect(6000, 10000, 0, 5000) }); // 20 m²
+    const rooms = [office, store];
+    // 45 + 22 + 8 reserve = 75 m² of 80: within, 5 m² unprogrammed. The office is 3 m² over its target, the store 2 m² under.
+    ctx.report("Within", building.floorRoomCoverage(ctx, floor, rooms, { budget: { targets: [{ roomId: office, area: m2(45) }, { roomId: store, area: m2(22) }], reserve: m2(8) } }));
+    // 55 + 22 + 8 = 85 m²: more than the floor has.
+    ctx.report("Over allocated", building.floorRoomCoverage(ctx, floor, rooms, { budget: { targets: [{ roomId: office, area: m2(55) }, { roomId: store, area: m2(22) }], reserve: m2(8) } }));
+    // The store has no target, so the balance is not known.
+    ctx.report("Underdetermined", building.floorRoomCoverage(ctx, floor, rooms, { budget: { targets: [{ roomId: office, area: m2(45) }] } }));
   },
 });
 ```
@@ -21162,6 +21275,7 @@ Run it: `npm run example -- print-proof`, or paste it to an assistant connected 
  * A storage room drawn in the middle of an office prints its name and number on top of the
  * office's, so the proof reports two collisions. A separate sheet note crosses the left border, and
  * a keynote list placed too low runs off the bottom of the sheet.
+ * A detail frame fits but the note edited inside it grows below the border.
  * The proof also gives the sheet's print hash: keep it with the checked page to tell later which pages changed.
  */
 import { building, defineScript, documents, drafting, units } from "@permitzip/bim-script";
@@ -21190,6 +21304,12 @@ export default defineScript({
     // The border's bottom edge is 596.9 mm down the sheet, so the end of this list prints past it.
     const keynotes = ["PATCH AND PAINT", "NEW DOOR AND FRAME", "MATCH EXISTING BASE"].map((text, i) => ({ key: String(i + 1), text }));
     documents.keynoteList(ctx, sheet, { x: units.mm(60), y: units.mm(585) }, { title: "PLAN KEYNOTES", keynotes, keyScope: "all_defined" });
+    // The frame fits, but extra lines added after placement print below the border.
+    const pt = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const detail = drafting.view(ctx, { name: "Proof detail", scale: 1, crop: { from: pt(-40, -30), to: pt(40, 30) } });
+    const note = drafting.note(ctx, { view: detail, at: pt(0, 0), width: units.mm(65), text: "DOOR NOTES" });
+    documents.place(ctx, sheet, detail, pt(610, 545));
+    drafting.editNote(ctx, { note, append: Array.from({ length: 16 }, (_, i) => ({ runs: [{ text: `CHECK CLEARANCE AT DOOR ${i + 1}` }] })) });
     const proof = documents.proofSheet(ctx, sheet, { kinds: ["collision", "note_overhang"] });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s), ${proof.counts.note_overhang} note overhang(s)`, proof);
     // The hash covers the native drawing. Check linked backgrounds, host-supplied pictures and the finished PDF separately.
@@ -23077,7 +23197,7 @@ export default defineScript({
 
 ## Inspection checklist from the model
 
-Places two fire dampers and a volume damper on Level 1 (one outside the corridor) and a damper on Level 2, then reads an above-ceiling checklist for Level 1's dampers (one row per damper per check, with tag, room and sheet, and what the model lacks) and creates a live checklist schedule with a box per check.
+Places two fire dampers and a volume damper on Level 1 (one outside the corridor) and a damper on Level 2, then reads an above-ceiling checklist for Level 1's dampers (one row per damper per check, with tag, room and sheet, and what the model lacks) and creates a live checklist schedule with a box per check. Then draws grid lines 1, 2 and A, puts the two fire dampers in a rough-in stage and reads and schedules the dampers in that stage at grid location 1/A.
 
 Run it: `npm run example -- inspection-checklist`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/inspection-checklist.ts`](../../packages/bim-script/examples/inspection-checklist.ts).
 
@@ -23090,10 +23210,14 @@ Run it: `npm run example -- inspection-checklist`, or paste it to an assistant c
  * script places two fire dampers and a volume damper on Level 1 (the volume
  * damper outside the corridor) and one damper on Level 2, draws a mechanical
  * plan of Level 1 on a sheet, then reads an "above-ceiling" checklist for
- * Level 1's dampers and makes a live schedule of it.
+ * Level 1's dampers and makes a live schedule of it. Then it narrows the
+ * walk: two grid lines and a construction stage, and a checklist of the
+ * dampers in that stage at grid crossing 1/A.
  *
  * A checklist template is data: a name, a filter (element classes, and
- * optionally families and levels) and the checks in plain words. The read
+ * optionally families, levels, construction stages and grid locations) and
+ * the checks in plain words. A grid location is the crossing of two grid
+ * lines nearest the element, where both are drawn: "1/A". The read
  * gives one row per damper per check, each with the damper's tag, level,
  * room and the sheet that locates it. Where the model has no room or sheet
  * the row says so; nothing is guessed. The schedule lists the same dampers
@@ -23105,7 +23229,7 @@ Run it: `npm run example -- inspection-checklist`, or paste it to an assistant c
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- inspection-checklist`.
  */
-import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
 
 const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 
@@ -23115,8 +23239,10 @@ export default defineScript({
   parameters: {},
   notes: { publicNote: "Worked example: an above-ceiling damper checklist read from the model, and a live schedule of it." },
   run(ctx) {
-    const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
-    const l2 = building.level(ctx, { name: "Level 2", elevation: units.mm(4000) });
+    // Reuse the model's levels where it has them (the Showcase does), else add them.
+    const named = (name: string) => ctx.model.levels().find((l) => l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: units.mm(4000) });
     building.space(ctx, { level: l1, number: "110", name: "Corridor", outline: [at(0, 0), at(12000, 0), at(12000, 3000), at(0, 3000)] });
 
     const fire = parts.part("Fire damper", { category: "duct_accessory", type: "12x12, illustrative" });
@@ -23128,15 +23254,15 @@ export default defineScript({
       { typeId: "example.volume-damper", definition: volume.build() },
     ] });
 
-    equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
-    equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
+    const fd1 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
+    const fd2 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
     // Outside the corridor: its row says it is in no room.
     equipment.place(ctx, { level: l1, type: "example.volume-damper", at: at(6000, 6000), mark: "VD-1" });
     // On Level 2: the Level 1 checklist leaves it out.
     equipment.place(ctx, { level: l2, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-3" });
 
     // A mechanical plan of Level 1 on a sheet: the checklist names the sheet that shows each damper.
-    const sheet = documents.sheet(ctx, { number: "M-101", name: "LEVEL 1 MECHANICAL PLAN", discipline: "mechanical" });
+    const sheet = documents.sheet(ctx, { number: "M-109", name: "LEVEL 1 DAMPER PLAN", discipline: "mechanical" });
     const plan = documents.planView(ctx, { level: l1, name: "Level 1 mechanical", discipline: "mechanical" });
     documents.place(ctx, sheet, plan, at(200, 140));
 
@@ -23152,6 +23278,29 @@ export default defineScript({
 
     const view = documents.checklistSchedule(ctx, template);
     ctx.report("Schedule", view);
+
+    // Narrow the walk to a stage and a grid crossing. Grid line 1 runs north
+    // through FD-1, grid line A east along the corridor; FD-2 stands nearer
+    // the crossing of 2 and A. A model that already has grid lines 1, 2 and A
+    // (the Showcase) keeps its own: FD-1 is still nearest 1/A.
+    const labels = new Set(ctx.model.ofKind("grid").map((g) => String(g.label).trim()));
+    const gridLine = (label: string, from: ReturnType<typeof at>, to: ReturnType<typeof at>) => {
+      if (!labels.has(label)) building.grid(ctx, { level: l1, label, from, to });
+    };
+    gridLine("1", at(2000, -2000), at(2000, 8000));
+    gridLine("2", at(8000, -2000), at(8000, 8000));
+    gridLine("A", at(-2000, 1500), at(12000, 1500));
+    const roughIn = schedule.addStage(ctx, { id: "stage-example-rough-in", name: "Example rough-in", plannedStart: "2027-02-01", plannedFinish: "2027-02-20" });
+    schedule.assignElements(ctx, roughIn, [fd1.id, fd2.id]);
+    const walk = {
+      name: "Rough-in at 1/A",
+      filter: { classes: ["mep.duct_accessory"], stages: ["Example rough-in"], grids: ["1/A"] },
+      items: ["Installed as shown", "Sleeve sealed"],
+    };
+    const narrowed = documents.checklist(ctx, walk);
+    ctx.report("Rough-in at 1/A", narrowed.elements.map((e) => ({ tag: e.tag, stage: e.stage?.name ?? "NO STAGE", grid: e.grid ?? "NO GRID" })));
+    ctx.report("Rough-in at 1/A, left out", narrowed.problems);
+    ctx.report("Rough-in schedule", documents.checklistSchedule(ctx, walk));
   },
 });
 ```
@@ -23328,10 +23477,12 @@ Run it: `npm run example -- install-sheet`, or paste it to an assistant connecte
  * - `documents.installSheet` puts it on one new sheet: a live block with
  *   each step's parts list and instruction, and one isometric per step
  *   showing the assembly once that step is done: what earlier steps put in
- *   is greyed, the step's own elements are in ink and later steps are hidden.
- *   `documents.viewSettings` reads each picture's greyed list back
- *   (`halftoneElementIds`); `documents.setView(ctx, view, { halftoneElements })`
- *   greys elements the same way in any view.
+ *   is greyed, the step's own elements are in ink and hatched (so the step
+ *   reads on a black and white print) and later steps are hidden.
+ *   `documents.viewSettings` reads each picture's greyed and hatched lists
+ *   back (`halftoneElementIds`, `hatchedElementIds`);
+ *   `documents.setView(ctx, view, { halftoneElements, hatchedElements })`
+ *   greys or hatches elements the same way in any view.
  *
  * The trap is a member of the assembly that no step names, on purpose: the
  * read lists it as unassigned and the sheet's CHECK rows print it. Add it to
@@ -23407,8 +23558,11 @@ export default defineScript({
     });
     ctx.report("Install sheet", {
       sheet: sheet.sheetId, block: sheet.blockId, pictures: sheet.viewIds.length,
-      // Step 1 greys nothing; each later picture greys what the steps before it put in.
-      greyed: sheet.viewIds.map((view, i) => ({ step: i + 1, greyed: documents.viewSettings(ctx, view).halftoneElementIds.length })),
+      // Step 1 greys nothing; each later picture greys what the steps before it put in and hatches the step's own elements.
+      greyed: sheet.viewIds.map((view, i) => {
+        const settings = documents.viewSettings(ctx, view);
+        return { step: i + 1, greyed: settings.halftoneElementIds.length, hatched: settings.hatchedElementIds.length };
+      }),
     });
     ctx.label(`Install sheet M-731 for RTU-1: ${read.steps.length} steps, ${read.unassigned.length} member${read.unassigned.length === 1 ? "" : "s"} in no step`);
   },
@@ -44017,6 +44171,79 @@ export default defineScript({
 });
 ```
 
+## Wet sprinkler entry supply
+
+Prints the required and available pressure for one synthetic sprinkler on FP-605. The comparison stops at the residual flow.
+
+Run it: `npm run example -- fp-supply-study`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fp-supply-study.ts`](../../packages/bim-script/examples/fp-supply-study.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** One synthetic supply comparison. Run once on a scratch copy. */
+import { building, defineScript, parts, plumbing, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name:"Level 1", elevation:units.mm(0) });
+    const system = {id:"ex-fp605",name:"Synthetic FP-605 tree",kind:"fire_protection_wet"} as const;
+    const x = 311000, y = 289000, id = "S605-A", segment = "s605-main-s1";
+    ctx.edit({type:"route_run",levelId,domain:"pipe",system,elevationMm:2500,
+      size:{shape:"pipe",nominalMm:25.4,material:"black_steel",spec:"sch40"},
+      idPrefix:"s605-main",points:[{x,y},{x:x+5000,y}]});
+    ctx.edit({type:"set_system_design",systemId:system.id,design:{pipe:{hazenC:120,frictionMethod:"hazen_williams"}}});
+    const head = parts.part("FP-605 sprinkler",{category:"pipe_accessory",type:id});
+    head.cylinder({diameter:units.mm(40),height:units.mm(50)});
+    head.connectorAt({id:"inlet",label:"Inlet",domain:"pipe",systemKind:system.kind,shape:"round",diameter:units.in(1),
+      at:[units.mm(0),units.mm(0),units.mm(50)],facing:[-1,0,0],flowDirection:"in",role:"load"});
+    const partType = parts.fpDeviceType(head.build(),"sprinkler",
+      units.of("k_factor",5.6,"gpm/psi^0.5"),units.of("pressure",10,"psi"));
+    ctx.edit({type:"place_part",partId:id,typeId:id+"-type",mark:id,partType,levelId,
+      position:{x:x+5000,y},offsetMm:2450,discipline:"fire_protection"});
+    ctx.edit({type:"connect_runs",a:{elementId:segment,port:"end"},b:{elementId:id,port:"inlet"}});
+    const markerId = plumbing.markWetSupply(ctx, {
+      systemId:system.id, staticPsi:35, residualPsi:18, residualGpm:50, source:"Synthetic S1",
+    });
+    const result = plumbing.wetTree(ctx,system.id);
+    const curve = result.audit.supplyCurve;
+    const pipe = result.audit.products.find(p => p.runId === segment);
+    if (!pipe) throw Error("Missing listed pipe for the entry run");
+    if (!curve || curve.id !== markerId || curve.availablePsi === null || curve.marginPsi === null)
+      throw Error("Expected an in-range entry comparison with complete loss coverage");
+    ctx.report("Entry supply", {curve, receipt:result.receipt});
+    const sheetId = "sheet-fp605";
+    ctx.edit({type:"create_sheet",sheetId,number:"FP-605",name:"WET ENTRY SUPPLY",
+      discipline:"fire_protection",group:"Fire protection",titleBlock:"ansi_b_mutinybim"});
+    const note = (key:string,y:number,size:number,lines:string[]) => ctx.edit({
+      type:"create_text_note",itemId:"fp605-"+key,ownerId:sheetId,at:{x:25,y},width:300,textSize:size,
+      paragraphs:lines.map(text => ({runs:[{text}]})),
+    });
+    note("title",22,5,["FP-605   /   WET ENTRY SUPPLY"]);
+    note("comparison",46,3.8,[
+      curve.totalGpm.toFixed(3)+" gpm at "+curve.entryId+"   /   "+curve.entryPsi.toFixed(3)+" psi required",
+      curve.availablePsi.toFixed(3)+" psi available   /   "+curve.marginPsi.toFixed(3)+" psi margin",
+    ]);
+    note("supply",86,3.2,[
+      curve.source+"   /   "+curve.id+"   /   "+curve.typeId,
+      curve.staticPsi+" psi static   /   "+curve.residualPsi+" psi at "+curve.residualGpm+" gpm",
+      "Pressure drop scales with (flow / residual flow) raised to "+curve.exponent+". No extrapolation.",
+    ]);
+    note("demand",126,3.2,[
+      id+"   /   K = 5.6 gpm per square root psi   /   10 psi minimum",
+      "5000 mm level run   /   "+pipe.listedBoreMm.toFixed(3)+" mm bore, Schedule 40 black steel   /   Hazen-Williams C = 120",
+    ]);
+    note("basis",166,2.8,[
+      "Synthetic inputs at the entry datum. No compliance assessment.",
+      "Static working result before sheet creation. Rerun plumbing.wetTree on "+system.id+" after edits.",
+      "Result "+result.receipt.resultDigest.slice(0,32)+"...   /   Full tagged digests in the script report.",
+    ]);
+    ctx.note({publicNote:"Synthetic FP-605. Supply comparison only."});
+  },
+});
+```
+
 ## Outgoing wet tee losses
 
 Authors a synthetic wet tee and prints both outgoing losses on FP-603. Compare with the unmarked FP-602 in Showcase.
@@ -50197,6 +50424,46 @@ export default defineScript({
 });
 ```
 
+## Remove a branch, keep its tee, and route a new branch from the port
+
+Draws a cold-water main with a branch, removes the branch with its tee kept (routes.removeBranch keepTakeoff), and routes a replacement from the open port. Or removes the tee too, and the main is plain there.
+
+Run it: `npm run example -- keep-branch-port`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/keep-branch-port.ts`](../../packages/bim-script/examples/keep-branch-port.ts).
+
+```ts
+/** Remove a branch but keep its tee on the main, then route a new branch from the port it left. See Showcase P-116. */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
+  parameters: {
+    tee: {
+      type: "choice", label: "The tee the branch left from", default: "keep",
+      choices: [
+        { value: "keep", label: "Keep it and route a new branch from it" },
+        { value: "remove", label: "Remove it; the main is plain there" },
+      ],
+    },
+  },
+  run(ctx, { tee }) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const cw = { id: ctx.id("cw"), kind: "domestic_cold_water" } as const;
+    const pipe = { level, domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: cw, height: units.ft(9) } as const;
+    const at = (x: number, y: number) => ({ x: units.ft(x - 200), y: units.ft(y - 240) });
+    const main = routes.along(ctx, { ...pipe, id: ctx.id("main"), points: [at(0, 0), at(20, 0)] });
+    const old = routes.branch(ctx, { ...pipe, id: ctx.id("old"), trunk: main.segment(1), points: [at(10, 0), at(10, 6)] });
+
+    const removed = routes.removeBranch(ctx, { from: old, keepTakeoff: tee === "keep" });
+    // An open port until something joins it: checks.openEnds lists it.
+    ctx.report("Open ports kept", checks.openEnds(ctx, { ids: [...removed.takeoffIds] }));
+    const port = removed.openPorts[0];
+    if (port) routes.along(ctx, { ...pipe, id: ctx.id("new"), from: routes.atRunEnd(port.elementId, port.port), points: [at(10, 4), at(16, 4)] });
+    ctx.note({ publicNote: "Remove a branch and choose whether its tee stays on the main for the next branch." });
+  },
+});
+```
+
 ## Remove a pipe extension and settle the end it opens
 
 Draws a cold-water main with an extension, removes the extension, and caps, leaves or refuses to open the main's end (routes.deleteRun openEnds). Reports the main's open ends.
@@ -51278,6 +51545,70 @@ export default defineScript({
     ctx.report("Corridor wall", { baseIn: Math.round(((w4.line.startOffsetMm ?? 0) / 25.4) * 10) / 10, heightIn: Math.round((w4.heightMm / 25.4) * 10) / 10, top: w4.line.topSurface, base: w4.line.baseSurface });
     ctx.note({ publicNote: "Raise synthetic partitions drawn 10 in under Level 2 to the underside of its 8 in slab, and stand one on the topping slab below." });
     ctx.label(`Raised ${short.length} partitions to the slab above`);
+  },
+});
+```
+
+## Move a slab with its hole and equipment
+
+Draws an equipment pad with a drain hole and a turned-down edge, stands a water heater on it, then moves the pad 6 ft east and 4 in up with building.moveSlab. Reports that its id and net area stay and the heater rides along, and tries a move that would leave a wall without the slab it runs up to, which is refused.
+
+Run it: `npm run example -- move-slab`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/move-slab.ts`](../../packages/bim-script/examples/move-slab.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Move a slab that is already drawn, without drawing its outline again.
+ *
+ * An equipment pad has a drain hole, a turned-down edge and a water heater
+ * standing on it. `building.moveSlab` shifts it 6 ft east and 4 in up:
+ *
+ * - the outline, hole and turned-down edge move by the same amount, and the
+ *   pad keeps its id, thickness and area;
+ * - the water heater rides along and still stands on the pad.
+ *
+ * A second slab has a partition below that runs up to it. Moving it clear of
+ * the partition is refused, and nothing changes: the partition would be left
+ * with no surface over it. The example reports the refusal's words.
+ *
+ * Run it: `npm run example -- move-slab`. The geometry is synthetic and sits
+ * away from the Showcase building.
+ */
+import { building, defineScript, equipment, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(900 + x), y: ft(900 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Move a slab with its hole, turned-down edge and the equipment on it." },
+  reads: { levels: true, kinds: ["slab", "wall", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = ctx.model.levels().find((l) => l.name === "Level 2")?.id ?? building.level(ctx, { name: "Level 2", elevation: ft(12) });
+
+    const pad = building.floor(ctx, { level: l1, points: rect(0, 0, 12, 8), holes: [rect(9, 3, 10, 4)], thickness: inch(6), baseOffset: inch(6), mark: "PAD-1" });
+    building.slabEdge(ctx, pad, { id: "south", edge: 0, width: inch(12), depth: inch(18) });
+    const heater = equipment.place(ctx, { level: l1, type: "builtin:plumbing-water-heater-electric-tank@1", at: at(4, 4), onSlab: pad, mark: "WH-PAD" });
+
+    const netSf = () => Math.round(units.in_(building.planArea(ctx, pad).netArea, "ft2") * 100) / 100;
+    const before = netSf();
+    building.moveSlab(ctx, pad, { by: { x: ft(6), y: ft(0) }, rise: inch(4) });
+
+    // A slab over a partition that runs up to it can't be taken away from it.
+    const deck = building.floor(ctx, { level: l2, points: rect(30, 0, 50, 12), thickness: inch(8), mark: "DECK-1" });
+    building.wall(ctx, { level: l1, from: at(33, 6), to: at(47, 6), thickness: inch(5), top: "structure above" });
+    let refused = "";
+    try {
+      building.moveSlab(ctx, deck, { by: { x: ft(60), y: ft(0) } });
+    } catch (e) {
+      refused = e instanceof Error ? e.message : String(e);
+    }
+    ctx.report("Slab move", { pad, netAreaBeforeSf: before, netAreaAfterSf: netSf(), heater: heater.id, refused });
+    ctx.label("Equipment pad moved 6 ft east and 4 in up, with its hole, edge and water heater");
   },
 });
 ```

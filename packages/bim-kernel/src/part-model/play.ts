@@ -246,11 +246,20 @@ export function useFraction(use: Usable, values: Readonly<Record<string, ParamVa
   return 0;
 }
 
+/** Shared label for use-key prompts. A short target such as "A" must
+ * still appear beside "Grab", even though it occurs inside the verb. */
+export function walkActionLabel(action: string, name: string): string {
+  const target = name.trim().toLowerCase();
+  const given = action.trim().toLowerCase();
+  if (!target || given === target || (" " + given + " ").includes(" " + target + " ")) return action;
+  return `${action} · ${name}`;
+}
+
 /** What to say beside the use key. `mark` names the element when the use has a value to show. */
 export function usePrompt(use: Usable, value: number, mark = ""): string {
   if (use.level) return `Adjust ${mark.trim() || use.name} · − / + · Walk simulation`;
   const action = interactionAction(use, value) ?? "Press";
-  return action.toLowerCase().includes(use.name.toLowerCase()) ? action : `${action} · ${use.name}`;
+  return walkActionLabel(action, use.name);
 }
 
 /**

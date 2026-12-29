@@ -179,6 +179,7 @@ building.metalDeck :: metalDeck(ctx: ScriptContext, spec: MetalDeckSpec): string
 building.moveBeamEnd :: moveBeamEnd(ctx: ScriptContext, beamId: string, end: "start" | "end", to: PlanPoint): void
 building.moveMembers :: moveMembers(ctx: ScriptContext, ids: string | readonly string[], delta: PlanPoint): void
 building.moveOpening :: moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void
+building.moveSlab :: moveSlab(ctx: ScriptContext, slabId: string, move: { by?: PlanPoint; rise?: Measure }): void
 building.moveWall :: moveWall(ctx: ScriptContext, wallId: string, delta: PlanPoint, opts?: { readonly disjoin?: boolean }): void
 building.moveWallEnd :: moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void
 building.occupancy :: occupancy(ctx: ScriptContext, spaces?: readonly string[]): readonly SpaceOccupancy[]
@@ -987,6 +988,7 @@ plumbing.gasReport :: gasReport(ctx: ScriptContext, systemRef: string, opts?: Ga
 plumbing.getCodeRules :: getCodeRules(ctx: ScriptContext): PlumbingCodeRulesResolved
 plumbing.manageStack :: manageStack(ctx: ScriptContext, spec: ManageStackSpec): ManageStackResult
 plumbing.markOpenEnd :: markOpenEnd(ctx: ScriptContext, spec: MarkOpenEndSpec): { segment: string; end: "start" | "end"; marked: boolean }
+plumbing.markWetSupply :: markWetSupply(ctx: ScriptContext, spec: WetSupplyStudy): string
 plumbing.markWetTee :: markWetTee(ctx: ScriptContext, spec: WetTeeStudy): string
 plumbing.moveStack :: moveStack(ctx: ScriptContext, spec: MoveStackSpec): MovedRiser
 plumbing.outfallReport :: outfallReport(ctx: ScriptContext, outfallOrOpts?: string | OutfallReportOptions, opts?: OutfallReportOptions): OutfallReport
@@ -1082,7 +1084,7 @@ routes.planLRoute :: planLRoute(from: { x: Measure; y: Measure }, to: { x: Measu
 routes.proposeSpools :: proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options?: ProposeSpoolsOptions): SpoolProposal
 routes.reachableFrom :: reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability
 routes.rect :: rect(width: Measure, height: Measure): RunSize
-routes.removeBranch :: removeBranch(ctx: ScriptContext, spec: { from: string | RouteHandle | { part: string | { id: string }; connector: string }; includeSubBranches?: boolean; policy?: "disconnect" | "cascade"; openEnds?: "refuse" | "cap" | "leave" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; takeoffIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
+routes.removeBranch :: removeBranch(ctx: ScriptContext, spec: { from: string | RouteHandle | { part: string | { id: string }; connector: string }; includeSubBranches?: boolean; policy?: "disconnect" | "cascade"; openEnds?: "refuse" | "cap" | "leave"; keepTakeoff?: boolean }): { removedIds: readonly string[]; openPorts: readonly { elementId: string; port: string }[]; segmentIds: readonly string[]; fittingIds: readonly string[]; takeoffIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
 routes.resize :: resize(ctx: ScriptContext, opts: ResizeRunsOptions): void
 routes.reviewPipeBody :: reviewPipeBody(size: RunSize, drawnDiameter: Measure): { readonly status: "matches" | "review_required" | "incompatible"; readonly product: string; readonly nominalMm: number; readonly drawnMm: number; readonly outsideMm: number; readonly clearanceLossMm: number } | null
 routes.reviewSelection :: reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview

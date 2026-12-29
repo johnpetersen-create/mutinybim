@@ -6,6 +6,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 
 | Example | What it builds |
 | --- | --- |
+| [`keep-branch-port.ts`](keep-branch-port.ts) | Remove a branch, keep its tee on the main, and route a new branch from the open port. |
 | [`delete-open-ends.ts`](delete-open-ends.ts) | Remove a pipe extension and cap, leave or refuse to open the end it leaves on the main. |
 | [`passage-widths.ts`](passage-widths.ts) | Compare a modeled corridor section and a door opening, or read the print room on Showcase A-103. |
 | [`inspect-decision.ts`](inspect-decision.ts) | Uses the Showcase Receiving Hall to record four ordered clash decisions and camera paths across three edits, then reports whether the checked route is clear. |
@@ -73,6 +74,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | [`column-head-contact.ts`](column-head-contact.ts) | Finds a gap and an overlap at opposite edges of a post under a sloping roof. Showcase sheet S-301 names a flush column head. |
 | [`terrain-wall-contact.ts`](terrain-wall-contact.ts) | Finds a gap at the wall face and a dip below a sloping design line on two marked stretches. For a passing example, see the north lawn wall on [Showcase sheet C-101](../../../docs/guide/images/showcase-terrain-wall.png). |
 | [`wall-end-attachments.ts`](wall-end-attachments.ts) | Checks an intended tee after its receiving wall becomes thinner. Clears the attachment when the gap is intentional. |
+| [`move-slab.ts`](move-slab.ts) | Moves an equipment pad 6 ft east and 4 in up with its drain hole, turned-down edge and water heater. Its id and net area stay. A move that would leave a partition without the slab it runs up to is refused. |
 | [`wall-floor-junctions.ts`](wall-floor-junctions.ts) | Checks a wall whose base could not follow its named slab after the slab was raised. Restores the wall's intended height with its 40 mm offset preserved. |
 | [`wall-top-slab-clearance.ts`](wall-top-slab-clearance.ts) | Lowers the slab over a wall, measures the wall top against the underside, then restores the designed 20 mm clearance. For a flush attachment, see the core wall at grid 2 on [Showcase sheet A-201](../../../docs/guide/images/showcase-wall-top-slab.png). |
 | [`ceiling-crossings.ts`](ceiling-crossings.ts) | Draws a 14 ft roof ladder through a 9 ft lay-in ceiling. The hard clash check names the ladder, the ceiling and the smallest opening that fits it; cutting that opening clears it. |

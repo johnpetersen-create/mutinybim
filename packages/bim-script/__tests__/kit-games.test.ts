@@ -5,7 +5,7 @@
  * play on a walk, plays it through on the real parts, fills it in again for
  * another project, and is told in words what is wrong with one that couldn't be played.
  */
-import { DEFAULT_SETTINGS, VIEW_WALK_GAME_FEATURE, asRevision, executeCommand, exampleFoldingLeaves, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, builtinPartType, VIEW_WALK_GAME_FEATURE, asRevision, executeCommand, exampleFoldingLeaves, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { defineScript, games, parts, runScript, ScriptRunError, searchReference, sliceModel, units, type GameInfo, type GameSpec, type ScriptContext, type ScriptOutput, type WalkGame, type WalkGameSimulation } from "../src";
 import example from "../examples/walk-game";
@@ -354,4 +354,38 @@ it("saves a game for a crowd: several people in a role, a score and a counter ea
   expect(game).toMatchObject({ scoreEach: true, counters: [{ id: "coins", each: true }], roles: [{ id: "runner", many: 8 }], items: [{ part: "pan", team: true }] });
   expect(played).toMatchObject({ score: 5, each: { "runner~1": { score: 5, coins: 1 } }, counters: [{ id: "coins", value: 1 }] });
   await expect(run(base, (ctx) => { games.save(ctx, { ...crowd, roles: [{ id: "runner", name: "Runner", start: at(0, 0), many: 8, npc: true }] }); })).rejects.toThrow("nobody can play it");
+});
+
+describe("game roles from the script's part library", () => {
+  const robot = builtinPartType("builtin:avatar-robot@1")?.definition;
+  if (!robot) throw new Error("missing example avatar");
+  const library = { "lib.actor": { ...robot, typeName: "Library actor" }, "lib.prop": oven };
+  const body = (ctx: ScriptContext, avatar = "lib.actor") => {
+    games.save(ctx, { ...spec, roles: [
+      { id: "chef", name: "Chef", start: at(0, 0), avatar },
+      { id: "friend", name: "Friend", npc: true, start: at(1, 0), avatar },
+    ] });
+  };
+  const save = (base: ModelState, avatar = "lib.actor") => {
+    const script = defineScript({ kind: "layout", reads: { all: true, partTypes: ["lib.*"] }, parameters: {}, run(ctx) { body(ctx, avatar); } });
+    return runScript(script, { slice: sliceModel(base, script.manifest.reads, [], SERVER_FEATURES, library), values: {}, scriptHash: "sha256:roles" });
+  };
+
+  it("pins the requested wearable once for two roles and keeps it when the library is absent", async () => {
+    const base = kitchen();
+    const result = await save(base);
+    if (result.kind !== "edits") throw new Error("no edits");
+    expect(result.batches.flatMap(b => b.commands).filter(c => c.type === "save_part_types")).toHaveLength(1);
+    const saved = applied(base, result);
+    expect(saved.elements["lib.actor"]).toMatchObject({ kind: "part_type", definition: { typeName: "Library actor" } });
+    expect(saved.elements["lib.prop"]).toBeUndefined();
+    const next = applied(saved, await run(saved, ctx => body(ctx)));
+    const view = next.elements.dinner;
+    expect(view?.kind === "view" && view.props?.walkGame?.roles.map(r => r.avatar)).toEqual(["lib.actor", "lib.actor"]);
+  });
+
+  it("refuses a prop and a library avatar outside the requested reads", async () => {
+    await expect(save(kitchen(), "lib.prop")).rejects.toThrow(/isn't made to be worn/);
+    await expect(run(kitchen(), ctx => body(ctx))).rejects.toThrow(/no part type "lib.actor"/);
+  });
 });

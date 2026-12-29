@@ -436,6 +436,8 @@ export function moveCommandFor(view: { readonly elements: ModelState['elements']
     const rising = movable.filter((id) => !isStructuralMember(view.elements[id]))
     if (rising.length > 0) movable = rising
   }
+  // A slab moves when slabs are all there is to move. In a mixed selection (a box drawn over a plan) the floor stays put.
+  if (movable.length === 0) movable = ids.filter((id) => view.elements[id]?.kind === 'slab')
   if (movable.length === 0) {
     const hasLegacyDuct = ids.some((id) => {
       const k = view.elements[id]?.kind
