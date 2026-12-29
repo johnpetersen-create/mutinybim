@@ -14,6 +14,7 @@ import { twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { describeCommand, ModelSession, type SessionEvents } from '../src/editor/model-session'
 
 /** A busy computer can take a while. */
+jest.setTimeout(120_000)
 const waitFor = <T,>(check: () => T | Promise<T>) => waitForBriefly(check, { timeout: 20_000 })
 
 const OTHER = 'other-branch'

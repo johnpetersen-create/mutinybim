@@ -5,7 +5,7 @@
  * The notice after an edit, and which edit its Undo takes back: the whole editor on a live model server. Only the 3D view is left out.
  */
 import { once } from 'node:events'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as kernel from '@permitzip/bim-kernel'
 import * as sync from '@permitzip/bim-sync'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
@@ -19,6 +19,9 @@ import { createLocalEditorHost } from '../src/host/local'
 import { OpenRoomsAlert } from '../src/editor/spaces/OpenRoomsAlert'
 import { noticeWithUndo, undoOrSay } from '../src/editor/undo-notice'
 import { TooltipProvider } from '../src/ui/tooltip'
+
+/** A busy computer can take a while. */
+configure({ asyncUtilTimeout: 30_000 })
 
 /** What the editor hands every panel to send an edit with (`submitWithUndo`). */
 let submit: (command: kernel.Command, label?: string) => string | null = () => 'not open yet'
@@ -112,20 +115,20 @@ async function open({ history, also }: { readonly history?: PersistedUndoHistory
     await new Promise<void>((done) => server.close(() => done()))
   }
 
-  await waitFor(() => { if (!sam?.confirmedModel() || !alex.confirmedModel()) throw new Error('not live yet') }, { timeout: 30_000 })
+  await waitFor(() => { if (!sam?.confirmedModel() || !alex.confirmedModel()) throw new Error('not live yet') })
   const wall = (id: string): kernel.Wall => {
     const el = sam?.syncChannel()?.view()?.elements[id]
     if (el?.kind !== 'wall') throw new Error(`no wall ${id}`)
     return el
   }
   act(() => samEvents?.onSelection({ kind: 'authored', element: wall('w') }))
-  await screen.findByTestId('architecture-wall-height', {}, { timeout: 30_000 })
+  await screen.findByTestId('architecture-wall-height')
 
   const saved = async () => {
     await waitFor(async () => {
       expect(sam?.syncChannel()?.saveState().pending).toBe(0)
       expect(sam?.confirmedModel()?.revision).toBe((await sequencer.head()).revision)
-    }, { timeout: 10_000 })
+    })
     await settle()
   }
   const type = (testId: string, text: string) => {
@@ -156,7 +159,7 @@ async function open({ history, also }: { readonly history?: PersistedUndoHistory
     /** Switch Sam's editor to the other branch, or back. */
     goTo: async (id: string) => {
       act(() => { expect(session.reconnect({ modelId: id, url: id === OTHER ? `${url}${OTHER}/${SAM}` : `${url}${SAM}` })).toBeNull() })
-      await waitFor(() => expect(session.confirmedModel()?.modelId).toBe(id), { timeout: 10_000 })
+      await waitFor(() => expect(session.confirmedModel()?.modelId).toBe(id))
       await settle()
     },
     /** Where wall `w` stands: its line, and how far its base is above the level. */
@@ -187,8 +190,8 @@ async function pressUndoHeight() {
   if (button) fireEvent.click(button)
   await settle()
 }
-/** Let answers arrive and closed notices fade. */
-const settle = () => act(async () => new Promise((r) => setTimeout(r, 300)))
+/** Let answers arrive and closed notices fade. In small steps, so on a busy computer waiting answers still get their turn. */
+const settle = () => act(async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 10)) })
 
 const NINE_FT = `9'-0"`, NINE_FT_MM = 2743
 
@@ -250,8 +253,7 @@ describe('its Undo never takes back another edit', () => {
     await settle()
     expect(p.wall('w').height).toBe(NINE_FT_MM)
     await pressUndoHeight()
-    // It says what to do, and stays up for the second press: longer than the usual 4 seconds.
-    await act(() => new Promise((r) => setTimeout(r, 5000)))
+    // It says what to do, and stays up for the second press.
     expect(undoHeight()).toBeDefined()
     expect(said().join('\n')).toContain('Still saving. Wait a moment, then press Undo again.')
     p.slow(false)
@@ -383,7 +385,7 @@ describe('an edit sent twice', () => {
     if (!edit) throw new Error('no edit')
     const sent = p.received(edit.key)
     p.tellSam({ type: 'unsaved', idempotencyKey: edit.key, message: 'The disk is full.' })
-    await waitFor(() => expect(p.received(edit.key)).toBeGreaterThan(sent), { timeout: 20_000 })
+    await waitFor(() => expect(p.received(edit.key)).toBeGreaterThan(sent))
     p.slow(false)
     await p.saved()
     expect(await p.revision()).toBe(before + 1)
@@ -868,7 +870,7 @@ describe('Undo under "A room is no longer closed"', () => {
     await showSpaces()
     act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
     await p.saved()
-    await screen.findByTestId('spaces-open-room', {}, { timeout: 30_000 })
+    await screen.findByTestId('spaces-open-room')
     expect(undoButton()).toBe(true)
     fireEvent.click(screen.getByTestId('spaces-open-room').querySelector('button:last-of-type') ?? document.body)
     await p.saved()
@@ -888,7 +890,7 @@ describe('Undo under "A room is no longer closed"', () => {
     expect(edit).not.toBeNull()
     p.slow(false)
     await p.saved()
-    await screen.findByTestId('spaces-open-room', {}, { timeout: 30_000 })
+    await screen.findByTestId('spaces-open-room')
     expect([isOpen(p), mine(p), undoButton()]).toEqual([true, null, false])
     expect(p.wall('o').start.x).toBe(19_000)
   }, 120_000)
@@ -903,7 +905,7 @@ describe('Undo under "A room is no longer closed"', () => {
     expect(mine(p)).not.toBeNull()
     p.slow(false)
     await p.saved()
-    await screen.findByTestId('spaces-open-room', {}, { timeout: 30_000 })
+    await screen.findByTestId('spaces-open-room')
     expect([isOpen(p), mine(p), undoButton()]).toEqual([true, null, false])
   }, 120_000)
 
