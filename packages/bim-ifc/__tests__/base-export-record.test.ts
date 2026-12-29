@@ -273,6 +273,18 @@ describe("materials, layer sets and types", () => {
     for (const keep of [false, true]) expect(refusal(m, text, { keep })).toContain('material "Brick": the import used it, and it was deleted since');
   });
 
+  it("a material of the model's own with the id of the layer set the import made: neither is taken for the other", () => {
+    const host = run(hostModel(), cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.brick_wall", name: "Mine", color: "#222222" } }));
+    const { model, read } = importInto(host, text);
+    expect((read.met ?? []).filter((el) => el.kind === "service_catalog")).toEqual([]);
+    const { [entryNamed(model, "Mine").id]: _mine, ...rest } = model.elements;
+    for (const changed of [model, recoloured(model, "Mine"), { ...model, elements: rest }]) for (const m of [changed, bare(changed)]) expect(textFrom(back(m, text))).toBe(text);
+    const set = entryNamed(model, "Brick wall");
+    const edited = patched(model, set.id, { entry: { ...set.entry, name: "Other" } });
+    expect(refusal(edited, text)).toContain('"Other": edited since the import: differs in name');
+    expect(refusal(bare(edited), text)).toMatch(/"Other".*differs in: name/);
+  });
+
   it("one this version doesn't make any more: not taken for an edit, and an edit to it is", () => {
     const { model } = importInto(hostModel(), text);
     const now = entryNamed(model, "Concrete");

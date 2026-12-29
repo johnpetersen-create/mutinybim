@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, projectAssetRecordRefs, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { RecordContradicted, placeText, rememberedImport, samePlace, type ImportThen } from "./base-record";
 import { exportIfc } from "./export";
@@ -199,19 +199,19 @@ const globalIdsOf = (el: Fields): string[] => {
   const parts: readonly unknown[] = Array.isArray(p.ifcPartGlobalIds) ? p.ifcPartGlobalIds : [];
   return [p.ifcGlobalId, ...parts].filter((id): id is string => typeof id === "string");
 };
-/** The materials and layer sets among `from`, by record id, that the imported records use. They carry no mark of the import. */
+/** The materials and layer sets among `from`, by record id, that the imported records name, and what those are made of. They carry no mark of the import. */
 function catalogUsed(own: readonly BimElement[], from: readonly BimElement[]): ReadonlySet<string> {
-  const catalog = new Map<unknown, BimElement & { readonly kind: "service_catalog" }>(from.flatMap((el) => (el.kind === "service_catalog" ? [[fields(el.entry).id, el] as const] : [])));
+  const catalog = new Map<string, BimElement>(from.flatMap((el) => (el.kind === "service_catalog" ? [[el.id, el] as const] : [])));
   const used = new Set<string>();
-  const look = (v: unknown): void => {
-    if (typeof v === "string") {
-      const el = catalog.get(v);
-      if (!el || used.has(el.id)) return;
-      used.add(el.id);
-      look(el.entry);
-    } else if (typeof v === "object" && v !== null) Object.values(v).forEach(look);
+  const follow = (el: BimElement): void => {
+    for (const id of projectAssetRecordRefs(el)) {
+      const named = catalog.get(id);
+      if (!named || used.has(id)) continue;
+      used.add(id);
+      follow(named);
+    }
   };
-  for (const el of own) look(fields(el).values);
+  own.forEach(follow);
   return used;
 }
 
