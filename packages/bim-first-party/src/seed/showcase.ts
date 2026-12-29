@@ -360,6 +360,7 @@ import { showcaseCountertops } from "./showcase-countertop";
 import { showcaseCompartments } from "./showcase-compartments";
 import { showcaseFurnitureList } from "./showcase-furniture-list";
 import { showcaseSunHours } from "./showcase-sun-hours";
+import { showcaseFfeNote, showcaseFfeSchedule } from "./showcase-ffe-schedule";
 import { showcaseRoomProgramSheet } from "./showcase-room-program";
 import { showcaseProjectMaterials, showcaseProjectMaterialsSheet } from "./showcase-project-materials";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
@@ -9652,6 +9653,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFurnitureList());
   // A-1160: direct sun in and around the A-1104 room.
   m = runCmds(m, showcaseSunHours());
+  // A-1159: an FF&E schedule from furniture types in rooms 219A and 219B.
+  m = runCmds(m, showcaseFfeSchedule());
+  m = runCmds(m, showcaseFfeNote(m));
   // A-1165: the Level 1 rooms against a made-up brief, for which rooms connect and for counts and areas.
   m = runCmds(m, showcaseRoomProgramSheet());
   // A-1106: the finish each wall shows office 219, measured with and without openings.

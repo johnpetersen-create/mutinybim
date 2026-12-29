@@ -194,6 +194,12 @@ export function sha256HexOf(input: Uint8Array | string): string {
 
 /** The digest an envelope names for a payload: `sha256:<hex>` of its canonical bytes (bytes are taken as given). */
 export function payloadDigest(payload: Uint8Array): string {
+  // Large binary exports can exceed 100 MB. Node's native hash consumes
+  // the exact view directly, without a second payload-sized padding buffer.
+  // Keep the synchronous portable path for browsers, sandboxes and older Node.
+  if (payload.byteLength >= 65536 && typeof process !== "undefined" && typeof process.getBuiltinModule === "function") {
+    return `sha256:${process.getBuiltinModule("node:crypto").createHash("sha256").update(payload).digest("hex")}`;
+  }
   return `sha256:${sha256HexOf(payload)}`;
 }
 

@@ -58,6 +58,7 @@ import { SWEEP_KIND_ROW } from "./sweep";
 import { RAFTER_INSULATION_ROW } from "./rafter-insulation";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { ARCHITECTURE_PARAMETER_SET } from "./parameters";
+import { FFE_PARAMETER_SET } from "./ffe-schedule";
 import { ARCHITECTURE_RATINGS } from "./ratings";
 import { ARCHITECTURE_SCHEDULE_TEMPLATES } from "./schedules";
 import { ARCHITECTURE_KEYNOTE_TABLES } from "./keynotes";
@@ -87,7 +88,7 @@ export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PART_TYPE_POINT, AVATAR_PART_TYPE_ROWS),
   contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, doorLandingSideRule, ...BARRIER_RULES, hollowMetalWallRule]),
   contribute(CLASS_POINT, [...ARCHITECTURE_CLASSES, ...COUNTERTOP_CLASSES, ...BARRIER_CLASSES]),
-  contribute(PARAMETER_SET_POINT, [ARCHITECTURE_PARAMETER_SET, BARRIER_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [ARCHITECTURE_PARAMETER_SET, BARRIER_PARAMETER_SET, FFE_PARAMETER_SET]),
   contribute(COMMAND_POINT, [STATE_BARRIERS_COMMAND]),
   contribute(PACK_READ_POINT, [BARRIER_READ]),
   contribute(RATING_KIND_POINT, ARCHITECTURE_RATINGS),

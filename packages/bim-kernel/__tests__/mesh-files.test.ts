@@ -301,6 +301,20 @@ describe("loading a model's mesh files", () => {
     bodies.clear();
   });
 
+  it("does not retain a file when the model closes during digest verification", async () => {
+    const { info: i, bytes } = info();
+    const bodies = new MeshFileBodies();
+    const close = bodies.open("m");
+    const lifetime = new AbortController();
+    const pending = loadMeshFiles(modelOf(i), { get: async () => bytes }, bodies, { signal: lifetime.signal });
+    // The store has returned, but addInSlices is still awaiting its digest.
+    await Promise.resolve();
+    lifetime.abort();
+    close();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(bodies.counts).toEqual({ files: 0, models: 0 });
+  });
+
   it("a file the store hasn't got, can't read, or that doesn't match its digest is reported missing", async () => {
     const { info: i, bytes } = info();
     const bodies = new MeshFileBodies();
