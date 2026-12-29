@@ -142,5 +142,4 @@ export {
   type PaintingCost,
   type PictureRef,
 } from "./painting";
-export { projectAssetRecordRefs } from "./record-refs";
 export { PARTS_MATERIALS_FEATURE, PART_MATERIAL_LIMITS, isPartMaterialRef, paintPart, partBodyMaterials, partMaterialSchema, partOwnMaterial, partPictures, partWithoutPictures, picturesCopiedWords, picturesLeftWords, type PaintWhere, type PartMaterial } from "./part-materials";

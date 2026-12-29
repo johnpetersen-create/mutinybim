@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, projectAssetRecordRefs, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, importedAssetRefs, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { RecordContradicted, placeText, rememberedImport, samePlace, type ImportThen } from "./base-record";
 import { exportIfc } from "./export";
@@ -202,9 +202,10 @@ const globalIdsOf = (el: Fields): string[] => {
 /** The materials and layer sets among `from`, by record id, that the imported records name, and what those are made of. They carry no mark of the import. */
 function catalogUsed(own: readonly BimElement[], from: readonly BimElement[]): ReadonlySet<string> {
   const catalog = new Map<string, BimElement>(from.flatMap((el) => (el.kind === "service_catalog" ? [[el.id, el] as const] : [])));
+  const elements = Object.fromEntries(catalog);
   const used = new Set<string>();
   const follow = (el: BimElement): void => {
-    for (const id of projectAssetRecordRefs(el)) {
+    for (const id of importedAssetRefs(el, elements)) {
       const named = catalog.get(id);
       if (!named || used.has(id)) continue;
       used.add(id);

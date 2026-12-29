@@ -285,6 +285,22 @@ describe("materials, layer sets and types", () => {
     expect(refusal(bare(edited), text)).toMatch(/"Other".*differs in: name/);
   });
 
+  it("one the model had that a column's own text names: the import used it, so an edit to it is named", () => {
+    const posts = scene("mm", (t) => {
+      const post = t.product("Level 1", "IFCCOLUMN", "Post", [6000, 1000, 0], t.body([t.extrude(t.rect(300, 300), 3000)]), ".COLUMN.");
+      t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${post}),#${t.add("IFCMATERIAL", "'project.mine',$,$")}`);
+    });
+    const host = run(hostModel(), cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.mine", name: "Mine", color: "#222222" } }));
+    const { model } = importInto(host, posts);
+    for (const m of [model, bare(model)]) expect(textFrom(back(m, posts))).toBe(posts);
+    const edited = recoloured(model, "Mine");
+    expect(refusal(edited, posts)).toContain('material "Mine": edited since the import: differs in color');
+    expect(textFrom(back(edited, posts, { keep: true }))).toBe(posts);
+    // An ordinary name shows none of the model's own.
+    const plain = posts.replace("'project.mine'", "'Mine'");
+    expect(textFrom(back(recoloured(importInto(host, plain).model, "Mine"), plain))).toBe(plain);
+  });
+
   it("one this version doesn't make any more: not taken for an edit, and an edit to it is", () => {
     const { model } = importInto(hostModel(), text);
     const now = entryNamed(model, "Concrete");
