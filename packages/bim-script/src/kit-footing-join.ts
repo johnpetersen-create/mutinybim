@@ -3,6 +3,7 @@ import { fineLengthText, unitSystemOf, unionPlanOutlines, unionPlanRegion, type 
 import { onWorkingIfAny } from "./working";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 /**
  * building.joinFootings: one explicit, user-authorised modelling operation that merges several footings into one whose
@@ -86,7 +87,10 @@ const MAX_TOLERANCE_MM = 50;
 const POINT_TOLERANCE_MM = 0.5;
 const label = (el: BimElement) => (("values" in el && typeof (el.values as Record<string, unknown> | undefined)?.mark === "string" && (el.values as Record<string, string>).mark) || el.id) as string;
 
+const JOIN_OPTIONS = knownOptionKeys<JoinFootingsSpec>({ footings: true, survivor: true, tolerance: true, onConflict: true, annotations: true });
+
 export function joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFootingsResult {
+  assertKnownOptions(spec, JOIN_OPTIONS, "joinFootings");
   const fail = (m: string): never => {
     throw new ScriptRunError(`building.joinFootings: ${m}`);
   };

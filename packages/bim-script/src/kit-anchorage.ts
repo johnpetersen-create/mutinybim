@@ -23,6 +23,7 @@ import {
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError } from "./slice";
 import { hasSliceFeature, onWorkingIfAny } from "./working";
 
@@ -215,6 +216,24 @@ function valuesOf(v: { readonly thickness: number; readonly hole: number; readon
   };
 }
 
+const PLATE_OPTIONS = knownOptionKeys<AnchorPlateSpec>({ width: true, depth: true, thickness: true, holeDiameter: true, mark: true, material: true });
+const ROD_OPTIONS = knownOptionKeys<AnchorRodSpec>({
+  diameter: true, length: true, embedment: true, pattern: true, coordinates: true, count: true, mark: true, material: true,
+});
+const PATTERN_OPTIONS = knownOptionKeys<AnchorRectangularPattern>({ nx: true, ny: true, spacingX: true, spacingY: true, edgeX: true, edgeY: true });
+const ASSEMBLY_OPTIONS = knownOptionKeys<AnchorAssemblySpec>({
+  id: true, level: true, at: true, rotationDeg: true, baseOffset: true, plate: true, rods: true, column: true, support: true,
+});
+const UPDATE_OPTIONS = knownOptionKeys<AnchorAssemblyUpdate>({
+  at: true, rotationDeg: true, baseOffset: true, plate: true, rods: true, column: true, support: true,
+});
+
+function checkParts(call: string, spec: Pick<AnchorAssemblyUpdate, "plate" | "rods">): void {
+  if (spec.plate) assertKnownOptions(spec.plate, PLATE_OPTIONS, `${call} plate`);
+  if (spec.rods) assertKnownOptions(spec.rods, ROD_OPTIONS, `${call} rods`);
+  if (spec.rods?.pattern) assertKnownOptions(spec.rods.pattern, PATTERN_OPTIONS, `${call} rods.pattern`);
+}
+
 const present = <T extends Record<string, unknown>>(o: T): Record<string, number | string> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined)) as Record<string, number | string>;
 
 export const anchorage = {
@@ -230,6 +249,8 @@ export const anchorage = {
    */
   assembly(ctx: ScriptContext, spec: AnchorAssemblySpec): string {
     const call = "anchorage.assembly";
+    assertKnownOptions(spec, ASSEMBLY_OPTIONS, call);
+    checkParts(call, spec);
     const widthMm = mm(spec.plate.width, "The plate width");
     const depthMm = mm(spec.plate.depth, "The plate depth");
     const units = onWorkingIfAny(ctx, unitSystemOf);
@@ -275,6 +296,8 @@ export const anchorage = {
    */
   update(ctx: ScriptContext, id: string, patch: AnchorAssemblyUpdate): void {
     const call = "anchorage.update";
+    assertKnownOptions(patch, UPDATE_OPTIONS, call);
+    checkParts(call, patch);
     const { el, assembly: a } = findAssembly(ctx, call, id);
     if (el.kind !== "component" || el.placement?.kind !== "point") throw new ScriptRunError(`${call}: ${id} has no point placement.`);
     const num = (v: unknown, what: string): number => {

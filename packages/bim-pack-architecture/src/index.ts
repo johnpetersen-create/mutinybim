@@ -35,6 +35,7 @@ export { fallHazards, FALL_HAZARD_NOTE, type FallHazardEdge, type FallHazardNear
 export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spaces-form";
 export { roomConstraints, roomConstraintName, type RoomConstraints, type RoomConstraintsQuery, type RoomDoor, type RoomDoorLeaf, type RoomKeepOut, type RoomObstruction, type RoomWindow } from "./room-constraints";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
+export * from "./ffe-schedule";
 export { FURNITURE_LIST_SHEET, FURNITURE_LIST_SHEET_ID, parseFurnitureLines } from "./furniture-list-sheet";
 export { SUN_HOURS_NOT_COUNTED, sunHours, type SunHours, type SunHoursOptions, type SunPlace, type SunPlaceSpec } from "./sun-hours";
 export { SUN_HOURS_SHEET, SUN_HOURS_SHEET_ID, parseSunPoints } from "./sun-hours-sheet";

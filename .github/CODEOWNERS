@@ -1,11 +1,11 @@
 # Every change needs a code owner's review (branch ruleset on main).
 # Core engine, add-ons, UI, apps, CI, governance, and docs always require
 # a maintainer's review.
-* @keneek
+* @keneek @carter315
 
 # Benchmark & evaluation domains: co-owned with trusted domain leads so pure
 # benchmark PRs can be peer-reviewed and merged without blocking on core
 # maintainers. GitHub forbids self-approval, and any PR that also touches
-# files outside these paths still requires @keneek.
-/benchmarks/station-9/ @keneek @5hyycjb77y @ReverseZoom2151
-/tools/mutinybench/    @keneek @5hyycjb77y @ReverseZoom2151
+# files outside these paths still requires a maintainer's approval.
+/benchmarks/station-9/ @keneek @carter315 @5hyycjb77y @ReverseZoom2151
+/tools/mutinybench/    @keneek @carter315 @5hyycjb77y @ReverseZoom2151
