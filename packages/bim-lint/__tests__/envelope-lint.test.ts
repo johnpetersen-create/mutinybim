@@ -698,3 +698,12 @@ describe("envelope-missing-thermal-zone", () => {
     expect(byRule(checkEnvelope(cleanModel), "envelope-missing-thermal-zone")).toEqual([]);
   });
 });
+
+it("checks replacement windows for overlap only when they coexist", () => {
+  const wall = makeWall("w", { x: 0, y: 0 }, { x: 6000, y: 0 }, { height: 3200 });
+  const old = makeOpening("old", "w", 2000, { phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+  const replacement = makeOpening("replacement", "w", 2000, { phaseCreated: "phase-new" });
+  const check = (other: Opening) => byRule(checkEnvelope(makeModel({ w: wall, old, replacement: other })), "envelope-opening-geometry");
+  expect(check(replacement)).toHaveLength(0);
+  expect(check({ ...replacement, phaseCreated: "phase-existing" })).toHaveLength(1);
+});

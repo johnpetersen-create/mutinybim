@@ -78,10 +78,10 @@ const GENERAL_FURNISHING: readonly string[] = ["IfcFurnishingElement"];
  * part is, comes back to that class, unless a class homed on the specific
  * entity takes it first.
  */
-export function generalEntitiesOf(entity: string, predefinedType: string | null = null): readonly string[] {
+export function generalEntitiesOf(entity: string, predefinedType: string | null = null, accessoryRole?: string | null): readonly string[] {
   if (FITTING_ENTITIES.has(entity.toUpperCase())) return GENERAL_FITTING;
   if (FURNISHING_SUBTYPES.has(entity.toUpperCase())) return GENERAL_FURNISHING;
-  const homes = partHomes(entity, predefinedType);
+  const homes = partHomes(entity, predefinedType, accessoryRole);
   return homes.length > 0 ? homes : NOT_GENERAL;
 }
 /**

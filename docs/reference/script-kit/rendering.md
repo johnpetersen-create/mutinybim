@@ -1005,7 +1005,7 @@ renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
 
 Topics: rendering, render, still, final render, presentation render, path tracing, pathtracer, path traced, photorealistic, image, png, picture, hero shot, time of day, sun, exposure, download, export image, dusk, night, emissive, glow, lights, pending
 
-Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending
+Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending, glass refraction, sun through windows
 
 <details><summary>Example script</summary>
 

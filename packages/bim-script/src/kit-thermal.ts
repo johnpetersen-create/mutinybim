@@ -56,6 +56,10 @@ import {
   synthesizeClimateZoneEpw,
   preflightEpJson,
   verifyEquipmentCutSheet,
+  encodeTracerRuns,
+  tracerVolumeCommand,
+  tracerVolumeInputKeys,
+  type TracerVolumeInput,
   tracerSliceCommand,
   tracerSliceInputKeys,
   type TracerSliceInput,
@@ -112,6 +116,7 @@ import type { MeasuredEnergyComparison } from "@permitzip/bim-pack-thermal";
 
 export type {
   VelocityPlaybackInput,
+  TracerVolumeInput,
   TracerSliceInput,
   VelocitySliceInput,
   CompiledRoomCapacitance,
@@ -463,6 +468,7 @@ export interface VentilationChartSpec {
   readonly title?: string;
 }
 
+const TRACER_VOLUME_OPTIONS = new Set(tracerVolumeInputKeys);
 const TRACER_SLICE_OPTIONS = new Set(tracerSliceInputKeys);
 const VELOCITY_SLICE_OPTIONS = new Set(velocitySliceInputKeys);
 const DESIGN_DAY_IMPORT_OPTIONS = new Set(designDayImportKeys);
@@ -1107,6 +1113,25 @@ export const thermal = {
         return velocitySliceCommand(model, viewId, spec);
       } catch (error) {
         throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the grid and space."}`);
+      }
+    });
+    ctx.edit(cmd);
+  },
+
+  /** Compress one binary air mask or one frame of air-cell concentration bands. */
+  encodeTracerRuns(values: readonly number[]): string {
+    return encodeTracerRuns(values);
+  },
+
+  /** Attach external three-dimensional samples to the matching timed tracer plan. */
+  setTracerVolume(ctx: ScriptContext, viewId: string, spec: TracerVolumeInput): void {
+    const what = "thermal.setTracerVolume";
+    assertKnownOptions(spec, TRACER_VOLUME_OPTIONS, what);
+    const cmd = onCompleteWorking(ctx, what, model => {
+      try {
+        return tracerVolumeCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the tracer volume and plan."}`);
       }
     });
     ctx.edit(cmd);

@@ -243,6 +243,42 @@ export function visitConvexEdges(piece: ConvexCorners, visit: (i: number, j: num
 }
 
 /**
+ * Visit the ends of each edge of a convex body after clipping it to another solid's supporting planes.
+ * Visit in both directions to include a solid entering a face without crossing an edge of the other body.
+ * A positive margin moves each clipping plane outwards in millimetres.
+ */
+export function visitClippedEdges(body: Convex, clip: Convex, margin: number, visit: (point: P3) => void): boolean {
+  if (!clip.normals.length || !clip.points.length) return false;
+  const bounds = clip.normals.map((normal) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of clip.points) {
+      const x = dot(normal, p);
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+    return { normal, lo: lo - margin, hi: hi + margin };
+  });
+  return visitConvexEdges(body, (i, j) => {
+    const p = body.points[i] ?? missingVertex(), q = body.points[j] ?? missingVertex();
+    const direction = sub(q, p);
+    let t0 = 0, t1 = 1;
+    for (const { normal, lo, hi } of bounds) {
+      const start = dot(normal, p), delta = dot(normal, direction);
+      if (Math.abs(delta) < 1e-9) {
+        if (start < lo - 1e-6 || start > hi + 1e-6) return;
+        continue;
+      }
+      const a = (lo - start) / delta, b = (hi - start) / delta;
+      t0 = Math.max(t0, Math.min(a, b));
+      t1 = Math.min(t1, Math.max(a, b));
+      if (t0 > t1) return;
+    }
+    visit(add(p, scale(direction, t0)));
+    visit(add(p, scale(direction, t1)));
+  });
+}
+
+/**
  * Support points of a convex solid between two parallel planes. The clipped
  * hull consists of original vertices inside the band and intersections of
  * its edges with each plane. Walk the topology once, including triangle

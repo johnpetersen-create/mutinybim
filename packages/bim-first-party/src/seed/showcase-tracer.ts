@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { tracerSliceCommand, velocitySliceCommand } from "@permitzip/bim-pack-thermal";
+import { encodeTracerRuns, tracerBand, tracerSliceCommand, velocitySliceCommand } from "@permitzip/bim-pack-thermal";
 
 const sheetId = "sheet-m794-tracer";
 const plans = ["plan-m794-start", "plan-m794-later", "plan-m794-speed"];
@@ -26,6 +26,15 @@ export function showcaseTracerSheet(m: ModelState): Command[] {
     spaceId: "sp-103", solver: "Synthetic sample", ranAt: "2026-01-01T00:00:00Z",
     x0Mm: 5607, y0Mm: 152, zMm: 1200, dxMm: 232, dyMm: 304,
   };
+  // Deliberately synthetic three-layer fixture, labelled as such on the sheet and player.
+  const volume = {
+    runId: "demo-0", nx: 21, ny: 28, nz: 3, x0Mm: basis.x0Mm, y0Mm: basis.y0Mm,
+    dxMm: basis.dxMm, dyMm: basis.dyMm, z0Mm: 600, dzMm: 600,
+    mask: encodeTracerRuns(Array.from({ length: 21 * 28 * 3 }, () => 1)),
+    sourceCell: 588 + 8 * 21 + 10, outletCells: [1176 + 21 * 19 + 13],
+    frames: [0, 1.1, 0.4, 0.12].map(factor => encodeTracerRuns(
+      [0.4, 1, 0.2].flatMap(gain => samples(factor * gain).flat().map(tracerBand)))),
+  };
   return plans.flatMap((viewId, i): Command[] => [
     i === 2 ? velocitySliceCommand(m, viewId, {
       ...basis, runId: "demo-speed", unit: "m/s", scale: "room",
@@ -36,7 +45,7 @@ export function showcaseTracerSheet(m: ModelState): Command[] {
       unit: "C/Cref", reference: "Steady mixed room", source: "Sample release", minutesAfterStop: i * 20,
       sourceRow: 8, sourceColumn: 10,
       rows: i ? later : start,
-      ...(i === 0 ? { playback: { stopSeconds: 300, outlets: [{ label: "Demo vent", removedFractions: [0, 0.2, 0.6, 0.88] }], frames: [
+      ...(i === 0 ? { playback: { volume, stopSeconds: 300, outlets: [{ label: "Demo vent", removedFractions: [0, 0.2, 0.6, 0.88] }], frames: [
         { seconds: 0, rows: samples(0) }, { seconds: 300, rows: start },
         { seconds: 900, rows: samples(0.4) }, { seconds: 1500, rows: later },
       ] } } : {}),

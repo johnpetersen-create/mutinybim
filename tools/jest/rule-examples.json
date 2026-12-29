@@ -98,6 +98,9 @@
     "open-run-end",
     "outside-building"
   ],
+  "packages/bim-lint/__tests__/cast-in-274.test.ts": [
+    "cast-in-host"
+  ],
   "packages/bim-lint/__tests__/ceiling-crossings.test.ts": [
     "ceiling-no-opening",
     "ceiling-riser-opening"

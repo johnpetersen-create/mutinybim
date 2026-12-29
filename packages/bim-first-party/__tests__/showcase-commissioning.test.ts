@@ -45,7 +45,7 @@ describe("Showcase M-710: equipment commissioning checklists", () => {
     }
   });
 
-  it("reads the fans and the pump, drops what a unit has nothing for and reports the missing target", () => {
+  it("reads the fans and both pumps, drops what a unit has nothing for and reports the missing target", () => {
     const fans = commissioningChecklist(model.elements, { templates: [SHOWCASE_FAN_CHECKLIST] });
     expect(fans.equipment.map((id) => (model.elements[id] as { mark: string }).mark)).toEqual(["EF-1", "SF-1", "SF-6"]);
     const ef1 = (key: string) => fans.rows.find((r) => r.mark === "EF-1" && r.step.key === key)!;
@@ -55,8 +55,13 @@ describe("Showcase M-710: equipment commissioning checklists", () => {
     expect(fans.skipped.filter((s) => s.mark === "SF-1").map((s) => s.because)).toEqual(["no electrical connector (power)", "no electrical connector (power)", "no electrical connector (electrical.controls)"]);
     expect(fans.problems).toEqual([]);
     const pumps = commissioningChecklist(model.elements, { templates: [SHOWCASE_PUMP_CHECKLIST] });
-    expect(pumps.rows.find((r) => r.step.key === "head")).toMatchObject({ mark: "RP-1", targetStatus: "no-unit", target: { value: 12 } });
-    expect(pumps.skipped.map((s) => [s.mark, s.step, s.because])).toEqual([["RP-1", "drive", "no value for drive"]]);
+    expect(pumps.rows.filter((r) => r.step.key === "head")).toMatchObject([
+      { mark: "BP-9", targetStatus: "no-unit", target: { value: 115 } },
+      { mark: "RP-1", targetStatus: "no-unit", target: { value: 12 } },
+    ]);
+    expect(pumps.skipped.map((s) => [s.mark, s.step, s.because])).toEqual([
+      ["BP-9", "drive", "no value for drive"], ["RP-1", "drive", "no value for drive"],
+    ]);
   });
 
   it("prints both checklists with their targets, MISSING and the dropped steps", () => {

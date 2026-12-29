@@ -79,6 +79,19 @@ const check = (o: Partial<CfsMemberInput> = {}) => { const r = checkCfsMember(me
 const by = (r: ReturnType<typeof check>, key: string) => r.checks.find((c) => c.key === key)!;
 
 describe("a member", () => {
+  it("compares gross yielding and net rupture under the selected design method", () => {
+    const grossKip = cfsGross(shape("600S162-54")).areaIn2 * G50.fyKsi;
+    // Between 2 / 1.67 and 0.90 / 0.75, the governing limit state changes.
+    const netKip = grossKip * 1.199;
+    const load = { netAreaIn2: netKip / G50.fuKsi, axialLb: -0.8996 * grossKip * 1000, uniformPlf: 0 };
+    const lrfd = by(check({ ...load, method: "LRFD" }), "tension");
+    expect(lrfd).toMatchObject({ clause: "D3", status: "over" });
+    expect(lrfd.capacity).toBeCloseTo(0.75 * netKip * 1000, 5);
+    const asd = by(check({ ...load, method: "ASD" }), "tension");
+    expect(asd.clause).toBe("D2");
+    expect(asd.capacity).toBeCloseTo(grossKip * 1000 / 1.67, 5);
+  });
+
   it("passes with every check made, and the demand is wL2/8 and wL/2", () => {
     const r = check();
     expect(r).toMatchObject({ passes: true, complete: true });
@@ -232,7 +245,9 @@ describe("a strap-braced wall", () => {
     expect(r.checks.find((c) => c.key === "shear_anchorage")!.demand).toBeCloseTo(5932.6, 0);
     expect(r.checks.find((c) => c.key === "chord_bending")!.demand).toBeCloseTo((6674.2 * 3) / 12, 0);
     expect(r.deflectionIn).toBeGreaterThan(0.1846 + 0.1125);
-    expect(r.passes).toBe(true);
+    // All pass but one that isn't said: whether the shear has the building's lean in it. The connector carries the end.
+    expect(r.checks.filter((c) => c.status !== "ok" && !c.key.startsWith("chord_end")).map((c) => c.key)).toEqual(["sway"]);
+    expect([r.passes, wall({ sway: { kind: "included", source: "TEST" } }).passes]).toEqual([false, true]);
   });
   it("takes the load with overstrength where that is less, and the load itself outside S400", () => {
     expect(wall({ overstrength: { factor: 2, source: "TEST" } }).designTensionLb).toBeCloseTo(Math.min(8929.8, 3000 * (144.499 / 96) * 2), 0);

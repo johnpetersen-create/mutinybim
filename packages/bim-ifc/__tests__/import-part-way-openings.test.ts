@@ -152,6 +152,16 @@ describe("its id", () => {
     expect((gone.model.elements[wall!.id] as Wall).cuts).toHaveLength(1);
   });
 
+  it("keeps a wall linked when distinct source strings would give two recesses one editable id", () => {
+    // A malformed file can already contain the dash that replaces a GlobalId's dollar sign.
+    const clash = [two[0]!, { ...two[1]!, guid: guids[0].replace("$", "-") }];
+    for (const pair of [clash, [...clash].reverse()]) {
+      const { wall, linked } = imported(wallFile(pair));
+      expect(wall).toBeUndefined();
+      expect(linked).toEqual([expect.stringContaining("2 openings with nothing in them (it has no GlobalId of its own)")]);
+    }
+  });
+
   it("two with one GlobalId can't be told apart: neither is a recess, whichever comes first", () => {
     const same = (cuts: readonly Cut[]) => [cuts, [...cuts].reverse()].map((list) => imported(wallFile(list.map((c) => ({ ...c, guid: guids[0] })))));
     for (const { linked } of same(two)) expect(linked).toEqual([expect.stringContaining("2 openings with nothing in them (it has no GlobalId of its own)")]);

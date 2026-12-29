@@ -1,5 +1,6 @@
 import { fromSI } from "@permitzip/bim-units";
 import { DEFAULT_SETTINGS, MARK_MAX_LENGTH, asElementId, asRevision } from "../types";
+import { ELEMENT_FEATURE_ID_PATTERN } from "../ids";
 import { activeClassRegistry } from "../registry";
 import { withPackParameters } from "../fields/pack-parameters";
 import { MATERIAL_ID_KEY } from "../materials/contract";
@@ -415,8 +416,6 @@ const RECESSES_TOO_MANY = `the wall has more than ${WALL_CUTS_MAX} recesses, the
 /** A framed wall (glazed, or a curtain wall) has no solid to cut: the model draws it whole. */
 const RECESS_IN_GLASS = "a glazed or curtain wall has no recesses here";
 const RECESS_NOT_CUT = "it can't be cut into the wall as the file has it";
-/** What a cut's id may be (`set_wall_cut`), so a person can change or remove the recess afterwards. */
-const CUT_ID = /^[A-Za-z0-9_.-]{1,40}$/;
 
 /** The default sill a plain opening is drawn at when it states none (`hosting/rows.ts`). */
 const PLAIN_OPENING_SILL_MM = 900;
@@ -442,9 +441,14 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   const openings: Opening[] = [];
   const rest: ImportFeature[] = [];
   const recesses: FileRecess[] = [];
-  // Two openings with one GlobalId can't be told apart, whichever the file lists first.
+  // Compare the ids used for edits. A malformed file can already contain
+  // a dash where another opening's GlobalId has a dollar sign.
   const seen = new Set<string>(), shared = new Set<string>();
-  for (const { sourceId } of p.features ?? []) if (sourceId) (seen.has(sourceId) ? shared : seen).add(sourceId);
+  for (const { sourceId } of p.features ?? []) {
+    if (!sourceId) continue;
+    const id = importIdPart(sourceId);
+    (seen.has(id) ? shared : seen).add(id);
+  }
   const why: { empty: string[]; recess: string[] } = { empty: [], recess: [] };
   const leave = (f: ImportFeature, because: string) => {
     rest.push(f);
@@ -483,7 +487,8 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     if (!right && !left) { leave(f, EMPTY_INSIDE); continue; }
     if (!right || !left) {
       const cut = recessCut(f.sourceId, box, left ? "left" : "right", wall, reach, ends, ctx.units);
-      if (typeof cut === "string" || shared.has(f.sourceId)) leave(f, typeof cut === "string" ? cut : EMPTY_NO_ID);
+      if (typeof cut === "string") leave(f, cut);
+      else if (shared.has(cut.id)) leave(f, EMPTY_NO_ID);
       else if (ctx.wallCutsBlocked) leave(f, ctx.wallCutsBlocked);
       else recesses.push({ cut, from: f });
       continue;
@@ -595,9 +600,8 @@ type WallReach = Readonly<Record<"min" | "max", readonly [number, number, number
  * the model draws that end again.
  */
 function recessCut(sourceId: string, box: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] }, face: WallRecess["face"], wall: Wall, reach: WallReach, ends: readonly number[], units?: UnitSystem): WallRecess | string {
-  // As the element ids of an import: a GlobalId's `$` has no place in an id here.
-  const id = sourceId.replace(/\$/g, "-");
-  if (!CUT_ID.test(id)) return EMPTY_NO_ID;
+  const id = importIdPart(sourceId);
+  if (!ELEMENT_FEATURE_ID_PATTERN.test(id)) return EMPTY_NO_ID;
   const depthMm = steady(face === "left" ? reach.max[1] - box.min[1] : box.max[1] - reach.min[1]);
   if (depthMm < RECESS_MIN_DEPTH_MM) return emptyShallow(units);
   if (steady(wall.thickness - depthMm) < RECESS_MIN_WALL_MM) return emptyNoBack(units);
@@ -3599,7 +3603,12 @@ function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 
-/** An element id for imported records: `imp.<source>.<GlobalId>[.<suffix>]`, GlobalId's `$` as `-` (outside its alphabet, so ids stay distinct). */
+/** A GlobalId in an element or feature id. A dash is outside the IFC alphabet. */
+function importIdPart(sourceId: string): string {
+  return sourceId.replace(/\$/g, "-");
+}
+
+/** An element id for imported records: `imp.<source>.<GlobalId>[.<suffix>]`. */
 export function importElementId(sourceKey: string, sourceId: string, suffix?: string): ElementId {
-  return asElementId(`imp.${sourceKey}.${sourceId.replace(/\$/g, "-")}${suffix ? `.${suffix}` : ""}`);
+  return asElementId(`imp.${sourceKey}.${importIdPart(sourceId)}${suffix ? `.${suffix}` : ""}`);
 }

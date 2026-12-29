@@ -424,6 +424,25 @@ describe("aimed throws", () => {
     expect(play.carriedBy("partner")).toBeNull();
     expect(play.status().score).toBe(0);
   });
+  it.each([15, 60, 120])("returns a pass to a player who backs up before release at %i Hz", (hz) => {
+    const play = begin(0);
+    // At 8.5 m/s the level-ground range is 7.36 m. A 6.9 m pass needs
+    // more elevation than the gesture band used to select a chest pass.
+    for (let frame = 1; frame <= 2 * hz; frame++) {
+      play.step(1 / hz, feet("me", -Math.min(2900, 4000 * frame / hz)));
+    }
+    expect(play.carriedBy("me")?.partId).toBe("ball");
+    expect(play.status().score).toBe(0);
+  });
+  it("lets a return fall short beyond range and miss a player who changes lanes", () => {
+    for (const [x, y] of [[-6500, 0], [-2900, 2200]] as const) {
+      const play = begin(0);
+      play.step(0.9, feet("me", x));
+      play.step(3.2, feet("me", x, y));
+      expect(play.carriedBy("me")).toBeNull();
+      expect(play.status().score).toBe(-1);
+    }
+  });
   it("keeps the runner's promised return through a handoff and a heartbeat", () => {
     const old = begin(0);
     old.step(0.55, feet("me", 0));

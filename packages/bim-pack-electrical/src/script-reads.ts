@@ -636,13 +636,13 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
     const target = traceTarget(distributionEquipment(els), panel, (item) => item.name);
     if (!target) return noPanel(els, panel);
     if ("refused" in target) return target;
-    return outageFrom(els, { partId: target.id as ElementId }) ?? noPanel(els, panel);
+    return outageFrom(els, { partId: target.id as ElementId }) ?? { refused: `Panel "${panel}" is demolished. Choose a panel that remains in the model.` };
   }
   const links = elementsOfKind(els, "service_link").filter((link) => linkAdapterId(link) === "electrical");
   const link = traceTarget(links, selector, (item) => serviceLinkName(els, item));
   if (link && "refused" in link) return link;
-  const report = link ? outageFrom(els, { linkId: link.id }) : null;
-  return report ?? { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
+  if (link) return outageFrom(els, { linkId: link.id }) ?? { refused: `Cannot trace "${selector}". Check for a demolished circuit or a missing or demolished source.` };
+  return { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
 }
 
 const STANDBY_INPUT = z

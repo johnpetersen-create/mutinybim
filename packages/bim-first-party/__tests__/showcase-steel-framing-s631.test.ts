@@ -7,7 +7,7 @@
  * acceptance goes stale, and a guest gets boxes only.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsSolids, cfsWallOf, cfsWallValues, readCfsWallSettings, wallFramingOf, type CfsWallSettingsInput } from "@permitzip/bim-pack-structural";
 import { GUEST_STUDY, guestStudy } from "../testing/showcase";
@@ -36,12 +36,14 @@ describe("Showcase S-631", () => {
   it("frames every steel wall completely and checks every member", () => {
     for (const id of ids.steel) expect(steel(model, id)).toMatchObject({ complete: true, code: { ok: true } });
     const r = steel(model);
-    expect([...new Set(r.design.map((d) => `${d.target}: ${d.status}, ${d.why}`))].filter((x) => !x.includes(": ok,"))).toEqual([]);
+    expect([...new Set(r.design.map((d) => `${d.target}: ${d.status}, ${d.why}`))].filter((x) => !x.includes(": ok,"))).toEqual([expect.stringMatching(/^Strapped panel A: not_checked, The building's lean/)]);
+    // Nothing says whether its shear has the building's lean in it. Every other check of it passes.
+    expect(r.design.find((d) => d.target === "Strapped panel A")!.checks.filter((c) => c.status !== "ok").map((c) => c.key).filter((k) => !k.startsWith("chord_end"))).toEqual(["sway"]);
     expect(new Set(r.coverage.map((c) => c.key)).size).toBe(r.members.length);
     // The south wall works out its uplift and its bracing. Passing members leave the others open while neither is settled.
-    expect([r.engineering, r.unresolved]).toEqual(["complete", []]);
+    expect([r.engineering, r.unresolved.map((x) => x.split(":")[0])]).toEqual(["open", ["Strapped panel A", expect.stringMatching(/lateral/i)]]);
     expect([steel(model, east).engineering, steel(model, east).unresolved.length]).toEqual(["open", 2]);
-    expect(r.items.filter((i) => i.status === "worked_out")).toHaveLength(6);
+    expect(r.items.filter((i) => i.status === "worked_out")).toHaveLength(5);
     for (const t of ["Common studs", "End studs", "Bridging as bracing", "Header at S631-D1, as assembled", "Jacks at S631-D1", "Kings at S631-D1", "Header at S631-N1, as assembled", "Jacks at S631-N1", "Kings at S631-N1"]) expect(r.design.map((d) => d.target)).toContain(t);
     expect(lint(model).filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
   });
@@ -87,6 +89,29 @@ describe("Showcase S-631", () => {
     expect(steel(later).findings.map((f) => f.code)).toContain("choice-stale");
   });
 
+  it("settles the strapped panel once its shear's lean is said, and makes an acceptance stale when what was said changes", () => {
+    type Panel = NonNullable<NonNullable<CfsWallSettingsInput["systems"]>["panels"]>[number];
+    const saying = (sway: Extract<Panel, { kind: "strap" }>["sway"], acceptedFor?: string) => steel(change(model, (s) => ({ ...s, design: { ...s.design!, ...(acceptedFor ? { acceptedFor } : {}) }, systems: { ...s.systems!, panels: s.systems!.panels!.map((p) => (p.kind === "strap" ? { ...p, sway } : p)) } })));
+    const factor = (b2: number, source = "TEST") => ({ kind: "factor", b2, method: "ASD", source }) as const;
+    const ratios = (r: ReturnType<typeof steel>) => r.design.flatMap((d) => d.checks.map((c) => [d.target, c.key, c.ratio]));
+    const included = { kind: "included", source: "TEST" } as const;
+    const said = saying(included);
+    expect([said.engineering, said.unresolved]).toEqual(["complete", []]);
+    expect(ratios(said)).toEqual(ratios(steel(model)));
+    const given = saying(factor(1.1));
+    expect(given.choice).toBe("none");
+    // The schedule prints the shear the panel was checked for.
+    const shear = (r: ReturnType<typeof steel>) => r.panels.find((p) => p.kind === "strap")!.shearLb;
+    expect(shear(given)).toBeCloseTo(shear(said) * 1.1, 6);
+    const answers = [undefined, included, { ...included, b2: 1.1 }, factor(1.1), factor(1.2), factor(1.1, "OTHER")] as const;
+    expect(new Set(answers.map((a) => saying(a).digest)).size).toBe(answers.length);
+    expect(answers.map((a) => saying(a, given.digest).choice)).toEqual(["stale", "stale", "stale", "current", "stale", "stale"]);
+    // Leaving it unsaid adds nothing to the fingerprint: what was accepted before is still accepted.
+    expect(saying(undefined).digest).toBe(steel(model).digest);
+    // A B2 for the other method stops the panel instead of being used.
+    expect(saying({ ...factor(1.1), method: "LRFD" }).design.find((d) => d.target === "Strapped panel A")).toMatchObject({ status: "not_checked", why: expect.stringMatching(/worked out for LRFD/) as string });
+  });
+
   it("says a load that isn't stated is not checked, never zero", () => {
     const r = steel(change(model, (s) => ({ ...s, design: { ...s.design!, headerPlf: {} } })));
     expect(r.design.filter((d) => d.target.startsWith("Header")).map((d) => d.status)).toEqual(["not_checked", "not_checked"]);
@@ -123,6 +148,21 @@ describe("Showcase S-631", () => {
       expect(steel(guest, south).members.map((m) => m.boxes)).toEqual(steel(model, south).members.map((m) => m.boxes));
       expect(JSON.stringify(guest.elements[south])).not.toMatch(/Synthetic|studAxialLb|cfs_design|cfs_products|cfs_systems|coating/);
     });
+  });
+
+  it("shows a strap wall and a sheathed wall worked out under S400-20, each with its finish and its lean", () => {
+    const words = JSON.stringify(withModelStatePacks(model, () => buildSheetSceneFor(model, STEEL_FRAMING_SHEET, { projectName: "Showcase" })));
+    for (const said of ["STRAP WALL UNDER S400-20", "SHEATHED WALL UNDER S400-20", "1.344 times nominal", "9680 lb across the wall", "S400-20 E1.3.2"]) expect(words).toContain(said);
+  });
+
+  it("shows a strap wall beside an opening whose two-stud chords are checked against punching through their track", () => {
+    const words = JSON.stringify(withModelStatePacks(model, () => buildSheetSceneFor(model, STEEL_FRAMING_SHEET, { projectName: "Showcase" })));
+    for (const said of ["STRAP WALL BESIDE AN OPENING, S240-20", "S240-20 B3.2.5.1(c)"]) expect(words).toContain(said);
+  });
+
+  it("shows a loaded stud's end beside an opening held by S100 G5 under LRFD", () => {
+    const words = JSON.stringify(withModelStatePacks(model, () => buildSheetSceneFor(model, STEEL_FRAMING_SHEET, { projectName: "Showcase" })));
+    for (const said of ["THE SAME BY LRFD, ONE LOADED STUD", "G5, Table G5-2"]) expect(words).toContain(said);
   });
 
   it("prints with nothing overlapping or cut off", () => {

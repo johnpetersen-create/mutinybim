@@ -29,14 +29,14 @@ const dependencyIds = (model: ModelState, el: BimElement): readonly string[] => 
 const reads = ["wall", "opening", "component", "determination"] as const;
 
 export const cfsWallInputsRule = (pack: string): RuleDef => ({
-  id: CFS_WALL_INPUTS_RULE_ID, version: 1, pack, severity: "error",
+  id: CFS_WALL_INPUTS_RULE_ID, version: 2, pack, severity: "error",
   title: "Steel wall framing that can't be framed, or a member over its strength",
   scope: "element", kinds: ["component"], reads, dependencyIds,
-  limits: "Only the walls, sizes and loads an engineer states. Strength covers what struct.cfs_member and the systems stated for the wall check, to AISI S100-16, S240-15 and S400-15.",
+  limits: "Only the walls, sizes and loads an engineer states. Strength covers what struct.cfs_member and the systems stated for the wall check, to AISI S100-16 and the recorded edition of S240 and S400, 2015 or 2020.",
   run: run("error", CFS_WALL_INPUTS_RULE_ID),
 });
 export const cfsWallReviewRule = (pack: string): RuleDef => ({
-  id: CFS_WALL_REVIEW_RULE_ID, version: 1, pack, severity: "warning",
+  id: CFS_WALL_REVIEW_RULE_ID, version: 2, pack, severity: "warning",
   title: "Steel wall framing to review: an unframed opening or corner, a member not checked, a size accepted for other loads, or a section the roll former can't make",
   scope: "element", kinds: ["component"], reads, dependencyIds,
   limits: "Track, headers as assembled, uplift, anchors and bracing panels are worked out from the wall once the engineer states their loads and connection strengths (struct.cfs_systems). Each stays open until its own checks are made or the engineer says where it is settled. Connections other than those are always the engineer's to state.",

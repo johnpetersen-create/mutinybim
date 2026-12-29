@@ -347,6 +347,8 @@ interface Props {
   userName: string
   userId: string
   initialView: BuildingModelView
+  /** A host's explicit 3D opening takes priority over a previously saved tab. */
+  preferInitial3D?: boolean
   /** An explicit sheet link takes priority over the last open document. */
   initialSheetNumber?: string
   initialHubSection?: ProjectHubSection
@@ -440,7 +442,7 @@ function ModelToolDock({ store, ...props }: Omit<ComponentProps<typeof ToolDock>
   return <ToolDock {...props} focus={focus} />
 }
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -1670,12 +1672,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (!index || openViewId) return
     const scopeKey = `${projectId}:${authorityModelId ?? 'default'}`
     if (restoredOpenScopeRef.current === scopeKey) return
+    const opening3D = !restoredOpenScopeRef.current && preferInitial3D && initialView === '3d'
     restoredOpenScopeRef.current = scopeKey
     setRestoredOpenScope(scopeKey)
     const scope = { projectId, modelId: authorityModelId, userId }
     const savedTabs = (readOpenTabs(scope) ?? []).filter((item) => tabStillThere(item, index))
     const requested = initialView === 'sheet' && initialSheetNumber ? index.sheets.find(sheet => sheet.number === initialSheetNumber) : null
-    const item: OpenItem | null = requested ? { kind: 'sheet', id: requested.id } : initialHubSection ? { kind: 'hub', section: initialHubSection } : null
+    const item: OpenItem | null = requested ? { kind: 'sheet', id: requested.id } : initialHubSection ? { kind: 'hub', section: initialHubSection } : opening3D ? { kind: 'model', mode: '3d' } : null
     if (item) {
       const next = withOpenedTab(savedTabs, item)
       tabsRef.current = next
@@ -1690,7 +1693,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setTabs(session.tabs)
     writeOpenTabs(scope, session.tabs)
     openItem(session.active)
-  }, [index, openViewId, initialView, initialSheetNumber, initialHubSection, projectId, authorityModelId, userId, openItem])
+  }, [index, openViewId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, projectId, authorityModelId, userId, openItem])
 
   const openedReview = useRef<string | null>(null)
   useEffect(() => {
@@ -4347,7 +4350,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
-            ...(live3dOpen && viewer && !scheduleGridOpen ? { vectorViewer: viewer } : {}),
+            ...(live3dOpen && viewer && !scheduleGridOpen ? { vectorViewer: viewer, scalarViewer: viewer } : {}),
             onOpenModel3d: () => openItem({ kind: 'model', mode: '3d' }),
             projectId,
             canEdit,

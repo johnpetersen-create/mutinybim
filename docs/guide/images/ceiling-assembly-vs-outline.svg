@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" width="880" height="430" role="img" aria-labelledby="title desc">
+  <title id="title">Synthetic ceiling: known assembly specification vs. assumed plan outline</title>
+  <desc id="desc">Two-panel diagram comparing a known ceiling assembly type (CLG-ACT-2x4, 5/8 in acoustic tile in 2 ft by 4 ft T-bar grid) on the left with an assumed 24 ft by 16 ft plan outline (384 ft^2 assumed, not field-measured) with potential unverified chase or bulkhead cutouts on the right.</desc>
+  <defs>
+    <pattern id="grid-2x4" x="510" y="172" width="35" height="17.5" patternUnits="userSpaceOnUse">
+      <rect width="35" height="17.5" fill="none" stroke="#94a3b8" stroke-width="0.9"/>
+    </pattern>
+    <pattern id="unverified-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="10" stroke="#b45309" stroke-width="1.2" opacity="0.6"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .bg { fill: #ffffff; }
+    .heading { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .card { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.4; rx: 8; }
+    .card-warn { fill: #fffbeb; stroke: #f59e0b; stroke-width: 1.4; rx: 8; }
+    .title-green { font: 700 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #15803d; }
+    .title-amber { font: 700 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b45309; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .body { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .mono { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #1e293b; }
+    .badge-ok { fill: #dcfce7; stroke: #86efac; stroke-width: 1; rx: 4; }
+    .badge-warn { fill: #fef3c7; stroke: #fcd34d; stroke-width: 1; rx: 4; }
+  </style>
+
+  <rect class="bg" x="0" y="0" width="880" height="430"/>
+
+  <!-- Header -->
+  <text class="heading" x="28" y="30">Known Ceiling Assembly vs. Assumed Plan Outline (Synthetic Example)</text>
+  <text class="sub" x="28" y="49">Naming an assembly type specifies what is built — it never verifies plan extent, cutouts, or measured quantity.</text>
+
+  <!-- LEFT PANEL: Known Assembly (Type) -->
+  <rect class="card" x="28" y="68" width="376" height="332"/>
+  <rect class="badge-ok" x="44" y="84" width="164" height="22"/>
+  <text class="title-green" x="52" y="99" style="font-size:11.5px;">KNOWN: Assembly Type</text>
+  <text class="label" x="44" y="128">Assembly ID: CLG-ACT-2x4</text>
+  <text class="body" x="44" y="146">2'-0" × 4'-0" acoustic lay-in tile (5/8" mineral fiber)</text>
+  <text class="body" x="44" y="162">on 15/16" suspended T-bar grid</text>
+
+  <!-- Assembly section sketch -->
+  <rect x="48" y="182" width="336" height="96" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1" rx="4"/>
+  <!-- Suspension wires -->
+  <line x1="120" y1="188" x2="120" y2="232" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <line x1="312" y1="188" x2="312" y2="232" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <text class="body" x="216" y="206" text-anchor="middle">Suspended hanger wires</text>
+  <!-- T-bar runners -->
+  <path d="M 110 250 L 130 250 M 120 232 L 120 250" stroke="#0f172a" stroke-width="2.4" fill="none"/>
+  <path d="M 302 250 L 322 250 M 312 232 L 312 250" stroke="#0f172a" stroke-width="2.4" fill="none"/>
+  <!-- Acoustic tile -->
+  <rect x="128" y="236" width="176" height="12" fill="#e2e8f0" stroke="#334155" stroke-width="1.4"/>
+  <text class="body" x="216" y="268" text-anchor="middle">5/8" ACT tile seated in 15/16" T-bar grid</text>
+
+  <!-- What assembly tells you -->
+  <text class="label" x="44" y="302">What naming CLG-ACT-2x4 tells you:</text>
+  <text class="body" x="52" y="320">• Layer buildup, tile thickness (5/8"), grid module (2'×4')</text>
+  <text class="body" x="52" y="338">• Finish / acoustic / fire-rating spec carried by the type</text>
+  <text class="label" x="44" y="364">What it does NOT tell you:</text>
+  <text class="body" x="52" y="382">• Where the ceiling stops, cutout holes, or true ft²</text>
+
+  <!-- RIGHT PANEL: Assumed Outline (Instance) -->
+  <rect class="card-warn" x="424" y="68" width="428" height="332"/>
+  <rect class="badge-warn" x="440" y="84" width="234" height="22"/>
+  <text class="title-amber" x="448" y="99" style="font-size:11.5px;">ASSUMED: Plan Outline (Field Verify)</text>
+  <text class="label" x="440" y="128">Placeholder RCP Boundary: 24'-0" × 16'-0"</text>
+  <text class="body" x="440" y="146">Computed polygon area = 384 ft² (assumed, NOT measured)</text>
+
+  <!-- Assumed RCP rectangle with dashed boundary & unverified chase region -->
+  <rect x="510" y="172" width="210" height="140" fill="#ffffff" stroke="#b45309" stroke-width="2.2" stroke-dasharray="8 4"/>
+  <rect x="510" y="172" width="210" height="140" fill="url(#grid-2x4)" opacity="0.65"/>
+
+  <!-- Potential unverified soffit / chase cutout inside assumed rectangle -->
+  <rect x="632.5" y="207" width="52.5" height="35" fill="#fef3c7" stroke="#b45309" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <rect x="632.5" y="207" width="52.5" height="35" fill="url(#unverified-hatch)"/>
+  <text class="label" x="658.75" y="221" text-anchor="middle" style="font-size:10.5px;fill:#92400e;">Chase?</text>
+  <text class="body" x="658.75" y="234" text-anchor="middle" style="font-size:10px;fill:#92400e;">6′ × 4′</text>
+
+  <!-- Dimension annotations on assumed rectangle -->
+  <text class="label" x="615" y="165" text-anchor="middle" style="fill:#b45309;">24'-0" (assumed)</text>
+  <text class="label" x="500" y="244" text-anchor="end" style="fill:#b45309;">16'-0"</text>
+  <text class="body" x="500" y="258" text-anchor="end" style="font-size:10.5px;fill:#92400e;">(assumed)</text>
+
+  <!-- Right-side boundary note -->
+  <text class="body" x="740" y="232" style="fill:#92400e;">Partition or</text>
+  <text class="body" x="740" y="247" style="fill:#92400e;">bulkhead edge</text>
+  <text class="body" x="740" y="262" style="fill:#92400e;">not field-</text>
+  <text class="body" x="740" y="277" style="fill:#92400e;">verified</text>
+
+  <!-- Bottom note inside right panel -->
+  <text class="label" x="440" y="336" style="fill:#92400e;">Quantity warning:</text>
+  <text class="body" x="440" y="354">• Plan area (384 ft²) reflects the placeholder outline only.</text>
+  <text class="body" x="440" y="372">• If field verification finds a 6'×4' chase (24 ft²), net area</text>
+  <text class="body" x="448" y="388">would be 360 ft² while CLG-ACT-2x4 stays unchanged.</text>
+</svg>

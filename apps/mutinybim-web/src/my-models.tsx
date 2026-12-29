@@ -4,6 +4,7 @@
  * page works without a script. `client/my-models.ts` adds Find, retries for
  * pictures still being drawn, local dates and focus.
  */
+import { cardHref, openingSheet } from "./model-opening";
 import type { ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { Button, buttonVariants, ChoiceChip, cn, Field, FieldHint, Input, Label, Menu, MenuItem, MenuPanel, MenuTrigger, NativeSelect, Paper, PaperDrawing } from "@permitzip/bim-ui";
@@ -60,7 +61,14 @@ const RAISED = "ring-2 ring-(--mutiny-selection) ring-offset-2 ring-offset-(--mu
 /** Spaces alone are no name. The browser says so before the form is sent, so nothing chosen in it is lost. */
 const NAMED = { pattern: ".*\\S.*", title: "Type a name" };
 
-const openHref = (id: string) => `/m/${id}?view=plan`;
+function MainLink({ id }: { id: string }) {
+  const target = openingSheet(id);
+  if (!target) return null;
+  if (target.branch !== "main") return <span>Opens a branch if shared · <a className="underline" href={`/m/${id}?view=plan`}>Open Main</a> · </span>;
+  if (target.sheet === "ifc") return <span>Linked IFC · Opens in 3D · </span>;
+  if (target.sheet === "level") return <span>Source contains only a level · </span>;
+  return <span>Opens sheet {target.sheet} · <a className="underline" href={`/m/${id}?view=3d&opening=1`}>3D</a> · </span>;
+}
 
 /** One sheet in the grid: paper, then its name with what you can do, then a line about it. */
 function Tile({ name, find = name, paper, actions, children, href, testid }: {
@@ -83,7 +91,7 @@ function Tile({ name, find = name, paper, actions, children, href, testid }: {
 /** The drawing opens the model too. The name beside it is the same link, so a keyboard or screen reader meets only that one. */
 function Picture({ id }: { id: string }) {
   return (
-    <a data-slot="model-picture" href={openHref(id)} aria-hidden="true" tabIndex={-1} className="block">
+    <a data-slot="model-picture" href={cardHref(id)} aria-hidden="true" tabIndex={-1} className="block">
       <Paper className={cn(SHEET, "transition-shadow hover:ring-2 hover:ring-(--mutiny-selection)")}>
         <PaperDrawing src={`/models/${id}/picture`} alt="No drawing yet" loading="lazy" decoding="async" data-model-picture="" className="p-3" />
         <span hidden data-no-picture="" className="absolute bottom-4 left-4 text-sm text-(--mutiny-muted)">No drawing yet</span>
@@ -141,10 +149,14 @@ function DeleteItem({ m, question }: { m: ModelRow; question: string }) {
   );
 }
 
+function ShareButton({ model: m }: { model: ModelRow }) {
+  return <Button asChild variant="ghost" className={QUIET}><a href={`/models/${m.id}/share`} aria-label={`Share ${m.name}`}>Share</a></Button>;
+}
+
 function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) {
   return (
-    <Tile name={m.name} find={organizations ? `${m.name} ${organizations}` : m.name} href={openHref(m.id)} paper={<Picture id={m.id} />} testid="own-model" actions={<>
-      <Button asChild variant="ghost" className={QUIET}><a href={`/models/${m.id}/share`} aria-label={`Share ${m.name}`}>Share</a></Button>
+    <Tile name={m.name} find={organizations ? `${m.name} ${organizations}` : m.name} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="own-model" actions={<>
+      <ShareButton model={m} />
       <MoreMenu name={m.name}>
         <MenuLink href={`/models/${m.id}/files`}>Files</MenuLink>
         <MenuLink href={`/models/${m.id}/publish-notes`}>Publish notes</MenuLink>
@@ -153,7 +165,7 @@ function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) 
         <DeleteItem m={m} question={`Delete “${m.name}”? People editing it are disconnected and lose access, and its printed and issued sets are deleted. This can't be undone from here.`} />
       </MoreMenu>
     </>}>
-      {organizations && `Shared with ${organizations} · `}<Day iso={m.updated_at} relative />
+      {organizations && `Shared with ${organizations} · `}<MainLink id={m.id} /><Day iso={m.updated_at} relative />
     </Tile>
   );
 }
@@ -161,10 +173,11 @@ function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) 
 function SharedModel({ m }: { m: SharedModelRow }) {
   const whose = `${m.owner_name}${m.team_names.length > 0 ? ` via ${m.team_names.join(", ")}` : ""}`;
   return (
-    <Tile name={m.name} find={`${m.name} ${whose}`} href={openHref(m.id)} paper={<Picture id={m.id} />} testid="shared-model" actions={
+    <Tile name={m.name} find={`${m.name} ${whose}`} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="shared-model" actions={<>
+      <ShareButton model={m} />
       <MoreMenu name={m.name}><MenuLink href={`/models/${m.id}/files`}>Files</MenuLink></MoreMenu>
-    }>
-      {whose}, <Day iso={m.updated_at} relative />{m.role === "edit" ? null : ", view only"}
+    </>}>
+      <MainLink id={m.id} />{whose}, <Day iso={m.updated_at} relative />{m.role === "edit" ? null : ", view only"}
     </Tile>
   );
 }
@@ -172,14 +185,14 @@ function SharedModel({ m }: { m: SharedModelRow }) {
 function OwnTemplate({ m, canStart }: { m: ModelRow; canStart: boolean }) {
   const start = `${TEMPLATE_START}${m.id}`;
   return (
-    <Tile name={m.name} href={openHref(m.id)} paper={<Picture id={m.id} />} testid="own-template" actions={<>
+    <Tile name={m.name} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="own-template" actions={<>
       {canStart && (
         <Button asChild variant="ghost" className={QUIET}>
           <a href={`/models?start=${encodeURIComponent(start)}#new-model`} data-start={start} aria-label={`Start a model from ${m.name}`}>Start a model</a>
         </Button>
       )}
       <MoreMenu name={m.name}>
-        <MenuLink href={openHref(m.id)}>Edit</MenuLink>
+        <MenuLink href={cardHref(m.id)}>Edit</MenuLink>
         <RenameItem m={m} />
         <DeleteItem m={m} question={`Delete the template “${m.name}”? Models already made from it stay as they are. This can't be undone from here.`} />
       </MoreMenu>

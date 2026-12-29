@@ -5,6 +5,7 @@ export * from "./read-plan";
 export * from "./underlay-alignment";
 export * from "./underlay-revision";
 export * from "./underlay-vector-marks";
+export * from "./underlay-vector-mark-search";
 export * from "./analytical-boundaries";
 export { planPiecesOutside } from "./uncovered-plan";
 export { OverheadReader, type SlabOverhead } from "./overhead";

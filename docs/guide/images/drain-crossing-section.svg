@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 500" width="880" height="500" role="img" aria-labelledby="title desc">
+  <title id="title">Synthetic section of a 4-inch drain crossing beneath a structural beam</title>
+  <desc id="desc">Longitudinal section showing a beam with underside at EL 10'-6" (126.000 in), a 4-inch Schedule 40 PVC drain flowing left to right with centerline at EL 9'-9" (117.000 in), inside-bottom invert at EL 9'-6.987" (114.987 in), bare outside top at EL 9'-11.250" (119.250 in), 1-inch wrap insulation outside top at EL 10'-0.250" (120.250 in), and clear vertical gaps measured up to the beam underside.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0369a1"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <pattern id="beam-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="12" stroke="#64748b" stroke-width="1.2"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .bg { fill: #ffffff; }
+    .heading { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .label-muted { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .label-green { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #15803d; }
+    .label-amber { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b45309; }
+    .label-blue { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0369a1; }
+    .datum { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .callout-box { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1; rx: 4; }
+  </style>
+
+  <!-- Canvas -->
+  <rect class="bg" x="0" y="0" width="880" height="500"/>
+
+  <!-- Header -->
+  <text class="heading" x="28" y="30">Synthetic Longitudinal Section: Drain Pipe Crossing Beneath Beam (Not to Scale)</text>
+  <text class="sub" x="28" y="49">All elevations measured upward from the same datum: Level 1 Finished Floor = EL 0'-0" (0.000 in / 0 mm)</text>
+
+  <!-- Level 2 / Top of Beam reference line -->
+  <line x1="28" y1="74" x2="600" y2="74" stroke="#94a3b8" stroke-width="1" stroke-dasharray="6 4"/>
+  <text class="label-muted" x="32" y="69">Top of beam (Level 2) = EL 12'-0" (144.000 in / 3,657.60 mm)</text>
+
+  <!-- Structural Beam B-1 in cross section -->
+  <rect x="270" y="74" width="160" height="106" fill="#e2e8f0" stroke="#1e293b" stroke-width="2.2"/>
+  <rect x="270" y="74" width="160" height="106" fill="url(#beam-hatch)" opacity="0.55"/>
+  <rect x="303" y="108" width="94" height="36" fill="#ffffff" stroke="#94a3b8" stroke-width="1" rx="3"/>
+  <text class="label" x="350" y="124" text-anchor="middle">Beam B-1</text>
+  <text class="label-muted" x="350" y="139" text-anchor="middle">12" W × 18" D</text>
+
+  <!-- Beam underside reference line -->
+  <line x1="28" y1="180" x2="625" y2="180" stroke="#0f172a" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text class="label" x="633" y="177">Beam underside (BOB)</text>
+  <text class="label-muted" x="633" y="193">EL 10'-6" (126.000 in / 3,200.40 mm)</text>
+
+  <!-- Optional 1" Wrap Insulation Envelope (dashed outer sleeve) -->
+  <rect x="65" y="254" width="490" height="134" fill="#fef3c7" fill-opacity="0.38" stroke="#b45309" stroke-width="1.6" stroke-dasharray="7 4"/>
+
+  <!-- Bare Pipe Wall (outer solid wall) -->
+  <rect x="65" y="276" width="490" height="90" fill="#cbd5e1" stroke="#0f172a" stroke-width="2"/>
+
+  <!-- Pipe Interior Bore (hollow inside wall) -->
+  <rect x="65" y="287" width="490" height="68" fill="#e0f2fe" stroke="#0f172a" stroke-width="1.2"/>
+
+  <!-- Pipe Centerline -->
+  <line x1="45" y1="321" x2="575" y2="321" stroke="#64748b" stroke-width="1.1" stroke-dasharray="10 4 2 4"/>
+
+  <!-- Flow Direction Arrow inside bore -->
+  <line x1="115" y1="321" x2="240" y2="321" stroke="#0369a1" stroke-width="2.6" marker-end="url(#arrow-blue)"/>
+  <text class="label-blue" x="175" y="311" text-anchor="middle">FLOW DIRECTION</text>
+  <line x1="435" y1="321" x2="525" y2="321" stroke="#0369a1" stroke-width="2.6" marker-end="url(#arrow-blue)"/>
+
+  <!-- Pipe Assembly Surfaces: right-hand elevation callouts -->
+  <!-- 1. Outside top WITH 1" wrap insulation -->
+  <line x1="555" y1="254" x2="625" y2="254" stroke="#b45309" stroke-width="1.3"/>
+  <circle cx="555" cy="254" r="3" fill="#b45309"/>
+  <text class="label-amber" x="633" y="250">Outside top + 1" wrap insulation</text>
+  <text class="label-muted" x="633" y="265">EL 10'-0.250" (120.250 in / 3,054.35 mm)</text>
+
+  <!-- 2. Bare outside top of pipe -->
+  <line x1="555" y1="276" x2="625" y2="294" stroke="#15803d" stroke-width="1.3"/>
+  <circle cx="555" cy="276" r="3" fill="#15803d"/>
+  <text class="label-green" x="633" y="293">Bare outside top of pipe (OD/2)</text>
+  <text class="label-muted" x="633" y="308">EL 9'-11.250" (119.250 in / 3,028.95 mm)</text>
+
+  <!-- 3. Pipe centerline -->
+  <line x1="575" y1="321" x2="625" y2="334" stroke="#475569" stroke-width="1.2"/>
+  <circle cx="555" cy="321" r="2.8" fill="#475569"/>
+  <text class="label" x="633" y="335">Pipe centerline (CL)</text>
+  <text class="label-muted" x="633" y="350">EL 9'-9" (117.000 in / 2,971.80 mm)</text>
+
+  <!-- 4. Inside-bottom invert -->
+  <line x1="555" y1="355" x2="625" y2="376" stroke="#0369a1" stroke-width="1.5"/>
+  <circle cx="555" cy="355" r="3.2" fill="#0369a1"/>
+  <text class="label-blue" x="633" y="377">Inside-bottom invert (INV)</text>
+  <text class="label-muted" x="633" y="392">EL 9'-6.987" (114.987 in / 2,920.67 mm)</text>
+
+  <!-- 5. Pipe wall note at bottom -->
+  <text class="label-muted" x="310" y="407" text-anchor="middle">4" nom. Schedule 40 PVC: OD = 4.500 in (114.3 mm), wall = 0.237 in (6.02 mm), ID = 4.026 in (102.26 mm)</text>
+
+  <!-- Vertical Gap Dimension 1: Bare Pipe Gap (180 -> 276) -->
+  <line x1="315" y1="183" x2="315" y2="273" stroke="#15803d" stroke-width="2" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)"/>
+  <rect x="75" y="196" width="228" height="44" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" rx="4"/>
+  <text class="label-green" x="189" y="214" text-anchor="middle">Bare gap (no insulation): 6.750 in</text>
+  <text class="label-muted" x="189" y="230" text-anchor="middle">126.000 − 119.250 in (6¾" / 171.45 mm)</text>
+  <line x1="303" y1="220" x2="315" y2="220" stroke="#15803d" stroke-width="1.2"/>
+
+  <!-- Vertical Gap Dimension 2: Insulated Assembly Gap (180 -> 254) -->
+  <line x1="385" y1="183" x2="385" y2="251" stroke="#b45309" stroke-width="2" marker-start="url(#arrow-amber)" marker-end="url(#arrow-amber)"/>
+  <rect x="398" y="195" width="218" height="44" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.2" rx="4"/>
+  <text class="label-amber" x="507" y="213" text-anchor="middle">With 1" wrap insulation: 5.750 in</text>
+  <text class="label-muted" x="507" y="229" text-anchor="middle">126.000 − 120.250 in (5¾" / 146.05 mm)</text>
+  <line x1="385" y1="217" x2="398" y2="217" stroke="#b45309" stroke-width="1.2"/>
+
+  <!--Datum Baseline -->
+  <line x1="28" y1="454" x2="852" y2="454" stroke="#334155" stroke-width="2"/>
+  <polygon points="48,454 38,442 58,442" fill="#334155"/>
+  <text class="datum" x="68" y="448">DATUM: Level 1 Finished Floor = EL 0'-0" (0.000 in / 0 mm)</text>
+  <text class="sub" x="68" y="476">Gap is always measured from beam underside to the outside top of the pipe assembly — never to the inside-bottom invert or centerline.</text>
+</svg>

@@ -1937,6 +1937,15 @@ export interface SetPartClassSpec {
 }
 const SET_PART_CLASS_OPTIONS = knownOptionKeys<SetPartClassSpec>({ parts: true, type: true, classId: true });
 
+/** `equipment.setDiscipline`: the parts, and the trade they belong to. */
+export interface SetPartDisciplineSpec {
+  /** The placed parts: ids, or what `equipment.place` returned. */
+  readonly parts: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** `"plumbing"`, `"mechanical"`, … or null for the discipline the part's category gives it. */
+  readonly discipline: string | null;
+}
+const SET_PART_DISCIPLINE_OPTIONS = knownOptionKeys<SetPartDisciplineSpec>({ parts: true, discipline: true });
+
 /** `equipment.changeLevel`: the parts, the level they go to, what stays the same, and the slab or roof they stand on there. */
 export interface ChangeLevelSpec {
   /** The placed parts: ids, or what `equipment.place` returned. */
@@ -4368,6 +4377,23 @@ export const building = {
     ctx.edit({ type: "move_elements", ids: typeof ids === "string" ? [ids] : [...ids], delta: planMm(delta, "Delta") });
   },
   /**
+   * Move a whole slab without drawing it again: across by `by`, up or down by `rise` (negative lowers), or both. Its holes, slope
+   * and turned-down edges go with it, and it keeps its id, thickness, area and values. Parts standing on it follow, with what is
+   * mounted on them and their connected runs. Walls bound to its surface are measured again where it lands. Refused in words, and
+   * nothing moves, when a wall would lose the surface it is tied to, a connected run can't follow, or something is locked.
+   * Pipes and ducts that only pass through a hole stay: check clashes after.
+   */
+  moveSlab(ctx: ScriptContext, slabId: string, move: { readonly by?: PlanPoint; readonly rise?: Measure }): void {
+    if (!move.by && !move.rise) throw new ScriptRunError("building.moveSlab needs `by`, `rise` or both: how far across, and how far up or down.");
+    onWorking(ctx, "building.moveSlab", (model) => {
+      const el = model.elements[slabId];
+      if (!el) throw new ScriptRunError(`"${slabId}" isn't in the script's model. Check the id, and include "slab" in reads.kinds.`);
+      if (el.kind !== "slab") throw new ScriptRunError(`"${slabId}" is ${/^[aeiou]/.test(el.kind) ? "an" : "a"} ${el.kind.replace(/[._]/g, " ")}, not a slab; building.moveSlab moves slabs only.`);
+    });
+    const dzMm = move.rise ? mm(move.rise, "Rise") : 0;
+    ctx.edit({ type: "move_elements", ids: [slabId], delta: move.by ? planMm(move.by, "By") : { x: 0, y: 0 }, ...(dzMm !== 0 ? { dzMm } : {}) });
+  },
+  /**
    * Copy beams, columns, footings and parts by a plan delta, as Copy and Paste in the editor do; returns the new ids in the order
    * given. A copy keeps its level, heights, section, material and values and starts unlocked with no mark and no IFC identity.
    * A reference or anchor between two copied elements joins their copies; one to an element left behind is dropped.
@@ -6449,6 +6475,23 @@ export const equipment = {
   },
 
   /**
+   * Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full
+   * and others leave them grey: a booster made as mechanical equipment, put on its plumbing sheet. Each part keeps
+   * its id, place, values and connections, and its type and every other part of that category stay as they are.
+   * Refused: a discipline the model doesn't know, or one that what the part connects to rules out (a pump with
+   * water ports as fire protection). `null` goes back to the category's own. To change one view only, leave the
+   * part alone and give the view `categoryOverrides: { <category>: { halftone: false } }`.
+   */
+  setDiscipline(ctx: ScriptContext, spec: SetPartDisciplineSpec): readonly string[] {
+    assertKnownOptions(spec, SET_PART_DISCIPLINE_OPTIONS, "equipment.setDiscipline");
+    const ids = [...new Set(placedPartIds(spec.parts))];
+    if (ids.length === 0) throw new ScriptRunError("equipment.setDiscipline needs at least one part.");
+    if (spec.discipline !== null && typeof spec.discipline !== "string") throw new ScriptRunError('equipment.setDiscipline needs `discipline`: "plumbing", "mechanical" or another the model knows, or null for the category\'s own.');
+    for (const chunk of chunkElementIds(ids)) ctx.edit({ type: "set_part_discipline", elementIds: chunk, discipline: spec.discipline });
+    return ids;
+  },
+
+  /**
    * Moves placed parts to another level (`set_part_level`). Each keeps its id,
    * type, mark, values, plan position, rotation, its service links and the
    * runs joined to it. `keep: "offset"` (default) keeps its height above the
@@ -6521,6 +6564,15 @@ export const equipment = {
       mounted.push({ partId, wallId: resolved.host.elementId, side: resolved.host.side, stationMm: resolved.host.stationMm });
     }
     return mounted;
+  },
+
+  /**
+   * Say which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall. Clash
+   * checks then leave out the overlap with that element, for as long as the part stands inside it. What comes out of it
+   * is `cast-in-host`, and every other clash of the part stays. Nothing moves. Null takes the statement off.
+   */
+  castIn(ctx: ScriptContext, partIds: string | readonly string[], host: string | null): void {
+    ctx.edit({ type: "set_cast_in", partIds: typeof partIds === "string" ? [partIds] : [...partIds], hostId: host });
   },
 
   /**

@@ -1,5 +1,6 @@
 import { catalogElementId, pipeSegmentOf, pipeFamilyOf, type BimElement, type MepSystem, type ModelState, type PipeDesign } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetCitation, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
+import { round } from "@permitzip/bim-calc";
 import { fastestWaterPipe, pressureResultOf, waterPressureParts } from "../fields/water";
 import { DEMAND_CURVE_LABELS } from "../routing/pipe/demand-curves";
 import { directWaterFlow, pipeSystemReportOf, PRESSURE_TOLERANCE_PSI } from "../routing/pipe/hydraulics";
@@ -195,7 +196,7 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
         : `${curveName}; branches capped at simultaneous fixture flow (IPC Table 604.3).`,
     },
     ...(report?.flowTest
-      ? [{ section: "Hydrant / service flow test", note: `Supply ${report.flowTest.availableAtDesignPsi} psi at design flow from ${report.flowTest.staticPsi} psi static / ${report.flowTest.residualPsi} psi @ ${report.flowTest.testGpm} gpm (N^1.85).` }]
+      ? [{ section: "Hydrant / service flow test", note: `Supply ${round(report.flowTest.availableAtDesignPsi, 3)} psi at design flow from ${report.flowTest.staticPsi} psi static / ${report.flowTest.residualPsi} psi @ ${report.flowTest.testGpm} gpm (N^1.85).` }]
       : []),
     ...(report && report.deviceLosses.length > 0
       ? [{ section: "Inline device losses", note: `Modeled drops: ${report.deviceLosses.map((d) => `${d.label} (${Math.round(d.lossPsi * 100) / 100} psi, ${d.basis})`).join(", ")}.` }]
