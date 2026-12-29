@@ -5,7 +5,7 @@
  * thin as 12.8 mm thick, but the gap reported is the one to the wall as it is.
  */
 import { wallCutsOf, withUpgradePolicy, type BimElement, type RunSize, type Wall, type WallRecess } from "@permitzip/bim-kernel";
-import { clearanceEvidence, clearanceReadings, elementShape, type Convex } from "../src";
+import { clearanceEvidence, clearanceReadings, DEFAULT_LINT_CONFIG, elementShape, LintEngine, type Convex } from "../src";
 import { Model, SUPPLY } from "./fixtures";
 
 const recess = (over: Partial<WallRecess> = {}): WallRecess => ({ id: "r", kind: "recess", face: "left", fromMm: 0, toMm: 8000, bottomMm: 500, topMm: 2000, depthMm: 100, ...over });
@@ -67,11 +67,11 @@ describe("the gap to a recessed wall", () => {
       expect(touching.gapMm).toBeCloseTo(0, 2);
       expect(touching.overlapMm).toBeUndefined();
     }
-    // 1 mm into the 10 mm left: the check goes by 3.8 mm, and the words don't call that the depth.
+    // 1 mm into the 10 mm left: the check goes by 3.8 mm, and the words say so.
     const shallow = evidence(model([recess({ depthMm: 190 })], -66));
     expect(shallow).toMatchObject({ gapMm: 0, leastMm: 0, thinWall: true });
-    expect(shallow.overlapMm).toBeCloseTo(3.8, 6);
-    expect(shallow.note).toContain("more than the real depth");
+    expect(shallow.overlapMm).toBeCloseTo(1, 6);
+    expect(shallow.note).toMatch(/^The solids overlap by 1 mm\..* goes by 3\.8 mm\.$/);
     const inside = evidence(model([recess()], -20));
     expect(inside).toMatchObject({ gapMm: 0, leastMm: 0 });
     expect(inside.overlapMm).toBeCloseTo(45, 6);
@@ -106,6 +106,36 @@ describe("the gap to a recessed wall", () => {
     const lower = evidence(model(cuts, 65, 1205));
     expect(lower.gapMm).toBeCloseTo(20, 6);
     expect(lower.leastMm).toBeCloseTo(13.5, 6);
+  });
+});
+
+describe("a soft clash beside thin wall at a recess", () => {
+  const found = (y: number, size: RunSize = SQUARE) => {
+    const engine = new LintEngine();
+    // 5 mm of wall is left, its near side at y = -95.
+    engine.build(model([recess({ depthMm: 195 })], y, 1250, size).head);
+    return engine.check({ config: DEFAULT_LINT_CONFIG, ids: ["d-s1"] }).filter((f) => f.rule.startsWith("clash")).map((f) => [f.rule, f.message, f.fix?.hint]);
+  };
+  const why = "; the check takes the wall at a recess as a little thicker than it is)";
+
+  it.each([
+    // The check itself reads an overlap of 4.8 mm here, so it asks for 55.6 mm more room.
+    ["3 mm off", -67, `is 0.118" from wall Wall (clearance 0'-2"${why}`, `0'-2 1/4"`],
+    ["touching it", -70, `touches wall Wall (clearance 0'-2"${why}`, `0'-2 5/16"`],
+    ["2 mm into it", -72, `overlaps wall Wall by 0.079" (clearance 0'-2"${why}`, `0'-2 7/16"`],
+    ["53 mm off, which only the check's wall makes too close", -17, `may be too close to wall Wall: 1.78" to 2.087" (clearance 0'-2"${why}`, `0'-0 1/4"`],
+  ])("gives the real figure for a duct %s", (_where, y, words, room) => {
+    const [only, ...more] = found(y);
+    expect(more).toEqual([]);
+    expect(only?.[0]).toBe("clash-soft");
+    expect(only?.[1]).toContain(words);
+    expect(only?.[2]).toContain(room);
+  });
+
+  it("is worded as ever where the check's wall is the real one", () => {
+    const engine = new LintEngine();
+    engine.build(model([recess()], 35).head);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG, ids: ["d-s1"] }).filter((f) => f.rule === "clash-soft").map((f) => f.message)).toEqual([expect.stringMatching(/is 0\.394" from wall Wall \(clearance 0'-2"\)$/)]);
   });
 });
 

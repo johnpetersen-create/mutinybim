@@ -6,10 +6,11 @@ import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap"
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
 import { nearPlumb, type BodyRecord } from "../../index-state";
-import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
+import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, elementShape, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
 import { storedDuct } from "../../stored-mechanical";
 import { linkedMountOf, type LinkedMount } from "../../linked-mount";
 import { FIT_SLACK_MM, fitInStudSpace, squareToWall, studExitWords, studOverrunWords, type StudExit, withinWallHeights, type StudOverrun } from "../../stud-space";
+import { pairAsItIs, RECESS_REASON } from "../../wall-as-it-is";
 import { clip, feet } from "../format";
 import { emitNotChecked } from "../not-checked";
 import type { RuleContext, RuleDef } from "../registry";
@@ -814,6 +815,15 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
   return out;
 }
 
+/** How `el` really stands to a wall with recesses, where that isn't what the check measured. */
+function realToRecessed(ctx: RuleContext, el: BimElement, p: PairResult): PairMeasure | null | undefined {
+  const wall = p.other.elementId ? ctx.model.elements[p.other.elementId] : undefined;
+  if (wall?.kind !== "wall" || !wall.cuts) return undefined;
+  const asItIs = elementShape(ctx.model.elements, wall, (name) => ctx.elevationOfLevel(name))?.asItIs;
+  const body = ctx.body(el.id);
+  return asItIs && body ? pairAsItIs(ctx.model.elements, body, { ...p.other, asItIs }, p.measure) : undefined;
+}
+
 function otherName(ctx: RuleContext, b: BodyRecord): string {
   if (b.linked) return `${b.linked.name || b.linked.ifcClass} (linked)`;
   return b.elementId ? ctx.name(b.elementId) : b.key;
@@ -1342,6 +1352,17 @@ export const coordinationRules: readonly RuleDef[] = [
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);
+        const real = realToRecessed(ctx, el, p);
+        if (real) {
+          // The check's own figure still decides. The words give the real one, and the room the check asks for.
+          const short = p.clearanceMm - (p.measure.kind === "gap" ? p.leastMm ?? p.measure.gapMm : -p.measure.depthMm);
+          const how = real.kind === "overlap" ? `overlaps ${b} by ${fineLengthText(real.depthMm, units)}`
+            : real.gapMm === 0 ? `touches ${b}`
+              : real.gapMm < p.clearanceMm ? `is ${fineLengthText(real.gapMm, units)} from ${b}`
+                : `may be too close to ${b}: ${fineLengthText(Math.max(0, p.clearanceMm - short), units)} to ${fineLengthText(real.gapMm, units)}`;
+          emitPair(ctx, "clash-soft", "warning", el, p, `${a} ${how} (clearance ${clearance}; ${RECESS_REASON})`, `give ${a} ${lengthText(short, units, { round: "up" })} more room`, moveTool(el));
+          continue;
+        }
         if (p.measure.kind === "gap" && p.leastMm !== undefined) {
           // Clear on the sampled corners only: the real gap is somewhere between the two figures, and may be inside the clearance.
           const gap = p.measure.gapMm, least = p.leastMm;

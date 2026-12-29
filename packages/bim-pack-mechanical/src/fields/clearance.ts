@@ -42,7 +42,7 @@ export const CLEARANCE_FIELD_PROVIDER: FieldProvider = {
       const clearance = lengthText(near.clearanceMm, units);
       if (near.gapMm <= 0) return `Meets ${near.name} (clearance ${clearance})`;
       if (near.gapMm >= near.clearanceMm) {
-        return `May be too close to ${near.name}: ${fineLengthText(near.leastMm, units)} to ${fineLengthText(near.gapMm, units)} (clearance ${clearance}; ${near.thinWall ? "the check takes the thin wall at a recess as thicker than it is" : "round sections measured as 12-sided"})`;
+        return `May be too close to ${near.name}: ${fineLengthText(near.leastMm, units)} to ${fineLengthText(near.gapMm, units)} (clearance ${clearance}; ${near.thinWall ? "the check takes the wall at a recess as a little thicker than it is" : "round sections measured as 12-sided"})`;
       }
       return `${fineLengthText(near.gapMm, units)} from ${near.name} (clearance ${clearance})`;
     },
@@ -68,7 +68,7 @@ export const CLEARANCE_FIELD_PROVIDER: FieldProvider = {
       const verdict = e.leastMm < e.clearanceMm ? "Reported" : "Passes";
       const why = e.leastMm === e.gapMm
         ? `the gap, ${fineLengthText(e.gapMm, units)}, is ${e.leastMm < e.clearanceMm ? "inside" : "clear of"} the clearance, ${clearance}`
-        : `the least gap, ${fineLengthText(e.leastMm, units)}, is ${e.leastMm < e.clearanceMm ? "inside" : "clear of"} the clearance, ${clearance}, ${e.thinWall ? "as the check takes the thin wall at a recess as thicker than it is. The gap to the wall as it is measures" : "though the corners measure"} ${fineLengthText(e.gapMm, units)}`;
+        : `the least gap, ${fineLengthText(e.leastMm, units)}, is ${e.leastMm < e.clearanceMm ? "inside" : "clear of"} the clearance, ${clearance}, ${e.thinWall ? "as the check takes the wall at a recess as a little thicker than it is. The gap to the wall as it is measures" : "though the corners measure"} ${fineLengthText(e.gapMm, units)}`;
       return `${verdict}: ${why}. ${how}.`;
     },
   }],

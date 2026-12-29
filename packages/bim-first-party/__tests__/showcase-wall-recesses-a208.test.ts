@@ -51,6 +51,11 @@ describe("Showcase A-208: recesses in a wall", () => {
     expect(clashes(model.elements)).toEqual([]);
     const { cuts: _cuts, ...whole } = wall;
     expect(clashes({ ...model.elements, [dragged]: whole })).toEqual(["clash-hard"]);
+    // The same cabinet 2 ft further along, where the wall has no recess.
+    const placed = model.elements[cabinet];
+    if (placed?.kind !== "part" || placed.host?.kind !== "wall_face") throw new Error("the cabinet isn't on the wall");
+    const beside = { ...placed, position: { ...placed.position, x: placed.position.x + 2 * FT }, host: { ...placed.host, stationMm: placed.host.stationMm + 2 * FT } };
+    expect(clashes({ ...model.elements, [cabinet]: beside })).toEqual(["clash-hard"]);
     const evidence = clearanceEvidence(model.elements, cabinet, dragged);
     expect(evidence.status).toBe("measured");
     expect(evidence.gapMm).toBeCloseTo(12.7, 1);
