@@ -214,6 +214,29 @@ describe("the pressure check uses the solve before formatting", () => {
     expect(sheet(branch(54.71795)).passes).toBe(0);
   });
 
+  test("hydrant supply retains the flow-test drop through the fixture pressure check", () => {
+    // NFPA 291 flow-test curve at 1.47 gpm, then Hazen-Williams in 2.75 m of 1/2 inch Type L copper.
+    // Rounding the supply to 55 psi would turn 54.829936 psi into a pass at 54.83 psi.
+    const flowTest = { staticPsi: 55, residualPsi: 35, testGpm: 500 };
+    const supply = 55 - (55 - 35) * (1.47 / 500) ** 1.85;
+    const residual = supply - (2750 / 304.8) * 4.52 * (1.47 / 140) ** 1.852 / 0.545 ** 4.8704;
+    function testedBranch(minFixturePressurePsi: number) {
+      const m = new K15Model();
+      run(m, "feed", 0, 2750, 0.5);
+      load(m, "feed-s1", 1, "A");
+      design(m, { minFixturePressurePsi });
+      m.ok({ type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "check", flowTests: { "sys-cw": flowTest } } } as never);
+      return m;
+    }
+    const m = testedBranch(54.83);
+    expect(report(m).pass).toBe(false);
+    expect(report(m).supplyPsi).toBeCloseTo(supply, 9);
+    expect(report(m).critical?.pressure).toBeCloseTo(residual, 9);
+    expect(sheet(m).passes).toBe(0);
+    expect(sheet(testedBranch(54.82)).passes).toBe(1);
+    expect(sheet(m, { supplyPsi: 55 }).passes).toBe(1);
+  });
+
   test("the worked verdict follows the solver at the numeric tolerance boundary", () => {
     const residual = report(branch(25)).critical!.pressure;
     for (const delta of [-2e-9, 0, 5e-10, 2e-9]) {

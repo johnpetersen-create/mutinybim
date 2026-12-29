@@ -1701,6 +1701,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1170",
       "A-1171",
       "A-1172",
+      "A-1173",
       "A-1260",
       "A-151",
       "A-201",
@@ -1784,6 +1785,7 @@ describe("createShowcaseDemoModel", () => {
       "FP-602",
       "FP-604",
       "FP-607",
+      "FP-609",
       "G-011",
       "G-012",
       "G-019",
@@ -1906,12 +1908,14 @@ describe("createShowcaseDemoModel", () => {
       "G-950",
       "G-951",
       "G-952",
+      "G-954",
       "G-955",
       "G-957",
       "G-958",
       "G-962",
       "G-963",
       "G-965",
+      "G-967",
       "G-970",
       "G-971",
       "G-975",
@@ -2181,6 +2185,11 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "FP-607") {
         const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const label of ["FP607-A", "FP607-B", "fp607-valve", "fp607-size-f1", "fp607-size-f2", "Tee losses omitted", "No supply or compliance assessment"])
+          expect(plan).toContain(drawingCaps(label));
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+      } else if (sh.number === "FP-609") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["FP609-A", "FP609-B", "35.632 gpm at 14.761 psi", "37.381 psi available", "22.620 psi margin", "No extrapolation"])
           expect(plan).toContain(drawingCaps(label));
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "FP-604") {
@@ -3150,6 +3159,10 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("RECORD SET CHECK — AS-BUILT A-101 AND A-106");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-967") {
+        // One live schedule: Building B's units in one stage at two grid crossings (showcase-inspection-checklist.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(60);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g967-stage-grid-checklist")).toBe(true);
       } else if (sh.number === "G-986") {
         // One live schedule: Level 1's dampers with a box per check (showcase-inspection-checklist.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);

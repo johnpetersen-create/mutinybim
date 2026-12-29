@@ -3,6 +3,7 @@ import { FormulaError } from "../part-model/formula";
 import { paramNamed, paramValue } from "../parts";
 import { angleBetween, dist3, partConnector, portInfo } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
+import { isLiveElement } from "../store";
 import type { ModelState, PartInstance, PartTypeElement } from "../types";
 
 /**
@@ -71,12 +72,12 @@ function placedConnector(part: PartInstance, type: PartTypeElement, port: string
 
 function poseOf(elements: ModelState["elements"], { elementId, port }: ConnectorEnd): ConnectorPose | string {
   const part = elements[elementId];
-  if (part?.kind !== "part") return `${elementId || "A part with no ID"} isn't a placed part in this model.`;
+  if (!isLiveElement(part) || part.kind !== "part") return `${elementId || "A part with no ID"} isn't a placed part in this model.`;
   const name = part.mark || elementId;
   if (part.planned) return `${name} isn't placed yet, so it has no position.`;
   const type = elements[part.typeId], level = elements[part.levelId];
-  if (type?.kind !== "part_type") return `${name}'s part type isn't in this model.`;
-  if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) return `${name}'s level isn't in this model or has no height, so its height isn't known.`;
+  if (!isLiveElement(type) || type.kind !== "part_type") return `${name}'s part type isn't in this model.`;
+  if (!isLiveElement(level) || level.kind !== "level" || !Number.isFinite(level.elevationMm)) return `${name}'s level isn't in this model or has no height, so its height isn't known.`;
   const found = placedConnector(part, type, port);
   if (typeof found === "string") return `Connector "${port}" on ${name} can't be worked out: ${found}.`;
   if (!found && (typeof port !== "string" || !port)) return `Give a connector ID on ${name}.`;
@@ -98,7 +99,7 @@ function checkedPose(
 /** Use the same outward direction as route_run. A flex chord need not follow its end tangent. */
 function runPose(elements: ModelState["elements"], { elementId, port }: ConnectorEnd): ConnectorPose | string {
   const run = elements[elementId];
-  if (run?.kind !== "run_segment" && run?.kind !== "run_fitting") return `${elementId} isn't a run segment or fitting in this model.`;
+  if (!isLiveElement(run) || (run.kind !== "run_segment" && run.kind !== "run_fitting")) return `${elementId} isn't a run segment or fitting in this model.`;
   if (run.id !== elementId || typeof port !== "string" || !port) return `Give a named port on ${elementId}.`;
   if (run.kind === "run_segment") {
     if (run.flex) return `${elementId} is flexible. Its end direction isn't checked.`;
@@ -118,7 +119,7 @@ function runPose(elements: ModelState["elements"], { elementId, port }: Connecto
     }
   }
   const level = elements[run.levelId];
-  if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) return `${elementId}'s level is missing or has no height.`;
+  if (!isLiveElement(level) || level.kind !== "level" || !Number.isFinite(level.elevationMm)) return `${elementId}'s level is missing or has no height.`;
   const found = portInfo(elements, { elementId: run.id, port });
   if (!found) return `${elementId} has no port "${port}".`;
   return checkedPose(found, level.elevationMm, `Port "${port}" on ${elementId}`);

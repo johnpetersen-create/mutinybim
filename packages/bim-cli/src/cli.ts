@@ -106,6 +106,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
                                                 exact sheet/schedule pairs from one saved revision
+  export asset-register <file> --out <new.xlsx> [--categories a,b] [--families a,b] [--spaces id,id]
+                                                the asset register as a COBie-shaped handover workbook; MISSING where the model holds no value
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   source <health | preview | apply | history | verify | undo-preview | undo> <manifest.json>
                                                 review exact local source mounts and reversible aliases
@@ -511,7 +513,35 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: ${contents}.`);
     return 0;
   }
-  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
+  if (format === "asset-register") {
+    checkLocalExport(p, ["categories", "families", "spaces"]);
+    const target = p.named.get("out");
+    if (!file || !target || !/\.xlsx$/i.test(target)) {
+      throw new UsageError("mutiny export asset-register <file> --out <new.xlsx> [--categories a,b] [--families a,b] [--spaces id,id]");
+    }
+    if (!io.writeNewFile) throw new Refusal("This host cannot write a new workbook without replacing an existing file.");
+    if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    const model = await readModel(io, file);
+    const { AssetHandoverExportError, assetHandoverOptions, assetHandoverXlsx } = await import("./asset-handover-export");
+    let written: ReturnType<typeof assetHandoverXlsx>;
+    try {
+      written = assetHandoverXlsx(model, assetHandoverOptions(p.named));
+    } catch (error) {
+      if (error instanceof AssetHandoverExportError) throw new UsageError(error.message);
+      throw error;
+    }
+    if (!await io.writeNewFile(target, written.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    const { counts, sheets } = written.workbook;
+    // A large system can occupy several worksheet rows under one unique name.
+    const systems = new Set(sheets.find((s) => s.name === "System")?.rows.map(([name]) => name)).size;
+    const summary = sheets.find((s) => s.name === "Contents")?.rows.filter((r) => r[0] === "Summary").map((r) => `  ${String(r[2])}`) ?? [];
+    out(
+      { status: "written", file: target, revision: model.revision, profile: written.workbook.profile, counts },
+      [`Wrote ${target}: ${plural(counts.Component ?? 0, "asset")} of ${plural(counts.Type ?? 0, "type")}, ${plural(systems, "system")}, ${plural(counts.Job ?? 0, "maintenance task")}, ${plural(counts.Gaps ?? 0, "gap")}, from revision ${model.revision}.`, ...summary].join("\n"),
+    );
+    return 0;
+  }
+  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, mutiny export quantities, or mutiny export asset-register.");
   if (!remote) checkLocalExport(p, ["schema", "name", "time", "base", "base-placement", "keep-original"]);
   if (p.named.has("base") || p.named.has("base-placement") || p.on.has("keep-original")) {
     const { BaseExportRefusal, BaseExportUsage, exportOntoBase } = await import("./base-export");

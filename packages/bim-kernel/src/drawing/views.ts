@@ -132,7 +132,7 @@ import { collectRiserSpine } from "../routing/run-direction";
 import { INSULATION_DASH, insulationSectionCuts } from "./insulation";
 import { draftingItemShown, insulationHiddenInView } from "../view-categories";
 export { draftingItemShown } from "../view-categories";
-import { elementCategoryChain, elementIsEmbedded, elementLook, elementViewCategory, halftoneById, hiddenById } from "../categories/element";
+import { elementCategoryChain, elementIsEmbedded, elementLook, elementViewCategory, halftoneById, hatchedById, hiddenById } from "../categories/element";
 import { draftingCategoryId } from "../categories/registry";
 import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChain, type CategoryLook } from "../categories/resolve";
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
@@ -768,6 +768,8 @@ interface Display {
   lookOf(owner: string, category: ViewCategory | null): CategoryLook;
   /** What each face is filled with; null in a style that fills none. */
   readonly inks: SurfaceInks | null;
+  /** Whether the view hatches this element's seen faces (`hatchedElementIds`); null when it hatches none. */
+  readonly hatched: ((owner: string) => boolean) | null;
   /** Remember an element drawn as a solid, so its own category overrides reach its pens. */
   note(el: BimElement): void;
 }
@@ -791,6 +793,7 @@ function displayOf(model: ModelState, view: ViewElement): Display {
     cutPattern: props.cutPattern ?? "cross",
     inks: fillsFaces(props.visualStyle ?? "hidden_line") ? new SurfaceInks(model, props.surfaceColors === "gray", props.visualStyle === "realistic") : null,
     cutFill: props.cutFill ?? "solid",
+    hatched: props.hatchedElementIds?.length ? (owner) => hatchedById(props, owner) : null,
     dashed: (c) => all || (c !== null && some.has(c)),
     pen: (c, kind, fallback, owner) => (owner !== undefined ? lookOf(owner, c) : c ? categoryLook(view, c) : DEFAULT_LOOK).lineWeights[kind] ?? fallback,
     lookOf,
@@ -3309,6 +3312,36 @@ export function sectionStyleGaps(model: ModelState, view: ViewElement): string[]
   return gaps;
 }
 
+/** Paper distance between the hatch lines on a hatched element's faces: wider than a cut's poche, so the part reads as hatched, not filled. */
+const FACE_HATCH_SPACING_PAPER_MM = 3;
+
+/**
+ * The faces of the elements a view hatches (`hatchedElementIds`), crossed with the drafting regions' diagonal
+ * (`hatchSegments`) at paper size, so a part reads on a black and white print where colour or a grey would not. Each
+ * stroke lies on its face and is hidden where a nearer face covers it, as an edge is; only the face itself is ignored.
+ */
+function drawFaceHatch(p: Painter, faces: readonly Face[], hatched: (owner: string) => boolean, index: FaceIndex, toneOf: (owner: string) => Tone, projector: Projector): void {
+  const saved = p.dash;
+  p.dash = undefined;
+  for (const face of faces) {
+    if (!hatched(face.owner)) continue;
+    drawing(p, { elementId: face.owner });
+    const tone = toneOf(face.owner);
+    const onFace = (q: Vec2): ProjPoint => {
+      const u = q.x * p.scale;
+      const v = q.y * p.scale;
+      return { u, v, near: face.a * u + face.b * v + face.c };
+    };
+    const ring = face.poly.map((q) => ({ x: q.u / p.scale, y: q.v / p.scale }));
+    for (const [a, b] of hatchSegments(ring, "diagonal", FACE_HATCH_SPACING_PAPER_MM)) {
+      const split = splitHidden(onFace(a), onFace(b), index, undefined, (f) => f === face, projector.minEdgeMm);
+      for (const [q0, q1] of split.visible) lineIn(p, { x: q0.u, y: q0.v }, { x: q1.u, y: q1.v }, "thin", tone);
+    }
+  }
+  drawing(p);
+  p.dash = saved;
+}
+
 /**
  * Draw projected solids with the view's display settings: fills (shaded),
  * edges with hidden-line removal, cut shapes with poche, and single-line duct
@@ -3401,6 +3434,8 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
   }
 
   drawing(p);
+  // Every face in sight is hatched, glass too (it hides nothing, but it shows); only the hiding ones cover the strokes.
+  if (display.hatched && hidesEdges(style) && !p.noHiddenLines) drawFaceHatch(p, faces, display.hatched, index, toneOf, projector);
   if (contextIndex && drawsEdges(style) && !p.noHiddenLines) {
     const ci = contextIndex;
     p.dash = undefined;

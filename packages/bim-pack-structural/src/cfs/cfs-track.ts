@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { CheckList, type CfsCheck } from "./cfs-check";
+import { cfsEditionOf, underEdition } from "./cfs-edition";
 import { cfsMemberSchema, checkCfsScrews, shapeOf } from "./cfs-member";
 import { cfsGross, type CfsShape } from "./cfs-section";
 import { CFS_E, type CfsMaterial } from "./cfs-strength";
@@ -18,14 +19,14 @@ import { addBeams, solveBeams, type BeamResult } from "./plane-frame";
  * - `across_opening`: a head or sill track spanning an opening under load across
  *   the wall, about its strong axis.
  *
- * A load within 3/4 in of a stud's center is in line (S240-15 B1.2.3) and
+ * A load within 3/4 in of a stud's center is in line (S240 B1.2.3, both editions) and
  * bends nothing.
  */
 
 const plus = z.number().finite().positive();
 const words = z.string().trim().min(3).max(300);
 const member = cfsMemberSchema.shape;
-const steel = { designation: member.designation, dimensions: member.dimensions, fyKsi: member.fyKsi, fuKsi: member.fuKsi, materialSource: words, method: member.method, combination: words, loadSource: words };
+const steel = { edition: member.edition, designation: member.designation, dimensions: member.dimensions, fyKsi: member.fyKsi, fuKsi: member.fuKsi, materialSource: words, method: member.method, combination: words, loadSource: words };
 
 /** S240-15 Figure B1.2.3-1. */
 export const IN_LINE_IN = 0.75;
@@ -116,7 +117,7 @@ export function checkCfsTrack(i: z.output<typeof cfsTrackSchema>): CfsTrackResul
     // Pulled up from below, a bottom track is a top track upside down: the load compresses the web either way.
     bendTrack(list, s, m, i.spanIn, { stations: all, peak, under, over, V });
   } else list.sum("in_line", "Loads in line with their supports, distance off center", i.points.reduce((big, x) => Math.max(big, Math.min(x.atIn, i.spanIn - x.atIn)), 0), IN_LINE_IN, "S240-15 B1.2.3", "no track bending", "in");
-  return { shape: s, checks: list.checks, passes: list.passes, complete: list.complete, worst: list.worst, reactionLb: (reaction + direct) * 1000, momentsLbFt: { underLoad: (under * 1000) / 12, overSupport: (over * 1000) / 12 }, inLine: !across && !(under > 1e-9 || over > 1e-9) };
+  return { shape: s, checks: underEdition(list.checks, cfsEditionOf(i)), passes: list.passes, complete: list.complete, worst: list.worst, reactionLb: (reaction + direct) * 1000, momentsLbFt: { underLoad: (under * 1000) / 12, overSupport: (over * 1000) / 12 }, inLine: !across && !(under > 1e-9 || over > 1e-9) };
 }
 
 /** Movement of a track bent about its weak axis under one load, for a designer who wants it: gross section, one span. */

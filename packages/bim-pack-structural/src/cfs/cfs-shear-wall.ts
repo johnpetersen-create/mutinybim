@@ -2,15 +2,20 @@
 import { z } from "zod";
 import { CheckList, type CfsCheck } from "./cfs-check";
 import { checkCfsMember, shapeOf } from "./cfs-member";
-import { cfsEditionOf, cfsFramingEditionSchema, editionRefusal, sheathedNotSettled, type CfsFramingEdition } from "./cfs-edition";
+import { cfsEditionOf, cfsFramingEditionSchema, editionRefusal, sheathedWallExpected, type CfsFramingEdition, type SheathedWallExpected } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
 import { chordsFromAbove, STORIES, cfsStrapWallSchema } from "./cfs-strap-wall";
+import { swayCheck, swayFactor, swayRefusal, type CfsSway } from "./cfs-sway";
 import { CFS_E, CFS_G } from "./cfs-strength";
 
 /**
- * One storey of a sheathed cold-formed steel shear wall: AISI S400-15 (S1-16)
- * E1, E2 and E6 where it resists earthquakes with those systems' detailing,
- * AISI S240-15 B5.2 for wind and other systems.
+ * One storey of a sheathed cold-formed steel shear wall: AISI S400-15 (S1-16) or
+ * S400-20 E1, E2 and E6 where it resists earthquakes with those systems'
+ * detailing, AISI S240-15 or S240-20 B5.2 for wind and other systems.
+ *
+ * The two editions part in one place: what the sheathing can deliver, which the
+ * chords, hold-downs, anchors and collector have to hold. S400-15 is read here as
+ * 1.8 times nominal. S400-20 works it out from the finish, up to the same 1.8.
  *
  * The nominal strength per foot is not here. It is read from the standard's
  * table by the engineer and typed in with the table and row, and the limits
@@ -27,7 +32,7 @@ const words = z.string().trim().min(3).max(300);
 const strap = cfsStrapWallSchema.shape;
 
 export const cfsShearWallSchema = z.strictObject({
-  /** The edition of S240 and S400 to work it out under. Left out: 2015, the only one worked out so far. */
+  /** The edition of S240 and S400 to work it out under. Left out: 2015. */
   edition: cfsFramingEditionSchema.optional(),
   basis: z.enum(["seismic", "other"]),
   method: z.enum(["ASD", "LRFD"]),
@@ -63,8 +68,10 @@ export const cfsShearWallSchema = z.strictObject({
   /** What brings the load to the wall: the most of the wall's shear that arrives at one end of it. */
   collector: z.strictObject({ share: plus.max(1), availableLb: plus, source: words }).optional(),
   overstrength: strap.overstrength,
-  /** Seismic wood or steel sheet, S400-20 only: how strong the wall's finish is besides this sheathing, or that there is none. */
+  /** Seismic wood or steel sheet, S400-20 only: how strong everything else fastened to the wall's faces is, finish and any other board, or that there is none. */
   finish: strap.finish,
+  /** Whether the shear has the building's lean in it, or the B2 that adds it. Under 2020 the wall is not complete until it is said. */
+  sway: strap.sway,
   drift: strap.drift,
   above: strap.above,
   /**
@@ -84,6 +91,8 @@ export interface CfsShearWallResult {
   readonly checks: readonly CfsCheck[]; readonly passes: boolean; readonly complete: boolean;
   readonly nominalLb: number; readonly expectedLb: number | null; /** Shear the chords, hold-downs and collector are designed for. */ readonly designShearLb: number;
   /** What overturning puts on each chord, here and from above, before gravity. The story below takes it as `above`. */ readonly overturningLb: number; readonly chordCompressionLb: number; readonly upliftLb: number; readonly unitShearPlf: number; readonly openingFactor: number;
+  /** S400-20, wood or steel sheet: how much stronger than nominal the wall is taken to be, by its finish. */ readonly expected: SheathedWallExpected | null;
+  /** What was said of the building's lean, and the shear before and after its B2. Null: nothing was said. */ readonly sway: { readonly kind: CfsSway["kind"]; readonly b2: number | null; readonly firstOrderShearLb: number; readonly shearLb: number } | null;
   readonly deflectionIn: number | null; readonly external: readonly string[];
 }
 
@@ -93,16 +102,17 @@ export function cfsOpeningFactor(sheathedShare: number, openingShare: number): n
   return Math.min(1, r / (3 - 2 * r) / sheathedShare);
 }
 
-export function checkCfsShearWall(i: z.output<typeof cfsShearWallSchema>): CfsShearWallResult | { refused: string } {
+export function checkCfsShearWall(stated: z.output<typeof cfsShearWallSchema>): CfsShearWallResult | { refused: string } {
+  // B2 goes in here, once. Everything below reads the shear that has it.
+  const i = { ...stated, shearLb: stated.shearLb * swayFactor(stated.sway) };
+  const edition = cfsEditionOf(i);
+  const year = edition.slice(2);
   const seismic = i.basis === "seismic";
   const { sheathing: b, heightFt: h, framing: f } = i;
   const board = b.material === "gypsum" || b.material === "fiberboard";
-  const clause = seismic ? `S400-15 ${b.material === "wood" ? "E1" : b.material === "steel" ? "E2" : "E6"}` : "S240-15 B5.2";
-  const chapter = (seismicPart: string, other: string) => (seismic ? `${clause}.${seismicPart}` : `S240-15 ${other}`);
-  const refused = editionRefusal(i, {
-    clause: !seismic ? "B5.2" : `${clause.slice(-2)}.3.3`, finish: !board,
-    notSettled: sheathedNotSettled({ type: i.type, blocked: b.blocked, faces: b.faces, material: b.material, aspect: h / i.lengthFt }),
-  });
+  const clause = seismic ? `S400-${year} ${b.material === "wood" ? "E1" : b.material === "steel" ? "E2" : "E6"}` : `S240-${year} B5.2`;
+  const chapter = (seismicPart: string, other: string) => (seismic ? `${clause}.${seismicPart}` : `S240-${year} ${other}`);
+  const refused = editionRefusal(i, { clause: !seismic ? "B5.2" : `${clause.slice(-2)}.3.3`, finish: !board }) ?? swayRefusal(i.sway, i);
   if (refused) return { refused };
   if (seismic && i.method !== "LRFD") return { refused: "The seismic check compares strengths at strength level. State LRFD loads." };
   if (i.type === "II" && board) return { refused: "A Type II wall is sheathed with wood structural panels or steel sheet." };
@@ -154,9 +164,10 @@ export function checkCfsShearWall(i: z.output<typeof cfsShearWallSchema>): CfsSh
   list.sum("wall_shear", "Wall shear", i.shearLb, i.method === "ASD" ? nominal / omega : nominal * phi, chapter("3.2", "B5.2.3"), `${parts.join(", ")}, ${i.method === "ASD" ? `omega ${omega}` : `phi ${phi}`}`, "lbf");
 
   // Everything but the sheathing holds what the sheathing can deliver.
-  const expected = seismic ? nominal * (board ? 1.5 : 1.8) : null;
+  const counted = seismic && !board && i.finish ? sheathedWallExpected(b.nominalPlf, b.nominalPlf * unblocked * ca * Math.min(...segments.map(slim)), i.finish) : null;
+  const expected = seismic ? nominal * (board ? 1.5 : counted?.factor ?? 1.8) : null;
   const V = expected === null ? i.shearLb : i.overstrength ? Math.min(expected, i.shearLb * i.overstrength.factor) : expected;
-  const why = expected === null ? "from the stated shear" : V < expected ? `the load times ${i.overstrength?.factor ?? 1} (${i.overstrength?.source ?? ""})` : "the wall's expected strength";
+  const why = expected === null ? "from the stated shear" : V < expected ? `the load times ${i.overstrength?.factor ?? 1} (${i.overstrength?.source ?? ""})` : counted ? `the wall's expected strength, ${counted.factor.toFixed(3)} times nominal with its finish` : "the wall's expected strength";
   const rest = chapter(two ? "4.2.2" : "4.1.2", "B5.2.4");
   const unit = V / (ca * sheathed);
   const lift = unit * h;
@@ -164,7 +175,7 @@ export function checkCfsShearWall(i: z.output<typeof cfsShearWallSchema>): CfsSh
   const compression = turning + i.chord.gravityLb;
   const uplift = Math.max(0, turning - i.chord.leastGravityLb);
   const c = checkCfsMember({
-    designation: i.chord.designation, ...(i.chord.dimensions ? { dimensions: i.chord.dimensions } : {}), count: i.chord.count, fyKsi: i.chord.fyKsi, fuKsi: i.chord.fuKsi, materialSource: i.chord.materialSource, method: i.method, lengthFt: h, lyIn: i.chord.lyIn, ltIn: i.chord.ltIn,
+    ...(edition === "2020" ? { edition } : {}), designation: i.chord.designation, ...(i.chord.dimensions ? { dimensions: i.chord.dimensions } : {}), count: i.chord.count, fyKsi: i.chord.fyKsi, fuKsi: i.chord.fuKsi, materialSource: i.chord.materialSource, method: i.method, lengthFt: h, lyIn: i.chord.lyIn, ltIn: i.chord.ltIn,
     bracingSource: i.chord.bracingSource, flangeBraced: false, axialLb: compression, uniformPlf: 0, momentLbFt: 0, combination: i.combination, loadSource: i.loadSource, ...(i.chord.hole ? { hole: i.chord.hole } : {}), ...(i.chord.end ? { end: i.chord.end } : {}),
   });
   if ("refused" in c) return { refused: `Chord: ${c.refused}` };
@@ -215,15 +226,21 @@ export function checkCfsShearWall(i: z.output<typeof cfsShearWallSchema>): CfsSh
     if (i.drift) list.sum("drift", "Drift", deflection * i.drift.amplify, i.drift.limitIn, at, `chords, sheathing, its screws and the hold-down, times ${i.drift.amplify}, against ${i.drift.source}`, "in");
     else list.open("drift", "Drift", "State the drift limit and its amplification.", at, deflection, "in");
   }
+  if (i.sway || edition === "2020") list.checks.push(swayCheck(i.sway, { firstOrderLb: stated.shearLb, shearLb: i.shearLb, left: 1, over: false }));
   const external = [
     "The table's own strength, and that its row is the wall that is built. Compare both with the standard.",
     "The diaphragm, and the foundation under the hold-downs and the track.",
     STORIES,
-    ...(seismic ? ["The system's R, Cd, overstrength factor, height limit and drift limit, from the building code.", ...(b.material === "steel" ? ["Stud blocking at the quarter points (S400-15 E2.4.1.1(r))."] : [])] : []),
+    ...(seismic ? ["The system's R, Cd, overstrength factor, height limit and drift limit, from the building code.", ...(b.material === "steel" ? [`Stud blocking at the quarter points (S400-${year} E2.4.1.1(r)).`] : [])] : []),
     ...(segments.length === 1 ? ["Any opening inside this Type I length: force transfer around it is not worked out."] : []),
+    ...(i.sway || edition === "2020" ? [] : ["What gravity adds to the shear as the building leans (P-Delta, S100 C1.2.1.1). It reaches the chords, hold-downs and anchors too. State a shear that has it, or its B2 (sway)."]),
+    ...(i.sway?.kind === "factor" ? ["How the B2 was worked out: the whole story's gravity load, S100 C1.1.1.3's reduced stiffness, and this line of walls' own drift where the floor is flexible."] : []),
+    ...(edition === "2020" ? ["A ledger, track or beam fastened to a chord so that it bends as the wall leans. The moment it brings is not in the chord's check."] : []),
+    ...(counted && counted.factor > counted.asPrinted + 1e-9 ? [`How ${clause}.3.3 counts the finish on a wall weaker per foot than its table. As printed the factor is ${counted.asPrinted.toFixed(3)}. The finish is divided by this wall's own strength here, which gives ${counted.factor.toFixed(3)}.`] : []),
+    ...(counted && two ? [`A note in ${clause}.4.2.2.1 says a Type II wall's expected strength is the load with overstrength, which ${clause}.3.3 no longer says. The lesser of the two is used, as the clause itself allows.`] : []),
     ...c.external,
   ];
   const elsewhere = new Set(c.checks.filter((x) => x.status === "not_checked" && i.chord.end?.kind === "connector").map((x) => `chord_${x.key}`));
   const complete = list.checks.every((x) => x.status === "ok" || x.status === "over" || elsewhere.has(x.key));
-  return { edition: cfsEditionOf(i), checks: list.checks, complete, passes: complete && list.checks.every((x) => x.status !== "over"), nominalLb: nominal, expectedLb: expected, designShearLb: V, overturningLb: turning, chordCompressionLb: compression, upliftLb: uplift, unitShearPlf: unit, openingFactor: ca, deflectionIn: deflection, external };
+  return { edition, expected: counted, sway: i.sway ? { kind: i.sway.kind, b2: i.sway.kind === "not_required" ? null : i.sway.b2 ?? null, firstOrderShearLb: stated.shearLb, shearLb: i.shearLb } : null, checks: list.checks, complete, passes: complete && list.checks.every((x) => x.status !== "over"), nominalLb: nominal, expectedLb: expected, designShearLb: V, overturningLb: turning, chordCompressionLb: compression, upliftLb: uplift, unitShearPlf: unit, openingFactor: ca, deflectionIn: deflection, external };
 }

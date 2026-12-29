@@ -436,6 +436,7 @@ const KERNEL_VIEW_KEYS = [
   "hiddenCategories",
   "hiddenElementIds",
   "halftoneElementIds",
+  "hatchedElementIds",
   "detailSource",
   "showClearanceOutlines",
   "showClearanceLabels",
@@ -723,6 +724,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenElementIds?: readonly string[];
   /** Individual element ids drawn halftone (greyed) in this view only, whatever their category or discipline says; a hidden one stays hidden. Stored only when peers advertise `views:halftone_elements`. */
   readonly halftoneElementIds?: readonly string[];
+  /** Individual element ids whose seen faces this view hatches (diagonal lines, as drafting regions draw them) in 3D views, sections and elevations, so they read in black and white print; a hidden one stays hidden. Stored only when peers advertise `views:hatched_elements`. */
+  readonly hatchedElementIds?: readonly string[];
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
   /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
@@ -924,6 +927,8 @@ export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
 export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 /** Peers that store per-view halftone element lists (`ViewProps.halftoneElementIds`). */
 export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
+/** Peers that store per-view hatched element lists (`ViewProps.hatchedElementIds`). */
+export const VIEW_HATCHED_ELEMENTS_FEATURE = "views:hatched_elements";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {

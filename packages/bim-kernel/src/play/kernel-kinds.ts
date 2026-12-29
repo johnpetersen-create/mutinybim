@@ -93,7 +93,7 @@ function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view"
   // Nobody arrives in the others, so where they look from stays behind.
   if (view.id !== ctx.startViewId) delete props.camera3d;
   // What another view shows, or something drawn needs, is hidden here and sent. Of the rest a guest isn't told that it is there.
-  for (const key of ["hiddenElementIds", "halftoneElementIds"] as const) {
+  for (const key of ["hiddenElementIds", "halftoneElementIds", "hatchedElementIds"] as const) {
     const sent = from[key]?.filter((id) => ctx.sent(id));
     if (sent?.length) props[key] = sent;
   }

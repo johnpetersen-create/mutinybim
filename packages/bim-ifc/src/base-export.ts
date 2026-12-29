@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, flatSlabTopOffsetMm, hostedCuts, importedAssetRefs, keptFlowWarning, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, localBounds, meshFileBodies, meshFileBodyOf, meshFileIdsOf, meshFileDigestsOf, meshFileInfoOf, partBaseMm, partToWorld, partTypeIsSlab, placedGeometry, planBoxOf, planIfcImport, rotatePlanVector, sharedKeptSetIds, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type PartInstance, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, flatSlabTopOffsetMm, hasPointPairAtLeast, hostedCuts, importedAssetRefs, keptFlowWarning, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, localBounds, meshFileBodies, meshFileBodyOf, meshFileIdsOf, meshFileDigestsOf, meshFileInfoOf, partBaseMm, partToWorld, partTypeIsSlab, placedGeometry, planBoxOf, planIfcImport, rotatePlanVector, sharedKeptSetIds, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type PartInstance, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { RecordContradicted, chosenPlace, placeText, rememberedImport, samePlace, type ImportThen, type Remembered } from "./base-record";
 import { exportIfc } from "./export";
@@ -892,7 +892,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   // Turned round its middle, by a half or for a square a quarter, a box is the same box. So one of them, or several round
   // one middle, shows where the link sat only when nothing would be written as moved.
   const [middle] = boxesFit;
-  const apartEnough = middle !== undefined && boxesFit.some((p) => Math.hypot(p.x - middle.x, p.y - middle.y) >= 100);
+  const apartEnough = hasPointPairAtLeast(boxesFit, 100);
   if (apartEnough || ((middle !== undefined || nearlyFits) && ![...moves.values()].some((m) => m.move))) placeProved = true;
   const noneInPlace = middle !== undefined || nearlyFits ? "only the box of a slab is where the file has it, which a turned link can leave as it is" : "not one object is where the file has it";
 

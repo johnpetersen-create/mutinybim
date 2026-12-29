@@ -14,6 +14,8 @@ import {
   isBuildingStoryLevel,
   lengthText,
   materialIn,
+  organizationOf,
+  phasesCoexist,
   notClosedWords,
   resolveElementMaterial,
   selfIntersects,
@@ -890,6 +892,7 @@ export const envelopeRules: readonly RuleDef[] = [
         const hi2 = lo2 + other.height;
         const overlapZ = Math.min(hi1, hi2) - Math.max(lo1, lo2);
         if (overlapZ <= OPENING_TOL_MM) continue;
+        if (!phasesCoexist(organizationOf(ctx.model), el, other)) continue;
 
         const midS = (Math.max(spanStart, a2) + Math.min(spanEnd, b2)) / 2;
         const midPos = worldPointAlongWall(host, midS);

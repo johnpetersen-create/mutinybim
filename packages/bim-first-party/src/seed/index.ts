@@ -19,8 +19,11 @@ export { showcaseVehicleType } from "./showcase-site-vehicles";
 export { SHOWCASE_BIG_MOVERS } from "./showcase-big-movers";
 export { SHOWCASE_PLUG_CHECK } from "./showcase-plug-check";
 export { SHOWCASE_OUTLINE } from "./showcase-outline";
-export { HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, type HiddenServiceRow } from "./showcase-hidden-services";
-export { RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED } from "./showcase-hidden-services.recorded";
+export {
+  FLOOR_CEILING_SERVICES_CEILING, FLOOR_CEILING_SERVICES_FLOOR, FLOOR_CEILING_SERVICES_OPENING_AT, FLOOR_CEILING_SERVICES_REGION, FLOOR_CEILING_SERVICES_SHEET,
+  HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, type FloorCeilingServiceRow, type HiddenServiceRow,
+} from "./showcase-hidden-services";
+export { RECORDED_FLOOR_CEILING_NOT_CHECKED, RECORDED_FLOOR_CEILING_SERVICES, RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED } from "./showcase-hidden-services.recorded";
 export { starterOutlineOf, type StarterOutline } from "./starter-outline";
 export { RISER_TAKEOFF_SYSTEM } from "./showcase-duct-riser-takeoffs";
 export { RISK_REPORT_LEVEL, RISK_REPORT_MODEL_PLAN, RISK_REPORT_PLAN, RISK_REPORT_PLANT_DUCT, RISK_REPORT_QUESTIONS, RISK_REPORT_ROOMS, RISK_REPORT_SHADING, RISK_REPORT_SHEET } from "./showcase-risk-report";

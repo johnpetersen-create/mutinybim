@@ -29,3 +29,16 @@ describe("fb1104: an overlapping opening is named in words", () => {
     expect(wallWithDoor("101").refused(second)).toBe("The window would overlap door 101 in this wall; move it along the wall");
   });
 });
+
+it("allows a replacement window after demolition but still refuses simultaneous openings", () => {
+  const m = twoLevels("replacement");
+  m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "set_element_phases", ids: ["w"], phaseCreated: "phase-existing" });
+  m.ok({ ...second, elementId: "old" });
+  m.ok({ type: "set_element_phases", ids: ["old"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+  m.ok({ type: "set_active_phase", phaseId: "phase-existing" });
+  expect(m.refused(second)).toMatch(/overlap/);
+  m.ok({ type: "set_active_phase", phaseId: "phase-new" });
+  m.ok(second);
+  expect(m.refused({ ...second, elementId: "third" })).toMatch(/overlap/);
+});

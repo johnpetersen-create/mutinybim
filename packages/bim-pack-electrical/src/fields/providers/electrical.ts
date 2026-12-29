@@ -73,7 +73,8 @@ const poweredFields: ProviderField[] = [
   text(POWERED, "Identity", locked("A panel's name, else its mark, else its type; change those."))(["name", "Name"]),
 ];
 
-const traceDeps = { elementKinds: ["part", "part_type", "room", "space", "service_link"] } as const;
+// A level edit can unseat a device from a supply host on another level.
+const traceDeps = { elementKinds: ["level", "organization", "part", "part_type", "room", "space", "service_link"] } as const;
 const linkFields: ProviderField[] = [
   text(LINK, "Circuit", locked("Calculated from the circuit and the loads it supplies."))(["outage.summary", "Outage impact", {
     deps: traceDeps,

@@ -126,7 +126,7 @@ export type { ConstructabilityCategory, ConstructabilityFinding, Constructabilit
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
-export type { ServiceCircuit, ServiceInZone, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
+export type { ServiceCircuit, ServiceInZone, ServicesInPlanRegion, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -1849,10 +1849,11 @@ export const checks = {
     });
   },
   /**
-   * What runs inside a wall, behind its face, or in a box: every pipe, duct, conduit, fitting and service part whose body
+   * What runs inside a wall, a floor, a ceiling's space, or a box: every pipe, duct, conduit, fitting and service part whose body
    * passes through the zone (or comes within `margin`, default 1 in.), nearest the face first, with its system, what it
    * carries, its size, its depth from the face and the panel circuit it is on. Give `{ opening }` to list what a planned
-   * wall opening in the same script would cut. Read only, from the model: it never says a circuit is off. Needs `reads: { all: true }`.
+   * wall opening in the same script would cut, `{ floor, openingAt }` for an opening in a floor. Read only, from the model:
+   * it never says a circuit is off. Needs `reads: { all: true }`.
    */
   servicesIn,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */

@@ -39,3 +39,47 @@ export function showcaseInspectionChecklist(model: ModelState): readonly Command
     { type: "place_viewport", viewportId: "vp-g986-inspection-checklist", sheetId: SHEET, viewId: INSPECTION_CHECKLIST_VIEW, center: { x: 178, y: 150 }, title: "none" },
   ];
 }
+
+export const STAGE_GRID_CHECKLIST_SHEET = "sheet-g967-stage-grid-checklist";
+export const STAGE_GRID_CHECKLIST_VIEW = "view-g967-stage-grid-checklist";
+
+/**
+ * The template G-967 prints: Building B's mechanical equipment in the 2B MEP
+ * construction stage, at the crossings of grid line D3 with DC and DD.
+ * Illustrative wording, not copied from any standard.
+ */
+export const STAGE_GRID_CHECKLIST_TEMPLATE: ChecklistTemplate = {
+  name: "Building B MEP rough-in at D3/DC and D3/DD — mechanical equipment",
+  filter: { classes: ["mep.mechanical_equipment"], levels: ["L1"], stages: ["stage-campus-b-mep"], grids: ["D3/DC", "D3/DD"] },
+  items: ["Set as shown", "Chilled water connected", "Drain trapped", "Labelled"],
+};
+
+/**
+ * G-967: the same checklist schedule narrowed to one construction stage and
+ * two grid locations, the walk a foreman makes along grid line D3 while the
+ * stage is under way. A grid location is the crossing of two grid lines
+ * nearest the unit, where both are drawn. The view stores the stage's id
+ * and the crossings' names, never rows: a unit moved to another bay, or put
+ * in another stage, leaves the print. Run after Building B's MEP stage is
+ * assigned.
+ */
+export function showcaseStageGridChecklist(model: ModelState): readonly Command[] {
+  const schedule = checklistScheduleDefinition(model.elements, STAGE_GRID_CHECKLIST_TEMPLATE);
+  // The data hall equipment has unbroken type names such as Magnetic-Bearing.
+  // Give those words room to print in full while keeping the live checklist.
+  const definition = { ...schedule, columns: schedule.columns.map(c => c.id === "type" ? { ...c, widthMm: 40 } : c) };
+  const SHEET = STAGE_GRID_CHECKLIST_SHEET;
+  return [
+    { type: "create_view", viewId: STAGE_GRID_CHECKLIST_VIEW, name: definition.name, viewType: "schedule", props: { discipline: "general", scheduleV2: definition } },
+    { type: "create_sheet", sheetId: SHEET, number: "G-967", name: "CHECKLIST BY STAGE AND GRID", discipline: "general", group: "General", sortOrder: 967, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g967-stage-grid-checklist", ownerId: SHEET, at: { x: 19, y: 21 }, width: 318, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "INSPECTION CHECKLIST BY CONSTRUCTION STAGE AND GRID LOCATION, READ FROM THE MODEL.", bold: true }] },
+        { runs: [{ text: "Building B's mechanical equipment in the Phase 2B MEP stage, at grid crossings D3/DC and D3/DD. The grid location is the crossing of two grid lines nearest the unit, where both are drawn. The schedule stores the stage's id and the crossings, never rows: a unit moved to another bay or put in another stage leaves this list, and a renamed stage keeps it." }] },
+        { runs: [{ text: "The checks are illustrative wording, not taken from any code or standard." }] },
+      ],
+    },
+    { type: "place_viewport", viewportId: "vp-g967-stage-grid-checklist", sheetId: SHEET, viewId: STAGE_GRID_CHECKLIST_VIEW, center: { x: 178, y: 150 }, title: "none" },
+  ];
+}
