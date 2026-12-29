@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { branchModelId, parseBranchModelId } from "@permitzip/bim-kernel";
+import { MISSING_ADDONS_ENV, missingAddOnsPolicy, type MissingAddOnsPolicy } from "@permitzip/bim-kernel/packs";
 
 /**
  * Everything the authority reads from its environment, validated once at start.
@@ -118,6 +119,8 @@ const envSchema = z.object({
   BIM_AUTHORITY_DRILLS: z.enum(["0", "1"]).optional(),
   /** Git commit baked into the image by deploy.sh, reported on /metrics. */
   BIM_AUTHORITY_COMMIT: z.string().optional(),
+  /** What to do when a model uses an add-on this server doesn't have: "open" (default) or "refuse" (#2728). */
+  MUTINYBIM_MISSING_ADDONS: z.string().optional(),
   FLY_MACHINE_ID: z.string().optional(),
   FLY_REGION: z.string().optional(),
   FLY_APP_NAME: z.string().optional(),
@@ -144,6 +147,7 @@ export interface AuthorityConfig {
   readonly prewarm: boolean;
   readonly groupCommit: { readonly enabled: boolean; readonly maxBatch: number; readonly windowMs: number };
   readonly drills: boolean;
+  readonly missingAddOns: MissingAddOnsPolicy;
   readonly commit: string | null;
   /** This process: unique per start, so a restart is a new ownership term. */
   readonly owner: string;
@@ -225,6 +229,12 @@ export function loadConfig(
   if (e.BIM_AUTHORITY_LEASE_RENEW_MS * 2 >= e.BIM_AUTHORITY_LEASE_TTL_MS) {
     throw new Error("[config] BIM_AUTHORITY_LEASE_RENEW_MS must be less than half of BIM_AUTHORITY_LEASE_TTL_MS");
   }
+  let missingAddOns: MissingAddOnsPolicy;
+  try {
+    missingAddOns = missingAddOnsPolicy({ [MISSING_ADDONS_ENV]: e.MUTINYBIM_MISSING_ADDONS });
+  } catch (err) {
+    throw new Error(`[config] ${err instanceof Error ? err.message : String(err)}`);
+  }
   const machineId = e.FLY_MACHINE_ID ?? null;
   return {
     port: e.PORT,
@@ -244,6 +254,7 @@ export function loadConfig(
     prewarm: e.BIM_AUTHORITY_PREWARM !== "0",
     groupCommit: { enabled: e.BIM_AUTHORITY_GROUP_COMMIT !== "0", maxBatch: e.BIM_AUTHORITY_GROUP_MAX, windowMs: e.BIM_AUTHORITY_GROUP_WINDOW_MS },
     drills: e.BIM_AUTHORITY_DRILLS === "1",
+    missingAddOns,
     commit: e.BIM_AUTHORITY_COMMIT ?? null,
     owner: `${machineId ?? "local"}/${randomUUID()}`,
     machineId,

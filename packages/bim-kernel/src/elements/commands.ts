@@ -1,3 +1,4 @@
+import { organizationOf, phasesCoexist } from "../organization/model";
 import { openEndValueRefusal } from "../connections/open-end-values";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
@@ -45,7 +46,10 @@ import { wallWithCut } from "../hosting/wall-cut-command";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
-import { GLOBAL_PARTITION } from "../partition";
+import { disciplineSchema, GLOBAL_PARTITION } from "../partition";
+import { disciplineLabel, disciplineWriteProblem } from "../disciplines/registry";
+import { partLabelOf } from "../routing/validate";
+import { categoryDisciplineOf, partDisciplineProblem } from "./part-discipline";
 import { voidAboveWallTop } from "../hosting/voids";
 import { DRIVE_USE_ID } from "../part-model/drive";
 import { isTieSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
@@ -151,6 +155,13 @@ export const elementCommandSchemas = strictCommands([
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     /** A class id (`zz.partition`); null clears an explicit class so recognition answers again. */
     classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a class id (arch.wall, zz.partition)").nullable(),
+  }),
+  z.object({
+    /** Which trade placed parts belong to: what a view of that trade draws in full, and what other trades' views leave grey. */
+    type: z.literal("set_part_discipline"),
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** null: back to the discipline the part's category gives it. */
+    discipline: disciplineSchema.nullable(),
   }),
   z.object({
     type: z.literal("set_element_type"),
@@ -741,7 +752,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
       if (other.typeId) resize.find(other.typeId);
     }
     const o = openingHoleSpan(other, working);
-    if (openingHolesOverlap(hole, o)) {
+    if (openingHolesOverlap(hole, o) && phasesCoexist(organizationOf(model), opening, other)) {
       if (resize && !own && !hasOpeningCut(other, working)) {
         // A pre-existing overlap between ordinary openings remains a model check.
         const was = model.elements[opening.id];
@@ -749,7 +760,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
         if (was?.kind === "opening" && otherWas?.kind === "opening") {
           const a = openingHoleSpan(was, model.elements);
           const b = openingHoleSpan(otherWas, model.elements);
-          if (openingHolesOverlap(a, b)) continue;
+          if (openingHolesOverlap(a, b) && phasesCoexist(organizationOf(model), was, otherWas)) continue;
         }
         refuse("invalid_value", `At ${lengthText(opening.width, units)} wide the ${what}${opening.mark ? ` ${opening.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [opening.id, other.id]);
       }
@@ -1186,6 +1197,31 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           write(el, command.classId === null ? without(plain, "classId") : { ...plain, classId: command.classId });
         }
         summary = command.classId === null ? `Cleared the class of ${plural(targets.length, "element")}` : `Set ${plural(targets.length, "element")} to class ${command.classId}`;
+        break;
+      }
+      case "set_part_discipline": {
+        const targets = ids.map((id) => {
+          const el = classTarget(reader, id);
+          return el.kind === "part" ? el : refuse("wrong_kind", `${id} is a ${el.kind.replace(/_/g, " ")}, not a placed part. A run takes the discipline of its system`, [el.id]);
+        });
+        const moved: string[] = [];
+        for (const el of targets) {
+          reader.find(el.typeId);
+          const next = command.discipline ?? categoryDisciplineOf(model.elements, el);
+          const unknown = disciplineWriteProblem(next);
+          if (unknown) refuse("invalid_value", unknown, [el.id]);
+          const why = partDisciplineProblem(model.elements, el, next);
+          if (why) refuse("invalid_value", why, [el.id]);
+          const base = current(el);
+          if (!base.partition) refuse("invalid_value", `${partLabelOf(model.elements, base)} has no level, so it has no discipline to change`, [el.id]);
+          if (base.partition.discipline === next) continue;
+          write(el, { ...base, partition: { ...base.partition, discipline: next } });
+          valueWrites.push({ elementId: el.id, field: "partition.discipline", value: next });
+          moved.push(partLabelOf(model.elements, base));
+        }
+        const to = command.discipline === null ? "its category's own discipline" : disciplineLabel(command.discipline);
+        if (moved.length === 0) refuse("invalid_value", targets.length === 1 && targets[0] ? `${partLabelOf(model.elements, targets[0])} already belongs to ${to}` : `Those parts already belong to ${to}`, targets.map((t) => t.id));
+        summary = `Moved ${moved.length === 1 ? moved[0] : plural(moved.length, "part")} to ${to}`;
         break;
       }
       case "set_element_type": {

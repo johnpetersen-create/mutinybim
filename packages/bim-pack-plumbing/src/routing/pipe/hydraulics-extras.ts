@@ -284,6 +284,7 @@ export interface FlowTestSupplyResult {
   readonly frictionDropAtDesignPsi: number;
   readonly elevationAdjustPsi: number;
   readonly safetyMarginPsi: number;
+  /** Used in the pressure walk before comparing with the fixture minimum. Round only for display. */
   readonly availableAtDesignPsi: number;
   readonly extrapolated: boolean;
 }
@@ -312,7 +313,7 @@ export function flowTestSupplyPsi(flowTest: WaterFlowTest, designGpm: number, ro
     frictionDropAtDesignPsi: r(frictionDropAtDesignPsi, 3),
     elevationAdjustPsi: r(elevationAdjustPsi, 3),
     safetyMarginPsi: r(safetyMarginPsi, 3),
-    availableAtDesignPsi: r(availableAtDesignPsi, 3),
+    availableAtDesignPsi,
     extrapolated: q > flowTest.testGpm + 1e-9,
   };
 }

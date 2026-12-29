@@ -446,6 +446,26 @@ test("hosted private options are editable by the creator without granting upward
     const info = `${base}/api/projects/${baseId}/building-model?branch=${branchId}`;
     expect((await fetch(info, { headers: { cookie: designOwner } })).status).toBe(404);
     expect((await fetch(info, { headers: { cookie: copyAuthor } })).status).toBe(200);
+    // Even the owner of Main may not know the private copy or its drawing number.
+    const setting = process.env.MUTINYBIM_WEB_OPENING_SHEET;
+    try {
+      process.env.MUTINYBIM_WEB_OPENING_SHEET = `${baseId}:${branchId}:PRIVATE-01`;
+      for (const cookie of [designOwner, copyAuthor]) {
+        const page = await (await fetch(`${base}/models`, { headers: { cookie } })).text();
+        expect(page.includes(branchId) || page.includes("PRIVATE-01")).toBe(false);
+        const href = `/m/${baseId}?opening=1`;
+        expect(page.match(new RegExp(`href="/m/${baseId}\\?opening=1"`, "g"))).toHaveLength(2);
+        expect(page).toContain(`href="/m/${baseId}?view=plan">Open Main`);
+        const opened = await fetch(base + href, { headers: { cookie }, redirect: "manual" });
+        expect(opened.status).toBe(303);
+        expect(opened.headers.get("location")).toBe(cookie === copyAuthor
+          ? `/m/${baseId}?branch=${branchId}&view=sheet&sheet=PRIVATE-01`
+          : `/m/${baseId}?view=plan`);
+      }
+    } finally {
+      if (setting === undefined) delete process.env.MUTINYBIM_WEB_OPENING_SHEET;
+      else process.env.MUTINYBIM_WEB_OPENING_SHEET = setting;
+    }
     expect((await fetch(`${base}/api/thermal/epjson?model=${modelId}`, { headers: { cookie: designOwner } })).status).toBe(404);
     expect(await app!.models.filesCanPublishFrom(modelId)).toBe(false);
     if (ordinary.type === "branch_saved") expect(await app!.models.filesCanPublishFrom(ordinary.branch.modelId)).toBe(true);
@@ -1177,7 +1197,7 @@ async function agentEdit(key: string, modelId: string, levelId: string): Promise
   }
 }
 
-test("sharing: view only can look but not edit, edit can edit, only the owner shares, and removing takes it away", async () => {
+test("sharing: view only can look but not edit, edit can edit, only the owner manages existing shares, and removing takes it away", async () => {
   await start();
   const owner = await signUp("owner@example.com", "Olive Owner");
   const id = await makeModel(owner, "Shared warehouse");
@@ -1189,7 +1209,7 @@ test("sharing: view only can look but not edit, edit can edit, only the owner sh
   expect(list).toContain("Shared warehouse");
   expect(list).toContain("Olive Owner, <time");
   expect(list).toContain(", view only");
-  expect(list).not.toContain(`/models/${id}/share`);
+  expect(list).toContain(`/models/${id}/share`);
   expect((await fetch(`${base}/api/hosted/models/${id}/summary`, { headers: { cookie: guest } })).status).toBe(200);
   expect(await agentEdit(guestKey, id, "level-view")).not.toMatchObject({ status: "saved" });
   expect((await post(`/models/${id}/rename`, { name: "Mine now" }, guest)).status).toBe(403);
@@ -1228,7 +1248,7 @@ test("East plant team edit survives personal unsharing, while the original hando
   expect(list.match(/data-testid="shared-model"/g)).toHaveLength(1);
   expect(list).toContain("Alex via Mechanical, <time");
   expect(list).not.toContain("view only");
-  expect((await fetch(base + share, { headers: { cookie: bea } })).status).toBe(403);
+  expect(await (await fetch(base + share, { headers: { cookie: bea } })).text()).toContain("Invite someone");
   expect(await app.db.sharesOf(id)).toEqual([]);
   const directPage = await (await fetch(base + share, { headers: { cookie: alex } })).text();
   expect(directPage).toContain("No personal shares yet.");
@@ -1259,7 +1279,7 @@ test("East plant team edit survives personal unsharing, while the original hando
   expect(await app.db.accessTo(alexId, id)).toMatchObject({ access: "edit" });
   expect(await app.db.sharesOf(id)).toEqual([]);
   expect(await app.db.sharedWith(beaId)).toEqual([]);
-  expect((await fetch(base + share, { headers: { cookie: alex } })).status).toBe(403);
+  expect(await (await fetch(base + share, { headers: { cookie: alex } })).text()).toContain("Invite someone");
   expect((await fetch(base + share, { headers: { cookie: bea } })).status).toBe(200);
 }, 30_000);
 

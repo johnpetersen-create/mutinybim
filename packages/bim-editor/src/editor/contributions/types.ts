@@ -173,6 +173,7 @@ export interface RailSectionProps {
   readonly viewRequest?: { readonly viewId: string; readonly nonce: number }
   /** Rails can present directional samples in the open model without changing its documents. */
   readonly vectorViewer?: Pick<ModelViewer3D, 'setVectorField' | 'frameVectorField'>
+  readonly scalarViewer?: Pick<ModelViewer3D, 'setScalarField' | 'frameScalarField'>
   readonly onOpenModel3d?: () => void
   readonly model: ModelState | null
   readonly error: string | null

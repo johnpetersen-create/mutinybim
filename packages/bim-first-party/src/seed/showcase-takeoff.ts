@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { RUN_PARTS_GROUP } from "./showcase-run-parts";
 import { METAL_DECK_GROUP } from "./showcase-metal-deck";
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
@@ -212,6 +213,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   HOLLOW_METAL_GROUP,
   HOLLOW_METAL_HOLE_GROUP,
   GATE_COMPARE_GROUP,
+  RUN_PARTS_GROUP,
 ] as const;
 export const EXCLUDE_SHOWCASE_STUDIES = scheduleExclusions("group_id", SHOWCASE_STUDY_GROUPS);
 const studyGroups = new Set<string>(SHOWCASE_STUDY_GROUPS);

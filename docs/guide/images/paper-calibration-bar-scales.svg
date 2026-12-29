@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" width="880" height="430" role="img" aria-labelledby="title desc">
+  <title id="title">Synthetic 100 mm calibration bar at 1:1 (100 mm on paper) and 1:2 (50 mm on paper) versus unscaled diagram (SCALE: NONE)</title>
+  <desc id="desc">Comparison of a 100 mm model-space calibration bar rendered on a sheet at 1:1 (100.00 mm / 283.46 PDF pt), at 1:2 (50.00 mm / 141.73 PDF pt), and a schematic diagram viewport that has no drawing scale (SCALE: NONE).</desc>
+
+  <style>
+    .bg { fill: #ffffff; }
+    .heading { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .card { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.4; rx: 8; }
+    .card-none { fill: #fffbeb; stroke: #f59e0b; stroke-width: 1.4; rx: 8; }
+    .label { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .blue { font: 700 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0369a1; }
+    .green { font: 700 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #15803d; }
+    .amber { font: 700 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b45309; }
+    .body { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .mono { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #1e293b; }
+  </style>
+
+  <rect class="bg" x="0" y="0" width="880" height="430"/>
+
+  <!-- Header -->
+  <text class="heading" x="28" y="30">Paper Calibration Bar at Two Scales vs. Unscaled Diagram (Synthetic Example)</text>
+  <text class="sub" x="28" y="49">Model-space bar length = 100.00 mm. Check the actual exported PDF user-space geometry — never screen zoom or Fit-to-Page.</text>
+
+  <!-- Panel 1: 1:1 Viewport -->
+  <rect class="card" x="28" y="68" width="530" height="128"/>
+  <text class="green" x="44" y="92">Scaled Viewport A — SCALE: 1:1</text>
+  <text class="body" x="44" y="110">100 mm model bar ÷ 1 = 100.00 mm on sheet (283.46 pt in exported PDF)</text>
+  <!-- 100 mm bar drawn at 3.6 px/mm = 360 px -->
+  <line x1="60" y1="146" x2="420" y2="146" stroke="#15803d" stroke-width="4"/>
+  <line x1="60" y1="136" x2="60" y2="156" stroke="#0f172a" stroke-width="2"/>
+  <line x1="240" y1="140" x2="240" y2="152" stroke="#64748b" stroke-width="1.4"/>
+  <line x1="420" y1="136" x2="420" y2="156" stroke="#0f172a" stroke-width="2"/>
+  <text class="mono" x="60" y="174" text-anchor="middle">0 mm</text>
+  <text class="mono" x="240" y="174" text-anchor="middle">50 mm</text>
+  <text class="mono" x="420" y="174" text-anchor="middle">100 mm</text>
+  <text class="body" x="446" y="150">Exact 100.00 mm</text>
+
+  <!-- Panel 2: 1:2 Viewport -->
+  <rect class="card" x="28" y="212" width="530" height="128"/>
+  <text class="blue" x="44" y="236">Scaled Viewport B — SCALE: 1:2</text>
+  <text class="body" x="44" y="254">100 mm model bar ÷ 2 = 50.00 mm on sheet (141.73 pt in exported PDF)</text>
+  <!-- 50 mm bar drawn at exact half width = 180 px -->
+  <line x1="60" y1="290" x2="240" y2="290" stroke="#0369a1" stroke-width="4"/>
+  <line x1="60" y1="280" x2="60" y2="300" stroke="#0f172a" stroke-width="2"/>
+  <line x1="150" y1="284" x2="150" y2="296" stroke="#64748b" stroke-width="1.4"/>
+  <line x1="240" y1="280" x2="240" y2="300" stroke="#0f172a" stroke-width="2"/>
+  <text class="mono" x="60" y="318" text-anchor="middle">0 mm</text>
+  <text class="mono" x="150" y="318" text-anchor="middle">25 mm</text>
+  <text class="mono" x="240" y="318" text-anchor="middle">50 mm</text>
+  <text class="body" x="266" y="294">Exact 50.00 mm (half of 1:1)</text>
+
+  <!-- Panel 3: Diagram Viewport (SCALE: NONE) -->
+  <rect class="card-none" x="576" y="68" width="276" height="272"/>
+  <text class="amber" x="594" y="92">Diagram Viewport — SCALE: NONE</text>
+  <text class="body" x="594" y="112">One-line schematics, risers, and</text>
+  <text class="body" x="594" y="128">schedules have no drawing scale.</text>
+  <!-- Simple schematic diagram box -->
+  <rect x="614" y="150" width="200" height="84" fill="#ffffff" stroke="#d97706" stroke-width="1.4" rx="4"/>
+  <rect x="634" y="176" width="52" height="32" fill="#f1f5f9" stroke="#334155" stroke-width="1.4" rx="3"/>
+  <text class="mono" x="660" y="196" text-anchor="middle">MDP</text>
+  <line x1="686" y1="192" x2="736" y2="192" stroke="#334155" stroke-width="1.8"/>
+  <rect x="736" y="176" width="52" height="32" fill="#f1f5f9" stroke="#334155" stroke-width="1.4" rx="3"/>
+  <text class="mono" x="762" y="196" text-anchor="middle">LP-1</text>
+  <text class="label" x="594" y="260" style="fill:#92400e;">Do NOT invent a scale:</text>
+  <text class="body" x="594" y="278">• sheetScaleText() prints "NONE".</text>
+  <text class="body" x="594" y="296">• Never measure physical lengths</text>
+  <text class="body" x="602" y="312">from an unscaled schematic.</text>
+
+  <!-- Footer verification box -->
+  <rect x="28" y="358" width="824" height="54" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" rx="6"/>
+  <text class="label" x="44" y="380" style="font-size:12px;">PDF verification rule: 1 PDF point (pt) = 1/72 in = 25.4/72 mm ≈ 0.35278 mm.</text>
+  <text class="body" x="44" y="398">Measure the exported PDF vector length in PDF user space (or print at Actual Size / 100%, never Fit-to-Page); printer calibration varies by hardware.</text>
+</svg>

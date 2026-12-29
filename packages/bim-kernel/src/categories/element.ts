@@ -245,6 +245,19 @@ export function halftoneById(props: ViewProps | undefined, id: string): boolean 
   return set.has(id);
 }
 
+const hatchedElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
+
+/** An element whose seen faces the view hatches by its own id (`hatchedElementIds`), for black and white print. */
+export function hatchedById(props: ViewProps | undefined, id: string): boolean {
+  if (!props?.hatchedElementIds?.length) return false;
+  let set = hatchedElementSets.get(props);
+  if (!set) {
+    set = new Set(props.hatchedElementIds);
+    hatchedElementSets.set(props, set);
+  }
+  return set.has(id);
+}
+
 /** The same look in halftone; one shared record per look, so tone caches keyed by look still hit. */
 function halftoned(look: CategoryLook): CategoryLook {
   if (look.halftone === true || !look.visible) return look;

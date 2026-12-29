@@ -180,3 +180,76 @@ it("checks a seismic panel only under a recorded AISI S400-15", async () => {
   // A wind panel never asks for it.
   expect(row((await frame(full)).info, "Sheathed panel").status).toBe("ok");
 });
+
+it("checks a strap panel's pair of chords in track by how they are put together", async () => {
+  // A wall strapped on one face bends its chords, so they push on the track.
+  const track = (more: object = {}) => ({ kind: "track", thicknessIn: 0.0566, fuKsi: 65, seat: { gapIn: 0.0625, source: S }, ...more });
+  const strapped = (end: object, shearLb = 20) => ({ kind: "strap", name: "A", fromMm: 67.6 * IN, toMm: 142.4 * IN, shearLb, sway: { kind: "included", source: S }, combination: S, loadSource: S, basis: "other", strap: { widthIn: 2, thicknessIn: 0.0566, fyKsi: 50, fuKsi: 65, faces: 1, source: S }, strapEnd: { kind: "welded", availableLb: 2500, source: S }, chord: { ...chord, count: 2, gravityLb: 100, leastGravityLb: 0, end }, ...holds }) as Panel;
+  // Between two windows, each with two king studs beside it.
+  const two = await run(base.model, (ctx) => { building.wallOpening(ctx, { wall: base.wall, along: inch(42), sill: inch(36), width: inch(48), height: inch(44), mark: "N2" }); });
+  const later = await run(two, (ctx) => ctx.edit({
+    type: "supersede_determination", determinationId: "det-aisi_s240", newDeterminationId: "det-aisi_s240-20", title: "AISI S240", value: "AISI S240-2020",
+    inputs: [{ key: "instrument", value: "AISI S240" }, { key: "edition", value: "2020" }, { key: "source_reference", value: "Synthetic test record" }], reasoning: "Synthetic.", decidedBy: "Test", decidedAt: "2026-12-29T00:00:00Z", edition: "2020", confidence: "high",
+  }));
+  const of = async (end: object, model = two, design: object = {}) => {
+    const { info } = await frame({ ...full, panels: [strapped(end)] }, design, model, { kings: 2 });
+    const r = row(info, "Strapped panel");
+    return { status: r.status, why: r.why, end: r.checks.find((c) => c.key === "chord_end") };
+  };
+  // 15.2 x 0.0566^2 x 65 is 3165 lb: over 2.10, and times 0.75. The track's leg is the wall's own, 1-1/4 in.
+  for (const [year, model] of [["15", two], ["20", later]] as const) {
+    expect(await of(track({ pair: "back_to_back_jamb" }), model)).toMatchObject({ status: "ok", end: { capacity: expect.closeTo(1507, 0), clause: `S240-${year} B3.2.5.1(c)` } });
+    expect((await of(track({ pair: "back_to_back_jamb" }), model, { method: "LRFD" })).end?.capacity).toBeCloseTo(2374, -0.5);
+    expect(await of(track(), model)).toMatchObject({ status: "not_checked", end: { capacity: null } });
+  }
+  // Accepted without saying it: that stays accepted and unchecked. Saying it is a new input, so it has to be accepted again.
+  const { model: saved, set } = await frame({ ...full, panels: [strapped(track())] }, {}, two, { kings: 2 });
+  const accepted = await run(saved, (ctx) => structural.acceptSteelWall(ctx, set, { despite: "Synthetic: some items are open" }));
+  const before = await read(accepted, set);
+  expect([before.choice, before.engineering]).toEqual(["current", "open"]);
+  const said = await run(accepted, (ctx) => { structural.steelWall(ctx, { ...spec(base.wall, { ...full, panels: [strapped(track({ pair: "back_to_back_jamb" }))] }, {}, { kings: 2 }), id: set }); });
+  expect((await read(said, set)).choice).toBe("stale");
+  // The model knows these are an opening's kings, so a pair said to be away from one is not taken.
+  expect(await of(track({ pair: "back_to_back" }))).toMatchObject({ status: "not_checked", end: undefined, why: expect.stringMatching(/king studs.*back_to_back_jamb/) });
+  expect((await of(track({ pair: "toe_to_toe" }))).why).toMatch(/opening_web/);
+  // 5.55 over 1.90.
+  expect((await of(track({ pair: "toe_to_toe", place: "opening_web" }))).end?.capacity).toBeCloseTo((1734.05 * 5.55) / 7.4, 0);
+});
+
+it("takes the lower of the two rules for a king stud's end by the wall's own method, and keeps an acceptance", async () => {
+  const later = await run(base.model, (ctx) => ctx.edit({
+    type: "supersede_determination", determinationId: "det-aisi_s240", newDeterminationId: "det-aisi_s240-20", title: "AISI S240", value: "AISI S240-2020",
+    inputs: [{ key: "instrument", value: "AISI S240" }, { key: "edition", value: "2020" }, { key: "source_reference", value: "Synthetic test record" }], reasoning: "Synthetic.", decidedBy: "Test", decidedAt: "2026-12-29T00:00:00Z", edition: "2020", confidence: "high",
+  }));
+  const thick = { stud: "600S162-68", track: "600T125-68" };
+  // Nominal 1847 lb by S240 over 1.90, and 1707 by S100 G5 times 0.85.
+  for (const [year, model] of [["15", base.model], ["20", later]] as const) for (const [method, lb, clause] of [["ASD", 972, new RegExp(`^S240-${year} B3`)], ["LRFD", 1451, /^G5/]] as const) {
+    const { info } = await frame(undefined, { method }, model, thick);
+    expect(row(info, "Kings").checks.find((c) => c.key === "end")).toMatchObject({ capacity: expect.closeTo(lb, 0), clause: expect.stringMatching(clause) });
+  }
+  // 120 psf puts 1507 lb on the end: under 1570, and over 1451. The strength isn't one of the wall's inputs, so an acceptance made at 1570 holds, and the wall says it is over.
+  const { model, set } = await frame(undefined, { method: "LRFD", transversePsf: 120, bracing: { perStudLb: 2000, anchorLb: 9500, stiffnessLbPerIn: 9000, anchored: ["*"], source: S } }, base.model, thick);
+  const accepted = await run(model, (ctx) => structural.acceptSteelWall(ctx, set, { despite: "Synthetic: some items are open" }));
+  const now = await read(accepted, set);
+  expect([now.choice, now.engineering, row(now, "Kings").status]).toEqual(["current", "over", "over"]);
+  expect(row(now, "Kings").checks.filter((c) => c.status === "over").map((c) => c.key)).toEqual(["end"]);
+  expect(now.unresolved.join(" ")).toMatch(/Kings at N1: reaction on the web, each end at 1\.04/);
+});
+
+it("works every system out under S240-20 with no S400 record, and cites no 2015 clause", async () => {
+  const at2020 = await run(base.model, (ctx) => ctx.edit({
+    type: "supersede_determination", determinationId: "det-aisi_s240", newDeterminationId: "det-aisi_s240-20", title: "AISI S240", value: "AISI S240-2020",
+    inputs: [{ key: "instrument", value: "AISI S240" }, { key: "edition", value: "2020" }, { key: "source_reference", value: "Synthetic test record" }], reasoning: "Synthetic.", decidedBy: "Test", decidedAt: "2026-12-27T00:00:00Z", edition: "2020", confidence: "high",
+  }));
+  const said = { ...full, panels: [sheathed({ sway: { kind: "included", source: S } })] };
+  const [old, now] = [(await frame(said)).info, (await frame(said, {}, at2020)).info];
+  expect(now).toMatchObject({ engineering: "complete", editions: { s240: "2020", s400: null } });
+  const clauses = (i: SteelWallInfo) => i.design.flatMap((d) => d.checks.map((c) => `${d.target}: ${c.clause}`));
+  expect(clauses(now).filter((c) => /S[24][04]0-15/.test(c))).toEqual([]);
+  // Every check that named S240-15 names S240-20, the wind panel's and the header's among them.
+  expect(clauses(now)).toEqual(clauses(old).map((c) => c.replaceAll("S240-15", "S240-20")));
+  expect(row(now, "Sheathed panel").checks.map((c) => c.clause).join()).toMatch(/S240-20 B5\.2/);
+  expect(row(now, "Header").checks.map((c) => c.clause).join()).toMatch(/S240-20 B3\.3/);
+  // Nobody has said how the lean gets into the shear: 2020 leaves the panel open and 2015 doesn't.
+  expect([row((await frame(full)).info, "Sheathed panel").status, row((await frame(full, {}, at2020)).info, "Sheathed panel").status]).toEqual(["ok", "not_checked"]);
+});

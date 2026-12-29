@@ -173,6 +173,29 @@ function parseGlbJson(bytes: Uint8Array): { json: Record<string, unknown>; bin: 
 describe("3D mesh export targets (glb, obj, stl)", () => {
   afterEach(() => setPartMeshProvider(null));
 
+  it("warns once when painted lettering drops out of a mesh, only for the selected finishes", () => {
+    const base = buildModel();
+    const type = base.elements["type-rtu"], part = base.elements["rtu-1"];
+    if (type?.kind !== "part_type" || part?.kind !== "part") throw new Error("expected part and type");
+    const { model: _model, ...definition } = type.definition;
+    const replacement: PartTypeElement = { ...type, definition: {
+      ...definition,
+      materials: [{ id: "part.sign", name: "Sign", color: "#eeeeee", textures: { fit: "once", paint: {
+        color: { width: 128, height: 48, marks: [{ kind: "text", x: 64, y: 24, height: 20, text: "Entry", fill: "#aa1111" }] },
+      } } }],
+      geometry: [{ kind: "box", center: [0, 0, 80], size: [400, 40, 160], material: "part.sign" }],
+    } };
+    const second = { ...part, id: asElementId("second"), position: { x: 12000, y: 6000 } };
+    const model: ModelState = { ...base, elements: { ...base.elements, [type.id]: replacement, [second.id]: second } };
+    const selected = { kind: "elements" as const, ids: [part.id, second.id] };
+    const scene = extractExportScene(model, selected, { separatePartMaterials: true });
+    expect(scene.materials[0]?.hexColor).toBe("#eeeeee");
+    expect(scene.warnings.filter(w => w.includes("painted lettering"))).toHaveLength(1);
+    const other = extractExportScene(model, { kind: "elements", ids: [asElementId("w-1")] });
+    expect(other.triangleCount).toBeGreaterThan(0);
+    expect(other.warnings.join(" ")).not.toContain("painted lettering");
+  });
+
   it("keeps the lens distinct from the shell within one named part, unless the instance is painted", () => {
     const finishes = definePack({ id: "finish", name: "Finishes", version: "1.0.0", kernel: "^1.11.0" }, [
       contribute(MATERIAL_POINT, [

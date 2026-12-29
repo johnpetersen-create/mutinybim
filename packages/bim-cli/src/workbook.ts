@@ -10,7 +10,7 @@ export function artifactZip(files: Readonly<Record<string, Uint8Array>>): Uint8A
 
 function xml(value: string): string {
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(value) || !value.isWellFormed()) {
-    throw new Error("A quantity workbook cell contains invalid XML text.");
+    throw new Error("A workbook cell contains invalid XML text.");
   }
   // SpreadsheetML treats these sequences as escapes even in inline text.
   return value
@@ -41,16 +41,16 @@ export function staticWorkbook(sheets: readonly { readonly name: string; readonl
   add("xl/workbook.xml", `<workbook xmlns="${SS}" xmlns:r="${DOC}"><sheets>${sheets.map(({ name }, i) => `<sheet name="${xml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`);
   add("xl/_rels/workbook.xml.rels", `<Relationships xmlns="${PKG}/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${DOC}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`);
   for (const [i, sheet] of sheets.entries()) {
-    if (sheet.cells.length > 1_048_576) throw new Error("Quantity workbook exceeds the Excel row limit.");
+    if (sheet.cells.length > 1_048_576) throw new Error("The workbook exceeds the Excel row limit.");
     const data = sheet.cells.map((row, r) => {
-      if (row.length > 16_384) throw new Error("Quantity workbook exceeds the Excel column limit.");
+      if (row.length > 16_384) throw new Error("The workbook exceeds the Excel column limit.");
       const cells = row.map((value, c) => {
         const ref = `${columnName(c)}${r + 1}`;
         if (typeof value === "number") {
-          if (!Number.isFinite(value)) throw new Error("A quantity workbook cell is not a finite number.");
+          if (!Number.isFinite(value)) throw new Error("A workbook cell is not a finite number.");
           return `<c r="${ref}"><v>${value}</v></c>`;
         }
-        if (value.length > 32_767) throw new Error("A quantity workbook cell exceeds the Excel text limit.");
+        if (value.length > 32_767) throw new Error("A workbook cell exceeds the Excel text limit.");
         return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
       }).join("");
       return `<row r="${r + 1}">${cells}</row>`;

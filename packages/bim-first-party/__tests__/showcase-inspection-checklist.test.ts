@@ -1,25 +1,29 @@
 /**
  * @jest-environment node
  *
- * Showcase sheet G-986 (#2286): an inspection checklist for Level 1's
- * dampers. The live checklist schedule prints the same dampers the
+ * Showcase sheets G-986 and G-967 (#2286): an inspection checklist for
+ * Level 1's dampers, and one narrowed to a construction stage and two grid
+ * locations. The live checklist schedule prints the same dampers the
  * checklist read gives, a box per check, and it is drawn from the model each
  * time: an edit changes the print and undo restores it exactly.
  */
 import {
-  CHECKLIST_BOX, buildSheetSceneFor, checklist, planCommit, sceneToSvg, withUpgradePolicy,
+  CHECKLIST_BOX, buildSheetSceneFor, checklist, executeCommand, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
   type Changeset, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { INSPECTION_CHECKLIST_SHEET, INSPECTION_CHECKLIST_TEMPLATE, INSPECTION_CHECKLIST_VIEW } from "../src/seed/showcase-inspection-checklist";
+import {
+  INSPECTION_CHECKLIST_SHEET, INSPECTION_CHECKLIST_TEMPLATE, INSPECTION_CHECKLIST_VIEW,
+  STAGE_GRID_CHECKLIST_SHEET, STAGE_GRID_CHECKLIST_TEMPLATE, STAGE_GRID_CHECKLIST_VIEW,
+} from "../src/seed/showcase-inspection-checklist";
 
 let model: ModelState;
 beforeAll(() => {
   model = createShowcaseDemoModel("showcase-inspection-checklist");
 }, 300_000);
 
-const print = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, INSPECTION_CHECKLIST_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-const words = (m: ModelState) => buildSheetSceneFor(m, INSPECTION_CHECKLIST_SHEET, { projectName: "Showcase" }).primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+const print = (m: ModelState, sheet = INSPECTION_CHECKLIST_SHEET) => sceneToSvg(buildSheetSceneFor(m, sheet, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+const words = (m: ModelState, sheet = INSPECTION_CHECKLIST_SHEET) => buildSheetSceneFor(m, sheet, { projectName: "Showcase" }).primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
 const actor = { id: "g986-test", name: "Checklist test", kind: "human" } as const;
 const commit = (head: ModelState, command: Command, history: readonly Changeset[] = []) => {
   const result = withUpgradePolicy(() => true, () => planCommit(head, [], {
@@ -67,5 +71,52 @@ describe("Showcase G-986: inspection checklist from the model", () => {
     expect(row.room).toBeNull();
     const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision }, [changeset]);
     expect(print(restored)).toBe(before);
+  });
+});
+
+describe("Showcase G-967: a checklist by construction stage and grid location", () => {
+  const read = (m: ModelState) => checklist(m.elements, STAGE_GRID_CHECKLIST_TEMPLATE);
+
+  it("is one sheet with one live schedule that stores the stage id and the crossings, not rows", () => {
+    expect(model.elements[STAGE_GRID_CHECKLIST_SHEET]).toMatchObject({ kind: "sheet", number: "G-967" });
+    expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-967")).toHaveLength(1);
+    const view = model.elements[STAGE_GRID_CHECKLIST_VIEW];
+    const def = view?.kind === "view" ? view.props?.scheduleV2 : undefined;
+    expect(def?.filters).toEqual(expect.arrayContaining([
+      { path: "construction_stage_id", op: "in", value: ["stage-campus-b-mep"] },
+      { path: "grid_location", op: "in", value: ["D3/DC", "D3/DD"] },
+    ]));
+  });
+
+  it("reads Building B's units in the MEP stage at D3/DC and D3/DD, with their grid location", () => {
+    const list = read(model);
+    expect(list.elements.map((e) => [e.tag, e.grid])).toEqual(expect.arrayContaining([["CRAH-2", "D3/DC"], ["CRAH-3", "D3/DC"], ["CDU-1", "D3/DD"], ["CDU-2", "D3/DD"], ["CH-1", "D3/DD"]]));
+    expect(list.elements).toHaveLength(5);
+    expect(new Set(list.elements.map((e) => e.stage?.id))).toEqual(new Set(["stage-campus-b-mep"]));
+    expect(list.problems).toEqual([]);
+    const w = words(model, STAGE_GRID_CHECKLIST_SHEET);
+    expect(w).toEqual(expect.arrayContaining(["CRAH-2", "CH-1", "D3/DC", "D3/DD", "GRID"]));
+    expect(w.filter((t) => t === CHECKLIST_BOX)).toHaveLength(5 * 4);
+  });
+
+  it("prints every equipment type in full in both unit systems", () => {
+    const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    if (!metric.ok) throw new Error(metric.error.message);
+    for (const head of [model, metric.model]) {
+      const proof = sheetProof(head, STAGE_GRID_CHECKLIST_SHEET, { projectName: "MutinyBIM Showcase" });
+      expect(proof.findings.filter(f => f.kind === "value_mismatch")).toEqual([]);
+      expect(proof.counts.viewport_overhang).toBe(0);
+    }
+  });
+
+  it("follows a move to another bay, and undo restores the print exactly", () => {
+    const before = print(model, STAGE_GRID_CHECKLIST_SHEET);
+    // CRAH-2 moves 20 ft east, nearer D4: it leaves the D3 walk.
+    const { model: moved, changeset } = commit(model, { type: "move_elements", ids: ["dc-crah-2"], delta: { x: 20 * 304.8, y: 0 } });
+    expect(read(moved).elements.map((e) => e.tag)).not.toContain("CRAH-2");
+    expect(words(moved, STAGE_GRID_CHECKLIST_SHEET)).not.toContain("CRAH-2");
+    expect(print(moved, STAGE_GRID_CHECKLIST_SHEET)).not.toBe(before);
+    const { model: restored } = commit(moved, { type: "undo", revision: changeset.revision }, [changeset]);
+    expect(print(restored, STAGE_GRID_CHECKLIST_SHEET)).toBe(before);
   });
 });

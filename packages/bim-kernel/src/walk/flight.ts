@@ -52,6 +52,14 @@ export interface FlightSample {
 // All clients advance whole substeps from launch, independent of the display frame rate.
 const GRAVITY = 9810;
 const RAD = Math.PI / 180;
+const PASS_LIFT_DEG = 16;
+
+/** Aim a return at the receiver's chest at release. Beyond the level-ground
+ * range, use the maximum-range arc and let the ball fall short. */
+export function returnPassPitch(distanceMm: number, speedMmPerSec: number): number {
+  const ratio = distanceMm * GRAVITY / speedMmPerSec ** 2;
+  return Math.asin(Math.min(1, ratio)) / (2 * RAD) - PASS_LIFT_DEG;
+}
 
 export type Release = "Throw" | "Pass" | "Dribble";
 
@@ -90,7 +98,7 @@ export class WalkFlight {
     const h = spec.handling;
     if (h && release !== "Throw") {
       this.z = feet.z + 1200;
-      const angle = (pitchDeg + 16) * RAD;
+      const angle = (pitchDeg + PASS_LIFT_DEG) * RAD;
       const pass = release === "Pass";
       const speed = pass ? h.passSpeedMmPerSec * Math.cos(angle) : 1400;
       this.vx = speed * Math.cos(aim);

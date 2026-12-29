@@ -172,6 +172,18 @@ describe("a wall cut back from the side", () => {
     expect(shapes(gone.model.elements[first.wall!.id] as Wall)).toEqual([RIGHT_SHAPE]);
   });
 
+  it("stays linked when a malformed file gives an opening the id its recess would get", () => {
+    const text = (guid: string) => file([DEEP], { more: (t, wall) => {
+      const rel = t.storeyPlacements.get("Level 1") ?? null;
+      const hole = t.add("IFCOPENINGELEMENT", `'${guid}',$,'Opening',$,$,#${t.place(rel, t.axis3([5000, 90, 700]))},#${t.body([t.extrude(t.rect(800, 100), 1300)])},$,.OPENING.`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${hole}`);
+    } }).replace(/(=IFCWALL\()'[^']*'/, "$1'2O2Fr$$t4X7Zf8NOew3FLa1'");
+    expect(imported(text("2O2Fr$t4X7Zf8NOew3FLa2")).wall?.cuts).toHaveLength(2);
+    const { walls, linked } = imported(text("2O2Fr$t4X7Zf8NOew3FLa1.L1500.0"));
+    expect(walls).toEqual([]);
+    expect(linked).toContainEqual(because("an opening in the wall has the id it would get"));
+  });
+
   it("part of its height, to an end, and from a plane across the wall", () => {
     expect(shapes(imported(file([left(57, box(1500, 4200, 700, 2000))])).wall)).toEqual([{ ...LEFT_SHAPE, bottomMm: 700, topMm: 2000 }]);
     expect(shapes(imported(file([left(57, box(5000, L + 500, 700, H + 100))])).wall)).toEqual([{ face: "left", fromMm: 5000, bottomMm: 700, topMm: H, depthMm: 57 }]);

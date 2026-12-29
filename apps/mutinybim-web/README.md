@@ -29,7 +29,7 @@ account in a private window and share the model with it to edit together.
 | `/signup`, `/login` | Email and password, or a configured sign-in provider ("Log in with …"). |
 | `/forgot`, `/reset/<link>` | Getting back in without email: a linked sign-in, or a one-time link from the operator. |
 | `/models` | Their models and the ones shared with them, each with its drawing. Finds one by name or owner; makes one (blank, the sample or one of their templates); makes templates; renames, forks or deletes from the **⋯** menu (asks first, and deletes the model's stored files with it); answers invitations and ownership offers. |
-| `/models/<model>/share` | The owner invites someone by email, to view or to edit. Nothing is shared until they accept from an account with that address confirmed. Changes or removes it (asks first). |
+| `/models/<model>/share` | Anyone with model access can invite by email up to their own role. The owner manages existing access and pending invitations. |
 | `/models/<model>/files` | The model's printed and issued drawing sets, newest first, each with a Download button. Anyone who can open the model sees the page and can download, view-only included. |
 | `/m/<model>` | The editor. The bar above it has the way back, the theme toggle, **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
@@ -197,6 +197,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_ORIGIN` | `http://127.0.0.1:<port>` | The public address, e.g. `https://app.example.com`. Cookies are `Secure` when it is https. |
 | `MUTINYBIM_WEB_DATA` | `./mutinybim-web-data` | Folder for `accounts.sqlite`, `models/` and the editor build. Put it on a persistent disk. |
 | `MUTINYBIM_WEB_MODEL_LIMIT` | `25` | Models one account may own. |
+| `MUTINYBIM_WEB_OPENING_SHEET` | empty | Optional comma-separated `modelId:branchId:sheetNumber` defaults for model cards. Use `main` for Main, `ifc` for a linked 3D view or `level` for a level-only plan. Example `m-example:main:A-101`. Model cards check branch access when opened. People without access open the plan on Main. Direct links and permissions stay unchanged. |
 | `MUTINYBIM_WEB_SIGNUP` | `open` | `closed` stops new email sign-ups. |
 | `MUTINYBIM_WEB_PROVIDERS` | none | JSON array of sign-in providers, below. |
 | `MUTINYBIM_WEB_QUOTE` | none (off) | Optional quote link, below. Leave unset. |
@@ -522,29 +523,35 @@ services firm for quotes: `MUTINYBIM_WEB_QUOTE` takes a JSON object with
 
 ## Sharing
 
-The owner of a model invites people by email to **Can edit** (edit, make
-branches, save versions) or **View only** (the model server refuses their
-edits). Inviting never looks up whether an account uses the address, so the
+On **My models**, select **Share** on a model you own or that someone
+shared with you. Owners and editors can invite people by email to **Edit**
+or **View only**. Viewers can invite other viewers. This includes people
+with access through an organization. Everyone who accepts can also invite
+others up to their own role. Inviting never looks up whether an account uses the address, so the
 reply is the same either way. Nothing is shared until an account whose
 **confirmed** address matches accepts, on **My models** or from
 the invitation's link. The invitation works for 7 days, only while its inviter
-still owns the model. Only its link's digest is stored.
+can grant that role. Transferring ownership cancels all open invitations.
+Accepted invitations create independent personal shares. Removing the
+inviter's access leaves those shares in place. Only the link's digest is stored.
 
 - **With mail on**, the invitation is emailed. Each address gets at most three
   invitation emails an hour.
-- **With mail off**, the owner sees the link once, right after inviting, and
+- **With mail off**, the sender sees the link once, right after inviting, and
   sends it themselves. The link only points at the invitation: sending it to
   someone else shares nothing. Without a sign-in provider, the person's address
   is confirmed by the operator (see Confirmed addresses).
-- The Share page lists open invitations by address. The owner can cancel one,
-  and inviting the same address again replaces it.
+- Only the owner sees all pending invitations and can cancel or replace
+  any of them. Other senders can replace their own invitations. Their
+  invitations leave existing personal roles unchanged.
 - Shares made before invitations keep working. Changing a share's role needs
   no invitation.
 
 When a personal share changes, the app rechecks that person's open editors and
-disconnects any whose role changed. Only the model owner shares, renames or
-deletes. Invitations apply to native hosted models only; a linked host's
-models keep that host's own sharing.
+disconnects any whose role changed. Only the model owner can change or
+remove a personal share, start sharing the model with an organization,
+rename the model or delete it. Invitations apply to native hosted models
+only. A linked host's models keep that host's own sharing.
 
 For hosted models, the model owner is the model manager. Only the owner
 can change the firm and project check rules stored in that model. Shared

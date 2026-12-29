@@ -34,6 +34,8 @@ const literature = {
   68: "https://www.stiebel-eltron-usa.com/sites/default/files/pdf/tech-specs-tempra.pdf",
   69: "https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/20441-source/639250050540000000/es-plt-pdf.pdf",
   70: "https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/494723-source/639227485960000000/es-lf009-2611.pdf",
+  // Zurn BF-375 rev. N (8/24).
+  97: "https://www.zurn.com/media-library/web_documents/pdfs/specsheets/bf-375-pdf",
   71: "https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/20383-source/639250050510000000/es-lf25aub-pdf.pdf",
   72: "https://www.bmeters.com/wp-content/uploads/2023/07/v26.3_WDE-K50_DS.pdf",
   73: "https://www.tacocomfort.com/documents/FileLibrary/100-1.8.pdf",
@@ -268,6 +270,28 @@ export function equipmentProducts(bases: readonly LibraryEntry[]): LibraryEntry[
     }
     add(rp?"rpz":"dcva",rp?70:95,"Watts",rp?"LF009M2QT 2 in":"LF007M1QT 2 in",brass,body,[w,rp?151:156,rp?222:159,50.8],
       rp?"ES-LF009 p. 4, A 543 mm, D 343 mm. Relief is open to an air gap. Size indirect waste separately.":"ES-LF007S p. 3, unstrained 2 in assembly. 495 mm face to face. Test cocks shown closed.",{},["top",610]);
+  }
+  {
+    // 4 in reduced pressure zone, NRS gate valves, flanged. BF-375's 4 in row: A 956, B 495 without valves, D 114, E 464.
+    const body = assembly();
+    const { box, cylinder, inline, port } = body;
+    const end = 956, core = 495, valve = (end - core) / 2;
+    inline(cold, end, 0, flange, 24);
+    cylinder(blue, 0, 0, 0, 72, core, "x");
+    for (const sign of [-1, 1]) {
+      const x = sign * (core + valve) / 2;
+      for (const face of [core / 2 + 12, end / 2 - 12]) cylinder(grey, sign * face, 0, 0, 114, 24, "x");
+      cylinder(blue, x, 0, 0, 68, valve - 40, "x");
+      cylinder(blue, x, 0, 150, 58, 180);
+      cylinder(steel, x, 0, 340, 14, 200);
+      cylinder(black, x, 0, 454, 100, 20);
+      box(blue, sign * 120, 0, 92, 170, 170, 70);
+    }
+    cylinder(blue, 0, 0, -92, 62, 60);
+    port("relief", "Relief discharge to air gap", waste, [0, 0, -160], D, 50.8, "out", threaded, 39, true);
+    add("rpz", 97, "Zurn Wilkins", "375 4 in NRS flanged", blue, body, [end, 229, 624, 101.6],
+      "BF-375 rev. N, 4 in: 956 mm face to face with NRS gate valves, 464 mm above the centreline, 229 mm wide, ANSI B16.42 class 150 flanges. Relief port size, position and body shape are indicative. Confirm the air gap, relief drain, clearances and pressure loss with the maker.",
+      {}, ["top", 610]);
   }
   {
     const body = assembly();

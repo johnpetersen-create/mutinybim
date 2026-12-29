@@ -274,6 +274,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "copy-joined-walls-to-typical-floor", title: "Copy several joined walls to another level",
     builds: "Draws three walls on Level 1 meeting at two corners, a door in one and a partition teeing into another, plus a core wall already on Level 2, then copies the three walls and the door to Level 2 in one edit with building.copyToLevels: the corners join again on Level 2 in the same style (each copied end's rewired copies in wallEnds), the partition is named in leftBehind as a joined wall that isn't copied, and the copied north wall's start reports the core wall it now meets.",
     topics: ["copy joined walls", "copy several walls", "copy room walls", "copy walls to level", "wall joins", "wall corners", "rewire joins", "wall ends", "wallEnds", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "joined wall"] },
+  { name: "copy-wall-with-mounted-parts", title: "Copy a wall with the parts mounted on it to another level",
+    builds: "Draws a 24 ft wall on Level 1 with a door and three duplex receptacles on its room face at 18 in, then copies the wall, the door and the first two receptacles to Level 2 in one edit with building.copyToLevels: each receptacle's copy is mounted on the wall's copy at the same station, face and height (copies[0].mountedParts), so it follows that wall, ids and marks follow the level token (rec-1k-1 to rec-2k-1, 1K-R1 to 2K-R1), and leftBehind names the third receptacle as a wall-mounted part left on Level 1.",
+    topics: ["copy wall with devices", "copy wall with receptacles", "copy mounted parts", "copy wall-mounted parts", "wall mounted", "wall_face", "mountedParts", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "wall_mounted_part"] },
   {
     name: "level-area-coverage",
     title: "Check area by level",
@@ -382,6 +385,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "native-roof-clash", title: "Check a duct crossing a native roof", fixture: "showcase",
     builds: "Preview two trial ducts at the wing roof on M-212. Only the duct crossing the roof material should clash. Discard the preview.",
     topics: ["roof clash", "native roof", "roof penetration", "duct through roof", "roof clearance", "sloped roof", "M-212", "checks.clashReport"] },
+  { name: "cast-in-cage", title: "A reinforcing cage cast into its pier",
+    builds: "Two concrete piers with a cage in each and a pipe through the first. Before the cages name their piers (equipment.castIn) a clash check lists both cages against their own concrete. After, the cage that fits is quiet, the one 9 in. too long is a cast-in-host error that says so, and the pipe still hits the first pier and its cage.",
+    topics: ["cast in", "equipment.castIn", "embedded", "rebar cage", "rebar clash", "reinforcing in concrete", "cage in pier", "cast-in-host", "intended overlap", "clash", "checks.clashReport"] },
   { name: "footing-clash", title: "Check a pipe through a footing", fixture: "showcase",
     builds: "Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.",
     topics: ["footing clash", "pipe through footing", "pipe below footing", "pad clash", "foundation clash", "S-101", "F2B", "checks.clashReport"] },
@@ -454,6 +460,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "services-in-wall", title: "What is inside a wall before cutting it",
     builds: "An 8 in. wall with a pipe through it, a conduit and a receptacle on panel circuit LP-1-3 in it, and a duct 3 in. off its face. Plans a 12 in. opening and lists what it would cut, then reads the whole wall from one face with depths and circuits. Showcase G-950 reads the Level 1 wet wall the same way.",
     topics: ["hidden services", "before cutting", "core drill", "wall opening", "what is inside the wall", "circuit", "panel", "depth from face", "servicesIn"] },
+  { name: "services-in-floor", title: "What is in a floor and the ceiling under it before coring",
+    builds: "An 8 in. Level 2 floor with a cold water riser in a sleeve hole, a duct 3 in. under it and a light on panel circuit LP-1-5 in the ceiling below. Plans a 6 in. core and lists what it would cut through the slab and 6 in. under it, then reads the riser's opening, the floor round the core and the space over the ceiling. Showcase G-954 reads the floor over Restroom 102 the same way.",
+    topics: ["hidden services", "before coring", "core drill", "floor opening", "slab opening", "what is in the floor", "above the ceiling", "plenum", "circuit", "servicesIn"] },
   { name: "fixture-count-review", title: "Fixture count review",
     builds: "One water closet and one lavatory against a synthetic fixture table for an occupant load of 20: the table needs two water closets, so one finding. The table and the load each carry their source.",
     topics: ["plumbing", "fixture count", "occupant load", "required fixtures"] },
@@ -775,6 +784,24 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["grid bubbles", "grid head offsets", "offset grid heads", "move grid bubbles", "jog grid lines", "stagger grid heads", "gridHeadOffsets", "overlapping grids", "crowded grid labels", "grid labels"],
   },
   {
+    name: "water-service-and-return",
+    title: "A 4 in. water service with an RPZ, and a hot water return on its own system",
+    builds: "A 4 in. copper cold water service with a 4 in. reduced pressure backflow preventer, a hot water main, and a return that is drawn on the supply's system and then moved to its own, with a balancing valve. A booster made as mechanical equipment is made plumbing so it prints in full. The plan carries a note and prints CW, HW and HWR, with one CW code moved along its pipe.",
+    topics: ["rpz", "backflow preventer", "4 inch", "water service", "balancing valve", "circuit setter", "hot water return", "hwr", "recirculation", "branch system", "discipline", "booster pump", "halftone", "move pipe label", "pipe label overlap", "line code", "plan note"],
+  },
+  {
+    name: "roof-drain-and-scupper",
+    title: "A roof drain's storm outlet, an overflow scupper and a downspout nozzle",
+    builds: "A roof drain type with no pipe port gets a 4 in. storm outlet and a leader from it. A scupper through the parapet drains overflow into an outside leader, and a nozzle ends an indoor overflow leader at the wall. The wall is cut for both. Sizes, overflow height and flashing aren't checked.",
+    topics: ["roof drain", "storm outlet", "add connector", "missing connector", "water heater connections", "scupper", "overflow drain", "downspout nozzle", "conductor head", "parapet", "roof drainage"],
+  },
+  {
+    name: "hangers-and-pull-box",
+    title: "Hangers with rods up to the slab, and a pull box in a conduit run",
+    builds: "A 4 in. pipe hung from the slab above by three clevis hangers and a trapeze whose rods reach the slab, and a 2 in. EMT feeder with a pull box part way, so a fifth 90° bend is allowed past it. Hanger capacity, spacing and anchors, and box fill and angle pulls, aren't checked.",
+    topics: ["pipe hanger", "hanger rod", "threaded rod", "clevis", "trapeze", "strut", "rod length", "support", "pull box", "junction box", "conduit bends", "360 degrees", "conduit tee"],
+  },
+  {
     name: "grid-dimension-chains",
     title: "Grid dimension strings on a framing plan",
     builds: "A 330 ft precast parking deck grid (twelve numbered lines 30 ft apart, four lettered lines 60 ft apart) on a 1/16 in = 1 ft framing plan. Bay strings run along the top and down the left just inside the grid bubbles, each with its overall dimension further out, and a twelve-point drafting.dimension string runs along the bottom. Every dimension follows its grid lines.",
@@ -1008,8 +1035,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "asset-register",
     title: "Asset register for handover",
-    builds: "Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary) and creates a live asset register schedule.",
-    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "facilities", "schedule"],
+    builds: "Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary), creates a live asset register schedule and lays the same rows out as a COBie-shaped handover workbook's sheets.",
+    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "facilities", "schedule", "workbook", "xlsx"],
   },
   {
     name: "commissioning-checklist",
@@ -1026,8 +1053,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "inspection-checklist",
     title: "Inspection checklist from the model",
-    builds: "Places two fire dampers and a volume damper on Level 1 (one outside the corridor) and a damper on Level 2, then reads an above-ceiling checklist for Level 1's dampers (one row per damper per check, with tag, room and sheet, and what the model lacks) and creates a live checklist schedule with a box per check.",
-    topics: ["checklist", "inspection", "quality", "qa/qc", "close-in", "above ceiling", "fire damper", "schedule", "site walk"],
+    builds: "Places two fire dampers and a volume damper on Level 1 (one outside the corridor) and a damper on Level 2, then reads an above-ceiling checklist for Level 1's dampers (one row per damper per check, with tag, room and sheet, and what the model lacks) and creates a live checklist schedule with a box per check. Then draws grid lines 1, 2 and A, puts the two fire dampers in a rough-in stage and reads and schedules the dampers in that stage at grid location 1/A.",
+    topics: ["checklist", "inspection", "quality", "qa/qc", "close-in", "above ceiling", "fire damper", "schedule", "site walk", "construction stage", "grid location"],
   },
   {
     name: "install-progress",
@@ -2584,6 +2611,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["fp_minimum_demand", "fire protection", "sprinkler", "K factor", "minimum pressure", "FP-601"],
   },
   {
+    name: "fp-supply-study",
+    title: "Wet sprinkler entry supply",
+    builds: "Prints the required and available pressure for one synthetic sprinkler on FP-605. The comparison stops at the residual flow.",
+    topics: ["plumbing.markWetSupply", "supply curve", "entry pressure", "FP-605", "wet sprinkler"],
+  },
+  {
     name: "fp-tee-study",
     title: "Outgoing wet tee losses",
     builds: "Authors a synthetic wet tee and prints both outgoing losses on FP-603. Compare with the unmarked FP-602 in Showcase.",
@@ -2940,6 +2973,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pdf", "vector", "symbol", "mark", "copy", "match", "rotate", "turn", "mirror", "scale", "underlay", "count symbols", "G-958"],
   },
   {
+    name: "count-vector-mark-copies",
+    title: "Find every copy of a PDF symbol on the page or in a room",
+    fixture: "showcase",
+    builds: "Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick a box to count turned, scaled or mirrored copies. Counts and places nothing.",
+    topics: ["pdf", "vector", "symbol", "mark", "copy", "find", "search", "count", "count symbols", "region", "room", "underlay", "G-959"],
+  },
+  {
     name: "fixture-symbols",
     title: "Plumbing fixtures and lockers on a staff room plan",
     builds: "Recognise a double sink, lavatory, WC, shower and floor drain from calibrated vectors. Connect five fixtures to a sanitary branch and report six lockers separately.",
@@ -3126,6 +3166,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Raise existing walls to the slab above",
     builds: "Draws four partitions 10 in under Level 2 under an 8 in slab (a 2 in gap), picks them by their top, raises three to 8 in under Level 2 and runs one to the structure above with building.setWallTop, then stands that one on the topping slab below with building.setWallBase; each keeps its ends, door and material.",
     topics: ["wall", "wall top", "wall base", "existing wall", "raise walls", "slab above", "structure above", "underside of slab", "top offset", "top constraint", "attach top", "slab below", "gap above wall", "building.setWallTop", "building.setWallBase", "set_element_placement"],
+  },
+  {
+    name: "move-slab",
+    title: "Move a slab with its hole and equipment",
+    builds: "Draws an equipment pad with a drain hole and a turned-down edge, stands a water heater on it, then moves the pad 6 ft east and 4 in up with building.moveSlab. Reports that its id and net area stay and the heater rides along, and tries a move that would leave a wall without the slab it runs up to, which is refused.",
+    topics: ["slab", "floor", "move slab", "raise slab", "pad", "hole", "equipment on slab", "building.moveSlab", "move_elements"],
   },
   {
     name: "opening-effective-sill",
@@ -3769,6 +3815,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "tracer-slice", title: "Compare local tracer concentrations on a floor plan",
     builds: "Play synthetic masked tracer snapshots as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.",
     topics: ["tracer", "concentration map", "CFD", "thermal.setTracerSlice", "passive tracer", "purge"] },
+  { name: "tracer-volume", title: "Attach a 3D concentration field to a timed tracer plan",
+    builds: "Use a small synthetic grid to check the air mask, cell order, source and exhaust positions across three snapshots.",
+    topics: ["thermal.setTracerVolume", "thermal.encodeTracerRuns", "tracer", "CFD", "volume", "mask"] },
   { name: "velocity-slice", title: "A velocity heatmap from an external CFD slice",
     builds: "Draw a synthetic 40 by 32 speed grid with null masks and a fixed m/s scale. Replace the run on the same M-792 floor plan.",
     topics: ["CFD", "velocity heatmap", "speed slice", "thermal.setVelocitySlice", "airflow map", "external CFD"] },
