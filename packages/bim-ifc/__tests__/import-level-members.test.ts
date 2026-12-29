@@ -163,3 +163,18 @@ describe("importIfc: what still stays linked, and why", () => {
     expect(reasons("IFCMEMBER", (t) => t.extrude(t.polygon(NOTCHED), 4000), [1, 0, 0.2], [0, 1, 0], ".RAFTER.")).toEqual(["it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level"]);
   });
 });
+
+it("a slab its own rule refuses comes in as a generic part when its type has no name too", () => {
+  const t = start();
+  // A roof plate square to its slope, which no slab record holds.
+  const id = placed(t, "IFCSLAB", "RP-1", [1000, 2000, 2500], [0, -Math.sin(slant), Math.cos(slant)], [1, 0, 0], t.body([t.extrude(t.rect(4000, 2000), 200)]), ".ROOF.");
+  const type = t.add("IFCSLABTYPE", `${t.guid()},$,$,$,$,$,$,$,$,.ROOF.`);
+  t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id}),#${type}`);
+  const plan = importIfc(t.text(), opts);
+  expect(plan.report.stayLinked).toBe(0);
+  expect(ofKind(plan.records, "slab")).toEqual([]);
+  expect(ofKind(plan.records, "part_type").map((r) => [r.definition.familyName, r.definition.typeName])).toEqual([["RP-1", "Unnamed type"]]);
+  const out = exportIfc({ model: land(plan), project, timeStamp }).text;
+  expect(out).toContain("IFCSLAB(");
+  sameBounds(boundsOf(t.text()), boundsOf(out), ["RP-1"]);
+});
