@@ -30,6 +30,8 @@ const SHEET = "sheet-g921-ifc-mesh";
 const TABLE = "view-g921-ifc-mesh";
 const PLAN = "view-g921-ifc-mesh-plan";
 const SECTION = "view-g921-ifc-mesh-section";
+/** The same four on a plan drawn for another discipline: the unidentified objects stay in ink, the slab turns grey. */
+const OTHER_PLAN = "view-g921-ifc-mesh-plumbing";
 export const IFC_MESH_SHOWCASE_SHEET = SHEET;
 const SOURCE_KEY = "showcase-mesh";
 /** North of the G-912 partition and G-914's wall and slab, clear of the buildings and the site lighting grid. */
@@ -209,6 +211,11 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         section: { start: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 }, end: { x: IFC_MESH_X0 + 10900, y: IFC_MESH_Y0 }, depthMm: 1500, direction: 1, referencingViewId: PLAN },
       },
     },
+    {
+      type: "create_view", viewId: OTHER_PLAN, name: "Imported meshes, plumbing plan", viewType: "floor_plan",
+      crop: { min: { x: IFC_MESH_X0 - 1000, y: IFC_MESH_Y0 - 1500 }, max: { x: IFC_MESH_X0 + 8700, y: IFC_MESH_Y0 + 1500 } },
+      props: { level: "Level 1", scale: 96, discipline: "plumbing" },
+    },
     { type: "create_sheet", sheetId: SHEET, number: "G-921", name: "IMPORTED MESHES", discipline: "general", group: "General", sortOrder: 921, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g921-ifc-mesh", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
@@ -216,11 +223,13 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         { runs: [{ text: "OBJECTS SHAPED BY A MESH IN THEIR IFC FILE: NATIVE PARTS, EACH SHAPE KEPT EXACTLY AS A MESH FILE.", bold: true }] },
         { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back. RP-1 is an IFC slab with slanted edges, which no slab or roof here holds: it is a generic model here, and an IFC slab again on export." }] },
         { runs: [{ text: "SP-1 is an L-shaped plate on a slope: its plan keeps the L's inside corner open." }] },
+        { runs: [{ text: "The file calls PL-1, PL-2 and BL-1 only objects, so every discipline's plan prints them dark. RP-1 is a slab: dark on architectural and structural plans, grey on the plumbing plan." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 108, y: 130 }, title: "none" },
     // Its crop reaches 4 m further west, for SP-1 clear of the section mark: moved west by half of that on paper, its east edge stays where it was.
     { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 208.8, y: 185 } },
     { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 75 } },
+    { type: "place_viewport", viewportId: "vp-g921-plumbing", sheetId: SHEET, viewId: OTHER_PLAN, center: { x: 262, y: 130 } },
   ];
 }
