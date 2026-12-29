@@ -66,6 +66,8 @@ export interface ImportLandDeps {
    * may convert: every file the plan names is stored before any record lands. Without one, it stays linked.
    */
   readonly meshFiles?: Pick<MeshFileStore, "put">;
+  /** Nothing is kept (`previewImport`), so an import without a record isn't worth a line in the log. */
+  readonly preview?: true;
 }
 
 export type ReviewedPipeGroups = Pick<PlanImportOptions, "reviewedPipeSlopeGroups" | "reviewedPipeSizeGroups" | "chosenPipeMaterialGroups">;
@@ -255,7 +257,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
-  if (landedRevision !== undefined) landedRevision = await recordImport(sequencer, input, { plan, session, landedRevision, blocked: blockedPartDisciplines.keys(), meshFiles: !!deps.meshFiles });
+  if (landedRevision !== undefined) landedRevision = await recordImport(sequencer, input, { plan, session, landedRevision, blocked: blockedPartDisciplines.keys(), meshFiles: !!deps.meshFiles, preview: !!deps.preview });
   const report = withDropped(plan, dropped, lostLinks, needing);
   let branchHead: ModelState | undefined;
   if (landed > 0 && (plan.fieldProbes || input.source.duplicateSourceIds)) {
@@ -284,7 +286,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
  * before when it couldn't be written. The import has succeeded by now, so nothing here may fail it.
  */
 async function recordImport(sequencer: Pick<Sequencer, "head" | "submit"> & Partial<Pick<Sequencer, "durableRevision">>, input: ImportLandInput,
-  done: { readonly plan: IfcImportPlan; readonly session: string; readonly landedRevision: number; readonly blocked: Iterable<string>; readonly meshFiles: boolean }): Promise<number> {
+  done: { readonly plan: IfcImportPlan; readonly session: string; readonly landedRevision: number; readonly blocked: Iterable<string>; readonly meshFiles: boolean; readonly preview: boolean }): Promise<number> {
   const { landedRevision, session } = done;
   let sent: BimElement | null = null;
   try {
@@ -298,7 +300,7 @@ async function recordImport(sequencer: Pick<Sequencer, "head" | "submit"> & Part
       ...(input.reviewedPipeSizeGroups ? { reviewedPipeSizeGroups: input.reviewedPipeSizeGroups } : {}),
       ...(input.chosenPipeMaterialGroups ? { chosenPipeMaterialGroups: input.chosenPipeMaterialGroups } : {}),
     });
-    if (!record && input.source.file) console.warn("[bim-sync/import-land] the import leaves no record: it would be too big, or its file can't be told; the import itself is done", { modelId: landed.modelId });
+    if (!record && input.source.file && !done.preview) console.warn("[bim-sync/import-land] the import leaves no record: it would be too big, or its file can't be told; the import itself is done", { modelId: landed.modelId });
     // A record the model has already can't show below that this write went in.
     if (!record || landed.elements[record.id]) return landedRevision;
     sent = record;
@@ -359,6 +361,7 @@ export async function previewImport(input: Omit<ImportLandInput, "branchName" | 
       return served.sequencer;
     },
     ...(meshFiles ? { meshFiles: { put: async () => undefined } } : {}),
+    preview: true,
   }, { ...landing, branchName: "Preview" });
   if (result.status === "cancelled") return { status: "cancelled" };
   const { objectEvidence: _receipt, ...report } = result.report;

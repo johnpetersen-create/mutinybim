@@ -1,7 +1,9 @@
 import { sha384Digest } from "../authorship/sha384";
 import { canonicalJson } from "../canonical";
 import { DEFAULT_GROUP_ID, DEFAULT_PHASES, DEFAULT_PHASE_ID, organizationOf } from "../organization/model";
+import { projectMaterialRecordId } from "../materials/project";
 import { projectAssetRecordRefs } from "../materials/record-refs";
+import { materialIn } from "../materials/registry";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { GLOBAL_PARTITION } from "../partition";
@@ -25,13 +27,23 @@ const entryOf = (el: BimElement): Readonly<Record<string, unknown>> =>
   el.kind === "service_catalog" ? { ...el.entry } : {};
 
 /**
+ * The records of the project materials and layer sets an imported record names. A column also shows the material its own
+ * `material` text names (`resolveElementMaterial`), and an import writes the file's text there.
+ */
+function importedAssetRefs(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly ElementId[] {
+  const refs = projectAssetRecordRefs(el);
+  const shown = el.kind === "column" ? materialIn(elements, el.material) : null;
+  return shown ? [...refs, projectMaterialRecordId(shown.id)] : refs;
+}
+
+/**
  * The model's own materials and layer sets that the import went by, by record id: those its records name where a record
- * names one (`projectAssetRecordRefs`), what those are made of, and those holding a name it wanted.
+ * names one (`importedAssetRefs`), what those are made of, and those holding a name it wanted.
  */
 function catalogMet(main: ModelState, imported: readonly BimElement[]): ReadonlySet<string> {
   const met = new Set<string>();
   const follow = (el: BimElement): void => {
-    for (const id of projectAssetRecordRefs(el)) {
+    for (const id of importedAssetRefs(el, main.elements)) {
       const own = main.elements[id];
       if (own?.kind !== "service_catalog" || met.has(id)) continue;
       met.add(id);
