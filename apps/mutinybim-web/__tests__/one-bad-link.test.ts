@@ -1,7 +1,9 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 // One linked file that can't be drawn, beside one that can: the editor's sheet, its Print PDF, and a script's picture and PDF.
-import { execFileSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
+import { basename } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS, asRevision, commandSchema, planCommit, type ModelState, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
@@ -206,19 +208,29 @@ test("every view that lacks a file is named, though views alike share one cut", 
 }, 120_000);
 
 test("a worker the system stops for memory is the server's trouble, and no file is blamed", async () => {
-  const { read } = plansOf({ Architecture: studio, Services: slowIfc(300_000) });
-  const cut = read("m-1", { kind: "plan", level: "Level 1", cutHeightMm: 1200, excludeReferenceIds: ["Architecture"] }, allow);
-  const stopped = new Promise<void>((resolve) => {
-    const timer = setInterval(() => {
-      let pids: string;
-      // It finds nothing, and says so by failing, until the worker has started.
-      try { pids = execFileSync("pgrep", ["-P", String(process.pid), "-f", "max-old-space-size=1536"], { encoding: "utf8" }); } catch { return; }
-      clearInterval(timer);
-      for (const pid of pids.trim().split("\n")) process.kill(Number(pid), "SIGKILL");
-      resolve();
-    }, 100);
-  });
-  await expect(Promise.all([cut, stopped])).rejects.toThrow(/^The server is short of memory for this linked plan right now\./);
+  const id = "Memory-test-service";
+  const { read } = plansOf({ Architecture: studio, [id]: services() });
+  // Stop this cut's own worker as soon as it starts. Polling all children
+  // also matched other processes and could miss a fast cut entirely.
+  const children = channel("child_process");
+  let stopped = false;
+  const observe = (message: unknown) => {
+    const child = (message as { process: ChildProcess }).process;
+    child.once("spawn", () => {
+      const [, , worker, , spec] = child.spawnargs;
+      if (!worker || basename(worker) !== "ifc-plan-worker.mjs" || !spec || JSON.parse(spec).id !== id) return;
+      // An external signal leaves child.killed false, unlike a timeout.
+      if (child.pid !== undefined) stopped = process.kill(child.pid, "SIGKILL");
+    });
+  };
+  children.subscribe(observe);
+  try {
+    const cut = read("m-1", { kind: "plan", level: "Level 1", cutHeightMm: 1200, excludeReferenceIds: ["Architecture"] }, allow);
+    await expect(cut).rejects.toThrow(/^The server is short of memory for this linked plan right now\./);
+    expect(stopped).toBe(true);
+  } finally {
+    children.unsubscribe(observe);
+  }
 }, 60_000);
 
 test("after two files that take too long, the rest are named as not reached and never opened", async () => {

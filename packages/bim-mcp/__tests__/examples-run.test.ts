@@ -356,6 +356,22 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Cover and bill disagree"]).toEqual(["Line 2: cover says ahu-standard, bill says ahu-compact"]);
   }, 120_000);
 
+  // #2346: two revisions of one submittal, line by line, with document dates at the review date.
+  it("submittal-revisions compares two revisions line by line and reads document dates at the review date", async () => {
+    const result = await run("submittal-revisions");
+    expect(ofKind(result.model, "submittal")).toHaveLength(2);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report.Revisions).toEqual({ previous: "0", current: "1", link: "supersedes" });
+    expect(report.Changes).toMatchObject({ added: 0, removed: 1, changed: 1, unchanged: 1, improves: 2, worsens: 0, documentsNotValid: 1 });
+    expect((report.Lines as { line: string; change: string; effect: string }[]).map((l) => [l.line, l.change, l.effect])).toEqual([
+      ["1", "unchanged", "neutral"], ["2", "changed", "improves"], ["3", "removed", "improves"],
+    ]);
+    expect(report["Documents on the review date"]).toEqual([
+      { id: "datasheet", change: "changed", previous: "expired", current: "valid" },
+      { id: "certificate", change: "added", previous: null, current: "not_yet_valid" },
+    ]);
+  }, 120_000);
+
   // #2326: the preview's after is what routes.slope with the same options writes; the drainage end holds.
   it("pipe-grade-chain previews the inverts, then the grade it applies matches the preview", async () => {
     const result = await run("pipe-grade-chain");
@@ -606,6 +622,13 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(run.model.elements["sample-growing-hall-envelope-hall-floor"]).toMatchObject({ kind: "slab", thickness: 150 });
     expect(run.model.elements["sample-growing-hall-envelope-hall-cover"]).toMatchObject({ kind: "architecture.roof",
       values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_direction_deg": 0 }) });
+    // The depot's gable is two declared shed planes, rising toward the ridge on D-Y2 from opposite eaves.
+    const depotRoof = "sample-transfer-depot-envelope-depot-roof";
+    expect(run.model.elements[depotRoof]).toBeUndefined();
+    expect(run.model.elements[`${depotRoof}-plane-south`]).toMatchObject({ kind: "architecture.roof",
+      values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.35, "architecture.slope_direction_deg": 90 }) });
+    expect(run.model.elements[`${depotRoof}-plane-north`]).toMatchObject({ kind: "architecture.roof",
+      values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.3, "architecture.slope_direction_deg": 270 }) });
   }, 120_000);
 
   it("standby-sources declares a generic inverter without inventing any connected load", async () => {
@@ -903,6 +926,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report?.[0]).toMatchObject({ label: "Cadastral parcel", value: { vertices: 4, perimeterM: 97.536, proposedZone: "parcel-syn-0001" } });
   }, 120_000);
 
+  // #2330: several parcels in one file, each read or turned away on its own.
+  it("showcase-cadastral-parcels reads lots B-1a and B-1b, turns the easement with a hole away, and writes nothing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["showcase-cadastral-parcels"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ label: "C-140 lots review", value: {
+      features: 3, read: 2, refused: 1,
+      lots: [
+        { label: "Lot B-1a", status: "read" },
+        { label: "Lot B-1b", status: "read" },
+        { label: "Drainage easement", status: "refused", reason: expect.stringContaining("holes") },
+      ],
+    } }]);
+    expect(result.model.elements["sheet-c140"]).toMatchObject({ kind: "sheet", number: "C-140" });
+  }, 120_000);
+
+  it("cadastral-parcels lands three lots as civil.parcel zones only through the applied run", async () => {
+    const result = await run("cadastral-parcels");
+    const zones = ofKind(result.model, "zone");
+    expect(zones.map((z) => field<string>(z, "purpose"))).toEqual(["civil.parcel", "civil.parcel", "civil.parcel"]);
+    expect(result.report?.[0]).toMatchObject({ label: "Cadastral lots", value: { features: 3, read: 3, refused: 0 } });
+  }, 120_000);
+
   // #2342: a received control list checked against the saved benchmarks; the new point is staged as a benchmark.
   it("survey-control finds one match, one 30 mm off, one new point and one in the wrong unit, and adds only the new point", async () => {
     const result = await run("survey-control");
@@ -1179,6 +1224,67 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report.revisionInvertShiftMm).toEqual([0, -40]);
     // A read: the two linked drawings are the only underlays, and both are unchanged.
     expect(ofKind(result.model, "drawing_underlay")).toHaveLength(2);
+  }, 120_000);
+
+  it("cad-survey-regrade saves a four millimetre change along a 100 m pipe", async () => {
+    // The change is just 0.00048 in/ft, below the general slope helper's threshold,
+    // but the end is 4 mm off and the specified invert tolerance is 3 mm.
+    const result = await runExample(`
+      import { building, civil, defineScript, documents, routes, units } from "@permitzip/bim-script";
+      export default defineScript({
+        kind: "layout", reads: { levels: true, kinds: ["run_segment", "drawing_underlay"] }, parameters: {},
+        run(ctx) {
+          const m = units.m;
+          const level = building.level(ctx, { name: "Survey datum", elevation: m(0) });
+          const run = routes.along(ctx, {
+            level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"),
+            system: { id: "long-sanitary", kind: "sanitary", name: "Sanitary" },
+            height: m(3.5), slope: { rise: m(0.02), per: m(1) }, flow: "with_points",
+            points: [{ x: m(1), y: m(1) }, { x: m(101), y: m(1) }],
+          });
+          const drawing = documents.linkCad(ctx, {
+            id: "long-survey", name: "long-survey.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level },
+            vectors: {
+              cadUnit: "m", layers: [{ name: "SAN-1" }], segments: [],
+              segments3d: [[101, 1, 1.496, 1, 1, 3.5, 0]],
+              bounds: { minX: 1, minY: 0, maxX: 101, maxY: 2, minZ: 1, maxZ: 4 },
+            },
+          });
+          const segment = run.segment(1);
+          const binding = { drawing, segment, layer: "SAN-1", unit: "m", z: "centerline" } as const;
+          const first = civil.regradeToCadSurvey(ctx, binding);
+          const repeat = civil.regradeToCadSurvey(ctx, binding);
+          ctx.report("Long sewer", { segment, graded: first.graded, state: repeat.state, repeated: repeat.graded });
+        },
+      });
+    `, { repoRoot: REPO_ROOT, modelId: "long-survey-grade" });
+    const report = result.report?.find((r) => r.label === "Long sewer")?.value as { segment: string } | undefined;
+    if (!report) throw new Error("Missing long sewer report");
+    expect(result.model.elements[report.segment]).toMatchObject({
+      kind: "run_segment", start: { x: 1000, y: 1000, z: 3500 }, end: { x: 101000, y: 1000, z: 1496 },
+    });
+    expect(report).toMatchObject({ graded: [report.segment], state: "matches", repeated: [] });
+  });
+
+  it("cad-survey-regrade holds the upstream end and grades the sewer onto survey revision B", async () => {
+    const result = await run("cad-survey-regrade");
+    const report = result.report?.find((r) => r.label === "Sewer re-graded to survey revision B")?.value as {
+      pipe: string; hold: string | null; graded: string[]; surveyInvertsMm: number[];
+      shiftFromSurveyBeforeMm: [number, number]; shiftFromSurveyAfterMm: [number, number]; savedSlope: number; gradedSlope: number;
+    } | undefined;
+    if (!report) throw new Error("Expected the re-grade report");
+    expect(report.hold).toBe("start");
+    expect(report.graded).toEqual([report.pipe]);
+    // Before: the survey sits 40 mm below the pipe downstream. After the apply: on it at both ends.
+    // The survey reports whole millimetres; the laid pipe's inverts fall on half ones.
+    expect(Math.abs(report.shiftFromSurveyBeforeMm[0])).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(report.shiftFromSurveyBeforeMm[1] + 40)).toBeLessThanOrEqual(0.5);
+    for (const v of report.shiftFromSurveyAfterMm) expect(Math.abs(v)).toBeLessThanOrEqual(0.5);
+    expect(report.gradedSlope).toBeLessThan(report.savedSlope);
+    // Plan position is kept: the pipe's ends are where they were laid.
+    const pipe = result.model.elements[report.pipe];
+    if (pipe?.kind !== "run_segment") throw new Error("pipe missing");
+    expect([pipe.start.x, pipe.start.y, pipe.end.x, pipe.end.y]).toEqual([1000, 1000, 11_000, 1000]);
   }, 120_000);
 
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
@@ -2809,6 +2915,24 @@ export default defineScript({
     } }]);
   }, 120_000);
 
+  it("change-order-quote-check checks a quote's arithmetic beside the owner's own pricing of the same lines without applying anything", async () => {
+    const result = await run("change-order-quote-check");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Change order quote, checked", value: {
+      lines: [
+        { line: "23 HVAC / chw-piping", status: "missing_budget", findings: [] },
+        { line: "23 HVAC / crah-units", status: "match", findings: [] },
+        { line: "26 Electrical / busway", status: "material_difference", findings: ["amount_mismatch"] },
+        { line: "26 Electrical / cable-tray-credit", status: "match", findings: ["negative_not_deduction"] },
+      ],
+      ownerArithmetic: "clean",
+      ownerNotPriced: ["+140 ft of 23 21 13 (CHW header piping) (no_rate)"],
+      quoteArithmetic: { amount_mismatch: 1, unit_missing: 0, negative_not_deduction: 1, possible_subtotal: 0, subtotal_mismatch: 0 },
+    } }]);
+  }, 120_000);
+
   it("design-option-brief measures existing Showcase outlines without editing", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["design-option-brief"]!, {
       repoRoot: REPO_ROOT, start: freshShowcase("design-option-brief"),
@@ -2954,6 +3078,22 @@ export default defineScript({
     const placed = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && (e as { block?: { calc?: { template?: string } } }).block?.calc?.template === "kernel.bid_packages" && e.id !== "block-g990-bid-packages");
     expect((placed as { block: { calc: { options: Record<string, string> } } }).block.calc.options).toMatchObject({ "package.3.id": "BP-23", "package.3.codes": "23", "package.3.exclude": "dc-crah-1", phaseId: "phase-2-data-center" });
     expect(JSON.stringify(result.report)).not.toMatch(/USD|\$/);
+  }, 120_000);
+
+  it("bids-per-package with showcase levels two HVAC bids within BP-23: other trades are no gap there, bid B's part line is (#2284)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["bids-per-package"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const [whole, within] = result.report as unknown as [
+      { label: string; value: { gaps: number; codes: string[] } },
+      { label: string; value: { package: { id: string; elements: number; unmatchedCodes: string[] }; lines: { code: string }[]; gaps: { code: string; missingIn: string[]; partialIn: string[] }[] } },
+    ];
+    expect(whole.label).toBe("Against the whole phase");
+    expect(whole.value.codes.some((c) => !c.startsWith("23"))).toBe(true);
+    expect(within.label).toBe("Within the HVAC package");
+    expect(within.value.package).toEqual({ id: "BP-23", label: "HVAC", elements: 28, unmatchedCodes: [] });
+    expect(within.value.lines.every((l) => l.code.startsWith("23"))).toBe(true);
+    expect(within.value.gaps).toEqual([{ code: "firm:csi_2018:23 64 26", missingIn: [], partialIn: ["hvac-b"] }]);
+    expect(whole.value.gaps).toBeGreaterThan(within.value.gaps.length);
   }, 120_000);
 
   it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {
@@ -4536,7 +4676,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const pass = await run("plumbing-venting-check");
     expect(pass.label).toBe("Bathroom group on a wet vent: venting rules pass");
     // checks.rules found the venting rules, the new ones among them, and onlyRules ran those alone.
-    expect(value(pass).rules).toEqual(expect.arrayContaining(["unvented-fixture-trap", "trap-arm-length", "trap-arm-fall", "fixture-drain-vertical-before-vent", "wet-vent-order", "wet-vent-connections", "dry-vent-rise", "vent-drain-back", "air-admittance-valve-check", "vent-roof-terminal", "vent-roof-review", "vent-header-sizing"]));
+    expect(value(pass).rules).toEqual(expect.arrayContaining(["unvented-fixture-trap", "trap-arm-length", "trap-arm-fall", "fixture-drain-vertical-before-vent", "wet-vent-order", "wet-vent-connections", "dry-vent-rise", "dry-vent-rise-review", "vent-drain-back", "air-admittance-valve-check", "vent-roof-terminal", "vent-roof-review", "vent-header-sizing", "vent-header-review"]));
     expect(value(pass)).toMatchObject({ findings: 0, byRule: {}, trapToVentMaxFtByTrapIn: { "1.25": 5, "1.5": 6, "2": 8, "3": 12, "4": 16 } });
     // The lavatory's vent is joined, and the water closet and floor drain have none of their own: the branch vents them.
     const joined = (id: string) => runNeighbours(pass.model.elements, `${id}#v`).length > 0;

@@ -17,9 +17,9 @@ it("counts the glass once and names the empty opening in the shipped example", a
   const rows = reports.get("In the south wall") as { counts_as: string; area_m2: number; u: number | null; shgc: number | null }[];
   const area = (type: string) => rows.filter((r) => r.counts_as === type).reduce((t, r) => t + r.area_m2, 0);
   // The 4000 x 2700 mm hole holds a 1000 x 2100 mm door and the glass around it.
-  expect([area("curtain_wall"), area("door"), area("opening")]).toEqual([8.7, 2.1, 1.44].map((v) => expect.closeTo(v, 9)));
+  expect([area("curtain_wall"), area("door"), area("opening")]).toEqual([8.7, 2.1, Math.PI * 0.6 ** 2].map((v) => expect.closeTo(v, 9)));
   expect(rows.filter((r) => r.counts_as === "curtain_wall").every((r) => r.u === 1.8 && r.shgc === 0.27)).toBe(true);
-  expect(reports.get("Openings with nothing in them")).toEqual([expect.objectContaining({ areaM2: expect.closeTo(1.44, 9) })]);
+  expect(reports.get("Openings with nothing in them")).toEqual([expect.objectContaining({ areaM2: expect.closeTo(Math.PI * 0.6 ** 2, 9) })]);
   expect(reports.get("Glazing in the envelope schedule")).toEqual([expect.objectContaining({ assembly: expect.stringContaining("Storefront"), area_m2: 8.7, u: 1.8, shgc: 0.27, from: "Authored" })]);
 });
 

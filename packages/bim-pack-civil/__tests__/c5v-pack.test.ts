@@ -126,6 +126,7 @@ describe("civil pack contract", () => {
       "civil.site_diagnostics",
       "civil.utility_ground_profile",
       "civil.cad_utility_revision",
+      "civil.cad_survey_regrade",
       "civil.site_constraints",
       "civil.site_evidence_pins",
       "civil.plant_list",

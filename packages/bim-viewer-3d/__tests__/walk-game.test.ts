@@ -659,6 +659,16 @@ it.each([
   played.mockRestore();
 });
 
+it("charges a slow visible frame to the full game clock", () => {
+  const { run, walk, camera, last } = walkIn([0, 1.65, 12], [0, 1.65, 0], { ...game, timeLimitSeconds: 2 });
+  run.begin("chef");
+  run.step(walk.pose(), camera, 0.25, false, 1.1);
+  expect(last().status.phase).toBe("playing");
+  run.step(walk.pose(), camera, 0.25, false, 1.1);
+  expect(last().status.phase).toBe("time_up");
+  walk.stop();
+});
+
 it.each([
   ["complete", { rules: [{ id: "over", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "sound", sound: "bell", place: "bell-out" }, { kind: "end", won: true }] }] }],
   ["lost", { rules: [{ id: "over", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "sound", sound: "bell", place: "bell-out" }, { kind: "end" }] }] }],

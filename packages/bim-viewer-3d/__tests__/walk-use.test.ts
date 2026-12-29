@@ -399,3 +399,27 @@ it("says when E is offered for something, so flight leaves it the key", () => {
     expect(offers).toEqual([true, false]);
   } finally { use.dispose(); }
 });
+
+it("names a repeated action once and keeps the target and custom Walk hints when distinct", () => {
+  const report = jest.fn();
+  let prompt: WalkPrompt = {
+    partId: "control", interactionId: "start", action: "Wash hands for 20 seconds",
+    name: "Wash hands for 20 seconds", at: new THREE.Vector3(0, 1, -1),
+  };
+  const controller = new WalkUse(new THREE.Scene(), camera, document.createElement("canvas"), () => true, report, {
+    play: new PartPlay(() => null, () => []), facing: () => prompt, use: () => null, receive: () => false,
+  });
+  try {
+    controller.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Wash hands for 20 seconds", true);
+    prompt = { ...prompt, name: "A", action: "Grab" };
+    controller.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Grab · A", true);
+    prompt = { ...prompt, name: "Ball", action: "Pass", text: "Pass · Ball · 1°" };
+    controller.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Pass · Ball · 1°", true);
+    prompt = { ...prompt, name: "Gate", action: "Locked", text: undefined, idle: true };
+    controller.step(.1);
+    expect(report).toHaveBeenLastCalledWith("Locked · Gate", false);
+  } finally { controller.dispose(); }
+});

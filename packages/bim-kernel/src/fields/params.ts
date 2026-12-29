@@ -1,6 +1,6 @@
 import { parameterUnit } from "@permitzip/bim-units";
-import { paramNamed, paramUnitBinding, paramValue } from "../parts";
-import type { BimElement, ParamValue, PartInstance } from "../types";
+import { livePartType, paramNamed, paramUnitBinding, paramValue } from "../parts";
+import type { BimElement, ParamValue, PartInstance, PartTypeElement } from "../types";
 import type { FieldScalar } from "./resolver";
 
 /**
@@ -11,9 +11,8 @@ import type { FieldScalar } from "./resolver";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-function raw(elements: Elements, part: PartInstance, name: string): ParamValue | undefined {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return part.values[name];
+function raw(type: PartTypeElement | undefined, part: PartInstance, name: string): ParamValue | undefined {
+  if (!type) return part.values[name];
   try {
     return paramValue(type.definition, part.values, name);
   } catch (err) {
@@ -50,10 +49,10 @@ export function resolveParamField(elements: Elements, elementId: string, path: s
   const segs = segments(path);
   if (segs[0] !== "param" || segs.length < 2) return null;
   const name = segs.slice(1).join(".");
-  const v = scalar(raw(elements, part, name));
+  const type = livePartType(elements, part);
+  const v = scalar(raw(type, part, name));
   if (typeof v === "number" && !Number.isInteger(v)) {
-    const type = elements[part.typeId];
-    const def = type?.kind === "part_type" ? paramNamed(type.definition, name) : undefined;
+    const def = type ? paramNamed(type.definition, name) : undefined;
     if (def && paramUnitBinding(parameterUnit(def))?.kind === "power_apparent") return { value: v, text: String(v) };
   }
   return { value: v, text: v === null ? "" : typeof v === "number" ? num(v) : String(v) };

@@ -1,3 +1,5 @@
+import { parseConductorSize } from "@permitzip/bim-calc";
+import { projectBranchMinimum } from "../circuiting/wire-settings";
 import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
 import { equipmentRole } from "../connections/equipment-role";
 import { hasIncompleteLoad } from "../connections/engine";
@@ -7,7 +9,7 @@ import { circuitThroughHost, deviceSupplyLink } from "../connections/host-supply
 import { circuitLoadClassOverride, electricalLoadOf } from "../connections/loads";
 import { loadClassLabel } from "../catalog/load-classes";
 import { measureIn } from "@permitzip/bim-units";
-import { deviceLoad, memberName } from "../connections/panel";
+import { deviceLoad, isSpareBranch, memberName } from "../connections/panel";
 import {
   distributionOf,
   electricalConnectorIds,
@@ -178,11 +180,12 @@ function enclosureText(v: FieldScalar): string {
 /** Conductors as a schedule writes them: "3#10, #10 G", "2 sets of 4#250, #2 G". Material prints in its own column. */
 export function scheduleConductorText(c: ConductorSet, hots: number, neutral: boolean): string {
   const sets = Math.max(1, c.sets);
-  const n = neutral ? (c.neutralSize ?? c.phaseSize) : c.neutralSize;
-  const count = Math.max(1, hots) + (n && n === c.phaseSize ? 1 : 0);
-  const parts = [`${count}#${c.phaseSize}`];
-  if (n && n !== c.phaseSize) parts.push(`#${n} N`);
-  if (c.groundSize) parts.push(`#${c.groundSize} G`);
+  const phase = parseConductorSize(c.phaseSize) ?? c.phaseSize;
+  const n = c.neutralSize ? parseConductorSize(c.neutralSize) ?? c.neutralSize : neutral ? phase : undefined;
+  const count = Math.max(1, hots) + (n && n === phase ? 1 : 0);
+  const parts = [`${count}#${phase}`];
+  if (n && n !== phase) parts.push(`#${n} N`);
+  if (c.groundSize) parts.push(`#${parseConductorSize(c.groundSize) ?? c.groundSize} G`);
   return `${sets > 1 ? `${sets} sets of ` : ""}${parts.join(", ")}`;
 }
 
@@ -497,10 +500,11 @@ function linkConductors(elements: Elements, link: ServiceLink, opts: FieldOption
   const design = electricalLinkDesign(link);
   const chosen = design?.conductors;
   if (chosen) return { set: chosen, chosen: true };
+  if (isSpareBranch(link)) return null;
   const rating = design?.ratingA;
   const rules = electricalEngineForNode(opts.rules, { elements }, link.source.elementId).engine.rules;
   if (rating === undefined || !rules.conductorsFor) return null;
-  const min = rules.conductorsFor(rating, "cu");
+  const min = projectBranchMinimum(elements, link, rating, rules.conductorsFor(rating, "cu"));
   return min ? { set: { sets: 1, phaseSize: min.phaseSize, ...(min.groundSize ? { groundSize: min.groundSize } : {}), material: "cu" }, chosen: false } : null;
 }
 
@@ -544,7 +548,7 @@ function linkField(elements: Elements, link: ServiceLink, field: string, opts: F
     }
     case "wire_size": {
       const c = linkConductors(elements, link, opts);
-      return c ? { text: `#${c.set.phaseSize}` } : EMPTY;
+      return c ? { text: `#${parseConductorSize(c.set.phaseSize) ?? c.set.phaseSize}` } : EMPTY;
     }
     case "material": {
       const c = linkConductors(elements, link, opts);

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { CircleAlert, Ruler, Save, Trash2, X } from 'lucide-react'
 import { CONDUCTOR_SIZES, PERMITZIP_DESIGN_CRITERIA, sizeLabel, type NecEdition } from '@permitzip/bim-calc'
-import { branchWireForVoltageDrop, electricalLinkDesign, electricalNodeSizingReport, sizeFeederFromDemand, describeCircuit, distributionOf, feederTypeText, slotChoiceLabel, slotChoices, type ElectricalLoadEngine, planEditCircuit, linkLoad } from '@permitzip/bim-pack-electrical'
+import { branchWireForVoltageDrop, readBranchWireSettings, electricalLinkDesign, electricalNodeSizingReport, sizeFeederFromDemand, describeCircuit, distributionOf, feederTypeText, slotChoiceLabel, slotChoices, type ElectricalLoadEngine, planEditCircuit, linkLoad } from '@permitzip/bim-pack-electrical'
 import { organizationOf, type ConductorSet, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
@@ -31,7 +31,7 @@ export interface FeederSizingContext {
   readonly engine: ElectricalLoadEngine
 }
 
-export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { readonly model: ModelState; readonly linkId: string; readonly submit: SubmitCommand; readonly onClose: () => void; readonly sizing?: FeederSizingContext }) {
+export function EditCircuitDialog({ model, linkId, submit, onClose, sizing, onWireSettings }: { readonly model: ModelState; readonly linkId: string; readonly submit: SubmitCommand; readonly onClose: () => void; readonly sizing?: FeederSizingContext; readonly onWireSettings?: () => void }) {
   const els = model.elements
   const link = els[linkId]
   const circuit = link?.kind === 'service_link' ? describeCircuit(els, link) : null
@@ -76,6 +76,9 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
     setSubmitError(refusal)
   }
   const breakerA = breaker.trim() === '' ? null : Number(breaker)
+  const emptyBranch = circuit.role === 'branch' && circuit.members.length === 0
+  const projectSize = circuit.role === 'branch' && !emptyBranch && (breakerA === 15 || breakerA === 20 || breakerA === 30)
+    ? readBranchWireSettings(els).copper[breakerA] : null
   const breakerBad = breakerA !== null && (!Number.isFinite(breakerA) || breakerA <= 0)
   const useSized = sizedSet !== null && sizedSet.phaseSize === wire && sizedSet.material === material
   const nextConductors: ConductorSet | null = wire === DEFAULT_WIRE ? null : useSized ? sizedSet : { sets: conductors?.sets ?? 1, phaseSize: wire, ...(conductors?.groundSize ? { groundSize: conductors.groundSize } : {}), ...(conductors?.neutralSize ? { neutralSize: conductors.neutralSize } : {}), material }
@@ -111,7 +114,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
     ...(choices.length > 0 && slotsKey ? { positions: slotsKey.split(',').map(Number) } : {}),
     ...(!breakerBad && breakerChanged ? { ratingA: breakerA } : {}),
     ...(override?.conductors ? { conductors: override.conductors } : wireChanged && !override ? { conductors: nextConductors } : {}),
-    ...(circuit.role === 'feeder' && !lengthBad ? { lengthFt: lengthNum } : {}),
+    ...(!emptyBranch && !lengthBad ? { lengthFt: lengthNum } : {}),
   })
   const why = breakerBad ? 'The breaker is amps, a number above 0.' : lengthBad ? 'The length is feet, a number above 0.' : override?.refused ? override.refused : !plan.ok && plan.reason !== 'Nothing changed.' ? plan.reason : null
 
@@ -210,7 +213,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value={DEFAULT_WIRE}>Default for the breaker</SelectItem>
+                      <SelectItem value={DEFAULT_WIRE}>{emptyBranch ? 'No wire specified' : 'Default for the breaker'}</SelectItem>
                       {WIRE_SIZES.map((w) => (
                         <SelectItem key={w} value={w}>
                           {sizeLabel(w)}
@@ -223,10 +226,28 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
                   <FieldDescription>
                     {override?.conductors
                       ? `Equipment ground ${sizeLabel(override.conductors.groundSize)} for voltage drop (NEC ${override.edition}, 250.122). Assumes a ${sizeLabel(override.minimum)} minimum. Verify installation conditions.`
-                      : 'Choose a larger wire for voltage drop, or use the breaker default.'}
+                      : projectSize
+                        ? `The project minimum for ${breakerA} A is #${projectSize} copper.`
+                        : emptyBranch
+                          ? 'An empty circuit has no automatic wire size.'
+                          : 'Choose a larger wire for voltage drop, or use the breaker default.'}
                   </FieldDescription>
                 )}
               </Field>
+              {circuit.role === 'branch' && !emptyBranch && (
+                <Field>
+                  <FieldLabel htmlFor="bm-edit-branch-length">One-way length (ft)</FieldLabel>
+                  <Input id="bm-edit-branch-length" inputMode="decimal" value={lengthFt} onChange={e => setLengthFt(e.target.value)} aria-invalid={lengthBad} />
+                  <FieldDescription>Save the run length to check voltage drop in Branch wire sizes.</FieldDescription>
+                </Field>
+              )}
+              {circuit.role === 'branch' && onWireSettings && (
+                <Field className="col-span-2">
+                  <Button type="button" className="self-start" variant="outline" size="sm" onClick={onWireSettings}>
+                    Branch wire sizes
+                  </Button>
+                </Field>
+              )}
               {circuit.role === 'feeder' && (
                 <Field className="col-span-2">
                   <FieldLabel htmlFor="bm-edit-circuit-length">Length (ft)</FieldLabel>

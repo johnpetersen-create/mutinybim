@@ -37,7 +37,7 @@
  *   even wrapped and shrunk to the legible minimum (`title-block-fit.ts`),
  *   so it prints cut short with "…". The sheet is not issuable as drawn.
  *   A value that wrapped or shrank to fit is not a finding.
- * - `note_overhang`: a sheet's own note, keynote list, table or other block prints outside the border or into the
+ * - `note_overhang`: a sheet or detail note, keynote list, table or other block prints outside the border or into the
  *   title strip.
  * - `faces_unordered`: a shaded view has so many surfaces passing through each
  *   other that they could not all be put in order (`paint-order.ts`).
@@ -309,7 +309,7 @@ function noteBox(origin: Vec2, w: number, h: number, rotation: number): Vec2[] {
 }
 
 /** Keep one label per note. A white mask covers the gaps between lines too. */
-function noteLabel(block: TextBlock, viewId: string | null, vp: number, item?: PrintedSheetItem): PrintedText {
+function noteLabel(block: TextBlock, viewId: string | null, vp: number, item?: Pick<PrintedSheetItem, "box" | "lines">): PrintedText {
   const label = { text: "note", owner: block.itemId, ownerKind: "note" as const, viewId, vp };
   const mask = block.mask && textBlockMaskRect(block);
   if (mask) {
@@ -395,6 +395,10 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
   const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected, [withoutHiddenLines]: !opts.preparePrint };
   const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
   const sheetItems = printedSheetItems(model, sheet, scene);
+  const area = sheetDrawingBounds(sheet);
+  const overhangs = opts.labelsOnly ? [] : sheetViewportOverhangs(model, sheetId);
+  // A frame already reported by Print Proof needs no second warning for its contents.
+  const pastBorder = new Set(overhangs.filter(o => !o.at).map(o => o.viewportId));
   const hasSheetNotes = sheetItems.some(item => item.lines?.length);
 
   // A cached sheet has no per-viewport boundaries or original text blocks.
@@ -450,7 +454,19 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
       allTexts.push(pt);
       labels.push(pt);
     });
-    for (const b of blocks) labels.push(noteLabel(b, view.id, vp));
+    for (const b of blocks) {
+      // A note edited after placement can outgrow a fixed detail frame. Check the
+      // actual lines in paper coordinates, leaving blank space and masks out.
+      const check = !opts.labelsOnly && view.viewType === "detail" && !pastBorder.has(viewport.id);
+      const ink = check ? printedNoteInk(b) : null;
+      labels.push(noteLabel(b, view.id, vp, ink ?? undefined));
+      if (!ink) continue;
+      const side = sidePast(ink.box, area);
+      if (side) findings.push({
+        kind: "note_overhang", ids: [b.itemId, viewport.id], viewId: view.id, at: round(cornerAt(ink.box, side)),
+        message: `A note in "${view.name}" on sheet ${sheet.number} prints past the ${side} of the drawing area. Move the view or reflow the note.`,
+      });
+    }
 
     viewIds[vp] = view.id;
     if (opts.labelsOnly) continue;
@@ -559,7 +575,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
         message: `title block ${fit.field.replace(/_/g, " ")} "${fit.text}" does not fit its ${fineLengthText(fit.widthMm, units)} slot even at ${fineLengthText(fit.size, units)} text; it prints as "${fit.lines.join(" ")}". Shorten it, or use a title block with a wider slot.`,
       });
     }
-    for (const o of sheetViewportOverhangs(model, sheetId)) {
+    for (const o of overhangs) {
       const vp = model.elements[o.viewportId];
       const at = round(o.at ?? (vp?.kind === "viewport" ? vp.center : { x: 0, y: 0 }));
       findings.push({ kind: "viewport_overhang", ids: [o.viewportId, o.viewId], at, viewId: o.viewId, message: o.message });
@@ -567,7 +583,6 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
     for (const o of sheetViewportOverlaps(model, sheetId)) {
       findings.push({ kind: "viewport_overlap", ids: [...o.viewportIds, ...o.viewIds], at: round({ x: (o.box.min.x + o.box.max.x) / 2, y: (o.box.min.y + o.box.max.y) / 2 }), message: o.message });
     }
-    const area = sheetDrawingBounds(sheet);
     for (const printed of sheetItems) {
       const side = sidePast(printed.box, area);
       if (!side) continue;

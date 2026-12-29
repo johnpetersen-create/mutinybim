@@ -28,6 +28,7 @@ import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
 import { settleBoxRuns } from "./box-run-line";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
+import { settleDrainSlopes } from "./drain-slopes";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
@@ -914,6 +915,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   // Runs drawn a hair off plumb or off a 45° heading, set square once joined (`square-runs.ts`).
   const fileJoins = runEndsJoinedInFile(source.products, converted, acceptedPoints);
   const square = squareNearRuns(records, replace, opts.model.settings.connectorToleranceMm, fileJoins);
+  // Drains at exactly their least slope, once their ends are final (`drain-slopes.ts`).
+  settleDrainSlopes(records, opts.model, replace, note);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.

@@ -25,6 +25,8 @@ import { isLinkedAlias } from "./linked-alias";
 import type { PrivateCopySharing } from "./models";
 import type { ModelSummary } from "./model-summary";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, laterIssues, type ModelFile, type ModelFileDetail } from "./model-files";
+import type { Directory } from "./organizations";
+import { Organizations, OrganizationShares } from "./organization-views";
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
@@ -831,7 +833,14 @@ export function copyAccessPage(config: WebConfig, user: UserRow, model: ModelRow
   );
 }
 
+export function organizationsPage(config: WebConfig, user: UserRow, directory: Directory, mail: boolean): string {
+  return page(<Organizations directory={directory} actor={user.id} confirmed={!!user.email_confirmed_at} mail={mail} />, {
+    title: "Organizations", user: frameUser(user), quote: config.quote, scripts: ["/static/confirm.js"],
+  });
+}
+
 export interface ShareOptions {
+  readonly groups?: Directory["groups"];
   readonly email?: string;
   readonly flash?: Flash;
   readonly offer?: Transfer | null;
@@ -847,7 +856,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
   const now = new Date().toISOString();
   return page(
     <>
-      <PageTitle lede={`Invite people by email. They accept from their My models page, signed in with that address once it's confirmed, and then see the model there with your name. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
+      <PageTitle lede={`Share with an organization or invite people by email. Individuals accept from their My models page, signed in with that address once it's confirmed, and then see the model there with your name. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
       {options.link ? (
         <Card data-testid="invitation-link">
           <CardHeader>
@@ -864,6 +873,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </CardContent>
         </Card>
       ) : null}
+      {!model.is_template && <OrganizationShares groups={options.groups ?? []} model={model.id} confirmed={!!user.email_confirmed_at} />}
       <Card>
         <CardHeader>
           <CardTitle>Owner and personal shares</CardTitle>

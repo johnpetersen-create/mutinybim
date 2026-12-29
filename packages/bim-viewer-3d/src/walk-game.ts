@@ -399,14 +399,14 @@ export class WalkGameRun {
   }
 
   /** Advance one frame. True while the game draws something that moves. */
-  step(pose: WalkPose | null, camera: THREE.Camera, dt: number, deferFrame = false): boolean {
+  step(pose: WalkPose | null, camera: THREE.Camera, dt: number, deferFrame = false, elapsed = dt): boolean {
     this.camera = camera;
     this.pose = pose;
     const was = this.play?.playing() ?? false;
     this.feet.clear();
     if (pose) this.feet.set("", { ...feetOf(pose), facing: facing(pose.yaw), air: pose.stance === "air" });
     for (const { connection, feet, root } of this.host.others?.() ?? []) this.feet.set(connection, { ...feetOf(feet), facing: facing(root.rotation.y) });
-    const effects = this.round.step(dt, this.feet, performance.now());
+    const effects = this.round.step(elapsed, this.feet, performance.now());
     const { play } = this;
     if (!play) {
       // Whoever was last to play stopped.

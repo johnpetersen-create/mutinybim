@@ -4,6 +4,8 @@
 import * as THREE from "three";
 import {
   buildIesSpotTexture,
+  DEFAULT_REALISTIC_RENDER_STYLE,
+  RealisticPostProcessBackend,
   haltonSequence,
   sampleIesCookieAlpha,
 } from "../src/realistic-pipeline";
@@ -260,4 +262,24 @@ describe("render backend registry round-trip", () => {
     expect(renderBackendFactory(customId)).toBeNull();
     expect(registeredRenderBackendIds()).not.toContain(customId);
   });
+});
+
+it("applies the low detail step to the realistic composer's capped 4K walk and restores the ordinary floor", () => {
+  const renderer = { capabilities: { isWebGL2: true, maxSamples: 4 } } as unknown as THREE.WebGLRenderer;
+  const scene = new THREE.Scene();
+  const backend = new RealisticPostProcessBackend(renderer, scene);
+  const composer = {
+    renderTarget1: new THREE.WebGLRenderTarget(),
+    renderTarget2: new THREE.WebGLRenderTarget(),
+    setPixelRatio: jest.fn(), setSize: jest.fn(), render: jest.fn(),
+  };
+  Object.assign(backend, { composer });
+  const frame = {
+    renderer, scene, camera: new THREE.PerspectiveCamera(), width: 3840, height: 2160,
+    quality: "standard" as const, style: DEFAULT_REALISTIC_RENDER_STYLE, dirty: true,
+  };
+  backend.render({ ...frame, walking: true, pixelRatio: 0.5, detail: { resolution: 0.5, corners: false, glow: false } });
+  expect(composer.setPixelRatio).toHaveBeenLastCalledWith(0.25);
+  backend.render({ ...frame, walking: false, pixelRatio: 0.25 });
+  expect(composer.setPixelRatio).toHaveBeenLastCalledWith(0.5);
 });

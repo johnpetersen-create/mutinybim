@@ -37,7 +37,10 @@ export const SITE_SAFETY_ZONES_FORM: FormScheduleDef = {
     const found = layoutBasisOf(model);
     if ("problem" in found) return problem(found.problem);
     const { features, skipped } = readSiteZones(model);
-    if (features.length === 0) return problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone.");
+    if (features.length === 0) return {
+      ...problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone."),
+      notes: skipped.slice(1),
+    };
     const elev = (mm: number) => layoutCoordinateText(layoutPointToSite(found.basis, { x: 0, y: 0, z: mm }).elevation);
     const rows = features.map((f) => {
       const c = layoutPointToSite(found.basis, { ...siteZoneCentre(f), z: 0 });
@@ -51,8 +54,7 @@ export const SITE_SAFETY_ZONES_FORM: FormScheduleDef = {
       return { ids: f.sourceIds, value: (key: string) => cells[key] ?? "" };
     });
     const form = formScheduleSupport.listForm(model, def, rows);
-    const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
-    return { ...form, title: `${form.title} (${found.basis.linearUnit}, elevations ${found.basis.verticalDatum ?? "from the project base point"})`, footer: `${describeLayoutBasis(found.basis)}.${notSent}` };
+    return { ...form, notes: [...form.notes, ...skipped], title: `${form.title} (${found.basis.linearUnit}, elevations ${found.basis.verticalDatum ?? "from the project base point"})`, footer: `${describeLayoutBasis(found.basis)}.` };
   },
 };
 
@@ -82,9 +84,17 @@ export const SITE_SAFETY_ZONE_SERIES_FORM: FormScheduleDef = {
   evaluate(model, def) {
     const problem = (reason: string) => formScheduleSupport.empty(def, "SITE SAFETY ZONES BY PERIOD", reason);
     const { features, skipped } = readSiteZones(model);
-    if (features.length === 0) return problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone.");
+    if (features.length === 0) return {
+      ...problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone."),
+      notes: skipped.slice(1),
+    };
     const periods = siteZoneSeries(model, features);
-    if (periods.length === 0) return problem("No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.");
+    // A zone left out (say, one following an undated stage) is named here too,
+    // one line per zone: a single line would widen the table with every zone left out.
+    if (periods.length === 0) {
+      const below = skipped.length ? " Not exported: see the lines below." : "";
+      return { ...problem(`No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.${below}`), notes: skipped };
+    }
     const names = new Map(features.map((f) => [f.id, f.name]));
     const list = (ids: readonly string[]) => (ids.length ? ids.map((id) => names.get(id) ?? id).join("; ") : "—");
     let before: readonly string[] = [];
@@ -104,7 +114,6 @@ export const SITE_SAFETY_ZONE_SERIES_FORM: FormScheduleDef = {
     const form = formScheduleSupport.listForm(model, def, rows);
     const found = layoutBasisOf(model);
     const basis = "problem" in found ? `No zone file can be written yet: ${found.problem}` : `${describeLayoutBasis(found.basis)}.`;
-    const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
-    return { ...form, footer: `Planned dates only, never what was built. ${basis}${notSent}` };
+    return { ...form, notes: [...form.notes, ...skipped], footer: `Planned dates only, never what was built. ${basis}` };
   },
 };

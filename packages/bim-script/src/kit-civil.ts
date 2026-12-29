@@ -9,10 +9,14 @@ import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
 import { documents } from "./kit-documents";
+import { routes } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
-import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
+import {
+  CADASTRAL_PARCEL_OPTIONS, CADASTRAL_PARCELS_OPTIONS, CadastralParcelRefusal, reviewParcelFile, reviewParcelsFile,
+  type CivilCadastralParcel, type CivilCadastralParcels, type CivilCadastralParcelSpec, type CivilCadastralParcelsSpec,
+} from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
@@ -1016,6 +1020,65 @@ export interface CivilCadUtilityRevision {
 const CAD_REVISION_OPTIONS = knownOptionKeys<CivilCadUtilityRevisionSpec>({ before: true, after: true, surface: true, unit: true, bindings: true });
 const CAD_BINDING_OPTIONS = knownOptionKeys<CivilCadUtilityBinding>({ segment: true, layer: true, z: true });
 
+/** What `civil.regradeToCadSurvey` re-grades: one pipe, bound to one layer of one linked CAD survey. */
+export interface CivilCadSurveyRegradeSpec extends CivilCadUtilityBinding {
+  /** The linked DWG or DXF survey to grade to (`documents.linkCad` id), usually the later revision. */
+  readonly drawing: string;
+  /** The drawing's unit, stated, as for `civil.reviewCadUtilityRevision`. */
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  /** A surveyed end within this of the saved invert is the end held. Default 3 mm, at most 100 mm. */
+  readonly tolerance?: Measure;
+  /** How far in plan the surveyed line's ends may sit from the pipe's. Default 100 mm, at most 5 m. */
+  readonly planTolerance?: Measure;
+}
+
+interface CivilCadSurveyCompared {
+  readonly segment: string;
+  readonly layer: string;
+  readonly z: CivilCadUtilityBinding["z"];
+  readonly drawing: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly toleranceMm: number;
+  readonly planToleranceMm: number;
+  /** [pipe start, pipe end], model elevations in mm. */
+  readonly savedInvertsMm: readonly [number, number];
+  readonly surveyInvertsMm: readonly [number, number];
+  /** Surveyed minus saved. */
+  readonly invertShiftMm: readonly [number, number];
+  readonly planShiftMm: readonly [number, number];
+  readonly reversed: boolean;
+  /** Rise over run from start to end. Negative falls towards the end. */
+  readonly savedSlope: number;
+  readonly surveySlope: number;
+  readonly message: string;
+}
+
+interface CivilCadSurveyRegradeStep {
+  /** The end whose surveyed invert already matches: it keeps its height. */
+  readonly hold: "start" | "end";
+  /** The end the pipe drains towards. */
+  readonly downstream: "start" | "end";
+  /** `routes.slope`'s `keep` for this hold. */
+  readonly keep: "downstream" | "upstream";
+  /** Fall over the saved plan length that lands the moving end on the surveyed invert. */
+  readonly fallMm: number;
+  readonly planLengthMm: number;
+  /** Inverts after the re-grade: the held end as saved, the moving end as surveyed. */
+  readonly targetInvertsMm: readonly [number, number];
+}
+
+/** What `civil.regradeToCadSurvey` did. `graded` lists the pieces `routes.slope` re-graded: none when the pipe already matches. */
+export type CivilCadSurveyRegrade =
+  | (CivilCadSurveyCompared & { readonly state: "matches"; readonly graded: readonly string[] })
+  | (CivilCadSurveyCompared & CivilCadSurveyRegradeStep & { readonly state: "regrade"; readonly graded: readonly string[] });
+
+type CadSurveyRegradePlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | (CivilCadSurveyCompared & { readonly state: "matches" })
+  | (CivilCadSurveyCompared & CivilCadSurveyRegradeStep & { readonly state: "regrade" });
+
+const CAD_REGRADE_OPTIONS = knownOptionKeys<CivilCadSurveyRegradeSpec>({ segment: true, layer: true, z: true, drawing: true, unit: true, tolerance: true, planTolerance: true });
+
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
   | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
@@ -1773,6 +1836,47 @@ export const civil = {
     });
   },
 
+  /**
+   * Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then
+   * `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what
+   * its height marks. The end whose surveyed invert is within `tolerance` of the saved one keeps its height; the other
+   * end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is
+   * kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the
+   * line sits further than `planTolerance` from the pipe in plan, the pipe has recorded inverts, or the review would not
+   * read the line. One pipe per call; preview it, then apply. Reads: `run_segment`, `drawing_underlay`, `levels`.
+   */
+  regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade {
+    const helper = "civil.regradeToCadSurvey";
+    assertKnownOptions(spec, CAD_REGRADE_OPTIONS, helper);
+    const plan = ctx.read<CadSurveyRegradePlan>("civil.cad_survey_regrade", {
+      drawingId: spec.drawing,
+      ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+      segmentId: spec.segment,
+      layer: spec.layer,
+      z: spec.z,
+      ...(spec.tolerance === undefined ? {} : { toleranceMm: lengthMm(spec.tolerance, `${helper} tolerance`) }),
+      ...(spec.planTolerance === undefined ? {} : { planToleranceMm: lengthMm(spec.planTolerance, `${helper} planTolerance`) }),
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    if (plan.state === "matches") return { ...plan, graded: [] };
+    const graded = routes.slope(ctx, {
+      segments: [plan.segment],
+      slope: { rise: measure("length", plan.fallMm, "mm"), per: measure("length", plan.planLengthMm, "mm") },
+      toward: plan.downstream,
+      keep: plan.keep,
+    });
+    if (graded.length) return { ...plan, graded };
+    // A long pipe can miss its shot even if the ordinary per-foot slope
+    // comparison sees no change. Submit the same single-piece command and
+    // let the kernel apply its connector and system rules before reporting it.
+    ctx.edit({
+      type: "set_slope", segmentId: plan.segment, keep: plan.keep,
+      inPerFt: (plan.fallMm / plan.planLengthMm) * 12,
+      flow: plan.downstream === "end" ? "toward_end" : "toward_start",
+    });
+    return { ...plan, graded: [plan.segment] };
+  },
+
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
   siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[] {
     return ctx.read("civil.site_evidence_pins", ids);
@@ -2460,6 +2564,34 @@ export const civil = {
       throw error;
     }
     if (review.proposedZone) ctx.edit(review.proposedZone);
+    return review;
+  },
+
+  /**
+   * Read every parcel in one GeoJSON FeatureCollection, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the
+   * saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its
+   * own: read, with corners, area and perimeter, or turned away with the reason (holes, a self-crossing ring, not a
+   * polygon). A problem with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000
+   * corners. With `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved
+   * only when the person applies the run. A reference, not a survey. Async: await it.
+   */
+  async reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels> {
+    const fn = "civil.reviewCadastralParcels";
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${fn} needs a parcels options object.`);
+    assertKnownOptions(spec, CADASTRAL_PARCELS_OPTIONS, fn);
+    if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
+      throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
+    }
+    const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const model = onCompleteWorking(ctx, fn, (m) => m);
+    let review: CivilCadastralParcels;
+    try {
+      review = await reviewParcelsFile(model, spec, { ...(levelId !== undefined ? { levelId } : {}), newZoneId: () => ctx.id("parcel") });
+    } catch (error) {
+      if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
+      throw error;
+    }
+    for (const parcel of review.parcels) if (parcel.proposedZone) ctx.edit(parcel.proposedZone);
     return review;
   },
 

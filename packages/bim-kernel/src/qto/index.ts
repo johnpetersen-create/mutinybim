@@ -39,6 +39,7 @@ export type { DerivedTotalProvenance, ExistingLine, NoRateLine, PricedBreakdownT
 export { costReportDigest, pricedTakeoffToCostReport, readCostReport, readPinnedCostReport, reconcileCostReports } from "../cost/reconciliation";
 export type { CostComparisonStatus, CostLineComparison, CostReconciliation, CostReport, CostReportLine, CostReportScope, CostRollup, PinnedCostReport, PricedTakeoffLineMapping, PricedTakeoffReportInput } from "../cost/reconciliation";
 export * from "../cost/report-check";
+export * from "../cost/delta-report";
 export * from "../cost/integrity";
 export * from "../cost/bid-packages";
 export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceReceipt } from "../cost/currency-evidence";

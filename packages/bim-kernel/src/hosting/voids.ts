@@ -1,6 +1,6 @@
 import { pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
 import { planRings, type PlanRings } from "../placement/plan-rings";
-import { areaConvexPieces } from "../placement/area-pieces";
+import { areaConvexPieces, clipConvexHalfPlane } from "../placement/area-pieces";
 import { joinPlanPieces } from "../placement/join-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
@@ -147,30 +147,17 @@ function spanOf(v: Hole): Span {
   return { a, b, lo, hi };
 }
 
-/** The host's outline between `s0` and `s1` along it (open ends keep the joined faces). */
+/** The host's outline between `s0` and `s1` along it, joined ends and all, also right where a cut falls within a mitred end. */
 function outlineBetween(j: LineJoins, s0: number, s1: number): Vec2[] | null {
-  const l0 = Math.max(j.faces.startLeft, s0);
-  const l1 = Math.min(j.faces.endLeft, s1);
-  const r0 = Math.max(j.faces.startRight, s0);
-  const r1 = Math.min(j.faces.endRight, s1);
-  if (l1 - l0 < 1e-6 && r1 - r0 < 1e-6) return null;
-  const at = (d: number, side: 1 | -1): Vec2 => ({ x: j.start.x + j.u.x * d + j.n.x * side * (j.widthMm / 2), y: j.start.y + j.u.y * d + j.n.y * side * (j.widthMm / 2) });
-  return [at(l0, 1), at(l1, 1), at(r1, -1), at(r0, -1)];
-}
-
-/** `outlineBetween`, also right where `s0` or `s1` falls within a mitred corner: the whole outline, clipped at both. */
-function clippedOutline(j: LineJoins, s0: number, s1: number): Vec2[] | null {
+  // A line shorter than its joints has no body.
+  if (j.faces.endLeft - j.faces.startLeft < 1e-6 && j.faces.endRight - j.faces.startRight < 1e-6) return null;
   const half = j.widthMm / 2;
   // x along the line, y to its left.
   let ring: Vec2[] = [{ x: j.faces.startLeft, y: half }, { x: j.faces.endLeft, y: half }, { x: j.faces.endRight, y: -half }, { x: j.faces.startRight, y: -half }];
-  for (const [at, keep] of [[s0, 1], [s1, -1]] as const) {
-    if (!Number.isFinite(at)) continue;
-    ring = ring.flatMap((p, i) => {
-      const q = ring[(i + 1) % ring.length] as Vec2;
-      const [a, b] = [(p.x - at) * keep, (q.x - at) * keep];
-      return [...(a >= 0 ? [p] : []), ...(a * b < 0 ? [{ x: at, y: p.y + ((q.y - p.y) * a) / (a - b) }] : [])];
-    });
-  }
+  // Adjacent blocks must share the exact station, even when their edges run in opposite directions.
+  const at = (x: number) => (p: Vec2, q: Vec2, t: number): Vec2 => ({ x, y: p.y + (q.y - p.y) * t });
+  if (s0 > Math.min(j.faces.startLeft, j.faces.startRight)) ring = clipConvexHalfPlane(ring, (p) => p.x - s0, at(s0));
+  if (s1 < Math.max(j.faces.endLeft, j.faces.endRight)) ring = clipConvexHalfPlane(ring, (p) => s1 - p.x, at(s1));
   ring = ring.filter((p, i) => { const q = ring[(i + 1) % ring.length] as Vec2; return Math.hypot(p.x - q.x, p.y - q.y) > 1e-6; });
   if (ring.length < 3) return null;
   return ring.map((p) => ({ x: j.start.x + j.u.x * p.x + j.n.x * p.y, y: j.start.y + j.u.y * p.x + j.n.y * p.y }));
@@ -241,13 +228,13 @@ export function wallVolumeM3(elements: Elements, wall: Wall, voids: readonly Hos
   return layers.reduce((sum, { from, to, recesses }) => sum + (netWallFaceM2(wall, [...voids, ...recesses.map((r) => ({ profile: recessProfile(r) }))], grossM2, lengthMm) * (to - from)) / 1000, 0);
 }
 
-function polygonBlocks(j: LineJoins, host: BimElement, voids: readonly Hole[], height: number, profile: readonly WallBodyPoint[] | null | undefined, between: typeof outlineBetween): HostBlock[] {
+function polygonBlocks(j: LineJoins, host: BimElement, voids: readonly Hole[], height: number, profile: readonly WallBodyPoint[] | null | undefined): HostBlock[] {
   const min = Math.min(j.faces.startLeft, j.faces.startRight);
   const max = Math.max(j.faces.endLeft, j.faces.endRight);
   const blocks: HostBlock[] = [];
   for (const piece of elevationPieces(host, voids, height, min, max, profile)) {
     const a = Math.min(...piece.map(p => p.y)), b = Math.max(...piece.map(p => p.y));
-    const outline = between(j, a, b);
+    const outline = outlineBetween(j, a, b);
     if (!outline) continue;
     const end = (s: number) => piece.filter(p => p.y === s).map(p => p.x);
     const left = end(a), right = end(b);
@@ -345,20 +332,20 @@ export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: 
   if (!j) return null;
   const voids = hostVoidsOf(elements, host.id, standing);
   const layers = host.kind === "wall" ? wallDepthLayers(elements, host, sameBackMm) : null;
-  if (layers) return layers.flatMap((layer) => blocksOf(depthSlice(j, layer), host, [...voids, ...layer.recesses.map((r) => ({ profile: recessProfile(r) }))], heightMm, profile, clippedOutline));
+  if (layers) return layers.flatMap((layer) => blocksOf(depthSlice(j, layer), host, [...voids, ...layer.recesses.map((r) => ({ profile: recessProfile(r) }))], heightMm, profile));
   if (!(profile && profile.length >= 2) && voids.length === 0 && joinsChangeNothing(j)) return null;
-  return blocksOf(j, host, voids, heightMm, profile, outlineBetween);
+  return blocksOf(j, host, voids, heightMm, profile);
 }
 
-function blocksOf(j: LineJoins, host: BimElement, voids: readonly Hole[], heightMm: number, profile: readonly WallBodyPoint[] | null | undefined, between: typeof outlineBetween): HostBlock[] {
+function blocksOf(j: LineJoins, host: BimElement, voids: readonly Hole[], heightMm: number, profile: readonly WallBodyPoint[] | null | undefined): HostBlock[] {
   if ((profile && profile.length >= 2) || voids.some(v => v.profile.length !== 4 || v.profile.some((p, i) => {
     const q = geometryAt(v.profile, (i + 1) % v.profile.length);
     return p.x !== q.x && p.y !== q.y;
-  }))) return polygonBlocks(j, host, voids, heightMm, profile, between);
+  }))) return polygonBlocks(j, host, voids, heightMm, profile);
   const out: HostBlock[] = [];
   rectangularHostCutter(voids)(-Infinity, Infinity, 0, heightMm, (s0, s1, z0, z1) => {
     if (z1 - z0 < 1e-6) return;
-    const outline = between(j, s0, s1);
+    const outline = outlineBetween(j, s0, s1);
     if (outline) out.push({ outline, z0, z1 });
   });
   return out;

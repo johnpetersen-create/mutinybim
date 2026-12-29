@@ -18,7 +18,27 @@ const data = z.strictObject({
 });
 const input = data.extend({ watchedIds: z.array(id).max(254).optional(), replacesRunId: label.optional() });
 const index = z.int().min(0).max(63);
+const seconds = z.number().nonnegative().max(1e6);
+const fraction = z.number().min(0).max(1);
+const playback = z.strictObject({
+  stopSeconds: seconds,
+  frames: z.array(z.strictObject({
+    seconds, rows: grid, remainingFraction: fraction.optional(),
+  })).min(2).max(120),
+  outlets: z.array(z.strictObject({
+    label: label.max(24), removedFractions: z.array(fraction).min(2).max(120),
+  })).min(1).max(16).optional(),
+}).refine(({ frames, outlets }) => {
+  if (!outlets) return true;
+  // The budget is for the whole release. Unreleased tracer and unreported
+  // outlets can leave a deficit. Never infer a missing share from the rest.
+  return new Set(outlets.map(o => o.label.toLowerCase())).size === outlets.length &&
+    outlets.every(o => o.removedFractions.length === frames.length &&
+      o.removedFractions.every((v, i) => v >= (o.removedFractions[i - 1] ?? 0))) &&
+    frames.every((f, i) => outlets.reduce((sum, o) => sum + (o.removedFractions[i] ?? 0), f.remainingFraction ?? 0) <= 1.00001);
+}, "Give each outlet a unique label and one cumulative, nondecreasing fraction per frame. Removed plus remaining cannot exceed the full release.");
 const tracer = {
+  playback: playback.optional(),
   unit: z.literal("C/Cref"), minutesAfterStop: z.number().min(0).max(1e6), reference: label,
   source: label, sourceColumn: index, sourceRow: index,
 };
@@ -26,11 +46,27 @@ function hasSource(s: { rows: (number | null)[][]; sourceColumn: number; sourceR
   return s.rows[s.sourceRow]?.[s.sourceColumn] != null;
 }
 const sourceIssue = "Choose an unmasked source cell within the grid. Row and column start at zero.";
+// Keep the printed instant authoritative and masks fixed. Never synthesize
+// missing samples or infer a room inventory by summing a single plane.
+function validPlayback(s: { rows: z.infer<typeof grid>; minutesAfterStop: number; playback?: z.infer<typeof playback> }) {
+  if (!s.playback) return true;
+  const { frames, stopSeconds } = s.playback;
+  const printSeconds = stopSeconds + 60 * s.minutesAfterStop;
+  const prints = frames.filter(f => Math.abs(f.seconds - printSeconds) < 1e-6);
+  return s.rows.length * (s.rows[0]?.length ?? 0) * frames.length <= 32768 &&
+    prints.length === 1 && frames.every((f, i) =>
+      (!i || f.seconds > (frames[i - 1]?.seconds ?? f.seconds)) &&
+      (f.remainingFraction === undefined) === (frames[0]?.remainingFraction === undefined) &&
+      f.rows.length === s.rows.length && f.rows.every((row, j) =>
+        row.length === s.rows[j]?.length && row.every((v, k) => f === prints[0]
+          ? v === s.rows[j]?.[k] : (v === null) === (s.rows[j]?.[k] === null))));
+}
+const playbackIssue = "Use increasing seconds, the same grid and masks, at most 32768 samples, and remainingFraction on all frames or none. Match the printed rows at stopSeconds + 60 × minutesAfterStop.";
 const speed = { scale: z.enum(["low", "room"]).optional() };
 const speedInput = input.extend(speed);
-const tracerInput = input.extend(tracer).refine(hasSource, sourceIssue);
+const tracerInput = input.extend(tracer).refine(hasSource, sourceIssue).refine(validPlayback, playbackIssue);
 const base = data.extend({ inputDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) });
-const stored = z.discriminatedUnion("unit", [base.extend(speed), base.extend(tracer).refine(hasSource, sourceIssue)]);
+const stored = z.discriminatedUnion("unit", [base.extend(speed), base.extend(tracer).refine(hasSource, sourceIssue).refine(validPlayback, playbackIssue)]);
 export const tracerSliceInputKeys = Object.freeze(Object.keys(tracerInput.shape));
 export type TracerSliceInput = z.input<typeof tracerInput>;
 /** Option names for readers that check input before accessing model data. */
@@ -103,13 +139,13 @@ function speedBands([a, b, c, d, e, f, g]: [number, number, number, number, numb
 const lowBands = speedBands([0, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1]);
 const roomBands = speedBands([0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5]);
 // Local concentrations are fractions of one stated reference, never fractions of total mass.
-const tracerBands = [
+export const TRACER_BANDS = [
   [0, "#edf8fb", 0.94, "0 to <2%"], [0.02, "#bfd3e6", 0.8, "2 to <5%"], [0.05, "#9ebcda", 0.67, "5 to <10%"],
   [0.1, "#8c96c6", 0.54, "10 to <20%"], [0.2, "#8c6bb1", 0.41, "20 to <50%"],
   [0.5, "#88419d", 0.28, "50 to <100%"], [1, "#4d004b", 0.15, "100%+"],
 ] as const;
 function bandsFor(s: Slice) {
-  if (s.unit === "C/Cref") return tracerBands;
+  if (s.unit === "C/Cref") return TRACER_BANDS;
   return s.scale === "room" ? roomBands : lowBands;
 }
 const box = (x: number, y: number, w: number, h: number) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
@@ -119,14 +155,29 @@ function fill(ctx: ViewGraphicsContext, points: Vec2[], [, color, grey]: ReturnT
 
 // The immutable record is shared between the field and legend passes.
 const decoded = new WeakMap<object, Slice>();
-function status(ctx: ViewGraphicsContext, raw: unknown) {
-  const { model, view, window: { min, max } } = ctx;
-  if (max.x - min.x < 170 || max.y - min.y < 50) return "Enlarge CFD plan";
+function readSlice(model: ModelState, view: ViewElement, raw: unknown) {
   const key = raw && typeof raw === "object" ? raw : null;
   const s = (key && decoded.get(key)) ?? stored.safeParse(raw).data;
   if (key && s) decoded.set(key, s);
   if (!s) return "Invalid CFD slice. Import the CFD grid again.";
   if (!roomLevel(model, view, s.spaceId) || analysisInputDigest(model, s) !== s.inputDigest) return "CFD OUT OF DATE. Check linked inputs and import a new run.";
+  return s;
+}
+
+export function readTracerPlayback(model: ModelState, view: ViewElement) {
+  const s = readSlice(model, view, view.props?.velocitySlice);
+  if (typeof s === "string") return s;
+  if (s.unit !== "C/Cref" || !s.playback || view.props?.velocityPlayback || view.viewType !== "floor_plan") {
+    return "Choose a dedicated floor plan with timed tracer samples.";
+  }
+  return { ...s, playback: s.playback };
+}
+
+function status(ctx: ViewGraphicsContext, raw: unknown) {
+  const { model, view, window: { min, max } } = ctx;
+  if (max.x - min.x < 170 || max.y - min.y < 50) return "Enlarge CFD plan";
+  const s = readSlice(model, view, raw);
+  if (typeof s === "string") return s;
   const bounds = box(s.x0Mm - s.dxMm / 2, s.y0Mm - s.dyMm / 2, (s.rows[0]?.length ?? 0) * s.dxMm, s.rows.length * s.dyMm).map(ctx.toPaper);
   if (bounds.every(p => p.x < min.x) || bounds.every(p => p.x > max.x) || bounds.every(p => p.y < min.y)) {
     return "CFD outside the plan. Check the model coordinates and crop.";

@@ -11,6 +11,8 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  *   it: each comes in as a tap set that far across the face it leaves through.
  * - A round duct with a round end cap on its east end.
  * - Two upright 600 x 300 ducts, one 600 along x and one turned 30°: each keeps the turn the file draws.
+ * - A 2 in. PVC drain falling exactly 1/4 in. per ft, the least its system takes, with every digit the file has: it
+ *   comes in, its end heights put on the grid a drawn drain is stored on.
  *
  * Read through the kernel's own import path (`planIfcImport` → `landImport`), as the IFC reader hands the products
  * over. Synthetic, in its own group, shown only on G-937.
@@ -18,6 +20,7 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
 const SHEET = "sheet-g937-ifc-fittings";
 const PLAN = "view-g937-ifc-fittings-plan";
 const ELEVATION = "view-g937-ifc-fittings-elev";
+const DRAIN_PLAN = "view-g937-ifc-fittings-drain";
 const GROUP = "group-g937-ifc-fittings";
 export const IFC_FITTINGS_SHOWCASE_SHEET = SHEET;
 export const IFC_FITTINGS_SHOWCASE_GROUP = GROUP;
@@ -25,6 +28,7 @@ export const IFC_FITTINGS_SHOWCASE_GROUP = GROUP;
 const SOURCE_KEY = "showcase-ifc-fittings";
 const STOREY = "showcase-ifc-fittings-level-1";
 const SYSTEM = "showcase-ifc-fittings-supply";
+const DRAIN_SYSTEM = "showcase-ifc-fittings-sanitary";
 
 const G = {
   trunk: "3fItTiNgTrUnK0dQX3x8vU",
@@ -37,6 +41,7 @@ const G = {
   roundCap: "3fItTiNgRoUnDcAp0dQX3x",
   upright: "3fItTiNgUpRiGhT0dQX3x8",
   uprightTurned: "3fItTiNgUpRiGhT30dQX3x",
+  drain: "3fItTiNgDrAiN0dQX3x8vU",
 } as const;
 const id = (g: string) => `imp.${SOURCE_KEY}.${g}`;
 export const IFC_FITTINGS_TRUNK_ID = id(G.trunk);
@@ -45,7 +50,9 @@ export const IFC_FITTINGS_UPRIGHT_ID = id(G.upright);
 export const IFC_FITTINGS_UPRIGHT_TURNED_ID = id(G.uprightTurned);
 /** The supply system the import lands the ducts in: kept off the Showcase's air schematics, as other demo systems are. */
 export const IFC_FITTINGS_SYSTEM_ID = id(SYSTEM);
-/** Every element the sheet's import lands: the four ducts and their four fittings, and the two upright ducts. */
+export const IFC_FITTINGS_DRAIN_ID = id(G.drain);
+export const IFC_FITTINGS_DRAIN_SYSTEM_ID = id(DRAIN_SYSTEM);
+/** Every element the sheet's import lands: the four ducts and their four fittings, the two upright ducts and the drain. */
 export const IFC_FITTINGS_IDS = Object.values(G).map(id);
 
 /** Far east, north of G-917's walls and slab. */
@@ -109,10 +116,23 @@ function product(globalId: string, entity: "IfcDuctSegment" | "IfcDuctFitting", 
   };
 }
 
+/** The drain's ends (local mm): 4.8 m of plan at 1/4 in. per ft, the high end at a height no grid of a thousandth holds. */
+const DRAIN_HIGH = [1200, -1700, 2900.000333] as const;
+const DRAIN_PLAN_MM = 4800.07;
+const DRAIN_FALL_MM = DRAIN_PLAN_MM / 48;
+
+function drainProduct(): ImportProduct {
+  const drain = product(G.drain, "IfcDuctSegment", "Drain 2 at 1/4 per ft", tube(DRAIN_HIGH, { x: DRAIN_PLAN_MM, y: 0, z: -DRAIN_FALL_MM }, 30.1625), []);
+  return {
+    ...drain, entity: "IfcPipeSegment", groupIds: [DRAIN_SYSTEM],
+    properties: { MutinyBIM_Run: { diameter: 50.8, material: "pvc" } }, material: "PVC DWV, schedule 40", runSizing: { nominalMm: 50.8, material: "pvc" },
+  };
+}
+
 /** The ducts and fittings as the IFC reader hands them to the importer. */
 export function ifcFittingsSource(): ImportSource {
   const p = (g: string, n: number) => `${g}-p${n}`;
-  const products = [
+  const ducts = [
     // The trunk: 600 wide (y), 300 high (z), x 1000 to 7000; its west end joined to the cap, two takeoffs on it.
     product(G.trunk, "IfcDuctSegment", "Supply trunk 600x300", box([1000, -300, Z - 150], [7000, 300, Z + 150]), [port(p(G.trunk, 1), p(G.cap, 1)), port(p(G.trunk, 2), null), port(p(G.trunk, 3), p(G.sideTap, 1)), port(p(G.trunk, 4), p(G.topTap, 1))]),
     // A 25 mm plate as big as the duct on its west end.
@@ -130,14 +150,15 @@ export function ifcFittingsSource(): ImportSource {
     product(G.upright, "IfcDuctSegment", "Riser 600x300", upright(5400, 1900, 0), []),
     product(G.uprightTurned, "IfcDuctSegment", "Riser 600x300 turned 30", upright(6700, 1900, 30), []),
   ];
-  const system: ImportGroup = { sourceId: SYSTEM, entity: "IfcDistributionSystem", name: "Mechanical Supply Air 1", predefinedType: null, objectType: "Supply Air", memberIds: products.map((x) => x.sourceId), madeFrom: "the system name its pieces carry in their Revit property sets" };
-  return { id: SOURCE_KEY, label: "G-937 duct fittings (synthetic IFC)", disciplines: ["mechanical"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system], products, unreadable: [] };
+  const system: ImportGroup = { sourceId: SYSTEM, entity: "IfcDistributionSystem", name: "Mechanical Supply Air 1", predefinedType: null, objectType: "Supply Air", memberIds: ducts.map((x) => x.sourceId), madeFrom: "the system name its pieces carry in their Revit property sets" };
+  const sanitary: ImportGroup = { sourceId: DRAIN_SYSTEM, entity: "IfcDistributionSystem", name: "Sanitary 937", predefinedType: "WASTEWATER", objectType: null, memberIds: [G.drain], stated: { systemKind: "sanitary", classId: null } };
+  return { id: SOURCE_KEY, label: "G-937 duct fittings (synthetic IFC)", disciplines: ["mechanical", "plumbing"], storeys: [{ sourceId: STOREY, name: "Level 1", elevationMm: 0 }], groups: [system, sanitary], products: [...ducts, drainProduct()], unreadable: [] };
 }
 
 /** The Showcase with the ducts and fittings landed as the importer lands them. */
 export function showcaseIfcFittings(model: ModelState): ModelState {
   const plan = planIfcImport(ifcFittingsSource(), { model, referenceId: "showcase-ifc-fittings", sourceKey: SOURCE_KEY });
-  for (const elementId of [...IFC_FITTINGS_IDS, IFC_FITTINGS_SYSTEM_ID]) {
+  for (const elementId of [...IFC_FITTINGS_IDS, IFC_FITTINGS_SYSTEM_ID, IFC_FITTINGS_DRAIN_SYSTEM_ID]) {
     if (!plan.records.some((r) => r.id === elementId)) throw new Error(`G-937: ${elementId} didn't convert (${JSON.stringify(plan.report.classes)})`);
   }
   const landed = landImport(model, plan.records);
@@ -145,12 +166,12 @@ export function showcaseIfcFittings(model: ModelState): ModelState {
   return landed.model;
 }
 
-/** Sheet G-937: the trunk in elevation under the note (its level heads to its right), the ducts in plan, shown only here, and the note. */
+/** Sheet G-937: the trunk in elevation under the note (its level heads to its right), the ducts in plan, and the drain in its own plan over its note, shown only here. */
 export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
   const landed = IFC_FITTINGS_IDS.filter((elementId) => model.elements[elementId]);
   const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
   return [
-    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs and risers from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs, risers and a drain from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
     {
       type: "create_view", viewId: PLAN, name: "Imported duct fittings: plan", viewType: "floor_plan",
@@ -161,6 +182,11 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       type: "create_view", viewId: ELEVATION, name: "Imported supply trunk: elevation", viewType: "elevation",
       crop: { min: { x: 800, y: 2700 }, max: { x: 7200, y: 4500 } },
       props: { scale: 50, discipline: "mechanical", groupDisplay: { [GROUP]: "show" }, section: { start: at(0, -1000), end: at(8000, -1000), depthMm: 2000, direction: 1 } },
+    },
+    {
+      type: "create_view", viewId: DRAIN_PLAN, name: "Imported drain: plan", viewType: "floor_plan",
+      crop: { min: at(800, -2100), max: at(6400, -1300) },
+      props: { level: "Level 1", scale: 50, discipline: "plumbing", groupDisplay: { [GROUP]: "show" } },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-937", name: "IMPORTED DUCT FITTINGS", discipline: "general", group: "Coordination", sortOrder: 937, titleBlock: "ansi_b_mutinybim" },
     {
@@ -175,5 +201,13 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 164 }, scale: 50, title: "none" },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 74 }, scale: 50, title: "none" },
+    {
+      type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
+      paragraphs: [
+        { runs: [{ text: "A DRAIN AT ITS LEAST SLOPE", bold: true }] },
+        { runs: [{ text: "This PVC drain has a 1:48 slope, the minimum for its size. The import rounds both end heights to 0.001 mm. A drain below the minimum by more than the rounding allowance is refused." }] },
+      ],
+    },
+    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-drain", sheetId: SHEET, viewId: DRAIN_PLAN, center: { x: 77, y: 168 }, scale: 50, title: "none" },
   ];
 }

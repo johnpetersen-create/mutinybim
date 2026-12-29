@@ -39,8 +39,10 @@ import { DISALLOW_JOIN_KEYS, LINE_JOIN_POINT, type EndCleanup, type LineJoinRow 
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** Ends always meet this close (and up to the thinner one's half width); an end this close to another's face tees into it. */
+/** Ends always meet this close (and up to the thinner one's half width, plus `END_ROUNDING_MM`); an end this close to another's face tees into it. */
 export const JOIN_TOLERANCE_MM = 5;
+/** Ends drawn exactly half a wall apart are common. A turned import rounds each to 0.1 mm, so they can land this side or that of the reach. */
+const END_ROUNDING_MM = 0.5;
 const CELL_MM = 4000;
 /** A join that would stretch an end further than this many widths is drawn as a butt instead (a very sharp angle). */
 const MAX_REACH_WIDTHS = 4;
@@ -427,11 +429,13 @@ function canJoin(table: Table, a: string, b: string): boolean {
   return a === b || (table.get(a)?.joinsWith?.includes(b) ?? false) || (table.get(b)?.joinsWith?.includes(a) ?? false);
 }
 
+/** How far apart two ends still meet: up to the thinner one's half width (a wall nudged 10 mm off its corner). */
+const endReach = (half: number, otherHalf: number): number => Math.max(JOIN_TOLERANCE_MM, Math.min(half, otherHalf) + END_ROUNDING_MM);
+
 /** Which part of the other line this end meets, using the same reach and disallow settings as the join solve. */
 function meetingWith(half: number, p: Vec2, other: JoinLine, el: BimElement | undefined): Meeting | null {
   const f = frameOf(other);
-  // Ends a little apart still meet (a wall nudged 10 mm off its corner): up to the thinner one's half width.
-  const reach = Math.max(JOIN_TOLERANCE_MM, Math.min(half, f.half));
+  const reach = endReach(half, f.half);
   const toStart = dist(other.start, p);
   const toEnd = dist(other.end, p);
   if (toStart <= reach && toStart <= toEnd) return instanceTrue(el, DISALLOW_JOIN_KEYS.start) ? null : { frame: f, end: "start" };
@@ -548,6 +552,24 @@ function bendCut(me: Frame, stem: Arm, a: Arm, b: Arm, reach: number,
   return own;
 }
 
+/**
+ * Two lines that each run into the other's body, at or near its far side, make a corner: each only sees the other's
+ * side, so both would stop at the near one and leave the corner empty. Only where the two meet nothing else, or a
+ * third line would be drawn over. A third line whose own end meets the two, but which neither of their ends meets, isn't
+ * seen: it can overlap the filled corner. This is about the shape: `lineMeetingsOf` still says each ends on the other's side.
+ */
+function crossedCorner(ctx: Ctx, me: Frame, p: Vec2, only: Meeting): Meeting {
+  const o = only.frame;
+  if (only.end !== null || inLine(me, o)) return only;
+  const end: End = dist(o.line.start, p) <= dist(o.line.end, p) ? "start" : "end";
+  const q = o.line[end];
+  const apart = dist(q, p);
+  // Both have to pick the same two ends.
+  if (apart > 2 * (me.half + o.half) || apart > Math.min(dist(q, me.line.start), dist(q, me.line.end)) || instanceTrue(ctx.elements[o.line.id], DISALLOW_JOIN_KEYS[end])) return only;
+  const theirs = meetingsAt(ctx, o, q);
+  return theirs.length === 1 && theirs[0]?.frame.line.id === me.line.id && theirs[0].end === null ? { frame: o, end } : only;
+}
+
 function solveEnd(ctx: Ctx, me: Frame, end: End, checkOpposite = true): EndSolve {
   const at = end === "start" ? 0 : me.length;
   const free: EndSolve = { style: "free", with: [], left: at, right: at };
@@ -587,7 +609,7 @@ function solveEnd(ctx: Ctx, me: Frame, end: End, checkOpposite = true): EndSolve
 
   const through = meets.filter((m) => m.end === null);
   if (meets.length === 1) {
-    const only = meets[0] as Meeting;
+    const only = crossedCorner(ctx, me, p, meets[0] as Meeting);
     const o = only.frame;
     // Against a face: stop on the face toward this body.
     if (only.end === null) return result("tee", stopAt(o, faceToward(o, d)));
@@ -784,7 +806,7 @@ export function lineMeetingsOf(elements: Elements, id: string, set: PackSet = ac
       const other = lookupLine(layer, otherId);
       if (!other || other.levelId !== line.levelId || !canJoin(table, line.kind, other.kind) || !standsWith(ctx, id, otherId)) continue;
       const f = frameOf(other);
-      const reach = Math.max(JOIN_TOLERANCE_MM, Math.min(me.half, f.half));
+      const reach = endReach(me.half, f.half);
       for (const end of ["start", "end"] as const) {
         if (instanceTrue(elements[otherId], DISALLOW_JOIN_KEYS[end])) continue;
         const p = end === "start" ? other.start : other.end;

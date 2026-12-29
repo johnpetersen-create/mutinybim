@@ -45,6 +45,7 @@ import {
   type ScheduleDefinitionV2,
   type SheetTableGraphics,
 } from "../src";
+import { printedTextBox } from "../src/drawing/printed-text";
 import { referenceBuilding } from "./fixtures/electrical-building";
 
 function makeEmptyModel(modelId: string): ModelState {
@@ -624,6 +625,42 @@ describe("SheetTableGraphics: Legends", () => {
     );
     return m;
   }
+
+  it("fits offset labels and their masks with the symbol, in paper and model units", () => {
+    const definition = makePartTypeDef({
+      familyName: "Marker", typeName: "Paired marker",
+      symbol: [
+        { kind: "circle", center: [0, 0], radius: 96 },
+        { kind: "text", at: [0, 0], text: "M", heightMm: 1.5, units: "paper" },
+        { kind: "text", at: [1, 0], uprightOffset: [4, 1], text: "OUT", anchor: "start", mask: true, heightMm: 1.5, units: "paper" },
+        { kind: "text", at: [-48, 0], uprightOffset: [-192, -48], text: "IN", anchor: "end", heightMm: 72, orientation: "with_part" },
+      ],
+    });
+    const model = run(makeEmptyModel("m-labels"),
+      { type: "create_level", levelId: "L", name: "Level", elevationMm: 0 },
+      { type: "save_part_types", label: "Markers", types: [{ typeId: "test:marker@1", definition }] },
+      { type: "place_part", partId: "m", typeId: "test:marker@1", levelId: "L", position: { x: 5, y: 8 }, rotationDeg: 90 },
+    );
+    const { primitives } = renderLegendBlockPrimitives(model, {
+      version: 0, authoredRev: {}, id: asElementId("leg"), kind: "drawing_item", ownerId: asElementId("s"),
+      shape: "field_block", points: [{ x: 0, y: 0 }], block: { template: "Markers" },
+    }, { kind: "legend", includeSystems: false });
+    const ring = primitives.find((p) => p.kind === "circle");
+    const left = findText(primitives, "IN");
+    const right = findText(primitives, "OUT");
+    if (!ring || !left || !right) throw new Error("Missing marker or label");
+    expect(findText(primitives, "M")?.at).toEqual(ring.at);
+    expect(right).toMatchObject({ anchor: "start", mask: true, vAlign: "middle" });
+    expect(left.anchor).toBe("end");
+    // At 1:48 both labels are 2.5 radii out and half a radius above/below, even on a turned instance.
+    expect(right.at.x - ring.at.x).toBeCloseTo(2.5 * ring.r, 1);
+    expect(left.at.x - ring.at.x).toBeCloseTo(-2.5 * ring.r, 1);
+    expect(right.at.y - ring.at.y).toBeCloseTo(-0.5 * ring.r, 1);
+    expect(left.at.y - ring.at.y).toBeCloseTo(0.5 * ring.r, 1);
+    // The symbol cell begins after 2 mm padding and is 16 mm wide.
+    expect(Math.min(...printedTextBox(left).map(p => p.x))).toBeGreaterThan(2);
+    expect(Math.max(...printedTextBox(right).map(p => p.x))).toBeLessThan(18);
+  });
 
   it("honors graphics overrides while preserving legacy lineSeparator and columns", () => {
     const m = makeLegendModel();
