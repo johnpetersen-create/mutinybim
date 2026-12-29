@@ -440,6 +440,51 @@ it('takes back a change to a view, and no other', async () => {
   expect(nameOf()).toBe('Plan A')
 }, 120_000)
 
+it('forgets view notice keys across a model reset, even when the same view comes back', async () => {
+  const p = await open()
+  const send = async (command: kernel.Command) => {
+    act(() => { expect(p.session.submitCommand(command, 'a view change')).toBeNull() })
+    const edit = p.session.sentEdit()
+    if (!edit) throw new Error('no edit')
+    await p.saved()
+    return edit
+  }
+  const name = () => {
+    const view = p.session.confirmedModel()?.elements.v
+    return view?.kind === 'view' ? view.name : null
+  }
+  await send({ type: 'create_view', viewId: 'v', name: 'Plan A', viewType: 'detail' })
+  const renamed = await send({ type: 'rename_view', viewId: 'v', name: 'Plan B' })
+  const earlier = p.session.confirmedModel()
+  const newer = await send({ type: 'rename_view', viewId: 'v', name: 'Plan C' })
+  p.ctrlZ()
+  await p.saved()
+  const latest = p.session.confirmedModel()
+  if (!earlier || !latest) throw new Error('no saved model')
+  expect(name()).toBe('Plan B')
+
+  // Roll back below the saved revision, then catch up to the same content on the live server.
+  p.tellSam({ type: 'welcome', protocol: sync.serverProtocol(), canWrite: true, model: earlier })
+  await waitFor(() => expect(p.session.confirmedModel()?.revision).toBe(earlier.revision))
+  p.tellSam({ type: 'welcome', protocol: sync.serverProtocol(), canWrite: true, model: latest })
+  await p.saved()
+  act(() => { expect(p.session.undoEdit(renamed)?.message).toContain("can't be undone from here") })
+  expect(await p.revision()).toBe(latest.revision)
+  expect(name()).toBe('Plan B')
+
+  // Redo must not revive the other notice. The ordinary shortcuts still work.
+  act(() => { expect(p.session.redo()).toBeNull() })
+  await p.saved()
+  expect(name()).toBe('Plan C')
+  act(() => { expect(p.session.undoEdit(newer)?.message).toContain("can't be undone from here") })
+  p.ctrlZ()
+  await p.saved()
+  expect(name()).toBe('Plan B')
+  p.ctrlZ()
+  await p.saved()
+  expect(name()).toBe('Plan A')
+}, 120_000)
+
 it('still loads an undo list an older page saved, and never takes an edit from it for its own', async () => {
   // Without the edit's key, as older pages wrote it.
   const history = { undoStack: [{ revision: 3, label: 'move a wall', seq: 1 }], redoStack: [], undoSeq: 1 }

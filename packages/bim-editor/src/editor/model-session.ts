@@ -335,8 +335,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
 interface DocumentUndo {
   readonly label: string
   readonly seq: number
-  /** As in `UndoEntry`. */
-  readonly edit: string
+  /** As in `UndoEntry`, a reset removes the notice key but keeps the history. */
+  readonly edit?: string
   readonly before: Record<string, BimElement | null>
   readonly after: Record<string, BimElement>
 }
@@ -688,8 +688,8 @@ export class ModelSession {
   private readonly unplacedReads = new Map<string, AbortController>()
   private revitParametersUrl: string | null = null
   /** Your views/sheets edits, undone and redone client-side by restoring the records. */
-  private readonly documentUndoStack: DocumentUndo[] = []
-  private readonly documentRedoStack: DocumentUndo[] = []
+  private documentUndoStack: DocumentUndo[] = []
+  private documentRedoStack: DocumentUndo[] = []
   /** Orders both undo stacks, so Undo takes back whichever of your edits is newest. */
   private undoSeq = 0
   /** Bumped on every selection, so a slow answer for an earlier pick never overwrites the current one. */
@@ -1546,9 +1546,14 @@ export class ModelSession {
           // The model may have gone back to an earlier revision, so a revision number no longer says which edit it was.
           for (const key of this.sentKeys) this.refusedEdits.add(key)
           this.sentKeys.clear()
-          const withoutEdit = ({ revision, label, seq }: UndoEntry): UndoEntry => ({ revision, label, seq })
+          // A restored view or sheet can have identical content but belong to a different edit.
+          const withoutEdit = <T extends UndoEntry | DocumentUndo>({ edit: _edit, ...entry }: T) => entry
           this.undoStack = this.undoStack.map(withoutEdit)
           this.redoStack = this.redoStack.map(withoutEdit)
+          this.dropRefusedDocumentEdits()
+          this.documentUndoStack = this.documentUndoStack.map(withoutEdit)
+          this.documentRedoStack = this.documentRedoStack.map(withoutEdit)
+          this.lastSent = null
           this.persistUndoHistory()
           this.emitted = null
           this.events.onActivity(
@@ -3452,6 +3457,15 @@ export class ModelSession {
     return this.step('undo')
   }
 
+  // A view or sheet edit is listed when it is sent. Remove refused entries before forgetting their keys.
+  private dropRefusedDocumentEdits(): void {
+    const made = this.documentUndoStack.filter((e) => e.edit === undefined || !this.refusedEdits.has(e.edit))
+    if (made.length < this.documentUndoStack.length) {
+      this.documentUndoStack = made
+      this.emitUndoState()
+    }
+  }
+
   /** The edit `submitCommand` sent last, for `undoEdit`. Null when it was refused or never sent. */
   sentEdit(): SentEdit | null {
     return this.lastSent
@@ -3467,12 +3481,7 @@ export class ModelSession {
     if (this.refusedEdits.has(edit.key)) return { message: "That change wasn't saved, so there is nothing to undo.", wait: false }
     const saving = this.queuedEdits.size > 0 || this.hearNext !== null || this.hearing.size > 0 || this.sentKeys.size > 0 || this.client.saveState().pending > 0
     if (saving) return { message: 'Still saving. Wait a moment, then press Undo again.', wait: true }
-    // A view or sheet edit is listed when it is sent, so a refused one is still there.
-    const made = this.documentUndoStack.filter((e) => !this.refusedEdits.has(e.edit))
-    if (made.length < this.documentUndoStack.length) {
-      this.documentUndoStack.splice(0, Infinity, ...made)
-      this.emitUndoState()
-    }
+    this.dropRefusedDocumentEdits()
     if (this.newestUndo()?.edit === edit.key) {
       const refused = this.undo()
       return refused === null ? null : { message: refused, wait: false }
