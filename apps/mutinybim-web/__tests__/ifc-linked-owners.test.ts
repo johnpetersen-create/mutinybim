@@ -79,7 +79,7 @@ test("a script reads whose work each object is and keeps one discipline's", asyn
 });
 
 test("an index made before the reader told these facts still opens and answers from the class alone", async () => {
-  const before: LinkedSurfaceSource = { ...LINKED_SERVICES_SHOWCASE_SOURCE, elements: LINKED_SERVICES_SHOWCASE_SOURCE.elements.map(({ typeClass: _type, predefinedType: _subtype, systems: _systems, ...el }) => el) };
+  const before: LinkedSurfaceSource = { ...LINKED_SERVICES_SHOWCASE_SOURCE, elements: LINKED_SERVICES_SHOWCASE_SOURCE.elements.map(({ typeClass: _type, predefinedType: _subtype, systems: _systems, revitSystems: _revit, ...el }) => el) };
   const read = Object.fromEntries((await asked(before, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, [...el.disciplines].sort()]));
   expect(read).toMatchObject({
     "Fan EF-1": ["mechanical"], "Pipe in a cold water system": ["mechanical", "plumbing"], "Unnamed object": ["all"],
@@ -124,9 +124,15 @@ test("a run only its neighbours settle has one trade imported, and keeps both li
 
 test("an object in several systems, or in one the file only names, says so to a script", async () => {
   const t = start();
-  const pipes = Object.fromEntries(["Two systems", "Revit list", "Half known", "Named only", "Disagreeing"].map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
+  const pipes = Object.fromEntries(["Two systems", "Own name", "Unknown name", "Revit list", "Half known", "Named only", "Disagreeing"].map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
   assign(t, pipes["Two systems"]!, "'CW-1',$,$,$,.DOMESTICCOLDWATER.");
   assign(t, pipes["Two systems"]!, "'H-1',$,$,$,.HEATING.");
+  // An older file's plain system has only a name; one nobody knows leaves it to Revit's property.
+  const older = (name: string, pipe: number) => t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${pipe}),$,#${t.add("IFCSYSTEM", `${t.guid()},$,'${name}',$,$`)}`);
+  older("Domestic Cold Water 2", pipes["Own name"]!);
+  t.pset("Mechanical", [pipes["Own name"]!], { "System Classification": "Hydronic Supply" });
+  older("X-7", pipes["Unknown name"]!);
+  t.pset("Mechanical", [pipes["Unknown name"]!], { "System Classification": "Hydronic Supply", "System Name": "X-7" });
   t.pset("Mechanical", [pipes["Revit list"]!], { "System Classification": "Hydronic Supply,Domestic Cold Water", "System Name": "H-1,CW-1" });
   t.pset("Mechanical", [pipes["Half known"]!], { "System Classification": "Sanitary,Special Gases", "System Name": "S-1,X-1" });
   t.pset("Mechanical", [pipes["Named only"]!], { "System Name": "S-1" });
@@ -137,6 +143,8 @@ test("an object in several systems, or in one the file only names, says so to a 
   const both = ["mechanical", "plumbing"];
   expect(read).toEqual({
     "Two systems": { disciplines: both, systems: [{ name: "CW-1", predefinedType: "DOMESTICCOLDWATER" }, { name: "H-1", predefinedType: "HEATING" }] },
+    "Own name": { disciplines: ["plumbing"], systems: [{ name: "Domestic Cold Water 2" }] },
+    "Unknown name": { disciplines: ["mechanical"], systems: [{ name: "X-7", objectType: "Hydronic Supply" }] },
     "Revit list": { disciplines: both, systems: [{ objectType: "Hydronic Supply" }, { objectType: "Domestic Cold Water" }] },
     // Not known which: still both disciplines', and no system to say otherwise.
     "Half known": { disciplines: both, systems: undefined },

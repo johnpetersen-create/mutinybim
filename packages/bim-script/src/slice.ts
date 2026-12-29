@@ -22,7 +22,7 @@ import {
   isRegisteredDiscipline,
   linkedObjectDisciplines,
   listDisciplines,
-  statedSystemsDisciplines,
+  settledSystemsOf,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -59,6 +59,7 @@ import {
   type LinkedOpeningKind,
   type LinkedSpace,
   type LinkedSurfaceElement,
+  type LinkedSystem,
   type LinkedSurfaceSource,
   type LinkedWallSegment,
   type LinkedWallSnap,
@@ -454,6 +455,9 @@ const linkedPointSampleSchema = z.object({
 });
 export type LinkedPointSample = z.infer<typeof linkedPointSampleSchema>;
 
+/** The systems a linked object is in, as its file calls them. */
+const linkedSystemsSchema = z.array(z.object({ name: z.string().min(1).max(200).optional(), predefinedType: z.string().min(1).max(200).optional(), objectType: z.string().min(1).max(200).optional() })).max(16).optional();
+
 /** Most corners one ring of a linked room's outline carries into a script. A host simplifies to fit. */
 export const MAX_LINKED_FOOTPRINT_POINTS = 64;
 
@@ -484,7 +488,8 @@ const linkedSurfaceElementSchema = z.object({
   typeName: z.string().max(400).optional(),
   typeClass: z.string().min(1).max(120).optional(),
   predefinedType: z.string().min(1).max(120).optional(),
-  systems: z.array(z.object({ name: z.string().min(1).max(200).optional(), predefinedType: z.string().min(1).max(200).optional(), objectType: z.string().min(1).max(200).optional() })).max(16).optional(),
+  systems: linkedSystemsSchema,
+  revitSystems: linkedSystemsSchema,
   isExternal: z.boolean().optional(),
   uValueWPerM2K: z.number().finite().positive().optional(),
   shgc: z.number().min(0).max(1).optional(),
@@ -1265,7 +1270,7 @@ export function sliceAsModel(slice: ModelSlice): ModelState {
 }
 
 /** One raw element from a linked architectural/IFC model, enriched with its linked model id and label. */
-export interface LinkedModelElement extends LinkedSurfaceElement {
+export interface LinkedModelElement extends Omit<LinkedSurfaceElement, "revitSystems"> {
   /**
    * The disciplines it belongs to, by its class, its type's class, its subtype and its systems; `["all"]` when the file
    * doesn't tell. An object may be several disciplines' (a floor is the architect's and the engineer's). With `systems`,
@@ -1490,16 +1495,16 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?
           : undefined;
       const wanted = filter.discipline?.trim();
       // Whose a system is depends on the model's add-ons. Thousands of pipes say the same few things: each is worked out once a read.
-      const worked = new Map<string, { readonly disciplines: readonly string[]; readonly wanted: boolean; readonly known: boolean }>();
+      const worked = new Map<string, { readonly disciplines: readonly string[]; readonly wanted: boolean; readonly systems: readonly LinkedSystem[] | undefined }>();
       const workOf = (el: LinkedSurfaceElement) => {
-        const said = JSON.stringify([el.ifcClass, el.typeClass, el.predefinedType, el.systems]);
+        const said = JSON.stringify([el.ifcClass, el.typeClass, el.predefinedType, el.systems, el.revitSystems]);
         const held = worked.get(said);
         if (held) return held;
         const disciplines = linkedObjectDisciplines(el);
         const work = {
           disciplines,
           wanted: wanted === undefined || disciplines.some((own) => own === "all" || disciplineCovers(wanted, own)),
-          known: el.systems !== undefined && statedSystemsDisciplines(el.systems).length > 0,
+          systems: settledSystemsOf(el)?.systems,
         };
         worked.set(said, work);
         return work;
@@ -1533,13 +1538,13 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?
           }
           const work = withPackSet(packs, () => workOf(el));
           if (!work.wanted) continue;
-          const { systems, ...stated } = el;
+          const { systems: _systems, revitSystems: _revit, ...stated } = el;
           out.push({
             linkedModelId: source.modelId,
             ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
             linkedModelLabel: source.label,
             ...stated,
-            ...(systems && work.known ? { systems } : {}),
+            ...(work.systems ? { systems: work.systems } : {}),
             disciplines: work.disciplines,
           });
         }

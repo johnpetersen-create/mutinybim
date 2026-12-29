@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { disciplineLabel, linkedObjectDisciplines, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { disciplineLabel, linkedObjectDisciplines, settledSystemsOf, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 
 /**
  * G-949: whose work each object of a linked IFC is, as `ctx.model.linkedElements()` tells a script. The file is
@@ -22,7 +22,7 @@ export const LINKED_SERVICES_SHOWCASE_SOURCE: LinkedSurfaceSource = {
     { globalId: "0OwnersObject000000011", name: "Unnamed object", ifcClass: "IFCBUILDINGELEMENTPROXY", kind: "other", box: [5250, 250, 0, 5750, 750, 500] },
     { globalId: "0OwnersCold00000000012", name: "Pipe in a cold water system", ifcClass: "IFCPIPESEGMENT", kind: "other", predefinedType: "RIGIDSEGMENT", systems: [{ name: "CW-1", predefinedType: "DOMESTICCOLDWATER" }], box: [975, 0, 2500, 1025, 2000, 2550] },
     { globalId: "0OwnersLoose0000000013", name: "Pipe in no system", ifcClass: "IFCPIPESEGMENT", kind: "other", predefinedType: "RIGIDSEGMENT", box: [1475, 0, 2500, 1525, 2000, 2550] },
-    { globalId: "0OwnersHeating00000014", name: "Heating pipe", ifcClass: "IFCFLOWSEGMENT", kind: "other", typeClass: "IFCPIPESEGMENTTYPE", systems: [{ name: "Hydronic Supply", objectType: "Hydronic Supply" }], box: [1975, 0, 2500, 2025, 2000, 2550] },
+    { globalId: "0OwnersHeating00000014", name: "Heating pipe", ifcClass: "IFCFLOWSEGMENT", kind: "other", typeClass: "IFCPIPESEGMENTTYPE", revitSystems: [{ name: "Hydronic Supply", objectType: "Hydronic Supply" }], box: [1975, 0, 2500, 2025, 2000, 2550] },
     { globalId: "0OwnersFan000000000017", name: "Fan EF-1", ifcClass: "IFCFAN", kind: "other", box: [2700, 700, 2300, 3300, 1300, 2700] },
     { globalId: "0OwnersLight0000000018", name: "Light L1", ifcClass: "IFCFLOWTERMINAL", kind: "other", typeClass: "IFCLIGHTFIXTURETYPE", box: [3700, 700, 2700, 4300, 1300, 2800] },
     { globalId: "0OwnersHead00000000021", name: "Sprinkler head", ifcClass: "IFCFLOWTERMINAL", kind: "other", typeClass: "IFCFIRESUPPRESSIONTERMINALTYPE", predefinedType: "SPRINKLER", systems: [{ name: "FP-1", predefinedType: "FIREPROTECTION" }], box: [3950, 2950, 2700, 4050, 3050, 2800] },
@@ -47,7 +47,7 @@ export function showcaseLinkedTradeRows(source: LinkedSurfaceSource = LINKED_SER
       ifcClass: el.ifcClass,
       typeClass: el.typeClass ?? "",
       subtype: el.predefinedType ?? "",
-      systems: (el.systems ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
+      systems: (settledSystemsOf(el)?.systems ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
       disciplines: disciplines.includes("all") ? "Every discipline" : disciplines.map((id) => disciplineLabel(id)).sort().join(", "),
     };
   });

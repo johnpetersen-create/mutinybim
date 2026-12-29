@@ -113,8 +113,8 @@ export function fragmentReader(files: FragmentFiles): Read {
         // Keep the fragment worker independent of the full model runtime.
         const raw = workerAnswerSchema.parse(JSON.parse(stdout));
         const owners = raw.owners?.map(({ revit, ...said }) => {
-          const systems = said.systems ?? (revit ? revitSystems(revit.own, revit.type) : []);
-          return { ...said, ...(systems.length > 0 ? { systems } : {}) };
+          const named = revit ? revitSystems(revit.own, revit.type) : [];
+          return { ...said, ...(named.length > 0 ? { revitSystems: named } : {}) };
         });
         return {
           skipped: raw.skipped, ...(raw.columns ? { columns: raw.columns } : {}),

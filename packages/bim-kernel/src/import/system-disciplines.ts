@@ -3,7 +3,9 @@
 import { disciplineCovers, importedClassDisciplines, isRegisteredDiscipline } from "../disciplines/registry";
 import { IFC_SYSTEM } from "../disciplines/types";
 import { activeServiceRegistry, serviceById } from "../services/registry";
-import type { LinkedSystem } from "../surfaces/surfaces-at";
+import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
+import type { LinkedSurfaceElement, LinkedSystem } from "../surfaces/surfaces-at";
+import { systemRowOf } from "./rules";
 
 /** The system kind of a run no known system carries. It says nothing of whose the run is. */
 const UNKNOWN_SYSTEM = "other";
@@ -28,25 +30,39 @@ function namedIn({ name = "", objectType = "" }: LinkedSystem): readonly string[
   return [...new Set(rows.flatMap((row) => systemKindDisciplines(row.id)))];
 }
 
-/**
- * The disciplines of one system of a file: by its words, and by its
- * `IfcDistributionSystem` predefined type. Where both say, what they agree on;
- * where they don't agree, both. None for a system no service here fits. The
- * services are the active add-ons', so call it in the model's own scope.
- */
-export function statedSystemDisciplines(system: LinkedSystem): readonly string[] {
-  const named = namedIn(system), typed = system.predefinedType ? importedClassDisciplines(IFC_SYSTEM, system.predefinedType) : [];
-  if (named.length === 0 || typed.length === 0) return [...named, ...typed];
-  const agreed = named.filter((own) => typed.some((id) => disciplineCovers(id, own)));
-  return agreed.length > 0 ? agreed : [...new Set([...named, ...typed])];
+/** The connector an object's class says it has (`IfcPipeSegment`); null where the class doesn't say. */
+function connectorOf(...classes: readonly (string | undefined)[]): string | null {
+  return BUILTIN_CONNECTOR_IDS.find((id) => classes.some((name) => name?.toLowerCase().startsWith(`ifc${id}`))) ?? null;
 }
 
 /**
- * The disciplines of every system an object is in. None when any of them isn't
- * known: the object may be that one's, so it stays with every discipline its
- * class allows and is never left out.
+ * The disciplines of one system of a file: by its words, and by its
+ * `IfcDistributionSystem` predefined type. Where both say, what they agree on;
+ * where they don't agree, both. For a run whose `connector` is known, the kind
+ * an import would give it too (`systemRowOf`), so a linked run is never left
+ * out where the same one imported shows. With no connector that match isn't
+ * asked: it looks for a label anywhere in the words, so a longer word that
+ * holds a short label would pass for it. None for a system no service here fits. The services are the active
+ * add-ons', so call it in the model's own scope.
  */
-export function statedSystemsDisciplines(systems: readonly LinkedSystem[]): readonly string[] {
-  const each = systems.map(statedSystemDisciplines);
-  return each.some((found) => found.length === 0) ? [] : [...new Set(each.flat())];
+export function statedSystemDisciplines(system: LinkedSystem, connector: string | null = null): readonly string[] {
+  const named = namedIn(system), typed = system.predefinedType ? importedClassDisciplines(IFC_SYSTEM, system.predefinedType) : [];
+  const agreed = named.filter((own) => typed.some((id) => disciplineCovers(id, own)));
+  const imported = connector === null ? null : systemRowOf({ sourceId: "", entity: "", name: system.name ?? null, objectType: system.objectType ?? null, predefinedType: system.predefinedType ?? null, memberIds: [] }, connector);
+  return [...new Set([...(agreed.length > 0 ? agreed : [...named, ...typed]), ...(imported ? systemKindDisciplines(imported.id) : [])])];
+}
+
+/**
+ * The systems that settle whose a linked object is, and whose that makes it:
+ * the file's own system objects, else what Revit's properties name. Null when
+ * any one of them isn't known: the object may be that one's, so it stays with
+ * every discipline its class allows and is never left out.
+ */
+export function settledSystemsOf(el: Pick<LinkedSurfaceElement, "ifcClass" | "typeClass" | "systems" | "revitSystems">): { readonly systems: readonly LinkedSystem[]; readonly disciplines: readonly string[] } | null {
+  const connector = connectorOf(el.typeClass, el.ifcClass);
+  for (const systems of [el.systems ?? [], el.revitSystems ?? []]) {
+    const each = systems.map((system) => statedSystemDisciplines(system, connector));
+    if (each.length > 0 && each.every((found) => found.length > 0)) return { systems, disciplines: [...new Set(each.flat())] };
+  }
+  return null;
 }

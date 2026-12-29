@@ -112,6 +112,8 @@ export interface LinkedSurfaceElement {
   readonly predefinedType?: string;
   /** The systems the file puts it in, as the file calls them. */
   readonly systems?: readonly LinkedSystem[];
+  /** The systems Revit's own properties put it in, for when `systems` don't tell. */
+  readonly revitSystems?: readonly LinkedSystem[];
   /** IsExternal from the element's common property set (its own, else its type's). */
   readonly isExternal?: boolean;
   /** ThermalTransmittance as the file states it, W/(m²·K), the unit IFC gives the measure. */

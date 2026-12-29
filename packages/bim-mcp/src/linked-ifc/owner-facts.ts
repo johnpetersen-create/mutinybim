@@ -13,7 +13,7 @@ export interface OwnerFacts {
   readonly typeClass?: string;
   readonly predefinedType?: string;
   readonly systems?: readonly LinkedSystem[];
-  /** For an object in none: what Revit writes of its system on it and on its type, for the host to read (`revitSystems`). */
+  /** Where the file's own systems don't give an IFC type: what Revit writes of its system on it and on its type, for the host to read (`revitSystems`). */
   readonly revit?: { readonly own: readonly RevitWord[]; readonly type: readonly RevitWord[] };
 }
 
@@ -55,7 +55,7 @@ function systemOf(group: ItemData): LinkedSystem {
 }
 
 /** What the file says of one object, and where the rest of it is: its type and the sets Revit writes. */
-interface Found { readonly facts: OwnerFacts; readonly inSystem: boolean; readonly type: number | undefined; readonly sets: readonly number[] }
+interface Found { readonly facts: OwnerFacts; /** Its systems have IFC types: Revit's words aren't needed. */ readonly typed: boolean; readonly type: number | undefined; readonly sets: readonly number[] }
 
 const revitSets = (rows: readonly ItemData[]): number[] => rows.filter((row) => classOf(row) === "IFCPROPERTYSET" && REVIT_SET.test(textOf(row, "Name") ?? "")).flatMap((row) => idOf(row) ?? []);
 
@@ -71,7 +71,7 @@ function foundOf(item: ItemData | undefined, ifcClass: string): Found {
       ...(predefinedType ? { predefinedType } : {}),
       ...(systems.length > 0 && systems.length <= MAX_SYSTEMS ? { systems } : {}),
     },
-    inSystem: groups.length > 0, type: type && idOf(type), sets: revitSets(defined),
+    typed: systems.length > 0 && systems.every((system) => system.predefinedType !== undefined), type: type && idOf(type), sets: revitSets(defined),
   };
 }
 
@@ -99,8 +99,8 @@ export function readOwners(read: ReadItems, items: readonly StatedItem[]): Owner
     const rows = read(chunk, OWNER);
     chunk.forEach((id, i) => found.set(id, foundOf(rows[i], classes.get(id) ?? "")));
   });
-  // The file's own systems come first, as they do for the importer. Revit's words are read only for an object in none.
-  const loose = [...found.values()].filter((row) => !row.inSystem);
+  // The file's own systems come first, as they do for the importer. Revit's words are read only where those don't settle it by type.
+  const loose = [...found.values()].filter((row) => !row.typed);
   const typeSets = new Map<number, readonly number[]>();
   inChunks([...new Set(loose.flatMap((row) => row.type ?? []))], (chunk) => {
     const rows = read(chunk, TYPE_SETS);
@@ -108,8 +108,8 @@ export function readOwners(read: ReadItems, items: readonly StatedItem[]): Owner
   });
   const words = revitWords(read, [...loose.flatMap((row) => row.sets), ...[...typeSets.values()].flat()]);
   for (const [id, row] of found) {
-    const own = row.inSystem ? [] : row.sets.flatMap((set) => words.get(set) ?? []);
-    const type = row.inSystem || row.type === undefined ? [] : (typeSets.get(row.type) ?? []).flatMap((set) => words.get(set) ?? []);
+    const own = row.typed ? [] : row.sets.flatMap((set) => words.get(set) ?? []);
+    const type = row.typed || row.type === undefined ? [] : (typeSets.get(row.type) ?? []).flatMap((set) => words.get(set) ?? []);
     const said: OwnerFacts = { ...row.facts, ...(own.length + type.length > 0 ? { revit: { own, type } } : {}) }, key = JSON.stringify(said);
     if (key === "{}") continue;
     let place = places.get(key);

@@ -1517,7 +1517,7 @@ type ServiceRow = ReturnType<typeof activeServiceRegistry>["rows"][number];
  * whose IFC home and words match it best (two kinds can share one IFC home). `connector`: only among the kinds that
  * connector carries.
  */
-function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
+export function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
   const words = `${group.name ?? ""} ${group.objectType ?? ""}`.toLowerCase();
   const fits = (row: ServiceRow): boolean => row.asSystem && (connector === null || row.connector === connector);
   const named = group.stated?.systemKind ? activeServiceRegistry().rows.find((row) => row.id === group.stated?.systemKind && fits(row)) : undefined;
