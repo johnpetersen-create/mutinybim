@@ -130,10 +130,16 @@ function nameOf(elements: Elements, el: BimElement): string {
 /** A body to measure; `asItIs` for a wall with recesses (`ElementShape.asItIs`). */
 type ReadBody = MeasuredBody & Pick<ElementShape, "asItIs">;
 
+/** `atLeast`: the gap is only the least it can be, as some recesses counted as wall. */
+interface PairReading extends Pick<ClearanceReading, "gapMm" | "leastMm" | "thinWall"> {
+  readonly overlapMm?: number;
+  readonly atLeast?: true;
+}
+
 /** Put the floor second for the same seam-aware reading in either order.
  * Nearest searches stop beyond the clearance. Direct inspection asks for
  * the full distance and overlap depth. */
-function pairReading(elements: Elements, first: ReadBody, second: ReadBody, clearanceMm: number, nearest: boolean) {
+function pairReading(elements: Elements, first: ReadBody, second: ReadBody, clearanceMm: number, nearest: boolean): PairReading {
   const isSlab = (body: MeasuredBody) => body.elementId && elements[body.elementId]?.kind === "slab" && body.pieces().length > 1;
   const [a, b] = isSlab(first) && !isSlab(second) ? [second, first] : [first, second];
   const slack = facetDepthMm(a.pieces()) + facetDepthMm(b.pieces());
@@ -146,7 +152,7 @@ function pairReading(elements: Elements, first: ReadBody, second: ReadBody, clea
     const real = measureNeighborPair({ elements }, { ...a, pieces: () => one }, { ...b, pieces: () => two }, Infinity, Infinity);
     const gapMm = real.kind === "gap" ? real.gapMm : 0;
     const same = m.kind === "gap" && gapMm - m.gapMm <= 1e-3;
-    if (!same && (real.kind === "gap" || real.depthMm < 1e-6)) return { gapMm, leastMm, ...(gapMm > 1e-3 ? { thinWall: true as const } : {}) };
+    if (!same && (real.kind === "gap" || real.depthMm < 1e-6)) return { gapMm, leastMm, ...(gapMm > 1e-3 ? { thinWall: true } : {}) };
   }
   return m.kind === "overlap" ? { gapMm: 0, leastMm: 0, overlapMm: m.depthMm } : { gapMm: m.gapMm, leastMm };
 }
