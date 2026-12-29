@@ -91,6 +91,11 @@ describe("structural tag styles: kinds", () => {
     });
   });
 
+  it("a new style can't take an add-on style's id", () => {
+    const id = "tst-pack-structural-beam-size-camber";
+    expect(() => styleFromPreset(frame(), "structural.beam_size_camber", id)).toThrow(`${id} is already used`);
+  });
+
   it("a member with no mark prints the rest of its style, never a question mark", () => {
     const m = withValues(frame(), "C1A", { mark: "" });
     inPack(() => expect(tagLines(m, tag("C1A"))).toEqual(["W8X31"]));

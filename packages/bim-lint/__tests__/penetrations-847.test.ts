@@ -124,6 +124,63 @@ describe("#847 penetrations", () => {
     expect(pen[0]!.message).toMatch(/passes through floor/);
     expect(pen[0]!.tool).toBe("bim_run_script");
   });
+
+  it("a plumb pipe through an authored slab opening clears; moving only the pipe into solid slab reports one info penetration and no hard clash (#1042)", () => {
+    // Geometry pattern from examples/sleeve-openings.ts: 10 ft x 10 ft x 8 in slab with an 8 in x 6 in opening at (7 ft, 4 ft).
+    const ring = (x0: number, y0: number, x1: number, y1: number) => [
+      { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
+    ];
+    const slabWithOpening = (pipeX: number, pipeY: number): ModelState =>
+      withUpgradePolicy(() => true, () => {
+        const m = new Model();
+        m.ok({ type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: 10 * FT });
+        m.ok({
+          type: "create_element",
+          elementId: "slab-1042",
+          kind: "slab",
+          levelId: "lvl-2",
+          size: { thicknessMm: 8 * IN },
+          placement: {
+            kind: "area",
+            outline: ring(0, 0, 10 * FT, 10 * FT),
+            holes: [ring(7 * FT - 4 * IN, 4 * FT - 3 * IN, 7 * FT + 4 * IN, 4 * FT + 3 * IN)],
+          },
+        });
+        m.ok({
+          type: "route_run",
+          idPrefix: "riser-1042",
+          levelId: "lvl-1",
+          domain: "pipe",
+          size: PIPE_1,
+          elevationMm: 4 * FT,
+          system: CW,
+          points: [
+            { x: pipeX, y: pipeY, elevationMm: 4 * FT },
+            { x: pipeX, y: pipeY, elevationMm: 14 * FT },
+          ],
+        });
+        return m.head;
+      });
+
+    const pairFindings = (model: ModelState) =>
+      engineFor(model)
+        .check({ config: config({ ruleset: "issue" }) })
+        .filter((f) => f.elementIds.includes("slab-1042") && f.elementIds.some((id) => id.startsWith("riser-1042")));
+
+    // Position 1: plumb pipe centered in the authored 8 in x 6 in opening -> no slab clash, no penetration.
+    const throughOpening = pairFindings(slabWithOpening(7 * FT, 4 * FT));
+    expect(throughOpening.filter((f) => f.rule === "clash-hard")).toEqual([]);
+    expect(throughOpening.filter((f) => f.rule === "penetration")).toEqual([]);
+
+    // Position 2: move ONLY the plumb pipe into solid slab -> one informational penetration naming pipe + slab, no hard clash.
+    const intoSolidSlab = pairFindings(slabWithOpening(2 * FT, 4 * FT));
+    expect(intoSolidSlab.filter((f) => f.rule === "clash-hard")).toEqual([]);
+    const pen = intoSolidSlab.filter((f) => f.rule === "penetration");
+    expect(pen).toHaveLength(1);
+    expect(pen[0]).toMatchObject({ rule: "penetration", severity: "info" });
+    expect(pen[0]!.elementIds).toContain("slab-1042");
+    expect(pen[0]!.elementIds.some((id) => id.startsWith("riser-1042"))).toBe(true);
+  });
 });
 
 // No category, name or mark identifies this hollow extrusion as a sleeve.

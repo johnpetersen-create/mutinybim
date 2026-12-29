@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { checkCostReport, costReportDigest, reconcileCheckedCostReports, type CheckedCostReconciliation, type Command, type CostReport, type CostReportCheck, type CostReportFinding } from "@permitzip/bim-kernel";
+import { checkCostReport, costReportDigest, pricedDeltaToCostReport, priceQuantityDeltas, reconcileCheckedCostReports, type CheckedCostReconciliation, type Command, type CostReport, type CostReportCheck, type CostReportFinding, type CostSourceDef, type PricedDeltaReport, type QuantityDelta } from "@permitzip/bim-kernel";
+import { PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * G-906: a supplied estimate's own arithmetic, checked before it is pinned (#2302).
@@ -14,6 +15,11 @@ import { checkCostReport, costReportDigest, reconcileCheckedCostReports, type Ch
  * Below it, the same estimate reconciled with a synthetic approved budget, with
  * `checkReport` on: the line standings and each report's arithmetic side by side, so
  * the two lines that differ from the budget are seen next to the findings that explain them.
+ *
+ * Last, a change order quote: the owner prices the change order's shared quantity lines with
+ * its own book (priceQuantityDeltas), turns them into a report (pricedDeltaToCostReport) and
+ * reconciles it with the contractor's quote, checkReport on. The change-order-quote-check example
+ * runs the same synthetic data.
  */
 export const ESTIMATE_ARITHMETIC_SHEET = "sheet-g906-estimate-arithmetic";
 
@@ -61,6 +67,50 @@ export function showcaseEstimateReconciliation(): CheckedCostReconciliation {
   });
 }
 
+const csi = (code: string) => ({ group: `code:firm:csi_2018:${code}`, classification: { system: "firm:csi_2018", code } });
+
+/** The change order's shared quantity lines. The last takes cable tray off, so it is a credit. */
+export const CHANGE_ORDER_QUOTE_DELTAS: readonly QuantityDelta[] = [
+  { ...csi("26 25 00"), measure: "qto.length", unit: "ft", delta: 184, label: "+184 ft of 26 25 00 (2N overhead busway)" },
+  { ...csi("23 64 26"), measure: "qto.count", unit: "ea", delta: 2, label: "+2 ea of 23 64 26 (300 kW CRAH units)" },
+  { ...csi("23 21 13"), measure: "qto.length", unit: "ft", delta: 140, label: "+140 ft of 23 21 13 (CHW header piping)" },
+  { ...csi("26 05 36"), measure: "qto.length", unit: "ft", delta: -60, label: "-60 ft of 26 05 36 (cable tray taken off)" },
+];
+
+/** The owner's own synthetic book. It has no rate for the CHW piping. */
+const CHANGE_ORDER_OWNER_BOOK: CostSourceDef = {
+  id: "owner-estimate", party: { kind: "owner", id: "owner-1", label: "Campus Owner" }, basis: "estimate", currency: "USD",
+  effectiveDate: "2026-12-01", visibility: { kind: "party_only" },
+  rates: () => ([["26 25 00", "qto.length", "ft", 40_500], ["23 64 26", "qto.count", "ea", 6_650_000], ["26 05 36", "qto.length", "ft", 9_000]] as const)
+    .map(([code, measure, per, minor]) => ({ classification: { system: "firm:csi_2018", code }, measure, per, unitRate: usd(minor),
+      provenance: { ownedBy: { party: "owner-1" }, source: "owner-estimate", date: "2026-12-01" } })),
+};
+
+const CHANGE_ORDER_SCOPE = { projectId: "sample-campus", scopeId: "pco-001", basis: "direct-costs-before-tax", currency: "USD" };
+
+/** The contractor's quote for the same change order: one transposed amount and one credit not marked as a deduction. */
+export const CHANGE_ORDER_QUOTE: CostReport = { id: "pco-001-quote", revision: "A", kind: "detail_estimate", scope: CHANGE_ORDER_SCOPE, lines: [
+  { category: "26 Electrical", line: "busway", sourceLine: "Quote!A4:F4", quantity: 184, unit: "ft", unitRate: usd(40_500), amount: usd(7_542_000) },
+  { category: "23 HVAC", line: "crah-units", sourceLine: "Quote!A5:F5", quantity: 2, unit: "ea", unitRate: usd(6_650_000), amount: usd(13_300_000) },
+  { category: "23 HVAC", line: "chw-piping", sourceLine: "Quote!A6:F6", quantity: 140, unit: "ft", unitRate: usd(19_200), amount: usd(2_688_000) },
+  { category: "26 Electrical", line: "cable-tray-credit", sourceLine: "Quote!A7:F7", quantity: -60, unit: "ft", unitRate: usd(9_000), amount: usd(-540_000) },
+] };
+
+const CHANGE_ORDER_LINE_MAP = {
+  "+184 ft of 26 25 00 (2N overhead busway)": { category: "26 Electrical", line: "busway" },
+  "+2 ea of 23 64 26 (300 kW CRAH units)": { category: "23 HVAC", line: "crah-units" },
+  "+140 ft of 23 21 13 (CHW header piping)": { category: "23 HVAC", line: "chw-piping" },
+  "-60 ft of 26 05 36 (cable tray taken off)": { category: "26 Electrical", line: "cable-tray-credit" },
+};
+
+/** The owner's pricing of the change order as a report, reconciled with the contractor's quote with checkReport on. */
+export function showcaseChangeOrderQuoteCheck(): { readonly owner: PricedDeltaReport; readonly reconciled: CheckedCostReconciliation } {
+  const priced = priceQuantityDeltas(CHANGE_ORDER_QUOTE_DELTAS, PackSet.create([]), CHANGE_ORDER_OWNER_BOOK.id, "owner-1", [CHANGE_ORDER_OWNER_BOOK]);
+  const owner = pricedDeltaToCostReport(priced, { id: "pco-001-owner", revision: "1", kind: "approved_budget", scope: CHANGE_ORDER_SCOPE, lineMap: CHANGE_ORDER_LINE_MAP });
+  const reconciled = reconcileCheckedCostReports(owner, { report: CHANGE_ORDER_QUOTE, digest: costReportDigest(CHANGE_ORDER_QUOTE) }, { roundingTolerance: usd(100), checkReport: true });
+  return { owner, reconciled };
+}
+
 /** What G-906 prints: the check of the synthetic estimate, worked when the Showcase is built. */
 export function showcaseEstimateArithmetic(): CostReportCheck {
   return checkCostReport(ESTIMATE_ARITHMETIC_REPORT, { roundingTolerance: usd(100), subtotals: ESTIMATE_ARITHMETIC_SUBTOTALS });
@@ -93,8 +143,11 @@ function arithmeticOf(check: CostReportCheck): string {
 export function showcaseEstimateArithmeticSheet(): Command[] {
   const check = showcaseEstimateArithmetic();
   const reconciled = showcaseEstimateReconciliation();
-  const findingsOn = (sourceLines: readonly string[]) => reconciled.reportChecks.estimate.findings
+  const changeOrder = showcaseChangeOrderQuoteCheck();
+  const findingsIn = (result: CheckedCostReconciliation) => (sourceLines: readonly string[]) => result.reportChecks.estimate.findings
     .filter((f) => sourceLines.includes(f.sourceLine)).map((f) => f.kind).join(", ") || "none";
+  const findingsOn = findingsIn(reconciled);
+  const quoteFindingsOn = findingsIn(changeOrder.reconciled);
   return [
     { type: "create_sheet", sheetId: ESTIMATE_ARITHMETIC_SHEET, number: "G-906", name: "ESTIMATE ARITHMETIC CHECK", discipline: "general", group: "General", sortOrder: 906, titleBlock: "ansi_b_mutinybim" },
     {
@@ -103,7 +156,7 @@ export function showcaseEstimateArithmeticSheet(): Command[] {
         { runs: [{ text: `DOES THE SUPPLIED ESTIMATE ADD UP?   ${check.report.id} REV ${check.report.revision}   (SYNTHETIC)`, bold: true }] },
         { runs: [{ text: "A bill of quantities from someone else, checked before it is pinned and compared with the budget on G-901. Each line may carry a quantity, a unit and a unit rate; a negative line may be marked as a deduction. The sheet's printed subtotals are passed apart from its lines." }] },
         { runs: [{ text: `${check.checked.lines} lines checked, ${check.checked.withRateAndQuantity} with a quantity and a rate. ${check.findings.length} findings. The check reports only: it does not change, approve or fix the estimate. Kinds and source rows only; no amount is printed.` }] },
-        { runs: [{ text: "A script runs the same check with cost.checkReport (the estimate-arithmetic example), or with cost.reconcile and checkReport, which carries it beside the budget standings (the reconcile-check-report example)." }] },
+        { runs: [{ text: "A script runs the same check with cost.checkReport (the estimate-arithmetic example), or with cost.reconcile and checkReport, which carries it beside the budget standings (the reconcile-check-report example). A change order quote is checked against your own cost.priceDelta pricing through cost.fromPricedDelta (the change-order-quote-check example)." }] },
       ],
     },
     {
@@ -122,7 +175,14 @@ export function showcaseEstimateArithmeticSheet(): Command[] {
             const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
             return `${line.category} / ${line.line} | ${line.status.replace(/_/g, " ")} | ${rows.join(", ") || "none"} | ${findingsOn(rows)}`;
           }),
+          `Section: Change order ${changeOrder.reconciled.estimate.id} rev ${changeOrder.reconciled.estimate.revision}, checked against the owner's own pricing of the same lines (priceDelta, fromPricedDelta)`,
+          "Line | Standing | Quote rows | Findings on those rows",
+          ...changeOrder.reconciled.lines.map((line) => {
+            const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
+            return `${line.category} / ${line.line} | ${line.status.replace(/_/g, " ")} | ${rows.join(", ") || "none"} | ${quoteFindingsOn(rows)}`;
+          }),
           `Result: budget arithmetic ${arithmeticOf(reconciled.reportChecks.budget)}; estimate arithmetic ${arithmeticOf(reconciled.reportChecks.estimate)}.`,
+          `Result: owner pricing ${arithmeticOf(changeOrder.reconciled.reportChecks.budget)}, its credit a marked deduction; quote ${arithmeticOf(changeOrder.reconciled.reportChecks.estimate)}. Not priced by the owner's book: ${changeOrder.owner.notPriced.map((l) => `${l.label} (${l.reason.replace(/_/g, " ")})`).join("; ") || "none"}.`,
         ].join("\n"),
       },
     },

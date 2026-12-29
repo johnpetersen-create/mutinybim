@@ -8,11 +8,11 @@
  * cleanout is PVC like its drain and keeps 18 in. clear in front of its plug (708.1.10). The tub stays vented
  * through the cleanout between its trap and its vent.
  */
-import { asElementId, elementsOfKind, commandSchema, executeCommand, partClearances, sheetProof, type PartInstance } from "@permitzip/bim-kernel";
+import { asElementId, elementsOfKind, commandSchema, executeCommand, localBounds, resolveGeometry, partClearances, sheetProof, type PartInstance } from "@permitzip/bim-kernel";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { missingCleanoutFindings, proposeCleanouts } from "@permitzip/bim-pack-plumbing";
 import { createShowcaseDemoModel } from "../src/seed";
-import { CLEANOUT_ID_PREFIX, CLEANOUT_PLAN, CLEANOUT_SANITARY_SYSTEM, CLEANOUT_SHEET } from "../src/seed/showcase-cleanouts";
+import { CLEANOUT_ID_PREFIX, CLEANOUT_PLAN, CLEANOUT_SANITARY_SYSTEM, CLEANOUT_SHEET, CLEANOUT_TUB } from "../src/seed/showcase-cleanouts";
 
 const IN = 25.4;
 
@@ -35,6 +35,16 @@ describe("Showcase P-112: cleanouts and cleanout equivalents", () => {
       expect(zone).toMatchObject({ id: "cleanout_access", face: "top", purpose: "service_access" });
       expect(Math.round(((zone?.max[2] ?? 0) - (zone?.min[2] ?? 0)) / IN)).toBe(18);
     }
+  });
+
+  it("uses the top of the modelled tub for the dry vent flood-level rim", () => {
+    const tub = model.elements[CLEANOUT_TUB];
+    if (tub?.kind !== "part") throw new Error("Missing P-112 bathtub");
+    const type = model.elements[tub.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing bathtub type");
+    const top = localBounds(resolveGeometry(type.definition, tub.values)).max[2];
+    expect(top).toBe(500);
+    expect(type.definition.typeValues.rim_height).toBe(top);
   });
 
   it("the check flags nothing left on P-112's drains, the proposer agrees, and the tub stays vented", () => {

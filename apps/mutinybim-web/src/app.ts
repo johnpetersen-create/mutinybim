@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import postcss from "postcss";
 import { WebSocketServer, type WebSocket } from "ws";
-import { meshFileNamed, parseAgentSubject, parseBranchModelId, timedWork } from "@permitzip/bim-kernel";
+import { REVIEW_PICTURE_LIMIT, meshFileNamed, parseAgentSubject, parseBranchModelId, timedWork } from "@permitzip/bim-kernel";
 import { CHILD_SHARES, childMemory, createDefaultThermalAnalysisRunner, RenderJobError, renderServiceRenderer, resolveThermalWorkerEnv, scriptMachineRunner, TOOL_FAMILIES, type PresentationRenderer, type RenderServiceClientOptions, type ScriptMachineClientOptions } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
@@ -43,7 +43,7 @@ import { hostedEditorInputs } from "./editor-inputs";
 import { BODY_LIMIT } from "./body-limit";
 import { errorSummary, mergeLogin, MergeRefusal, mergeRequest } from "./hosted-merges";
 import { approvalPosition, parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApprovalPage, parseHostedApprovalSubmission, type HostedApprovalProvider, type HostedApprovalSubmission } from "./hosted-approvals";
-import { ApprovalBook, approvalTitle, needsReviewAccess } from "./assistant-approvals";
+import { ApprovalBook, approvalPicture, approvalTitle, hasPullPicture, needsReviewAccess } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
 import { localScriptHost, meetingRelayAnswer, type OAuthProviderConfig, type WebConfig } from "./config";
@@ -76,9 +76,10 @@ import { earlyAccessPage, invitationStatus, readChoice, type EarlyAccessProvider
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { LargeModelFile } from "./model-file-size";
-import { hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
+import { organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
+import type { Audience, OrganizationChange } from "./organizations";
 import { modelsPage, type LinkedModelsView } from "./my-models";
-import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
+import { organizationMail, oneLine, confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
 import { exchangePkceCode, googleAuthorizeUrl, requestPasswordReset, signInWithPassword, signUpWithPassword, SupabaseAuthError, updatePassword, verifyTokenHash, type SupabaseUser } from "./supabase-auth";
@@ -263,6 +264,17 @@ class Refusal extends Error {
   }
 }
 
+/** Main has no branch parameter. A damaged link must not silently open a different model. */
+function modelLinkBranch(url: URL): string | null {
+  const branches = url.searchParams.getAll("branch");
+  if (!branches.length) return null;
+  const [branch] = branches;
+  if (branches.length !== 1 || !branch?.trim()) {
+    throw new Refusal(400, "This link needs a single branch. Open the model and choose the branch again.");
+  }
+  return branch;
+}
+
 /** An opened stored file, or a refusal saying the file store isn't answering (the failure is logged, never shown). */
 function openedOrRefuse<T>(opened: Result<T, ObjectStoreError>, fileId: string): T {
   if (opened.ok) return opened.value;
@@ -303,8 +315,9 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
 function html(res: ServerResponse, status: number, body: string, headers: Record<string, string> = {}, uploadOrigin?: string): void {
   // Allow an explicitly configured local development bucket on upload pages only.
   const local = uploadOrigin && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/.test(uploadOrigin) ? " " + uploadOrigin : "";
+  // connect-src has blob: because the 3D view fetches the pictures inside a GLB from blob addresses. Without it they turn plain white.
   send(res, status, "text/html; charset=utf-8", body, {
-    "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https:" + local + "; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:",
+    "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: ws: wss: https:" + local + "; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:",
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
     ...headers,
@@ -339,13 +352,13 @@ function cookies(req: IncomingMessage): Map<string, string> {
   return out;
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage, limit = BODY_LIMIT): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     size += buf.length;
-    if (size > BODY_LIMIT) throw new Refusal(413, "That form was too large.");
+    if (size > limit) throw new Refusal(413, "That form was too large.");
     chunks.push(buf);
   }
   return Buffer.concat(chunks).toString("utf8");
@@ -430,15 +443,17 @@ function routine(message: ClientMessage): boolean {
 class Throttle {
   private readonly hits = new Map<string, { count: number; until: number }>();
   constructor(private readonly limit: number, private readonly windowMs: number) {}
-  allow(key: string): boolean {
+  allow(key: string, count = 1): boolean {
+    if (count > this.limit) return false;
     const nowMs = Date.now();
     const entry = this.hits.get(key);
     if (!entry || entry.until < nowMs) {
-      this.hits.set(key, { count: 1, until: nowMs + this.windowMs });
+      this.hits.set(key, { count, until: nowMs + this.windowMs });
       return true;
     }
-    entry.count += 1;
-    return entry.count <= this.limit;
+    if (entry.count + count > this.limit) return false;
+    entry.count += count;
+    return true;
   }
 }
 
@@ -891,12 +906,13 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   }
 
   async function modelsView(user: UserRow, flash: Flash | null, status = 200, fresh = false, response?: string | null, start?: string | null): Promise<{ status: number; body: string }> {
-    const [own, shared, linked, pending, inbox, invitations, usage, early] = await Promise.all([
+    const [own, shared, linked, pending, inbox, invitations, usage, early, directory] = await Promise.all([
       db.modelsOf(user.id), db.sharedWith(user.id), linkedModelsView(user, fresh), db.pendingCreations(user.id), db.transfers.inbox(user.id),
       // Invitations wait for a confirmed address: until then the account may not be the inbox's owner.
       user.email_confirmed_at ? db.invitations.inbox(user.email) : Promise.resolve([]),
       uploads?.usage(user.id),
       invitationStatus(options.earlyAccess, user.id),
+      db.organizations.read(user.id),
     ]);
     const offer = early?.state === "invite" && (user.email_confirmed_at || mailer) ? options.earlyAccess?.offer : undefined;
     let notice: Flash = null;
@@ -912,7 +928,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       });
       if (file) large.set(id, file);
     }
-    return { status, body: modelsPage(config, user, { models: own, shared, flash: flash ?? notice, linked, pending, inbox, invitations, usage, offer, large, start, templatesAvailable: !!templates }) };
+    return { status, body: modelsPage(config, user, { models: own, shared, directory, flash: flash ?? notice, linked, pending, inbox, invitations, usage, offer, large, start, templatesAvailable: !!templates }) };
   }
 
   /** One of the person's own templates. Null for any other model: a form can name any id. */
@@ -1032,8 +1048,10 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
   /** The owner's Share page: personal shares, open invitations and any ownership offer. */
   async function shareView(user: UserRow, model: ModelRow, options: { email?: string; flash?: Flash; link?: { readonly email: string; readonly url: string } } = {}): Promise<string> {
-    const [shares, offer, invitations] = await Promise.all([db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id)]);
-    return sharePage(config, user, model, shares, { ...options, offer, invitations, mail: mailer !== null });
+    const [shares, offer, invitations, directory] = await Promise.all([
+      db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id), db.organizations.read(user.id, model.id),
+    ]);
+    return sharePage(config, user, model, shares, { ...options, offer, invitations, groups: directory.groups, mail: mailer !== null });
   }
 
   /** The Settings page, which knows whether this server sends email and lists active sessions. */
@@ -1851,7 +1869,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     // Everything below needs a signed-in person.
     if (!user) {
       if (pathname.startsWith("/api/")) return json(res, 401, { error: "You are signed out. Log in again." });
-      if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/meet", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
+      if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/organizations", "/meet", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
         return redirect(res, `/login?return_to=${encodeURIComponent(pathname + url.search)}`);
       }
     }
@@ -1863,10 +1881,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           req.headers["content-type"]?.split(";")[0] !== "application/json") {
         return json(res, 403, { error: "Reload the editor before reviewing merges." });
       }
-      const body = await readBody(req);
+      // Give only a validated comment picture extra room. Other merge actions
+      // and the rest of the comment retain the ordinary form budget.
+      const body = await readBody(req, BODY_LIMIT + REVIEW_PICTURE_LIMIT);
       let input;
       try { input = mergeRequest.parse(JSON.parse(body)); }
       catch { return json(res, 400, { error: "Invalid merge request." }); }
+      const pictureChars = input.request.action === "pullComment" ? input.request.image?.dataUrl.length ?? 0 : 0;
+      if (Buffer.byteLength(body) > BODY_LIMIT + pictureChars) throw new Refusal(413, "That form was too large.");
       const access = await db.accessTo(user.id, input.projectId);
       if (!access || access.access === "view") return json(res, 404, { error: "This merge isn't available to you." });
       try {
@@ -1933,6 +1955,75 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       }
     }
 
+    if (user && pathname === "/organizations") {
+      if (method === "GET") {
+        const directory = await db.organizations.read(user.id, undefined, true);
+        return html(res, 200, organizationsPage(config, user, directory, !!mailer));
+      }
+      if (method === "POST") {
+        const form = await readForm(req);
+        const action = form.get("action");
+        const team = form.get("team") ?? "";
+        const id = form.get("id") ?? "";
+        let change: OrganizationChange;
+        if (action === "create") {
+          const name = oneLine(form.get("name") ?? "", 81);
+          if (!name || name.length > 80) throw new Refusal(400, "Give the organization a name up to 80 characters long.");
+          if (!starts.allow(user.id)) throw new Refusal(429, "Wait a minute before creating another organization.");
+          change = { action, name, team: randomUUID() };
+        } else if (action === "invite") {
+          const emails = [...new Set((form.get("emails") ?? "").split(/[\s,;]+/).filter(Boolean).map(normalizeInviteEmail))];
+          if (!emails.length || emails.length > 30 || emails.some((e) => !EMAIL_SHAPE.test(e) || e.length > 254 || /[<>]/.test(e))) {
+            throw new Refusal(400, "Check each email address. Paste up to 30 separated by commas or new lines.");
+          }
+          if (emails.includes(normalizeInviteEmail(user.email))) throw new Refusal(400, "You already belong to this organization. Remove your own address.");
+          if (!inviteLimit.allow(user.id, emails.length)) throw new Refusal(429, "Too many invitations this hour. Try a smaller list or wait an hour.");
+          change = { action, team, invitations: emails.map((email) => ({ id: randomUUID(), email })) };
+        } else if (action === "accept" || action === "decline" || action === "cancel") {
+          change = { action, id };
+        } else if (action === "remove" || action === "promote" || action === "demote") {
+          const person = form.get("person") ?? "";
+          const since = form.get("since") ?? "";
+          if (!person || !Number.isFinite(Date.parse(since))) throw new Refusal(400, "Reload the organization and try again.");
+          change = { action, team, person, since };
+        } else throw new Refusal(400, "Choose an organization action.");
+        if (!await db.organizations.change(user.id, change)) {
+          throw new Refusal(409, "This invitation or membership is unavailable. Check your confirmed email and reopen Organizations.");
+        }
+        if (change.action === "accept" || change.action === "remove") {
+          await refreshOrganizationAccess(change.action === "remove" ? change.person : user.id);
+        }
+        if (change.action === "invite" && mailer) {
+          const invitations = change.invitations;
+          afterReplying(async () => {
+            for (const invite of invitations) {
+              if (!inviteMailLimit.allow(invite.email)) continue;
+              try {
+                await mailer.send(organizationMail(config.origin, invite.email, user.display_name));
+              } catch (err) {
+                console.error("[mutinybim-web] organization invitation email failed", { id: invite.id, code: errorCode(err) });
+              }
+            }
+          });
+        }
+        return redirect(res, action === "accept" || action === "decline" ? "/models" : "/organizations");
+      }
+    }
+    const organizationShare = pathname.match(/^\/models\/([a-z0-9-]+)\/organizations$/);
+    if (user && method === "POST" && organizationShare?.[1]) {
+      const model = await ownModel(user, organizationShare[1]);
+      const form = await readForm(req);
+      const team = form.get("team") ?? "";
+      const grant = form.get("grant");
+      const previous = form.get("previous");
+      if (!team || (grant !== "view" && grant !== "edit" && grant !== "remove") ||
+          (previous !== "view" && previous !== "edit" && previous !== "")) throw new Refusal(400, "Check the organization and access level.");
+      const saved = await db.organizations.change(user.id, { action: "share", team, model: model.id,
+        grant: grant === "remove" ? null : grant, previous: previous || null });
+      if (!saved) throw new Refusal(409, "Could not change access. Reopen Share to check the current organization and permissions.");
+      await refreshOrganizationAccess(undefined, model.id);
+      return redirect(res, `/models/${model.id}/share`);
+    }
     if (user && pathname === "/models") {
       if (method === "GET") {
         const welcome = url.searchParams.get("welcome") === "1";
@@ -1983,9 +2074,26 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         if (!template && (!isStarterKind(start) || !previewOfStarter(start))) return refuse("That model starter is not available. Press New model and choose another start.");
         const key = form.get("creation_key") ?? randomUUID();
         if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key)) return refuse("Open My models and submit a fresh creation form.");
+        const choice = form.get("audience");
+        let audience: Audience | undefined;
+        if (choice) {
+          const split = choice.indexOf(":");
+          const role = choice.slice(0, split);
+          const team = choice.slice(split + 1);
+          if (split < 0 || (role !== "view" && role !== "edit") || !user.email_confirmed_at ||
+              !(await db.organizations.read(user.id)).groups.some((g) => g.id === team && g.role)) {
+            return refuse("That organization is unavailable. Check your membership and try again.");
+          }
+          audience = { organization_id: team, organization_role: role };
+        }
         const result = template && templates
-          ? await templates.start(user.id, key, name, template, config.modelLimit)
-          : await creator.create(user.id, key, name, isStarterKind(start) ? start : DEFAULT_STARTER, config.modelLimit);
+          ? await templates.start(user.id, key, name, template, config.modelLimit, audience)
+          : await creator.create(user.id, key, name, isStarterKind(start) ? start : DEFAULT_STARTER, config.modelLimit, audience);
+        if (audience && typeof result !== "string" && result.state === "ready" &&
+            !(await db.organizations.read(user.id, result.model_id)).groups.some((g) => g.id === audience.organization_id && g.grant)) {
+          return html(res, 409, messagePage(config, user, "Model created without organization access",
+            "Your model is saved. Open Share to check its current access.", { href: "/models", label: "My models" }));
+        }
         return madeModel(res, user, result, template?.modelId, start);
       }
     }
@@ -2618,6 +2726,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         // The editor's notice answers in the background and reads the result as JSON; a page form gets the page.
         const decision = form.get("decision");
         if (decision !== "approve" && decision !== "decline" && decision !== "return") throw new Refusal(400, "Choose Approve, Decline or Return for changes. Nothing changed.");
+        if (decision === "approve" && hasPullPicture(pending) && (form.get("pictureReview") !== pending.id || !approvalPicture(pending))) {
+          throw new Refusal(409, "Review the attached picture on the approval page before approving.");
+        }
         if (decision !== "decline" && outdated) {
           return wantsJson ? json(res, 409, { error: outdated }) : html(res, 409, approvalPage(config, user, pending, mode, standing), headers);
         }
@@ -2940,7 +3051,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const decodedModelId = safeDecodeUriComponent(buildingModel[1]);
       if (!decodedModelId) return json(res, 400, { error: "Invalid model id." });
       const { model, access } = await reachableModel(user, decodedModelId);
-      const branch = url.searchParams.get("branch");
+      const branch = modelLinkBranch(url);
       if (branch && !await models.copyAdmission(model.id, `${model.id}~${branch}`, user.id, access !== "view")) {
         return json(res, 404, { error: "No such branch on this model." });
       }
@@ -3016,14 +3127,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
     if (user && method === "GET" && editorPage?.[1]) {
       const { model, access } = await reachableModel(user, editorPage[1]);
-      const branch = url.searchParams.get("branch");
+      const approvalId = url.searchParams.get("approval");
+      // Reviews have their own check below so an outdated review can ask the reader to reopen it.
+      const branch = approvalId && options.approvalProvider ? url.searchParams.get("branch") : modelLinkBranch(url);
       const copy = branch ? await models.copyAdmission(model.id, `${model.id}~${branch}`, user.id, access !== "view") : undefined;
       if (copy === null) return html(res, 404, messagePage(config, user, "Copy not found", "Switch back to Main, or open a copy shared with you."));
       if (!editor) return html(res, 503, messagePage(config, user, "The editor is off", "This server was started without the editor."));
       const owner = access === "owner" ? null : ((await db.userById(model.owner_id))?.display_name ?? "its owner");
       const pageAccess = copy ? (copy.canWrite ? (access === "owner" ? "owner" : "edit") : "view") : access;
       let branchReview;
-      const approvalId = url.searchParams.get("approval");
       if (approvalId && options.approvalProvider) {
         const unavailable = () => expectedVersion !== undefined ? json(res, 409, { current: false }) : html(res, 409, messagePage(config, user, "Reopen this review",
           "Check your access and the latest revisions before deciding.", { href: "/approvals", label: "All approvals" }), { "cache-control": "no-store" });
@@ -3323,6 +3435,17 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           throw error;
         }
       }));
+  }
+
+  // Recheck only connected editors. Another grant can keep a member's effective role unchanged.
+  async function refreshOrganizationAccess(person?: string, model?: string): Promise<void> {
+    const checks: Promise<unknown>[] = [];
+    for (const [base, connections] of live) {
+      if (model && model !== base) continue;
+      const people = new Set([...connections].map((entry) => entry.userId));
+      for (const id of people) if (!person || person === id) checks.push(refreshMemberAccess(base, id));
+    }
+    await Promise.all(checks);
   }
 
   async function refreshMemberAccess(modelId: string, userId: string): Promise<ModelAccess | null> {

@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import Boxes from 'lucide-react/icons/boxes'
 import Check from 'lucide-react/icons/check'
 import Ellipsis from 'lucide-react/icons/ellipsis'
@@ -14,11 +15,12 @@ import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../ui/dropdown-menu'
 import { Popover, PopoverTrigger, PopoverContent } from '../../ui/popover'
+import { usePortalContainer } from '../../ui/overlay-boundary'
 import { TooltipHint } from '../../ui/tooltip'
 import { useFocusedRibbon, type RibbonFocus } from '../layout/use-focused-ribbon'
 import { FocusButton, useWorkspace } from '../layout/Workspace'
 import { Appearance } from './Appearance'
-import { MoreTabs, TAB_ICONS } from './MoreTabs'
+import { MoreTabs, MoreTabsHint, TAB_ICONS } from './MoreTabs'
 import { CommandButton, CommandSearch, GroupControls } from './Ribbon'
 import { isTradeTab } from './trade-tab'
 import type { RibbonCommand, RibbonTab } from './types'
@@ -86,11 +88,18 @@ interface Tools {
 const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent)! aria-pressed:text-(--mutiny-accent-foreground)!'
 
 /** All jobs are derived from the registered tabs, including transient selections and add-ons. */
-export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen, focus = null }: Tools & { openLibrary: () => void; libraryOpen?: boolean; focus?: RibbonFocus | null }) {
+export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen, focus = null, chromeHidden = false }: Tools & {
+  openLibrary: () => void
+  libraryOpen?: boolean
+  focus?: RibbonFocus | null
+  /** The model chrome around the dock is hidden and inert (a part or shape editor is open): what the dock portals out goes too. */
+  chromeHidden?: boolean
+}) {
   const studio = useStudioAppearance()
   const workspace = useWorkspace()
   const [searchOpen, setSearchOpen] = useState(false)
   const active = useRef<HTMLButtonElement>(null)
+  const tradesButton = useRef<HTMLButtonElement>(null)
   // Focused layout: the tabs the model uses; the rest under More tabs. Tool search keeps every tab.
   const focused = useFocusedRibbon(tabs, value, focus, onValueChange)
   const trades = focused.shown.filter(isTradeTab)
@@ -112,7 +121,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
   }, [workspace])
   return (
     <nav aria-label="Tool groups" style={studio?.headerVars} className={cn(studio?.darkChrome && 'dark', 'flex w-16 shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-(--mutiny-border) bg-(--mutiny-panel) px-1.5 py-2 text-(--mutiny-text) [scrollbar-width:none] max-sm:w-12 [&>*]:shrink-0', workspace?.focused && 'hidden')}>
-      <CommandSearch compact tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={focused.open} />
+      <CommandSearch compact tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={focused.openFromSearch} />
       <div ref={workspace?.setBrowser} className="flex items-center justify-center" />
       <div className="flex w-full flex-col gap-1 border-y py-2">
         {focused.shown.filter(tab => !isTradeTab(tab)).map(tab => {
@@ -133,7 +142,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
         {(trades.length > 0 || focused.more.length > 0) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'} data-testid="ribbon-trades">
+              <Button ref={tradesButton} variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'} data-testid="ribbon-trades">
                 <Layers className="size-5" />
                 <span className="max-w-full truncate max-sm:hidden">{trade?.label ?? 'Trades'}</span>
               </Button>
@@ -151,6 +160,11 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
       <div className="flex flex-col gap-1" aria-label="Quick access" role="group">
         {quick.map(command => <CommandButton key={command.id} command={command} compact />)}
       </div>
+      {focused.hint && (
+        <BesideDock anchor={tradesButton} hidden={chromeHidden}>
+          <MoreTabsHint hint={focused.hint} menu="Trades" placement="card" onDismiss={focused.dismissHint} onShowEveryTab={focused.showEveryTab} />
+        </BesideDock>
+      )}
       <div className="mt-auto flex w-full flex-col items-center gap-2">
         <Appearance />
         <Button variant="ghost" className={modeClass} aria-label="View settings" aria-pressed={workspace?.settings} onClick={workspace?.toggleSettings} title="Group, phase, snapping and selection settings">
@@ -161,6 +175,30 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
     </nav>
   )
 })
+
+/**
+ * Floats its content just right of the dock, level with `anchor` (the Trades
+ * button): the dock scrolls and is too narrow to hold it. Portaled like the
+ * dock's menus, so it takes the page's theme rather than the dock's chrome.
+ * Being outside the dock, it leaves with it by hand: on F9, and while a part
+ * or shape editor hides and inerts the model chrome (`hidden`).
+ */
+function BesideDock({ anchor, hidden, children }: { readonly anchor: { readonly current: HTMLElement | null }; readonly hidden: boolean; readonly children: ReactNode }) {
+  const workspace = useWorkspace()
+  const container = usePortalContainer()
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null)
+  useLayoutEffect(() => {
+    const place = () => {
+      const box = anchor.current?.getBoundingClientRect()
+      if (box) setAt({ top: Math.max(8, Math.min(box.top, window.innerHeight - 180)), left: box.right + 8 })
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [anchor, hidden])
+  if (hidden || workspace?.focused || typeof document === 'undefined') return null
+  return createPortal(<div className="fixed z-40" style={at ?? { top: 64, left: 72 }} data-testid="ribbon-more-tabs-hint-anchor">{children}</div>, container ?? document.body)
+}
 
 const tray = 'flex min-w-0 items-center rounded-xl border border-(--mutiny-border) bg-(--mutiny-field) px-1 shadow-sm'
 

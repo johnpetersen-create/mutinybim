@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { lintScript } from "@permitzip/bim-script";
+import { lintScript, scriptPreflight } from "@permitzip/bim-script";
 import { scriptAsPlainCode } from "../src/child";
 
 const kit = 'import { defineScript } from "@permitzip/bim-script";';
@@ -10,6 +10,10 @@ describe("default export in a script", () => {
     "",
     " ",
     "\n",
+    "function helper(){return 1}",
+    "function helper(){return 1} /* ready */ ",
+    'const label = "}export default 42"; /* }export default 0 */ function f(){}',
+    "const pattern = /}export default /; function f(){}",
     'const label = "; export default 42"; /* ; export default 0 */ ',
     'const inch = /"/;\n',
     'const inches = () => { return /* unit */ /"/; }; ',
@@ -26,6 +30,20 @@ describe("default export in a script", () => {
       expect(scriptAsPlainCode(source)).toBe("const { defineScript } = __kit;" + between + "__exports.default = " + definition);
     },
   );
+
+  it("checks the manifest after a helper ends on the same line", () => {
+    const source = kit + 'function f(){}export default defineScript({kind:"route",reads:{},parameters:{n:{type:"number"}},run(){}})';
+    expect(scriptPreflight(source).findings).toEqual([
+      expect.objectContaining({ line: 1, rule: "parameters", message: expect.stringContaining("parameters.n.label") }),
+    ]);
+  });
+
+  it("still rejects a non-script export after a helper", () => {
+    const source = kit + '\nfunction f(){return {kind:"layout"}}export default f();';
+    expect(lintScript(source)).toEqual([
+      expect.objectContaining({ line: 2, rule: "shape", message: expect.stringContaining("isn't defineScript") }),
+    ]);
+  });
 
   it.each([
     [" /* value */ ", " "],

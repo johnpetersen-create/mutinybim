@@ -20,6 +20,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.wallPaintReview`](#costwallpaintreview): Check a saved cost.wallPaint result against one worked now with the same options. status is current, or stale once a wall, opening, finish, room or recipe behind it changed; rows then name the faces with their net area before and now, and recipes the ones whose figures differ, even where the revision was not moved on.
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
+- [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
@@ -314,7 +315,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -363,7 +364,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -383,13 +384,13 @@ export default defineScript({
 
 ## cost.compareBids
 
-Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity.
+Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity. With `scope: <bid package>` (a package as cost.bidPackages takes it, or one it returned) the bids are leveled within that package alone: it is split again on this revision and phase, only its elements are priced and checked, so other trades' codes are no gap, and the answer's `scope` gives the package id, label, elementIds and unmatchedCodes. A scope needs reads: { all: true }.
 
 ```ts
 compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison
 ```
 
-Topics: cost, bids, bid leveling, contractor, hot swap, scope gaps, 5d
+Topics: cost, bids, bid leveling, contractor, hot swap, scope gaps, bid package, bids per package, trade, 5d
 
 <details><summary>Example script</summary>
 
@@ -411,7 +412,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -791,7 +792,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -803,6 +804,95 @@ export default defineScript({
     const priced = cost.price(ctx, "owner-csi", "owner-1", { sources: [book] });
     const pinned = cost.fromPricedTakeoff(priced, { id: "live-qto", revision: "rev-1", scope: { projectId: "demo", scopeId: "campus", basis: "direct_cost", currency: "USD" } });
     ctx.report("Pinned cost report", { digest: pinned.digest.slice(0, 16) });
+  },
+});
+```
+
+</details>
+
+## cost.fromPricedDelta
+
+Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile. Each row keeps its quantity in the rate's unit, the unit and the unit rate, so the arithmetic check sees quantity × rate; a credit (negative change) is marked deduction: true. Lines with no amount (noRate, unchanged, existing) are left out of the report and named in notPriced with the reason, never priced at $0, so a reconciliation shows them as missing. lineMap keys a priced line's label to { category, line } so it lines up with a contractor's quote; on a detail_estimate, lines mapped to the same key keep it and add up. Any other repeated line is numbered apart (#2, #3), past any line the change order already uses. Prices stay in the script; nothing is stored in the model.
+
+```ts
+fromPricedDelta(priced: PricedDelta, input: PricedDeltaReportInput): PricedDeltaReport
+```
+
+Topics: cost, change order, quote, priceDelta, quantity delta, reconcile, checkReport, arithmetic, deduction, credit, 5d, G-906
+
+Search phrases: check a change order quote, reconcile a change order with our own pricing, change order arithmetic
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Check a contractor's priced change order quote against the owner's own pricing of the same change order lines.
+// The owner prices the shared quantity lines with cost.priceDelta, turns them into a report with cost.fromPricedDelta,
+// and reconciles it with the quote with checkReport on. Synthetic books and quote; nothing is stored in the model.
+// npm run example -- change-order-quote-check
+import { cost, defineScript, type CostReport, type CostSourceDef } from "@permitzip/bim-script";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+const code = (c: string) => ({ group: `code:firm:csi_2018:${c}`, classification: { system: "firm:csi_2018", code: c } });
+
+// The change order's shared lines: quantities only. The last one takes cable tray off, so it is a credit.
+const deltas = [
+  { ...code("26 25 00"), measure: "qto.length", unit: "ft", delta: 184, label: "+184 ft of 26 25 00 (2N overhead busway)" },
+  { ...code("23 64 26"), measure: "qto.count", unit: "ea", delta: 2, label: "+2 ea of 23 64 26 (300 kW CRAH units)" },
+  { ...code("23 21 13"), measure: "qto.length", unit: "ft", delta: 140, label: "+140 ft of 23 21 13 (CHW header piping)" },
+  { ...code("26 05 36"), measure: "qto.length", unit: "ft", delta: -60, label: "-60 ft of 26 05 36 (cable tray taken off)" },
+];
+
+// The owner's own synthetic book. It has no rate for the CHW piping.
+const ownerBook: CostSourceDef = {
+  id: "owner-estimate", party: { kind: "owner", id: "owner-1", label: "Campus Owner" }, basis: "estimate", currency: "USD",
+  effectiveDate: "2026-12-01", visibility: { kind: "party_only" },
+  rates: () => ([["26 25 00", "qto.length", "ft", 40_500], ["23 64 26", "qto.count", "ea", 6_650_000], ["26 05 36", "qto.length", "ft", 9_000]] as const)
+    .map(([c, measure, per, minor]) => ({ classification: { system: "firm:csi_2018", code: c }, measure, per, unitRate: usd(minor),
+      provenance: { ownedBy: { party: "owner-1" }, source: "owner-estimate", date: "2026-12-01" } })),
+};
+
+const scope = { projectId: "sample-campus", scopeId: "pco-001", basis: "direct-costs-before-tax", currency: "USD" };
+// The contractor's quote for the same change order, as structured lines.
+const quote: CostReport = { id: "pco-001-quote", revision: "A", kind: "detail_estimate", scope, lines: [
+  // Two digits transposed: 184 ft at $405.00 is $74,520.00, not $75,420.00.
+  { category: "26 Electrical", line: "busway", sourceLine: "Quote!A4:F4", quantity: 184, unit: "ft", unitRate: usd(40_500), amount: usd(7_542_000) },
+  { category: "23 HVAC", line: "crah-units", sourceLine: "Quote!A5:F5", quantity: 2, unit: "ea", unitRate: usd(6_650_000), amount: usd(13_300_000) },
+  { category: "23 HVAC", line: "chw-piping", sourceLine: "Quote!A6:F6", quantity: 140, unit: "ft", unitRate: usd(19_200), amount: usd(2_688_000) },
+  // A credit nobody marked as a deduction.
+  { category: "26 Electrical", line: "cable-tray-credit", sourceLine: "Quote!A7:F7", quantity: -60, unit: "ft", unitRate: usd(9_000), amount: usd(-540_000) },
+] };
+// Pinned from the retained copy of the quote, not from this run.
+const quoteDigest = "sha256:38cc930f037fa2701579e3a4d0c4ee9ae2789cc9f3ce510b48d79b5c8b96aaf1";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const priced = cost.priceDelta(ctx, deltas, ownerBook.id, "owner-1", { sources: [ownerBook] });
+    // Key the owner's lines as the quote's, so the two line up.
+    const owner = cost.fromPricedDelta(priced, { id: "pco-001-owner", revision: "1", kind: "approved_budget", scope, lineMap: {
+      [deltas[0]!.label]: { category: "26 Electrical", line: "busway" },
+      [deltas[1]!.label]: { category: "23 HVAC", line: "crah-units" },
+      [deltas[2]!.label]: { category: "23 HVAC", line: "chw-piping" },
+      [deltas[3]!.label]: { category: "26 Electrical", line: "cable-tray-credit" },
+    } });
+    const result = cost.reconcile(owner, { report: quote, digest: quoteDigest }, { roundingTolerance: usd(100), checkReport: true });
+    // With checkReport the result carries each report's arithmetic in reportChecks.
+    if (!("reportChecks" in result)) throw new Error("Pass checkReport to cost.reconcile to check the quote's arithmetic.");
+    const findings = result.reportChecks.estimate.findings;
+    ctx.report("Change order quote, checked", {
+      // Each line's standing beside the quote's own arithmetic on its rows.
+      lines: result.lines.map((line) => {
+        const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
+        return { line: `${line.category} / ${line.line}`, status: line.status, findings: findings.filter((f) => rows.includes(f.sourceLine)).map((f) => f.kind) };
+      }),
+      // The owner's pricing adds up and its credit is a marked deduction; a line its book can't price is named, never $0.
+      ownerArithmetic: result.reportChecks.budget.status,
+      ownerNotPriced: owner.notPriced.map((l) => `${l.label} (${l.reason})`),
+      quoteArithmetic: result.reportChecks.estimate.counts,
+    });
   },
 });
 ```
@@ -850,7 +940,7 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). An object with a cost code, or with a class the book rates, that the takeoff has no quantity for (a pipe fitting, or one whose measuring failed) is named in `unpriced` with `unmeasured` and its `elementIds`, so coverage is never complete without it. Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
@@ -878,7 +968,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -897,13 +987,13 @@ export default defineScript({
 
 ## cost.priceDelta
 
-Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
+Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. A rate limited to a type, stage, system or size prices a line that carries `parts` (the lines of cost.quantityChange and cost.versionDelta do): the share of its change in each, matched as cost.price matches it. A line without parts can't say, so it stays in noRate. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match. To check a contractor's quote for the same lines, pass the result to cost.fromPricedDelta and cost.reconcile with checkReport.
 
 ```ts
 priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta
 ```
 
-Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, demolition, demolition rate, renovation
+Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, typeId, systemKind, stageId, demolition, demolition rate, renovation
 
 <details><summary>Example script</summary>
 
@@ -925,7 +1015,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -2416,7 +2506,7 @@ export default defineScript({
 
 ## cost.checkReport
 
-Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile.
+Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile. For change order lines cost.priceDelta priced, use cost.fromPricedDelta first.
 
 ```ts
 checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck

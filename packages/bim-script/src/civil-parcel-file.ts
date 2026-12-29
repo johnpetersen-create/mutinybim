@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { matchesContentDigest, parseContentDigest, readSiteGridPolygon, SiteGridPolygonRefusal, utf8Bytes, type Command, type SiteGridPolygon } from "@permitzip/bim-kernel";
+import {
+  matchesContentDigest, parseContentDigest, readSiteGridPolygon, readSiteGridPolygons, SiteGridPolygonRefusal, utf8Bytes,
+  type Command, type SiteGridParcelEntry, type SiteGridPolygon, type SiteGridPolygons,
+} from "@permitzip/bim-kernel";
 import type { Measure } from "@permitzip/bim-units";
 import { knownOptionKeys } from "./option-keys";
 
@@ -43,6 +46,14 @@ export class CadastralParcelRefusal extends Error {
   override readonly name = "CadastralParcelRefusal";
 }
 
+/** Refuse a text that doesn't match the digest recorded for it. Call only after the reader has bounded the text. */
+async function checkDigest(text: string, digest: string | undefined): Promise<void> {
+  if (digest === undefined) return;
+  const pin = typeof digest === "string" ? parseContentDigest(digest) : null;
+  if (!pin || (pin.alg !== "sha384" && pin.alg !== "sha512")) throw new CadastralParcelRefusal("Give the recorded digest as sha384: or sha512: and lowercase hex.");
+  if (!(await matchesContentDigest(utf8Bytes(text), digest))) throw new CadastralParcelRefusal(`The file's text doesn't match the ${pin.alg} digest recorded for it.`);
+}
+
 /** Read the bounded file and verify any supplied digest before proposing it. Writes nothing. */
 export async function reviewParcelFile(
   model: Parameters<typeof readSiteGridPolygon>[0],
@@ -64,11 +75,7 @@ export async function reviewParcelFile(
     throw error;
   }
   // The reader has enforced the byte limit before we hash anything.
-  if (digest !== undefined) {
-    const pin = typeof digest === "string" ? parseContentDigest(digest) : null;
-    if (!pin || (pin.alg !== "sha384" && pin.alg !== "sha512")) throw new CadastralParcelRefusal("Give the recorded digest as sha384: or sha512: and lowercase hex.");
-    if (!(await matchesContentDigest(utf8Bytes(text), digest))) throw new CadastralParcelRefusal(`The file's text doesn't match the ${pin.alg} digest recorded for it.`);
-  }
+  await checkDigest(text, digest);
   const proposedZone: CivilCadastralParcel["proposedZone"] = resolved.levelId === undefined ? null : {
     type: "create_zone", zoneId: resolved.zoneId, name: zoneName ?? `Parcel from ${fileName}`, purpose: "civil.parcel",
     outline: { levelId: resolved.levelId, outline: read.model.map((p) => ({ x: p.x, y: p.y })) },
@@ -81,5 +88,80 @@ export async function reviewParcelFile(
     note: proposedZone
       ? "Proposed as one civil.parcel zone in this run. Nothing is saved until the person applies it. This is a reference, not a survey."
       : "Nothing was added to the model. This is a reference, not a survey.",
+  };
+}
+
+/** `civil.reviewCadastralParcels`: every parcel in one GeoJSON or WKT file, for lot consolidation, each with its own status. */
+
+export interface CivilCadastralParcelsSpec {
+  /** The file's text: a GeoJSON FeatureCollection (with a crs member), a WKT MULTIPOLYGON, or one WKT POLYGON per line. At most 1 MiB, 200 parcels and 10,000 corners in all. */
+  readonly text: string;
+  /** The file's name. Its ending says the format: `.geojson`, `.json` or `.wkt`. */
+  readonly fileName: string;
+  /** The file's projected CRS as an EPSG code. It must be the saved site's CRS: nothing is reprojected. */
+  readonly crsCode: string;
+  /** Propose keeping each parcel as one `civil.parcel` zone on this level, saved only when the person applies the run. Nothing is proposed if any parcel was turned away. */
+  readonly keepOnLevel?: string;
+  /** Optional: the digest recorded when the file was received, `sha384:` or `sha512:` and lowercase hex. A changed file is refused. */
+  readonly digest?: string;
+}
+
+export interface CivilCadastralParcels extends Omit<SiteGridPolygons, "parcels"> {
+  readonly fileName: string;
+  readonly digest?: string;
+  /** Each parcel in the file's order, read or turned away, with the zone the run proposes for it (null when nothing is kept). */
+  readonly parcels: readonly (SiteGridParcelEntry & { readonly proposedZone: Extract<Command, { type: "create_zone" }> | null })[];
+  readonly note: string;
+}
+
+export const CADASTRAL_PARCELS_OPTIONS = knownOptionKeys<CivilCadastralParcelsSpec>({
+  text: true, fileName: true, crsCode: true, keepOnLevel: true, digest: true,
+});
+
+/** A zone name holds at most 80 characters: shorten the label first, keeping the file it came from. The review keeps the full label. */
+const ZONE_NAME_MAX = 80;
+function parcelZoneName(label: string, fileName: string): string {
+  const suffix = ` (from ${fileName})`;
+  if (label.length + suffix.length <= ZONE_NAME_MAX) return `${label}${suffix}`;
+  if (suffix.length <= ZONE_NAME_MAX / 2) return `${label.slice(0, ZONE_NAME_MAX - suffix.length - 1).trimEnd()}…${suffix}`;
+  return `${`${label}${suffix}`.slice(0, ZONE_NAME_MAX - 1).trimEnd()}…`;
+}
+
+/** Read every parcel in the bounded file and verify any supplied digest. Proposes zones only when all parcels were read. Writes nothing. */
+export async function reviewParcelsFile(
+  model: Parameters<typeof readSiteGridPolygons>[0],
+  spec: CivilCadastralParcelsSpec,
+  resolved: { readonly levelId?: string; readonly newZoneId: () => string },
+): Promise<CivilCadastralParcels> {
+  const { text, fileName, crsCode, digest } = spec;
+  let read: SiteGridPolygons;
+  try {
+    read = readSiteGridPolygons(model, text, { fileName, crsCode });
+  } catch (error) {
+    if (error instanceof SiteGridPolygonRefusal) throw new CadastralParcelRefusal(error.message);
+    throw error;
+  }
+  await checkDigest(text, digest);
+  // Keeping only some of the lots would leave a consolidation half drawn: keep all or none.
+  const keep = resolved.levelId !== undefined && read.refused === 0;
+  const levelId = resolved.levelId ?? "";
+  const parcels = read.parcels.map((entry) => ({
+    ...entry,
+    proposedZone: keep && entry.parcel ? {
+      type: "create_zone" as const, zoneId: resolved.newZoneId(), name: parcelZoneName(entry.label ?? `Parcel ${entry.index}`, fileName), purpose: "civil.parcel",
+      outline: { levelId, outline: entry.parcel.model.map((p) => ({ x: p.x, y: p.y })) },
+    } : null,
+  }));
+  const refusedNote = `${read.refused} of ${read.features} parcels were turned away; see each one's reason.`;
+  return {
+    ...read,
+    fileName,
+    ...(digest !== undefined ? { digest } : {}),
+    parcels,
+    note: keep
+      ? `Proposed as ${read.read} civil.parcel zones in this run. Nothing is saved until the person applies it. This is a reference, not a survey.`
+      : resolved.levelId !== undefined
+        ? `${refusedNote} Nothing was proposed: fix the file and read it again. This is a reference, not a survey.`
+        : `${read.refused > 0 ? `${refusedNote} ` : ""}Nothing was added to the model. This is a reference, not a survey.`,
   };
 }

@@ -134,3 +134,52 @@ it("retains the selected scale on refresh unless explicitly reset, with the same
   expect(() => velocitySliceCommand(m, "plan", { ...next, dyMm: 123 })).toThrow(/same space and grid/);
   expect(() => velocitySliceCommand(m, "plan", { ...next, runId: "A" })).toThrow(/new run/);
 });
+
+describe("timed tracer snapshots", () => {
+  const playback = { stopSeconds: 30, frames: [
+    { seconds: 0, rows: [[0, null], [0, 0]], remainingFraction: 0 },
+    { seconds: 30, rows: [[0, null], [1, 3]], remainingFraction: 0.95 },
+    { seconds: 750, rows: trial.rows, remainingFraction: 0.44 },
+  ] };
+  const timed = { ...trial, playback };
+  const outlet = { label: "EF", removedFractions: [0, 0.05, 0.56] };
+
+  it("accepts cumulative outlet shares independently of the room inventory", () => {
+    const spec = { ...timed, playback: { ...playback, outlets: [outlet] } };
+    expect(tracerSliceCommand(model, "plan", spec).props.velocitySlice).toMatchObject({ playback: spec.playback });
+  });
+
+  it.each([
+    { outlets: [] }, { outlets: [outlet, { label: " ef ", removedFractions: [0, 0, 0] }] },
+    { outlets: [outlet, { label: "Other", removedFractions: [0, 0, 0.01] }] },
+    ...[[0, 0], [0, 0.04, 0.02], [0, 0.06, 0.5], [-0.1, 0, 0]].map(removedFractions =>
+      ({ outlets: [{ ...outlet, removedFractions }] })),
+  ])("refuses missing, duplicate or impossible outlet shares %#", change => {
+    expect(() => tracerSliceCommand(model, "plan", { ...timed, playback: { ...playback, ...change } })).toThrow();
+  });
+
+  it("preserves the printed sample and the release clock independently of local concentration", () => {
+    const cmd = tracerSliceCommand(model, "plan", timed);
+    const slice = cmd.props.velocitySlice;
+    expect(draw(slice).cells).toEqual(draw(tracerSliceCommand(model, "plan", trial).props.velocitySlice).cells);
+    expect(draw(slice).text).toContain("12 min after release stopped");
+    expect(slice).toMatchObject({ playback });
+    expect(trial.rows[1]?.[1]).toBe(1.2);
+  });
+
+  it.each([
+    { stopSeconds: 60 }, { frames: playback.frames.slice(0, 1) }, { frames: [...playback.frames].reverse() },
+    ...[{ seconds: 0 }, { rows: [[0]] }, { rows: [[0, 1], [1, 3]] }, { rows: [[0, null], [0, -1]] },
+      { remainingFraction: 1.1 }, { remainingFraction: undefined }].map(change =>
+      ({ frames: playback.frames.map((f, i) => i === 1 ? { ...f, ...change } : f) })),
+  ])("refuses inconsistent time, geometry, masks and inventory %#", change => {
+    expect(() => tracerSliceCommand(model, "plan", { ...timed, playback: { ...playback, ...change } })).toThrow();
+  });
+
+  it("requires the printed grid to match a recorded instant and bounds total sample count", () => {
+    expect(() => tracerSliceCommand(model, "plan", { ...timed, rows: [[0, null], [0, 0]] })).toThrow(/print/i);
+    const rows = Array.from({ length: 64 }, () => Array.from({ length: 64 }, () => 1));
+    const frames = Array.from({ length: 9 }, (_, i) => ({ seconds: i * 30, rows }));
+    expect(() => tracerSliceCommand(model, "plan", { ...timed, minutesAfterStop: 0, rows, playback: { stopSeconds: 30, frames } })).toThrow(/32768/);
+  });
+});

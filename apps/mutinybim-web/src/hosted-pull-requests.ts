@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { asElementId, mergeElementName, type ModelState } from "@permitzip/bim-kernel";
+import { reviewPictureSchema, asElementId, mergeElementName, type ModelState } from "@permitzip/bim-kernel";
 import type {
   PullAnchor, PullChecks, PullComment, PullEvent, PullPerson, PullThread, PullRequestAction,
 } from "@permitzip/bim-sync";
@@ -42,7 +42,7 @@ export const pullActions = [
   z.object({ action: z.literal("pullTransition"), ...versioned,
     expected: z.object({ branchHead: revision, mainHead: revision }).strict().optional(),
     event: z.enum(["ready", "draft", "close", "reopen", "refresh"]) }).strict(),
-  z.object({ action: z.literal("pullComment"), ...versioned, body: text, threadId: id.optional(), anchor: anchor.optional(),
+  z.object({ action: z.literal("pullComment"), ...versioned, image: reviewPictureSchema.optional(), body: text, threadId: id.optional(), anchor: anchor.optional(),
     purpose: z.enum(["request_review", "finding"]).optional() }).strict(),
   z.object({ action: z.literal("pullResolve"), ...versioned, threadId: id, resolved: z.boolean() }).strict(),
   z.object({ action: z.literal("pullReview"), ...versioned,
@@ -107,7 +107,15 @@ export function discussion(pull: PullData, by: PullAuthor, heads: Heads,
   if (request.purpose === "finding" && !verifiedAnchor) throw new MergeRefusal(400, "Anchor the finding to the reviewed revision.");
   if (request.purpose === "request_review" && !recipients?.length) throw new MergeRefusal(409, "Choose an eligible reviewer first.");
   if (thread?.resolved) throw new MergeRefusal(409, "Reopen the discussion before replying.");
-  const comment: PullComment = { id: randomUUID(), ...by, createdAt: new Date().toISOString(), body: request.body,
+  // Thread detail is delivered as a whole. Keep total evidence bounded even
+  // across replies and resolved threads. Timeline events store text only.
+  if (request.image) {
+    let total = request.image.dataUrl.length;
+    for (const t of pull.threads) for (const c of t.comments) total += c.image?.dataUrl.length ?? 0;
+    if (total > 1_600_000) throw new MergeRefusal(400, "This review is full. Send the comment without a picture.");
+  }
+  const comment: PullComment = {
+    ...(request.image ? { image: request.image } : {}), id: randomUUID(), ...by, createdAt: new Date().toISOString(), body: request.body,
     ...(request.purpose ? { purpose: request.purpose } : {}), ...(recipients ? { recipients } : {}) };
   const next: PullThread = thread ? { ...thread, comments: [...thread.comments, comment] } :
     { id: randomUUID(), ...(verifiedAnchor ? { anchor: verifiedAnchor } : {}), resolved: false, comments: [comment] };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtinPartType, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { builtinPartType, type Command, type LibraryEntry, type ModelState } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -40,8 +40,19 @@ const WASTE_DX = -150;
  * hidden in every other view.
  */
 export function showcaseClosetBendRuns(): readonly Command[] {
-  const wc = builtinPartType("builtin:water-closet-floor@1");
-  if (!wc) throw new Error("The starter library has no floor-mounted water closet");
+  const starter = builtinPartType("builtin:water-closet-floor@1");
+  if (!starter) throw new Error("The starter library has no floor-mounted water closet");
+  // The starter's bowl extrusion ends at 400 mm. The taller rear housing is
+  // above the flood level, so an overall fixture height would overstate it.
+  const wc: LibraryEntry = {
+    id: "showcase:water-closet-floor@1",
+    definition: {
+      ...starter.definition,
+      typeParams: [...starter.definition.typeParams, { name: "rim_height", label: "Flood-level rim height", kind: "length", unit: "mm", min: 0 }],
+      typeValues: { ...starter.definition.typeValues, rim_height: 400 },
+      source: { kind: "builtin", libraryVersion: "showcase" },
+    },
+  };
   const closet = (partId: string, x: number, mark: string): Command => ({
     type: "place_part", partId, typeId: wc.id, partType: wc.definition, levelId: "L1", position: pt(x, Y0), offsetMm: 0, rotationDeg: 0, mark,
     values: { "material.id": "architecture.vitreous_china" },

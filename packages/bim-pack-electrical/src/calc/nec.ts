@@ -201,6 +201,15 @@ export function voltageDrop(ze: Quantity<"ohm_per_kft">, amps: Quantity<"A">, le
   return { volts: q(vd, "V"), pct: q((vd / volts) * 100, "pct") };
 }
 
+/**
+ * The percentage target is inclusive. A result such as 3.6 V / 120 V × 100
+ * can round a few floating-point steps above it. Scale the allowance to the
+ * target so it cannot mask an actual excess at small percentages.
+ */
+export function meetsVoltageDropTarget(dropPct: number | null, targetPct: number): boolean {
+  return dropPct !== null && Number.isFinite(dropPct) && Number.isFinite(targetPct) && dropPct <= targetPct * (1 + 4 * Number.EPSILON);
+}
+
 // ------------------------------------------------------------------ conduit fill
 
 export interface FillConductor {

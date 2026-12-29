@@ -202,4 +202,28 @@ describe("mechanical.psychrometrics and mechanical.ventilationMultiZone (#305)",
     expect(mz.unitComparison).toBe("meets");
     expect(mz.conflicts.length).toBeGreaterThan(0);
   });
+
+  it("answers ok: false when the result has an error, keeps its zone detail, and stays ok on warnings", async () => {
+    const model = createDemoModel();
+    bindModelPacks(model.modelId, packs);
+    const zone = (voz: number, primaryAirflow: number) => [{ zoneId: "z-1", name: "Office", voz, primaryAirflow }];
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, calc: ["mech.ventilation_multi_zone"] },
+      parameters: {},
+      run(ctx) {
+        const seen = (r: ReturnType<typeof mechanical.ventilationMultiZone>) => ({ ok: r.ok, votCfm: r.votCfm, severities: r.issues.map((i) => i.severity), detail: r.detail });
+        ctx.report("missing unit", seen(mechanical.ventilationMultiZone(ctx, { unitId: "missing" })));
+        ctx.report("too little air", seen(mechanical.ventilationMultiZone(ctx, { zones: zone(300, 200) })));
+        ctx.report("short unit", seen(mechanical.ventilationMultiZone(ctx, { zones: zone(100, 200), unitOutdoorAir: 50 })));
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], []), values: {}, scriptHash: "test-mz-errors", packs });
+    if (!("report" in out)) throw new Error("the script made no report");
+    const result = (label: string) => out.report?.find((r: ScriptReport) => r.label === label)?.value;
+
+    expect(result("missing unit")).toMatchObject({ ok: false, votCfm: null, severities: ["error"] });
+    expect(result("too little air")).toMatchObject({ ok: false, votCfm: null, severities: expect.arrayContaining(["error"]), detail: { zones: [{ zoneId: "z-1", vozCfm: 300 }] } });
+    expect(result("short unit")).toMatchObject({ ok: true, votCfm: 100, severities: ["warning"] });
+  });
 });

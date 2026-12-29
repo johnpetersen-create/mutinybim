@@ -8,6 +8,7 @@ import { timedWork } from "@permitzip/bim-kernel";
 import { RUNNER_CONTRACT, type DiscoveryRequest, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
 import { RUNNER_RESULT_SCHEMA, toDiscoveryResult, toScriptRunResult } from "@permitzip/bim-script-runner/result";
 import { stage } from "../scripts/stages";
+import { BUILD_REFUSAL, buildWait } from "./build-wait";
 import { MAX_MACHINE_CLOCK_SKEW_MS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "./signing";
 
 /**
@@ -433,7 +434,7 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
-      return reply.refuse(409, "build", `The script machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was run.`);
+      return reply.refuse(409, BUILD_REFUSAL, `The script machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was run.`);
     }
     if (req.method === "PUT") return put(id, req, bodyHash, reply);
     req.resume();
@@ -568,7 +569,7 @@ export interface ScriptMachineClientOptions {
   readonly fallback?: "refuse" | "local";
   /** This machine's own box, used only when `fallback` is "local". */
   readonly local?: ScriptMachineBox;
-  /** How long to keep trying while a stopped script machine starts (default 60 s). */
+  /** How long to keep trying while a stopped script machine starts, or while a release leaves it on another build (default 60 s). */
   readonly wakeMs?: number;
   /** How long a run may go unheard from before it counts as lost (default 20 s). */
   readonly lostMs?: number;
@@ -628,6 +629,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
   const pollWaitMs = Math.min(options.pollWaitMs ?? 15_000, SCRIPT_MACHINE_LIMITS.maxWaitMs);
   const log = options.log ?? (() => {});
   const secret = options.secret;
+  const builds = buildWait({ machine: `script machine at ${where}`, waitMs: wakeMs, log });
 
   async function call(method: "PUT" | "GET" | "DELETE", path: string, body: Buffer | null, timeoutMs: number): Promise<Heard> {
     const time = String(Date.now());
@@ -689,8 +691,21 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
     for (;;) {
       heard = await stage("hand the script to the script machine", () => call("PUT", path, body, 30_000));
       if (heard.kind === "answer") {
-        if (heard.status === 200 || heard.status === 202) break;
-        const message = jsonOf(heard.body).message;
+        if (heard.status === 200 || heard.status === 202) {
+          builds.matched();
+          break;
+        }
+        const { code, message } = jsonOf(heard.body);
+        if (code === BUILD_REFUSAL && typeof message === "string") {
+          // Refused before it was read, so sending the same id again is safe.
+          const remaining = builds.refused(message, startedAt);
+          if (remaining > 0) {
+            attempt += 1;
+            await stage("wait for the script machine's build to match", () => sleep(Math.min(remaining, 2_000, 200 * attempt)));
+            continue;
+          }
+          return refused(builds.words(message, "script"), startedAt);
+        }
         return refused(typeof message === "string" ? message : `The script machine refused the script (HTTP ${heard.status}). Nothing was run.`, startedAt);
       }
       if (heard.kind === "unverified") {
@@ -733,6 +748,7 @@ export function scriptMachineRunner(options: ScriptMachineClientOptions): Script
           return resultOf(request, answer, startedAt);
         }
         if (heard.status >= 400) {
+          if (answer.code === BUILD_REFUSAL) return refused("The script machine was updated to another build while the script ran. Nothing was saved. Run the script again in a minute.", startedAt);
           const message = answer.message;
           return refused(typeof message === "string" ? message : `The script machine stopped the script (HTTP ${heard.status}). Nothing was saved.`, startedAt);
         }

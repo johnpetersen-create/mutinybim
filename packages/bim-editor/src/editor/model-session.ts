@@ -256,6 +256,20 @@ interface UndoEntry {
   readonly revision: number
   readonly label: string
   readonly seq: number
+  /** The request key of the edit itself, kept through its undo and redo. Lists saved by older pages have none. */
+  readonly edit?: string
+}
+
+/** One edit you made, and the model or branch it was made in. */
+export interface SentEdit {
+  readonly key: string
+  readonly modelId: string | null
+}
+
+/** Why an edit wasn't undone. `wait`: it is only still saving, so trying again helps. */
+export interface UndoRefusal {
+  readonly message: string
+  readonly wait: boolean
 }
 
 /** Plain words for an edit, used on the undo / redo buttons. */
@@ -321,6 +335,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
 interface DocumentUndo {
   readonly label: string
   readonly seq: number
+  /** As in `UndoEntry`, a reset removes the notice key but keeps the history. */
+  readonly edit?: string
   readonly before: Record<string, BimElement | null>
   readonly after: Record<string, BimElement>
 }
@@ -672,8 +688,8 @@ export class ModelSession {
   private readonly unplacedReads = new Map<string, AbortController>()
   private revitParametersUrl: string | null = null
   /** Your views/sheets edits, undone and redone client-side by restoring the records. */
-  private readonly documentUndoStack: DocumentUndo[] = []
-  private readonly documentRedoStack: DocumentUndo[] = []
+  private documentUndoStack: DocumentUndo[] = []
+  private documentRedoStack: DocumentUndo[] = []
   /** Orders both undo stacks, so Undo takes back whichever of your edits is newest. */
   private undoSeq = 0
   /** Bumped on every selection, so a slow answer for an earlier pick never overwrites the current one. */
@@ -681,7 +697,11 @@ export class ModelSession {
   private undoStack: UndoEntry[] = []
   private redoStack: UndoEntry[] = []
   /** Undo / redo requests in flight, by request key. */
-  private readonly undoing = new Map<string, { readonly direction: 'undo' | 'redo'; readonly label: string }>()
+  private readonly undoing = new Map<string, { readonly direction: 'undo' | 'redo'; readonly label: string; readonly edit?: string }>()
+  /** The edit `submitCommand` sent last (`sentEdit`). */
+  private lastSent: SentEdit | null = null
+  /** The request keys of your edits the server refused. */
+  private readonly refusedEdits = new Set<string>()
   /** Idempotency keys submitted by this session so own edits settle onto the undo stack even across socket reconnects. */
   private readonly sentKeys = new Set<string>()
   /** Who waits to hear how an edit went, by its request key (`submitAndHear`). */
@@ -734,6 +754,8 @@ export class ModelSession {
     readonly facing: RunPoint | null
     delta: { x: number; y: number; z: number } | null
     reroute: boolean
+    /** Whether the last preview used a server that keeps the pipe's grade on a level pull. */
+    gradeSupport?: boolean
     /** An open end dragged onto another run's side: that run (release taps into it). */
     connectTo: string | null
     readonly label: string
@@ -1379,6 +1401,8 @@ export class ModelSession {
     this.documentUndoStack.length = 0
     this.documentRedoStack.length = 0
     this.undoing.clear()
+    // The line that would have answered these is closed. A dropped connection keeps its line, and them.
+    this.sentKeys.clear()
     this.emitUndoState()
     this.people.clear()
     this.events.onPresence(new Map())
@@ -1519,6 +1543,18 @@ export class ModelSession {
           this.predictedIds.clear()
           this.opened = Symbol('copy')
           this.answerAll('The model was reloaded before this was saved. Try again.')
+          // The model may have gone back to an earlier revision, so a revision number no longer says which edit it was.
+          for (const key of this.sentKeys) this.refusedEdits.add(key)
+          this.sentKeys.clear()
+          // A restored view or sheet can have identical content but belong to a different edit.
+          const withoutEdit = <T extends UndoEntry | DocumentUndo>({ edit: _edit, ...entry }: T) => entry
+          this.undoStack = this.undoStack.map(withoutEdit)
+          this.redoStack = this.redoStack.map(withoutEdit)
+          this.dropRefusedDocumentEdits()
+          this.documentUndoStack = this.documentUndoStack.map(withoutEdit)
+          this.documentRedoStack = this.documentRedoStack.map(withoutEdit)
+          this.lastSent = null
+          this.persistUndoHistory()
           this.emitted = null
           this.events.onActivity(
             info.droppedEdits > 0
@@ -2853,27 +2889,39 @@ export class ModelSession {
       this.clearRoutePreview()
       return `Dragging the ${d.label} (${snapDragHint(stepMm, strict)}). Release to save, Esc to cancel.`
     }
-    const cmd = { type: 'drag_run' as const, elementId: d.id, delta: snapped.delta, ...(effectiveGrip ? { grip: effectiveGrip } : {}) }
+    // Projecting a plan pull onto a pitched axis gives it an incidental Z.
+    // Leave the fall to the same command used by scripts and the drag limit.
+    const features = this.serverFeatures()
+    let gradeSupport: boolean | undefined
+    const previewDrag = <T>(run: () => T): T => features ? kernel.withUpgradePolicy((key) => {
+      const supported = features.includes(key)
+      if (key === kernel.ROUTING_DRAG_GRADE_FEATURE) gradeSupport = supported
+      return supported
+    }, run) : run()
+    let delta = snapped.delta
+    if ((!features || features.includes(kernel.ROUTING_DRAG_GRADE_FEATURE)) && !exact && raw.z === 0 && d.kind === 'end' && effectiveGrip && draggedEl?.kind === 'run_segment' &&
+        draggedEl.domain === 'pipe' && !draggedEl.flex && kernel.isPitchedOrLevel(draggedEl)) delta = { ...delta, z: 0 }
+    const cmd = { type: 'drag_run' as const, elementId: d.id, delta, ...(effectiveGrip ? { grip: effectiveGrip } : {}) }
     // Evaluate live geometric drag preview with strictProvenance relaxed so the user sees the preview
     // and gets the EOR Provenance Override Dialog on release instead of silent drag cancellation.
     const pv = this.previewViewOf(view)
     const preservesVertical = (result: ReturnType<typeof kernel.executeCommand>) =>
       result.ok && (draggedEl?.kind !== 'run_segment' || isSegmentStillVertical(draggedEl, result.model.elements[d.id]))
-    let res = kernel.executeCommand(pv, cmd)
-    let delta = snapped.delta
+    let res = previewDrag(() => kernel.executeCommand(pv, cmd))
     let rerouted = false
     let rerouteRefusal: string | null = null
     let stopped: { message: string; canFlip: boolean } | null = null
     if ((!res.ok || !preservesVertical(res)) && !strict) {
-      const flipped = kernel.executeCommand(pv, { ...cmd, reroute: true })
+      const flipped = previewDrag(() => kernel.executeCommand(pv, { ...cmd, reroute: true }))
       if (flipped.ok && preservesVertical(flipped)) {
         res = flipped
         rerouted = true
       } else if (!flipped.ok) rerouteRefusal = flipped.error.message
     }
     if (!res.ok || !preservesVertical(res)) {
-      const limit = kernel.dragLimit(pv, cmd)
-      const at = limit.accepted && limit.binding ? kernel.executeCommand(pv, { ...cmd, delta: limit.accepted }) : null
+      const limit = previewDrag(() => kernel.dragLimit(pv, cmd))
+      const accepted = limit.accepted
+      const at = accepted && limit.binding ? previewDrag(() => kernel.executeCommand(pv, { ...cmd, delta: accepted })) : null
       if (at?.ok && preservesVertical(at) && limit.accepted && limit.binding) {
         res = at
         delta = limit.accepted
@@ -2889,6 +2937,7 @@ export class ModelSession {
     d.delta = delta
     d.effectiveGrip = effectiveGrip
     d.reroute = rerouted
+    d.gradeSupport = delta.z === 0 ? gradeSupport : undefined
     d.connectTo = null
     // An open end pulled onto another run's side (including a vertical riser): release taps a tee into it.
     const onto = d.kind === 'end' && effectiveGrip ? sideUnderEnd(res.model, d.id, effectiveGrip) : null
@@ -2992,7 +3041,12 @@ export class ModelSession {
     if (!(lengthMm > 0)) return 'Type a length longer than zero, like 12\'6" or 12.5.'
     const len = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)
     const k = (lengthMm - len) * (d.grip === 'end' ? 1 : -1)
-    return this.previewRunDragBy({ x: d.axis.x * k, y: d.axis.y * k, z: d.axis.z * k }, true, false, true)
+    // A typed length supplies no independent elevation. The axis gives
+    // the plan shift, but rounding its fall to tenths can flatten a drain.
+    const features = this.serverFeatures()
+    const atGrade = el.domain === 'pipe' && !el.flex && el.start.z !== el.end.z && this.kernel?.isPitchedOrLevel(el) &&
+      (!features || features.includes(this.kernel.ROUTING_DRAG_GRADE_FEATURE))
+    return this.previewRunDragBy({ x: d.axis.x * k, y: d.axis.y * k, z: atGrade ? 0 : d.axis.z * k }, true, false, true)
   }
 
   endRunDrag(commit: boolean): string | null {
@@ -3010,6 +3064,9 @@ export class ModelSession {
       const onto = this.view?.elements[d.connectTo]
       const cmd = this.view && onto?.kind === 'run_segment' ? connectEndToSideCommand(this.view, d.id, commitGrip, onto, newElementId('run')) : null
       return this.submit(cmd ?? { type: 'stretch_to_side', from: { elementId: d.id, port: commitGrip }, onto: d.connectTo, idPrefix: newElementId('run') })
+    }
+    if (d.gradeSupport !== undefined && this.kernel && d.gradeSupport !== this.serverFeatures()?.includes(this.kernel.ROUTING_DRAG_GRADE_FEATURE)) {
+      return 'The model server changed how it handles pipe slopes. Drag the end again to check the new height before saving.'
     }
     return this.submit({ type: 'drag_run', elementId: d.id, delta: d.delta, ...(commitGrip ? { grip: commitGrip } : {}), ...(d.reroute ? { reroute: true } : {}) })
   }
@@ -3319,6 +3376,7 @@ export class ModelSession {
       return
     }
     if (outcome.status === 'rejected') {
+      if (mine) this.refusedEdits.add(request.idempotencyKey)
       const notUnderstood = this.notUnderstood.delete(request.idempotencyKey)
       const kernelWords =
         outcome.error.code === 'has_dependents' ||
@@ -3346,10 +3404,10 @@ export class ModelSession {
     if (request.command.type === 'batch_edits' && request.command.commands.some(step => step.type === 'set_branch_approvals')) return
     // Views/sheets edits are on the document undo stack already (taken when sent).
     if (this.kernel && isDocumentCommand(this.kernel, request.command)) return
-    if (undo?.direction === 'undo') this.redoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq })
-    else if (undo?.direction === 'redo') this.undoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq })
+    if (undo?.direction === 'undo') this.redoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq, edit: undo.edit })
+    else if (undo?.direction === 'redo') this.undoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq, edit: undo.edit })
     else {
-      this.undoStack.push({ revision: outcome.revision, label: describeCommand(this.accepted, request.command), seq: ++this.undoSeq })
+      this.undoStack.push({ revision: outcome.revision, label: describeCommand(this.accepted, request.command), seq: ++this.undoSeq, edit: request.idempotencyKey })
       if (this.undoStack.length > 100) this.undoStack.shift()
       this.redoStack = []
       this.documentRedoStack.length = 0
@@ -3364,11 +3422,11 @@ export class ModelSession {
   }
 
   /** Your newest undoable edit, from either stack. */
-  private newestUndo(): { readonly kind: 'model' | 'document'; readonly label: string } | null {
+  private newestUndo(): { readonly kind: 'model' | 'document'; readonly label: string; readonly edit?: string } | null {
     const model = this.undoStack[this.undoStack.length - 1]
     const doc = this.documentUndoStack[this.documentUndoStack.length - 1]
-    if (doc && (!model || doc.seq > model.seq)) return { kind: 'document', label: doc.label }
-    return model ? { kind: 'model', label: model.label } : null
+    if (doc && (!model || doc.seq > model.seq)) return { kind: 'document', label: doc.label, edit: doc.edit }
+    return model ? { kind: 'model', label: model.label, edit: model.edit } : null
   }
 
   /** Your newest redoable edit, from either stack. */
@@ -3399,12 +3457,50 @@ export class ModelSession {
     return this.step('undo')
   }
 
+  // A view or sheet edit is listed when it is sent. Remove refused entries before forgetting their keys.
+  private dropRefusedDocumentEdits(): void {
+    const made = this.documentUndoStack.filter((e) => e.edit === undefined || !this.refusedEdits.has(e.edit))
+    if (made.length < this.documentUndoStack.length) {
+      this.documentUndoStack = made
+      this.emitUndoState()
+    }
+  }
+
+  /** The edit `submitCommand` sent last, for `undoEdit`. Null when it was refused or never sent. */
+  sentEdit(): SentEdit | null {
+    return this.lastSent
+  }
+
+  /**
+   * Undo this edit and no other: only while it is your newest one, in the model it was made in. Otherwise nothing
+   * changes and the reason comes back. Null when it was undone.
+   */
+  undoEdit(edit: SentEdit): UndoRefusal | null {
+    const no = (why: string): UndoRefusal => ({ message: `${why} Nothing was undone.`, wait: false })
+    if (!this.client || edit.modelId !== (this.authority?.modelId ?? null)) return no("That change was made in another branch or model, so it can't be undone here.")
+    if (this.refusedEdits.has(edit.key)) return { message: "That change wasn't saved, so there is nothing to undo.", wait: false }
+    const saving = this.queuedEdits.size > 0 || this.hearNext !== null || this.hearing.size > 0 || this.sentKeys.size > 0 || this.client.saveState().pending > 0
+    if (saving) return { message: 'Still saving. Wait a moment, then press Undo again.', wait: true }
+    this.dropRefusedDocumentEdits()
+    if (this.newestUndo()?.edit === edit.key) {
+      const refused = this.undo()
+      return refused === null ? null : { message: refused, wait: false }
+    }
+    const has = (entries: readonly { readonly edit?: string }[]) => entries.some((e) => e.edit === edit.key)
+    if (has(this.undoStack) || has(this.documentUndoStack)) return no("Something else changed since. To go back one change at a time, press Ctrl+Z.")
+    if (has(this.redoStack) || has(this.documentRedoStack)) return no('That change is already undone.')
+    return no("That change can't be undone from here any more.")
+  }
+
   redo(): string | null {
     if (this.queuedEdits.size || this.hearNext || this.hearing.size) return STILL_SAVING
     if (this.newestRedo()?.kind === 'document') {
+      const edit = this.documentRedoStack[this.documentRedoStack.length - 1]?.edit
       const res = this.redoDocumentEdit()
       this.emitUndoState()
       if (res.ok) {
+        // It keeps its key and is sent again, so being refused before no longer counts.
+        if (edit !== undefined) this.refusedEdits.delete(edit)
         this.events.onActivity(`Redid ${res.label}.`)
         return null
       }
@@ -3427,7 +3523,7 @@ export class ModelSession {
       return res.error.message
     }
     stack.pop()
-    this.undoing.set(res.request.idempotencyKey, { direction, label: entry.label })
+    this.undoing.set(res.request.idempotencyKey, { direction, label: entry.label, edit: entry.edit })
     this.persistUndoHistory()
     this.emitUndoState()
     return null
@@ -5771,6 +5867,7 @@ export class ModelSession {
   }
 
   private submitListening(command: Command, undoLabel: string | undefined, hear: Settled | undefined, tells: boolean): string | null {
+    this.lastSent = null
     const kernel = this.kernel
     const client = this.client
     if (!client || !kernel) return "Live editing isn't connected, so changes can't be saved."
@@ -5785,10 +5882,12 @@ export class ModelSession {
       this.hearNext = previous
     }
     if (!res.ok) return res.error.message
+    const edit = res.request.idempotencyKey
+    this.lastSent = { key: edit, modelId: this.authority?.modelId ?? null }
     // A change of type that left values out says which, as the agent hears.
     if (command.type === 'set_part_type' && predicted?.ok && predicted.summary && predicted.summary.length > 1) this.events.onActivity(`${predicted.summary.join('. ')}.`)
     if (before && predicted?.ok && isDocumentCommand(kernel, command) && command.type !== 'restore_document_elements') {
-      const entry: DocumentUndo = { label: undoLabel ?? 'last change', seq: ++this.undoSeq, before: {}, after: {} }
+      const entry: DocumentUndo = { label: undoLabel ?? 'last change', seq: ++this.undoSeq, edit, before: {}, after: {} }
       for (const id of predicted.changedIds) {
         entry.before[id] = before.elements[id] ?? null
         const after = predicted.model.elements[id]
@@ -6193,7 +6292,8 @@ function undoHistoryStorageKey(modelId: string, actorId: string): string {
 function isUndoEntry(value: unknown): value is UndoEntry {
   if (typeof value !== 'object' || value === null) return false
   const rec = value as Record<string, unknown>
-  return typeof rec.revision === 'number' && Number.isFinite(rec.revision) && typeof rec.label === 'string' && typeof rec.seq === 'number' && Number.isFinite(rec.seq)
+  return typeof rec.revision === 'number' && Number.isFinite(rec.revision) && typeof rec.label === 'string' && typeof rec.seq === 'number' && Number.isFinite(rec.seq) &&
+    (rec.edit === undefined || typeof rec.edit === 'string')
 }
 
 /** Read persisted model undo/redo history for `(modelId, actorId)` from `sessionStorage` so Undo survives view/sheet navigation and remounts. */

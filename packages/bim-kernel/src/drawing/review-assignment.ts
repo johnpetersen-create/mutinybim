@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AuthorRef } from "../authorship/types";
 import { CONTENT_DIGEST_RE } from "../graph/document-evidence";
-import type { DeliverableArtifact, DeliverableMatrix, DeliverableScope } from "./deliverable-matrix";
+import type { DeliverableApprovalBinding, DeliverableArtifact, DeliverableMatrix, DeliverableScope } from "./deliverable-matrix";
 
 /** One named person asked to review one declared deliverable. */
 export interface ReviewAssignment {
@@ -35,7 +35,7 @@ export interface ReviewResponse {
   /** YYYY-MM-DD. */
   readonly decidedOn: string;
   readonly choice: ReviewChoice;
-  /** Names a delegation the host can check later. This read does not check it, so the answer is not counted. */
+  /** Names a delegation. The answer counts only when the host's own approval records confirm it. */
   readonly delegationRef?: string;
 }
 
@@ -47,11 +47,42 @@ export interface ReviewAssignmentEvidence {
 /** Why an arrival or answer is listed but does not set the current state. */
 export type ReviewHistoryReason =
   | "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery"
-  | "not-the-reviewer" | "delegate-not-checked";
+  | "not-the-reviewer" | "delegate-not-checked" | "delegate-not-confirmed";
 
 export type ReviewHistoryEntry =
   | { readonly kind: "arrival"; readonly arrival: ReviewArrival; readonly reason: ReviewHistoryReason }
   | { readonly kind: "response"; readonly response: ReviewResponse; readonly artifact: DeliverableArtifact; readonly reason: ReviewHistoryReason };
+
+/** The host confirms one delegate's exact answer to one delivery of the current file. */
+export interface ReviewDelegationBinding extends DeliverableApprovalBinding {
+  readonly assignmentId: string;
+  readonly arrivalId: string;
+  readonly responseId: string;
+  readonly choice: ReviewChoice;
+  readonly reviewer: AuthorRef;
+  readonly delegate: AuthorRef;
+  readonly delegationRef: string;
+  /** YYYY-MM-DD, the day the delegate answered. */
+  readonly decidedOn: string;
+}
+
+/** The host's own approval record for a binding. It must repeat the binding exactly. */
+export interface VerifiedReviewDelegation extends ReviewDelegationBinding {
+  readonly approvalRef: string;
+}
+
+/**
+ * A trusted host looks up its own approval records and returns the one that lets this delegate answer, or null.
+ * A script or a JSON input cannot provide this authority.
+ */
+export type ReviewDelegationLookup = (binding: ReviewDelegationBinding) => VerifiedReviewDelegation | null;
+
+/** A delegate's answer that the host confirmed, with the host's approval record. */
+export interface ConfirmedReviewDelegation {
+  readonly responseId: string;
+  readonly delegationRef: string;
+  readonly approvalRef: string;
+}
 
 export type ReviewAssignmentState =
   | "not-required" | "awaiting-file" | "awaiting-response" | "accepted" | "changes-requested" | "declined" | "unresolved";
@@ -67,6 +98,8 @@ export interface ReviewAssignmentRow {
   readonly response: ReviewResponse | null;
   /** Different answers given on the same latest day. The state is "unresolved" and none is picked. */
   readonly conflicting: readonly ReviewResponse[];
+  /** The delegates' answers among `response` and `conflicting` that the host confirmed. */
+  readonly delegated: readonly ConfirmedReviewDelegation[];
   /** Everything else, newest first. */
   readonly history: readonly ReviewHistoryEntry[];
 }
@@ -76,6 +109,8 @@ export interface ReviewAssignmentsReport {
   readonly modelRevision: number;
   readonly rows: readonly ReviewAssignmentRow[];
   readonly counts: Readonly<Record<ReviewAssignmentState, number>>;
+  /** True when a host looked up its own approval records. Without one, delegates read "delegate-not-checked". */
+  readonly delegationsChecked: boolean;
 }
 
 const states = ["not-required", "awaiting-file", "awaiting-response", "accepted", "changes-requested", "declined", "unresolved"] as const;
@@ -114,13 +149,26 @@ function pinned(artifact: DeliverableArtifact): void {
   }
 }
 
+function confirmDelegation(record: VerifiedReviewDelegation, binding: ReviewDelegationBinding): void {
+  const exact = typeof record === "object" && record !== null && record.modelId === binding.modelId &&
+    record.templateDigest === binding.templateDigest && record.assignmentId === binding.assignmentId &&
+    record.arrivalId === binding.arrivalId && record.responseId === binding.responseId && record.choice === binding.choice &&
+    scopeKey(record.scope ?? {} as DeliverableScope) === scopeKey(binding.scope) &&
+    samePerson(record.reviewer ?? {} as AuthorRef, binding.reviewer) && samePerson(record.delegate ?? {} as AuthorRef, binding.delegate) &&
+    record.delegationRef === binding.delegationRef && sameArtifact(record.artifact ?? {} as DeliverableArtifact, binding.artifact) &&
+    record.decidedOn === binding.decidedOn;
+  if (!exact) throw new Error(`The host's approval record for answer ${binding.responseId} does not match the submitted review.`);
+  named(record.approvalRef, "the host's approval record");
+}
+
 /**
  * Who reviews each declared deliverable, when each revision reached them and what they answered.
  * A new revision keeps the reviewer and moves the old answer to history. Two different answers on
- * the same day stay unresolved. Read only: it sends nothing, grants nothing and checks no delegate.
+ * the same day stay unresolved. Read only: it sends nothing and grants nothing. A delegate's answer
+ * counts only when a trusted host passes `verifiedDelegation` and its own record confirms that answer.
  */
 export function buildReviewAssignments(matrix: DeliverableMatrix, assignments: readonly ReviewAssignment[],
-  evidence: ReviewAssignmentEvidence = {}): ReviewAssignmentsReport {
+  evidence: ReviewAssignmentEvidence = {}, verifiedDelegation?: ReviewDelegationLookup): ReviewAssignmentsReport {
   const arrivalsIn = evidence.arrivals ?? [], responsesIn = evidence.responses ?? [];
   if (!assignments.length || assignments.length > 1_000 || arrivalsIn.length + responsesIn.length > 10_000) {
     throw new Error("Give one to 1,000 assignments and up to 10,000 arrivals and answers at a time.");
@@ -177,13 +225,28 @@ export function buildReviewAssignments(matrix: DeliverableMatrix, assignments: r
       else current.add(arrival.id);
     }
     const counted: { readonly response: ReviewResponse; readonly arrival: ReviewArrival }[] = [];
+    const delegated: ConfirmedReviewDelegation[] = [];
     for (const pair of answered.filter((r) => r.response.assignmentId === assignment.id)) {
       const { response, arrival } = pair;
       const listed = (reason: ReviewHistoryReason) => history.push({ kind: "response", response, artifact: arrival.artifact, reason });
       if (!current.has(arrival.id)) listed(sameArtifact(arrival.artifact, artifact) ? "before-assignment" : "earlier-revision");
       else if (response.decidedOn < arrival.arrivedOn) listed("before-arrival");
       else if (samePerson(assignment.reviewer, response.responder)) counted.push(pair);
-      else listed(response.delegationRef ? "delegate-not-checked" : "not-the-reviewer");
+      else if (!response.delegationRef) listed("not-the-reviewer");
+      else if (!verifiedDelegation) listed("delegate-not-checked");
+      else {
+        const binding: ReviewDelegationBinding = { modelId: matrix.modelId, templateDigest: matrix.template.digest, scope: assignment.scope,
+          assignmentId: assignment.id, arrivalId: arrival.id, responseId: response.id, choice: response.choice,
+          reviewer: assignment.reviewer, delegate: response.responder, delegationRef: response.delegationRef,
+          artifact: arrival.artifact, decidedOn: response.decidedOn };
+        const record = verifiedDelegation(binding);
+        if (record === null) listed("delegate-not-confirmed");
+        else {
+          confirmDelegation(record, binding);
+          counted.push(pair);
+          delegated.push({ responseId: response.id, delegationRef: response.delegationRef, approvalRef: record.approvalRef });
+        }
+      }
     }
     counted.sort((a, b) => byText(b.response.decidedOn, a.response.decidedOn) || byText(a.response.id, b.response.id));
     const latest = counted[0]?.response;
@@ -202,8 +265,10 @@ export function buildReviewAssignments(matrix: DeliverableMatrix, assignments: r
     const dated = (entry: ReviewHistoryEntry) => entry.kind === "arrival" ? entry.arrival.arrivedOn : entry.response.decidedOn;
     const id = (entry: ReviewHistoryEntry) => entry.kind === "arrival" ? entry.arrival.id : entry.response.id;
     history.sort((a, b) => byText(dated(b), dated(a)) || byText(a.kind, b.kind) || byText(id(a), id(b)));
-    return { assignment, artifact, state, arrival, response, conflicting: conflict ? sameDay : [], history };
+    const shown = new Set((conflict ? sameDay : response ? [response] : []).map((r) => r.id));
+    return { assignment, artifact, state, arrival, response, conflicting: conflict ? sameDay : [],
+      delegated: delegated.filter((d) => shown.has(d.responseId)).sort((a, b) => byText(a.responseId, b.responseId)), history };
   });
   const counts = Object.fromEntries(states.map((s) => [s, rows.filter((row) => row.state === s).length])) as Record<ReviewAssignmentState, number>;
-  return { modelId: matrix.modelId, modelRevision: matrix.modelRevision, rows, counts };
+  return { modelId: matrix.modelId, modelRevision: matrix.modelRevision, rows, counts, delegationsChecked: verifiedDelegation !== undefined };
 }

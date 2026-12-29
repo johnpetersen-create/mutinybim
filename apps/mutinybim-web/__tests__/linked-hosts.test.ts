@@ -46,6 +46,7 @@ interface FakeHost {
   readonly calls: HostCall[];
   readonly revoked: string[];
   listStatus: number;
+  listPage?: (offset: number) => object;
   refreshStatus: number;
   toolFailure?: { status: number; message: string; once?: boolean };
   tokenExchanges: number;
@@ -104,6 +105,7 @@ async function startHost(): Promise<FakeHost> {
       }
       if (url.pathname === "/linked/models") {
         if (req.headers.authorization !== `Bearer ${host.accessToken}`) return json(res, 401, { error: "reconnect" });
+        if (host.listPage) return json(res, 200, await host.listPage(Number(url.searchParams.get("offset"))));
         if (host.listStatus !== 200) return json(res, host.listStatus, { error: "down" });
         return json(res, 200, {
           ...(host.subject === null ? {} : { subject: host.subject }),
@@ -124,6 +126,7 @@ async function startHost(): Promise<FakeHost> {
           if (failure.once) delete host.toolFailure;
           return json(res, failure.status, { error: failure.message });
         }
+        if (host.listStatus === 503) return json(res, 503, { error: "down" });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         const mcp = toolServer(req.headers);
         res.on("close", () => {
@@ -510,6 +513,97 @@ test("a linked mismatch reaches text and structured clients without changing the
   expect(linkedScriptCheck(error)).toBe(error);
 });
 
+test("an assistant can find a later linked model and open its exact alias, then loses it on refresh", async () => {
+  await start();
+  const models = Array.from({ length: 42 }, (_, i) => ({
+    id: `remote-${i}`, project_id: PROJECT, label: `Workshop ${100 + i}`, can_edit: false,
+  }));
+  let allowed = true;
+  host.listPage = (offset) => ({
+    subject: host.subject,
+    models: offset === 0 ? models.slice(0, 40) : allowed ? models.slice(40) : [],
+    next_offset: offset === 0 ? 40 : null,
+  });
+  const cookie = await signInWithHost();
+  expect(await page("/models", cookie)).toContain("Workshop 141");
+  const client = await assistant(cookie, null);
+  const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+  try {
+    const first = textOf(await summary("list"));
+    expect(first).toContain("Workshop 139");
+    expect(first).not.toContain("Workshop 140");
+    expect(first).toContain("list:2");
+    expect(client.getInstructions()).toContain("list:2");
+    const next = textOf(await summary("list:2"));
+    expect(next).not.toMatch(/Workshop 139|remote-41|list:3/);
+    const alias = /Workshop 141 \(model_id (lk-\w+), view only\)/.exec(next)?.[1];
+    expect(alias).toBeDefined();
+    expect(host.calls).toHaveLength(0);
+    const signup = await post("/signup", { name: "Riley Other", email: "riley@example.com", password: "correct-horse" });
+    const otherCookie = (signup.headers.get("set-cookie") ?? "").match(/mutinybim_session=[^;]+/)?.[0] ?? "";
+    const other = await assistant(otherCookie, null);
+    try {
+      expect(textOf(await other.callTool({ name: "bim_model_summary", arguments: { model_id: "list:2" } }))).not.toMatch(/Workshop|lk-/);
+      expect((await other.callTool({ name: "bim_model_summary", arguments: { model_id: alias! } })).isError).toBe(true);
+      expect(host.calls).toHaveLength(0);
+    } finally {
+      await other.close();
+    }
+    await summary(alias!);
+    expect(host.calls.at(-1)?.args).toMatchObject({ model_id: "remote-41", project_id: PROJECT });
+    allowed = false;
+    expect(textOf(await summary("list:2"))).not.toMatch(/Workshop 141|lk-/);
+    expect((await summary(alias!)).isError).toBe(true);
+    expect(host.calls).toHaveLength(1);
+  } finally {
+    await client.close();
+  }
+});
+
+test("turning off linked models during a later refresh page does not restore the connection", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  host.accessToken = "pass-has-changed";
+  let disconnected = false;
+  host.listPage = async (offset) => {
+    if (offset && !disconnected) {
+      disconnected = (await post("/settings/linked/example/off", {}, cookie)).status === 200;
+    }
+    return {
+      subject: host.subject,
+      models: [{ id: `new-${offset}`, project_id: PROJECT, label: "Former project", can_edit: false }],
+      next_offset: offset ? null : 1,
+    };
+  };
+  const result = await page("/models?fresh=1", cookie);
+  expect(disconnected).toBe(true);
+  expect(result).not.toContain("Former project");
+  expect(await app!.db.linkedGrant(user!.id, "example")).toBeNull();
+  expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual([]);
+});
+
+test("an incomplete linked listing cannot replace the previous model aliases", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const previous = await app!.db.linkedModelsOf(user!.id, "example");
+  expect(previous).toHaveLength(2);
+  const row = { id: "new", project_id: PROJECT, label: "Partial project", can_edit: false };
+  host.listPage = () => ({ subject: host.subject, models: [row], next_offset: 1 });
+  expect(await page("/models?fresh=1", cookie)).not.toContain("Partial project");
+  expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual(previous);
+  // A bad later page must neither retire existing aliases nor remap an ID to another project.
+  for (const later of [{ id: "incomplete" }, { ...row, project_id: VIEW_PROJECT, can_edit: true }]) {
+    host.listPage = (offset) => ({ subject: host.subject, models: [offset ? later : row], next_offset: offset ? null : 1 });
+    expect(await page("/models?fresh=1", cookie)).not.toContain("Partial project");
+    expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual(previous);
+  }
+  host.listPage = (offset) => ({ subject: offset ? "another-person" : host.subject, models: [row], next_offset: offset ? null : 1 });
+  expect(await page("/models?fresh=1", cookie)).not.toContain("Partial project");
+  expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual([]);
+});
+
 test("an assistant works on linked models through the host, in this app's ids; view-only and other families stay out", async () => {
   await start();
   const cookie = await signInWithHost();
@@ -686,8 +780,37 @@ test("turning it off hands the pass back and takes the models away from the page
   expect(await page("/models", cookie)).toContain("Show my Example projects");
   const client = await assistant(cookie, () => "accept");
   const gone = await client.callTool({ name: "bim_model_summary", arguments: { model_id: alias } });
-  expect(textOf(gone)).toContain("isn't available to you any more");
+  expect(textOf(gone)).toContain(`check My models at ${base}/models`);
   await client.close();
+});
+
+test("after reconnecting, a retired selection points to the current list without retrying an edit", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const rows = await app!.db.linkedModelsOf(user!.id, "example");
+  const original = rows.find((row) => row.can_edit)!.alias_id;
+  const client = await assistant(cookie, () => "accept");
+  try {
+    await post("/settings/linked/example/off", {}, cookie);
+    const { state, bind } = await beginLink(cookie);
+    expect((await finishLink(cookie, state, bind)).status).toBe(303);
+
+    const stale = await client.callTool({ name: "bim_apply_output", arguments: { model_id: `${original}~review`, ...APPLY } });
+    expect(stale.isError).toBe(true);
+    expect(textOf(stale)).toContain("bim_model_summary with model_id set to 'list'");
+    expect(textOf(stale)).toContain("exact linked project and model");
+    expect(textOf(stale)).toContain("same branch");
+    expect(textOf(stale)).toContain("Never choose by name alone or retry an edit");
+    expect(host.calls).toHaveLength(0);
+
+    const list = await client.callTool({ name: "bim_model_summary", arguments: { model_id: "list" } });
+    const current = /9901 Sample Warehouse \(model_id (lk-\w+), you can edit\)/.exec(textOf(list))?.[1];
+    expect(current).toBeDefined();
+    expect(current).not.toBe(original);
+    await client.callTool({ name: "bim_model_summary", arguments: { model_id: `${current}~review` } });
+    expect(host.calls).toMatchObject([{ tool: "bim_model_summary", args: { model_id: "site-9901~review", project_id: PROJECT } }]);
+  } finally { await client.close(); }
 });
 
 test("with no link key the feature is off and says so; the person's own models are untouched", async () => {
@@ -700,4 +823,46 @@ test("with no link key the feature is off and says so; the person's own models a
   const models = await page("/models", cookie);
   expect(models).toContain("can&#x27;t be shown on this server yet");
   expect(models).toContain("No models yet");
+});
+
+test("a failed refresh drops the cached linked list for My models and assistant instructions", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  expect(await page("/models", cookie)).toContain("9901 Sample Warehouse");
+  host.listStatus = 503;
+  expect(await page("/models?fresh=1", cookie)).toContain("Try again");
+  const models = await page("/models", cookie);
+  expect(models).not.toContain("9901 Sample Warehouse");
+  expect(models).toContain("Try again");
+  const client = await assistant(cookie, null);
+  try {
+    expect(client.getInstructions()).toContain("Example can't be reached right now");
+    expect(client.getInstructions()).not.toContain("9901 Sample Warehouse");
+    host.listStatus = 200;
+    expect(await page("/models", cookie)).toContain("9901 Sample Warehouse");
+    expect(host.tokenExchanges).toBe(1);
+  } finally {
+    await client.close();
+  }
+});
+
+test("a linked summary during an outage explains how to retry the read", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const client = await assistant(cookie, null);
+  try {
+    const model = client.getInstructions()?.match(/9901 Sample Warehouse \(model_id (lk-\w+)/)?.[1] ?? "";
+    expect(model).toMatch(/^lk-/);
+    const read = () => client.callTool({ name: "bim_model_summary", arguments: { model_id: model } });
+    host.listStatus = 503;
+    const refused = await read();
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("Example didn't answer. Try reading this model again in a minute.");
+    expect(host.calls).toHaveLength(0);
+    host.listStatus = 200;
+    expect(textOf(await read())).toContain(model);
+    expect(host.calls).toHaveLength(1);
+  } finally {
+    await client.close();
+  }
 });

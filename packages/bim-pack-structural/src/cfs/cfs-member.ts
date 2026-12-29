@@ -4,7 +4,7 @@ import { availableStrength, factorText, type CfsCheck } from "./cfs-check";
 import { coldWorkYield } from "./cfs-cold-work";
 import { parseCfsDesignation, cfsGross, type CfsShape } from "./cfs-section";
 import {
-  axialCompression, axialTension, CFS_E, endBearing, screwShear, screwTension, serviceInertia, strongAxisBending, studEndInTrack, studInSlipTrack, webCrippling, webShear,
+  axialCompression, axialTension, CFS_E, endBearing, screwShear, screwTension, serviceInertia, shortColumnCaution, strongAxisBending, studEndInTrack, studInSlipTrack, webCrippling, webShear,
   type CfsHole, type CfsMaterial, type CfsStrength,
 } from "./cfs-strength";
 
@@ -215,6 +215,10 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
 
   if (axial > 0) {
     const pa = add("compression", "Axial compression", "lbf", axial, noted(axialCompression(shape, forAxial.m, { lxIn: L, lyIn, ltIn }, { hole, kPhi }), forAxial.note));
+    // Sheathing holds a stud all along, which is not what the comparison behind this looked at.
+    const caution = sheet || pa === null ? null : shortColumnCaution(shape, { lyIn, ltIn });
+    const last = checks.at(-1);
+    if (caution && last) last.caution = caution;
     if (sheet) checks.push({ key: "sheathing_fasteners", label: "Axial load the sheathing's fasteners can brace", status: input.axialLb / count <= sheet.maxAxialLb ? "ok" : "over", demand: input.axialLb / count, capacity: sheet.maxAxialLb, unit: "lbf", ratio: input.axialLb / count / sheet.maxAxialLb, clause: "S240-15 B3.2.1.1(b)", how: `as stated by ${sheet.source}` });
     if (pa !== null && weak) {
       const alpha = method === "ASD" ? 1.6 : 1;
@@ -359,6 +363,8 @@ export interface CfsCandidate {
   weightLbPerFt: number | null;
   worst: number | null;
   governs: string | null;
+  /** What to compare before relying on it, where a check says so. */
+  caution?: string;
   verdict: "fits" | "rejected";
   reason: string;
 }
@@ -370,7 +376,8 @@ export function selectCfsSection(input: z.output<typeof cfsSelectSchema>): CfsCa
     const r = checkCfsMember({ ...input.member, designation: c.designation, fyKsi: c.fyKsi ?? input.member.fyKsi });
     if ("refused" in r) return { ...blank, verdict: "rejected", reason: r.refused };
     const worst = [...r.checks].sort((a, b) => (b.ratio ?? -1) - (a.ratio ?? -1))[0];
-    const row = { ...blank, weightLbPerFt: cfsGross(r.shape).weightLbPerFt, worst: r.worst, governs: worst?.label ?? null };
+    const caution = r.checks.find((k) => k.caution)?.caution;
+    const row = { ...blank, ...(caution ? { caution } : {}), weightLbPerFt: cfsGross(r.shape).weightLbPerFt, worst: r.worst, governs: worst?.label ?? null };
     const over = r.checks.filter((k) => k.status === "over");
     if (over.length) return { ...row, verdict: "rejected", reason: over.map((k) => `${k.label} at ${(k.ratio ?? 0).toFixed(2)}`).join(", ") };
     const open = r.checks.find((k) => k.status === "unsupported" || k.status === "not_checked");

@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { CheckList, type CfsCheck } from "./cfs-check";
 import { checkCfsMember, shapeOf } from "./cfs-member";
+import { cfsEditionOf, cfsFramingEditionSchema, editionRefusal, sheathedNotSettled, type CfsFramingEdition } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
 import { chordsFromAbove, STORIES, cfsStrapWallSchema } from "./cfs-strap-wall";
 import { CFS_E, CFS_G } from "./cfs-strength";
@@ -26,6 +27,8 @@ const words = z.string().trim().min(3).max(300);
 const strap = cfsStrapWallSchema.shape;
 
 export const cfsShearWallSchema = z.strictObject({
+  /** The edition of S240 and S400 to work it out under. Left out: 2015, the only one worked out so far. */
+  edition: cfsFramingEditionSchema.optional(),
   basis: z.enum(["seismic", "other"]),
   method: z.enum(["ASD", "LRFD"]),
   type: z.enum(["I", "II"]).default("I"),
@@ -60,6 +63,8 @@ export const cfsShearWallSchema = z.strictObject({
   /** What brings the load to the wall: the most of the wall's shear that arrives at one end of it. */
   collector: z.strictObject({ share: plus.max(1), availableLb: plus, source: words }).optional(),
   overstrength: strap.overstrength,
+  /** Seismic wood or steel sheet, S400-20 only: how strong the wall's finish is besides this sheathing, or that there is none. */
+  finish: strap.finish,
   drift: strap.drift,
   above: strap.above,
   /**
@@ -75,6 +80,7 @@ export const cfsShearWallSchema = z.strictObject({
 export type CfsShearWallInput = z.input<typeof cfsShearWallSchema>;
 
 export interface CfsShearWallResult {
+  /** The edition of S240 and S400 it was worked out under. */ readonly edition: CfsFramingEdition;
   readonly checks: readonly CfsCheck[]; readonly passes: boolean; readonly complete: boolean;
   readonly nominalLb: number; readonly expectedLb: number | null; /** Shear the chords, hold-downs and collector are designed for. */ readonly designShearLb: number;
   /** What overturning puts on each chord, here and from above, before gravity. The story below takes it as `above`. */ readonly overturningLb: number; readonly chordCompressionLb: number; readonly upliftLb: number; readonly unitShearPlf: number; readonly openingFactor: number;
@@ -93,6 +99,11 @@ export function checkCfsShearWall(i: z.output<typeof cfsShearWallSchema>): CfsSh
   const board = b.material === "gypsum" || b.material === "fiberboard";
   const clause = seismic ? `S400-15 ${b.material === "wood" ? "E1" : b.material === "steel" ? "E2" : "E6"}` : "S240-15 B5.2";
   const chapter = (seismicPart: string, other: string) => (seismic ? `${clause}.${seismicPart}` : `S240-15 ${other}`);
+  const refused = editionRefusal(i, {
+    clause: !seismic ? "B5.2" : `${clause.slice(-2)}.3.3`, finish: !board,
+    notSettled: sheathedNotSettled({ type: i.type, blocked: b.blocked, faces: b.faces, material: b.material, aspect: h / i.lengthFt }),
+  });
+  if (refused) return { refused };
   if (seismic && i.method !== "LRFD") return { refused: "The seismic check compares strengths at strength level. State LRFD loads." };
   if (i.type === "II" && board) return { refused: "A Type II wall is sheathed with wood structural panels or steel sheet." };
   if (i.type === "II" && (!i.segmentsFt || i.openingHeightFt === undefined)) return { refused: "A Type II wall needs its full-height lengths (segmentsFt) and its tallest opening (openingHeightFt)." };
@@ -214,5 +225,5 @@ export function checkCfsShearWall(i: z.output<typeof cfsShearWallSchema>): CfsSh
   ];
   const elsewhere = new Set(c.checks.filter((x) => x.status === "not_checked" && i.chord.end?.kind === "connector").map((x) => `chord_${x.key}`));
   const complete = list.checks.every((x) => x.status === "ok" || x.status === "over" || elsewhere.has(x.key));
-  return { checks: list.checks, complete, passes: complete && list.checks.every((x) => x.status !== "over"), nominalLb: nominal, expectedLb: expected, designShearLb: V, overturningLb: turning, chordCompressionLb: compression, upliftLb: uplift, unitShearPlf: unit, openingFactor: ca, deflectionIn: deflection, external };
+  return { edition: cfsEditionOf(i), checks: list.checks, complete, passes: complete && list.checks.every((x) => x.status !== "over"), nominalLb: nominal, expectedLb: expected, designShearLb: V, overturningLb: turning, chordCompressionLb: compression, upliftLb: uplift, unitShearPlf: unit, openingFactor: ca, deflectionIn: deflection, external };
 }

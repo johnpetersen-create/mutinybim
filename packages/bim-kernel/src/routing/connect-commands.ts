@@ -1,3 +1,4 @@
+import { exactDrag } from "./trim-end";
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { lengthText, unitSystemOf } from "../display-units";
@@ -230,7 +231,7 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
   const trunkNow = segment(chain.current, trunk.id, "The trunk");
   const endAt = trunkEnd === "start" ? trunkNow.start : trunkNow.end;
   const target = { x: corner.x + onward.x * stub, y: corner.y + onward.y * stub, z: corner.z + onward.z * stub };
-  chain.run({ type: "drag_run", elementId: trunk.id, grip: trunkEnd, delta: { x: r3(target.x - endAt.x), y: r3(target.y - endAt.y), z: r3(target.z - endAt.z) } }, `Running the ${runLabel(model.elements, trunk)} through the corner`);
+  chain.run({ type: "drag_run", ...exactDrag(), elementId: trunk.id, grip: trunkEnd, delta: { x: r3(target.x - endAt.x), y: r3(target.y - endAt.y), z: r3(target.z - endAt.z) } }, `Running the ${runLabel(model.elements, trunk)} through the corner`);
   // The other leg joins it as a branch, pulled back from the corner as far as the takeoff needs.
   const system = systemOf(model, trunk);
   // A drain is drawn the way it flows (routing falls from where it starts): from the branch leg down into the trunk.
@@ -281,7 +282,7 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
     : [0];
   for (const back of backs) {
     if (back > 0 && pull) {
-      const pulled = chain.attempt({ type: "drag_run", ...pull, delta: { x: r3(away.x * back), y: r3(away.y * back), z: r3(away.z * back) } });
+      const pulled = chain.attempt({ type: "drag_run", ...exactDrag(), ...pull, delta: { x: r3(away.x * back), y: r3(away.y * back), z: r3(away.z * back) } });
       if (!pulled.ok) {
         pullRefused = pulled.error.message;
         break;
@@ -291,7 +292,7 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
     if (last.ok) break;
     if (back > 0 && pull) {
       // Put the branch leg back before pulling it further.
-      chain.attempt({ type: "drag_run", ...pull, delta: { x: r3(-away.x * back), y: r3(-away.y * back), z: r3(-away.z * back) } });
+      chain.attempt({ type: "drag_run", ...exactDrag(), ...pull, delta: { x: r3(-away.x * back), y: r3(-away.y * back), z: r3(-away.z * back) } });
     }
   }
   // Short straight branch leg (or same-size run needing a transition): replace the short segment with one continuous branch from the takeoff to its far end.
@@ -652,7 +653,7 @@ function stretchToSide(model: ModelState, cmd: Extract<ConnectCommand, { type: "
     const backoff = Math.max(short, model.settings.connectorToleranceMm);
     if (pieceLength - backoff >= model.settings.minStraightMm - 1e-3) {
       const chain = new Chain(model, exec);
-      const back = chain.attempt({ type: "drag_run", elementId: piece.id, grip: cmd.from.port === "start" ? "start" : "end", delta: { x: r3(-out.x * backoff), y: r3(-out.y * backoff), z: 0 } });
+      const back = chain.attempt({ type: "drag_run", ...exactDrag(), elementId: piece.id, grip: cmd.from.port === "start" ? "start" : "end", delta: { x: r3(-out.x * backoff), y: r3(-out.y * backoff), z: 0 } });
       if (back.ok) {
         const on = chain.attempt({ ...base, points: [hit] });
         if (on.ok) return chain.result(`Continued into the ${runLabel(model.elements, trunk)} with a tap (the end was ${lengthText(t, unitSystemOf(model))} short of it)`);
@@ -727,8 +728,8 @@ export function splitDragRun(model: ModelState, cmd: { readonly elementId: strin
   if (!((flat(along) && plumb(square)) || (plumb(along) && flat(square)))) return null;
   const rest = { ...(cmd.grip ? { grip: cmd.grip } : {}), ...(cmd.reroute ? { reroute: true } : {}) };
   return [
-    { type: "drag_run", elementId: cmd.elementId, delta: along, ...rest },
-    { type: "drag_run", elementId: cmd.elementId, delta: square, ...rest },
+    { type: "drag_run", ...exactDrag(), elementId: cmd.elementId, delta: along, ...rest },
+    { type: "drag_run", ...exactDrag(), elementId: cmd.elementId, delta: square, ...rest },
   ];
 }
 

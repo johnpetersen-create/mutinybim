@@ -76,6 +76,8 @@ export interface PlumbingNodeMeta {
   readonly connectorServices?: readonly string[];
   readonly gasRegulator?: GasRegulatorMeta;
   readonly gasSource?: GasSourceMeta;
+  /** Numbers of the named stacks this fixture's pipe runs through (riser-stacks.ts). */
+  readonly stackNumbers?: readonly string[];
 }
 
 const NODE_META = new WeakMap<DiagramNode, PlumbingNodeMeta>();

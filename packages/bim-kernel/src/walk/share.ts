@@ -76,6 +76,7 @@ const askSchema = z.object({
     z.tuple([count, z.enum(["in", "out", "again"]), seat]),
     z.tuple([count, z.enum(["take", "put"]), z.string().max(200), spot, spot, spot]),
     z.tuple([count, z.literal("try"), z.string().max(200), z.string().max(WALK_USE_MAX_CHARS)]),
+    z.tuple([count, z.literal("toss"), z.string().max(200), spot, spot, spot, z.number().min(-180).max(180), z.number().min(-90).max(90)]),
     z.tuple([count, z.literal("lean"), z.string().max(200), spot, spot, spot, spot, spot, spot, z.number().min(-720).max(720), z.number().min(0).max(90)]),
   ])).max(MAX_ASKS).optional(),
   /** They ran it, and can't go on, or it is over for good. */
@@ -322,6 +323,10 @@ export class WalkRound {
     return this.act("put", partId, at, now);
   }
 
+  toss(partId: string, at: RunPoint, heading: number, pitch: number, now: number): boolean {
+    return this.does([++this.asked, "toss", partId, ...whole(at), heading, pitch], now);
+  }
+
   /** Lean this on its foot there. */
   leanIt(partId: string, at: RunPoint, stands: WalkStands, now: number): boolean {
     return this.does([++this.asked, "lean", partId, ...whole(at), ...whole(stands.at), Math.round(stands.turnDeg * 10) / 10, Math.round(stands.tiltDeg * 10) / 10], now);
@@ -549,6 +554,10 @@ export class WalkRound {
         return true;
       case "try":
         return who ? play.tried(act[2], act[3] || undefined, who) : false;
+      case "toss": {
+        const [, , partId, x, y, z, heading, pitch] = act;
+        return who ? play.toss(who, partId, heading, pitch, { x, y, z }) : false;
+      }
       case "lean": {
         const [, , partId, x, y, z, footX, footY, footZ, turnDeg, tiltDeg] = act;
         return who ? play.putDown(who, { x, y, z }, partId, { at: { x: footX, y: footY, z: footZ }, turnDeg, tiltDeg }) : false;

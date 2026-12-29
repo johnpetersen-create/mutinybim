@@ -189,6 +189,13 @@ export const partCommandSchemas = [
      * on purpose.
      */
     openEnds: z.enum(["refuse", "cap", "leave"]).optional(),
+    /**
+     * The tee, wye or tap a deleted branch left from, on a run that stays.
+     * Absent or "remove": it goes with its branch and the run is plain there.
+     * keep: it stays on the run with that port open (or capped, by
+     * `openEnds`), to route a new branch from. One named in `ids` always goes.
+     */
+    takeoffs: z.enum(["remove", "keep"]).optional(),
     /** Refuse collateral tag removal when replacing a target without a unique successor. */
     preserveTags: z.boolean().optional(),
   }),
@@ -1184,7 +1191,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     const zoneIds = command.policy === "refuse" ? [...zoneRefs, ...plannedRefs, ...recordRefs].map((el) => el.id) : [];
     refuse("has_dependents", `Nothing deleted: this would leave ${what.join(" and ")} pointing at nothing. ${options}.`, [...plan.blocking, ...zoneIds, ...ids]);
   }
-  const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts);
+  const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts, command.takeoffs === "keep");
   if (prunedFittings.length > 0) {
     const docs = documentIndex(model);
     for (const id of prunedFittings) {
@@ -1256,7 +1263,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     viewsUnhidden.push(view.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.
-  const runs = applyRunDelete(working, runPlan, command.openEnds === undefined ? command.policy === "cascade" : command.openEnds === "cap");
+  const runs = applyRunDelete(working, runPlan, command.openEnds === undefined ? command.policy === "cascade" : command.openEnds === "cap", command.takeoffs === "keep");
   // Read the ends the delete opens on the result, the way checks.openEnds reads them.
   if (command.openEnds === "refuse") refuseOpenEnds(model, working, runPlan.cuts);
   const served = applyServiceDelete(reader, working, plan.removed, servicePlan);

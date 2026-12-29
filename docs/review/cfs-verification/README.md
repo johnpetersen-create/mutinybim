@@ -10,6 +10,8 @@ automated test. It is not an engineer's approval of these calculations.
 - `buckling_study.py` takes the buckling differences apart: mesh, corner shape,
   length, and how far the section changes shape. `buckling-study.json` is what
   it printed.
+- `short_columns.py` finds where a closely braced column reads high, over 225
+  sections. `short-columns.json` is what it printed.
 - `outside_programs.py` and `AisiS100Check.cs` run the same cases in three
   programs by other people. `outside-programs.json` is what they gave.
 - `packages/bim-pack-structural/__tests__/cfs-verification.test.ts` and
@@ -29,6 +31,8 @@ Beside it:
 - [matrix.csv](matrix.csv): every comparison, one row each, with the reference,
   both numbers, the tolerance and what it leaves out. `matrix.mts` writes it.
 - [EDITIONS.md](EDITIONS.md): what S240-20, S400-20 and later editions change.
+- [S400-20-WALLS.md](S400-20-WALLS.md): which force each part of an S400-20 wall
+  has to hold, and which walls its rule fits.
 - [EXTERNAL-PROGRAMS.md](EXTERNAL-PROGRAMS.md): the outside projects looked at,
   their licenses and what each was used for.
 
@@ -146,6 +150,19 @@ within 0.001 in.
    narrow section braced that closely and near its limit in compression, compare
    with a finite strip analysis.
 
+   The program now says so on the check. `short_columns.py` takes 225 standard
+   sections (2-1/2 to 12 in deep, 33 to 97 mil), braced equally every way at 3 to
+   10 ft. At 33 and 50 ksi that is 2,112 columns the program checks, and 392 read
+   more than 10% high by the same upper estimate. The caution is on a column
+   braced within 12 web depths whose web is over 55 thicknesses deep:
+
+   - It is on all 392. The most any column without it reads high is 7.8%.
+   - It is on 884, so for more than half of them the difference is under 10%.
+   - The limits were fitted to these sections. They are not from a standard, and
+     other shapes were not tried. Studs braced by sheathing, two studs acting as
+     one, and members held all along don't get it, because they were not compared.
+   - It changes no strength, ratio, status or acceptance.
+
    Splitting the strip's lowest mode into global and distortional parts was
    tried with pyCUFSM 0.2.0's constrained modes. Its results did not agree with
    beam theory for a plain long column, so none are used and the split is open.
@@ -163,7 +180,7 @@ within 0.001 in.
 Findings 1 to 3 are not departures from the standard. The first two are kept as
 decisions CFS-V1 and CFS-V2. **CFS-V1 is open again:** at 4 to 6 ft between
 braces the difference passes the 10% it was to be looked at again for. The
-equations have not changed.
+equations have not changed, and the caution doesn't settle it.
 [The ledger](../../structural-decisions/steel-verification.md) has both.
 
 ## Read against the standards' own text

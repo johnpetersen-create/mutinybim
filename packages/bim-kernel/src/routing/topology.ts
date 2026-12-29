@@ -56,6 +56,7 @@ interface FittingComponentAnalysis {
  * A fitting cluster is anchored when:
  * - it contains a hosted inline accessory on a live segment, OR
  * - it touches at least one live `run_segment` or `load_point`, OR
+ * - it is a branch takeoff on a live segment with a cap on its port (a plugged branch), OR
  * - it bridges at least two distinct part connectors (direct `join_parts`), OR
  * - it is a single `cap` sealing one part connector.
  *
@@ -101,6 +102,9 @@ function analyzeFittingComponent(
       } else if (target.kind === "run_fitting" && !seen.has(target.id)) {
         seen.add(target.id);
         queue.push(target);
+        // A plugged branch: a cap straight on a takeoff that sits on a live run.
+        const [cap, takeoff] = target.fittingType === "cap" ? [target, cur] : [cur, target];
+        if (cap.fittingType === "cap" && isBranchTakeoff(takeoff) && takeoff.host && !excluded?.has(takeoff.host.segmentId) && elements[takeoff.host.segmentId]?.kind === "run_segment") hasRunOrLoadAnchor = true;
       }
     }
   }
@@ -140,7 +144,7 @@ export function orphanedFittingReason(
 
   if (liveLinks.length === 0) {
     if (isBranchTakeoff(el) && el.host && !excluded?.has(el.host.segmentId) && elements[el.host.segmentId]?.kind === "run_segment") {
-      return "dead_branch_takeoff";
+      return el.branchKept ? null : "dead_branch_takeoff";
     }
     return "zero_links";
   }
@@ -216,7 +220,7 @@ export type BranchSeed =
 export function collectBranchElements(
   elements: Elements,
   seed: BranchSeed,
-  options: { readonly includeSubBranches?: boolean } = {},
+  options: { readonly includeSubBranches?: boolean; readonly keepTakeoffs?: boolean } = {},
 ): BranchCollection {
   const includeSubBranches = options.includeSubBranches ?? true;
   const startIds: ElementId[] = [];
@@ -272,6 +276,9 @@ export function collectBranchElements(
       if (isBranchTakeoff(el) && el.host) {
         takeoffIds.push(id);
         trunkSet.add(el.host.segmentId);
+        // A kept double fitting can still feed the opposite branch. Cross it
+        // only when taking the whole fitting or its host out.
+        if (options.keepTakeoffs && !visited.has(el.host.segmentId) && !startIds.includes(id)) continue;
       }
       for (const [, link] of linksOf(el)) {
         const target = elements[link.elementId];
@@ -292,7 +299,10 @@ export function collectBranchElements(
     elementIds: [...segmentIds, ...fittingIds],
     segmentIds,
     fittingIds,
-    takeoffIds,
+    takeoffIds: takeoffIds.filter((id) => {
+      const el = elements[id];
+      return el?.kind === "run_fitting" && el.host && trunkSet.has(el.host.segmentId);
+    }),
     trunkIds: [...trunkSet],
     freedParts: [...freedMap.values()],
   };

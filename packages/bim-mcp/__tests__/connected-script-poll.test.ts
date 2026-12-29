@@ -126,3 +126,83 @@ describe("while a person decides", () => {
     expect(await result).toMatchObject({ ok: false, applied: { status: "pending", apply_id: pending.apply_id } });
   });
 });
+
+describe("pending read-only renders", () => {
+  const printing = { status: "pending", model_id: target.model_id, run_id: "run_1", waiting_for: "rendering" };
+  const printed = { status: "reported", run_id: "run_1", exported_files: [{ file_name: "sheets.pdf" }] };
+
+  function print() {
+    const client = new Client({ name: "connected-print", version: "1" });
+    const call = jest.spyOn(client, "callTool").mockResolvedValueOnce(reply({ findings: [] }));
+    const run = () => runConnectedScript(client, target, "print", { apply: true, acceptReports: true, values: { sheets: 2 } });
+    return { call, run };
+  }
+
+  it("follows the same run on this connection until it has the exported file", async () => {
+    const { call, run } = print();
+    call.mockResolvedValueOnce(reply(printing)).mockResolvedValueOnce(reply(printing)).mockResolvedValueOnce(reply(printed));
+    const result = run();
+    await jest.advanceTimersByTimeAsync(500);
+    expect(await result).toMatchObject({ ok: true, preview: printed, applied: null });
+    const polls = call.mock.calls.slice(1);
+    expect(polls.map(([request]) => request)).toEqual(Array(3).fill({
+      name: "bim_run_script", arguments: { ...target, script: { source: "print" }, values: { sheets: 2 } },
+    }));
+    expect(polls.map(([, , options]) => options?.timeout)).toEqual([180_000, 179_750, 179_500]);
+  });
+
+  it.each([
+    { ...printing, run_id: "" },
+    { ...printing, model_id: "another-model" },
+    { ...printing, waiting_for: "approval" },
+  ])("does not retry an unverified render (%#)", async receipt => {
+    const { call, run } = print();
+    call.mockResolvedValueOnce(reply(receipt));
+    expect(await run()).toMatchObject({ ok: false, preview: receipt, applied: null });
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { ...printed, run_id: "another-run" },
+    { ...printed, model_id: "another-model" },
+    { status: "previewed", apply_with: { args } },
+  ])("does not consume another result or start an apply (%#)", async receipt => {
+    const { call, run } = print();
+    call.mockResolvedValueOnce(reply(printing)).mockResolvedValueOnce(reply(receipt));
+    const result = run();
+    await jest.advanceTimersByTimeAsync(250);
+    expect(await result).toMatchObject({ ok: false, preview: printing, applied: null });
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops on a refused replay when the caller loses access", async () => {
+    const { call, run } = print();
+    const refused = { status: "refused", message: "Access changed" };
+    call.mockResolvedValueOnce(reply(printing)).mockResolvedValueOnce(reply(refused));
+    const result = run();
+    await jest.advanceTimersByTimeAsync(250);
+    expect(await result).toMatchObject({ ok: false, preview: refused, applied: null });
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([ErrorCode.RequestTimeout, ErrorCode.ConnectionClosed])("keeps the receipt if a poll is interrupted (%#)", async code => {
+    const { call, run } = print();
+    call.mockResolvedValueOnce(reply(printing)).mockRejectedValueOnce(new McpError(code, "interrupted"));
+    const result = run();
+    await jest.advanceTimersByTimeAsync(250);
+    expect(await result).toMatchObject({ ok: false, preview: printing, applied: null });
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the original pending reply when the initial call consumes the polling budget", async () => {
+    const { call, run } = print();
+    call.mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 179_900));
+      return reply(printing);
+    });
+    const result = run();
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(await result).toMatchObject({ ok: false, preview: printing, applied: null });
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+});

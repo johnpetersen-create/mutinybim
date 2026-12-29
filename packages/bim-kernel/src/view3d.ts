@@ -11,7 +11,7 @@ import { componentBaseMm, storedComponentHeightMm } from "./elements/component-b
 import { elementSlots, elementValues, freezeElements } from "./store";
 import { activePackSet } from "./packs/scope";
 import type { PackSet } from "./packs/set";
-import type { RunPoint } from "./routing/types";
+import { aabbOf, type Aabb3, type Point3 } from "./math/point-bounds";
 import { VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE, VIEW_WALKER_FEATURE, walkProfileNeedsWalker, walkProfileSchema, type WalkProfile } from "./walk/body";
 import type { DetailLevel, ViewProps } from "./documents";
 import { gridArcOf } from "./datums/grid-curve";
@@ -35,7 +35,7 @@ import { walkLabelSchema, walkPointSchema, walkRadiusSchema } from "./walk/place
  * World millimetres: plan x east, y north, z up from project zero.
  */
 
-export type Point3 = RunPoint;
+export { aabbOf, type Aabb3, type Point3 } from "./math/point-bounds";
 
 /** Where a saved 3D view looks from. Its projection is the view's `projection` prop. */
 export interface View3dCamera {
@@ -57,11 +57,6 @@ export interface CropBox3d {
 
 export const CROP_FACES = ["x+", "x-", "y+", "y-", "z+", "z-"] as const;
 export type CropFace = (typeof CROP_FACES)[number];
-
-export interface Aabb3 {
-  readonly min: Point3;
-  readonly max: Point3;
-}
 
 /** A plane as `normal · p + constant >= 0` on the kept side. */
 export interface KeepPlane {
@@ -231,16 +226,6 @@ export function insideBox(box: CropBox3d, q: Point3, toleranceMm = 0): boolean {
 /** World axis-aligned bounds of the box. */
 export function boxAabb(box: CropBox3d): Aabb3 {
   return aabbOf(boxCorners(box));
-}
-
-export function aabbOf(points: readonly Point3[]): Aabb3 {
-  let min = p(Infinity, Infinity, Infinity);
-  let max = p(-Infinity, -Infinity, -Infinity);
-  for (const q of points) {
-    min = p(Math.min(min.x, q.x), Math.min(min.y, q.y), Math.min(min.z, q.z));
-    max = p(Math.max(max.x, q.x), Math.max(max.y, q.y), Math.max(max.z, q.z));
-  }
-  return { min, max };
 }
 
 /** An unturned box over world bounds. */

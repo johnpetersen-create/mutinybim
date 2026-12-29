@@ -25,6 +25,7 @@ import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "
 import { analyzeSiteUtilities, requiredCoverMm, resolveGradingSurfaceEvaluator, segmentCenterFromInvertsMm, segmentEndInvertsMm, segmentOuterDiamMm } from "./utility-checks";
 import { CIVIL_UTILITY_GROUND_PROFILE_READ } from "./utility-ground-profile";
 import { CIVIL_CAD_UTILITY_REVISION_READ } from "./cad-utility-revision";
+import { CIVIL_CAD_SURVEY_REGRADE_READ } from "./cad-survey-regrade";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { CIVIL_CLEAR_VISION_READ } from "./clear-vision";
@@ -39,6 +40,7 @@ import { CIVIL_ROAD_REPORT_READ } from "./road-report";
 import { CIVIL_SLOPE_TIE_IN_READ } from "./slope-tie-in";
 import { CIVIL_SITE_YIELD_READ } from "./site-yield";
 import { CIVIL_MASSING_FIT_READ } from "./massing-fit";
+import { CIVIL_MASSING_COMPARE_READ } from "./massing-compare";
 import { CIVIL_ZONING_ENVELOPE_READ } from "./zoning-envelope";
 import { CIVIL_FEATURE_LINE_EXCHANGE_READ } from "./feature-line-exchange";
 import { CIVIL_STREET_REFERENCE_READ } from "./street-reference";
@@ -638,12 +640,14 @@ export const CIVIL_PACK_READS: readonly PackReadDef[] = [
   CIVIL_SITE_DIAGNOSTICS_READ,
   CIVIL_UTILITY_GROUND_PROFILE_READ,
   CIVIL_CAD_UTILITY_REVISION_READ,
+  CIVIL_CAD_SURVEY_REGRADE_READ,
   CIVIL_SITE_CONSTRAINTS_READ,
   CIVIL_SITE_EVIDENCE_PINS_READ,
   CIVIL_PLANT_LIST_READ,
   CIVIL_SLOPE_TIE_IN_READ,
   CIVIL_SITE_YIELD_READ,
   CIVIL_MASSING_FIT_READ,
+  CIVIL_MASSING_COMPARE_READ,
   CIVIL_ZONING_ENVELOPE_READ,
   CIVIL_FEATURE_LINE_EXCHANGE_READ,
   CIVIL_ROAD_REPORT_READ,

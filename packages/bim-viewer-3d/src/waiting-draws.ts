@@ -25,7 +25,7 @@ export class StandIn extends THREE.Object3D {
   private made: THREE.Object3D | null = null;
 
   /** `boundingBox` is in scene metres and holds all of it. `sample` needs the same shaders. */
-  constructor(readonly boundingBox: THREE.Box3, readonly sample: THREE.Object3D, private readonly make: () => THREE.Object3D) {
+  constructor(readonly boundingBox: THREE.Box3, public sample: THREE.Object3D, private readonly make: () => THREE.Object3D) {
     super();
     this.matrixAutoUpdate = false;
   }

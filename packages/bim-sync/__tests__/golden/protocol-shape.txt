@@ -135,6 +135,7 @@ questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
+routingDragGrade = routing:drag_grade
 routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
 routingPipePlanHeadings = routing:pipe_plan_headings
@@ -207,6 +208,7 @@ viewsSiteImagery = views:site_imagery
 viewsSurfaceColors = views:surface_colors
 viewsTemplates = views:templates
 viewsTypLabels = views:typ_labels
+viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
@@ -352,6 +354,7 @@ questions:forward_person
 questions:threads
 routing:connect_into
 routing:connect_into_points
+routing:drag_grade
 routing:fitting_finish
 routing:insert_part
 routing:pipe_plan_headings
@@ -411,6 +414,7 @@ views:site_imagery
 views:surface_colors
 views:templates
 views:typ_labels
+views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
@@ -556,6 +560,7 @@ questions:forward_person
 questions:threads
 routing:connect_into
 routing:connect_into_points
+routing:drag_grade
 routing:fitting_finish
 routing:insert_part
 routing:pipe_plan_headings
@@ -614,6 +619,7 @@ views:site_imagery
 views:surface_colors
 views:templates
 views:typ_labels
+views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2

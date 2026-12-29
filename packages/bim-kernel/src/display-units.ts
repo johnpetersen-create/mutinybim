@@ -1,4 +1,4 @@
-import { formatter, parseToSI, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty, UnitError, type DisplayProfile, type Formatter, type Kind, type UnitCode } from "@permitzip/bim-units";
+import { convert, formatter, parseToSI, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty, UnitError, type DisplayProfile, type Formatter, type Kind, type UnitCode } from "@permitzip/bim-units";
 import type { ModelSettings } from "./types";
 
 /**
@@ -132,7 +132,12 @@ const LOW_SLOPE = 2 / 12;
  * percent (`2%`) as floors, drains and roofs that fall to drains print theirs.
  */
 export function pitchText(rise: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
-  if (units !== "metric") return `${Math.round(rise * 12 * 10) / 10} in 12`;
+  if (units !== "metric") {
+    // Preserve exact sixteenths of an inch without adding digits to arbitrary angles.
+    const inches = rise * 12;
+    const fraction = Math.round(inches * 16) / 16;
+    return `${Math.abs(inches - fraction) < 1e-9 ? fraction : Math.round(inches * 10) / 10} in 12`;
+  }
   if (Math.abs(rise) < LOW_SLOPE - 1e-9) return METRIC_SLOPE(rise);
   return `${Math.round((Math.atan(rise) * 180 * 10) / Math.PI) / 10}°`;
 }
@@ -179,6 +184,22 @@ const METRIC_AREA = formatter("area", PROFILE_METRIC_MM, { precision: { kind: "d
 export function areaText(mm2: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   if (units === "metric") return METRIC_AREA(mm2 * SI_PER_MM * SI_PER_MM);
   return `${Math.round(mm2 / MM2_PER_FT2).toLocaleString("en-US")} sq ft`;
+}
+
+const fineAreaNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const decimalAreaNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+/** An area in mm² for findings where a small positive patch must stay visible.
+ * Switch to square inches or square millimetres before ordinary display rounding loses detail. */
+export function fineAreaText(mm2: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  const metric = units === "metric";
+  if (metric && (mm2 === 0 || Math.abs(mm2) >= 100_000)) return areaText(mm2, units);
+  if (!metric && (mm2 === 0 || Math.abs(mm2) >= MM2_PER_FT2)) {
+    return `${decimalAreaNumber.format(convert(mm2, "mm2", "ft2"))} ft²`;
+  }
+  const small = metric ? mm2 : convert(mm2, "mm2", "in2");
+  const text = Math.abs(small) < 0.01 ? (mm2 < 0 ? ">-0.01" : "<0.01") : fineAreaNumber.format(small);
+  return `${text} ${metric ? "mm²" : "in²"}`;
 }
 
 /**

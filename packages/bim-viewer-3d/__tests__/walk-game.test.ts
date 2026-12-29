@@ -659,6 +659,16 @@ it.each([
   played.mockRestore();
 });
 
+it("charges a slow visible frame to the full game clock", () => {
+  const { run, walk, camera, last } = walkIn([0, 1.65, 12], [0, 1.65, 0], { ...game, timeLimitSeconds: 2 });
+  run.begin("chef");
+  run.step(walk.pose(), camera, 0.25, false, 1.1);
+  expect(last().status.phase).toBe("playing");
+  run.step(walk.pose(), camera, 0.25, false, 1.1);
+  expect(last().status.phase).toBe("time_up");
+  walk.stop();
+});
+
 it.each([
   ["complete", { rules: [{ id: "over", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "sound", sound: "bell", place: "bell-out" }, { kind: "end", won: true }] }] }],
   ["lost", { rules: [{ id: "over", when: [{ kind: "timer", seconds: 2 }], do: [{ kind: "sound", sound: "bell", place: "bell-out" }, { kind: "end" }] }] }],
@@ -709,4 +719,48 @@ it("goes on when someone changes the game or the building: an NPC is added, a pl
   tick(0.1);
   expect(last().status).toMatchObject({ phase: "complete", score: 15 });
   walk.stop();
+});
+
+it("uses the actual view pitch and heading when throwing a carried item", () => {
+  const practice: WalkGame = {
+    ...game, roles: [{ id: "server", name: "Server", start: "counter" }],
+    bindings: { ...game.bindings, places: { ...game.bindings.places, goal: at(7000, 2800) } },
+    objectives: [{ id: "exit", kind: "reach", role: "server", label: "Exit", at: "table" }],
+    rules: [{ id: "scoreIt", when: [{ kind: "through", part: "plate" }], do: [{ kind: "count", counter: "score", by: 2 }] }],
+    items: [{ part: "plate", name: "Ball", at: "counter", toss: { target: "goal", heightMm: 2440, openingMm: 229,
+      radiusMm: 115, edgeMm: 10, loftDeg: 48, speedMmPerSec: 7100, releaseMm: 1700, bounce: 0.7, returnSeconds: 3,
+      handling: { passSpeedMmPerSec: 8500, reachMm: 680, pushMmPerSec: 5000,
+        follow: [{ seconds: 0, sideMm: 110, aheadMm: 300, belowMm: 270 }, { seconds: 0.3, sideMm: 80, aheadMm: 480, belowMm: -50 }] } } }],
+  };
+  const { run, stand, tick, last, walk } = walkIn([7, 1.65, 1.2], [6.9, 1.2, 0], practice);
+  run.begin("server");
+  stand([7, 1.65, 1.2], [6.9, 1.2, 0]);
+  tick(0.1);
+  expect(run.facing()?.action).toBe("Pick up");
+  run.use();
+  stand([7, 1.65, 1.2], [7, 0, 0.2]);
+  tick(0.1);
+  expect(run.facing()?.action).toBe("Set down");
+  stand([7, 1.65, 1.2], [7, 1.65, 0.2]);
+  tick(0.1);
+  expect(run.facing()?.action).toBe("Pass");
+  stand([7, 1.65, 1.2], [7, 0.95, 0.2]);
+  tick(0.1);
+  expect(run.facing()?.action).toBe("Dribble");
+  run.use();
+  tick(0.1);
+  expect(run.holding(walk.pose())?.[1]?.grip.kind).toBe("push");
+  tick(0.5);
+  expect(run.facing()?.action).toBe("Dribble");
+  stand([7, 1.65, 1.2], [7, 1.65 + Math.tan(11 * Math.PI / 180), 0.2]);
+  tick(0.1);
+  expect(run.facing()?.action).toBe("Throw");
+  run.use();
+  tick(0.04);
+  const early = run.holding(walk.pose())?.[1]?.frame.position.y ?? Infinity;
+  tick(0.2);
+  expect(run.holding(walk.pose())?.[1]?.frame.position.y).toBeGreaterThan(early);
+  tick(1.36);
+  expect(run.holding(walk.pose())).toBeNull();
+  expect(last().status.score).toBe(2);
 });

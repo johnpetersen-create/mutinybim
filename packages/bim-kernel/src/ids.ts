@@ -31,6 +31,9 @@ export const REGISTRY_ID_MAX_LENGTH = 96;
  */
 export const ELEMENT_ID_MAX_LENGTH = 200;
 
+/** A named feature within a single element, such as a wall cut or a slab thickening. */
+export const ELEMENT_FEATURE_ID_PATTERN = /^[A-Za-z0-9_.-]{1,40}$/;
+
 /**
  * The longest detail group key, in characters: the name a set of drawing items
  * shares so they select and move together. A key derived from another

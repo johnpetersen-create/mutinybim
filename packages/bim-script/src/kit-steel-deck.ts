@@ -61,6 +61,8 @@ export interface SteelDeckInfo {
   readonly hostId: string | null;
   /** The framing could be laid out. Says nothing of its strength: read engineering for that. */
   readonly complete: boolean;
+  /** The recorded editions it was worked out under. Null where none is usable, or none is needed. */
+  readonly editions: { readonly s100: string | null; readonly s240: string | null; readonly s400: string | null };
   /** none: no loads stated. open: something is unchecked or unsettled. over: something fails. complete: every member, connection and item is settled. */
   readonly engineering: "none" | "open" | "over" | "complete";
   readonly members: readonly SteelDeckMember[];
@@ -105,7 +107,7 @@ function info(ctx: ScriptContext, call: string, el: BimElement): SteelDeckInfo {
     id: r.id, hostId: r.hostId, complete: r.complete, engineering: r.engineering, openings: r.openings,
     trusses: r.trusses.map((t) => ({ part: t.partId, mark: t.mark, spanMm: t.spanMm, plies: t.plies, supplier: t.supplier, bearings: t.bearings.map((b) => ({ id: b.id, on: b.on })) })),
     members: r.members.map((m) => ({ key: m.key, id: m.id, role: m.role, designation: m.designation, lengthMm: m.lengthMm, slope: m.slope, beam: m.beam, plies: m.plies, openingId: m.openingId ?? null, punchoutsMm: m.punchoutsMm ?? [], from: point(m.a), to: point(m.b), topMm: round(m.zMax), bottomMm: round(m.zMin), supports: m.supports, by: by.get(m.key) ?? "" })),
-    cutList: cfsDeckCutList(r.members), takeoff: cfsDeckTakeoff(r), screws: cfsDeckFasteners(r), code: r.code.ok ? `AISI S100-${r.code.record.edition}` : r.code.reason,
+    cutList: cfsDeckCutList(r.members), takeoff: cfsDeckTakeoff(r), screws: cfsDeckFasteners(r), code: r.code.ok ? `AISI S100-${r.code.record.edition}` : r.code.reason, editions: r.editions,
     design: r.rows.map((d) => ({ target: d.target, designation: d.designation, members: d.members, governs: d.governs, spansFt: d.spansFt, status: d.status, worst: d.checks.reduce<number | null>((w, c) => (c.ratio === null ? w : Math.max(w ?? 0, c.ratio)), null), why: d.why, checks: d.checks, reactions: d.reactions })),
     separate: r.items, supportLoads: r.supportLoads, unresolved: r.unresolved, acceptance: r.choice === "none" ? null : { state: r.choice, despite: r.despite }, saved: r.saved, stale: r.stale,
     rolling: r.rolling.map((x) => ({ designation: x.designation, ...x.rolling })), findings: r.findings.map((f) => ({ severity: f.severity, code: f.code, message: f.message })),

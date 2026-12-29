@@ -7,11 +7,11 @@ import Thermometer from 'lucide-react/icons/thermometer'
 import Wind from 'lucide-react/icons/wind'
 import { ADDON_UI } from '@permitzip/bim-pack-mechanical/ui'
 import type { BuildingModelRibbonContext } from '../building-model-ribbon'
+import { THERMAL_LOADS_RAIL_ID } from './thermal-rail'
 import { contributionsFrom, tabsFrom } from '../contributions/screens'
 import type { PartSectionProps, RailSectionProps, RouteSectionProps, RunSectionProps, SpaceLoadsSectionProps } from '../contributions/types'
 
 const RAIL_ID = ADDON_UI.slots[0].id
-const THERMAL_LOADS_RAIL_ID = 'thermal-loads-panel'
 const KITCHEN_HEAT_RAIL_ID = 'kitchen-heat-panel'
 
 function automationRail(initial: 'system' | 'points' | 'sequence' | 'proof' | 'bacnet' | 'alarms' | 'trends' | 'commissioning') {

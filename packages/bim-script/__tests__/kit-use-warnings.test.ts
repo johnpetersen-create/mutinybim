@@ -38,6 +38,14 @@ describe("kit-use-warnings", () => {
     expect(found).toHaveLength(1);
   });
 
+  it("says why a command that exists can't be in a script, not that there is no such command", () => {
+    const found = kitUseWarnings(script("defineScript", '  ctx.edit({ type: "insert_library_view", viewId: "v" });\n  ctx.edit({ type: "create_sheet_set", name: "Permit" });'));
+    expect(found.map((w) => w.message)).toEqual([
+      expect.stringMatching(/isn't built yet, so a script can't make one\. Make a view with documents\.detailView/),
+      expect.stringMatching(/Sheet sets aren't built yet, so a script can't make one/),
+    ]);
+  });
+
   it("leaves a script's own variable alone, and a namespace it didn't import, and comments", () => {
     expect(kitUseWarnings(script("defineScript, parts", '  const parts = ctx.model.ofKind("part");\n  const names = parts.map((p) => p.id);\n  parts.sortBy(names);'))).toEqual([]);
     expect(kitUseWarnings(script("defineScript", "  documents.everything(ctx);"))).toEqual([]);

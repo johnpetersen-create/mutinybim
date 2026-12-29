@@ -395,6 +395,18 @@ describe("terminal selection", () => {
     expect(resolve({ category: "duct_accessory", connectors: [duct("in", "supply_air", 150)] }).excludedReason).toBe("not_air_terminal");
   });
 
+  it("rejects a live terminal once its part type is deleted", () => {
+    const elements = fixture({ connectors: [duct("neck", "supply_air", 150)] });
+    expect(resolveAirTerminalFlow(elements, "terminal")).toMatchObject({
+      usable: true, connectors: [{ flowM3s: cfm(150) }],
+    });
+
+    const deletedType = { ...elements.custom!, deleted: true };
+    expect(resolveAirTerminalFlow({ ...elements, custom: deletedType }, "terminal")).toMatchObject({
+      usable: false, connectors: [], issues: [{ code: "missing_part_type" }],
+    });
+  });
+
   it("reports missing records, deleted parts and incomplete definitions", () => {
     const elements = fixture({ connectors: [] });
     const terminal = elements.terminal!;

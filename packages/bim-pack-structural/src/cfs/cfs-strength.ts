@@ -242,6 +242,23 @@ export function globalColumnStress(g: CfsGross, l: CfsLengths) {
   return { fcreKsi: Math.min(ey, both), mode: ey < both ? "weak-axis buckling" : "flexural-torsional buckling", exKsi: ex, eyKsi: ey, twistKsi: twist };
 }
 
+/** Closer than this, in web depths, and with a web thinner than this, in thicknesses: where the closed form was found to read high. */
+const SHORT = 12;
+const SLENDER = 55;
+/**
+ * A column braced at close spacing with a deep, thin web. Section E2 moves the
+ * section whole as it buckles. A finite strip analysis lets it change shape as
+ * well, and reads lower. This says where, and changes no strength. The limits
+ * come from docs/review/cfs-verification/short-columns.json: every single
+ * section there whose strength read more than 10% high is inside them. A member
+ * held all along (1 in here) was not compared, and is not a matter of braces.
+ */
+export function shortColumnCaution(s: CfsShape, l: Pick<CfsLengths, "lyIn" | "ltIn">): string | null {
+  const braced = Math.min(l.lyIn, l.ltIn);
+  if (braced <= 1 || braced > SHORT * s.depthIn || s.depthIn <= SLENDER * s.thicknessIn) return null;
+  return `Braced every ${Math.round(braced * 10) / 10} in, ${(braced / s.depthIn).toFixed(1)} web depths. A deep, thin section braced this closely can change shape as it buckles, which S100's equation for buckling of the whole member leaves out, so this strength can read more than 10% high. Compare it with a finite strip analysis if it is near its limit.`;
+}
+
 /** Compression: the least of E2 with E3.1, and E4. */
 export function axialCompression(s: CfsShape, m: CfsMaterial, l: CfsLengths, o: CfsOptions = {}): CfsStrength {
   const no = blocked(s, m, o, "E");

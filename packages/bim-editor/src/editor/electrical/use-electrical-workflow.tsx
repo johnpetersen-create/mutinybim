@@ -11,9 +11,11 @@ import type { NecEdition } from '@permitzip/bim-calc'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { newElementId } from '../placement'
+import type { WorkflowServices } from '../contributions/types'
 import type { SubmitCommand } from '../views-sheets/types'
 import { AddToCircuitDialog } from './AddToCircuitDialog'
 import { ApplyTemplateDialog } from './ApplyTemplateDialog'
+import { BranchWireSettingsDialog } from './BranchWireSettingsDialog'
 import { CheckPanel } from './CheckPanel'
 import { ElectricalTypesDialog, type ElectricalTypesTab } from './ElectricalTypesDialog'
 import { RebalanceDialog } from './RebalanceDialog'
@@ -41,6 +43,8 @@ import { buildPhotometricsHeatmap, type PhotometricsHeatmapMode } from './photom
 export interface ElectricalWorkflowInput {
   /** The host project, for its Code Study's NEC edition. */
   readonly projectId: string
+  readonly actorName: string
+  readonly modelCopy?: WorkflowServices['modelCopy']
   readonly model: ModelState | null
   readonly selectedIds: readonly string[]
   /** Null when editing is allowed; otherwise why not, in the operator's words. */
@@ -144,6 +148,9 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
   const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId, model ? modelElectricalCodeContext(model) : null)
   const capacityTargets = useCapacityTargets(projectId)
   const [dialog, setDialog] = useState<DialogState>(null)
+  // Keep an unfinished circuit edit mounted while its project defaults are open.
+  const [wireSettingsOpen, setWireSettingsOpen] = useState(false)
+  const openWireSettings = () => setWireSettingsOpen(true)
   const [dock, setDock] = useState<Dock>(null)
   // The docked schedule: which record is open lives in the page address, so Back and reload restore it.
   const docked = useDockedSchedule(DOCK)
@@ -301,6 +308,7 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
     serviceSize: { run: () => setDialog({ kind: 'service' }), blocked: null },
     serviceLayout: { run: () => setDialog({ kind: 'layout', seed: null }), blocked: editBlocked ?? (model ? null : 'The model is still loading.') },
     balance: { run: () => setDialog({ kind: 'rebalance', panelId: panelFor() }), blocked: editBlocked ?? (hasCircuits ? null : PLACE_PANEL_FIRST) },
+    wireSettings: { run: openWireSettings, blocked: model ? null : 'The model is still loading.' },
     types: { run: () => setDialog({ kind: 'types', tab: 'connection' }), blocked: model ? null : 'The model is still loading.' },
     templates: { run: () => setDialog(templateCount > 0 ? { kind: 'template', name: null } : { kind: 'types', tab: 'template' }), blocked: editBlocked ?? (hasCircuits ? null : PLACE_PANEL_FIRST) },
     photometrics3d: {
@@ -400,6 +408,7 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
             submit={submit}
             onPanel={(id) => openPanelView(id)}
             onClose={() => setPanelViewId(null)}
+            onWireSettings={openWireSettings}
             onEditCircuit={(linkId) => setDialog({ kind: 'edit', linkId })}
             onFeed={(id) => openFeed(id)}
             nec={nec}
@@ -570,8 +579,22 @@ export function useElectricalWorkflow(input: ElectricalWorkflowInput): Electrica
           onCancel={() => setDialog({ kind: 'layout', seed: dialog.seed, draft: dialog.draft })}
         />
       )}
-      {dialog?.kind === 'edit' && <EditCircuitDialog model={model} linkId={dialog.linkId} submit={submit} onClose={() => setDialog(null)} sizing={{ edition: nec.necEdition, engine: nec.engine }} />}
+      {dialog?.kind === 'edit' && <EditCircuitDialog onWireSettings={openWireSettings} model={model} linkId={dialog.linkId} submit={submit} onClose={() => setDialog(null)} sizing={{ edition: nec.necEdition, engine: nec.engine }} />}
       {dialog?.kind === 'controls' && <EditControlsDialog model={model} selectedIds={selectedIds} submit={submit} onSelect={select} onClose={() => setDialog(null)} />}
+      {wireSettingsOpen && (
+        <BranchWireSettingsDialog
+          key={JSON.stringify([input.modelCopy?.scope, input.modelCopy?.generation, model.modelId])}
+          model={model}
+          actorName={input.actorName}
+          editBlocked={editBlocked}
+          submit={submit}
+          onClose={() => setWireSettingsOpen(false)}
+          {...(!dialog ? { onEditCircuit: (linkId: string) => {
+            setWireSettingsOpen(false)
+            setDialog({ kind: 'edit', linkId })
+          } } : {})}
+        />
+      )}
       {schedules.overlay}
     </>
   ) : null

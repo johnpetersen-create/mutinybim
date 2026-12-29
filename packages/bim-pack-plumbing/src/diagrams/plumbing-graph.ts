@@ -1,6 +1,7 @@
 import { systemRules, elementsOfKind, drainSystemKinds } from "@permitzip/bim-kernel";
 import type { DiagramBuildContext, MepSystem, BimElement, ElementId, DiagramHints, DiagramGraph, DiagramNode, DiagramPipe } from "@permitzip/bim-kernel";
-import { copyPlumbingNodeMeta, plumbingTrees } from "./plumbing-topology";
+import { copyPlumbingNodeMeta, getPlumbingNodeMeta, plumbingTrees, setPlumbingNodeMeta } from "./plumbing-topology";
+import { markStackNumbers } from "./riser-stacks";
 
 /**
  * The plumbing riser graph, read from routed piping: one tree per plumbing
@@ -69,6 +70,9 @@ function rerootAt(root: DiagramNode, targetElementId: string): DiagramNode | nul
     });
     prevChild = rebuilt;
   }
+  // What now hangs off the fixture stands for its vent, so it says which stack that vent joins.
+  const stackNumbers = getPlumbingNodeMeta(path[path.length - 1] as DiagramNode)?.stackNumbers;
+  if (prevChild && stackNumbers) setPlumbingNodeMeta(prevChild, { ...getPlumbingNodeMeta(prevChild), stackNumbers });
   return prevChild;
 }
 
@@ -87,7 +91,7 @@ export function plumbingDiagramGraph(elements: Elements, hints: DiagramHints = {
     reads.add(system.id);
     if (hidden.has(system.id)) continue;
     for (const tree of plumbingTrees(elements, system, hidden, context.units)) {
-      for (const id of tree.reads) reads.add(id);
+      for (const id of [...tree.reads, ...markStackNumbers(elements, tree.root)]) reads.add(id);
       pipes.push(...tree.pipes);
       roots.push(tree.root);
     }

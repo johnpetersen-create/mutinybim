@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import {
   bindWalkGame,
+  releaseFor,
+  type WalkThrow,
+  type Release,
   carryRefusalText,
   leanProblemText,
   DEFAULT_WALKER_BODY,
@@ -34,7 +37,7 @@ import type { Wardrobe } from "./walk-avatars";
 import { WalkBeacon } from "./walk-beacon";
 import { CarriedPart } from "./walk-carried";
 import type { ClimbedPart } from "./walk-climb";
-import type { Held } from "./walk-grip";
+import type { Held, HandHold } from "./walk-grip";
 import { findLean, type LeanSpot } from "./walk-lean";
 import { type WalkPartUse, type WalkPlay, type WalkPlayHost, type WalkPrompt } from "./walk-play";
 import { WalkSign } from "./walk-sign";
@@ -182,6 +185,7 @@ export class WalkGameRun {
   private readonly spare = new THREE.Vector3();
   private readonly toItem = new THREE.Vector3();
   private camera: THREE.Camera | null = null;
+  private gesture: { at: number; hold: HandHold; points: NonNullable<NonNullable<WalkThrow["handling"]>["follow"]> } | null = null;
   private pose: WalkPose | null = null;
   private lastPenalty: WalkGameView["lastPenalty"] = null;
   private said: { readonly key: number; readonly text: string; readonly from: string | null; left: number }[] = [];
@@ -387,6 +391,7 @@ export class WalkGameRun {
   }
 
   private shut(): void {
+    this.gesture = null;
     this.clear();
     this.host.dress(null);
     this.host.resetParts();
@@ -394,14 +399,14 @@ export class WalkGameRun {
   }
 
   /** Advance one frame. True while the game draws something that moves. */
-  step(pose: WalkPose | null, camera: THREE.Camera, dt: number, deferFrame = false): boolean {
+  step(pose: WalkPose | null, camera: THREE.Camera, dt: number, deferFrame = false, elapsed = dt): boolean {
     this.camera = camera;
     this.pose = pose;
     const was = this.play?.playing() ?? false;
     this.feet.clear();
     if (pose) this.feet.set("", { ...feetOf(pose), facing: facing(pose.yaw), air: pose.stance === "air" });
     for (const { connection, feet, root } of this.host.others?.() ?? []) this.feet.set(connection, { ...feetOf(feet), facing: facing(root.rotation.y) });
-    const effects = this.round.step(dt, this.feet, performance.now());
+    const effects = this.round.step(elapsed, this.feet, performance.now());
     const { play } = this;
     if (!play) {
       // Whoever was last to play stopped.
@@ -449,6 +454,14 @@ export class WalkGameRun {
     if (stood) return stood.prompt;
     const down = holding && (() => this.prompt(holding, "Set down", this.thing(holding.partId).center));
     if (down && play.wantedHere(seat)) return down();
+    const spec = holding && play.throwSpec(seat, holding.partId);
+    if (holding && spec && (this.pose?.pitch ?? 0) > (spec.handling ? -55 * Math.PI / 180 : LOOKING_DOWN_RAD)) {
+      const direction = camera.getWorldDirection(this.spare);
+      const pitch = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1)));
+      const action = releaseFor(spec, pitch);
+      return { ...this.prompt(holding, action, this.thing(holding.partId).center), interactionId: "toss",
+        text: action + " · " + holding.name + " · " + Math.round(pitch) + "°" };
+    }
     const seen = (item: ReachedItem) => this.aimed(item, camera) !== null;
     const near = play.reachable(seat, seen);
     const more = near && this.aimed(near, camera);
@@ -495,6 +508,15 @@ export class WalkGameRun {
     // Too heavy for anyone, too short, or no room for its foot: they found it by trying.
     if (spot ? spot.leaning.problems.length > 0 : prompt.idle && play.tooMuch(seat, ({ partId }) => partId === prompt.partId)?.refusal.alone) this.round.tried(prompt.partId, undefined, now);
     if (prompt.idle) return null;
+    if (prompt.interactionId === "toss" && this.camera) {
+      const aim = this.camera.getWorldDirection(this.spare);
+      const heading = THREE.MathUtils.radToDeg(Math.atan2(-aim.z, aim.x));
+      const pitch = THREE.MathUtils.radToDeg(Math.atan2(aim.y, Math.hypot(aim.x, aim.z)));
+      const spec = play.throwSpec(seat, prompt.partId);
+      if (!spec || !this.round.toss(prompt.partId, at, heading, pitch, now)) return null;
+      if (spec.handling) this.followThrough(play.secondsPlayed(), releaseFor(spec, pitch), spec.handling);
+      return { prompt, state: 0, local: true };
+    }
     const stands = spot?.stands;
     if (stands) return this.round.leanIt(prompt.partId, at, stands, now) ? { prompt, state: 0, local: true } : null;
     if (play.allCarriedBy(seat).some(({ partId }) => partId === prompt.partId)) return this.round.putDown(prompt.partId, at, now) ? { prompt, state: 0, local: true } : null;
@@ -504,12 +526,51 @@ export class WalkGameRun {
     return this.round.pickUp(prompt.partId, at, now) && !kept ? { prompt, state: 0, local: true } : null;
   }
 
+  private followThrough(at: number, release: Release, h: NonNullable<WalkThrow["handling"]>): void {
+    const down = release === "Dribble";
+    const points = release === "Throw" ? h.follow : [
+      { seconds: 0, aheadMm: 330, belowMm: 350, sideMm: 140 },
+      { seconds: 0.14, aheadMm: down ? 450 : 610, belowMm: down ? 680 : 270, sideMm: 140 },
+      { seconds: 0.32, aheadMm: 400, belowMm: 400, sideMm: 140 },
+    ];
+    if (!points) return;
+    const hold: HandHold = { frame: new THREE.Object3D(), seconds: Infinity, carried: true, contact: 0.06,
+      grip: { kind: "push", at: new THREE.Vector3(), out: new THREE.Vector3(0, down ? 1 : 0, down ? 0 : 1),
+        along: new THREE.Vector3(1, 0, 0), radius: 0.04 } };
+    this.gesture = { at, points, hold };
+  }
+
+  private movingHand(pose: WalkPose, now: number): Held | null {
+    const motion = this.gesture;
+    if (!motion) return null;
+    const { points, hold, at } = motion;
+    const t = now - at;
+    const i = points.findIndex(p => p.seconds >= t);
+    if (t < 0 || i < 0) {
+      this.gesture = null;
+      return null;
+    }
+    const a = points[Math.max(0, i - 1)], b = points[i];
+    if (!a || !b) return null;
+    const u = i ? (t - a.seconds) / (b.seconds - a.seconds) : 0;
+    const lerp = (x: number, y: number) => THREE.MathUtils.lerp(x, y, u) / 1000;
+    hold.frame.rotation.y = pose.yaw;
+    hold.frame.position.set(lerp(a.sideMm, b.sideMm), -lerp(a.belowMm, b.belowMm), -lerp(a.aheadMm, b.aheadMm))
+      .applyQuaternion(hold.frame.quaternion);
+    hold.frame.position.x += pose.x;
+    hold.frame.position.y += pose.y + pose.eyeHeight;
+    hold.frame.position.z += pose.z;
+    hold.frame.updateMatrixWorld();
+    return [null, hold];
+  }
+
   /** What the walker's hands hold of what they carry, brought along to where they stand now. Null with nothing in them. */
   holding(pose: WalkPose | null): Held | null {
     const { play, seat } = this;
     if (!play || seat === null || !pose) return null;
     const all = play.allCarriedBy(seat);
-    if (all.length === 0) return null;
+    if (all.length === 0) return this.movingHand(pose, play.secondsPlayed());
+    this.gesture = null;
     const arms = this.armsFor(all);
     let [left, right]: Held = [null, null];
     for (const { partId, hands } of all) {
