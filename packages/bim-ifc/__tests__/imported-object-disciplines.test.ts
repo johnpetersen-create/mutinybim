@@ -443,10 +443,11 @@ describe("what keeps its stored discipline", () => {
     ["a class that is null", { kind: "ifc", entity: null, typeName: "x" }],
     ["a class that is a number", { kind: "ifc", entity: 7, typeName: "x" }],
     ["no source", undefined],
+    ["no definition", "none"],
   ])("a part whose stored type is damaged: %s", (_what, source) => {
     const p = part("railing");
     const type = typeOf(model, p);
-    const damaged: ModelState = { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, source } as unknown as PartTypeElement["definition"] } } };
+    const damaged: ModelState = { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: (source === "none" ? undefined : { ...type.definition, source }) as unknown as PartTypeElement["definition"] } } };
     only(damaged.elements, p);
     // Plan, section, printed 3D and live 3D all still draw, with this part grey and the rest as before.
     expect(drawnFor(damaged, p.id, "plan")).toEqual([]);
