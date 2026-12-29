@@ -175,7 +175,7 @@ export function showcaseIfcHolesSheet(): Command[] {
       type: "create_text_note", itemId: "note-g914-ifc-holes", ownerId: SHEET, at: { x: 19, y: 21 }, width: 330, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "OPENINGS NOTHING FILLS, FROM AN IFC FILE (mm)", bold: true }] },
-        { runs: [{ text: "Wall W-IFC-2: pass-through P-1 (1200 x 2400), services hole S-1 (400 x 300 at 1800) and doorway P-2, whose box runs 300 past the wall's end and is cut to it. Each is the wall's own opening, with its file GlobalId. Niche N-1 (800 x 1300 at 700) stops 80 in, so it is a recess in the south face." }] },
+        { runs: [{ text: "Wall W-IFC-2: pass-through P-1 (1200 x 2400), services hole S-1 (400 x 300 at 1800) and doorway P-2, whose box runs 300 past the wall's end and is cut to it. Each is the wall's own opening, with its file GlobalId. Niche N-1 (800 x 1300 at 700) is only 80 deep, so it is a recess in the south face." }] },
         { runs: [{ text: "Floor F-IFC-1: shaft SH-1 and the L-shaped stair hole ST-1 are holes in the slab. A round or sloped opening keeps its host linked and says why; so does one at a slab's edge or part way through a slab." }] },
         { runs: [{ text: "Two-leaf wall W-IFC-3 to W-IFC-5 (plan at right): window WN-1 stands in the cavity, in front of the inner leaf. A window here is drawn in the middle of its wall, 220 off, so it stays linked, says why, and cuts no hole in the leaf." }] },
         { runs: [{ text: "Run ifc-holes to list them with ifc.holes(ctx, id) and building.wallRecesses(ctx, id)." }] },

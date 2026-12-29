@@ -101,15 +101,16 @@ describe("a part-way opening comes in as a recess", () => {
     const { wall, notes } = imported(wallFile([{ from: 2000, to: 2150, bottom: 2400, top: 2550, y0: -50, y1: 100 }]));
     expect(shapes(wall)).toEqual([{ face: "left", fromMm: 2000, toMm: 2150, bottomMm: 2400, topMm: 2550, depthMm: 150 }]);
     expect(notes.filter((n) => n.includes("came in without"))).toEqual([]);
-    expect(notes).toContain("1 opening that stops part way through its wall came in as a recess");
+    expect(notes).toContain("1 opening that stops part way through a wall came in as a recess");
   });
 
   it("clipped to the wall, and running to an end of it wherever that end goes", () => {
-    const { wall } = imported(wallFile([
+    const { wall, notes } = imported(wallFile([
       { from: -300, to: 500, bottom: -200, top: 900, y0: 40, y1: 300 },
       { from: 5500, to: 6400, bottom: 2000, top: 3500, y0: 40, y1: 300 },
       { from: 0.8, to: 5999.4, bottom: 0.6, top: 2799.2, y0: -100, y1: -60 },
     ]));
+    expect(notes).toContain("3 openings that stop part way through a wall came in as recesses, in 1 wall");
     expect(shapes(wall)).toEqual([
       { face: "left", toMm: 500, bottomMm: 0, topMm: 900, depthMm: 60 },
       { face: "left", fromMm: 5500, bottomMm: 2000, topMm: 2800, depthMm: 60 },

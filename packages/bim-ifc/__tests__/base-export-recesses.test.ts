@@ -7,10 +7,10 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import type { BimElement, ModelState, Wall } from "@permitzip/bim-kernel";
-import { IfcBaseRefusal, exportIfcOntoBase, importIfc, type IfcBaseExportResult } from "../src";
+import { IfcBaseRefusal, exportIfcOntoBase, importIfc, readIfcSource, type IfcBaseExportResult } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
-import { landImport } from "@permitzip/bim-kernel";
-import { hostedCuts, keptSetsFingerprint } from "../../bim-kernel/src/import/kept-sets";
+import { landImport, planIfcImport } from "@permitzip/bim-kernel";
+import { hostedCuts, keptSetsFingerprint, keptSetsOf } from "../../bim-kernel/src/import/kept-sets";
 import { names, scene } from "./base-fixtures";
 import { hostModel } from "./i9-fixtures";
 import { all, importInto, run } from "./record-fixtures";
@@ -22,7 +22,9 @@ const withSets = scene("mm", (t, _k, ids) => {
   const rel = t.storeyPlacements.get("Level 1") ?? null;
   const niche = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Niche',$,$,#${t.place(rel, t.axis3([2750, 100, 400]))},#${t.body([t.extrude(t.rect(800, 160), 1200)])},$,.OPENING.`);
   t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${ids.a},#${niche}`);
-  t.wall("Level 1", "Neighbour", [6000, -100], 3000, 200, 3000, 90);
+  const neighbour = t.wall("Level 1", "Neighbour", [6000, -100], 3000, 200, 3000, 90);
+  // One set on both, so it is kept once for the two when both come in.
+  t.pset("Pset_Finish", [ids.a, neighbour], { Finish: "Paint" });
 });
 /** The same file with no property set on anything, so no wall carries an import's mark. */
 const bare = withSets.split("\n").filter((l) => !/=IFCRELDEFINESBYPROPERTIES\(/.test(l)).join("\n");
@@ -102,13 +104,45 @@ it("a new import whose recess was removed or resized: stops and names it", () =>
   for (const next of [null, { ...is, kind: "recess" as const, depthMm: 60 }]) expect(refusal(run(m, { type: "set_wall_cut", wallId, cutId, cut: next }), withSets)).toMatch(/"Wall A".*changed: cuts/);
 });
 
-it("a wall that stayed linked before: its neighbour is untouched, the file comes back, and the wall is named as not in the model", () => {
-  const m = imported(withSets);
-  const id = wallNamed(m, withSets, "Wall A").id;
-  // Its doors stayed linked with it.
-  const before: ModelState = { ...m, elements: Object.fromEntries(Object.entries(m.elements).filter(([key, e]) => key !== id && !(e.kind === "opening" && e.hostId === id))) };
-  const r = back(before, withSets);
-  expect(textFrom(r)).toBe(withSets);
-  expect(r.report.readsMore).toEqual([]);
-  expect(r.report.missing.map((o) => o.name)).toContain("Wall A");
+describe("an older import where the wall and its doors stayed linked", () => {
+  const linked = (text: string): ModelState => all(() => {
+    const source = readIfcSource(text, { sourceId: "ver-1", label: "Sample", disciplines: ["architecture"] });
+    return landImport(hostModel(), planIfcImport(source, { model: hostModel(), referenceId: "ref", sourceKey: "v1", wallCutsBlocked: "recesses weren't read" }).records).model;
+  });
+  /** A record without where its property sets are kept, and those sets as they read. */
+  const read = (m: ModelState, el: BimElement) => {
+    const { provenance, ...rest } = el as BimElement & { provenance?: Record<string, unknown> };
+    const { ifcSets: _sets, ...from } = provenance ?? {};
+    return { ...rest, provenance: from, sets: keptSetsOf(el, m.elements) };
+  };
+
+  it.each([["with property sets", withSets], ["without", bare]])("%s: everything that came in then is the same now, but for where a shared set is kept", (_name, text) => {
+    const before = linked(text), now = imported(text);
+    const were = Object.values(before.elements);
+    expect(were.filter((e) => e.kind === "wall")).toHaveLength(2);
+    expect(were.filter((e) => e.kind === "opening" && e.hostId === wallNamed(now, text, "Wall A").id)).toEqual([]);
+    for (const el of were) expect(read(now, now.elements[el.id]!)).toEqual(read(before, el));
+    const moved = were.filter((el) => JSON.stringify(now.elements[el.id]) !== JSON.stringify(el)).map((el) => el.id).sort();
+    expect(moved).toEqual(text === bare ? [] : ["Wall B", "Neighbour"].map((n) => wallNamed(before, text, n).id).sort());
+    // What the new import adds: the wall, its two doors, and the sets it shares.
+    const added = Object.values(now.elements).filter((el) => !before.elements[el.id]).map((el) => String(el.kind)).sort();
+    expect(added).toEqual([...(text === bare ? [] : ["ifc_set", "ifc_set"]), "opening", "opening", "wall"]);
+  });
+
+  it.each([["with property sets", withSets, 2], ["without", bare, 0]])("%s: the same bytes, the wall and its doors named as not in the model, and nothing else", (_name, text, sets) => {
+    const { bytes, report } = back(linked(text), text);
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report.missing.map((o) => o.name).sort()).toEqual(["Door", "Door", "Wall A"]);
+    expect(report.missingRecords).toHaveLength(sets);
+    expect(report.readsMore).toEqual([]);
+    expect(report.keptOriginal).toEqual([]);
+  });
+
+  it("a neighbour that isn't as the import made it would stop the export", () => {
+    for (const text of [withSets, bare]) {
+      const m = linked(text);
+      const wall = wallNamed(m, text, "Neighbour");
+      expect(refusal({ ...m, elements: { ...m.elements, [wall.id]: { ...wall, thickness: wall.thickness + 10 } } }, text)).toMatch(/"Neighbour"/);
+    }
+  });
 });
