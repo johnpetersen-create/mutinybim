@@ -311,7 +311,7 @@ import { groupSelectionKeys } from './selection-keys'
 import { deleteKeyTarget } from './delete-key'
 import { heightAfterChoosingPart, type TypedPlaceHeight } from './place-height'
 import { sharedValue, useAddonWorkflows } from './contributions/host-slots'
-import type { WorkflowServices } from './contributions/types'
+import type { RailSectionProps, WorkflowServices } from './contributions/types'
 import { useAutoSize, useRoutePipeTypes } from './plumbing/surface'
 import { createDiagramCommand, diagramViews } from './diagrams/diagram-commands'
 import { OrganizationStatusBar } from './organization/OrganizationStatusBar'
@@ -626,8 +626,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [plannedPlacing, setPlannedPlacing] = useState<PlannedPlacing | null>(null)
   /** Spaces and zones in the left panel (Plan › Spaces). */
   const [spacesOpen, setSpacesOpen] = useState(false)
-  /** The add-on rail section open in the left panel (its id); null: none. */
-  const [openRail, setOpenRail] = useState<string | null>(null)
+  /** The add-on rail section and optional request from a view's Properties. */
+  const [openRail, setOpenRail] = useState<{ id: string; viewRequest?: RailSectionProps['viewRequest'] } | null>(null)
   const [questionFocus, setQuestionFocus] = useState<{ readonly questionId: ElementId } | null>(null)
   const openQuestion = useCallback((questionId: ElementId) => {
     setQuestionFocus({ questionId })
@@ -3563,6 +3563,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       setListScheduleFor('mechanical_equipment')
     },
     openDiagram,
+    openViewRail: (id, viewId) => setOpenRail(previous => ({ id, viewRequest: { viewId, nonce: (previous?.viewRequest?.nonce ?? 0) + 1 } })),
     choosePlace: () => chooseTool('place'),
     routeAs,
     previewParts: previewProposal,
@@ -3842,7 +3843,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       equipmentListBlocked: model ? null : 'The model is still loading.',
       notPlacedYet: { open: setNotPlacedFor, counts: plannedCountsByTab, blocked: model ? null : 'The model is still loading.' },
       spaces: { open: () => setSpacesOpen(true), blocked: model ? null : 'The model is still loading.', roomFromWalls, findFromWalls: findRoomsFromWalls, split: separationLine },
-      openRail: { open: setOpenRail, blocked: model ? null : 'The model is still loading.' },
+      openRail: { open: id => setOpenRail({ id }), blocked: model ? null : 'The model is still loading.' },
     },
     schedules: {
       views: (index?.views ?? []).filter((v) => v.viewType === 'schedule').map((v) => ({ id: v.id, name: v.name })),
@@ -4330,8 +4331,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       : null,
     addonRail: openRail
       ? {
-          id: openRail,
+          id: openRail.id,
           props: {
+            viewRequest: openRail.viewRequest,
             levelId: spacesLevelId,
             levelName: spacesLevelName,
             selectedIds,

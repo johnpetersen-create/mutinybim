@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { reviewCadUtilityRevision } from "@permitzip/bim-pack-civil";
+import { executeCommand, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { planCadSurveyRegrade, reviewCadUtilityRevision } from "@permitzip/bim-pack-civil";
 import { PIPE_GROUND_PIPE, PIPE_GROUND_SHEET, PIPE_GROUND_SURFACE, pipeGroundRead } from "./showcase-pipe-ground";
 
 export const CAD_REVISION_BEFORE = "underlay-c303-survey-rev-a";
@@ -91,6 +91,42 @@ export function showcaseCadRevisionNote(model: ModelState): readonly Command[] {
       { runs: [{ text: `Saved inverts ${m3(row.saved.invertsMm[0])} m and ${m3(row.saved.invertsMm[1])} m (${pct(row.saved.slope)}). Revision A: ${m3(before.invertsMm[0])} m and ${m3(before.invertsMm[1])} m (${pct(before.slope)}). Revision B: ${m3(after.invertsMm[0])} m and ${m3(after.invertsMm[1])} m (${pct(after.slope)}).` }] },
       { runs: [{ text: `From A to B the invert moves ${shift[0].toFixed(0)} mm upstream and ${shift[1].toFixed(0)} mm downstream. Plan shift from the saved pipe in B: ${after.planShiftMm[0].toFixed(0)} mm and ${after.planShiftMm[1].toFixed(0)} mm. Cover in B at the two ends only: ${cover(after.endCoverMm)}.` }] },
       { runs: [{ text: "The new water line in revision B is on another layer and is not bound, so it is not read. No connection is inferred from the drawings. The cad-utility-revision script runs the same review." }] },
+    ],
+  }];
+}
+
+export const CAD_REGRADE_NOTE = "note-c303-cad-regrade";
+
+/** What `civil.regradeToCadSurvey` plans for the C-303 sewer against revision B, and the pipe after that re-grade, on a copy of the model. */
+export function cadRegradeRead(model: ModelState) {
+  const plan = planCadSurveyRegrade(model, {
+    drawingId: CAD_REVISION_AFTER, unit: "m", segmentId: PIPE_GROUND_PIPE, layer: CAD_REVISION_LAYER, z: "invert",
+  });
+  if (plan.state !== "regrade") throw new Error(`showcase: C-303 re-grade not planned: ${plan.message}`);
+  // The same set_slope routes.slope makes for this plan, run on a copy: the saved pipe stays as it is, so the review above still compares with it.
+  const graded = executeCommand(model, {
+    type: "set_slope", segmentId: PIPE_GROUND_PIPE, inPerFt: Math.round((plan.fallMm / plan.planLengthMm) * 12 * 1e6) / 1e6,
+    keep: plan.keep, flow: plan.downstream === "end" ? "toward_end" : "toward_start",
+  });
+  if (!graded.ok) throw new Error(`showcase: C-303 re-grade failed: ${graded.error.message}`);
+  const { after } = cadRevisionRead(graded.model);
+  return { plan, after: after.invertShiftMm, pipe: graded.model.elements[PIPE_GROUND_PIPE] };
+}
+
+/** A note on C-303 quoting the re-grade of the sewer to revision B: which end is held and where the other lands. Previewed, not applied. */
+export function showcaseCadRegradeNote(model: ModelState): readonly Command[] {
+  const { plan, after } = cadRegradeRead(model);
+  const moving = plan.hold === "start" ? "downstream" : "upstream";
+  return [{
+    type: "create_text_note",
+    itemId: CAD_REGRADE_NOTE,
+    ownerId: PIPE_GROUND_SHEET,
+    at: { x: 45, y: 552 },
+    width: 640,
+    paragraphs: [
+      { runs: [{ text: "SHOWCASE: RE-GRADE THIS SEWER TO REVISION B (PREVIEWED, NOT APPLIED HERE)", bold: true }] },
+      { runs: [{ text: `civil.regradeToCadSurvey holds the ${plan.hold === "start" ? "upstream" : "downstream"} end, whose surveyed invert is within ${plan.toleranceMm} mm of the saved ${m3(plan.savedInvertsMm[plan.hold === "start" ? 0 : 1])} m, and grades the pipe with routes.slope so its ${moving} end moves ${plan.invertShiftMm[plan.hold === "start" ? 1 : 0].toFixed(1)} mm to the surveyed ${m3(plan.targetInvertsMm[plan.hold === "start" ? 1 : 0])} m. The slope goes from ${pct(plan.savedSlope)} to ${pct(-plan.fallMm / plan.planLengthMm)}; the pipe keeps its plan position.` }] },
+      { runs: [{ text: `Run on a copy of this model, the review then reads ${(after[0] || 0).toFixed(1)} mm and ${(after[1] || 0).toFixed(1)} mm from revision B at the two ends (the held end was already within ${plan.toleranceMm} mm). One pipe at a time, through the script preview and approval. The cad-survey-regrade script makes the same re-grade.` }] },
     ],
   }];
 }

@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { buildHvacHeatmap, type HvacHeatmapMode } from './hvac-heatmap'
-import { diagramKindStoreRefusal } from '@permitzip/bim-kernel'
+import { diagramKindStoreRefusal, isLiveElement, type ViewElement } from '@permitzip/bim-kernel'
 import { AIR_SCHEMATIC_KIND } from '@permitzip/bim-pack-mechanical/ui'
 import { usePublishWorkflow } from '../contributions/host-slots'
 import type { WorkflowHostProps, WorkflowServices } from '../contributions/types'
 import type { MechanicalAction, MechanicalRibbon } from './mechanical-tab'
 import { useHeatGainColumns } from './heat-gain-column'
 import { useAirPlans } from './use-air-plans'
+import { Button } from '../../ui/button'
+import { THERMAL_LOADS_RAIL_ID } from './thermal-rail'
 
 const LOADING = 'The model is still loading.'
 
@@ -98,6 +100,15 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
     [model, editBlocked, modelToolsOff, routeAs, choosePlace, openDiagram, notify, serverFeatures, connectToDuct, sizeDucts, hvacOverlay3d],
   )
   const equipmentListColumns = useHeatGainColumns(services.projectId)
-  usePublishWorkflow(outlet, { data: { ribbon, autoTab: null, shared: { equipmentListColumns } } })
+  const { openViewRail } = services
+  usePublishWorkflow(outlet, {
+    data: { ribbon, autoTab: null, shared: { equipmentListColumns } },
+    viewProperties: (view: ViewElement) => openViewRail && isLiveElement(view) && view.props?.velocityPlayback ? (
+      <Button type="button" size="sm" variant="outline" className="w-full whitespace-normal"
+        onClick={() => openViewRail(THERMAL_LOADS_RAIL_ID, view.id)}>
+        Open airflow playback
+      </Button>
+    ) : null,
+  })
   return plans.overlay
 }

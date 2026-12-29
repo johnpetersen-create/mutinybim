@@ -567,6 +567,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "folding-door-mechanism", title: "Folding door mechanism", builds: "Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.", topics: ["folding door", "rigid bodies", "joints", "closures"] },
   { name: "folding-door-positions", title: "Folding door positions and travel", builds: "A folding door with flat and folded positions and a travel sweep; places it and sets it to Folded.", topics: ["folding door", "position", "travel", "sweep"] },
   { name: "playable-parts", title: "Parts to use while walking", builds: "A trampoline that throws you 2.4 m up, a panelboard whose door opens and whose six breakers switch, a push button and a lever that open a lift gate, and a pole to climb. Walk up to one in 3D and press E.", topics: ["interactive parts", "interaction", "game", "walk", "play", "trampoline", "panelboard", "breaker", "switch", "button", "gate", "lever", "grip", "hand", "signal", "bounce", "joints"] },
+  { name: "walk-throw", title: "Aim and throw through a ring", builds: "Dribble, pass to a teammate, catch the return and shoot. Set the release, rebounds and hand motion.", topics: ["throw", "basketball", "toss", "ballistics", "bounce", "dribble", "pass", "catch", "turnover", "hand motion", "game", "hoop", "walk"] },
   { name: "walk-water", title: "Run a timed tap while walking", builds: "A tap with a push button and a stream that stops after 20 seconds. Walk up to it in 3D and press E.", topics: ["waterJet", "running water", "tap", "faucet", "timed fixture", "interaction", "walk"] },
   { name: "walk-uses", title: "Change what using a door does", builds: "Two ordinary doors and a push button. One door closes by itself and the other opens only from the button. Lists what people can use in a walk and tries it out without a viewer.", topics: ["use", "door", "closer", "self closing", "button", "signal", "walk", "interactive parts", "prompt"] },
   { name: "door-hardware-rides", title: "Take a door's hardware along when it opens", builds: "An overhead door with its hinges, struts, track angles and spring in one part. Says which of them go up with the door, and has a second part follow a door it isn't on.", topics: ["hardware", "overhead door", "hinge", "track", "spring", "ride", "walk", "opening accessory"] },
@@ -1328,6 +1329,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bid packages by trade, with a coverage check",
     builds: "Splits the work into five bid packages by CSI code with cost.bidPackages (the Showcase's Building B by default, with CRAH-1 taken out of HVAC): each package's lines and quantities, the lines in no package, elements in two packages and empty packages. Then places the same check on a new sheet G-991 as a live block with cost.bidPackagesBlock and documents.placeCalcBlock. Packages are inputs; nothing is stored and no amounts are read.",
     topics: ["bid package", "bid packages", "trade", "scope split", "cost code", "csi", "coverage", "gap", "live block", "sheet", "cost.bidPackages", "cost.bidPackagesBlock"],
+  },
+  {
+    name: "bids-per-package",
+    title: "Bids leveled within one bid package",
+    builds: "Levels two made-up HVAC bids with cost.compareBids, against the whole phase and then within the HVAC bid package alone (scope: a package cost.bidPackages returned; the Showcase's Building B by default). Within the package only its elements are priced and checked, so other trades' codes are no longer gaps and the line one bid priced only in part shows. The bids are held by the script; nothing is stored.",
+    topics: ["bid leveling", "bid package", "bids per package", "trade", "scope", "scope gaps", "subcontractor", "hvac", "cost.compareBids", "cost.bidPackages"],
   },
   {
     name: "version-delta",
@@ -2135,6 +2142,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil.reviewCadastralParcel", "cadastral", "parcel", "survey file", "wkt", "grid scale", "site coordinates", "C-133"],
   },
   {
+    name: "showcase-cadastral-parcels",
+    title: "Parcel B-1 as two lots from one survey file (C-140)",
+    fixture: "showcase",
+    builds: "Reads a made-up surveyor's GeoJSON giving Parcel B-1 as lots B-1a and B-1b plus a drainage easement, in the saved EPSG:2283 grid. Each feature is read on its own: the two lots are read and add up to Parcel B-1, the easement has a hole and is turned away with that reason. Reads only.",
+    topics: ["civil.reviewCadastralParcels", "cadastral", "parcels", "lot consolidation", "survey file", "geojson", "featurecollection", "C-140"],
+  },
+  {
     name: "survey-control",
     title: "Check a received survey control list against the saved benchmarks (C-134)",
     builds: "Compares a made-up owner's control list (EPSG:2283, NAD83, NAVD88, US survey feet) with the site's saved benchmarks: BM-2 matches, BM-3 is 30 mm off, CP-10 is new and BM-4 came in international feet, so it is not compared. Stages CP-10 as a site benchmark, saved only when the run is applied. On a new model it first saves the same made-up site frame.",
@@ -2145,6 +2159,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bring a parcel boundary from a survey file",
     builds: "Sets a made-up base point and NAD83 State Plane CRS in US survey feet, reads a 100 ft by 60 ft parcel from WKT after checking its recorded SHA-512, and proposes it as one civil.parcel zone, saved only when the run is applied.",
     topics: ["civil.reviewCadastralParcel", "cadastral", "parcel", "geojson", "wkt", "crs", "shared coordinates", "property line", "survey", "zone"],
+  },
+  {
+    name: "cadastral-parcels",
+    title: "Bring several lots from one survey file",
+    builds: "Sets a made-up base point and NAD83 State Plane CRS in US survey feet, reads three adjoining 50 ft by 60 ft lots from one WKT MULTIPOLYGON, reports each lot on its own, and proposes one civil.parcel zone per lot, saved only when the run is applied.",
+    topics: ["civil.reviewCadastralParcels", "cadastral", "parcels", "lot consolidation", "multipolygon", "wkt", "crs", "survey", "zone"],
   },
   {
     name: "site-yield-study",
@@ -2229,6 +2249,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Compare a revised utility survey with the saved sewer",
     builds: "Imports a TIN, lays an 8\" sanitary pipe and links two DXF survey revisions with 3D lines: the second re-shoots the sewer 40 mm lower downstream, drawn the other way, and adds a water line. Reviews the sewer's line on layer SAN-1 in both with civil.reviewCadUtilityRevision: inverts, slope, plan and invert shift, and cover at the ends. Nothing is changed.",
     topics: ["civil.reviewCadUtilityRevision", "documents.linkCad", "utility survey", "cad revision", "survey revision", "dxf", "3d lines", "invert", "sewer", "cover"],
+  },
+  {
+    name: "cad-survey-regrade",
+    title: "Re-grade a sewer to a revised utility survey",
+    builds: "Lays an 8\" sanitary pipe and links two DXF survey revisions; the second re-shoots it 40 mm lower downstream, drawn the other way. civil.regradeToCadSurvey holds the upstream end, which still matches, and grades the pipe with routes.slope so its downstream invert lands on the survey; plan position is kept. Reviews the pipe against the survey before and after.",
+    topics: ["civil.regradeToCadSurvey", "civil.reviewCadUtilityRevision", "routes.slope", "re-grade", "regrade", "utility survey", "survey revision", "dxf", "invert", "sewer"],
   },
   {
     name: "terrain-wall-contact",

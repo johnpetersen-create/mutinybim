@@ -168,11 +168,13 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
   "wet-vent-order",
   "wet-vent-connections",
   "dry-vent-rise",
+  "dry-vent-rise-review",
   "vent-drain-back",
   "air-admittance-valve-check",
   "vent-roof-terminal",
   "vent-roof-review",
   "vent-header-sizing",
+  "vent-header-review",
   "common-vent",
 ];
 
@@ -314,7 +316,10 @@ describe("c6x-lint-order", () => {
     expect(ids.indexOf("backflow-protection-insufficient")).toBeLessThan(at);
     expect(ids.indexOf("unvented-fixture-trap")).toBeLessThan(at);
     for (const r of rules.slice(at, at + ADDED_PLUMBING_VENT_LAYOUT.length)) {
-      expect(r.version).toBe(({ "vent-roof-terminal": 3, "vent-roof-review": 2, "air-admittance-valve-check": 2 } as Record<string, number>)[r.id] ?? 1);
+      expect(r.version).toBe(({
+        "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
+        "vent-roof-review": 2, "vent-header-sizing": 2,
+      } as Record<string, number>)[r.id] ?? 1);
       expect(r.pack).toBe("systems");
       expect(lintRuleRank(r)).toBe(915);
     }

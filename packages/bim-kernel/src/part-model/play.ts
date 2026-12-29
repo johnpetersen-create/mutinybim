@@ -910,7 +910,7 @@ export class PartPlay {
    * A thing with a mover of its
    * own is drawn by that mover, so it isn't asked about.
    */
-  step(seconds: number, near?: (id: string, mm: number) => boolean, clear?: (id: string, use: Usable, at: (share: number) => Readonly<Record<string, ParamValue>>) => number | { stop: number }): { readonly moved: readonly string[]; readonly settled: boolean } {
+  step(seconds: number, near?: (id: string, mm: number) => boolean, clear?: (id: string, use: Usable, at: (share: number) => Readonly<Record<string, ParamValue>>) => number | { stop: number }, elapsed = seconds): { readonly moved: readonly string[]; readonly settled: boolean } {
     const moved: string[] = [];
     let settled = false;
     if (!(seconds > 0)) return { moved, settled };
@@ -973,8 +973,9 @@ export class PartPlay {
       if (went || (!moving && played.touched)) moved.push(id);
       played.touched = false;
       for (const [interactionId, left] of played.returning) {
-        if (left > seconds) {
-          played.returning.set(interactionId, left - seconds);
+        // Return timers measure real visible time. Collision and tween steps remain bounded.
+        if (left > elapsed) {
+          played.returning.set(interactionId, left - elapsed);
           continue;
         }
         played.returning.delete(interactionId);

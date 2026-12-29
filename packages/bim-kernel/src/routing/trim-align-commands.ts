@@ -29,7 +29,7 @@ import { anyAngleTurnLimit, elbowTurnFor } from "./route-angles";
 import { fittingLabel, sameSize, systemRules, transitionReason } from "./rules";
 import { ELBOW_FITTING, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
 import { PIPE_TURN_TOLERANCE_DEG, runLabel } from "./validate";
-import { moveTrimEnd } from "./trim-end";
+import { exactDrag, moveTrimEnd } from "./trim-end";
 import { executeAxisTrimExtend } from "./trim-axis";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 import { levelElevationOf } from "./levels-across";
@@ -328,14 +328,14 @@ export function joinSegmentsAtCorner(
       const pCur = primaryEnd === "start" ? primary.start : primary.end;
       const pDelta = round3(sub3(c, pCur));
       if (len3(pDelta) >= tol) {
-        const moved = chain.attempt({ type: "drag_run", elementId: primary.id, grip: primaryEnd, delta: pDelta });
+        const moved = chain.attempt({ type: "drag_run", ...exactDrag(), elementId: primary.id, grip: primaryEnd, delta: pDelta });
         if (!moved.ok) return null;
       }
       const sTarget = round3(add3(c, scale3(intoSecondary, step)));
       const sCur = secondaryEnd === "start" ? secondary.start : secondary.end;
       const sDelta = round3(sub3(sTarget, sCur));
       if (len3(sDelta) >= tol) {
-        const backed = chain.attempt({ type: "drag_run", elementId: secondary.id, grip: secondaryEnd, delta: sDelta });
+        const backed = chain.attempt({ type: "drag_run", ...exactDrag(), elementId: secondary.id, grip: secondaryEnd, delta: sDelta });
         if (!backed.ok) continue;
       }
       const routed = chain.attempt({
@@ -462,7 +462,7 @@ function joinTargetIntoBoundaryRun(
       : curPt;
   const delta = round3(sub3(targetStartPos, curPt));
   if (len3(delta) >= tol) {
-    const pulled = chain.attempt({ type: "drag_run", elementId: target.id, grip: moveEnd, delta });
+    const pulled = chain.attempt({ type: "drag_run", ...exactDrag(), elementId: target.id, grip: moveEnd, delta });
     if (!pulled.ok) return null;
   }
   const r = chain.attempt({
@@ -569,7 +569,7 @@ function executeTrimExtend(model: ModelState, cmd: Extract<TrimAlignCommand, { t
     const destZ = zAtPlanStation(target, hit.sA, hit.lenA);
     const delta = round3(sub3(p3(hit.point.x, hit.point.y, destZ), curPt));
     if (len3(delta) >= tol) {
-      chain.run({ type: "drag_run", elementId: target.id, grip: moveEnd, delta }, `Trimming/extending ${runLabel(chain.current.elements, target)}`);
+      chain.run({ type: "drag_run", ...exactDrag(), elementId: target.id, grip: moveEnd, delta }, `Trimming/extending ${runLabel(chain.current.elements, target)}`);
     }
     count += 1;
   }

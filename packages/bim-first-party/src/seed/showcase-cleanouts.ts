@@ -36,12 +36,15 @@ const BATHTUB: PartTypeDefinition = {
   typeName: "Alcove 60 x 30",
   category: "plumbing_fixture",
   description: "Showcase bathtub for the cleanout sheet: its trap is under the floor, so it is no cleanout equivalent (VPC/IPC 708.1.6).",
-  typeParams: [{ name: "dfu", label: "DFU", kind: "number", unit: "none" }],
-  typeValues: { dfu: 2 },
+  typeParams: [
+    { name: "dfu", label: "DFU", kind: "number", unit: "none" },
+    { name: "rim_height", label: "Flood-level rim height", kind: "length", unit: "mm", min: 0 },
+  ],
+  typeValues: { dfu: 2, rim_height: 500 },
   instanceParams: [],
   tagFields: ["mark"],
   connectors: [{ id: "w", label: "Waste", domain: "pipe", systemKind: "sanitary", position: [0, 0, 0], direction: [0, 0, -1], shape: "round", diameter: 1.5 * IN, flow: 2, flowDirection: "out" }],
-  geometry: [{ kind: "box", center: [0, 0, 250], size: [1524, 762, 500] }],
+  geometry: [{ kind: "box", center: [0, 0, { param: "rim_height", scale: 0.5 }], size: [1524, 762, { param: "rim_height" }] }],
   symbol: [{ kind: "rect", center: [0, 0], size: [1524, 762] }],
   source: { kind: "builtin", libraryVersion: "showcase" },
 };

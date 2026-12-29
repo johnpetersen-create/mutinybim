@@ -30,6 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
+- [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -65,6 +66,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.junctionReport`](#civiljunctionreport): One junction: where the centrelines meet, the angle, the station where the side road's lanes stop, the grade across the mouth, each corner's radius and stations, and the area and volume of the mouth and each corner strip. problems says when its roads no longer fit it.
 - [`civil.roadNetwork`](#civilroadnetwork): Every road as edges between nodes.
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
+- [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
 - [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored.
@@ -819,6 +821,36 @@ export default defineScript({
     const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.15) });
     const r = civil.reviewCadUtilityRevision(ctx, { before, after, surface: "gs-survey-ground", unit: "m", bindings: [{ segment: run.segment(1), layer: "SAN-1", z: "invert" }] });
     ctx.report("SAN-1 survey revision", r.rows[0]);
+  },
+});
+```
+
+</details>
+
+## civil.regradeToCadSurvey
+
+Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what its height marks. The end whose surveyed invert is within `tolerance` (default 3 mm) of the saved one keeps its height; the other end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the line sits further than `planTolerance` (default 100 mm) from the pipe in plan, the pipe has recorded inverts, or the review would not read the line. `state: "matches"` with no graded pieces when the pipe already matches. One pipe per call: preview it, then apply. See the cad-survey-regrade example.
+
+```ts
+regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, regrade, re-grade, slope, pipe, invert, sewer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
+    const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
+    ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
   },
 });
 ```
@@ -2413,6 +2445,63 @@ export default defineScript({
       planCornersMm: review.model, proposedZone: review.proposedZone?.zoneId ?? null, note: review.note,
     });
     ctx.label(`Parcel SYN-0001: ${review.areaM2} m², proposed as a parcel zone`);
+  },
+});
+```
+
+</details>
+
+## civil.reviewCadastralParcels
+
+Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its name from the feature's name, parcel or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Adds up the read parcels' areas (overlaps are not taken out). A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.
+
+```ts
+reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels>
+```
+
+Topics: civil, cadastral, parcels, lots, lot consolidation, survey file, geojson, featurecollection, wkt, multipolygon, crs, epsg, state plane, grid scale, site frame, civil.parcel, C-140
+
+Search phrases: import several parcels from geojson, read all the lots in a survey file, lot consolidation from a parcel file, bring parcels from a multipolygon, which parcels in the file can be read
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Bring several lots from one survey file into the model, for lot consolidation.
+ *
+ * The script sets a made-up project base point and a projected CRS (NAD83
+ * State Plane, US survey feet), then reads three adjoining 50 ft by 60 ft lots
+ * given as one WKT MULTIPOLYGON in that CRS. Each lot is placed through the
+ * site frame and reported on its own. Every lot was read, so the review
+ * proposes one civil.parcel zone per lot: normal edits, saved only when the
+ * person applies the run. A lot turned away (a hole, a self-crossing ring)
+ * would be reported with its reason, and nothing would be proposed.
+ * npm run example -- cadastral-parcels
+ */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+/** US survey feet in millimetres. */
+const FTUS = 1_200_000 / 3937;
+const lot = (west: number) => `((${west} 2000020, ${west + 50} 2000020, ${west + 50} 2000080, ${west} 2000080, ${west} 2000020))`;
+const LOTS = `MULTIPOLYGON (${[1500010, 1500060, 1500110].map(lot).join(", ")})`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // The lots' grid positions are near this made-up base point.
+    ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 1_500_000 * FTUS, northSouth: 2_000_000 * FTUS, elevation: 0 } });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = await civil.reviewCadastralParcels(ctx, { text: LOTS, fileName: "SYN-LOTS.wkt", crsCode: "EPSG:2283", keepOnLevel: level });
+    ctx.report("Cadastral lots", {
+      features: review.features, read: review.read, refused: review.refused, totalAreaM2: review.totalAreaM2,
+      lots: review.parcels.map((p) => ({ index: p.index, status: p.status, areaM2: p.parcel?.areaM2 ?? null, reason: p.reason ?? null, proposedZone: p.proposedZone?.name ?? null })),
+      note: review.note,
+    });
+    ctx.label(`${review.read} lots read, ${review.totalAreaM2} m² together, proposed as parcel zones`);
   },
 });
 ```

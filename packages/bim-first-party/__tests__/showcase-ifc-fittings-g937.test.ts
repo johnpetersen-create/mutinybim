@@ -4,11 +4,12 @@
  * Showcase G-937: duct fittings from an IFC file that leaves their kind unsaid. A 25 mm plate on the supply trunk's
  * end and a disc on a round duct's end come in as caps, each original duct length retained; a takeoff out of
  * the trunk's side above its centre line and one out of its top off it come in as taps set that far across the face.
+ * A drain at exactly 1/4 in. per ft comes in too.
  * Shown only on G-937, far east and clear of every other sheet.
  */
-import { segmentRings, sheetProof, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { segmentRings, sheetProof, slopeAssessment, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_FITTINGS_IDS, IFC_FITTINGS_ORIGIN, IFC_FITTINGS_ROUND_ID, IFC_FITTINGS_SHOWCASE_GROUP, IFC_FITTINGS_SHOWCASE_SHEET, IFC_FITTINGS_TRUNK_ID, IFC_FITTINGS_UPRIGHT_ID, IFC_FITTINGS_UPRIGHT_TURNED_ID } from "../src/seed/showcase-ifc-fittings";
+import { IFC_FITTINGS_DRAIN_ID, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_FITTINGS_IDS, IFC_FITTINGS_ORIGIN, IFC_FITTINGS_ROUND_ID, IFC_FITTINGS_SHOWCASE_GROUP, IFC_FITTINGS_SHOWCASE_SHEET, IFC_FITTINGS_TRUNK_ID, IFC_FITTINGS_UPRIGHT_ID, IFC_FITTINGS_UPRIGHT_TURNED_ID, ifcFittingsSource } from "../src/seed/showcase-ifc-fittings";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g937");
 const demoIds = new Set(IFC_FITTINGS_IDS);
@@ -42,9 +43,22 @@ it.each([[IFC_FITTINGS_UPRIGHT_ID, 0], [IFC_FITTINGS_UPRIGHT_TURNED_ID, 30]])("d
   expect(Math.min(Math.abs(turn - deg), 180 - Math.abs(turn - deg))).toBeLessThan(0.01);
 });
 
-it("puts G-937 in the sheet list once, with its plan and elevation showing only the demo", () => {
+it("lands the drain at exactly its least slope, its end heights on the grid a drawn drain is stored on", () => {
+  const drain = model.elements[IFC_FITTINGS_DRAIN_ID] as RunSegment;
+  expect(drain).toMatchObject({ kind: "run_segment", systemId: IFC_FITTINGS_DRAIN_SYSTEM_ID, start: { x: X0 + 1200, y: Y0 - 1700, z: 2900 }, end: { x: X0 + 6000.07, y: Y0 - 1700, z: 2799.999 } });
+  // The file has it at exactly 1/4 in. per ft.
+  const [read] = ifcFittingsSource().products.filter((p) => p.name?.startsWith("Drain"));
+  const along = read!.geometry.extrusions[0]!.along;
+  expect(-along.z / along.x).toBeCloseTo(1 / 48, 12);
+  expect(slopeAssessment(drain, 0.25)).not.toBe("below");
+});
+
+it("puts G-937 in the sheet list once, with its plans and elevation showing only the demo", () => {
   expect(model.elements[IFC_FITTINGS_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-937" });
-  expect(sheetProof(model, IFC_FITTINGS_SHOWCASE_SHEET).findings).toEqual([]);
+  for (const unitSystem of ["imperial", "metric"] as const) {
+    const switched = { ...model, settings: { ...model.settings, unitSystem } };
+    expect(sheetProof(switched, IFC_FITTINGS_SHOWCASE_SHEET).findings).toEqual([]);
+  }
   expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-937")).toHaveLength(1);
   expect(model.elements[IFC_FITTINGS_SHOWCASE_GROUP]).toMatchObject({ kind: "organization", entry: { type: "group", defaultVisibility: "hide" } });
   expect(Object.values(model.elements).filter((e) => Reflect.get(e, "groupId") === IFC_FITTINGS_SHOWCASE_GROUP).map((e) => e.id).sort()).toEqual([...demoIds].sort());

@@ -388,8 +388,10 @@
   ],
   "packages/bim-pack-plumbing/__tests__/issue-1128-vent-layout-rules.test.ts": [
     "dry-vent-rise",
+    "dry-vent-rise-review",
     "fixture-drain-vertical-before-vent",
     "vent-drain-back",
+    "vent-header-review",
     "vent-header-sizing",
     "wet-vent-connections",
     "wet-vent-order"

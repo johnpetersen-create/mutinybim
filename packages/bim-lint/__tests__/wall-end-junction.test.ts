@@ -45,6 +45,19 @@ describe("explicit wall end to wall junction", () => {
     expect(hit?.fix).toBeUndefined();
   });
 
+  it("takes an end a hair past half a wall from the other's end as meeting that end, not its side", () => {
+    // 100.3 mm from the main wall's start, and within its side. The walls are 200 mm thick.
+    const m = walls(60.5, 80);
+    bind(m, "start");
+    expect(findings(m.head)).toEqual([]);
+    bind(m, "face");
+    expect(said(m.head)).toEqual([notJoined("face", "it meets that wall's start instead")]);
+    // At 100.6 mm it is against the side.
+    const side = walls(61, 80);
+    bind(side, "face");
+    expect(findings(side.head)).toEqual([]);
+  });
+
   it("reports a 30 mm gap after only the receiving wall changes, including in an incremental check", () => {
     const m = walls();
     bind(m, "face");

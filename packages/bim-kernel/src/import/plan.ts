@@ -28,7 +28,8 @@ import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
 import { settleBoxRuns } from "./box-run-line";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
-import { keptDrawnNote, levelledNote, levelNearRun, levelsThatBreakJoints, recordLevelled, type LevelledRuns } from "./level-runs";
+import { keptDrawnNote, levelledAlong, levelledNote, levelNearRun, levelsThatBreakJoints, recordLevelled, type LevelledRuns } from "./level-runs";
+import { settleDrainSlopes } from "./drain-slopes";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
@@ -925,10 +926,13 @@ function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: Read
   // Runs drawn a hair off plumb or off a 45° heading, set square once joined (`square-runs.ts`).
   const fileJoins = runEndsJoinedInFile(source.products, converted, acceptedPoints);
   const square = squareNearRuns(records, replace, opts.model.settings.connectorToleranceMm, fileJoins);
+  // Drains at exactly their least slope, once their ends are final (`drain-slopes.ts`).
+  settleDrainSlopes(records, opts.model, replace, note);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
   const breaks = levelsThatBreakJoints(records, levelled, opts.model);
-  // Each round leaves more runs as drawn; from the fourth, all of them, so a file can't ask for many.
-  if (breaks.length > 0) return planInScope(given, opts, new Set([...asDrawn, ...(round < 4 ? breaks : levelled.keys())]), round + 1);
+  // Planned again without them, and checked again. At most four rounds, however the joints lie: the second leaves every
+  // run joined to a broken joint as drawn, however far along, and the third (not expected) every run.
+  if (breaks.length > 0) return planInScope(given, opts, new Set([...asDrawn, ...(round === 1 ? breaks : round === 2 ? levelledAlong(breaks, records, levelled) : levelled.keys())]), round + 1);
   const kept = keptDrawnNote(asDrawn.size);
   if (kept) note(kept);
   const level = levelled.size > 0 ? levelledNote(records.filter((r) => r.kind === "run_segment"), levelled, units) : null;

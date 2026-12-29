@@ -73,7 +73,11 @@ Token responses are ordinary OAuth JSON: `access_token`, `refresh_token`,
   new connection does not replace the previous pass.
 - `open_url` opens the model in the host (the app opens it in a new tab). An
   address on another origin than `models.list` is not shown.
-- At most 500 rows per page; `next_offset` (or `null`) for the next page.
+- Send at most 500 rows per page. To continue, return a positive integer
+  `next_offset` that increases on each page. The app sends it as `offset` to
+  the same endpoint with the same pass. Omit it or use `null` on the last
+  page. Each model ID must be unique across all pages. An incomplete row
+  or repeated ID rejects the refresh and keeps the previous aliases intact.
 - `401`: the pass ended; the app asks the person to reconnect. Any other
   failure: the app says the host can't be reached and leaves the person's own
   models alone.
@@ -119,8 +123,11 @@ pass from its own settings.
 
 - The pass, as AES-256-GCM ciphertext under the deployment's
   `MUTINYBIM_WEB_LINK_KEY` (no key: the feature is off).
-- The list, under local ids (`lk-…`), refreshed from the host at most once a
-  minute and replaced on every read.
+- The list, under local ids (`lk-…`), cached for up to one minute.
+  An explicit refresh or assistant list request checks the host again.
+  Assistants can pass `model_id: "list"` to `bim_model_summary` for the first
+  40 linked models per host. When more are available, follow the prompt
+  with `model_id: "list:2"` and continue until there is no next page.
 - Nothing else from the host: no model contents, no files.
 
 ## Testing a host

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { renderFieldBlock, type ElementId } from "@permitzip/bim-kernel";
+import { catalogElementId, renderFieldBlock, type ElementId } from "@permitzip/bim-kernel";
 import { COPPER, CW, IN, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
 import { WATER_PRESSURE_LOSS_TEMPLATE_ID, pipeSystemReportOf, waterReportOf, type WaterReport } from "../src";
 
@@ -186,5 +186,76 @@ describe("a system drawn in unconnected runs", () => {
     const m = runs(1, 40);
     const block = renderFieldBlock(m.head, { template: "x", subjectId: "sys-cw" as ElementId, calc: { template: WATER_PRESSURE_LOSS_TEMPLATE_ID } } as never);
     expect(block.dependsOn).toEqual(expect.arrayContaining(["a-s1", "b-s1"]));
+  });
+});
+
+describe("the pressure check uses the solve before formatting", () => {
+  function branch(needed: number, extra: Pipe = {}) {
+    const m = new K15Model();
+    run(m, "feed", 0, 4572, 0.5);
+    load(m, "feed-s1", 1, "A");
+    design(m, { supplyPressurePsi: 55, minFixturePressurePsi: needed, ...extra });
+    return m;
+  }
+
+  test("rounding friction cannot turn a pressure failure into a pass", () => {
+    // Type L 1/2 inch copper: 0.625 OD less two 0.040 walls. A single
+    // WSFU gives 1.47 gpm. 15 ft at C=140 loses 0.28205 psi, not 0.28.
+    const residual = 55 - 15 * 4.52 * (1.47 / 140) ** 1.852 / 0.545 ** 4.8704;
+    const m = branch(54.72);
+    expect(report(m).critical?.pressure).toBeCloseTo(residual, 5);
+    expect(report(m).pass).toBe(false);
+    for (const options of [{}, { supplyPsi: 55 }, { hunterCurve: "legacy_fit" }]) {
+      expect(sheet(m, options).passes).toBe(0);
+      expect(sheet(m, options).residual).toBeCloseTo(residual, 3);
+    }
+    expect(sheet(branch(54.717)).passes).toBe(1);
+    expect(sheet(branch(54.718)).passes).toBe(0);
+    expect(sheet(branch(54.71795)).passes).toBe(0);
+  });
+
+  test("the worked verdict follows the solver at the numeric tolerance boundary", () => {
+    const residual = report(branch(25)).critical!.pressure;
+    for (const delta of [-2e-9, 0, 5e-10, 2e-9]) {
+      const model = branch(residual + delta);
+      expect(sheet(model).passes).toBe(report(model).pass ? 1 : 0);
+    }
+  });
+
+  test("shows the actual friction basis, including a system override", () => {
+    expect(sheet(branch(25)).text).toContain("H-W C by material");
+    expect(sheet(branch(25, { hazenC: 125 })).text).toContain("H-W C=125");
+    const direct = sheet(branch(25, { demandMethod: "flow_is_gpm" }), { hunterCurve: "ashrae_a" });
+    expect(direct.text).toContain("Loads read as gpm");
+    expect(direct.text).not.toMatch(/WSFU|ASHRAE Curve A/);
+  });
+
+  test("a project flow test and the pipe elevation are inputs to the sheet", () => {
+    const m = restaurant({});
+    const block = renderFieldBlock(m.head, { template: "x", subjectId: "sys-cw" as ElementId, calc: { template: WATER_PRESSURE_LOSS_TEMPLATE_ID, options: { hunterCurve: "ashrae_a" } } } as never);
+    expect(block.dependsOn).toEqual(expect.arrayContaining([catalogElementId("plumbing_settings", "Project"), "lvl-1"]));
+  });
+
+  test("a dry stub never supplies a verdict for an unsolved study valve", () => {
+    const m = new K15Model();
+    run(m, "stub", 0, 3048, 0.5);
+    run(m, "feed", 9000, 4572, 0.5);
+    load(m, "feed-s1", 1, "A");
+    design(m, { supplyPressurePsi: 55, minFixturePressurePsi: 25 });
+    m.ok({ type: "place_run_accessory", accessoryId: "valve", segmentId: "feed-s1", atMm: 500, family: "pipe.valve.study_ball" });
+    expect(pipeSystemReportOf(m.head.elements, "sys-cw")).toMatchObject({ kind: "not_calculated", reason: expect.stringMatching(/study valve/i) });
+    expect(sheet(m).passes).toBeNull();
+    expect(sheet(m).text).toMatch(/Needs: Pressure adequate.*study valve/i);
+  });
+
+  test("missing supply or minimum stays blank even when a curve is picked", () => {
+    for (const absent of [{ supplyPressurePsi: 55 }, { minFixturePressurePsi: 25 }]) {
+      const m = new K15Model();
+      run(m, "feed", 0, 4572, 0.5);
+      load(m, "feed-s1", 1, "A");
+      design(m, absent);
+      expect(report(m).pass).toBeNull();
+      expect(sheet(m, { hunterCurve: "ashrae_a" }).passes).toBeNull();
+    }
   });
 });

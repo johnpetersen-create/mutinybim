@@ -1,6 +1,6 @@
 import { fineLengthText, type UnitSystem } from "../display-units";
 import { domainWord } from "../routing/rules";
-import { linkProblem } from "../routing/validate";
+import { linksSound } from "../routing/validate";
 import { draftElements } from "../store";
 import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "../types";
 
@@ -68,16 +68,32 @@ export function levelsThatBreakJoints(records: readonly BimElement[], levelled: 
   if (levelled.size === 0) return [];
   const elements = draftElements(model.elements);
   for (const r of records) elements[r.id] = r;
-  const broken = (id: ElementId): boolean => {
-    const r = elements[id];
-    if (r?.kind === "run_segment") return (["start", "end"] as const).some((end) => linkProblem(elements, r, end, model.settings) !== null);
-    return r?.kind === "run_fitting" && r.ports.some((p) => linkProblem(elements, r, p.id, model.settings) !== null);
-  };
   return [...levelled.keys()].filter((id) => {
     const r = elements[id];
     if (r?.kind !== "run_segment") return false;
-    return broken(id) || [r.links.start?.elementId, r.links.end?.elementId, ...r.branches].some((near) => near !== undefined && broken(near));
+    return [id, ...joinedTo(r)].some((near) => {
+      const e = elements[near];
+      return e !== undefined && !linksSound(elements, e, model.settings);
+    });
   });
+}
+
+/** The runs and fittings a run or fitting is joined to, and those on it. */
+function joinedTo(r: BimElement): ElementId[] {
+  if (r.kind === "run_segment") return [...[r.links.start, r.links.end].flatMap((l) => (l ? [l.elementId] : [])), ...r.branches];
+  if (r.kind === "run_fitting") return [...r.ports.flatMap((p) => (p.link ? [p.link.elementId] : [])), ...(r.host ? [r.host.segmentId] : [])];
+  return [];
+}
+
+/** `from`, and every other run set level that is joined to one of them, however far along the runs and fittings between. */
+export function levelledAlong(from: readonly ElementId[], records: readonly BimElement[], levelled: LevelledRuns): ElementId[] {
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const seen = new Set(from);
+  for (const id of seen) {
+    const r = byId.get(id);
+    if (r) for (const near of joinedTo(r)) seen.add(near);
+  }
+  return [...seen].filter((id) => levelled.has(id));
 }
 
 /** The note on runs left off level because setting them level would break a joint, or null when there are none. */

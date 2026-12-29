@@ -1257,7 +1257,7 @@ export class ModelViewer3D {
 
   private nextFrameDelta(): number {
     const now = performance.now();
-    const dt = this.lastFrameMs > 0 ? Math.min(0.25, Math.max(0, (now - this.lastFrameMs) / 1000)) : 0;
+    const dt = this.lastFrameMs > 0 ? Math.max(0, (now - this.lastFrameMs) / 1000) : 0;
     this.lastFrameMs = now;
     return dt;
   }
@@ -1386,18 +1386,21 @@ export class ModelViewer3D {
     // Cached assets can replace many fallback bodies between frames. Refresh
     // once before either render backend sees the newly visible assets.
     if (this.assetCapsDirty) this.syncCropCaps();
-    const delta = this.nextFrameDelta();
+    // The animation loop resets its baseline on resume. While visible a slow frame
+    // still counts towards deadlines, but must not turn into a giant movement step.
+    const elapsed = this.nextFrameDelta();
+    const delta = Math.min(0.25, elapsed);
     if (this.gameWalkOn) {
       if (this.company.step(this.gameWalk, this.together, delta)) this.renderDirty = true;
       if (this.gameWalk.step(delta)) this.renderDirty = true;
       if (this.walkEffects.reading) this.inModel(() => this.walkEffects.step());
-      const moved = this.walkPlay.step(delta, this.gameWalk, this.perspective);
+      const moved = this.walkPlay.step(delta, this.gameWalk, this.perspective, elapsed);
       if (moved) this.renderDirty = true;
       this.wallPull?.step();
       if (this.walkUse?.step(delta)) this.renderDirty = true;
       if (this.walkInside?.step(this.perspective.position)) this.renderDirty = true;
       if (this.courseRun?.step(this.gameWalk.pose(), this.perspective, delta, true)) this.renderDirty = true;
-      if (this.gameRun?.step(this.gameWalk.pose(), this.perspective, delta, true)) this.renderDirty = true;
+      if (this.gameRun?.step(this.gameWalk.pose(), this.perspective, delta, true, elapsed)) this.renderDirty = true;
       if (this.together?.ordersHistory() && !this.walkPlay.play.orderingAvailable()) this.together.stopOrderedHistory();
       if (this.together?.step(this.gameWalk, this.perspective, delta, undefined, "defer")) this.renderDirty = true;
       if (this.walkLighting?.step(delta)) this.renderDirty = true;

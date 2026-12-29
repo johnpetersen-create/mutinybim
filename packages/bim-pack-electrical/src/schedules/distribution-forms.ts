@@ -1,7 +1,7 @@
 import { elementValues, type BimElement, type ModelState, type PartInstance, linksFedFrom, type ServiceLink, fieldText, resolveField, roomOf, roomText, type FieldOptions, type FormScheduleDef, formScheduleKindLabel, type FormColumn, type ScheduleSource, type FormNote, type FormScheduleDefinition, type EvaluatedForm, type FormAlign, type FormGrid, formScheduleSupport } from "@permitzip/bim-kernel";
 import type { LinkLoad, NodeLoads } from "../connections/engine";
 import { parseLoadClass } from "../catalog/load-classes";
-import { isCircuitableLoad, memberName, panelSchedule } from "../connections/panel";
+import { isCircuitableLoad, isSpareBranch, memberName, panelSchedule } from "../connections/panel";
 import { distributionOf, hotConductors, PHASE_NAMES, type DistributionInfo } from "../connections/systems";
 import { feederTypeField } from "../fields/electrical-resolver";
 import { feederTypeRows } from "../fields/feeder-types";
@@ -184,7 +184,7 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
   const opts = options(def);
   const byLink = new Map<string, LinkLoad>((loads?.links ?? []).map((l) => [l.linkId, l]));
   const links = linksFedFrom(elements, id);
-  const spareCount = links.filter((l) => l.role === "branch" && l.members.length === 0).length;
+  const spareCount = links.filter(isSpareBranch).length;
   const linkValue = (link: ServiceLink, path: string): string => {
     if (path === "notes") return noteMarks(model, link, def.template.notes, opts);
     if ((path === "load" || path === "load_va" || path === "load_kva") && byLink.get(link.id)?.incomplete) return "?";

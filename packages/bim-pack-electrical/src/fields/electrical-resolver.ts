@@ -7,7 +7,7 @@ import { circuitThroughHost, deviceSupplyLink } from "../connections/host-supply
 import { circuitLoadClassOverride, electricalLoadOf } from "../connections/loads";
 import { loadClassLabel } from "../catalog/load-classes";
 import { measureIn } from "@permitzip/bim-units";
-import { deviceLoad, memberName } from "../connections/panel";
+import { deviceLoad, isSpareBranch, memberName } from "../connections/panel";
 import {
   distributionOf,
   electricalConnectorIds,
@@ -497,6 +497,7 @@ function linkConductors(elements: Elements, link: ServiceLink, opts: FieldOption
   const design = electricalLinkDesign(link);
   const chosen = design?.conductors;
   if (chosen) return { set: chosen, chosen: true };
+  if (isSpareBranch(link)) return null;
   const rating = design?.ratingA;
   const rules = electricalEngineForNode(opts.rules, { elements }, link.source.elementId).engine.rules;
   if (rating === undefined || !rules.conductorsFor) return null;

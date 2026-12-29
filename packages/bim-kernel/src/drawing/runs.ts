@@ -1950,14 +1950,13 @@ export function drawPartSymbol(
       }
       case "text": {
         const baseAt = w(s.at);
-        const uScale = s.units === "paper" ? viewScale * symScale : 1;
         const withPart = s.orientation === "with_part";
         const rotDeg = withPart ? part.rotationDeg : 0;
         let anchor = s.anchor;
         let rawAt = baseAt;
         if (s.uprightOffset) {
           if (withPart) {
-            rawAt = w({ x: s.at.x + s.uprightOffset[0] * uScale, y: s.at.y + s.uprightOffset[1] * uScale });
+            rawAt = w({ x: s.at.x + s.uprightOffset[0], y: s.at.y + s.uprightOffset[1] });
           } else {
             let ox = s.uprightOffset[0];
             const oy = s.uprightOffset[1];
@@ -1972,7 +1971,7 @@ export function drawPartSymbol(
               ox = -ox;
               anchor = "start";
             }
-            rawAt = add(baseAt, page.from({ x: ox * uScale, y: oy * uScale }));
+            rawAt = add(baseAt, page.from({ x: ox, y: oy }));
           }
         }
         // Paper-space symbols plot at fixed paper mm (`heightMm * symScale`); model-space symbols plot

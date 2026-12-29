@@ -9514,6 +9514,11 @@ export type GameWhen =
   /** A counter came into the range. \`score\` is one. */
   | { readonly kind: "counter"; readonly counter: string; readonly atLeast?: number; readonly atMost?: number }
   | { readonly kind: "pick"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "dribble"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "catch"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "turnover"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "through"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "miss"; readonly part: GamePart; readonly role?: string }
   | { readonly kind: "drop"; readonly part: GamePart; readonly role?: string; readonly place?: GameAt }
   | { readonly kind: "done"; readonly objective: string }
   /** \`role\` (left out: anyone playing) came \`within\` this of the role \`other\`. Default 1.2 m. \`sees\`: and \`other\` can see them. Again only once they have parted. */
@@ -9607,6 +9612,30 @@ export interface GameRoleSpec {
   readonly away?: boolean;
 }
 export interface GameItemSpec {
+  /** Aim with the camera and use the carried item to throw. All distances are lengths. */
+  readonly toss?: {
+    readonly target: GameAt;
+    readonly radius: Measure;
+    readonly release: Measure;
+    /** Additional launch angle above the line of sight, allowing a player to see the target. */
+    readonly loftDeg?: number;
+    readonly speedPerSecond: Measure;
+    readonly height: Measure;
+    /** Clear radius of the horizontal opening. */
+    readonly opening: Measure;
+    readonly edge?: Measure;
+    readonly bounce?: number;
+    readonly returnSeconds?: number;
+    /** Optional ball handling. Look down 18–55 degrees to bounce, level to pass, up to shoot.
+     * NPC receivers can pass back after replySeconds. Follow is a right palm path relative to the eyes on a shot. */
+    readonly handling?: {
+      readonly passSpeedPerSecond: Measure; readonly reach: Measure; readonly pushPerSecond: Measure;
+      readonly replySeconds?: number;
+      readonly follow?: readonly { readonly seconds: number; readonly ahead: Measure; readonly below: Measure; readonly side: Measure }[];
+    };
+    /** Vertical rebound surface behind the opening. Direction from target, east = 0, north = 90. */
+    readonly board?: { readonly directionDeg: number; readonly distance: Measure; readonly width: Measure; readonly bottom: Measure; readonly top: Measure };
+  };
   readonly part: GamePart;
   /** What people read. Default: the part's mark. */
   readonly name?: string;
@@ -10830,7 +10859,7 @@ export interface SettingsMergeResult {
 export type DetailLineStyleId = "thin" | "medium" | "wide" | "heavy" | "hidden" | "overhead" | "dashed" | "match" | "center" | "phantom" | "dotted";
 export type LineWeight2D = "thin" | "medium" | "wide" | "heavy";
 export type LinePattern2D = "solid" | "dashed" | "hidden" | "center" | "phantom" | "dotted";
-export type DraftingCategory = "detail_lines" | "detail_regions" | "detail_components" | "insulation" | "centerlines" | "hidden_lines" | "reference";
+export type DraftingCategory = "detail_lines" | "hatching" | "masking" | "components" | "insulation" | "text" | "dimensions" | "tags" | "callouts" | "clouds";
 export type HatchPattern = "solid" | "diagonal" | "diagonal_reverse" | "crosshatch" | "horizontal" | "vertical" | "dots" | "concrete" | "earth" | "insulation_rigid" | "masonry" | "steel_section" | "gravel" | "sand" | "gypsum" | "wood_grain" | "metal_deck" | "roofing_membrane" | "acoustic";
 export type RegionTone = "ink" | "halftone" | "screened";
 export type NoteLeaderArrow = "arrow" | "filled_arrow" | "dot" | "filled_dot" | "tick" | "none";
@@ -13467,7 +13496,7 @@ export interface EnvelopeAuditReport {
   readonly unclosedSpaces: readonly { readonly spaceId: string; readonly spaceNumber: string; readonly spaceName: string; readonly reason: "no_outline" | "open_boundary" }[];
   readonly ambiguousHeightSpaces: readonly { readonly spaceId: string; readonly spaceNumber: string; readonly spaceName: string; readonly fallbackHeightMm: number }[];
   readonly legacyThermalValues: readonly { readonly elementId: string; readonly surfaceCategory: string; readonly field: "uValue" | "rValue" | "shgc"; readonly originalText: string; readonly parsedNumericSi?: number }[];
-  readonly openingGeometryIssues: readonly { readonly elementId: string; readonly hostSurfaceId: string; readonly withinHostBounds: boolean; readonly overlapsSiblingIds: readonly string[] }[];
+  readonly openingGeometryIssues: readonly { readonly elementId: string; readonly hostSurfaceId: string; readonly withinHostBounds: boolean; readonly elevations: { readonly sillMm: number; readonly headMm: number; readonly bottomMm: number; readonly topMm: number; readonly separated: boolean }; readonly overlapsSiblingIds: readonly string[] }[];
   /** Openings to outdoors with nothing in all or part of them, and that part's area. It is not glass: the loads count it as the wall around it. */
   readonly unfilledOpenings: readonly { readonly elementId: string; readonly spaceId: string; readonly hostSurfaceId: string; readonly areaM2: number }[];
 }
@@ -13870,6 +13899,7 @@ export interface VentilationMultiZoneSpec {
   readonly zones?: readonly MultiZoneVentilationZoneSpec[];
 }
 export interface VentilationMultiZoneResult {
+  /** False when the calculation refused to run or \`issues\` has an error. Warnings leave it true. */
   readonly ok: boolean;
   readonly ev: number | null;
   readonly xs: number | null;
@@ -15082,10 +15112,11 @@ export interface CivilPressureHydraulicsSpec {
   readonly soilUnitWeightPcf?: number;
   readonly soilFrictionAngleDeg?: number;
 }
+/** Give at most one of peakFlowGpm and peakFlowCfs. Default: zero flow. */
 export interface CivilSanitaryHydraulicsSpec {
   readonly diameter: Measure | number; readonly slopePct: number; readonly peakFlowGpm?: number;
   readonly peakFlowCfs?: number; readonly material?: string; readonly manningN?: number;
-  readonly pipeRole?: "main" | "lateral" | "force_main";
+  readonly pipeRole?: "main" | "lateral";
 }
 export interface CivilSiteDiagnosticsSpec {
   /** Measure cover to this grading surface only. Default: the proposed surfaces, else the existing ones, else the rest. Where they overlap, the first one counts. */
@@ -15214,6 +15245,24 @@ export interface CivilCadUtilityRevision {
   /** A read: nothing is changed or connected. */
   readonly note: string;
 }
+/** What civil.regradeToCadSurvey re-grades: one pipe bound to one layer of one linked survey. Tolerances default to 3 mm (invert) and 100 mm (plan). */
+export interface CivilCadSurveyRegradeSpec extends CivilCadUtilityBinding {
+  readonly drawing: string; readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly tolerance?: Measure; readonly planTolerance?: Measure;
+}
+/** What civil.regradeToCadSurvey did. Pairs are [pipe start, pipe end] in mm; graded lists the pieces routes.slope re-graded. */
+export type CivilCadSurveyRegrade = {
+  readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"];
+  readonly drawing: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly unit: CivilCadUtilityRevisionSpec["unit"]; readonly toleranceMm: number; readonly planToleranceMm: number;
+  readonly savedInvertsMm: readonly [number, number]; readonly surveyInvertsMm: readonly [number, number];
+  readonly invertShiftMm: readonly [number, number]; readonly planShiftMm: readonly [number, number]; readonly reversed: boolean;
+  readonly savedSlope: number; readonly surveySlope: number; readonly message: string; readonly graded: readonly string[];
+} & (
+  | { readonly state: "matches" }
+  | { readonly state: "regrade"; readonly hold: "start" | "end"; readonly downstream: "start" | "end"; readonly keep: "downstream" | "upstream";
+      readonly fallMm: number; readonly planLengthMm: number; readonly targetInvertsMm: readonly [number, number] }
+);
 
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
@@ -15280,6 +15329,39 @@ export interface CivilCadastralParcel {
   readonly model: readonly { readonly x: number; readonly y: number }[];
   readonly comparison?: { readonly zoneId: string; readonly toleranceMm: number; readonly maxGapMm: number; readonly class: "within_tolerance" | "outside_tolerance" };
   readonly proposedZone: { readonly type: "create_zone"; readonly zoneId: string; readonly name: string; readonly purpose: "civil.parcel"; readonly outline: { readonly levelId: string; readonly outline: readonly { readonly x: number; readonly y: number }[] } } | null;
+  readonly note: string;
+}
+/** civil.reviewCadastralParcels: every parcel in one file, each read or turned away on its own. */
+export interface CivilCadastralParcelsSpec {
+  /** A GeoJSON FeatureCollection (with a crs member), a WKT MULTIPOLYGON or one WKT POLYGON per line. At most 1 MiB, 200 parcels, 10,000 corners. */
+  readonly text: string;
+  /** Its ending says the format: .geojson, .json or .wkt. */
+  readonly fileName: string;
+  /** An EPSG code. Must be the saved site's CRS. */
+  readonly crsCode: string;
+  /** Propose one civil.parcel zone per parcel on this level, only when every parcel was read, saved only when the run is applied. */
+  readonly keepOnLevel?: string;
+  /** Optional sha384: or sha512: digest recorded for the file. */
+  readonly digest?: string;
+}
+export interface CivilCadastralParcels {
+  readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: "m" | "ft" | "ftUS"; readonly gridScaleFactor: number;
+  readonly fileName: string; readonly digest?: string;
+  readonly features: number; readonly read: number; readonly refused: number;
+  /** The read parcels' areas added up, m². Overlaps are not taken out. */
+  readonly totalAreaM2: number;
+  readonly parcels: readonly {
+    /** 1 for the file's first parcel. */
+    readonly index: number;
+    /** The feature's name, parcel or id; null for WKT. */
+    readonly label: string | null;
+    readonly status: "read" | "refused";
+    /** Present only when refused. */
+    readonly reason?: string;
+    /** Present only when read. */
+    readonly parcel?: Omit<CivilCadastralParcel, "fileName" | "digest" | "proposedZone" | "note">;
+    readonly proposedZone: CivilCadastralParcel["proposedZone"];
+  }[];
   readonly note: string;
 }
 export interface CivilYieldStudySpec {
@@ -16351,8 +16433,10 @@ export interface CostRateBreakdown {
   readonly subcontract?: Money; readonly indirectPct?: number; readonly markupPct?: number;
 }
 export interface CostRate {
+  /** "demolition": the price of taking it out, used only for demolished elements. Absent: new work. */
+  readonly work?: "demolition";
   /** A classification code, or one of the native selectors below (classId, groupKey, typeId, …). */
-  readonly classification?: { readonly system: string; readonly code: string; readonly label?: string };
+  readonly classification?: { readonly system: string; readonly code: string };
   readonly classId?: string; readonly groupKey?: string; readonly sizeGroup?: string; readonly systemId?: string; readonly systemKind?: string;
   readonly stageId?: string; readonly typeId?: string; readonly unitRate: Money;
   readonly breakdown?: CostRateBreakdown; readonly description?: string;
@@ -17357,7 +17441,7 @@ export interface AreaAllowance {
   readonly waste: Measure; readonly wasteArea: Measure; readonly requiredArea: Measure;
   readonly packaging?: { readonly areaPerPackage: Measure; readonly packageCount: number; readonly orderArea: Measure; readonly packRounding: Measure };
 }
-export interface PriceTakeoffOptions { readonly sources?: ReaderCostSources; }
+export interface PriceTakeoffOptions { readonly sources?: ReaderCostSources; readonly phaseId?: string; }
 export interface PricedBreakdownTotals {
   readonly material: Money; readonly labor: Money; readonly laborHours: number; readonly crews?: readonly string[];
   readonly equipment: Money; readonly subcontract: Money; readonly indirects: Money; readonly markup: Money;
@@ -17372,6 +17456,8 @@ export interface RateBreakdownGap {
 }
 export interface PricedTakeoff {
   readonly rateSnapshot?: string;
+  /** The one phase priced. Absent: the whole job. */
+  readonly phaseId?: string;
   readonly source: { readonly id: string; readonly party: CostParty; readonly basis: string; readonly basisLevel?: string; readonly currency: string; readonly effectiveDate: string };
   readonly lines: readonly Record<string, unknown>[]; readonly unpriced: readonly Record<string, unknown>[];
   readonly noRate: readonly Record<string, unknown>[]; readonly total: Money; readonly coverage: PricingCoverage;
@@ -17525,25 +17611,61 @@ export interface PricedTakeoffReportInput {
   readonly objectIdsByTakeoffKey?: Readonly<Record<string, readonly string[]>>;
 }
 export interface PricingBaseline {
-  readonly modelId: string; readonly baseRevision: number; readonly capturedAt: string;
-  readonly baselineDigest: string; readonly sourceId: string; readonly systems: readonly string[];
-  readonly total: Money; readonly elements: Readonly<Record<string, Record<string, unknown>>>;
+  /** The one phase it covers. Absent: the whole job. */
+  readonly phaseId?: string;
+  readonly schema: "mutiny.pricing-baseline/1"; readonly modelId: string; readonly capturedRevision: number;
+  readonly sourceId: string; readonly sourceParty: string; readonly currency: string; readonly pricedTotal: Money;
+  readonly systems: readonly string[];
+  /** By element id. */
+  readonly elements: Readonly<Record<string, {
+    readonly elementId: string; readonly kind: string; readonly classificationKey: string | null; readonly stageId: string | null;
+    /** What it is when it isn't new work, such as "demolished" or "existing, stays". */
+    readonly phaseWork?: string;
+    readonly measures: Readonly<Record<string, number>>;
+    /** Covers every other field. */
+    readonly digest: string;
+  }>>;
+  readonly baselineDigest: string;
 }
 export interface AuditPricingIntegrityOptions {
+  /** Give this to price the model again too, in repriced. */
   readonly reader?: ReaderParty; readonly sources?: ReaderCostSources;
+  /** The price list to use. Default: the baseline's. */
+  readonly sourceId?: string;
+  /** The audit always covers the baseline's phase. Any other phase is refused. */
+  readonly phaseId?: string;
+}
+export interface PricingIntegrityFinding {
+  readonly id: string; readonly rule: "cost.pricing_baseline_drift"; readonly severity: "warning" | "error";
+  readonly changeKind: "added" | "modified" | "deleted" | "reclassified" | "restaged";
+  readonly elementId: string; readonly subject: string; readonly message: string;
+  readonly before: PricingBaseline["elements"][string] | null; readonly after: PricingBaseline["elements"][string] | null;
+  /** By measure key. */
+  readonly measureDeltas: Readonly<Record<string, { readonly before: number; readonly after: number; readonly delta: number }>>;
 }
 export interface PricingIntegrityAudit {
-  readonly status: "clean" | "stale"; readonly baselineDigest: string; readonly currentDigest: string;
-  readonly subject: string; readonly findings: readonly Record<string, unknown>[];
-  readonly visualDiff: { readonly addedIds: readonly string[]; readonly modifiedIds: readonly string[]; readonly deletedIds: readonly string[]; };
+  readonly modelId: string; readonly baselineRevision: number; readonly currentRevision: number; readonly baselineDigest: string;
+  readonly status: "clean" | "stale";
   readonly counts: { readonly added: number; readonly modified: number; readonly deleted: number; readonly reclassified: number; readonly restaged: number; readonly total: number; };
-  readonly costDelta?: Money;
+  readonly visualDiff: { readonly addedIds: readonly string[]; readonly modifiedIds: readonly string[]; readonly deletedIds: readonly string[]; };
+  readonly findings: readonly PricingIntegrityFinding[];
+  /** Only with a reader, and only when the price is in the baseline's currency. */
+  readonly repriced?: { readonly previousTotal: Money; readonly currentTotal: Money; readonly costDelta: Money };
 }
-export interface CompareCostSourcesOptions { readonly sources?: ReaderCostSources; readonly referenceSourceId?: string; }
+export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
+  readonly referenceSourceId?: string;
+  /** Re-split this package on the current revision and phase. Requires reads: { all: true }. */
+  readonly scope?: BidPackageDef | BidPackageResult;
+}
+export interface BidLevelingScope {
+  readonly packageId: string; readonly label: string;
+  readonly elementIds: readonly string[]; readonly unmatchedCodes: readonly string[];
+}
 export interface BidLevelingSourceCell {
   readonly unitRate: Money; readonly amount: Money; readonly quantity: number; readonly isBlendedRate?: boolean; readonly laborHours?: number;
 }
 export interface BidLevelingComparison {
+  readonly scope?: BidLevelingScope;
   readonly modelId: string; readonly revision: number; readonly referenceSourceId: string;
   readonly sources: readonly Record<string, unknown>[];
   readonly lines: readonly Record<string, unknown>[];

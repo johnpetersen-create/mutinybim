@@ -7,9 +7,9 @@
 import { buildSheetSceneFor, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
-  CAD_REVISION_AFTER, CAD_REVISION_BEFORE, CAD_REVISION_DROP_MM, CAD_REVISION_NOTE, cadRevisionRead,
+  CAD_REGRADE_NOTE, CAD_REVISION_AFTER, CAD_REVISION_BEFORE, CAD_REVISION_DROP_MM, CAD_REVISION_NOTE, cadRegradeRead, cadRevisionRead,
 } from "../src/seed/showcase-cad-utility-revision";
-import { PIPE_GROUND_SHEET } from "../src/seed/showcase-pipe-ground";
+import { PIPE_GROUND_PIPE, PIPE_GROUND_SHEET } from "../src/seed/showcase-pipe-ground";
 
 let model: ModelState;
 beforeAll(() => {
@@ -46,6 +46,32 @@ describe("Showcase C-303: a revised survey of the sewer", () => {
     const words = note.layout.lines.map((l) => l.pieces.map((piece) => piece.text).join("").trim()).join(" ").replace(/\u00a0/g, " ");
     expect(words).toContain("A REVISED SURVEY OF THIS SEWER");
     expect(words).toContain(`${-CAD_REVISION_DROP_MM} mm downstream`);
+    expect(sheetProof(model, PIPE_GROUND_SHEET).findings).toEqual([]);
+  });
+
+  it("plans the re-grade to revision B: the upstream end held, the downstream end onto the survey, on a copy only", () => {
+    const { plan, after, pipe } = cadRegradeRead(model);
+    expect(plan).toMatchObject({ hold: "start", downstream: "end", keep: "upstream" });
+    // The survey reports whole millimetres; the saved inverts fall on half ones.
+    expect(Math.abs(plan.invertShiftMm[1] + CAD_REVISION_DROP_MM)).toBeLessThanOrEqual(0.5);
+    for (const v of after) expect(Math.abs(v)).toBeLessThanOrEqual(0.5);
+    // Plan position kept on the copy; the Showcase's own pipe is not changed.
+    const saved = model.elements[PIPE_GROUND_PIPE];
+    if (pipe?.kind !== "run_segment" || saved?.kind !== "run_segment") throw new Error("C-303 pipe missing");
+    expect([pipe.start.x, pipe.start.y, pipe.end.x, pipe.end.y]).toEqual([saved.start.x, saved.start.y, saved.end.x, saved.end.y]);
+    expect(pipe.start.z).toBe(saved.start.z);
+    expect(pipe.end.z).toBeCloseTo(saved.end.z + plan.invertShiftMm[1], 0);
+  });
+
+  it("prints the re-grade note on C-303, and the sheet stays clean", () => {
+    const scene = buildSheetSceneFor(model, PIPE_GROUND_SHEET, { projectName: "Showcase" });
+    const note = scene.textBlocks?.find((block) => block.itemId === CAD_REGRADE_NOTE);
+    if (!note) throw new Error("C-303 re-grade note not printed");
+    const words = note.layout.lines.map((l) => l.pieces.map((piece) => piece.text).join("").trim()).join(" ").replace(/\u00a0/g, " ");
+    expect(words).toContain("RE-GRADE THIS SEWER TO REVISION B");
+    const { plan, after } = cadRegradeRead(model);
+    expect(words).toContain(`moves ${plan.invertShiftMm[1].toFixed(1)} mm`);
+    expect(words).toContain(`reads ${(after[0] || 0).toFixed(1)} mm and ${(after[1] || 0).toFixed(1)} mm from revision B`);
     expect(sheetProof(model, PIPE_GROUND_SHEET).findings).toEqual([]);
   });
 });

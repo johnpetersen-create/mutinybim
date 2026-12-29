@@ -77,7 +77,12 @@ export interface SiteZoneStage {
 
 /** One zone: its outlines in model millimetres (counter-clockwise, not closed) and its floor range, project elevations in mm. */
 export interface SiteZoneFeature {
-  /** Unique in the read: the element id, `<zone>@<level>` for a zone of spaces on more than one level, `level-boundary:<level>` for a boundary. */
+  /**
+   * Unique in the read: the element id, `<zone>@<level>` for a zone of spaces
+   * on more than one level, `level-boundary:<level>` for a boundary. A made-up
+   * id that a marked element already uses gets `~2`, `~3` and so on, so a
+   * zone named like a boundary never shares its id.
+   */
   readonly id: string;
   readonly name: string;
   readonly kind: SiteZoneKind;
@@ -242,6 +247,15 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
   const candidates: BimElement[] = [];
   for (const kind of SITE_ZONE_ELEMENT_KINDS) for (const el of elementsOfKind(elements, kind)) if (siteZoneMarkOf(el) !== undefined) candidates.push(el);
   candidates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // Element ids are unique, so only a made-up id can repeat one: an element
+  // could be called `level-boundary:L1`, or `z@L1` beside a zone z on two levels.
+  const usedIds = new Set<string>(candidates.map((el) => el.id));
+  const madeUpId = (base: string) => {
+    let id = base;
+    for (let n = 2; usedIds.has(id); n++) id = `${base}~${n}`;
+    usedIds.add(id);
+    return id;
+  };
 
   for (const el of candidates) {
     const mark = siteZoneMarkOf(el);
@@ -344,7 +358,7 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
     for (const p of kept) {
       const levelTop = topOf(p.level);
       features.push({
-        id: split ? `${el.id}@${p.level.id}` : el.id,
+        id: split ? madeUpId(`${el.id}@${p.level.id}`) : el.id,
         name: split ? `${nameOf(el)} (${p.level.name})` : nameOf(el),
         kind: mark,
         levelId: p.level.id,
@@ -364,7 +378,7 @@ export function readSiteZones(model: Pick<ModelState, "elements">, sel: SiteZone
     const sameWindow = b.windows.length === b.sourceIds.length && b.windows.every((w) => w.from === b.windows[0]?.from && w.to === b.windows[0]?.to);
     if (b.windows.length > 0 && !sameWindow) skipped.push(`${b.level.name} boundary: its elements carry different time windows, so the boundary was exported with none.`);
     features.push({
-      id: `level-boundary:${b.level.id}`,
+      id: madeUpId(`level-boundary:${b.level.id}`),
       name: `${b.level.name} boundary`,
       kind: "level_boundary",
       levelId: b.level.id,

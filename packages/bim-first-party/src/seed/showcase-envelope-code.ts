@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { assemblyMissingLayerWords, assemblyThermalSummary, materialLayerSetCatalogue, type CategoryOverrides, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { extractModelAnalyticalBoundaries, openingFaceElevations, assemblyMissingLayerWords, assemblyThermalSummary, materialLayerSetCatalogue, type CategoryOverrides, type Command, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * M-304: the Showcase envelope checked against IECC 2021 C402 as a Group R
@@ -88,6 +88,9 @@ export function showcaseEnvelopeCodeSheet(model: ModelState, architecture: Categ
       ? `${stucco?.name ?? STUCCO_SET}: R-${st.rImperial?.toFixed(1)} (U-${st.uValueImperial?.toFixed(3)}) from its ${stucco?.layers.length} layers, which EnergyPlus now gets layer by layer, not as one solid stucco mass.`
       : `${stucco?.name ?? STUCCO_SET}: no R-value, ${st.missingLayers.map(assemblyMissingLayerWords).join("; ")}.`;
   const t = detail.totals;
+  const separated = extractModelAnalyticalBoundaries(model).spaces.reduce((total, room) =>
+    total + room.surfaces.reduce((n, face) => n + face.subSurfaces.filter((sub) =>
+      sub.openingType === "window" && !sub.withinHostBounds && openingFaceElevations(face, sub).separated).length, 0), 0);
   return [
     { type: "create_sheet", sheetId: ENVELOPE_CODE_SHEET, number: "M-304", name: "IECC 2021 ENVELOPE CHECK", discipline: "mechanical", group: "Mechanical", sortOrder: 405 },
     {
@@ -102,7 +105,7 @@ export function showcaseEnvelopeCodeSheet(model: ModelState, architecture: Categ
         { runs: [{ text: `What if this envelope were a Group R (multifamily) building in climate zone ${ENVELOPE_CODE_ALTERNATE.climateZone}? Zone ${detail.simulationBasis.climateZone} is passed for this check (${detail.simulationBasis.climateZoneSource}); the site's own zone is ${siteZone} (${siteZoneSource.replace(/_/g, " ")}). M-303 keeps the ASHRAE 90.1-2019 check.` }] },
         { runs: [{ bold: true, text: "WALLS, ROOFS AND GLAZING   |   U in Btu/(h·ft²·°F), R in h·ft²·°F/Btu, opening sizes in mm" }] },
         ...rows.map((r) => ({ runs: [{ text: line(r) }] })),
-        { runs: [{ text: `Window-to-wall ratio ${t.overallWwrPct.toFixed(1)}% vs ${t.maxWwrPct}%: ${t.wwrCompliant ? "PASS" : "EXCEEDS"} (${basis.clauses.wwr}). Glass walls count as glazing.` }] },
+        { runs: [{ text: `Window-to-wall ratio ${t.overallWwrPct.toFixed(1)}% vs ${t.maxWwrPct}%: ${t.wwrCompliant ? "PASS" : "EXCEEDS"} (${basis.clauses.wwr}). Glass walls count as glazing. Windows wholly above or below their room face: ${separated}. Check elevations in the envelope audit.` }] },
         { runs: [{ bold: true, text: "LAYER SETS GIVE THE U-VALUE" }] },
         { runs: [{ text: stuccoWords }] },
         { runs: [{ text: `Sources: ${basis.clauses.opaque}; ${basis.clauses.fenestration}. Mass walls are those of at least 35 lb/ft² or heat capacity above 7 Btu/ft²·°F (C402.2.2).` }] },

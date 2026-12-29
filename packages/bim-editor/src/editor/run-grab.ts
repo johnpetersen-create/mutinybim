@@ -17,6 +17,10 @@ export function endZoneMm(lengthMm: number): number {
   return Math.min(Math.max(lengthMm * 0.2, 152.4), 609.6, lengthMm / 3)
 }
 
+function pitchedPipe(el: RunSegment): boolean {
+  return el.domain === 'pipe' && !el.flex && el.start.z !== el.end.z && isPitchedOrLevel(el)
+}
+
 /**
  * The grab for a press on `el` at `hit` (model mm, same frame as the run). The
  * middle of a straight piece moves it whole; near an end, that end moves (the
@@ -26,6 +30,14 @@ export function endZoneMm(lengthMm: number): number {
 export function grabFor(elements: Readonly<Record<string, BimElement>>, el: BimElement | undefined, hit: RunPoint): RunGrab | null {
   if (!el) return null
   if (el.kind === 'run_fitting') {
+    if (el.fittingType === 'cap') {
+      const link = el.ports[0]?.link
+      const pipe = link && elements[link.elementId]
+      if (link && pipe?.kind === 'run_segment' && (link.port === 'start' || link.port === 'end') &&
+          pipe.links[link.port]?.elementId === el.id && pitchedPipe(pipe)) {
+        return grabFor(elements, pipe, pipe[link.port])
+      }
+    }
     if (el.host) {
       const host = elements[el.host.segmentId]
       if (host?.kind === 'run_segment') {
@@ -50,11 +62,14 @@ export function grabFor(elements: Readonly<Record<string, BimElement>>, el: BimE
   const grip = s <= zone ? 'start' : s >= len - zone ? 'end' : null
   if (!grip) return { id: el.id, kind: 'segment', at: mid, axis }
   const link = el.links[grip]
-  // Only a true open end gets an axial-only 'end' grip; a 2-port unhosted elbow gets a free 'corner' grip.
+  // An open end or a pitched pipe's cap gets an axial-only 'end' grip; a 2-port unhosted elbow gets a free 'corner' grip.
   // A hosted tee, branch cross, or connected equipment part stays a whole-segment grab so dragging sideways
   // slides along the trunk and dragging along the branch stretches the opposite movable end cleanly!
   if (!link) return { id: el.id, kind: 'end', grip, at: grip === 'start' ? el.start : el.end, axis }
   const other = elements[link.elementId]
+  if (other?.kind === 'run_fitting' && other.fittingType === 'cap' && pitchedPipe(el)) {
+    return { id: el.id, kind: 'end', grip, at: el[grip], axis }
+  }
   const corner = other?.kind === 'run_fitting' && !other.host && other.ports.length === 2
   if (corner) return { id: el.id, kind: 'corner', grip, at: grip === 'start' ? el.start : el.end, axis }
   return { id: el.id, kind: 'segment', at: mid, axis }
@@ -90,7 +105,7 @@ function halfWidthOfSize(size: RunSize): number {
  */
 export function sideUnderEnd(model: ModelState, id: string, grip: 'start' | 'end'): RunSegment | null {
   const piece = model.elements[id]
-  if (piece?.kind !== 'run_segment') return null
+  if (piece?.kind !== 'run_segment' || piece.links[grip]) return null
   const p = grip === 'start' ? piece.start : piece.end
   const pieceIsVertical = isVerticalSegment(piece)
   let best: { seg: RunSegment; d: number } | null = null
