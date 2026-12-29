@@ -53,9 +53,10 @@ import { landFloorPlans, withFloorPlans } from "./import-floor-plans";
  * model, with the reason in the report, as does what can't land without
  * one, and a join to one of them is taken off the record that stays. What
  * the branch still refuses after the last round is set aside too; Cancel
- * between chunks closes the half-made branch, and Main never changes. A last
- * revision adds the import's own record (`ifc_import`); failing to doesn't
- * fail the import.
+ * between chunks closes the half-made branch, and Main never changes. One more
+ * revision adds the import's own record (`ifc_import`), and a last one the
+ * floor plans, when they are asked for; failing at either doesn't fail the
+ * import.
  */
 
 export interface ImportLandDeps {
@@ -272,7 +273,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       console.warn("[bim-sync/import-land] couldn't read the finished branch for field checks", { modelId: branch.modelId, error });
     }
   }
-  // Last of all: anything the import still writes about itself needs the branch as its records left it.
+  // Last of all: the import's record and the field check need the branch as its records left it.
   let told = report;
   if (input.floorPlans && landedRevision !== undefined) {
     const plans = await landFloorPlans(sequencer, { source: input.source, plan, gone: goneIds(dropped, lostLinks, needing), actor: input.actor, session, landedRevision });

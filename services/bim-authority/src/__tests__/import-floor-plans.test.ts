@@ -6,9 +6,11 @@
  * with the branch. Fails without it: an imported building has levels and
  * nothing to open them with.
  */
-import { asElementId, buildViewScene, commandSchema, executeCommand, levelFloorPlans, type Actor, type BimElement, type ImportSource, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
+import { createHash } from "node:crypto";
+import { asElementId, buildViewScene, commandSchema, elementValues, executeCommand, IFC_IMPORT_KIND, levelFloorPlans, type Actor, type BimElement, type ImportSource, type ModelState, type ReadImportSource, type ViewElement } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { exportIfcOntoBase, readIfcSource } from "@permitzip/bim-ifc";
+import { previewImport } from "@permitzip/bim-sync/import-land";
+import { exportIfcOntoBase, readIfcFile, readIfcSource } from "@permitzip/bim-ifc";
 import { IfcText, architectureAndStructure, hostModel, mechanicalAndSprinkler } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { landImportOnBranch, type ImportLandDeps } from "../import";
 
@@ -212,6 +214,90 @@ describe("floor plans made with an import", () => {
     const stays = (sourceId: string, storeyId: string | null, x: number) => ({ ...first, sourceId, entity: "IfcUnheardOf", storeyId, geometry: { ...first.geometry, extrusions: [], bounds: { min: { x, y: 0, z: 0 }, max: { x: x + 1000, y: 1000, z: 1000 } } } });
     const r = await landed(await start(), { ...source, products: [...source.products, stays("linked-1", first.storeyId, 20_000), stays("ground-1", null, 60_000)] }, { floorPlans: true });
     expect(plansIn(r.head).map((v) => v.cropMax.x)).toEqual([24_000, 24_000]);
+  });
+});
+
+describe("together with the import's record", () => {
+  /** Read as the server reads it, so the import knows which file it was and leaves its record. */
+  const file = (text = threeStoreys()): ReadImportSource => readIfcFile(text, `sha384:${createHash("sha384").update(text).digest("hex")}`, { sourceId: "ver-plans-1", label: "House", disciplines: ["architecture"], collectObjectEvidence: true });
+  const recordsIn = (m: ModelState) => elementValues(m.elements).filter((e) => String(e.kind) === IFC_IMPORT_KIND);
+  const idsOfChanges = async (r: Awaited<ReturnType<typeof landed>>) => (await r.served.store.changesSince(r.branch.baseRevision)).map((c) => c.elements.map((e) => e.id));
+  const quietly = async <T>(run: () => Promise<T>): Promise<T> => {
+    const spies = (["error", "warn"] as const).map((k) => jest.spyOn(console, k).mockImplementation(() => undefined));
+    return run().finally(() => spies.forEach((s) => s.mockRestore()));
+  };
+
+  it("one record, then the plans in the last revision, which the report names; the original file still comes back byte for byte", async () => {
+    const r = await landed(await start(), file(), { floorPlans: true, chunkSize: 2 });
+    const [record, ...more] = recordsIn(r.head);
+    expect(more).toEqual([]);
+    const changes = await idsOfChanges(r);
+    expect(changes.at(-2)).toEqual([record?.id]);
+    expect([...(changes.at(-1) ?? [])].sort()).toEqual(plansIn(r.head).map((v) => v.id).sort());
+    expect(planNames(r.head)).toEqual(["Level 1 plan", "Level 2 plan"]);
+    expect(r.report.objectEvidence?.landing?.revision).toBe(Number(r.head.revision));
+    // The record's own revision isn't counted, with plans or without.
+    expect(r.revisions).toBe(changes.length - 1);
+    expect(JSON.stringify(record)).not.toContain("floor-plan-");
+    const base = new TextEncoder().encode(threeStoreys());
+    expect(Buffer.from(exportIfcOntoBase({ model: r.head, base }).bytes).equals(Buffer.from(base))).toBe(true);
+  });
+
+  it("with the box cleared the record stays the last revision, and the objects and the record are the same as with it ticked", async () => {
+    const ticked = await landed(await start(), file(), { floorPlans: true });
+    for (const options of [{}, { floorPlans: false }]) {
+      const r = await landed(await start(), file(), options);
+      expect((await idsOfChanges(r)).at(-1)).toEqual(recordsIn(r.head).map((e) => e.id));
+      expect(r.report).not.toHaveProperty("floorPlans");
+      expect(r.report.objectEvidence?.landing?.revision).toBe(Number(r.head.revision));
+      expect(r.revisions).toBe(ticked.revisions - 1);
+      expect({ ...r.head.elements }).toEqual(Object.fromEntries(Object.entries(ticked.head.elements).filter(([, e]) => e.kind !== "view")));
+    }
+  });
+
+  it.each([["refused", false], ["thrown", true]])("a failure while making the plans (%s) leaves the record in place, and the report ends on it", async (_how, throws) => {
+    const host = await start();
+    const deps = depsFor(host, (s) => ({
+      head: () => s.head(),
+      submit: async (submission, opts) => {
+        if (submission.command.type !== "batch_documents") return s.submit(submission, opts);
+        if (throws) throw new Error("the connection dropped");
+        return { status: "rejected", error: { code: "invalid", message: "Views are locked.", elementIds: [] } } as unknown as Awaited<ReturnType<typeof s.submit>>;
+      },
+    }));
+    const r = await quietly(() => landed(host, file(), { floorPlans: true }, deps));
+    const plain = await landed(await start(), file());
+    expect(recordsIn(r.head)).toHaveLength(1);
+    expect(r.head.elements).toEqual(plain.head.elements);
+    expect(r.report.floorPlans).toEqual([]);
+    expect(r.report.objectEvidence?.landing?.revision).toBe(Number(r.head.revision));
+  });
+
+  it.each([["is refused", false], ["goes in but its answer is lost, and the host can't say what is saved", true]])("the plans are still made when the record %s", async (_how, lost) => {
+    const host = await start();
+    const deps = depsFor(host, (s) => ({
+      head: () => s.head(),
+      submit: async (submission, opts) => {
+        if (!submission.idempotencyKey.endsWith("-record")) return s.submit(submission, opts);
+        if (!lost) return { status: "rejected", error: { code: "forbidden", message: "Not now.", elementIds: [] } } as unknown as Awaited<ReturnType<typeof s.submit>>;
+        await s.submit(submission, opts);
+        throw new Error("the connection dropped");
+      },
+    }));
+    const r = await quietly(() => landed(host, file(), { floorPlans: true }, deps));
+    expect(recordsIn(r.head)).toHaveLength(lost ? 1 : 0);
+    expect(planNames(r.head)).toEqual(["Level 1 plan", "Level 2 plan"]);
+    expect(r.report.floorPlans).toEqual(planNames(r.head));
+    // Not knowing whether the record is saved, the report names no revision rather than a wrong one.
+    expect(r.report.objectEvidence?.landing?.revision).toBe(lost ? undefined : Number(r.head.revision));
+  });
+
+  it("a preview makes no plans, and says nothing about them", async () => {
+    const ask = { main: siteModel(), source: file(), referenceId: "ref-1", sourceKey: "src", actor: rao, meshFiles: false };
+    const seen = await previewImport(ask);
+    if (seen.status !== "done") throw new Error("the preview stopped");
+    expect(seen.report).not.toHaveProperty("floorPlans");
+    expect(seen.report.notes.join()).not.toMatch(/floor plan/);
   });
 });
 
