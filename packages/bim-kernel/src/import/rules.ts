@@ -68,7 +68,7 @@ import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } fr
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
 import { cutBody, cutFoot, cutTop, FOOT_NOT_SAME_ACROSS, footSpan, withoutTopCuts, type CutBody } from "./wall-top";
-import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportTopCut, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
+import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, SIDE_CUTS, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportTopCut, type ImportPort, type ImportProduct, type ImportRuleResult, type ImportSideCut } from "./types";
 
 /**
  * The kernel's import rules: one per generic kind, reading only geometry and
@@ -325,7 +325,9 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   const uncut = p.geometry.unread === TOP_CUTS || p.geometry.unread === FOOT_CUTS ? withoutTopCuts(p.geometry) : null;
   const cuts = uncut && uncut.cuts.length > 0 ? uncut.cuts : null;
   const footCuts = uncut && uncut.footCuts.length > 0 ? uncut.footCuts : null;
-  const geometry = uncut?.geometry ?? p.geometry;
+  // Pieces cut out of it from the side: read as the solid without them, each then a recess in it.
+  const sides = p.geometry.unread === SIDE_CUTS ? p.geometry.extrusions.flatMap((x) => x.sideCuts ?? []) : [];
+  const geometry = uncut?.geometry ?? (sides.length > 0 ? { ...p.geometry, unread: null } : p.geometry);
   // One solid; or one solid per material layer, side by side, whose footprint together is the wall's (or, when the
   // layers don't all end in the same place, nearly is).
   const layers = layerStack(geometry) ?? unevenLayers(geometry);
@@ -374,9 +376,9 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   }
   let record = straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, body.bottom, body.top, body.stations ?? undefined);
   let hosted: Opening[] = [];
-  if (p.features?.length || strips.length > 0) {
+  if (p.features?.length || strips.length > 0 || sides.length > 0) {
     // Openings with nothing in them that are boxes cut into it come in as its own openings and recesses; the rest it can't hold.
-    const held = emptyOpeningsHeld(p, ctx, level, record, body, piece.outline, strips);
+    const held = emptyOpeningsHeld(p, ctx, level, record, body, piece.outline, strips, sides);
     if ("reason" in held) return fail(held.reason);
     const { missed } = held;
     hosted = held.openings;
@@ -420,6 +422,9 @@ const RECESS_IN_GLASS = "a glazed or curtain wall has no recesses here";
 const RECESS_NOT_CUT = "it can't be cut into the wall as the file has it";
 /** Why a wall whose foot the file cuts up under part of its thickness stays linked, when that cut can't be a recess. */
 const footCutNotHeld = (because: readonly string[]) => `its foot is cut under part of its thickness, and that isn't a recess a wall here can hold: ${[...new Set(because)].sort().join("; ")}`;
+/** The same for a piece the file cuts out of the wall's own shape from the side. */
+const sideCutNotHeld = (because: readonly string[]) => `its shape is cut from the side, and that isn't a recess a wall here can hold: ${[...new Set(because)].sort().join("; ")}`;
+const CUT_THROUGH = "it goes right through the wall";
 
 /** What a cut's id may be (`set_wall_cut`), so a person can change or remove the recess afterwards. */
 const CUT_ID = /^[A-Za-z0-9_.-]{1,40}$/;
@@ -446,9 +451,11 @@ const PLAIN_OPENING_SILL_MM = 900;
  *
  * `strips` are the cuts the file makes in the wall's own foot when they differ across its thickness. Each has to be
  * such a box too, and to fit: one that isn't keeps the wall linked, as every one did. It has no GlobalId, so its id is
- * made of the wall's, its face, and where it starts and stands. `ownVolume` is what they take out of the wall, mm³.
+ * made of the wall's, its face, and where it starts and stands. `sides` are the pieces the file cuts out of the wall's
+ * own shape from the side, held to the same; one that lies inside another takes nothing more. `ownVolume` is what they
+ * all take out of the wall, mm³.
  */
-function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Level, wall: Wall, body: CutBody, outline: readonly Vec2[], strips: readonly ImportTopCut[]): { openings: Opening[]; cuts: WallRecess[]; rest: ImportFeature[]; why: WhyNotHeld; missed: number; ownVolume: number } | { reason: string } {
+function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Level, wall: Wall, body: CutBody, outline: readonly Vec2[], strips: readonly ImportTopCut[], sides: readonly ImportSideCut[]): { openings: Opening[]; cuts: WallRecess[]; rest: ImportFeature[]; why: WhyNotHeld; missed: number; ownVolume: number } | { reason: string } {
   const openings: Opening[] = [];
   const rest: ImportFeature[] = [];
   const recesses: FileRecess[] = [];
@@ -475,6 +482,17 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   let missed = 0, ownVolume = 0;
   const misses = (box: WallReach) => ([0, 1, 2] as const).some((i) => Math.min(box.max[i], reach.max[i]) - Math.max(box.min[i], reach.min[i]) < 1);
   const notHeld: string[] = [];
+  const ownNotHeld = sides.length > 0 ? sideCutNotHeld : footCutNotHeld;
+  /** Cuts a box of the wall's own shape into one face as a recess, or says why not. */
+  const cutOwn = (box: WallReach, face: WallRecess["face"]) => {
+    if (body.stations) { notHeld.push(EMPTY_NOT_LEVEL); return; }
+    const cut = recessCut((fromMm, bottomMm) => `${p.sourceId}.${face === "left" ? "L" : "R"}${Math.round(fromMm)}.${Math.round(bottomMm)}`, box, face, wall, reach, ends, ctx.units);
+    if (typeof cut === "string") { notHeld.push(cut); return; }
+    // Two from the same place have one id, which the model's own check can't tell apart.
+    if (recesses.some((r) => r.cut.id === cut.id)) notHeld.push(RECESSES_OVERLAP);
+    recesses.push({ cut, from: null });
+    ownVolume += ((cut.toMm ?? length) - (cut.fromMm ?? 0)) * (cut.topMm - cut.bottomMm) * cut.depthMm;
+  };
   for (const { point, normal, within } of strips) {
     const ring = withoutPointsOnEdges(within ?? []);
     const box = squareBox(ring.flatMap((q) => [{ ...q, z: body.bottom }, { ...q, z: point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z }]), along, across);
@@ -483,15 +501,16 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     const right = box.min[1] <= reach.min[1] + CUT_MATCH_MM, left = box.max[1] >= reach.max[1] - CUT_MATCH_MM;
     // One under the whole thickness raises the foot itself; one that reaches neither face is a groove, or the back of a stepped cut.
     if (right === left) return { reason: FOOT_NOT_SAME_ACROSS };
-    if (body.stations) { notHeld.push(EMPTY_NOT_LEVEL); continue; }
-    const cut = recessCut((fromMm, bottomMm) => `${p.sourceId}.${left ? "L" : "R"}${Math.round(fromMm)}.${Math.round(bottomMm)}`, box, left ? "left" : "right", wall, reach, ends, ctx.units);
-    if (typeof cut === "string") { notHeld.push(cut); continue; }
-    // Two from the same place have one id, which the model's own check can't tell apart.
-    if (recesses.some((r) => r.cut.id === cut.id)) notHeld.push(RECESSES_OVERLAP);
-    recesses.push({ cut, from: null });
-    ownVolume += ((cut.toMm ?? length) - (cut.fromMm ?? 0)) * (cut.topMm - cut.bottomMm) * cut.depthMm;
+    cutOwn(box, left ? "left" : "right");
   }
-  if (notHeld.length > 0) return { reason: footCutNotHeld(notHeld) };
+  for (const { box, square } of piecesTaken(sides, reach, along, across)) {
+    const right = box.min[1] <= reach.min[1] + CUT_MATCH_MM, left = box.max[1] >= reach.max[1] - CUT_MATCH_MM;
+    if (!square) notHeld.push(EMPTY_NOT_BOX);
+    else if (right && left) notHeld.push(CUT_THROUGH);
+    else if (!right && !left) notHeld.push(EMPTY_INSIDE);
+    else cutOwn(box, left ? "left" : "right");
+  }
+  if (notHeld.length > 0) return { reason: ownNotHeld(notHeld) };
   if (recesses.length > 0 && ctx.wallCutsBlocked) return { reason: ctx.wallCutsBlocked };
   for (const f of p.features ?? []) {
     if (f.kind !== "empty" && f.kind !== "recess") {
@@ -576,7 +595,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   }
   const { fit, unfit } = recessesThatFit(recesses, wall, cutThrough);
   const own = [...unfit].flatMap(([r, because]) => (r.from ? [] : [because]));
-  if (own.length > 0) return { reason: footCutNotHeld(own) };
+  if (own.length > 0) return { reason: ownNotHeld(own) };
   for (const [r, because] of unfit) if (r.from) leave(r.from, because);
   return { openings, cuts: fit, rest, why, missed, ownVolume };
 }
@@ -616,6 +635,31 @@ function recessesThatFit(all: readonly FileRecess[], wall: Wall, cutThrough: Rea
     }
   }
   return { fit: all.filter((r) => !unfit.has(r)).map((r) => r.cut).sort((a, b) => (a.id < b.id ? -1 : 1)), unfit };
+}
+
+/**
+ * The pieces of `sides` that take something out of the wall, each as its bounds in the wall's frame and whether it is a
+ * box square to it. One that misses the wall takes nothing, and neither does one inside a box that is taken (some files
+ * cut a corner out twice, once stepped and once whole). The largest go first, so the file's order makes no difference.
+ */
+function piecesTaken(sides: readonly ImportSideCut[], reach: WallReach, along: (q: ImportPoint) => number, across: (q: ImportPoint) => number): { readonly box: WallReach; readonly square: boolean }[] {
+  const axes = [0, 1, 2] as const;
+  const each = (of: (i: 0 | 1 | 2) => number) => [of(0), of(1), of(2)] as const;
+  const pieces = sides.map(({ base, along: up }) => {
+    const points = base.flatMap((q) => [q, { x: q.x + up.x, y: q.y + up.y, z: q.z + up.z }]);
+    const qs = points.map((q) => [along(q), across(q), q.z] as const);
+    const box = { min: each((i) => qs.reduce((m, q) => Math.min(m, q[i]), Infinity)), max: each((i) => qs.reduce((m, q) => Math.max(m, q[i]), -Infinity)) };
+    const lo = each((i) => Math.max(box.min[i], reach.min[i])), hi = each((i) => Math.min(box.max[i], reach.max[i]));
+    return { box, square: squareBox(points, along, across) !== null, lo, hi, size: each((i) => hi[i] - lo[i]) };
+  }).filter((a) => a.size.every((mm) => mm >= 1));
+  const volume = (a: (typeof pieces)[number]) => a.size.reduce((m, mm) => m * mm, 1);
+  pieces.sort((a, b) => Number(b.square) - Number(a.square) || volume(b) - volume(a) || (a.lo.join() < b.lo.join() ? -1 : 1));
+  const taken: typeof pieces = [];
+  for (const a of pieces) {
+    const inside = taken.some((b) => b.square && axes.every((i) => a.lo[i] >= b.lo[i] - CUT_MATCH_MM && a.hi[i] <= b.hi[i] + CUT_MATCH_MM));
+    if (!inside) taken.push(a);
+  }
+  return taken;
 }
 
 /** Where a wall starts and stops, in its own frame: along it, across it, and up (world mm). */
