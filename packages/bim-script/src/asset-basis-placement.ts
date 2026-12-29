@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { commandIssueMessage, commandSchema, executeCommand, planAssetMembers, planAssetRegeneration, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
+import { commandIssueMessage, commandSchema, executeCommand, planAssetEnvelopes, planAssetMembers, planAssetRegeneration, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
+import { assetCoverSpec, ROOF_KIND } from "@permitzip/bim-pack-architecture";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { chunkEdits, type EditStep } from "./output";
 import { markScriptRefusal } from "./refusal";
@@ -37,16 +38,29 @@ export function regenerateAssetMembers(ctx: ScriptContext, previous: GeneratedAs
   return report;
 }
 
-/** Check all datum lines and reviewed member bodies before staging any of them. */
+/** A floor or cover the basis keeps as reference only, and why. */
+export interface AssetEnvelopeReferenceOnly { readonly id: string; readonly reason: "provisional" | "concave_cover"; readonly detail: string }
+
+/** Check all datum lines, reviewed member bodies and envelopes before staging any of them. */
 export function placeAssetMembers(ctx: ScriptContext, proof: GeneratedAssetBasis, levelId: string,
-  grids: readonly Extract<Command, { type: "create_element" }>[] = []): { placed: string[]; referenceOnly: string[] } {
+  grids: readonly Extract<Command, { type: "create_element" }>[] = []): {
+    placed: string[]; referenceOnly: string[]; envelopes: string[]; envelopeReferenceOnly: AssetEnvelopeReferenceOnly[];
+  } {
   ctx.model.get(levelId);
-  const { bodies, referenceOnly } = onWorking(ctx, "placeAssetMembers", (model) => {
+  // A fresh floor or roof must not land on an id the script cannot see.
+  const needed = [...new Set((proof.envelopes ?? []).flatMap(({ body }) => body ? [body.kind === "floor" ? "slab" : ROOF_KIND] : []))];
+  const slice = sliceOf(ctx);
+  const unread = slice && !slice.complete ? needed.filter((kind) => !slice.reads.kinds?.includes(kind)) : [];
+  if (unread.length) throw new ScriptRunError(`Read all ${unread.map((kind) => `"${kind}"`).join(" and ")} records before placing floors and covers.`);
+  const { bodies, referenceOnly, envelopes } = onWorking(ctx, "placeAssetMembers", (model) => {
     const fresh = plan(() => planAssetMembers(model, proof, levelId));
-    preflight(model, "Place asset basis", [...grids, ...fresh.bodies]);
-    return fresh;
+    const covers = plan(() => planAssetEnvelopes(model, proof, levelId, assetCoverSpec));
+    preflight(model, "Place asset basis", [...grids, ...fresh.bodies, ...covers.commands]);
+    return { ...fresh, envelopes: covers };
   });
   for (const grid of grids) ctx.edit(grid);
   for (const command of bodies) ctx.edit(command);
-  return { placed: bodies.map(({ partId }) => partId), referenceOnly };
+  for (const command of envelopes.commands) ctx.edit(command);
+  return { placed: bodies.map(({ partId }) => partId), referenceOnly,
+    envelopes: envelopes.commands.map(({ elementId }) => elementId), envelopeReferenceOnly: envelopes.referenceOnly };
 }

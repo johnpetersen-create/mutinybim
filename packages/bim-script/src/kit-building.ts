@@ -155,6 +155,7 @@ import {
   type Vec2,
   type Command,
   type FloorRoomCoverage,
+  type FloorRoomCoverageMode,
   type GroupAssignmentReview,
   type PhaseFieldReview,
   type LevelSyncPlan,
@@ -203,7 +204,7 @@ import { resolveSurfaceThermalAssembly, type AssemblySurface } from "@permitzip/
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { convert, isKind, measure, measureIn, qty, to as qtyIn, unitAllowed, type Measure, type UnitCode, type UnitFor } from "@permitzip/bim-units";
-import { placeAssetMembers, regenerateAssetMembers } from "./asset-basis-placement";
+import { placeAssetMembers, regenerateAssetMembers, type AssetEnvelopeReferenceOnly } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { similarSpaces, type SimilarSpacesSpec } from "./kit-similar-spaces";
 export type { SimilarSpacesSpec } from "./kit-similar-spaces";
@@ -1804,6 +1805,9 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
 });
 const ROOF_TYPE_OPTIONS = knownOptionKeys<RoofTypeSpec>({ id: true, name: true, thickness: true, values: true });
 const ROOM_OPTIONS = knownOptionKeys<RoomSpec>({ level: true, number: true, name: true, outline: true, id: true });
+/** building.floorRoomCoverage's fourth argument as an object. Later reads (an area budget) add their own keys here. */
+export interface FloorRoomCoverageOptions { readonly mode?: FloorRoomCoverageMode }
+const FLOOR_ROOM_COVERAGE_OPTIONS = knownOptionKeys<FloorRoomCoverageOptions>({ mode: true });
 const SPACE_OPTIONS = knownOptionKeys<SpaceSpec>({ level: true, number: true, name: true, outline: true, ceilingHeight: true, occupants: true, occupantsBasis: true, use: true, id: true });
 const CEILING_OPTIONS = knownOptionKeys<CeilingSpec>({ level: true, outline: true, height: true, thickness: true, space: true, holes: true, slope: true, reference: true, form: true, grid: true, typeId: true, material: true, id: true });
 const ASSET_BASIS_OPTIONS = knownOptionKeys<Parameters<typeof building.placeAssetBasis>[2]>({ level: true, reviewedSha256: true, previous: true, locked: true });
@@ -2225,7 +2229,11 @@ export const building = {
   /** Daylight factor and illuminance per room on a workplane grid, overcast or sunny from the site and a date and time; rooms it can't study listed with why. Read-only. */
   daylight,
   compareMaterialFlowAlternatives,
-  /** Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit. */
+  /**
+   * Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit.
+   * Optional `envelopes` outline floors and flat or shed covers by grid-station corners; each section
+   * then lists where it crosses them (`envelopeCuts`). A concave cover or a provisional entry stays reference only.
+   */
   previewAssetBasis(basis: AssetDesignBasis) {
     return generateAssetBasis(basis);
   },
@@ -2234,7 +2242,9 @@ export const building = {
     return compareAssetBases(previous, revised);
   },
   /**
-   * Author fresh native datum lines and specified 3D member candidates; no approval of engineering.
+   * Author fresh native datum lines, specified 3D member candidates, and a native slab or flat or shed roof
+   * for each placeable envelope (heights from model zero, stored as offsets from `level`); no approval of engineering.
+   * Roofs need the Architecture pack. Reference-only envelopes come back in `envelopeReferenceOnly` with the reason.
    * With `previous` (the basis placed earlier), regenerate only the changed members in place under their
    * stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or nothing is staged.
    */
@@ -2246,7 +2256,7 @@ export const building = {
     if (proof.sha256 !== spec.reviewedSha256) throw new ScriptRunError("The design basis changed since review. Preview the new revision before placing datum lines.");
     if (spec.previous) {
       const members = regenerateAssetMembers(ctx, generateAssetBasis(spec.previous), proof, levelOf(ctx, spec.level), spec.locked);
-      return { gridIds: [] as string[], placed: [] as string[], ...members, proof };
+      return { gridIds: [] as string[], placed: [] as string[], envelopes: [] as string[], envelopeReferenceOnly: [] as AssetEnvelopeReferenceOnly[], ...members, proof };
     }
     const levelId = levelOf(ctx, spec.level);
     const grids = assetDatumCommands(proof, levelId);
@@ -2336,8 +2346,22 @@ export const building = {
     ctx.edit({ type: "add_architecture", levelId: levelOf(ctx, spec.level), walls: [], openings: [], casework: [], rooms: [{ roomId, number: spec.number, name: spec.name, outline: spec.outline.map((p, i) => planMm(p, `Room corner ${i + 1}`)) }] });
     return roomId;
   },
-  /** Read only. Finds unclaimed/overlapping plan area on one slab of any straight-edged outline (notched, with openings, diagonal or sloped), considering only the supplied rooms. */
-  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage {
+  /**
+   * Read only. Finds unclaimed/overlapping plan area on one slab of any straight-edged outline (notched, with openings, diagonal or sloped), considering only the supplied rooms.
+   * Mode `"horizontal_contact"` counts a room only when its modeled floor is at the slab's flat top, on any level.
+   */
+  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], options?: FloorRoomCoverageMode | FloorRoomCoverageOptions): FloorRoomCoverage {
+    let mode: unknown = "plan";
+    if (typeof options === "string") mode = options;
+    else if (options !== undefined) {
+      if (!isRecord(options)) throw new ScriptRunError('building.floorRoomCoverage: give a mode string or an object with a mode.');
+      assertKnownOptions(options, FLOOR_ROOM_COVERAGE_OPTIONS, "floorRoomCoverage");
+      const { mode: requested = "plan" } = options;
+      mode = requested;
+    }
+    if (mode !== "plan" && mode !== "horizontal_contact") {
+      throw new ScriptRunError(`building.floorRoomCoverage: mode must be "plan" or "horizontal_contact", not ${JSON.stringify(mode)}.`);
+    }
     const slice = sliceOf(ctx);
     if (!slice || (!slice.reads.levels && !slice.reads.all)) {
       return { status: "not_checked", slabId, reason: "Set reads.levels to true so room and slab levels can be compared.", excluded: [] };
@@ -2348,7 +2372,7 @@ export const building = {
       if (missing.length) {
         return { status: "not_checked", slabId, reason: `Add ${missing.join(", ")} to reads.kinds, or use reads.all, so cuts hosted on the slab are seen.`, excluded: [] };
       }
-      return floorRoomCoverage(model.elements, slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
+      return floorRoomCoverage(model.elements, slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"), mode, unitSystemOf(model));
     });
   },
   /** Traces one space's values and named native section surfaces at a probe point, without editing. */

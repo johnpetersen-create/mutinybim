@@ -3,6 +3,7 @@ import type { ObservationElement } from "../graph/types";
 import { elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId } from "../types";
 import { divergencesIn, submittalsIn } from "./records";
+import { typeIdOf } from "./selection";
 import type { DesignBasisRef, DivergenceElement, SubmittalElement, SubmittalItem } from "./types";
 
 /**
@@ -73,12 +74,6 @@ function chainIndex(elements: Elements): ChainIndex {
   const index = { submittalsByRef, divergencesByRef, observationsBySubject };
   chains.set(elements, index);
   return index;
-}
-
-function typeIdOf(el: BimElement | undefined): ElementId | null {
-  if (!el) return null;
-  const raw: unknown = (el as { readonly typeId?: unknown }).typeId;
-  return typeof raw === "string" && raw.length > 0 ? asElementId(raw) : null;
 }
 
 function itemsFor(s: SubmittalElement, refs: ReadonlySet<string>): SubmittalItem[] {

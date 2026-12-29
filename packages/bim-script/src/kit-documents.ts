@@ -6,7 +6,7 @@ import { runClashCheck } from "./kit-checks";
 import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type DecisionReachSpec } from "./finding-trace";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
-import { submittalCoverage, type SubmittalCoverage, type SubmittalCoverageScope } from "@permitzip/bim-kernel";
+import { submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput } from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
@@ -321,8 +321,11 @@ import {
   scheduleAggregation,
   storedScheduleFields,
   stageScheduleCsvFill,
+  checkScheduleCsv,
   SCHEDULE_CSV_MAX_COLUMNS,
   ScheduleCsvError,
+  type ScheduleCsvCheck,
+  type ScheduleCsvCheckSpec,
   type ScheduleCsvFillSpec,
   type ScheduleCsvReceipt,
   type ActivityStageMap,
@@ -335,7 +338,7 @@ import {
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
-export type { ScheduleCsvCell, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
+export type { ScheduleCsvCell, ScheduleCsvCheck, ScheduleCsvCheckLine, ScheduleCsvCheckSpec, ScheduleCsvCheckStatus, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
 export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -2535,6 +2538,8 @@ function basisCommand(b: SubmittalBasisSpec): Record<string, string[]> {
 }
 const COVERAGE_OPTIONS = knownOptionKeys<{ readonly scope: SubmittalCoverageScope }>({ scope: true });
 const COVERAGE_SCOPE_OPTIONS = knownOptionKeys<SubmittalCoverageScope>({ typeIds: true, elementIds: true, categories: true, classes: true, requirementRefs: true });
+const LINE_REVIEW_OPTIONS = knownOptionKeys<SubmittalLineReviewInput>({ submittalId: true, lines: true, cover: true, selection: true, catalog: true, condition: true });
+const LINE_OPTIONS = knownOptionKeys<SubmittalLineReviewInput["lines"][number]>({ id: true, label: true, partIds: true, typeId: true, variantId: true, quantity: true, need: true });
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
@@ -2704,6 +2709,41 @@ const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match
 const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
 const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
 
+const CSV_CHECK_OPTIONS = knownOptionKeys<ScheduleCsvCheckSpec>({ csv: true, match: true, columns: true });
+
+/** The options of a CSV fill or dry run, checked once before the kernel reads them. */
+function assertCsvOptions(spec: ScheduleCsvCheckSpec, options: typeof CSV_CHECK_OPTIONS | typeof CSV_FILL_OPTIONS, helper: string, label: string): void {
+  assertKnownOptions(spec, options, label);
+  if (spec.match && typeof spec.match === "object") assertKnownOptions(spec.match, CSV_MATCH_OPTIONS, `${helper} match`);
+  if (isReadonlyArray(spec.columns) && spec.columns.length <= SCHEDULE_CSV_MAX_COLUMNS) for (const map of spec.columns) {
+    if (map && typeof map === "object") assertKnownOptions(map, CSV_COLUMN_OPTIONS, `${helper} column`);
+  }
+}
+
+/** Opens a list schedule of elements for a CSV fill or dry run, and turns a CSV the kernel can't read into a script error. */
+function onCsvSchedule<T>(ctx: ScriptContext, helper: string, schedule: string, read: (session: ReturnType<typeof openRows>) => T): T {
+  return onWorking(ctx, helper, (model) => {
+    const view = viewIn(model, schedule, "schedule view");
+    if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+    const def = storedDefinition(view);
+    if (def.source.kind === "static") throw new ScriptRunError(`${view.name} is a static table: its cells are typed in, not read from elements. A CSV fills a schedule of elements.`);
+    try {
+      return read(openRows(model, def, view.id, sliceOf(ctx)));
+    } catch (error) {
+      if (error instanceof ScheduleCsvError) throw new ScriptRunError(error.message);
+      throw error;
+    }
+  });
+}
+
+/** A dry run of the CSV fill: every line's status and the lines that would write. Nothing is staged. */
+function previewScheduleCsvLines(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck {
+  if (!spec || typeof spec !== "object" || isReadonlyArray(spec)) throw new ScriptRunError("Give the CSV dry run as { csv, match, columns }.");
+  if ("apply" in spec) throw new ScriptRunError("documents.previewScheduleCsv writes nothing, so it takes no apply list. Pass its ready lines, or some of them, as apply to documents.editScheduleCells.");
+  assertCsvOptions(spec, CSV_CHECK_OPTIONS, "documents.previewScheduleCsv", "documents.previewScheduleCsv");
+  return onCsvSchedule(ctx, "documents.previewScheduleCsv", schedule, (session) => checkScheduleCsv(session, spec, sliceOf(ctx)?.scheduleLockedIds));
+}
+
 /**
  * Pasted CSV text into a schedule's own editable columns (documents.editScheduleCells with
  * `{ csv, match, columns, apply }`): every line gets a status, and only the chosen lines that
@@ -2712,23 +2752,8 @@ const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number
  */
 function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvFillSpec): ScheduleCellEditResult {
   if (!spec || typeof spec !== "object") throw new ScriptRunError("Give a list of cell edits or a CSV fill.");
-  assertKnownOptions(spec, CSV_FILL_OPTIONS, "documents.editScheduleCells CSV");
-  if (spec.match && typeof spec.match === "object") assertKnownOptions(spec.match, CSV_MATCH_OPTIONS, "documents.editScheduleCells match");
-  if (isReadonlyArray(spec.columns) && spec.columns.length <= SCHEDULE_CSV_MAX_COLUMNS) for (const map of spec.columns) {
-    if (map && typeof map === "object") assertKnownOptions(map, CSV_COLUMN_OPTIONS, "documents.editScheduleCells column");
-  }
-  const staged = onWorking(ctx, "documents.editScheduleCells", (model) => {
-    const view = viewIn(model, schedule, "schedule view");
-    if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
-    const def = storedDefinition(view);
-    if (def.source.kind === "static") throw new ScriptRunError(`${view.name} is a static table: its cells are typed in, not read from elements. A CSV fills a schedule of elements.`);
-    try {
-      return stageScheduleCsvFill(openRows(model, def, view.id, sliceOf(ctx)), spec);
-    } catch (error) {
-      if (error instanceof ScheduleCsvError) throw new ScriptRunError(error.message);
-      throw error;
-    }
-  });
+  assertCsvOptions(spec, CSV_FILL_OPTIONS, "documents.editScheduleCells", "documents.editScheduleCells CSV");
+  const staged = onCsvSchedule(ctx, "documents.editScheduleCells", schedule, (session) => stageScheduleCsvFill(session, spec, sliceOf(ctx)?.scheduleLockedIds));
   applyScheduleCells(ctx, staged.commands);
   return { edited: staged.receipt.counts.applied, affectedElementIds: staged.affectedElementIds, scopes: staged.commands.length ? ["instance"] : [], confirm: [], csv: staged.receipt };
 }
@@ -4782,6 +4807,16 @@ export const documents = {
     });
   },
   /**
+   * A dry run of the CSV form of `editScheduleCells`: pass `{ csv, match, columns }`
+   * with no `apply`. Every data line is read and matched exactly as the fill would,
+   * and nothing is staged. `ready` lists the lines that would write; pass those, or
+   * some of them, as `apply`. Each line's status is `ready`, `blank_key`,
+   * `duplicate_key`, `no_row`, `several_rows`, `invalid` or `nothing_to_apply`.
+   */
+  previewScheduleCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck {
+    return previewScheduleCsvLines(ctx, schedule, spec);
+  },
+  /**
    * Edits cells on a list schedule through each column's kernel field writer —
    * supporting type-scoped `part_type` `typeParams` columns and grouped
    * (`itemize: false`) rows. Type edits affect all instances, including locked ones. An instance
@@ -5056,6 +5091,34 @@ export const documents = {
     return onCompleteWorking(ctx, helper, (model) => {
       try {
         return submittalCoverage(model.elements, spec.scope);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  },
+  /**
+   * One supplier submittal's bill lines against the selected parts and types, and each line's stated catalog variant
+   * against its design need (#2346). Each line names model parts, a type or both, the catalog variant the author says
+   * it is (never inferred), a quantity and an optional need (`{ metric, atLeast, atMost }`). The selection defaults to
+   * what the submittal record is offered for. Per line: `matches_selection` or `not_in_selection`, and the rating at
+   * the design `condition` from the pinned `catalog`: `meets`, `does_not_meet`, `outside_tested_range`, `no_rating`
+   * or `not_checked`. Selected parts and types no line names are listed as `selection_not_in_bill`, and a cover that
+   * disagrees with the bill is listed with both values and no winner. Reads only; it never sets a review state or
+   * approves the submittal. Needs `reads: { all: true }`.
+   */
+  submittalLineReview(ctx: ScriptContext, spec: SubmittalLineReviewInput): SubmittalLineReview {
+    const helper = "documents.submittalLineReview";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, LINE_REVIEW_OPTIONS, helper);
+    if (!Array.isArray(spec.lines)) throw new ScriptRunError(`${helper} takes lines: [{ id, partIds, typeId, variantId, quantity, need }].`);
+    for (const line of spec.lines) {
+      if (typeof line !== "object" || line === null || Array.isArray(line)) throw new ScriptRunError(`${helper}: each line is an object.`);
+      assertKnownOptions(line, LINE_OPTIONS, `${helper} line`);
+    }
+    const input = structuredClone(spec);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return submittalLineReview(model.elements, input);
       } catch (error) {
         throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
       }

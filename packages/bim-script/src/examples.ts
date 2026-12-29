@@ -262,6 +262,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "floor-room-coverage", title: "Check room coverage on slabs of any outline",
     builds: "Reads unclaimed and overlapping room area on three sample slabs: an L-shaped slab less its stair opening (62 m² net, 4 m² unclaimed, 8 m² claimed twice, the notch room off the slab), a slab with a diagonal edge (92 m², 16 m² unclaimed, 2 m² claimed twice) and a slab sloped 3 in 4 (50 m² in plan, 62.5 m² on its face). With showcase on it reads the saved Level 2 slab, its openings and the four Level 2 spaces on G-468, without editing.",
     topics: ["room coverage", "floor coverage", "unclaimed slab area", "room overlap", "slab openings", "L-shaped slab", "notched slab", "diagonal edge", "sloped slab", "surface area"] },
+  { name: "floor-room-contact", title: "Compare plan coverage with modeled floor contact",
+    builds: "Builds a 30 m² mezzanine deck hosted on the ground level 2.7 m up, a workshop under it and two mezzanine rooms on it. Plan mode counts the workshop on the deck's level; horizontal_contact mode counts the two rooms whose floors are at the deck top (24 m², 6 m² unclaimed) and gives the workshop's 2700 mm gap. With showcase on it reads the saved Level 2 slab with the four Level 2 spaces and sp-103 on Level 1 below, in both modes, without editing.",
+    topics: ["floor contact", "horizontal contact", "room on slab", "mezzanine", "raised floor", "vertical separation", "room coverage", "stacked rooms"] },
   { name: "branch-ifc-revisions", title: "Read IFC revisions on Main",
     builds: "Reports every hosted IFC revision, to pin an edit, clash report, sheet proof or sheet PDF on an open proposal with reads.linkedRevisions. Refresh on Main after any replacement or placement change.",
     topics: ["linkedRevisions", "branch", "linked IFC", "registration", "clashes", "branch sheet PDF", "IFC sheet background"] },
@@ -460,6 +463,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "schedule-csv-handoff", title: "Schedule cells from a pasted CSV",
     builds: "Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.",
     topics: ["csv", "paste csv", "import values", "spreadsheet", "supplier list", "schedule edit", "editScheduleCells", "match by mark", "unitFrom", "line status", "fill schedule"] },
+  { name: "schedule-csv-dry-run", title: "Check a pasted CSV before choosing lines",
+    builds: "Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on) and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.",
+    topics: ["csv", "paste csv", "dry run", "preview csv", "check csv", "line status", "ready lines", "choose lines", "previewScheduleCsv", "editScheduleCells", "supplier list", "fill schedule"] },
   { name: "drawing-index", title: "Live drawing index by discipline",
     builds: "A cover sheet with a live list of the model's sheets, in the order the set prints (`set_order`), under a heading for each discipline. The titles and numbers line up on the left (`align` on a column, or the `align_column` step on a schedule that exists); a column without it prints centered. The setting works on every schedule.",
     topics: ["drawing index", "sheet index", "sheet list", "list of drawings", "cover sheet", "doc.sheet", "set order", "set_order", "sheet order", "discipline headings", "sort sheets", "group by discipline", "align", "alignment", "left align", "right align", "centered", "align_column", "schedule column"] },
@@ -862,6 +868,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["layout suggestion", "assistant layout", "desk layout", "open office", "workstations", "room constraints", "keep clear", "door swing", "clear path", "aisle", "path of travel", "furniture layout", "space planning"],
   },
   {
+    name: "assistant-washroom-layout",
+    title: "Fixtures in a washroom, laid out round the room's constraints",
+    builds: "A 6 m by 3.6 m washroom with an inswing door, a high window and a pipe riser column. Reads the room's constraints (building.roomConstraints), then places three wall-hung water closets and two lavatories along the wet wall, each 15 in. from its centre to a side wall or the next fixture and with its clear floor in front (24 in. and 30 in.), skipping spots that meet the door's swing or the riser. Checks the result for the preview: no fixture in the door's keep-clear zones, nothing standing in any fixture's clear floor, a 36 in. route from in front of every fixture to the door (building.pathOfTravel), and the door's clear floor (checks.doorClearance). A layout check, not a code determination.",
+    topics: ["layout suggestion", "assistant layout", "washroom layout", "restroom layout", "toilet room", "plumbing fixtures", "fixture layout", "water closet", "lavatory", "clear floor space", "fixture spacing", "room constraints", "keep clear", "door swing", "path of travel"],
+  },
+  {
     name: "audience-issue-review",
     title: "Preview audience-specific issue blockers",
     builds: "An unissued synthetic sheet with exact blocker locations, without exposing matched text or reading a file.",
@@ -1093,6 +1105,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "ffe-schedule", title: "FF&E schedule from furniture types", builds: "Two rooms and three furniture types carrying FF&E values (tag, vendor, item code, finish, fabric, vendor size), a read with quantities and inferred rooms that counts a missing item code, and a live FF&E schedule on sheet A-1161.", topics: ["FF&E", "furniture schedule", "vendor", "item code", "finish", "fabric", "interiors", "A-1161"] },
   { name: "furniture-list", title: "Check a furniture schedule and a supplier's list against the model", builds: "A meeting room with a table, chairs, two cabinets and a furniture schedule. The check finds a missing chair, a doubled chair and a cabinet with no mark, then passes once they are fixed.", topics: ["furniture schedule", "casework schedule", "FF&E", "furniture count", "duplicate furniture", "live block", "A-1158"] },
   { name: "submittal-coverage", title: "Check a submittal log against the design: what has a submittal, what doesn't, what is still open", builds: "Two fan coils, a pump and an exhaust fan, and a submittal with two revisions. The read finds the exhaust fan with no submittal, a resent fan coil pending again, a sent-back fan coil the resubmittal dropped, and an item naming a deleted type.", topics: ["submittal", "submittal log", "submittal coverage", "not submitted", "pending review", "resubmittal", "revise and resubmit", "construction admin", "M-154"] },
+  { name: "supplier-submittal", title: "Check one supplier submittal's lines against the selected parts and the catalog ratings", builds: "Two air handlers and a pump, a submittal offered for the air handlers, and a small synthetic rating catalog. The read finds one line that matches and meets its need, one whose design condition is outside its tested range, one line for a pump nobody selected, and a cover that names a different variant from the bill.", topics: ["submittal", "supplier", "bill of materials", "catalog variant", "component ratings", "design condition", "tested range", "construction admin", "M-156"] },
   { name: "fire-compartments", title: "Name fire compartments and check their walls", builds: "Three sample rooms in two named fire compartments, a report of their walls and doors against hours you give, before and after a door is rated, and a live block that lists them on a new sheet.", topics: ["fire compartment", "fire area", "fire rating", "rated wall", "rated door", "separation", "live block", "A-1156"] },
   { name: "sun-hours", title: "Count the direct sun on a terrace before and after a wall goes up", builds: "A terrace with a bench. Direct sun is counted in June and December, then again with a 3 m wall to the south, and a live block on a new sheet lists the hours.", topics: ["sun hours", "shadow study", "shade", "solar access", "terrace", "live block", "A-1158"] },
   {
@@ -1566,9 +1579,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "electrical-plan-symbols",
     title: "Review electrical symbols against the drawing legend",
-    builds: "Checks for boxed disconnect labels and overlapping downlight symbols. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
+    builds: "Checks for wall receptacles that look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
     fixture: "showcase",
-    topics: ["electrical-plan-symbol-review", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
+    topics: ["electrical-plan-symbol-review", "wall receptacle", "boxed duplex", "floor box symbol", "GFCI symbol", "GFI dot", "square around outlet", "wall outlet symbol", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
   },
   {
     name: "lighting-control-symbols",
@@ -1582,6 +1595,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Electrical outage",
     builds: "A panel MDP feeding HP-1, which feeds a rooftop unit and an office lighting circuit, then opens MDP-1,3,5 with ctx.read(\"electrical.outage\") and reports the panels, loads and rooms that lose power and what stays on (a battery-pack light) and why.",
     topics: ["electrical", "outage", "open breaker", "fed from", "what loses power", "rooms", "mechanical equipment", "electrical.outage", "add-on read"],
+  },
+  {
+    name: "equipment-supply-review",
+    title: "Compare an exhaust fan, its disconnect and a separate receptacle",
+    fixture: "showcase",
+    builds: "Checks EF-1 and its inline switch against a separate convenience outlet on the Showcase power plan and E-201. Reports the proven circuits from LP-1 without inferring equipment identity or changing the model.",
+    topics: ["electrical", "equipment supply", "fan circuit", "outlet", "disconnect", "proxy", "E-201"],
   },
   {
     name: "electrical-supply-path",
@@ -3060,6 +3080,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "IfcTriangulatedFaceSet", "IfcPolygonalFaceSet", "IfcFacetedBrep", "tessellation", "free-form shape", "furniture", "equipment"],
+  },
+  {
+    name: "ifc-imports",
+    title: "List the IFC files a model was imported from",
+    builds: "Reads the import behind the partition on Showcase G-912: the file's name, digest and schema, where the link sat, the level its storey went on, and how many of its objects are still in the model. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "linked model", "source file", "digest", "schema", "placement", "storey", "round trip"],
   },
   {
     name: "ifc-holes",

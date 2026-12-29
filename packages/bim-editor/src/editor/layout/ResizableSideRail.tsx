@@ -48,6 +48,8 @@ interface Props {
   readonly onWidthChange?: (px: number) => void
   /** Increment to auto-expand the rail when the person opens a feature hosted inside it (e.g. Compare or Review queue). */
   readonly expandNonce?: number
+  /** Open even when the rail mounts with the request. Do not change the saved layout. */
+  readonly initiallyExpanded?: boolean
   /** Keep children mounted (hidden) while collapsed so active diffs/overlays stay live when collapsing with `]`. */
   readonly keepMounted?: boolean
   readonly ref?: Ref<HTMLElement>
@@ -60,14 +62,14 @@ interface Props {
  * collapse"). Width and collapsed state are theirs, saved in the database
  * through the layout prefs, never browser storage.
  */
-export function ResizableSideRail({ side, surface, title, defaultWidthPx, defaultCollapsed, hasSelection, shortcut, className, bodyClassName, testId, onWidthChange, expandNonce, keepMounted, ref, children }: Props) {
+export function ResizableSideRail({ side, surface, title, defaultWidthPx, defaultCollapsed, hasSelection, shortcut, className, bodyClassName, testId, onWidthChange, expandNonce, initiallyExpanded = false, keepMounted, ref, children }: Props) {
   const railId = useId()
   const prefs = useLayoutPrefs()
   const workspace = useWorkspace()
   const focused = workspace?.focused
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   // A toggle made before the saved layout arrives wins over it.
-  const [localCollapsed, setLocalCollapsed] = useState<boolean | null>(null)
+  const [localCollapsed, setLocalCollapsed] = useState<boolean | null>(initiallyExpanded ? false : null)
   // Narrow windows start with room to draw. A deliberate toggle or a saved
   // preference takes priority and resizing never writes a preference.
   const panel = useRef<HTMLElement>(null)
@@ -89,7 +91,7 @@ export function ResizableSideRail({ side, surface, title, defaultWidthPx, defaul
   const drawer = !!workspace && available > 0 && available < 700
   const maximum = drawer ? Math.max(160, available - 74) : available ? clampLayoutWidth(available / 3) : LAYOUT_WIDTH_MAX_PX
   const compact = available > 0 && available < (side === 'left' && !workspace ? 720 : 960)
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(initiallyExpanded)
   const collapsed = drawer ? !drawerOpen : localCollapsed ?? prefs.isCollapsed(surface, SIDE_RAIL_COLLAPSED_KEY, compact || (!!workspace && !!defaultCollapsed))
   const width = Math.min(maximum, dragWidth ?? prefs.width(surface) ?? defaultWidthPx)
   const inspector = side === 'right' && collapsed ? workspace?.inspector : null

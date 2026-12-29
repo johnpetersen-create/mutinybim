@@ -58,6 +58,25 @@ What it can't tell you:
 
 Known limits: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses. A model with pipes whose product or size was chosen at the import can stop, because the file is read again without those choices. With `--keep-original` it can go through, and the pipes stay as the file has them. If such a pipe was deleted from the model, it is still in the new file and the report doesn't name it. An object without property sets that an older version rounded, and that you then move further than 0.1 mm, can end up to 0.05 mm out in x and in y. When this version no longer reads an object, a group, phase or construction stage that was taken off it since the import doesn't show. An object the file places along an alignment can't be moved. An object with property sets that was moved before its level was renamed stops too; give the level its old name for the export. So does a level renamed in an older version, which left the marks as they were, and one renamed since when a wall with openings on it was imported before marks held the extra cut around those.
 
+## What an import remembers
+
+When an IFC import has landed on its branch, the server adds one more record to it, of kind `ifc_import`. It holds what the import knew when it ran:
+
+- the file: its SHA-384, taken from the very bytes that were read, and its schema
+- where the link sat, and which level each storey went on, or that it isn't known
+- the active phase and group, fingerprints of the phases, groups and grid lines the model had, its true north, add-ons and connector tolerance
+- the choices a person made for its pipes: slopes, sizes, and products for materials the model didn't know
+- copies of the levels the model had, and of its materials and layer sets that the import used, with the materials those layer sets are made of, or whose name it wanted
+- fingerprints of what the import made that carries no mark of its own, and what the model refused
+
+Read it in a script with [`ifc.imports`](reference/script-kit/ifc.md). It is a note about the import, not part of the building: no export writes it, and it isn't drawn, scheduled or counted among the elements that changed between two saved versions. The export onto the original doesn't use it yet.
+
+- In a merge it comes with a discipline the import brought in: architecture if it is among them, else the first by name. Leads limited to certain levels never cover the record, so it needs the discipline's general lead, or else the project lead, even when a limited lead covers everything else. It can also need an approval the rest of a merge doesn't, when Main got that discipline's things after the import. A model without one works as before, and so does one whose record is damaged.
+- It is the last change of the import, and the history calls it "IFC import record". The editor's Undo covers only your own changes, so it reaches neither the import nor the record.
+- It can be deleted once no object, level, type or property set of that import is left in the model. Materials and layer sets don't hold it.
+- A whole record is at most 512 KB, as it is stored. Above that it leaves out the copies first, then other lists, as few as it can, and names them in `leftOut`. If that isn't enough, the import leaves no record and the server's log says so. The choices go last. A list of choices that is neither in the record nor in `leftOut` means none were made.
+- An older version of MutinyBIM keeps the record as it is. An ordinary IFC export there counts it among the records it didn't write, and it can be deleted there at any time.
+
 ## Try it on synthetic data
 
 From a checkout with the usual Node dependencies installed:

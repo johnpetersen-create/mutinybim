@@ -4,3 +4,4 @@ export * from "./chain";
 export { executeSubmittalCommand, isSubmittalCommand, submittalCommandSchema, submittalCommandSchemas, type SubmittalCommand, type SubmittalCommandContext } from "./commands";
 export * from "./lineage";
 export * from "./coverage";
+export * from "./line-review";

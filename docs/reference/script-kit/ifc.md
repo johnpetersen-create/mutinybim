@@ -6,7 +6,7 @@ Data an imported IFC object kept when it became a native element: every property
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), and the writer's `warnings` and `notes` unchanged.
+- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", or "mesh" for a modelled solid as triangles, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged.
 - [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
 - [`ifc.keptValue`](#ifckeptvalue): One property or quantity an imported element kept from its IFC file, by set and name (`ifc.keptValue(ctx, id, "Pset_WallCommon", "FireRating")`), as `ifc.keptSets` reads it: `{ kind: "single", value, measure, unit? }`, a list's `values`, a range's `lower`/`upper`/`setPoint`, a choice's `values` and `enumeration`, a table's `defining`/`defined`, a group's `properties`, or a quantity's `value` and `unit`.
@@ -18,18 +18,19 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
 - [`ifc.importChecks`](#ifcimportchecks): Whether an element brought in from an IFC file kept what the file says of it.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
+- [`ifc.imports`](#ifcimports): The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` ("here", "gone", "not read" without `reads.levels`, or "not known"; the whole list is null when the import had too much to keep it), and `objects`, how many imported objects are still in the model (null unless the script reads the whole model). `objects` counts by the import's key, so two imports of one file under the same key report the same objects.
 
 ## ifc.exportReport
 
-What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), and the writer's `warnings` and `notes` unchanged. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Showcase sheet G-932 shows the coverage table.
+What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", or "mesh" for a modelled solid as triangles, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged. An export's answer carries the same schema, notes, coverage and approximated in exported_files[].metadata (approximated: the first 100 and approximated_total past that). It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Showcase sheet G-932 shows the coverage table.
 
 ```ts
 exportReport(ctx: ScriptContext): IfcExportReportRead
 ```
 
-Topics: ifc, export, export report, coverage, property set, quantity set, base quantities, qto, pset, IfcWall, IfcBuildingElementProxy, proxy, byEntity, skipped, warnings, schema, IFC4X3_ADD2, G-932
+Topics: ifc, export, export report, coverage, property set, quantity set, base quantities, qto, pset, IfcWall, IfcBuildingElementProxy, proxy, byEntity, skipped, warnings, schema, IFC4X3_ADD2, approximated, placeholder body, no body, mesh, predefined type, G-932
 
-Search phrases: what will the IFC export write, check the IFC export before exporting, which walls have no quantity set in IFC, IFC export coverage by class, will my walls export as IfcWall or proxies, IFC export report in a script, count IFC entities before export, base quantities missing from the IFC export
+Search phrases: what will the IFC export write, check the IFC export before exporting, which walls have no quantity set in IFC, IFC export coverage by class, will my walls export as IfcWall or proxies, IFC export report in a script, count IFC entities before export, base quantities missing from the IFC export, which elements does the IFC export approximate, which elements leave as proxies
 
 <details><summary>Example script</summary>
 
@@ -45,9 +46,11 @@ Search phrases: what will the IFC export write, check the IFC export before expo
  * coverage by IFC class (how many elements of each class carry a property set
  * and a quantity set of their own).
  *
- * The script prints the coverage as a table per IFC class, and names the
+ * The script prints the coverage as a table per IFC class, names the
  * walls, slabs, beams, columns and footings that would leave with no quantity
- * set. On Showcase, sheet G-932 shows the same coverage for ten classes. Run
+ * set, and counts the elements the writer approximates (a proxy, an adjusted
+ * predefined type, a placeholder body, no body, triangles) by kind, with the
+ * first few by id and the writer's words. On Showcase, sheet G-932 shows the same coverage for ten classes. Run
  * it: `npm run example -- ifc-export-report --showcase`. Writes no file and
  * makes no edit.
  */
@@ -77,6 +80,11 @@ export default defineScript({
       return c && c.withQuantitySet < c.elements ? [`${name}: ${c.elements - c.withQuantitySet} of ${c.elements} with no quantity set`] : [];
     });
     ctx.report("Building elements with no quantity set", short.length > 0 ? short : "none");
+    const byKind: Record<string, number> = {};
+    for (const a of r.approximated) byKind[a.kind] = (byKind[a.kind] ?? 0) + 1;
+    ctx.report("Approximated by the writer", r.approximated.length > 0
+      ? { byKind, first: r.approximated.slice(0, 5).map((a) => `${a.ifcClass} ${a.why}`) }
+      : "none");
     ctx.report("Left out of the file", r.skipped.slice(0, 5).map((s) => `${s.count} ${s.label}: ${s.reason}`));
   },
 });
@@ -740,6 +748,57 @@ export default defineScript({
     }
     ctx.report("Room bodies", bodies.map((b) => ({ room: b.roomId, floorOffsetMm: b.floorOffsetMm, heightMm: b.heightMm })));
     ctx.report("Rooms below their level", bodies.filter((b) => b.floorOffsetMm < 0).map((b) => b.roomId));
+  },
+});
+```
+
+</details>
+
+## ifc.imports
+
+The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` ("here", "gone", "not read" without `reads.levels`, or "not known"; the whole list is null when the import had too much to keep it), and `objects`, how many imported objects are still in the model (null unless the script reads the whole model). `objects` counts by the import's key, so two imports of one file under the same key report the same objects. Needs `ifc_import` in `reads.kinds` or `reads.all`, and `reads.levels` for the level names. Imports from before MutinyBIM kept this aren't listed. Read-only.
+
+```ts
+imports(ctx: ScriptContext): readonly IfcImportRead[]
+```
+
+Topics: ifc, import, imported, linked model, source file, digest, sha384, schema, placement, storey, IfcBuildingStorey, provenance, round trip
+
+Search phrases: which IFC file was this model imported from, digest of the imported IFC file, where was the linked model placed when it was imported, which level did each IFC storey become, how many imported objects are left, list the imports of this model
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-imports --showcase
+ *
+ * Lists the IFC files a model was imported from. An import leaves a record of
+ * what it knew when it ran: the file's digest and schema, where the link sat,
+ * and the level each of the file's storeys went on. Showcase sheet G-912 shows
+ * the one behind its imported partition.
+ *
+ * `ifc.imports` reads them. Compare `digest` with the SHA-384 of a file to
+ * tell whether it is the one that was imported. On a model with no import, or
+ * one from before this was kept, the list is empty and the script says so.
+ * Makes no edits.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const imports = ifc.imports(ctx);
+    if (imports.length === 0) {
+      ctx.report("No IFC imports", "This model has no record of an IFC import. Run with --showcase.");
+      return;
+    }
+    for (const i of imports) {
+      ctx.report(i.label, { schema: i.schema, digest: i.digest, movedBy: i.placement, objectsLeft: i.objects });
+      ctx.report(`${i.label}: storeys`, i.storeys?.map((s) => ({ storey: s.ifcGlobalId, level: s.levelName ?? s.state })) ?? "Not known: the import had too much to keep this list.");
+    }
   },
 });
 ```

@@ -93,6 +93,41 @@ export function planAssetMembers(model: ModelState, proof: GeneratedAssetBasis, 
   return { bodies, referenceOnly };
 }
 
+type Envelope = NonNullable<GeneratedAssetBasis["envelopes"]>[number];
+type CoverSpec = (cover: Extract<Envelope["body"], { kind: "cover" }>, levelElevationMm: number) => Pick<CreateElement, "kind" | "values">;
+
+function envelopeCommand(envelope: Envelope, levelId: string, levelElevationMm: number, coverSpec: CoverSpec): CreateElement | null {
+  const { body } = envelope;
+  if (!body) return null;
+  const outline = envelope.outlineMm.map(({ x, y }) => ({ x, y }));
+  const size = { thicknessMm: round(body.thicknessMm) };
+  if (body.kind === "floor") {
+    return { type: "create_element", elementId: envelope.id, levelId, kind: "slab", label: envelope.label,
+      placement: { kind: "area", outline }, baseOffsetMm: round(body.topMm - levelElevationMm), size };
+  }
+  const { kind, values } = coverSpec(body, levelElevationMm);
+  return { type: "create_element", elementId: envelope.id, levelId, kind, label: envelope.label,
+    placement: { kind: "area", outline }, size, values };
+}
+
+/**
+ * Fresh native slabs and flat or shed roofs for the envelopes a basis can place. Provisional envelopes
+ * and concave covers stay reference only, with the reason. Callers preflight these with the datum lines.
+ */
+export function planAssetEnvelopes(model: ModelState, proof: GeneratedAssetBasis, levelId: string, coverSpec: CoverSpec) {
+  const level = model.elements[levelId];
+  if (level?.kind !== "level") throw new Error("Choose one existing level for the envelope candidates.");
+  const rows = proof.envelopes ?? [];
+  const occupied = rows.find(({ id, body }) => body !== null && model.elements[id] !== undefined);
+  if (occupied) throw new Error(`Envelope ${occupied.id} is already in the model. This only creates fresh candidates.`);
+  const commands = rows.flatMap((row) => {
+    const command = envelopeCommand(row, levelId, level.elevationMm, coverSpec);
+    return command ? [command] : [];
+  });
+  const referenceOnly = rows.flatMap(({ id, referenceOnly: why }) => why ? [{ id, reason: why.reason, detail: why.detail }] : []);
+  return { commands, referenceOnly };
+}
+
 /**
  * Regenerate only the changed members of an already placed basis, in place and under their
  * stable IDs. Each changed member's part type is redefined and its part moved or turned to
@@ -113,6 +148,9 @@ export function planAssetRegeneration(
   if (diff.frameChanged || diff.added.length || diff.removed.length || diff.changed.some((id) => grids.has(id))) {
     throw new Error("Regenerating in place covers changed members, zones and sections only. A changed frame, datum line or set of IDs needs a fresh placement.");
   }
+  const envelopes = new Set((after.envelopes ?? []).map(({ id }) => id));
+  const reshaped = diff.changed.filter((id) => envelopes.has(id));
+  if (reshaped.length) throw new Error(`Regenerating in place does not update floors or covers. ${reshaped.join(", ")} changed; place the revision fresh instead.`);
   const old = new Map(before.members.map((member) => [member.id, member]));
   const must = <T>(value: T | undefined, id: string): T => {
     if (value === undefined) throw new Error(`Member ${id} is not in the previous basis. Place the whole revision as a fresh candidate instead.`);
