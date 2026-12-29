@@ -60,6 +60,9 @@ import { CLASH_OUTLINE, framingThroughShell, crossesRoofFace } from "./shell-cro
  * It starts one thing: running out through a roof or an exterior wall
  * (`framingThroughShell`), which is clash-hard too. So is a native beam that
  * runs into a roof.
+ * A part brought in from IFC as a slab or a member (`partTypeIsFabric`) is
+ * building fabric: an obstacle too, held to the same clearance, that starts
+ * nothing. A rafter on its beam or a mullion against its wall is no clash.
  * Structure against structure belongs to the structural add-on
  * (`struct.member_clash`), which reads members with an axis and ends.
  *
@@ -1229,7 +1232,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-hard",
-    version: 13,
+    version: 14,
     pack: "coordination",
     pairsOnly: true,
     severity: "error",
@@ -1249,7 +1252,7 @@ export const coordinationRules: readonly RuleDef[] = [
     // overlap with those may be with a hole. It is a place to look, with an id of its own: accepted here, the same
     // pair still comes up under clash-hard once its real shape is measured.
     id: CLASH_OUTLINE,
-    version: 4,
+    version: 5,
     pack: "coordination",
     hardClash: true,
     softens: "clash-hard",
@@ -1313,7 +1316,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 13,
+    version: 14,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

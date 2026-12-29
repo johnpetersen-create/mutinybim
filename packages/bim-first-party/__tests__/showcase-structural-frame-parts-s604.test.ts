@@ -7,7 +7,8 @@
  * under Structure and the coordination check reads them as an obstacle, so
  * the frame is clear in its walls and against itself. A duct through a brace
  * rod is still a hard clash, and so is a fifth column of the same type left
- * unclassed in its wall. Unclassed, the same bay reports every frame piece.
+ * unclassed in its wall. A rafter that keeps its IFC class is clear in the
+ * walls without being classed, and the duct through it is a hard clash. Unclassed, the same bay reports every frame piece.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { asRevision, buildSheetSceneFor, elementClass, elementViewCategory, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
@@ -18,7 +19,7 @@ import { STRUCTURAL_FRAME_PARTS_CLASHES, STRUCTURAL_FRAME_PARTS_CLASS, STRUCTURA
 
 const model = createShowcaseDemoModel("showcase-s604");
 const ids = STRUCTURAL_FRAME_PARTS_IDS;
-const marks = { ...ids.frame, ...ids.unclassed, ...ids.walls, ...ids.ducts, "S-1": ids.slab };
+const marks = { ...ids.frame, ...ids.unclassed, ...ids.imported, ...ids.walls, ...ids.ducts, "S-1": ids.slab };
 const mark = new Map<string, string>(Object.entries(marks).map(([name, id]) => [id, name] as const));
 
 function bayFindings(m: ModelState) {
@@ -33,10 +34,10 @@ const pairs = (found: ReturnType<typeof bayFindings>) => found.map((f) => [f.rul
 describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
   const svg = sceneToSvg(buildSheetSceneFor(model, STRUCTURAL_FRAME_PARTS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
 
-  it("reports the duct through the brace rod and the unclassed column, and nothing on the classed frame", () => {
+  it("reports the duct through the brace rod and the imported rafter and the unclassed column, and nothing else", () => {
     const found = bayFindings(model);
     expect(pairs(found)).toEqual(STRUCTURAL_FRAME_PARTS_CLASHES.map(([a, b]) => ["clash-hard", a, b]));
-    const duct = found.find((f) => f.elementIds.includes(ids.ducts["SA-HIGH"]));
+    const duct = found.find((f) => f.elementIds.includes(ids.ducts["SA-HIGH"]) && f.elementIds.includes(ids.frame["BR-1"]));
     expect(duct?.severity).toBe("error");
     expect(duct?.message).toMatch(/^SA-HIGH .* passes .* into BR-1/);
     expect(duct?.fix?.hint).toMatch(/^move or reroute SA-HIGH/);
@@ -57,6 +58,14 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     });
   });
 
+  it("reads the rafter's role from the IFC class on its type, with no class of its own", () => {
+    const rafter = model.elements[ids.imported["RA-1"]];
+    expect(rafter).toMatchObject({ kind: "part" });
+    expect(rafter && "classId" in rafter ? rafter.classId : undefined).toBeUndefined();
+    expect(rafter?.kind === "part" && model.elements[rafter.typeId]).toMatchObject({ definition: { category: "generic", source: { kind: "ifc", entity: "IfcMember", exportClass: { type: "RAFTER" } } } });
+    expect(svg).toContain("RA-1, A 2X8 RAFTER FROM AN IFC FILE");
+  });
+
   it("reports every frame piece again once the class is cleared", () => {
     const elements = { ...model.elements };
     for (const id of Object.values(ids.frame)) {
@@ -65,8 +74,8 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     }
     const found = pairs(bayFindings({ ...model, revision: asRevision(model.revision + 1), elements }));
     expect(found.every((f) => f[0] === "clash-hard")).toBe(true);
-    // The example's 22 (12 against the walls) and FC-5 in its wall.
-    expect(found).toHaveLength(23);
+    // The example's 22 (12 against the walls), FC-5 in its wall and the duct through the imported rafter.
+    expect(found).toHaveLength(24);
     const againstWalls = found.filter((f) => f.includes("W-1") || f.includes("W-2"));
     expect(againstWalls).toHaveLength(13);
     expect(svg).toContain(`UNCLASSED, THIS BAY REPORTS ${found.length} HARD CLASHES, ${againstWalls.length} OF THEM AGAINST ITS OWN WALLS.`);

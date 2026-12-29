@@ -20,6 +20,11 @@ import type { Command, PartTypeDefinition } from "@permitzip/bim-kernel";
  * - FC-5, a fifth column of the same part type left unclassed in the south
  *   wall: a hard clash with that wall, as before.
  *
+ * RA-1 is a rafter as an IFC import brings it in: a generic part whose type
+ * keeps the file's class, IfcMember. Nobody classed it, and the check reads it
+ * as building fabric, as it reads a wall or a slab: let into both side walls
+ * it is clear, and SA-HIGH through it is a hard clash.
+ *
  * SA-LOW runs 3 ft under the rods and is clear. Synthetic, far from the
  * campus and hidden in every other view.
  */
@@ -50,14 +55,16 @@ export const STRUCTURAL_FRAME_PARTS_IDS = {
   },
   /** The same column type, left as it came in. */
   unclassed: { "FC-5": "s604-fc-5" },
+  /** A rafter from an IFC file, its class kept on its type. */
+  imported: { "RA-1": "s604-ra-1" },
   walls: { "W-1": "s604-w-1", "W-2": "s604-w-2" },
   slab: "s604-slab",
   ducts: { "SA-HIGH": "s604-sa-high-s1", "SA-LOW": "s604-sa-low-s1" },
 } as const;
 /** The two trial ducts' systems: runs with no equipment, kept off the building's air schematics. */
 export const STRUCTURAL_FRAME_PARTS_SYSTEMS = ["sys-s604-sa-high", "sys-s604-sa-low"] as const;
-/** What the coordination check reports on the bay, by mark: the duct through the rod and the unclassed column in its wall. */
-export const STRUCTURAL_FRAME_PARTS_CLASHES: readonly (readonly [string, string])[] = [["BR-1", "SA-HIGH"], ["FC-5", "W-1"]];
+/** What the coordination check reports on the bay, by mark: the duct through the rod and through the imported rafter, and the unclassed column in its wall. */
+export const STRUCTURAL_FRAME_PARTS_CLASHES: readonly (readonly [string, string])[] = [["BR-1", "SA-HIGH"], ["FC-5", "W-1"], ["RA-1", "SA-HIGH"]];
 
 // To a tenth of a millimetre: a 1 in. rod is 25.4 mm, not 25.
 const mm = (v: number) => Math.round(v * 10) / 10;
@@ -73,11 +80,18 @@ const piece = (familyName: string, typeName: string, x: number, y: number, z: nu
 const COLUMN_TYPE = piece("Frame column", "8 x 8 in.", 8 * IN, 8 * IN, EAVE);
 const PLATE_TYPE = piece("Base plate", "14 x 14 x 3/4 in.", 14 * IN, 14 * IN, 0.75 * IN);
 const ROD_TYPE = piece("Brace rod", "1 in. rod", Math.hypot(BAY_FT, DEPTH_FT) * FT, IN, IN);
+/** A 2x8 rafter from wall to wall, stored as the importer stores a member it reads exactly: the file's own class on its type. */
+const RAFTER_TYPE: PartTypeDefinition = {
+  ...piece("Rafter", "2 x 8 in.", 1.5 * IN, DEPTH_FT * FT, 7.25 * IN),
+  source: { kind: "ifc", entity: "IfcMember", typeName: "2 x 8 in.", predefinedType: "RAFTER", exportClass: { occurrence: "RAFTER", type: "RAFTER" }, boundingBoxGeometry: true },
+};
+/** Its underside: over the brace rods by more than the clearance to structure, in SA-HIGH's path, its ends inside the walls. */
+const RAFTER = Math.round(ROD + 3.5 * IN);
 
 export function showcaseStructuralFrameParts(): readonly Command[] {
   const at = (xFt: number, yFt: number) => ({ x: Math.round(X0 + xFt * FT), y: Math.round(Y0 + yFt * FT) });
   const ids = STRUCTURAL_FRAME_PARTS_IDS;
-  const all = { ...ids.frame, ...ids.unclassed };
+  const all = { ...ids.frame, ...ids.unclassed, ...ids.imported };
   const part = (mark: keyof typeof all, typeId: string, partType: PartTypeDefinition, xFt: number, yFt: number, more: { offsetMm?: number; rotationDeg?: number } = {}): Command => ({
     type: "place_part", partId: all[mark], typeId, partType, levelId: "L1", position: at(xFt, yFt), mark, ...more,
   });
@@ -117,11 +131,12 @@ export function showcaseStructuralFrameParts(): readonly Command[] {
     rod("BR-2", -turn),
     // The same column type at mid-length of the south wall, left unclassed.
     column("FC-5", BAY_FT / 2, 0),
+    part("RA-1", "s604-imported-rafter", RAFTER_TYPE, 3, DEPTH_FT / 2, { offsetMm: RAFTER }),
     duct("SA-HIGH", ROD),
     duct("SA-LOW", ROD - Math.round(3 * FT)),
     // Say what the frame is: one class, read by the view category, the class list and the clash check.
     { type: "set_element_class", elementIds: Object.values(ids.frame), classId: STRUCTURAL_FRAME_PARTS_CLASS },
-    { type: "create_group", groupId, name: "S-604 Frame Drawn As Parts", description: "A frame bay of generic parts classed as structure, its two side walls and two trial ducts; shown only on S-604.", defaultVisibility: "hide" },
+    { type: "create_group", groupId, name: "S-604 Frame Drawn As Parts", description: "A frame bay of generic parts classed as structure, a rafter from an IFC file, two side walls and two trial ducts; shown only on S-604.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId, ids: [ids.slab, ...Object.values(ids.walls), ...Object.values(all), ...Object.values(ids.ducts)] },
     {
       type: "create_view", viewId: planId, name: "Frame Bay Plan", viewType: "floor_plan",
@@ -152,8 +167,9 @@ export function showcaseStructuralFrameParts(): readonly Command[] {
         { runs: [{ text: "SA-HIGH, A 16\" x 12\" SUPPLY DUCT THROUGH BRACE ROD BR-1: HARD CLASH." }] },
         { runs: [{ text: "SA-LOW, THE SAME DUCT 3'-0\" LOWER: CLEAR." }] },
         { runs: [{ text: "FC-5, THE SAME COLUMN TYPE LEFT UNCLASSED IN W-1: HARD CLASH WITH THE WALL, AS EVERY PIECE WAS BEFORE IT WAS CLASSED." }] },
+        { runs: [{ text: "RA-1, A 2x8 RAFTER FROM AN IFC FILE, KEEPS THE FILE'S CLASS (IfcMember) AND IS READ AS BUILDING FABRIC WITHOUT BEING CLASSED: LET INTO W-1 AND W-2, CLEAR. SA-HIGH THROUGH IT: HARD CLASH." }] },
         { runs: [{ text: "TO LIST ONLY THIS BAY'S CLASHES: checks.clashReport(ctx, { types: [\"hard\"], idPrefix: \"s604-\" }). A LONG LIST READS ON FROM ITS next_offset (SCRIPT EXAMPLE clash-pages)." }] },
-        { runs: [{ text: "UNCLASSED, THIS BAY REPORTS 23 HARD CLASHES, 13 OF THEM AGAINST ITS OWN WALLS. THE structural-frame-parts SCRIPT EXAMPLE OMITS FC-5." }] },
+        { runs: [{ text: "UNCLASSED, THIS BAY REPORTS 24 HARD CLASHES, 13 OF THEM AGAINST ITS OWN WALLS. THE structural-frame-parts SCRIPT EXAMPLE OMITS FC-5 AND RA-1." }] },
         { runs: [{ text: "NOT CHECKED: FRAME PIECE AGAINST FRAME PIECE. A PART HAS NO AXIS OR ENDS TO TELL A JOINT FROM A CLASH; REVIEW A PART FRAME'S CONNECTIONS AGAINST THE SUPPLIER'S DRAWINGS." }] },
       ],
     },

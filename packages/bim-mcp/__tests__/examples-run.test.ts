@@ -2470,6 +2470,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Not kept as the file says"]).toContainEqual({ element: id("0cHeCkWaLlTwIcE0dQX3x2"), field: "class", status: "changed", file: "IfcWallStandardCase", landed: "IfcWall" });
   }, 120_000);
 
+  it("ifc-member-clash finds the imported rafter on Showcase S-604 clear of its walls and hit by the duct, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-member-clash"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Clashes on the rafter"]).toEqual([{ rule: "clash-hard", between: ["RA-1", "SA-HIGH"] }]);
+    expect(report["Clear of the walls it is let into"]).toBe(true);
+  }, 120_000);
+
   it("ifc.importChecks reports a moved slab as changed, checks a run's system it didn't name, and refuses a drawn element and a bad value", async () => {
     const source = `import { defineScript, ifc } from "@permitzip/bim-script";
 const SLAB = "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3";

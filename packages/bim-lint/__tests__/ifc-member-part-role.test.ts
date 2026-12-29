@@ -1,0 +1,168 @@
+/**
+ * @jest-environment node
+ *
+ * A member brought in from IFC as a generic model of its exact shape (a rafter, a mullion, a stringer) is building
+ * fabric in coordination: a rafter resting on its beam or a mullion against a wall starts no clash, and one past the
+ * floor's edge is not equipment outside the building. Services and equipment are still checked against it. The role is
+ * read from the class stored on the part's type, so a model saved before has it too.
+ *
+ * Fails before the fix: every such part was a service (`mep`), so each rafter was a hard clash with the beam under it.
+ */
+import { asElementId, partIsSlab, withUpgradePolicy, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { LintEngine, lintEdit } from "../src";
+import { partBodyRole } from "../src/shapes";
+import { config, engineFor, FT, IN, Model, SUPPLY } from "./fixtures";
+
+type Size = readonly [number, number, number];
+const MEMBER = "IfcMember";
+const WALL = 200;
+const HEIGHT = 3000;
+
+/** A box standing on its insertion point; from IFC as `entity`, as the import stores it, or a library part. */
+function piece(entity: string | null, size: Size, category: PartTypeDefinition["category"] = "generic", kept = true): PartTypeDefinition {
+  return {
+    familyName: "Piece", typeName: entity ?? "Library", category,
+    typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+    geometry: [{ kind: "box", center: [0, 0, size[2] / 2], size: [...size] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [size[0], size[1]] }],
+    source: entity ? { kind: "ifc", entity, typeName: "Piece", boundingBoxGeometry: true, ...(kept ? { exportClass: { occurrence: null, type: "NOTDEFINED" } } : {}) } : { kind: "builtin", libraryVersion: "test" },
+  };
+}
+
+function place(m: Model, id: string, type: PartTypeDefinition, x: number, y: number, offsetMm = 0): string[] {
+  return withUpgradePolicy(() => true, () => m.ok({ type: "place_part", partId: id, typeId: `type-${id}`, partType: type, levelId: "lvl-1", position: { x, y }, offsetMm, mark: id.toUpperCase() }));
+}
+
+/** A wall along x from 0 to 10 m, 3 m tall. */
+function walled(): Model {
+  const m = new Model();
+  withUpgradePolicy(() => true, () => m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "lvl-1", size: { thicknessMm: WALL, heightMm: HEIGHT }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10_000, y: 0 } } }));
+  return m;
+}
+
+/** A native beam along x at y = 3 m, its top at 3 m, and a rafter of `entity` across it, let 40 mm into its top. */
+function rafterOnBeam(entity: string | null): Model {
+  const m = walled();
+  withUpgradePolicy(() => true, () => m.ok({ type: "create_element", elementId: "beam", kind: "beam", levelId: "lvl-1", size: { widthMm: 200, depthMm: 300 }, placement: { kind: "line", start: { x: 0, y: 3000 }, end: { x: 10_000, y: 3000 } } }));
+  const beam = m.head.elements["beam"];
+  if (beam?.kind !== "beam" || beam.placement?.kind !== "line") throw new Error("no beam");
+  m.put({ ...beam, placement: { ...beam.placement, startOffsetMm: HEIGHT, endOffsetMm: HEIGHT } });
+  place(m, "rafter", piece(entity, [80, 4000, 200]), 5000, 3000, HEIGHT - 40);
+  return m;
+}
+
+const lint = (model: ModelState) => engineFor(model).check({ config: config({ ruleset: "coordination" }) });
+const findings = (model: ModelState) => lint(model).filter((f) => /^clash-|clearance/.test(f.rule)).map((f) => `${f.rule}: ${[...f.elementIds].sort().join(" + ")}`).sort();
+
+describe("a member brought in from IFC as a part is building fabric in coordination", () => {
+  it("a rafter let into the beam under it starts no clash; a library part there does", () => {
+    expect(findings(rafterOnBeam(null).head)).toEqual(["clash-hard: beam + rafter"]);
+    expect(findings(rafterOnBeam(MEMBER).head)).toEqual([]);
+  });
+
+  it("a mullion against a wall, and two mullions meeting, start no clash; library parts there do", () => {
+    const at = (entity: string | null) => {
+      const m = walled();
+      place(m, "m1", piece(entity, [50, 150, 2400]), 2000, WALL / 2 + 75);
+      place(m, "m2", piece(entity, [50, 150, 2400]), 2050, WALL / 2 + 75);
+      return findings(m.head);
+    };
+    expect(at(null)).toEqual(["clash-soft: m1 + m2", "clash-soft: m1 + wall", "clash-soft: m2 + wall"]);
+    expect(at(MEMBER)).toEqual([]);
+  });
+
+  it("a duct through a member is still a hard clash", () => {
+    const m = walled();
+    place(m, "post", piece(MEMBER, [100, 100, 2800]), 5000, 3000);
+    m.duct("sa", SUPPLY, [[5, 3000 / FT], [30, 3000 / FT]], 5);
+    expect(findings(m.head)).toEqual(["clash-hard: post + sa-s1"]);
+  });
+
+  it("a duct through a wall and the mullion beside it is reported against each", () => {
+    const m = walled();
+    place(m, "mullion", piece(MEMBER, [150, 150, 2800]), 5000, WALL / 2 + 75);
+    m.duct("sa", SUPPLY, [[5000 / FT, -8], [5000 / FT, 8]], 5);
+    expect(findings(m.head)).toEqual(["clash-hard: mullion + sa-s1", "clash-hard: sa-s1 + wall"]);
+  });
+
+  it("equipment and other generic parts standing in a member are still hard clashes", () => {
+    for (const other of [piece(null, [900, 900, 1500], "mechanical_equipment"), piece(null, [900, 900, 1500]), piece("IfcCovering", [900, 900, 1500])]) {
+      const m = walled();
+      place(m, "post", piece(MEMBER, [100, 100, 2800]), 5000, 3000);
+      place(m, "unit", other, 5000, 3000);
+      expect(findings(m.head)).toEqual(["clash-hard: post + unit"]);
+    }
+  });
+
+  it("a duct beside a member is held to the structure clearance, as beside a wall or a slab", () => {
+    const beside = (entity: string | null) => {
+      const m = walled();
+      place(m, "post", piece(entity, [200, 200, 2800]), 5000, 3000);
+      const y = 3000 + 100 + 1.5 * IN + 10 * IN;
+      m.duct("sa", SUPPLY, [[5, y / FT], [30, y / FT]], 5);
+      return findings(m.head);
+    };
+    expect(beside(MEMBER)).toEqual(["clash-soft: post + sa-s1"]);
+    expect(beside(null)).toEqual([]);
+  });
+
+  it("a part someone classed as structure stays structure, and one whose class isn't kept stays a service", () => {
+    const m = walled();
+    place(m, "kept", piece(MEMBER, [100, 100, 2800]), 2000, 3000);
+    place(m, "classed", piece(MEMBER, [100, 100, 2800]), 4000, 3000);
+    place(m, "provenance", piece(MEMBER, [100, 100, 2800], "generic", false), 6000, 3000);
+    const classed = m.head.elements["classed"];
+    if (classed?.kind !== "part") throw new Error("no part");
+    m.put({ ...classed, classId: "struct.framing_part" } as BimElement);
+    const role = (id: string) => {
+      const part = m.head.elements[id];
+      const type = part?.kind === "part" ? m.head.elements[part.typeId] : undefined;
+      if (part?.kind !== "part" || type?.kind !== "part_type") throw new Error(`${id} is not a placed part`);
+      return partBodyRole(m.head.elements, part, type);
+    };
+    expect([role("kept"), role("classed"), role("provenance")]).toEqual(["architecture", "structure", "mep"]);
+  });
+
+  it("is never read as a slab", () => {
+    const m = rafterOnBeam(MEMBER);
+    const rafter = m.head.elements["rafter"];
+    expect(rafter && partIsSlab(m.head.elements, rafter)).toBe(false);
+  });
+
+  it("a model saved before has the role as soon as it is read, and keeps it after its type is edited", () => {
+    const m = rafterOnBeam(MEMBER);
+    expect(findings(JSON.parse(JSON.stringify(m.head)) as ModelState)).toEqual([]);
+    const type = m.head.elements["type-rafter"];
+    if (type?.kind !== "part_type") throw new Error("no type");
+    m.ok({ type: "save_part_types", types: [{ typeId: "type-rafter", definition: { ...type.definition, typeName: "Edited" } }] });
+    expect(findings(m.head)).toEqual([]);
+  });
+
+  it("past the building's footprint it is not equipment outside the building; a library part there is", () => {
+    const outside = (entity: string | null) => {
+      const m = new Model();
+      m.put({ id: asElementId("room-1"), kind: "room", number: "1", name: "Room", outline: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }], areaSqM: 1, partition: { level: "Level 1", zone: "Z1", discipline: "architecture" }, version: 0, authoredRev: {} } as BimElement);
+      place(m, "tail", piece(entity, [80, 600, 200]), 30 * FT, 0);
+      return engineFor(m.head).check({ config: config({ ruleset: "issue" }), onlyRules: ["outside-building"] }).filter((f) => f.elementIds.includes(asElementId("tail")));
+    };
+    expect(outside(null)).toHaveLength(1);
+    expect(outside(MEMBER)).toEqual([]);
+  });
+});
+
+describe("edit feedback with fabric parts", () => {
+  it.each([MEMBER, "IfcSlab"])("moving a part from %s into a duct is a new hard clash, and moving it out resolves it", (entity) => {
+    const m = walled();
+    place(m, "post", piece(entity, [100, 100, 2800]), 5000, 5000);
+    m.duct("sa", SUPPLY, [[5, 3000 / FT], [30, 3000 / FT]], 5);
+    const engine = new LintEngine();
+    engine.build(m.head, []);
+    const move = (dy: number) => {
+      const before = m.head;
+      const changedIds = m.ok({ type: "move_elements", ids: ["post"], delta: { x: 0, y: dy } });
+      return lintEdit(engine, { before, after: m.head, changedIds, options: { config: config({ ruleset: "coordination" }) }, budgetMs: Number.POSITIVE_INFINITY });
+    };
+    expect(move(-2000).new.map((f) => f.rule)).toContain("clash-hard");
+    expect(move(2000).resolved.some((r) => r.startsWith("clash-hard:"))).toBe(true);
+  });
+});

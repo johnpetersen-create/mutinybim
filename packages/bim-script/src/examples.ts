@@ -3361,6 +3361,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "import report", "receipt", "fidelity", "class", "storey", "system", "slab", "IfcWall", "round trip"],
   },
   {
+    name: "ifc-member-clash",
+    title: "Read the clashes on a rafter brought in from an IFC file",
+    builds: "Lists what the clash check reports on rafter RA-1 on Showcase S-604, a generic part that keeps its IFC class (IfcMember): clear of the two walls it is let into, and a hard clash with supply duct SA-HIGH run through it, without anyone classing it. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "IfcMember", "member", "rafter", "mullion", "stringer", "clash", "clash check", "generic part", "building fabric", "part in wall"],
+  },
+  {
     name: "casework-runs",
     title: "Measure cabinet runs, with gaps and corners",
     builds: "Three 600 mm base cabinets as one 1,800 mm run, a fourth after a 50 mm gap, uppers as their own run, a return round a corner, and a run turned 30 degrees.",

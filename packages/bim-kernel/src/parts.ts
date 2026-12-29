@@ -518,6 +518,18 @@ export function partIsSlab(elements: Readonly<Record<string, BimElement | undefi
   return type?.kind === "part_type" && partTypeIsSlab(type);
 }
 
+/**
+ * A part type that stands for building fabric in coordination: a slab (`partTypeIsSlab`), or a member (a mullion, a
+ * rafter, a stringer) the import brought in as its exact shape and that is written back as an IfcMember. Services are
+ * checked against parts of it; they start no clash of their own, and past the floor's edge they aren't equipment
+ * outside the building. Read from the stored class, never a name. A member is no slab: what asks for floor asks
+ * `partTypeIsSlab`.
+ */
+export function partTypeIsFabric(type: PartTypeElement): boolean {
+  const source = type.definition.source;
+  return partTypeIsSlab(type) || (source.kind === "ifc" && source.exportClass !== undefined && /^IfcMember$/i.test(source.entity));
+}
+
 /** A part made to share a filled opening, such as a sill pan or a frame
  * anchor. Store this as a type parameter so the editor, schedules and
  * scripts can all read it. The host and physical fit still need checking. */
