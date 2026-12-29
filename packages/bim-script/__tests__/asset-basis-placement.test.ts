@@ -109,7 +109,7 @@ describe("native asset candidate placement", () => {
     if (out.kind !== "edits") throw new Error("expected edit preview");
     expect(out.report?.[0]?.value).toEqual({ placed: [
       "asset-candidate:mesh-case-member-slope", "asset-candidate:mesh-case-member-reverse-level", "asset-candidate:mesh-case-member-plumb-down",
-    ], referenceOnly: ["mesh-case-member-unplaced", "mesh-case-member-provisional"] });
+    ], referenceOnly: ["mesh-case-member-unplaced", "mesh-case-member-provisional"], envelopes: [], envelopeReferenceOnly: [] });
     const final = out.batches.reduce((model, cmd) => apply(model, cmd), initial);
     expect(JSON.stringify(initial)).toBe(saved);
     expect(JSON.stringify(proof)).toBe(pinned);

@@ -72,15 +72,21 @@ export function beginScheduleEdits(session: ScheduleSession): (cell: ScheduleCel
 }
 
 export {
+  checkScheduleCsv,
   parseScheduleCsv,
   stageScheduleCsvFill,
   ScheduleCsvError,
+  SCHEDULE_CSV_CHECK_STATUSES,
   SCHEDULE_CSV_LINE_STATUSES,
   SCHEDULE_CSV_MAX_BYTES,
   SCHEDULE_CSV_MAX_COLUMNS,
   SCHEDULE_CSV_MAX_LINES,
   SCHEDULE_CSV_MAX_VALUE_CHARS,
   type ScheduleCsvCell,
+  type ScheduleCsvCheck,
+  type ScheduleCsvCheckLine,
+  type ScheduleCsvCheckSpec,
+  type ScheduleCsvCheckStatus,
   type ScheduleCsvColumnMap,
   type ScheduleCsvFill,
   type ScheduleCsvFillSpec,

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  assetDatumCommands, generateAssetBasis, planAssetMembers, planAssetRegeneration,
+  assetDatumCommands, generateAssetBasis, planAssetEnvelopes, planAssetMembers, planAssetRegeneration,
   type AssetDesignBasis, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
+import { assetCoverSpec } from "@permitzip/bim-pack-architecture";
 
 /** Put the two native versions through the same placement planner BIMScript uses. */
 export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, commands: readonly Command[]) => ModelState): ModelState {
@@ -18,12 +19,22 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   const source = basis("propagation-hall", "Growing hall", "m", 12, 10, 3, -0.072);
   const reference = { state: "specified", basis: `sha256:${"4".repeat(64)}` } as const;
   // Keep the candidate away from the building and hidden on unrelated views.
+  // Mid stations let the floor step around the northwest corner.
+  const [x0, x1] = source.grid.x, [y0, y1] = source.grid.y;
+  if (!x0 || !x1 || !y0 || !y1) throw new Error("showcase: G-057 needs two stations on each axis");
   const hall: AssetDesignBasis = {
     ...source,
     grid: {
-      x: source.grid.x.map((g) => ({ ...g, label: "H-" + g.label, at: g.at - 210 })),
-      y: source.grid.y.map((g) => ({ ...g, label: "H-" + g.label, at: g.at + 340 })),
+      x: [x0, { id: "xm", label: "XM", at: 6 }, x1].map((g) => ({ ...g, label: "H-" + g.label, at: g.at - 210 })),
+      y: [y0, { id: "ym", label: "YM", at: 5 }, y1].map((g) => ({ ...g, label: "H-" + g.label, at: g.at + 340 })),
     },
+    envelopes: [
+      { id: "floor", label: "Notched hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference,
+        outline: [{ x: "x0", y: "y0" }, { x: "x1", y: "y0" }, { x: "x1", y: "y1" }, { x: "xm", y: "y1" }, { x: "xm", y: "ym" }, { x: "x0", y: "ym" }] },
+      { id: "cover", label: "Hall shed roof", surface: "shed_cover", underside: 3.4, thickness: 0.2, reference,
+        grade: { axis: "x", toward: "positive", rise: 0.05 },
+        outline: [{ x: "x0", y: "y0" }, { x: "x1", y: "y0" }, { x: "x1", y: "y1" }, { x: "x0", y: "y1" }] },
+    ],
     members: [
       ...source.members.map((member) => ({ ...member, reference, section: { width: 0.16, depth: 0.22 } })),
       { id: "leg", label: "Held leg", a: { x: "x0", y: "y1", height: 0 }, b: { x: "x0", y: "y1", height: 2.88 },
@@ -33,7 +44,8 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   const before = generateAssetBasis(hall);
   const levelId = "L1", groupId = "group-g057-hall";
   const { bodies } = planAssetMembers(model, before, levelId);
-  const placed = run(model, [...assetDatumCommands(before, levelId), ...bodies]);
+  const covers = planAssetEnvelopes(model, before, levelId, assetCoverSpec).commands;
+  const placed = run(model, [...assetDatumCommands(before, levelId), ...bodies, ...covers]);
   const regraded = { ...hall, revision: "regraded",
     members: hall.members.map((m) => m.id === "axis" ? { ...m, b: { ...m.b, height: 3.05 } } : m) };
   const after = generateAssetBasis(regraded);
@@ -42,10 +54,14 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   const viewId = "view-g057-hall", sheetId = "sheet-g057-asset-basis";
   const member = after.members.find((m) => m.id === "propagation-hall-member-axis");
   if (!member) throw new Error("Missing graded member");
+  // The east section crosses the whole floor edge and the roof's high side.
+  const cuts = after.sections[0]?.envelopeCuts ?? [];
+  const floorCut = cuts.find((c) => c.envelopeId.endsWith("-floor"))?.to.height, roofCut = cuts.find((c) => c.envelopeId.endsWith("-cover"))?.to.height;
+  if (!floorCut || !roofCut) throw new Error("showcase: G-057 needs the section cut through the floor and roof");
   return run(placed, [
     ...revision.commands,
     { type: "create_group", groupId, name: "G-057 Growing hall", defaultVisibility: "hide" },
-    { type: "assign_elements_to_group", groupId, ids: [...bodies.map((b) => b.partId), ...before.grids.map((g) => g.id)] },
+    { type: "assign_elements_to_group", groupId, ids: [...bodies.map((b) => b.partId), ...before.grids.map((g) => g.id), ...covers.map((c) => c.elementId)] },
     { type: "create_view", viewId, name: "Growing hall after regeneration", viewType: "elevation",
       crop: { min: { x: 0, y: -500 }, max: { x: member.runMm + 2000, y: 4500 } },
       props: { scale: 25, discipline: "architecture", groupDisplay: { [groupId]: "show" },
@@ -64,6 +80,8 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
         { runs: [{ text: "The transfer depot remains reference-only. The growing hall uses two specified rectangular profiles." }] },
         { runs: [{ text: "REGENERATE IN PLACE", bold: true }] },
         { runs: [{ text: `Growing hall · The far end now sits at ${member.b.z} mm. The member rises ${member.riseMm} mm. Rebuilt members: ${revision.regenerated.length}. Held legs: ${revision.retained.length}. Both keep their original IDs.` }] },
+        { runs: [{ text: "FLOOR AND ROOF FROM GRID STATIONS", bold: true }] },
+        { runs: [{ text: `A floor stepped around the northwest bay (top ${floorCut.topMm} mm, ${covers.length} native elements with the roof). One shed roof rises 5% to the east. At the X1 section its underside is ${roofCut.bottomMm} mm and its top ${roofCut.topMm} mm. The elevation cuts the floor only east of XM, where the notch ends.` }] },
         { runs: [{ text: "Run the asset-generation script example to regrade a saved member or try moving a locked leg. These studies do not check member strength." }] },
       ],
     },

@@ -2408,10 +2408,10 @@ export default defineScript({
   },
   {
     name: "building.floorRoomCoverage",
-    summary: "Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces. The slab can be notched or L-shaped, have openings (taken out of its area), have diagonal edges, or slope in one plane. Rooms are read from their own outlines, less their own holes. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script; if a pack registers cuts hosted on slabs, read those kinds too. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab, without judging whether overlaps are intentional. Each result samples up to 64 regions (24 with diagonal edges); a region with diagonal edges also gives its outline. On a sloped slab, areas stay horizontal and slabSurface and each region's surfaceArea give the same areas on the slab face. Any unread, unsupported or open room leaves coverage not checked. Curved or multi-plane faces, more than 512 corners and very many diagonal crossings are refused. For large reads, report the area totals separately from the sample regions.",
-    signature: "floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage",
+    summary: "Read-only plan evidence for one straight-edged slab and 1 to 64 explicitly named rooms or spaces. The slab can be notched or L-shaped, have openings (taken out of its area), have diagonal edges, or slope in one plane. Rooms are read from their own outlines, less their own holes. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script; if a pack registers cuts hosted on slabs, read those kinds too. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab, without judging whether overlaps are intentional. Each result samples up to 64 regions (24 with diagonal edges); a region with diagonal edges also gives its outline. On a sloped slab, areas stay horizontal and slabSurface and each region's surfaceArea give the same areas on the slab face. Any unread, unsupported or open room leaves coverage not checked. Curved or multi-plane faces, more than 512 corners and very many diagonal crossings are refused. For large reads, report the area totals separately from the sample regions. The fourth argument picks the mode (a string, or { mode }): \"plan\" (the default) counts rooms on the slab's level that overlap it in plan; \"horizontal_contact\" counts rooms on any level whose modeled floor (a space's level, a room's level plus its floor offset) is within 1 mm of the slab's flat top, excludes the rest with code vertical_separation and their verticalGap (positive: above the slab), and gives contactElevation. Contact mode refuses a sloped slab or a room with a sloped floor; it does not read curved or gable surfaces.",
+    signature: "floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], options?: FloorRoomCoverageMode | FloorRoomCoverageOptions): FloorRoomCoverage",
     example: kitExampleSource("floor-room-coverage"),
-    topics: ["room coverage", "unclaimed slab area", "room overlap", "plan check", "space coverage", "slab openings", "L-shaped slab", "diagonal edge", "sloped slab", "surface area"],
+    topics: ["room coverage", "unclaimed slab area", "room overlap", "plan check", "space coverage", "slab openings", "L-shaped slab", "diagonal edge", "sloped slab", "surface area", "floor contact", "horizontal contact", "raised floor", "vertical separation", "room on slab"],
   },
   {
     name: "building.roofType",
@@ -5585,10 +5585,10 @@ export default defineScript({
   },
   {
     name: "building.previewAssetBasis",
-    summary: "Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, section intersections and omissions. Does not edit the model or infer construction details.",
+    summary: "Generates an explicitly dimensioned candidate on an asset-neutral grid. Returns registered control evidence, model-space extents, closed rectangular member geometry, section intersections and omissions. Optional `envelopes` outline a floor, a flat cover or a shed cover by grid-station corners; each section then lists where it crosses them (`envelopeCuts`, with underside and top heights). A notched floor is kept as drawn; a concave cover or a provisional entry stays reference only, with the reason. Does not edit the model or infer construction details.",
     signature: "previewAssetBasis(basis: AssetDesignBasis): GeneratedAssetBasis",
     example: kitExampleSource("asset-generation"),
-    topics: ["parametric generation", "asset basis", "candidate dimensions", "grid", "survey control", "slope", "section", "geometry"],
+    topics: ["parametric generation", "asset basis", "candidate dimensions", "grid", "survey control", "slope", "section", "geometry", "floor outline", "shed roof", "flat roof", "envelope"],
   },
   {
     name: "building.compareAssetBases",
@@ -5599,10 +5599,10 @@ export default defineScript({
   },
   {
     name: "building.placeAssetBasis",
-    summary: "Stages new native model-local gridlines and fully specified rectangular members using an exact reviewed preview digest. Report-only geometry is not placed. Pass the earlier placed basis as `previous` to regenerate only changed members in place under their stable IDs; IDs in `locked` (a frame or annex) must be unchanged, and a changed frame, datum line or ID set is refused. Apply only through the usual model preview and approval. Regeneration reads grid, part, part_type and organization records and verifies the previous saved geometry, exclusive type usage and locks before staging. Zone and section revisions are returned as basis evidence, not native edits.",
-    signature: "placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string; previous?: AssetDesignBasis; locked?: readonly string[] }): { gridIds: readonly string[]; placed: readonly string[]; regenerated: readonly string[]; retained: readonly string[]; referenceOnly: readonly string[]; locked: readonly string[]; changed: readonly string[]; proof: GeneratedAssetBasis }",
+    summary: "Stages new native model-local gridlines, fully specified rectangular members and, for each placeable envelope, a native slab or flat or shed roof (heights from model zero, stored as offsets from the level; roofs need the Architecture pack), using an exact reviewed preview digest. Report-only geometry is not placed; reference-only envelopes come back in `envelopeReferenceOnly` with the reason. Pass the earlier placed basis as `previous` to regenerate only changed members in place under their stable IDs; IDs in `locked` (a frame or annex) must be unchanged, and a changed frame, datum line or ID set is refused. Apply only through the usual model preview and approval. Regeneration reads grid, part, part_type and organization records and verifies the previous saved geometry, exclusive type usage and locks before staging. Zone and section revisions are returned as basis evidence, not native edits; a changed floor or cover is refused in place.",
+    signature: "placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string; previous?: AssetDesignBasis; locked?: readonly string[] }): { gridIds: readonly string[]; placed: readonly string[]; envelopes: readonly string[]; envelopeReferenceOnly: readonly { id: string; reason: \"provisional\" | \"concave_cover\"; detail: string }[]; regenerated: readonly string[]; retained: readonly string[]; referenceOnly: readonly string[]; locked: readonly string[]; changed: readonly string[]; proof: GeneratedAssetBasis }",
     example: kitExampleSource("asset-generation"),
-    topics: ["parametric generation", "asset basis", "member placement", "candidate geometry", "model-local"],
+    topics: ["parametric generation", "asset basis", "member placement", "candidate geometry", "model-local", "floor from grid", "shed roof from grid stations", "slab", "roof"],
   },
   {
     name: "building.levelSyncPlan",
@@ -6082,6 +6082,13 @@ export default defineScript({
     topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values", "script and sheet disagree", "reads slice", "missing kinds"],
   },
   {
+    name: "documents.previewScheduleCsv",
+    summary: "A dry run of the CSV form of `documents.editScheduleCells`: pass `{ csv, match, columns }` with no `apply`. Every data line is read and matched exactly as the fill would, and nothing is written. Each line's status is `ready` (it would write), `blank_key`, `duplicate_key`, `no_row`, `several_rows`, `invalid` (a value can't be read, such as a length with no unit) or `nothing_to_apply`, with each cell as supplied and the row's value now. `ready` lists the lines that would write: pass them, or some of them, as `apply` to the fill (example `schedule-csv-dry-run`, Showcase G-470).",
+    signature: "previewScheduleCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck",
+    example: kitExampleSource("schedule-csv-dry-run"),
+    topics: ["csv", "paste csv", "dry run", "check csv", "preview csv", "line status", "choose lines", "ready lines", "import values", "fill schedule from spreadsheet", "supplier list"],
+  },
+  {
     name: "documents.editScheduleCells",
     summary: "Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows. A type edit affects every instance, including locked ones. A grouped instance edit leaves out items an element, group or category lock holds: `affectedElementIds` lists only the items it changes, and `confirm` says how many stay as they are (\"Changes 2 of 3 items on this row. 1 is locked and stays as it is.\"); if every item is locked it refuses with \"Unlock them first.\" (example `grouped-row-locked-item`). A static table's typed-in cells change with `documents.editStaticTable`. Pasted CSV text instead: `{ csv, match: { csv: \"Mark\", column: \"mark\" }, columns: [{ csv, column, unit | unitFrom }], apply: [line numbers] }` writes only the listed lines and returns every line's status in `result.csv` (example `schedule-csv-handoff`).",
     signature: "editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvFillSpec): ScheduleCellEditResult",
@@ -6187,6 +6194,14 @@ export default defineScript({
     example: layout(`    const coverage = documents.submittalCoverage(ctx, { scope: { categories: ["mechanical_equipment"] } });\n    ctx.report("Mechanical submittals", coverage.totals);`, "{ all: true }"),
     searchPhrases: ["which products have no submittal", "check the submittal log against the design", "submittal coverage", "which submittal items are still pending", "what did the resubmittal leave out"],
     topics: ["submittal", "submittal log", "submittal register", "coverage", "not submitted", "pending review", "resubmittal", "revise and resubmit", "construction admin", "M-154"],
+  },
+  {
+    name: "documents.submittalLineReview",
+    summary: "One supplier submittal's bill lines against the selected parts and types, and each line's catalog variant against its design need (#2346). Give submittalId, lines (each: id, partIds and/or typeId, variantId as the author states it, quantity, need: { metric, atLeast, atMost }), an optional cover ({ summary, lines: [{ lineId, variantId, quantity }] }), the pinned catalog ({ catalog, digest: documents.componentCatalogDigest(catalog) }) and the design condition. selection defaults to what the submittal record is offered for. Each line reads matches_selection or not_in_selection (a part not selected, a part whose model type differs from the line's, an id the model doesn't have), and its rating: meets (the catalog's conservative bound at the exact design condition clears the need), does_not_meet, outside_tested_range, no_rating (with the catalog's own reason) or not_checked. Selected parts and types no line names are listed in selectionNotInBill. A cover that disagrees with the bill lands in coverDisagrees with both values and no winner. The variant is never guessed from a name or geometry, and nothing is read from the submittal's files. Reads only; it never sets a review state or approves the submittal. Set reads: { all: true }.",
+    signature: "submittalLineReview(ctx: ScriptContext, spec: SubmittalLineReviewInput): SubmittalLineReview",
+    example: layout(`    const sub = documents.addSubmittal(ctx, { title: "SUB-01 Pumps", items: [{ id: "p", label: "Pump", offeredFor: { requirementRefs: ["CSI 23 21 23"] } }], requirementRefs: ["CSI 23 21 23"] });\n    const review = documents.submittalLineReview(ctx, { submittalId: sub, selection: { typeIds: [] }, lines: [{ id: "1", typeId: "pump-type", variantId: "pump-a", quantity: 1 }] });\n    ctx.report("Lines", review.totals);`, "{ all: true }"),
+    searchPhrases: ["check a submittal against the selected equipment", "does the submittal bill of materials match the model", "does the submitted variant meet the design condition", "submittal cover disagrees with the bill", "review supplier submittal lines"],
+    topics: ["submittal", "bill of materials", "supplier", "component ratings", "catalog variant", "design condition", "construction admin", "M-156"],
   },
   {
     name: "documents.recordDivergence",
@@ -9821,6 +9836,21 @@ const authoredRecipes = defineRecipes([
     uses: ["building.roomConstraints", "building.furniture", "building.pathOfTravel", "checks.doorClearance"],
     topics: ["layout suggestion", "assistant layout", "room layout", "desk layout", "open office", "space planning", "furniture layout", "room constraints", "approval"],
     example: kitExampleSource("assistant-desk-layout"),
+  },
+  {
+    name: "Suggest a washroom fixture layout as a script",
+    task: "washroom layout",
+    summary: "Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty and reachable.",
+    steps: [
+      "Declare reads: { all: true }. Take the room the person named or selected, and the wall the fixtures go on.",
+      "Run building.roomConstraints(ctx, { space }). For each fixture, test a box round it: its side spacing (15 in. from its centre each side) and its clear floor in front. Skip any spot where that box meets an obstruction or a keepOut zone.",
+      "Place the fixtures with equipment.place and the person's types, or the built-in starter fixtures (builtin:plumbing-wc-flushometer@1, builtin:plumbing-lavatory@1), which carry their clear floor as a part clearance.",
+      "Check the result: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance on the level.",
+      "Report each check with ctx.report, so the preview says every fixture keeps its clear floor and reaches the door. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.",
+    ],
+    uses: ["building.roomConstraints", "equipment.place", "building.pathOfTravel", "checks.doorClearance"],
+    topics: ["layout suggestion", "assistant layout", "washroom layout", "restroom layout", "toilet room", "plumbing fixtures", "fixture layout", "clear floor space", "fixture spacing", "room constraints", "approval"],
+    example: kitExampleSource("assistant-washroom-layout"),
   },
   {
     name: "A chart on a sheet",

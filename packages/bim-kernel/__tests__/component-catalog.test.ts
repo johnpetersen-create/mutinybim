@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { convert } from "@permitzip/bim-units";
-import { componentCatalogDigest, reviewComponentRatings, type ComponentCatalog, type ComponentRatingQuery } from "../src/documents/component-catalog";
+import { componentCatalogDigest, openComponentCatalog, reviewComponentRatings, type ComponentCatalog, type ComponentRatingQuery } from "../src/documents/component-catalog";
 
 const source = { id: "synthetic-tests", revision: "01", digest: "sha256:" + "a".repeat(64), sourceLine: "Example!6" };
 const conditions = { mode: "heating", ambient: { value: 7, unit: "degC" }, inletTemperature: null, pressure: null } as const;
@@ -20,6 +20,19 @@ const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "
 ] };
 const q: ComponentRatingQuery = { variantId: "small-variant", conditions, purpose: "design_comparison", metrics: ["heating_output", "real_power_input"] };
 const pin = (row = catalog) => ({ catalog: row, digest: componentCatalogDigest(row) });
+
+test("membership and evidence come from one pinned snapshot even if the caller edits its copy", () => {
+  const copy = structuredClone(catalog);
+  const reader = openComponentCatalog(pin(copy));
+  const expected = reviewComponentRatings(pin(), q);
+  const first = reader.review(q);
+  expect(first).toEqual(expected);
+  first.fields[0]!.evidence[0]!.source.sourceLine = "Changed";
+  copy.variants.length = 0;
+  expect(reader.hasVariant(q.variantId)).toBe(true);
+  expect(reader.hasVariant("missing")).toBe(false);
+  expect(reader.review(q)).toEqual(expected);
+});
 
 test("preserves supported source digests and rejects malformed or unsupported identifiers", () => {
   const withDigest = (digest: string) => pin({
