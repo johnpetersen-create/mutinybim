@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, importedAssetRefs, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, importedAssetRefs, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileIdsOf, meshFileDigestsOf, planIfcImport, sharedKeptSetIds, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { RecordContradicted, chosenPlace, placeText, rememberedImport, samePlace, type ImportThen, type Remembered } from "./base-record";
 import { exportIfc } from "./export";
@@ -659,12 +659,61 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   /** Whether an untouched object is where the file has it: on the same level, at its height, and nowhere else by its own fields. A door goes by its wall. */
   const inPlace = (now: Fields, was: Fields, changed: readonly string[]): boolean =>
     changed.every((k) => !WHERE.has(k) || now[k] === undefined || shiftedBy(now[k], was[k], { x: 0, y: 0 }, IMPORT_ROUNDING_MM)) && (was.kind === "opening" || (levelAtStorey(now) !== null && levelAtStorey(now) === levelIdOf(was, levels)));
+  /**
+   * A slab this version keeps in its exact shape, as a part, where an earlier one squared off its slanted edges: whether
+   * it is as it was imported or edited since, or null when that can't be told or its source or property sets aren't the
+   * file's. The two records have few fields alike, so everything an edit can touch is asked for by itself.
+   */
+  const squaredOff = (held: BimElement, made: BimElement): "untouched" | "edited" | null => {
+    if (held.kind !== "slab" || made.kind !== "part") return null;
+    const [now, was] = [fieldsOf(held), fieldsOf(made)];
+    // A part has no subtype of its own: it is written back as its type says.
+    if (!sameOrigin(provenance(now), provenance(was), { ifcSets: 0, ifcSetsOf: 0, ifcSubtype: 0 })) return null;
+    // One that names a shared set the model doesn't have reads as if it had none.
+    if (!equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements)) || sharedKeptSetIds(held).some((id) => withSets[id] === undefined || gone(withSets[id]))) return null;
+    const marked = provenance(now).ifcSetsOf !== undefined;
+    if (!marked && then?.record.made?.[held.id] === undefined) return null;
+    if (!asLanded(held) || (then ? !then.assignedThen(held) : !markFits(held))) return "edited";
+    const level = levelsHeld.find((l) => l.id === levelAtStorey(now));
+    if (level?.kind !== "level") return null;
+    // The record's fingerprint leaves the partition out: its level and zone are compared. Its discipline follows the
+    // class the import took, which differs for a part, and nothing in the app changes it.
+    return marked || equal({ ...fields(now.partition), discipline: 0 }, { ...fields(was.partition), level: level.name, discipline: 0 }) ? "untouched" : "edited";
+  };
+  const slabs = new Map<string, "untouched" | "edited">();
+  /** The types and mesh files that come with those parts: the model has no use for them. */
+  const withExact = new Set<string>();
+  for (const made of wasMade) {
+    const held = model.elements[made.id];
+    const how = made.kind === "part" && held !== undefined && !gone(held) ? squaredOff(held, made) : null;
+    if (made.kind !== "part" || how === null) continue;
+    slabs.set(made.id, how);
+    withExact.add(made.typeId);
+    const type = again.elements[made.typeId];
+    if (type?.kind === "part_type") for (const id of meshFileIdsOf(type.definition)) withExact.add(id);
+  }
   // Walls first: a door's place follows its wall's.
   for (const made of wasMade.sort((a, b) => Number(a.kind === "opening") - Number(b.kind === "opening"))) {
     const was = fieldsOf(made);
     const held = model.elements[made.id];
     if (held === undefined || gone(held)) {
-      missing.push(was);
+      if (!withExact.has(made.id)) missing.push(was);
+      continue;
+    }
+    const slab = slabs.get(made.id);
+    if (slab !== undefined) {
+      if (NOTES.some((key) => fields(held)[key] !== undefined)) noted += 1;
+      if (slab === "edited") {
+        refused.push({ object: words(was), why: "no longer as it was imported: it was edited here" });
+        continue;
+      }
+      if (then) rereads.push(words(was));
+      else {
+        unsure.push({ object: words(was), why: "untouched here, but this version of MutinyBIM reads its exact shape, and the model has it squared off" });
+        for (const id of globalIdsOf(was)) unsureIds.add(id);
+      }
+      byId.set(made.id, null);
+      for (const id of globalIdsOf(was)) claim(id, null, was);
       continue;
     }
     const now = withMarkOf(fieldsOf(held), made, again);
@@ -762,7 +811,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   for (const made of beside) {
     const held = model.elements[made.id];
     if (!held || gone(held)) {
-      unmade.push(fieldsOf(made));
+      if (!withExact.has(made.id)) unmade.push(fieldsOf(made));
       continue;
     }
     const [now, was] = [fieldsOf(held), fieldsOf(made)];
