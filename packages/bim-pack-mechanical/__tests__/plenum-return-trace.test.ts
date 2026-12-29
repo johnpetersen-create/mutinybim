@@ -11,6 +11,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { RTU_GRAPHS } from "../src/automation/drawings";
 import { exhaustByRoom, supplyReview, traceAirflow } from "../src/automation/airflow";
+import { sequenceProgramOf } from "../src/sequence/program";
 
 const port = (id: string, systemKind: string, flowDirection: "in" | "out", cfm: number): PartConnector => ({
   id, label: id, domain: "duct", systemKind, flowDirection, flow: cfm,
@@ -59,6 +60,19 @@ function review(model: ModelState) {
 }
 
 describe("return airflow through a ceiling plenum", () => {
+  it("omits a soft-deleted grille type but watches for its restoration", () => {
+    const id = asElementId("test:grille-800@1");
+    const deleted = { ...open.elements[id]!, deleted: true };
+    const model = { ...open, elements: { ...open.elements, [id]: deleted } };
+    const { returnCfm, grilles } = review(model);
+    expect(returnCfm).toBeCloseTo(900, 6);
+    expect(grilles.map(g => g.id)).toEqual(["rg-a"]);
+    const flow = RTU_GRAPHS.find(g => g.kind === "mechanical.rtu_flow")!;
+    expect(flow.build(model.elements, { roots: ["rtu"] }, { units: "imperial" }).reads).toContain(id);
+    expect(sequenceProgramOf(model.elements, "rtu")?.airPath).toContain(id);
+    expect(review(open).returnCfm).toBeCloseTo(1700, 6);
+  });
+
   it("adds up the grilles in the rooms the unit serves, and watches them", () => {
     const { returnCfm, grilles, reads } = review(open);
     expect(returnCfm).toBeCloseTo(1700, 6);
@@ -69,6 +83,15 @@ describe("return airflow through a ceiling plenum", () => {
 
   it("gives no total for a return port that is only unconnected", () => {
     expect(review(asPlaced).returnCfm).toBeNull();
+  });
+
+  it("watches no grilles when the unit serves no rooms", () => {
+    const elements = { ...open.elements };
+    delete elements["zone-1"];
+    const { returnCfm, grilles, returnAir } = review({ ...open, elements });
+    expect(returnCfm).toBeNull();
+    expect(grilles).toEqual([]);
+    expect(returnAir.placementReads).toEqual([]);
   });
 
   it("gives no total when a second unit serves one of the rooms", () => {
@@ -102,11 +125,18 @@ describe("planned grilles in a model with a room at the origin", () => {
     const previous = flow.build(planned.elements, { roots: ["rtu"] }, { units: "imperial" });
     expect(previous.reads).not.toContain("rg-c");
     expect(previous.reads).not.toContain("test:grille-800@1");
+    // A type-only restoration followed by placement must still wake the original drawing.
+    const id = "test:grille-800@1";
+    const deleted = { ...planned.elements[id]!, deleted: true };
+    const beforeRestore = { ...planned.elements, [id]: deleted };
+    const drawing = flow.build(beforeRestore, { roots: ["rtu"] }, { units: "imperial" });
+    expect(sequenceProgramOf(beforeRestore, "rtu")?.airPath).not.toContain(id);
     const restored = withUpgradePolicy(() => true, () => executeCommand(planned,
       { type: "place_planned_part", partId: "rg-b", levelId: "L1", position: { x: 14000, y: 4000 } }));
     if (!restored.ok) throw new Error(restored.error.message);
     expect(restored.changedIds).toEqual(["rg-b"]);
     expect(restored.changedIds.filter(id => previous.reads.includes(id))).toEqual(["rg-b"]);
+    expect(restored.changedIds.filter(id => drawing.reads.includes(id))).toEqual(["rg-b"]);
     expect(review(restored.model).returnCfm).toBeCloseTo(1700, 6);
   });
 
@@ -114,6 +144,12 @@ describe("planned grilles in a model with a room at the origin", () => {
     const exhaust = type("Exhaust", "air_terminal", [port("neck", "exhaust_air", "out", 200)]);
     const placed = run(open, [place("eg", "test:exhaust@1", exhaust, 14000)]);
     expect(exhaustByRoom(placed.elements).rooms.get(asElementId("sp-b"))?.uncounted).toHaveLength(1);
+    const deleted = { ...placed.elements["test:exhaust@1"]!, deleted: true };
+    const elements = { ...placed.elements, "test:exhaust@1": deleted };
+    expect(exhaustByRoom(elements).rooms.size).toBe(0);
+    const { reads, returnAir } = review({ ...placed, elements });
+    expect(reads.has(asElementId("test:exhaust@1"))).toBe(false);
+    expect(returnAir.placementReads).toEqual([]);
     const planned = run(placed, [{ type: "unplace_part", partId: "eg" }]);
     expect(exhaustByRoom(planned.elements).rooms.size).toBe(0);
     expect(review(planned).returnAir.placementReads).toEqual([]);

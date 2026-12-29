@@ -127,16 +127,16 @@ test("a view whose template is gone shows its own settings", () => {
   expect(opened(withTemplate(view, null), view).hidden()).toEqual(["beam"]);
 });
 
-test("a walk in a view its template shows for one trade is solid, and see-through again after, one draw each way", () => {
+test("a walk in a view its template shows for one trade is solid, and see-through again after, without redrawing the model", () => {
   const view = templated();
   const { viewer, pass, faded, drawn } = opened(withTemplate(view, ["discipline"], { discipline: "structure" }), view);
   const before = faded();
   expect(before).toContain("wall");
   viewer.dropIntoGameWalk({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
   pass(0.1);
-  expect([faded(), drawn.mock.calls.length]).toEqual([[], 1]);
+  expect([faded(), drawn.mock.calls.length]).toEqual([[], 0]);
   viewer.setGameWalk(false);
-  expect([faded(), drawn.mock.calls.length]).toEqual([before, 2]);
+  expect([faded(), drawn.mock.calls.length]).toEqual([before, 0]);
 });
 
 test("a game's own view follows its template too", () => {

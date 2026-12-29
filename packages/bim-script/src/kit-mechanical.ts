@@ -786,6 +786,7 @@ export interface VentilationMultiZoneSpec {
 }
 
 export interface VentilationMultiZoneResult {
+  /** False when the calculation refused to run or `issues` has an error. Warnings leave it true. */
   readonly ok: boolean;
   readonly ev: number | null;
   readonly xs: number | null;
@@ -2698,7 +2699,8 @@ export const mechanical = {
     const warm = asRecord(asRecord(detailRec?.unitCheck)?.heating);
     const number = (v: unknown): number | null => (typeof v === "number" ? v : null);
     return {
-      ok: true,
+      // A run that finished can still have rejected its inputs. Warnings leave the result usable.
+      ok: !res.run.issues.some((i) => i.severity === "error"),
       ev: typeof val("ev") === "number" ? (val("ev") as number) : null,
       xs: typeof val("xs") === "number" ? (val("xs") as number) : null,
       vouCfm: typeof val("vou_cfm") === "number" ? (val("vou_cfm") as number) : null,

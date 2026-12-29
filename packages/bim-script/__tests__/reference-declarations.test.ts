@@ -74,6 +74,26 @@ describe("kit reference declarations and examples", () => {
     expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);
   });
 
+  it("declares bid comparison by phase with either a package definition or a previous split", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/bid-scope.ts", `
+        import { cost } from "@permitzip/bim-script";
+        import type { ScriptContext, ReaderParty, BidLevelingScope } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext, reader: ReaderParty;
+        const scope = { id: "concrete", codes: ["03"] };
+        const bids = ["left", "right"];
+        const comparison = cost.compareBids(ctx, bids, reader, { phaseId: "new", scope });
+        const packageScope: BidLevelingScope | undefined = comparison.scope;
+        const missing: readonly string[] | undefined = packageScope?.unmatchedCodes;
+        const split = cost.bidPackages(ctx, [scope]);
+        const again = cost.compareBids(ctx, bids, reader, { scope: split.packages[0] });
+        const selected: readonly string[] | undefined = again.scope?.elementIds;
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
   it("declares the structural visual asset filters and result fields, and the example type-checks against them", () => {
     const files = new Map<string, string>([
       ["/kit/bim-script.d.ts", kitDeclarations()],

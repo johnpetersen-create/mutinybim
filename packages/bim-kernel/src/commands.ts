@@ -743,8 +743,10 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isPipeSizeCommand(command)) return guard(() => executePipeSizeCommand(model, command, executeCommand));
   if (command.type === "drag_run") {
     // Along a piece and square to it at once is two drags; they save as one.
-    const split = splitDragRun(model, command);
-    if (split) return guard(() => executeSplitDrag(model, split, executeCommand));
+    return guard(() => executeStretchCommand(model, command, (adjusted) => {
+      const split = splitDragRun(model, adjusted);
+      return split ? executeSplitDrag(model, split, executeCommand) : null;
+    }));
   }
   if (isFittingCommand(command)) return guard(() => executeFittingCommand(model, command));
   if (isStretchCommand(command)) return guard(() => executeStretchCommand(model, command));

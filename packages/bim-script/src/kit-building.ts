@@ -87,6 +87,7 @@ import {
   occupancyOf,
   executeCommand,
   extractModelAnalyticalBoundaries,
+  openingFaceElevations,
   unfilledExteriorOpenings,
   extractSpaceAnalyticalBoundaries,
   floorRoomCoverage,
@@ -5510,6 +5511,7 @@ export const building = {
                 elementId: sub.elementId,
                 hostSurfaceId: sub.hostSurfaceId,
                 withinHostBounds: sub.withinHostBounds,
+                elevations: openingFaceElevations(surf, sub),
                 overlapsSiblingIds: sub.overlapsSiblingIds,
               });
             }
@@ -5971,6 +5973,7 @@ export interface EnvelopeAuditReport {
     readonly elementId: string;
     readonly hostSurfaceId: string;
     readonly withinHostBounds: boolean;
+    readonly elevations: ReturnType<typeof openingFaceElevations>;
     readonly overlapsSiblingIds: readonly string[];
   }[];
   /** Openings to outdoors with nothing in all or part of them, and that part's area. It is not glass: the loads count it as the wall around it. */

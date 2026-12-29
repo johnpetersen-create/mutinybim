@@ -7,8 +7,8 @@
  * agent's preview of a route saves nothing and its edit goes through the
  * same sequencer.
  */
-import { DEFAULT_SETTINGS, builtinPartType, canonicalJson, type Actor, type Command, type LibraryEntry, type ModelState } from "@permitzip/bim-kernel";
-import { AgentSession, InMemoryCommitStore, Sequencer, SyncClient, SyncHub, type CommitOutcome } from "../src";
+import { DEFAULT_SETTINGS, builtinPartType, canonicalJson, executeCommand, type Actor, type Command, type LibraryEntry, type ModelState } from "@permitzip/bim-kernel";
+import { AgentSession, InMemoryCommitStore, PROTOCOL_FEATURES, Sequencer, SyncClient, SyncHub, commandDigest, serverProtocol, type ClientMessage, type CommitOutcome } from "../src";
 
 const avery: Actor = { id: "user-avery", name: "Avery", kind: "human" };
 const priya: Actor = { id: "user-priya", name: "Priya", kind: "human" };
@@ -163,5 +163,183 @@ describe("routing over live sync", () => {
     expect(a.client.pendingCount()).toBe(0);
     await settle();
     expect((await store.head()).revision).toBe(before);
+  });
+});
+
+describe("grade-sensitive drag across reconnect", () => {
+  const feature = PROTOCOL_FEATURES.routingDragGrade;
+  const current = serverProtocol();
+  const legacy = { ...current, features: current.features.filter(f => f !== feature) };
+  const shorten = { type: "drag_run", elementId: "drain-s1", grip: "end", delta: { x: -FT, y: 0, z: 0 } } as const;
+  const batch: Command = { type: "batch_edits", commands: [shorten] };
+  const height = (model: ModelState | null) => {
+    const segment = model?.elements["drain-s1"];
+    if (segment?.kind !== "run_segment") throw new Error("Missing drain");
+    return segment.end.z;
+  };
+
+  async function fixture() {
+    const start = executeCommand(empty, setup[0]!);
+    if (!start.ok) throw new Error(start.error.message);
+    const routed = executeCommand(start.model, {
+      type: "route_run", idPrefix: "drain", levelId: "lvl-1", domain: "pipe",
+      size: { shape: "pipe", nominalMm: 4 * IN, material: "pvc" },
+      elevationMm: 900, system: { id: "san", kind: "sanitary", name: "Sanitary" },
+      points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }], slopeInPerFt: 0.125,
+    });
+    if (!routed.ok) throw new Error(routed.error.message);
+    const saved: number[] = [];
+    const store = new InMemoryCommitStore(routed.model, [], model => { saved.push(height(model)); });
+    const seq = await Sequencer.start(store);
+    const sent: string[] = [];
+    const outcomes: CommitOutcome[] = [];
+    let hub: SyncHub;
+    let hold = false;
+    let loseAnswers = false;
+    const reads: string[] = [];
+    const readSaveReceipt = async (connId: string, key: string, digest: string): Promise<CommitOutcome | null> => {
+      reads.push(digest);
+      const cs = (await store.changesSince(0)).find(c => c.actor.id === avery.id && c.idempotencyKey === key);
+      if (connId !== "drain-tab" || !cs || commandDigest(cs.command) !== digest) return null;
+      return { status: "committed", revision: cs.revision, rebased: cs.rebased };
+    };
+    const conn = { id: "drain-tab", send: (data: string) => { if (!loseAnswers) client.receive(data); } };
+    const client: SyncClient = new SyncClient({
+      send(data) {
+        const message: ClientMessage = JSON.parse(data);
+        if (message.type === "command") {
+          sent.push(message.request.idempotencyKey);
+          if (hold) return;
+        }
+        void hub.handle(conn, data);
+      },
+      close: () => hub.leave(conn),
+    }, avery, { onOutcome: (_request, result) => outcomes.push(result) }, 60_000, { meter: null });
+    const connect = async (grade: boolean, receipts = false, canWrite = true) => {
+      loseAnswers = false;
+      hub = new SyncHub(seq, { protocol: grade ? current : legacy, ...(receipts ? { readSaveReceipt } : {}) });
+      hub.join(conn, { actorId: avery.id, canWrite, reportWriteAccess: true });
+      client.opened();
+      await settle();
+      expect(hub.peerProtocolOf(conn.id).features).toContain(feature);
+      expect(client.serverProtocolOf()?.features.includes(feature)).toBe(grade);
+    };
+    const disconnect = () => { hub.leave(conn); client.closed(); hold = false; };
+    return { client, store, saved, sent, outcomes, connect, disconnect, reads, dropNext: () => { hold = true; }, loseReplies: () => { loseAnswers = true; } };
+  }
+
+  it("recovers a committed grip on an incompatible writer connection without replay", async () => {
+    const f = await fixture();
+    try {
+      const key = "lost-grip-answer";
+      await f.connect(true, true);
+      f.loseReplies();
+      expect(f.client.submit(shorten, { idempotencyKey: key }).ok).toBe(true);
+      await settle();
+      expect(f.saved).toEqual([839.675]);
+      expect(f.outcomes).toEqual([]);
+      f.disconnect();
+      await f.connect(false, true);
+      expect(f.reads).toEqual([commandDigest(shorten)]);
+      expect(f.outcomes).toMatchObject([{ status: "committed" }]);
+      expect(f.client.saveState()).toMatchObject({ pending: 0, retrying: 0 });
+      f.client.resendPending();
+      expect(f.sent).toEqual([key]);
+      expect(height(f.client.view())).toBe(839.675);
+    } finally { f.client.dispose(); }
+  });
+
+  it.each([true, false])("checks a missing grip receipt without forgetting write access (%s)", async canWrite => {
+    const f = await fixture();
+    try {
+      const key = "missing-grip-answer";
+      await f.connect(true, true);
+      f.dropNext();
+      expect(f.client.submit(shorten, { idempotencyKey: key }).ok).toBe(true);
+      f.disconnect();
+      await f.connect(false, true, canWrite);
+      expect(f.reads).toEqual([commandDigest(shorten)]);
+      expect(f.client.saveState()).toMatchObject({ pending: 1, unconfirmed: true });
+      expect(f.saved).toEqual([]);
+      f.disconnect();
+      await f.connect(true, true);
+      expect(f.sent).toEqual(canWrite ? [key, key] : [key]);
+      expect(f.saved).toEqual(canWrite ? [839.675] : []);
+      expect(f.client.saveState().pending).toBe(canWrite ? 0 : 1);
+      expect(f.reads).toHaveLength(canWrite ? 1 : 2);
+    } finally { f.client.dispose(); }
+  });
+
+  it.each([false, true])("matches prediction when the hub advertises drag grade support %s", async grade => {
+    const f = await fixture();
+    try {
+      await f.connect(grade);
+      expect(f.client.submit(shorten).ok).toBe(true);
+      const expected = grade ? 839.675 : 836.5;
+      expect(height(f.client.view())).toBe(expected);
+      await settle();
+      expect(f.saved).toEqual([expected]);
+      expect(height(await f.store.head())).toBe(expected);
+    } finally { f.client.dispose(); }
+  });
+
+  it.each([
+    { grade: false, offline: true }, { grade: false, offline: false },
+    { grade: true, offline: true }, { grade: true, offline: false },
+  ])("holds the original grip across server changes (grade=$grade offline=$offline)", async ({ grade, offline }) => {
+    const f = await fixture();
+    try {
+      await f.connect(grade);
+      if (offline) f.disconnect();
+      else f.dropNext();
+      const key = "pending-grip-test";
+      expect(f.client.submit(offline ? batch : shorten, { idempotencyKey: key }).ok).toBe(true);
+      const predicted = grade ? 839.675 : 836.5;
+      expect(height(f.client.view())).toBe(predicted);
+      if (!offline) f.disconnect();
+      expect(f.sent.length).toBe(offline ? 0 : 1);
+      await f.connect(!grade);
+      f.client.resendPending();
+      await settle();
+      expect(f.saved).toEqual([]);
+      expect(f.sent.length).toBe(offline ? 0 : 1);
+      expect(height(f.client.view())).toBe(836.5);
+      expect(f.client.saveState()).toMatchObject({ pending: 1, unconfirmed: true, message: expect.stringMatching(/pipe/i) });
+      f.disconnect();
+      await f.connect(grade);
+      expect(f.sent.at(-1)).toBe(key);
+      expect(f.saved).toEqual([predicted]);
+      expect(height(f.client.confirmedModel())).toBe(predicted);
+      expect(f.outcomes).toMatchObject([{ status: "committed" }]);
+      expect(f.client.saveState().pending).toBe(0);
+    } finally { f.client.dispose(); }
+  });
+
+  it("keeps dependent edits behind a held grade batch but lets unrelated edits save", async () => {
+    const f = await fixture();
+    try {
+      await f.connect(true);
+      f.disconnect();
+      const floor = { type: "create_level", levelId: "aux", name: "Auxiliary", elevationMm: 3000 } as const;
+      expect(f.client.submit({ type: "batch_edits", commands: [shorten, floor] }, { idempotencyKey: "held-grip" }).ok).toBe(true);
+      const rename = { type: "update_level", levelId: "aux", name: "Penthouse" } as const;
+      expect(f.client.submit(rename, { idempotencyKey: "held-rename" }).ok).toBe(true);
+      expect(f.client.view()?.elements.aux).toMatchObject({ name: "Penthouse" });
+      await f.connect(false);
+      expect(f.sent).toEqual([]);
+      expect(f.client.saveState().pending).toBe(2);
+      // A nonzero rise is exact under either protocol, but this one targets the same drain.
+      expect(f.client.submit({ ...shorten, delta: { x: -FT, y: 0, z: 3.175 } }).ok).toBe(false);
+      expect(f.client.submit({ ...floor, levelId: "other", name: "Independent", elevationMm: 6000 }).ok).toBe(true);
+      await settle();
+      expect((await f.store.head()).elements.other).toMatchObject({ name: "Independent" });
+      expect(f.client.saveState().pending).toBe(2);
+      f.disconnect();
+      await f.connect(true);
+      expect(f.sent.slice(-2)).toEqual(["held-grip", "held-rename"]);
+      expect((await f.store.head()).elements.aux).toMatchObject({ name: "Penthouse" });
+      expect(height(await f.store.head())).toBe(839.675);
+      expect(f.client.saveState().pending).toBe(0);
+    } finally { f.client.dispose(); }
   });
 });

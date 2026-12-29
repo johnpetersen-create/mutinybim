@@ -559,3 +559,19 @@ it("keeps operated doors and scripted movers independent without rebuilding the 
   expect(walk.collidersNear(0, 0, 1)).toEqual([part]);
   expect(walk.colliderBuild()).toBe(initial);
 });
+
+it("does not apply the orbit offset again on each return from Walk", () => {
+  const { viewer, controls, perspective } = viewerRig(makeFloorMesh(20, 20, 0, 0, 0));
+  void controls.setFocalOffset(0.5, 1.56, -0.03, false);
+  controls.update(0);
+  viewer.dropIntoGameWalk({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+  const eye = perspective.position.clone();
+  for (let i = 0; i < 5; i++) {
+    viewer.setGameWalk(false);
+    controls.update(0.1);
+    expect(perspective.position.distanceTo(eye)).toBeLessThan(1e-5);
+    viewer.setGameWalk(true);
+    expect(perspective.position.distanceTo(eye)).toBeLessThan(1e-5);
+  }
+  viewer.setGameWalk(false);
+});

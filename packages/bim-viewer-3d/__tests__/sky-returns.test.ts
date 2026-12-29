@@ -124,3 +124,19 @@ it.each([["at the scene's origin", 0, 0], ["900 m from it", 0, -900], ["ten kilo
   })).toEqual([]);
   controller.dispose();
 });
+
+it("prepares only the latest realistic view when Walk exits and re-enters before shaders load", async () => {
+  const viewer = realisticViewer(new THREE.Scene());
+  const sync = jest.spyOn(realistic.PhysicalSkyController.prototype, "sync");
+  try {
+    viewer.syncRealisticPipeline();
+    viewer.visualStyle = "shaded_edges";
+    viewer.syncRealisticPipeline();
+    viewer.visualStyle = "realistic";
+    viewer.syncRealisticPipeline();
+    await settled();
+    expect(sync).toHaveBeenCalledTimes(1);
+  } finally {
+    sync.mockRestore();
+  }
+});

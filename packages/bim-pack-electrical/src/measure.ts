@@ -2,6 +2,7 @@ import { catalogElementId, linkAdapterId, type BimElement, type ConductorSet, ty
 import { NEC_EDITIONS } from "@permitzip/bim-calc";
 import { necRulesFor } from "./calc/aggregation-rules";
 import { linkConstruction } from "./catalog/feeder-types";
+import { isSpareBranch } from "./connections/panel";
 import { electricalConnectorOf } from "./connections/systems";
 
 /**
@@ -15,7 +16,7 @@ import { electricalConnectorOf } from "./connections/systems";
  *   Unplaced or spare links with no explicit length are counted only, never
  *   guessed.
  * - Conductors: the link's own conductors or its feeder type's conductors win;
- *   on branch circuits without explicit conductors, the NEC minimum copper
+ *   on populated branches without explicit conductors, the NEC minimum copper
  *   conductors for `electrical.ratingA` (with neutral on 1-pole circuits and
  *   Table 250.122 EGC) are used so branch takeoff emits `qto.conductor_length`.
  */
@@ -141,7 +142,7 @@ function hots(elements: Elements, link: ServiceLink): number {
 function effectiveConductors(elements: Elements, link: ServiceLink): ConductorSet | null {
   const explicit = linkConstruction(elements, link).conductors;
   if (explicit) return explicit;
-  if (link.role !== "branch") return null;
+  if (link.role !== "branch" || isSpareBranch(link)) return null;
   const ratingA = link.electrical?.ratingA;
   if (ratingA === undefined || !Number.isFinite(ratingA) || ratingA <= 0) return null;
   // The newest edition's standard rules, by id: the list also holds occupancy variants and profiles.
